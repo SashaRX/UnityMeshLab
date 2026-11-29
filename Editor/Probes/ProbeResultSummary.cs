@@ -1,0 +1,109 @@
+// ProbeResultSummary.cs — a run's result as the Light Probes tab words it: what each probe is for (its role), the places
+// that need a look grouped by room, and the rooms with a remark. Pure data in and out.
+
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    // Why a probe of the result is where it is, as few groups as a person tells apart by colour.
+    internal enum ProbeRole
+    {
+        Opening,
+        Wall,
+        Furniture,
+        Added,
+        Manual,
+    }
+
+    // One room's problem places: use points outside the probes, and those whose light mixes with light from behind a wall.
+    internal sealed class ProbeRoomProblems
+    {
+        public string Room;
+        public int Outside;
+        public int Leaking;
+        public float MaxLeak;
+        // Outside first, then by leak, worst first.
+        public List<Vector3> Places = new List<Vector3>();
+    }
+
+    internal static class ProbeResultSummary
+    {
+        public const string NoZone = "no zone";
+        // A room with fewer probes has no tetrahedron of its own.
+        public const int FewProbes = 4;
+
+        public static readonly int RoleCount = System.Enum.GetValues(typeof(ProbeRole)).Length;
+
+        public static ProbeRole RoleOf(ProbeCandidatePurpose purpose)
+        {
+            switch (purpose)
+            {
+                case ProbeCandidatePurpose.PortalLow:
+                case ProbeCandidatePurpose.PortalHigh:
+                case ProbeCandidatePurpose.WindowLow:
+                case ProbeCandidatePurpose.WindowHigh:
+                    return ProbeRole.Opening;
+                case ProbeCandidatePurpose.FurnitureTop:
+                case ProbeCandidatePurpose.FurnitureLow:
+                case ProbeCandidatePurpose.FurnitureEdge:
+                    return ProbeRole.Furniture;
+                case ProbeCandidatePurpose.Coverage:
+                case ProbeCandidatePurpose.Isolation:
+                    return ProbeRole.Added;
+                case ProbeCandidatePurpose.Manual:
+                    return ProbeRole.Manual;
+                default:
+                    return ProbeRole.Wall;
+            }
+        }
+
+        // Accepted probes per role, indexed by the role.
+        public static int[] CountByRole(IEnumerable<ProbeCandidate> candidates)
+        {
+            var counts = new int[RoleCount];
+            foreach (var candidate in candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted))
+                counts[(int)RoleOf(candidate.purpose)]++;
+            return counts;
+        }
+
+        public static bool IsProblem(ProbeUsePoint point, float leakThreshold) => !point.inside || point.leak > leakThreshold;
+
+        // The rooms with problem points, the one with most first.
+        public static List<ProbeRoomProblems> Problems(IEnumerable<ProbeUsePoint> points, float leakThreshold)
+        {
+            var rooms = new List<ProbeRoomProblems>();
+            foreach (var group in points.Where(point => IsProblem(point, leakThreshold)).GroupBy(point => string.IsNullOrEmpty(point.zone) ? NoZone : point.zone))
+            {
+                var ordered = group.OrderByDescending(point => point.inside ? point.leak : float.MaxValue).ToList();
+                var inside = ordered.Where(point => point.inside).ToList();
+                rooms.Add(new ProbeRoomProblems
+                {
+                    Room = group.Key,
+                    Outside = ordered.Count - inside.Count,
+                    Leaking = inside.Count,
+                    MaxLeak = inside.Count > 0 ? inside.Max(point => point.leak) : 0f,
+                    Places = ordered.Select(point => point.position).ToList(),
+                });
+            }
+            return rooms.OrderByDescending(room => room.Places.Count).ThenBy(room => room.Room, System.StringComparer.Ordinal).ToList();
+        }
+
+        // Rooms of a room-by-room run with a remark and maybe no problem point: not calculated, or nearly empty.
+        public static List<(string room, string note)> RoomNotes(ProbeRunResult result)
+        {
+            var notes = new List<(string room, string note)>();
+            if (result.Rooms == null)
+                return notes;
+            foreach (var room in result.Rooms)
+            {
+                if (room.Error != null)
+                    notes.Add((room.Zone, "not calculated: " + room.Error));
+                else if (result.Accepted.Count(candidate => candidate.zone == room.Zone) < FewProbes)
+                    notes.Add((room.Zone, "fewer than four probes: the room cannot be entered or is switched off"));
+            }
+            return notes;
+        }
+    }
+}
