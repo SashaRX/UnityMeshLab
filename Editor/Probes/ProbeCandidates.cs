@@ -158,7 +158,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         private static bool Eroded(ProbeSpaceAnalysis space, float[] distance, float threshold, int index) =>
-            space.Has(index, ProbeCellState.Reachable) && distance[index] >= threshold;
+            space.Has(index, ProbeCellStates.Reachable) && distance[index] >= threshold;
 
         // Cells of the eroded volume that border space excluded because it is too close to geometry; each looks at the surfaces
         // nearest to its 3×3×3 neighbourhood. Three or more clearly different directions mean an inner corner.
@@ -193,15 +193,15 @@ namespace SashaRX.UnityMeshLab
                 grid.Coordinates(pair.Key, out int x, out int y, out int z);
                 var clusters = new List<Vector3>();
                 for (int dz = -1; dz <= 1; dz++)
-                for (int dy = -1; dy <= 1; dy++)
-                for (int dx = -1; dx <= 1; dx++)
-                {
-                    int nx = x + dx, ny = y + dy, nz = z + dz;
-                    if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
-                        continue;
-                    if (directions.TryGetValue(grid.Index(nx, ny, nz), out var direction) && clusters.All(cluster => Vector3.Angle(cluster, direction) >= settings.ClusterAngle))
-                        clusters.Add(direction);
-                }
+                    for (int dy = -1; dy <= 1; dy++)
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            int nx = x + dx, ny = y + dy, nz = z + dz;
+                            if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
+                                continue;
+                            if (directions.TryGetValue(grid.Index(nx, ny, nz), out var direction) && clusters.All(cluster => Vector3.Angle(cluster, direction) >= settings.ClusterAngle))
+                                clusters.Add(direction);
+                        }
                 var distinct = Spread(clusters, settings.FeatureAngle);
                 if (distinct.Count >= 3)
                     corners[pair.Key] = distinct;
@@ -223,16 +223,16 @@ namespace SashaRX.UnityMeshLab
                     members.Add(index);
                     grid.Coordinates(index, out int x, out int y, out int z);
                     for (int dz = -1; dz <= 1; dz++)
-                    for (int dy = -1; dy <= 1; dy++)
-                    for (int dx = -1; dx <= 1; dx++)
-                    {
-                        int nx = x + dx, ny = y + dy, nz = z + dz;
-                        if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
-                            continue;
-                        int next = grid.Index(nx, ny, nz);
-                        if (corners.ContainsKey(next) && visited.Add(next))
-                            queue.Enqueue(next);
-                    }
+                        for (int dy = -1; dy <= 1; dy++)
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                int nx = x + dx, ny = y + dy, nz = z + dz;
+                                if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
+                                    continue;
+                                int next = grid.Index(nx, ny, nz);
+                                if (corners.ContainsKey(next) && visited.Add(next))
+                                    queue.Enqueue(next);
+                            }
                 }
 
                 // ТЗ п. 6: an inner corner has a low and a high support. A cluster that runs the whole vertical edge gives both
@@ -366,7 +366,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             bool sameZone = space.Grid.TryCell(start, out int from) && space.Grid.TryCell(point, out int to)
-                && space.Has(to, ProbeCellState.Reachable) && space.ReachZone[to] == space.ReachZone[from];
+                && space.Has(to, ProbeCellStates.Reachable) && space.ReachZone[to] == space.ReachZone[from];
             return sameZone && (point - start).magnitude <= settings.MaxCorrection && geometry.Visible(start, point) ? point : start;
         }
 
@@ -387,29 +387,29 @@ namespace SashaRX.UnityMeshLab
 
                 var convex = new Dictionary<int, (float share, Vector2 away)>();
                 for (int z = 0; z < grid.SizeZ; z++)
-                for (int x = 0; x < grid.SizeX; x++)
-                {
-                    int index = offset + grid.Index(x, 0, z);
-                    if (!Open(x, z) || space.ZoneBelow[index] != zone || (Open(x + 1, z) && Open(x - 1, z) && Open(x, z + 1) && Open(x, z - 1)))
-                        continue;
-                    int solid = 0, total = 0;
-                    var solidSum = Vector2.zero;
-                    for (int dz = -radius; dz <= radius; dz++)
-                    for (int dx = -radius; dx <= radius; dx++)
+                    for (int x = 0; x < grid.SizeX; x++)
                     {
-                        if (dx * dx + dz * dz > radius * radius)
+                        int index = offset + grid.Index(x, 0, z);
+                        if (!Open(x, z) || space.ZoneBelow[index] != zone || (Open(x + 1, z) && Open(x - 1, z) && Open(x, z + 1) && Open(x, z - 1)))
                             continue;
-                        total++;
-                        if (!Open(x + dx, z + dz))
-                        {
-                            solid++;
-                            solidSum += new Vector2(dx, dz);
-                        }
+                        int solid = 0, total = 0;
+                        var solidSum = Vector2.zero;
+                        for (int dz = -radius; dz <= radius; dz++)
+                            for (int dx = -radius; dx <= radius; dx++)
+                            {
+                                if (dx * dx + dz * dz > radius * radius)
+                                    continue;
+                                total++;
+                                if (!Open(x + dx, z + dz))
+                                {
+                                    solid++;
+                                    solidSum += new Vector2(dx, dz);
+                                }
+                            }
+                        float share = (float)solid / total;
+                        if (solid > 0 && share <= settings.ConvexShare)
+                            convex[x + grid.SizeX * z] = (share, (-solidSum / solid).normalized);
                     }
-                    float share = (float)solid / total;
-                    if (solid > 0 && share <= settings.ConvexShare)
-                        convex[x + grid.SizeX * z] = (share, (-solidSum / solid).normalized);
-                }
 
                 var visited = new HashSet<int>();
                 var queue = new Queue<int>();
@@ -427,15 +427,15 @@ namespace SashaRX.UnityMeshLab
                         members.Add(key);
                         int kx = key % grid.SizeX, kz = key / grid.SizeX;
                         for (int dz = -1; dz <= 1; dz++)
-                        for (int dx = -1; dx <= 1; dx++)
-                        {
-                            int nx = kx + dx, nz = kz + dz;
-                            if (nx < 0 || nx >= grid.SizeX || nz < 0 || nz >= grid.SizeZ)
-                                continue;
-                            int next = nx + grid.SizeX * nz;
-                            if (convex.ContainsKey(next) && visited.Add(next))
-                                queue.Enqueue(next);
-                        }
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                int nx = kx + dx, nz = kz + dz;
+                                if (nx < 0 || nx >= grid.SizeX || nz < 0 || nz >= grid.SizeZ)
+                                    continue;
+                                int next = nx + grid.SizeX * nz;
+                                if (convex.ContainsKey(next) && visited.Add(next))
+                                    queue.Enqueue(next);
+                            }
                     }
 
                     var centre = members.Aggregate(Vector3.zero, (sum, key) => sum + grid.Center(key % grid.SizeX, layer, key / grid.SizeX)) / members.Count;
@@ -483,13 +483,13 @@ namespace SashaRX.UnityMeshLab
 
                 float topY = center.y + e.y + o;
                 for (int sx = -1; sx <= 1; sx += 2)
-                for (int sz = -1; sz <= 1; sz += 2)
-                {
-                    var corner = rotation * new Vector3(sx * (e.x + o), 0f, sz * (e.z + o));
-                    tops.Add(Make(Top(sx, sz), ProbeCandidatePurpose.FurnitureTop, $"Над углом предмета {name}"));
-                    lows.Add(Make(new Vector3(center.x + corner.x, lowY, center.z + corner.z), ProbeCandidatePurpose.FurnitureLow,
-                        standsOnFloor ? $"У пола по внешнему углу предмета {name}" : $"Под углом поднятого предмета {name}"));
-                }
+                    for (int sz = -1; sz <= 1; sz += 2)
+                    {
+                        var corner = rotation * new Vector3(sx * (e.x + o), 0f, sz * (e.z + o));
+                        tops.Add(Make(Top(sx, sz), ProbeCandidatePurpose.FurnitureTop, $"Над углом предмета {name}"));
+                        lows.Add(Make(new Vector3(center.x + corner.x, lowY, center.z + corner.z), ProbeCandidatePurpose.FurnitureLow,
+                            standsOnFloor ? $"У пола по внешнему углу предмета {name}" : $"Под углом поднятого предмета {name}"));
+                    }
                 for (int side = -1; side <= 1; side += 2)
                 {
                     if (2f * e.x > settings.FurnitureEdgeLength)
@@ -522,7 +522,7 @@ namespace SashaRX.UnityMeshLab
                     foreach (var (ox, oz) in new[] { (o, o), (-o, o), (o, -o), (-o, -o) })
                     {
                         var point = At(ox, oz);
-                        if (space.Grid.TryCell(point, out int cell) && space.Has(cell, ProbeCellState.Reachable))
+                        if (space.Grid.TryCell(point, out int cell) && space.Has(cell, ProbeCellStates.Reachable))
                             return point;
                     }
                     return At(o, o);
@@ -621,14 +621,14 @@ namespace SashaRX.UnityMeshLab
             }
             int plan = 0, covered = 0;
             for (int z = 0; z < grid.SizeZ; z++)
-            for (int x = 0; x < grid.SizeX; x++)
-            {
-                if (Mathf.Abs(grid.Origin.x + (x + .5f) * cell) > extents.x || Mathf.Abs(grid.Origin.z + (z + .5f) * cell) > extents.z)
-                    continue;
-                plan++;
-                if (seat[x + z * grid.SizeX])
-                    covered++;
-            }
+                for (int x = 0; x < grid.SizeX; x++)
+                {
+                    if (Mathf.Abs(grid.Origin.x + (x + .5f) * cell) > extents.x || Mathf.Abs(grid.Origin.z + (z + .5f) * cell) > extents.z)
+                        continue;
+                    plan++;
+                    if (seat[x + z * grid.SizeX])
+                        covered++;
+                }
             seatCover = plan > 0 ? (float)covered / plan : 0f;
             float frontArea = front.Count(filled => filled) * cell * cell;
             float sideArea = side.Count(filled => filled) * cell * cell;
@@ -692,12 +692,12 @@ namespace SashaRX.UnityMeshLab
                 bool separated = true;
                 float spread = 0f;
                 for (int i = 0; i < subset.Count && separated; i++)
-                for (int j = i + 1; j < subset.Count && separated; j++)
-                {
-                    float between = Vector3.Angle(subset[i], subset[j]);
-                    separated = between >= angle;
-                    spread += between;
-                }
+                    for (int j = i + 1; j < subset.Count && separated; j++)
+                    {
+                        float between = Vector3.Angle(subset[i], subset[j]);
+                        separated = between >= angle;
+                        spread += between;
+                    }
                 if (!separated)
                     continue;
                 if (subset.Count > best.Count || (subset.Count == best.Count && spread > bestSpread))
@@ -754,7 +754,7 @@ namespace SashaRX.UnityMeshLab
                 var points = cells.Select(grid.Center).ToList();
                 var center = points.Aggregate(Vector3.zero, (sum, point) => sum + point) / points.Count;
                 var width = PrincipalHorizontalAxis(points, center);
-                var normal = new Vector3(-width.z, 0f, width.x);
+                var normal = Vector3.Cross(width, Vector3.up);
                 float wMin = points.Min(point => Vector3.Dot(point - center, width));
                 float wMax = points.Max(point => Vector3.Dot(point - center, width));
                 float yMin = points.Min(point => point.y), yMax = points.Max(point => point.y);
@@ -858,12 +858,12 @@ namespace SashaRX.UnityMeshLab
             bool low = purpose == ProbeCandidatePurpose.PortalLow || purpose == ProbeCandidatePurpose.WindowLow;
             var tries = new List<(float cost, Vector3 point)>();
             for (float shift = 0f; shift <= inset + 1e-4f; shift += step)
-            for (float lift = 0f; lift <= settings.PortalLift + 1e-4f; lift += step)
-            for (float along = settings.Offset; along <= settings.PortalSearch + 1e-4f; along += step)
-            {
-                var point = start + inward * shift + direction * along + Vector3.up * (low ? lift : -lift);
-                tries.Add(((along - settings.Offset) * (along - settings.Offset) + 2f * (shift * shift + lift * lift), point));
-            }
+                for (float lift = 0f; lift <= settings.PortalLift + 1e-4f; lift += step)
+                    for (float along = settings.Offset; along <= settings.PortalSearch + 1e-4f; along += step)
+                    {
+                        var point = start + inward * shift + direction * along + Vector3.up * (low ? lift : -lift);
+                        tries.Add(((along - settings.Offset) * (along - settings.Offset) + 2f * (shift * shift + lift * lift), point));
+                    }
             // Rigid rotations round an exact 0.13 m boundary to 0.12999983 m in the DoorTrim fixture.
             // Ten micrometres absorb float arithmetic noise; Check still enforces MinClearance afterwards.
             const float clearanceRoundoff = .00001f;
@@ -896,7 +896,7 @@ namespace SashaRX.UnityMeshLab
                 from = 0;
             for (int index = from; index < grid.Count; index++)
             {
-                if (closed ? !space.Shell[index] : !space.Has(index, ProbeCellState.Portal))
+                if (closed ? !space.Shell[index] : !space.Has(index, ProbeCellStates.Portal))
                     continue;
                 if (!bounds.Contains(grid.ToLocal(grid.Center(index))))
                     continue;
@@ -958,7 +958,7 @@ namespace SashaRX.UnityMeshLab
             var grid = space.Grid;
             if (!grid.TryCell(point, out cell))
                 return false;
-            if (space.Has(cell, ProbeCellState.Reachable))
+            if (space.Has(cell, ProbeCellStates.Reachable))
                 return true;
             grid.Coordinates(cell, out int x, out int y, out int z);
             foreach (var (dx, dy, dz) in new[] { (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1) })
@@ -967,7 +967,7 @@ namespace SashaRX.UnityMeshLab
                 if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
                     continue;
                 int next = grid.Index(nx, ny, nz);
-                if (space.Has(next, ProbeCellState.Reachable) && geometry.Visible(point, grid.Center(next)))
+                if (space.Has(next, ProbeCellStates.Reachable) && geometry.Visible(point, grid.Center(next)))
                 {
                     cell = next;
                     return true;
@@ -1018,7 +1018,7 @@ namespace SashaRX.UnityMeshLab
             float shift = Mathf.Min(settings.MaxCorrection, settings.Offset - hit.distance);
             var moved = candidate.position + away * shift;
             bool movable = shift > 0f && geometry.Visible(candidate.position, moved)
-                && grid.TryCell(moved, out int movedCell) && space.Has(movedCell, ProbeCellState.Reachable) && space.ReachZone[movedCell] == zone
+                && grid.TryCell(moved, out int movedCell) && space.Has(movedCell, ProbeCellStates.Reachable) && space.ReachZone[movedCell] == zone
                 && geometry.Nearest(moved, 2f, out var movedHit) && movedHit.distance > hit.distance;
             if (movable)
             {

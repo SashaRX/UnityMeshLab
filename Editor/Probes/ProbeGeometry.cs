@@ -29,7 +29,11 @@ namespace SashaRX.UnityMeshLab
             for (int axis = 0; axis < 3; axis++)
             {
                 if (Math.Abs(direction[axis]) < 1e-8f)
-                { if (origin[axis] < min[axis] || origin[axis] > max[axis]) return false; continue; }
+                {
+                    if (origin[axis] < min[axis] || origin[axis] > max[axis])
+                        return false;
+                    continue;
+                }
                 float a = (min[axis] - origin[axis]) / direction[axis], b = (max[axis] - origin[axis]) / direction[axis];
                 near = Math.Max(near, Math.Min(a,b)); far = Math.Min(far, Math.Max(a,b));
                 if (near > far) return false;
@@ -197,15 +201,5 @@ namespace SashaRX.UnityMeshLab
             return exits<2;
         }
         public bool Visible(Vector3 a,Vector3 b) => !Ray(a,(b-a).normalized,(b-a).magnitude-.002f,out _);
-    }
-
-    internal readonly struct ProbeWeld : IEquatable<ProbeWeld>,IComparable<ProbeWeld>
-    {
-        readonly int x,y,z;
-        public ProbeWeld(Vector3 p) { x=(int)Math.Round(p.x*500);y=(int)Math.Round(p.y*500);z=(int)Math.Round(p.z*500); }
-        public bool Equals(ProbeWeld b)=>x==b.x&&y==b.y&&z==b.z;
-        public override bool Equals(object o)=>o is ProbeWeld b&&Equals(b);
-        public override int GetHashCode()=>unchecked((x*397^y)*397^z);
-        public int CompareTo(ProbeWeld b) { int c=x.CompareTo(b.x);if(c!=0)return c;c=y.CompareTo(b.y);return c!=0?c:z.CompareTo(b.z); }
     }
 }

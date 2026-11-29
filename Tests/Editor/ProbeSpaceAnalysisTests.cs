@@ -18,7 +18,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var (scene, analysis) = Analyze(world);
             Assert.AreEqual(0, analysis.LeakCells);
-            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 1.5f), ProbeCellState.Free));
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 1.5f), ProbeCellStates.Free));
         }
 
         [TestCaseSource(nameof(Worlds))]
@@ -33,8 +33,8 @@ namespace SashaRX.UnityMeshLab.Tests
         public void ZeroThicknessPartitionIsNotCrossed(Matrix4x4 world)
         {
             var (scene, analysis) = Analyze(world, closedDoor: true, partition: true);
-            bool west = State(analysis, scene, new Vector3(.5f, 1.5f, 1.5f), ProbeCellState.Free);
-            bool east = State(analysis, scene, new Vector3(3.5f, 1.5f, 1.5f), ProbeCellState.Free);
+            bool west = State(analysis, scene, new Vector3(.5f, 1.5f, 1.5f), ProbeCellStates.Free);
+            bool east = State(analysis, scene, new Vector3(3.5f, 1.5f, 1.5f), ProbeCellStates.Free);
             Assert.AreNotEqual(west, east, "Free space must stay on one side of the partition.");
         }
 
@@ -43,9 +43,9 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var (scene, analysis) = Analyze(world);
             var gap = new Vector3(3.55f, 1f, .12f);
-            Assert.IsTrue(State(analysis, scene, gap, ProbeCellState.Free));
-            Assert.IsFalse(State(analysis, scene, gap, ProbeCellState.Reachable));
-            Assert.IsTrue(State(analysis, scene, new Vector3(2.8f, 1f, 1.5f), ProbeCellState.Reachable));
+            Assert.IsTrue(State(analysis, scene, gap, ProbeCellStates.Free));
+            Assert.IsFalse(State(analysis, scene, gap, ProbeCellStates.Reachable));
+            Assert.IsTrue(State(analysis, scene, new Vector3(2.8f, 1f, 1.5f), ProbeCellStates.Reachable));
         }
 
         [TestCaseSource(nameof(Worlds))]
@@ -53,33 +53,33 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var under = new Vector3(1.5f, .3f, 1.4f);
             var (proneScene, prone) = Analyze(world);
-            Assert.IsTrue(State(prone, proneScene, under, ProbeCellState.Reachable));
+            Assert.IsTrue(State(prone, proneScene, under, ProbeCellStates.Reachable));
             var (standScene, stand) = Analyze(world, settings: ProbeSpaceSettings.Stand());
-            Assert.IsFalse(State(stand, standScene, under, ProbeCellState.Reachable));
+            Assert.IsFalse(State(stand, standScene, under, ProbeCellStates.Reachable));
         }
 
         [TestCaseSource(nameof(Worlds))]
         public void PodiumAboveStepIsNotStoodOnButItsAirIsReachable(Matrix4x4 world)
         {
             var (scene, analysis) = Analyze(world);
-            Assert.IsFalse(State(analysis, scene, new Vector3(.5f, .52f, 2.6f), ProbeCellState.ReachableStanding));
-            Assert.IsTrue(State(analysis, scene, new Vector3(.5f, 1.2f, 2.6f), ProbeCellState.Reachable), "Open air over the podium");
+            Assert.IsFalse(State(analysis, scene, new Vector3(.5f, .52f, 2.6f), ProbeCellStates.ReachableStanding));
+            Assert.IsTrue(State(analysis, scene, new Vector3(.5f, 1.2f, 2.6f), ProbeCellStates.Reachable), "Open air over the podium");
         }
 
         [TestCaseSource(nameof(Worlds))]
         public void AirOverFurnitureIsReachableButNarrowGapsAreNot(Matrix4x4 world)
         {
             var (scene, analysis) = Analyze(world);
-            Assert.IsTrue(State(analysis, scene, new Vector3(1.5f, 1.4f, 1.4f), ProbeCellState.Reachable), "Over the table");
-            Assert.IsTrue(State(analysis, scene, new Vector3(3.55f, 2.4f, .55f), ProbeCellState.Reachable), "0.7 m between the wardrobe and the ceiling");
-            Assert.IsFalse(State(analysis, scene, new Vector3(3.55f, 1f, .12f), ProbeCellState.Reachable), "0.25 m behind the wardrobe");
+            Assert.IsTrue(State(analysis, scene, new Vector3(1.5f, 1.4f, 1.4f), ProbeCellStates.Reachable), "Over the table");
+            Assert.IsTrue(State(analysis, scene, new Vector3(3.55f, 2.4f, .55f), ProbeCellStates.Reachable), "0.7 m between the wardrobe and the ceiling");
+            Assert.IsFalse(State(analysis, scene, new Vector3(3.55f, 1f, .12f), ProbeCellStates.Reachable), "0.25 m behind the wardrobe");
         }
 
         [TestCaseSource(nameof(Worlds))]
         public void OpenDoorwayGivesPortalAndReachesNextRoom(Matrix4x4 world)
         {
             var (scene, analysis) = Analyze(world);
-            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 4.7f), ProbeCellState.Reachable), "Room B over a 0.15 m step");
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 4.7f), ProbeCellStates.Reachable), "Room B over a 0.15 m step");
             var portal = analysis.Portals.Single();
             CollectionAssert.AreEquivalent(new[] { "Area_A", "Area_B" }, new[] { analysis.Zones[portal.zoneA].name, analysis.Zones[portal.zoneB].name });
         }
@@ -89,7 +89,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var (scene, analysis) = Analyze(world, thresholdGap: true);
             Assert.AreEqual(0, analysis.LeakCells);
-            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 4.7f), ProbeCellState.Reachable), "Room B across the sealed threshold");
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 4.7f), ProbeCellStates.Reachable), "Room B across the sealed threshold");
             Assert.AreEqual(1, analysis.Portals.Count);
         }
 
@@ -97,14 +97,14 @@ namespace SashaRX.UnityMeshLab.Tests
         public void InnerCornersStayFreeAfterSealing(Matrix4x4 world)
         {
             var (scene, analysis) = Analyze(world);
-            Assert.IsTrue(State(analysis, scene, new Vector3(3.94f, 1f, 2.94f), ProbeCellState.Free));
+            Assert.IsTrue(State(analysis, scene, new Vector3(3.94f, 1f, 2.94f), ProbeCellStates.Free));
         }
 
         [TestCaseSource(nameof(Worlds))]
         public void ClosedDoorStopsReachAndPortal(Matrix4x4 world)
         {
             var (scene, analysis) = Analyze(world, closedDoor: true);
-            Assert.IsFalse(State(analysis, scene, new Vector3(2f, 1f, 4.7f), ProbeCellState.Reachable));
+            Assert.IsFalse(State(analysis, scene, new Vector3(2f, 1f, 4.7f), ProbeCellStates.Reachable));
             Assert.IsEmpty(analysis.Portals);
             Assert.AreEqual(0, analysis.LeakCells);
         }
@@ -114,8 +114,8 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var (scene, analysis) = Analyze(world, colliders: ProbeTestGeometry.Rooms(world, closedDoor: true));
             var roomB = new Vector3(2f, 1f, 4.7f);
-            Assert.IsTrue(State(analysis, scene, roomB, ProbeCellState.Free), "The doorway is visibly open");
-            Assert.IsFalse(State(analysis, scene, roomB, ProbeCellState.Reachable), "A collider closes it for the player");
+            Assert.IsTrue(State(analysis, scene, roomB, ProbeCellStates.Free), "The doorway is visibly open");
+            Assert.IsFalse(State(analysis, scene, roomB, ProbeCellStates.Reachable), "A collider closes it for the player");
             Assert.IsEmpty(analysis.Portals);
         }
 
@@ -123,8 +123,8 @@ namespace SashaRX.UnityMeshLab.Tests
         public void PropWithoutColliderIsWalkedThrough(Matrix4x4 world)
         {
             var (scene, analysis) = Analyze(world, settings: ProbeSpaceSettings.Stand(), colliders: ProbeTestGeometry.Rooms(world, table: false));
-            Assert.IsTrue(State(analysis, scene, new Vector3(1.5f, .3f, 1.4f), ProbeCellState.Reachable), "Under a table the player walks through");
-            Assert.IsFalse(State(analysis, scene, new Vector3(1.5f, .72f, 1.4f), ProbeCellState.Reachable), "The visible table top still is no free space");
+            Assert.IsTrue(State(analysis, scene, new Vector3(1.5f, .3f, 1.4f), ProbeCellStates.Reachable), "Under a table the player walks through");
+            Assert.IsFalse(State(analysis, scene, new Vector3(1.5f, .72f, 1.4f), ProbeCellStates.Reachable), "The visible table top still is no free space");
         }
 
         [Test]
@@ -145,7 +145,7 @@ namespace SashaRX.UnityMeshLab.Tests
             return (scene, analysis);
         }
 
-        private static bool State(ProbeSpaceAnalysis analysis, ProbeTestGeometry scene, Vector3 local, ProbeCellState state)
+        private static bool State(ProbeSpaceAnalysis analysis, ProbeTestGeometry scene, Vector3 local, ProbeCellStates state)
         {
             Assert.IsTrue(analysis.Grid.TryCell(scene.At(local), out int index), $"{local} is outside the grid");
             return analysis.Has(index, state);

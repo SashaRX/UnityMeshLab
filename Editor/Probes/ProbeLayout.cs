@@ -96,6 +96,7 @@ namespace SashaRX.UnityMeshLab
             var report = new ProbeLayoutReport();
             foreach (string _ in Steps(space, geometry, sources, candidates, candidateSettings, settings, tetrahedralize, report))
             {
+                // The steps do the work as they are enumerated; their progress text has no reader here.
             }
             return report;
         }
@@ -281,9 +282,9 @@ namespace SashaRX.UnityMeshLab
             var points = new List<ProbeUsePoint>();
             for (int index = 0; index < grid.Count; index++)
             {
-                if (!space.Has(index, ProbeCellState.ReachableStanding))
+                if (!space.Has(index, ProbeCellStates.ReachableStanding))
                     continue;
-                grid.Coordinates(index, out int x, out int y, out int z);
+                grid.Coordinates(index, out int x, out _, out int z);
                 int zone = space.ReachZone[index];
                 // The lattice counts from the rooms' corner (the grid's anchor), not from the region's.
                 if ((x - anchor.x) % step != 0 || (z - anchor.z) % step != 0 || zone < 0 || !space.Zones[zone].selected)
@@ -293,7 +294,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     var point = grid.Center(index);
                     point.y = floor + height;
-                    if (grid.TryCell(point, out int cell) && space.Has(cell, ProbeCellState.Reachable) && !space.Has(cell, ProbeCellState.Leak)
+                    if (grid.TryCell(point, out int cell) && space.Has(cell, ProbeCellStates.Reachable) && !space.Has(cell, ProbeCellStates.Leak)
                         && !geometry.Nearest(point, settings.UseClearance, out _) && !NearOutside(space, point, settings.UseClearance))
                         points.Add(new ProbeUsePoint { position = point, zone = space.Zones[zone].name });
                 }
@@ -317,7 +318,7 @@ namespace SashaRX.UnityMeshLab
                         return true;
                     if (space.Blocked(cell))
                         break;
-                    if (space.Has(cell, ProbeCellState.Leak) || !space.Has(cell, ProbeCellState.Free))
+                    if (space.Has(cell, ProbeCellStates.Leak) || !space.Has(cell, ProbeCellStates.Free))
                         return true;
                 }
             }
@@ -406,7 +407,8 @@ namespace SashaRX.UnityMeshLab
             Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
             int outside = report.Outside, leaking = report.Leaking;
             int thinned = 0, blocked = 0;
-            for (bool removed = true, first = true; removed; first = false)
+            bool removed = true, first = true;
+            while (removed)
             {
                 removed = false;
                 var errors = candidates
@@ -441,6 +443,7 @@ namespace SashaRX.UnityMeshLab
                     thinned++;
                     removed = true;
                 }
+                first = false;
             }
             if (blocked > 0)
                 report.Notes.Add($"Удаление избыточных отменено {blocked} раз: точки использования выходили из оболочки или превышали порог веса из-за стены.");
@@ -492,6 +495,45 @@ namespace SashaRX.UnityMeshLab
                     error += (predicted - own[d]) * (predicted - own[d]);
                 }
                 return Mathf.Sqrt(error);
+            }
+
+            // Openness (distance to any geometry, capped at the range and normalised) projected on SH L2 like the probes themselves:
+            // only the low-frequency shape a probe can store is compared. Scaled so that the RMS of the coefficient difference
+            // equals the RMS of the reconstructed openness difference over the sphere (Parseval).
+            private static float[] Describe(ProbeGeometryIndex geometry, Vector3 position, Vector3[] directions, float range)
+            {
+                var coefficients = new float[9];
+                float scale = Mathf.Sqrt(4f * Mathf.PI) / directions.Length;
+                foreach (var direction in directions)
+                {
+                    float openness = geometry.Ray(position, direction, range, out var hit) ? hit.distance / range : 1f;
+                    float x = direction.x, y = direction.y, z = direction.z;
+                    coefficients[0] += openness * .282095f;
+                    coefficients[1] += openness * .488603f * y;
+                    coefficients[2] += openness * .488603f * z;
+                    coefficients[3] += openness * .488603f * x;
+                    coefficients[4] += openness * 1.092548f * x * y;
+                    coefficients[5] += openness * 1.092548f * y * z;
+                    coefficients[6] += openness * .315392f * (3f * z * z - 1f);
+                    coefficients[7] += openness * 1.092548f * x * z;
+                    coefficients[8] += openness * .546274f * (x * x - y * y);
+                }
+                for (int i = 0; i < coefficients.Length; i++)
+                    coefficients[i] *= scale;
+                return coefficients;
+            }
+
+            private static Vector3[] Fibonacci(int count)
+            {
+                var directions = new Vector3[count];
+                float golden = Mathf.PI * (3f - Mathf.Sqrt(5f));
+                for (int i = 0; i < count; i++)
+                {
+                    float y = 1f - 2f * (i + .5f) / count;
+                    float radius = Mathf.Sqrt(1f - y * y);
+                    directions[i] = new Vector3(Mathf.Cos(golden * i) * radius, y, Mathf.Sin(golden * i) * radius);
+                }
+                return directions;
             }
         }
 
@@ -584,63 +626,24 @@ namespace SashaRX.UnityMeshLab
                 return $"скопление, ближе {settings.ClusterRadius:0.00} м к другой пробе ({(close.position - p).magnitude:0.00} м)";
             var level = near.Where(other => Mathf.Abs(other.position.y - p.y) <= settings.LineHeightBand).ToList();
             for (int a = 0; a < level.Count; a++)
-            for (int c = a + 1; c < level.Count; c++)
-            {
-                var from = level[a].position;
-                var to = level[c].position;
-                var segment = to - from;
-                if (segment.sqrMagnitude > settings.LineLength * settings.LineLength)
-                    continue;
-                float t = Vector3.Dot(p - from, segment) / segment.sqrMagnitude;
-                if (t < .15f || t > .85f || (from + segment * t - p).magnitude > settings.LineTolerance)
-                    continue;
-                if (geometry.Visible(from, p) && geometry.Visible(p, to))
-                    return "в ряду на одной высоте между двумя другими";
-            }
+                for (int c = a + 1; c < level.Count; c++)
+                {
+                    var from = level[a].position;
+                    var to = level[c].position;
+                    var segment = to - from;
+                    if (segment.sqrMagnitude > settings.LineLength * settings.LineLength)
+                        continue;
+                    float t = Vector3.Dot(p - from, segment) / segment.sqrMagnitude;
+                    if (t < .15f || t > .85f || (from + segment * t - p).magnitude > settings.LineTolerance)
+                        continue;
+                    if (geometry.Visible(from, p) && geometry.Visible(p, to))
+                        return "в ряду на одной высоте между двумя другими";
+                }
             return null;
         }
 
         private static float Percentile(List<float> sorted, float fraction) =>
             sorted.Count == 0 ? 0f : sorted[Mathf.Clamp(Mathf.CeilToInt(fraction * sorted.Count) - 1, 0, sorted.Count - 1)];
-
-        // Openness (distance to any geometry, capped at the range and normalised) projected on SH L2 like the probes themselves:
-        // only the low-frequency shape a probe can store is compared. Scaled so that the RMS of the coefficient difference
-        // equals the RMS of the reconstructed openness difference over the sphere (Parseval).
-        private static float[] Describe(ProbeGeometryIndex geometry, Vector3 position, Vector3[] directions, float range)
-        {
-            var coefficients = new float[9];
-            float scale = Mathf.Sqrt(4f * Mathf.PI) / directions.Length;
-            foreach (var direction in directions)
-            {
-                float openness = geometry.Ray(position, direction, range, out var hit) ? hit.distance / range : 1f;
-                float x = direction.x, y = direction.y, z = direction.z;
-                coefficients[0] += openness * .282095f;
-                coefficients[1] += openness * .488603f * y;
-                coefficients[2] += openness * .488603f * z;
-                coefficients[3] += openness * .488603f * x;
-                coefficients[4] += openness * 1.092548f * x * y;
-                coefficients[5] += openness * 1.092548f * y * z;
-                coefficients[6] += openness * .315392f * (3f * z * z - 1f);
-                coefficients[7] += openness * 1.092548f * x * z;
-                coefficients[8] += openness * .546274f * (x * x - y * y);
-            }
-            for (int i = 0; i < coefficients.Length; i++)
-                coefficients[i] *= scale;
-            return coefficients;
-        }
-
-        private static Vector3[] Fibonacci(int count)
-        {
-            var directions = new Vector3[count];
-            float golden = Mathf.PI * (3f - Mathf.Sqrt(5f));
-            for (int i = 0; i < count; i++)
-            {
-                float y = 1f - 2f * (i + .5f) / count;
-                float radius = Mathf.Sqrt(1f - y * y);
-                directions[i] = new Vector3(Mathf.Cos(golden * i) * radius, y, Mathf.Sin(golden * i) * radius);
-            }
-            return directions;
-        }
 
         // Unity's tetrahedralization of a probe set with each tetrahedron's vertices mapped back to their candidates.
         private sealed class Hull
@@ -674,14 +677,14 @@ namespace SashaRX.UnityMeshLab
                     var from = Bucket(min);
                     var to = Bucket(max);
                     for (int x = from.x; x <= to.x; x++)
-                    for (int y = from.y; y <= to.y; y++)
-                    for (int z = from.z; z <= to.z; z++)
-                    {
-                        var key = new Vector3Int(x, y, z);
-                        if (!hull._buckets.TryGetValue(key, out var list))
-                            hull._buckets[key] = list = new List<int>();
-                        list.Add(index);
-                    }
+                        for (int y = from.y; y <= to.y; y++)
+                            for (int z = from.z; z <= to.z; z++)
+                            {
+                                var key = new Vector3Int(x, y, z);
+                                if (!hull._buckets.TryGetValue(key, out var list))
+                                    hull._buckets[key] = list = new List<int>();
+                                list.Add(index);
+                            }
                 }
                 return hull;
             }
@@ -800,7 +803,7 @@ namespace SashaRX.UnityMeshLab
             if (horizontal.sqrMagnitude > .8f)
             {
                 horizontal.Normalize();
-                var tangent = new Vector3(-horizontal.z, 0f, horizontal.x);
+                var tangent = Vector3.Cross(horizontal, Vector3.up);
                 var plan = point.position - horizontal * Vector3.Dot(point.position - hit.point, horizontal) + horizontal * settings.Offset;
                 // Slots count from the rooms' corner in the grid's axes, not from the world origin.
                 float along = Vector3.Dot(space.Grid.ToLocal(plan) - space.Grid.Anchor, space.Grid.Inverse * tangent);
@@ -841,26 +844,31 @@ namespace SashaRX.UnityMeshLab
             {
                 float longest = 0f;
                 for (int i = 0; i < 4; i++)
-                for (int j = i + 1; j < 4; j++)
-                {
-                    longest = Mathf.Max(longest, (tetrahedron[i] - tetrahedron[j]).magnitude);
-                    var a = tetrahedron[i]; var b = tetrahedron[j];
-                    var edge = Compare(a, b) <= 0 ? (a, b) : (b, a);
-                    if (!edges.Add(edge))
-                        continue;
-                    report.Edges.Add(edge);
-                    var direction = edge.Item2 - edge.Item1;
-                    if (direction.sqrMagnitude > 1e-8f && geometry.Ray(edge.Item1, direction.normalized, direction.magnitude, out _, barrier))
-                        report.EdgesThroughWalls++;
-                }
+                    for (int j = i + 1; j < 4; j++)
+                    {
+                        longest = Mathf.Max(longest, (tetrahedron[i] - tetrahedron[j]).magnitude);
+                        var a = tetrahedron[i]; var b = tetrahedron[j];
+                        var edge = Compare(a, b) <= 0 ? (a, b) : (b, a);
+                        if (!edges.Add(edge))
+                            continue;
+                        report.Edges.Add(edge);
+                        var direction = edge.Item2 - edge.Item1;
+                        if (direction.sqrMagnitude > 1e-8f && geometry.Ray(edge.Item1, direction.normalized, direction.magnitude, out _, barrier))
+                            report.EdgesThroughWalls++;
+                    }
                 float inradius = Inradius(tetrahedron);
                 if (inradius <= 1e-6f || longest / inradius > settings.StretchedRatio)
                     report.Stretched++;
             }
         }
 
-        private static int Compare(Vector3 a, Vector3 b) =>
-            a.x != b.x ? a.x.CompareTo(b.x) : a.y != b.y ? a.y.CompareTo(b.y) : a.z.CompareTo(b.z);
+        private static int Compare(Vector3 a, Vector3 b)
+        {
+            int order = a.x.CompareTo(b.x);
+            if (order == 0)
+                order = a.y.CompareTo(b.y);
+            return order != 0 ? order : a.z.CompareTo(b.z);
+        }
 
         private static float Inradius(Vector3[] t)
         {

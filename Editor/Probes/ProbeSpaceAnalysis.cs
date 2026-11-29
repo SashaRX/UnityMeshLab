@@ -9,7 +9,7 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     [Flags]
-    internal enum ProbeCellState : byte
+    internal enum ProbeCellStates : byte
     {
         Free = 1,
         Leak = 2,
@@ -144,7 +144,7 @@ namespace SashaRX.UnityMeshLab
         public int TruncatedCells { get; private set; }
         public Dictionary<string, double> Timings { get; } = new Dictionary<string, double>();
 
-        public bool Has(int index, ProbeCellState state) => (State[index] & (byte)state) != 0;
+        public bool Has(int index, ProbeCellStates state) => (State[index] & (byte)state) != 0;
 
         // triangles/sources: visible geometry (free space, leaks, offsets); colliders: what stops the player (standing and walking).
         public static ProbeSpaceAnalysis Run(ProbeTriangle[] triangles, IReadOnlyList<ProbeGeometrySource> sources, ProbeTriangle[] colliders, ICollection<string> selectedZones,
@@ -269,10 +269,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Architecture or a sealed crack in it.
-        private bool IsShell(int index) => (Grid.Solid[index] & (byte)ProbeGeometryClass.Architecture) != 0 || Has(index, ProbeCellState.Sealed);
+        private bool IsShell(int index) => (Grid.Solid[index] & (byte)ProbeGeometryClass.Architecture) != 0 || Has(index, ProbeCellStates.Sealed);
 
         // Solid geometry or a sealed crack that was not reclaimed as free space.
-        public bool Blocked(int index) => Grid.Solid[index] != 0 || (Has(index, ProbeCellState.Sealed) && !Has(index, ProbeCellState.Free));
+        public bool Blocked(int index) => Grid.Solid[index] != 0 || (Has(index, ProbeCellStates.Sealed) && !Has(index, ProbeCellStates.Free));
 
         // Morphological closing of the Architecture cells by half the seal gap: empty cells it fills are Sealed.
         // Furniture is not closed, so a narrow gap behind a wardrobe stays free space.
@@ -288,7 +288,7 @@ namespace SashaRX.UnityMeshLab
             for (int index = 0; index < grid.Count; index++)
             {
                 if (grid.Solid[index] == 0 && toArchitecture[index] <= radiusSquared && toOutsideDilation[index] > radiusSquared)
-                    State[index] |= (byte)ProbeCellState.Sealed;
+                    State[index] |= (byte)ProbeCellStates.Sealed;
             }
         }
 
@@ -301,7 +301,7 @@ namespace SashaRX.UnityMeshLab
             var queue = new Queue<int>();
             for (int index = 0; index < grid.Count; index++)
             {
-                if (Has(index, ProbeCellState.Free) && !Has(index, ProbeCellState.Leak))
+                if (Has(index, ProbeCellStates.Free) && !Has(index, ProbeCellStates.Leak))
                     queue.Enqueue(index);
             }
 
@@ -322,9 +322,9 @@ namespace SashaRX.UnityMeshLab
                 if (x < 0 || y < 0 || z < 0 || x >= grid.SizeX || y >= grid.SizeY || z >= grid.SizeZ)
                     return;
                 int index = grid.Index(x, y, z);
-                if (!Has(index, ProbeCellState.Sealed) || Has(index, ProbeCellState.Free) || !Has(index, ProbeCellState.Covered) || ZoneBelow[index] < 0)
+                if (!Has(index, ProbeCellStates.Sealed) || Has(index, ProbeCellStates.Free) || !Has(index, ProbeCellStates.Covered) || ZoneBelow[index] < 0)
                     return;
-                State[index] |= (byte)ProbeCellState.Free;
+                State[index] |= (byte)ProbeCellStates.Free;
                 queue.Enqueue(index);
             }
         }
@@ -341,7 +341,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     int index = column + y * stride;
                     if (covered && (grid.Solid[index] & (byte)ProbeGeometryClass.Architecture) == 0)
-                        State[index] |= (byte)ProbeCellState.Covered;
+                        State[index] |= (byte)ProbeCellStates.Covered;
                     if (IsShell(index))
                         covered = true;
                 }
@@ -370,13 +370,13 @@ namespace SashaRX.UnityMeshLab
                 if (!Zones[zone].selected)
                     continue;
                 int floorOffset = (seedLayer + 1) * grid.LayerStride;
-                int seed = FindSeed(zone, Zones[zone].bounds.center, index => grid.Solid[index] == 0 && !Has(index, ProbeCellState.Sealed) && Has(index, ProbeCellState.Covered)
+                int seed = FindSeed(zone, Zones[zone].bounds.center, index => grid.Solid[index] == 0 && !Has(index, ProbeCellStates.Sealed) && Has(index, ProbeCellStates.Covered)
                     && index >= floorOffset && (grid.Solid[index - floorOffset] & (byte)ProbeGeometryClass.Architecture) != 0
                     && HeightAboveFloor(index) == seedLayer);
                 Zones[zone].hasFreeSeed = seed >= 0;
-                if (seed >= 0 && !Has(seed, ProbeCellState.Free))
+                if (seed >= 0 && !Has(seed, ProbeCellStates.Free))
                 {
-                    State[seed] |= (byte)ProbeCellState.Free;
+                    State[seed] |= (byte)ProbeCellStates.Free;
                     queue.Enqueue(seed);
                 }
             }
@@ -401,9 +401,9 @@ namespace SashaRX.UnityMeshLab
                 if (x < 0 || y < 0 || z < 0 || x >= grid.SizeX || y >= grid.SizeY || z >= grid.SizeZ)
                     return;
                 int index = grid.Index(x, y, z);
-                if (grid.Solid[index] != 0 || Has(index, ProbeCellState.Sealed) || Has(index, ProbeCellState.Free))
+                if (grid.Solid[index] != 0 || Has(index, ProbeCellStates.Sealed) || Has(index, ProbeCellStates.Free))
                     return;
-                State[index] |= (byte)ProbeCellState.Free;
+                State[index] |= (byte)ProbeCellStates.Free;
                 queue.Enqueue(index);
             }
         }
@@ -415,7 +415,7 @@ namespace SashaRX.UnityMeshLab
             var queue = new Queue<int>();
             for (int start = 0; start < grid.Count; start++)
             {
-                if (!Has(start, ProbeCellState.Leak) || !visited.Add(start))
+                if (!Has(start, ProbeCellStates.Leak) || !visited.Add(start))
                     continue;
                 cancel.ThrowIfCancellationRequested();
                 var bounds = new Bounds(grid.Center(start), Vector3.one * grid.CellSize);
@@ -432,16 +432,16 @@ namespace SashaRX.UnityMeshLab
                     zones[ZoneBelow[index]] = zones.TryGetValue(ZoneBelow[index], out int count) ? count + 1 : 1;
                     grid.Coordinates(index, out int x, out int y, out int z);
                     for (int dz = -1; dz <= 1; dz++)
-                    for (int dy = -1; dy <= 1; dy++)
-                    for (int dx = -1; dx <= 1; dx++)
-                    {
-                        int nx = x + dx, ny = y + dy, nz = z + dz;
-                        if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
-                            continue;
-                        int next = grid.Index(nx, ny, nz);
-                        if (Has(next, ProbeCellState.Leak) && visited.Add(next))
-                            queue.Enqueue(next);
-                    }
+                        for (int dy = -1; dy <= 1; dy++)
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                int nx = x + dx, ny = y + dy, nz = z + dz;
+                                if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
+                                    continue;
+                                int next = grid.Index(nx, ny, nz);
+                                if (Has(next, ProbeCellStates.Leak) && visited.Add(next))
+                                    queue.Enqueue(next);
+                            }
                 }
                 short zone = zones.OrderByDescending(item => item.Value).First().Key;
                 var leak = new ProbeSpaceLeak { bounds = bounds, cells = cells, zone = zone >= 0 ? Zones[zone].name : zone == NoFloor ? "нет пола" : "пол без зоны" };
@@ -465,7 +465,7 @@ namespace SashaRX.UnityMeshLab
             }
             float angle = .5f * Mathf.Atan2(2f * xz, xx - zz);
             var along = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
-            var axis = new Vector3(-along.z, 0f, along.x);
+            var axis = Vector3.Cross(along, Vector3.up);
             float aMin = points.Min(point => Vector3.Dot(point - mean, along)), aMax = points.Max(point => Vector3.Dot(point - mean, along));
             float tMin = points.Min(point => Vector3.Dot(point - mean, axis)), tMax = points.Max(point => Vector3.Dot(point - mean, axis));
             float yMin = points.Min(point => point.y), yMax = points.Max(point => point.y);
@@ -482,7 +482,7 @@ namespace SashaRX.UnityMeshLab
                     var point = center + axis * (sign * k * grid.CellSize);
                     if (!grid.TryCell(point, out int cell))
                         break;
-                    if (!Has(cell, ProbeCellState.Free) || Has(cell, ProbeCellState.Leak) || ZoneBelow[cell] < 0)
+                    if (!Has(cell, ProbeCellStates.Free) || Has(cell, ProbeCellStates.Leak) || ZoneBelow[cell] < 0)
                         continue;
                     // The room floor half a metre inside, past the reveal (whose "floor" is the sill).
                     if (!grid.TryCell(point + axis * (sign * .5f), out int inside))
@@ -510,7 +510,7 @@ namespace SashaRX.UnityMeshLab
         {
             for (int k = 2; k <= 12; k++)
             {
-                if (Grid.TryCell(center + direction * (k * Grid.CellSize), out int cell) && Has(cell, ProbeCellState.Free) && !Has(cell, ProbeCellState.Leak) && ZoneBelow[cell] >= 0)
+                if (Grid.TryCell(center + direction * (k * Grid.CellSize), out int cell) && Has(cell, ProbeCellStates.Free) && !Has(cell, ProbeCellStates.Leak) && ZoneBelow[cell] >= 0)
                     return true;
             }
             return false;
@@ -553,18 +553,18 @@ namespace SashaRX.UnityMeshLab
                     bounds.Encapsulate(grid.Center(index));
                     grid.Coordinates(index, out int x, out int y, out int z);
                     for (int dz = -1; dz <= 1; dz++)
-                    for (int dy = -1; dy <= 1; dy++)
-                    for (int dx = -1; dx <= 1; dx++)
-                    {
-                        int nx = x + dx, ny = y + dy, nz = z + dz;
-                        if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
-                            continue;
-                        int next = grid.Index(nx, ny, nz);
-                        if (visited[next] || (grid.Solid[next] & (byte)ProbeGeometryClass.Glass) == 0)
-                            continue;
-                        visited[next] = true;
-                        queue.Enqueue(next);
-                    }
+                        for (int dy = -1; dy <= 1; dy++)
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                int nx = x + dx, ny = y + dy, nz = z + dz;
+                                if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
+                                    continue;
+                                int next = grid.Index(nx, ny, nz);
+                                if (visited[next] || (grid.Solid[next] & (byte)ProbeGeometryClass.Glass) == 0)
+                                    continue;
+                                visited[next] = true;
+                                queue.Enqueue(next);
+                            }
                 }
                 var window = new ProbeSpaceLeak { bounds = bounds, zone = "стекло" };
                 ClassifyOpening(window, points, glazed: true);
@@ -580,7 +580,7 @@ namespace SashaRX.UnityMeshLab
 
             bool Room(int x, int y, int z) =>
                 x >= 0 && y >= 0 && z >= 0 && x < grid.SizeX && y < grid.SizeY && z < grid.SizeZ
-                && Has(grid.Index(x, y, z), ProbeCellState.Free) && !Has(grid.Index(x, y, z), ProbeCellState.Leak);
+                && Has(grid.Index(x, y, z), ProbeCellStates.Free) && !Has(grid.Index(x, y, z), ProbeCellStates.Leak);
         }
 
         private const float MinOpening = .4f;
@@ -601,7 +601,7 @@ namespace SashaRX.UnityMeshLab
         private bool Enclosed(int index, int x, int y, int z, ProbeSpaceSettings settings)
         {
             short zone = ZoneBelow[index];
-            bool open = zone == NoFloor || !Has(index, ProbeCellState.Covered);
+            bool open = zone == NoFloor || !Has(index, ProbeCellStates.Covered);
             bool boundary = Grid.OnBoundary(x, y, z);
             if ((boundary || open) && zone >= 0 && !Zones[zone].selected || boundary && !open && zone == FloorWithoutZone)
             {
@@ -611,7 +611,7 @@ namespace SashaRX.UnityMeshLab
             if (!open && !boundary)
                 return true;
 
-            State[index] |= (byte)ProbeCellState.Leak;
+            State[index] |= (byte)ProbeCellStates.Leak;
             LeakCells++;
             if (LeakSamples.Count < settings.LeakSamples)
                 LeakSamples.Add(Grid.Center(x, y, z));
@@ -754,8 +754,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     int index = column + y * stride;
                     int below = index - stride;
-                    bool support = Collision[below] != 0 || (Has(below, ProbeCellState.Sealed) && !Has(below, ProbeCellState.Free));
-                    if (Collision[index] != 0 || !Has(index, ProbeCellState.Covered) || !support)
+                    bool support = Collision[below] != 0 || (Has(below, ProbeCellStates.Sealed) && !Has(below, ProbeCellStates.Free));
+                    if (Collision[index] != 0 || !Has(index, ProbeCellStates.Covered) || !support)
                         continue;
                     bool fits = true;
                     for (int k = 0; k < height && fits; k++)
@@ -764,7 +764,7 @@ namespace SashaRX.UnityMeshLab
                         fits = Collision[axis] == 0 && (k < step || distance[axis] >= requiredSquared);
                     }
                     if (fits)
-                        State[index] |= (byte)ProbeCellState.Standing;
+                        State[index] |= (byte)ProbeCellStates.Standing;
                 }
             });
         }
@@ -781,11 +781,11 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!Zones[zone].selected)
                     continue;
-                int seed = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellState.Standing));
+                int seed = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing));
                 Zones[zone].hasReachSeed = seed >= 0;
-                if (seed >= 0 && !Has(seed, ProbeCellState.ReachableStanding))
+                if (seed >= 0 && !Has(seed, ProbeCellStates.ReachableStanding))
                 {
-                    State[seed] |= (byte)ProbeCellState.ReachableStanding;
+                    State[seed] |= (byte)ProbeCellStates.ReachableStanding;
                     ReachZone[seed] = (short)zone;
                     queue.Enqueue(seed);
                 }
@@ -811,9 +811,9 @@ namespace SashaRX.UnityMeshLab
                         if (ny < 0 || ny >= grid.SizeY)
                             continue;
                         int next = grid.Index(nx, ny, nz);
-                        if (!Has(next, ProbeCellState.Standing) || Has(next, ProbeCellState.ReachableStanding))
+                        if (!Has(next, ProbeCellStates.Standing) || Has(next, ProbeCellStates.ReachableStanding))
                             continue;
-                        State[next] |= (byte)ProbeCellState.ReachableStanding;
+                        State[next] |= (byte)ProbeCellStates.ReachableStanding;
                         // Standing over a sealed threshold has no zone of its own: it belongs to the room the player came from.
                         ReachZone[next] = ZoneBelow[next] >= 0 ? ZoneBelow[next] : ReachZone[index];
                         queue.Enqueue(next);
@@ -830,8 +830,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     visited[index] = true;
                     ReachZone[index] = zone;
-                    if (Has(index, ProbeCellState.Free))
-                        State[index] |= (byte)ProbeCellState.Reachable;
+                    if (Has(index, ProbeCellStates.Free))
+                        State[index] |= (byte)ProbeCellStates.Reachable;
                     frontier.Add(index);
                 }
             }
@@ -860,8 +860,8 @@ namespace SashaRX.UnityMeshLab
                         return;
                     visited[index] = true;
                     ReachZone[index] = zone;
-                    if (Has(index, ProbeCellState.Free))
-                        State[index] |= (byte)ProbeCellState.Reachable;
+                    if (Has(index, ProbeCellStates.Free))
+                        State[index] |= (byte)ProbeCellStates.Reachable;
                     next.Add(index);
                 }
             }
@@ -876,14 +876,14 @@ namespace SashaRX.UnityMeshLab
             var grid = Grid;
             float radius = settings.PoseRadius / grid.CellSize;
             float radiusSquared = radius * radius;
-            bool Air(int index) => Has(index, ProbeCellState.Free) && Collision[index] == 0;
+            bool Air(int index) => Has(index, ProbeCellStates.Free) && Collision[index] == 0;
             var clearance = Distance(index => !Air(index), true, cancel);
 
             var core = new bool[grid.Count];
             var queue = new Queue<int>();
             for (int index = 0; index < grid.Count; index++)
             {
-                if (Has(index, ProbeCellState.Reachable) && clearance[index] >= radiusSquared)
+                if (Has(index, ProbeCellStates.Reachable) && clearance[index] >= radiusSquared)
                 {
                     core[index] = true;
                     queue.Enqueue(index);
@@ -915,9 +915,9 @@ namespace SashaRX.UnityMeshLab
             var toCore = Distance(index => core[index], true, cancel);
             for (int index = 0; index < grid.Count; index++)
             {
-                if (Has(index, ProbeCellState.Reachable) || !Air(index) || toCore[index] > radiusSquared || ZoneBelow[index] < 0)
+                if (Has(index, ProbeCellStates.Reachable) || !Air(index) || toCore[index] > radiusSquared || ZoneBelow[index] < 0)
                     continue;
-                State[index] |= (byte)ProbeCellState.Reachable;
+                State[index] |= (byte)ProbeCellStates.Reachable;
                 ReachZone[index] = ZoneBelow[index];
             }
         }
@@ -925,8 +925,8 @@ namespace SashaRX.UnityMeshLab
         // Reachable cells next to reachable cells of another zone (by ReachZone); grouped into connected portals.
         private void FindPortals(CancellationToken cancel)
         {
-            foreach (int index in GroupPortals(index => Has(index, ProbeCellState.Reachable), ReachZone, Portals, cancel))
-                State[index] |= (byte)ProbeCellState.Portal;
+            foreach (int index in GroupPortals(index => Has(index, ProbeCellStates.Reachable), ReachZone, Portals, cancel))
+                State[index] |= (byte)ProbeCellStates.Portal;
             FloodShell(cancel);
             GroupPortals(index => Shell[index], ZoneBelow, ShellPortals, cancel);
         }
@@ -940,7 +940,7 @@ namespace SashaRX.UnityMeshLab
             var queue = new Queue<int>();
             for (int index = 0; index < grid.Count; index++)
             {
-                if (Has(index, ProbeCellState.Free) && !Has(index, ProbeCellState.Leak))
+                if (Has(index, ProbeCellStates.Free) && !Has(index, ProbeCellStates.Leak))
                 {
                     Shell[index] = true;
                     queue.Enqueue(index);
@@ -954,7 +954,7 @@ namespace SashaRX.UnityMeshLab
                     cancel.ThrowIfCancellationRequested();
                 int index = queue.Dequeue();
                 grid.Coordinates(index, out int x, out int y, out int z);
-                if (ZoneBelow[index] == NoFloor || !Has(index, ProbeCellState.Covered) || grid.OnBoundary(x, y, z))
+                if (ZoneBelow[index] == NoFloor || !Has(index, ProbeCellStates.Covered) || grid.OnBoundary(x, y, z))
                     continue;
                 Visit(x + 1, y, z); Visit(x - 1, y, z);
                 Visit(x, y + 1, z); Visit(x, y - 1, z);
@@ -966,7 +966,7 @@ namespace SashaRX.UnityMeshLab
                 if (x < 0 || y < 0 || z < 0 || x >= grid.SizeX || y >= grid.SizeY || z >= grid.SizeZ)
                     return;
                 int index = grid.Index(x, y, z);
-                if (Shell[index] || (grid.Solid[index] & (byte)ProbeGeometryClass.Architecture) != 0 || (Has(index, ProbeCellState.Sealed) && !Has(index, ProbeCellState.Free)))
+                if (Shell[index] || (grid.Solid[index] & (byte)ProbeGeometryClass.Architecture) != 0 || (Has(index, ProbeCellStates.Sealed) && !Has(index, ProbeCellStates.Free)))
                     return;
                 Shell[index] = true;
                 queue.Enqueue(index);
@@ -1045,14 +1045,14 @@ namespace SashaRX.UnityMeshLab
                 short below = ZoneBelow[index];
                 if (below >= 0)
                 {
-                    if (Has(index, ProbeCellState.Free)) Zones[below].freeCells++;
-                    if (Has(index, ProbeCellState.Leak)) Zones[below].leakCells++;
+                    if (Has(index, ProbeCellStates.Free)) Zones[below].freeCells++;
+                    if (Has(index, ProbeCellStates.Leak)) Zones[below].leakCells++;
                 }
                 short reach = ReachZone[index];
                 if (reach >= 0)
                 {
-                    if (Has(index, ProbeCellState.Reachable)) Zones[reach].reachableCells++;
-                    if (Has(index, ProbeCellState.ReachableStanding)) Zones[reach].standingCells++;
+                    if (Has(index, ProbeCellStates.Reachable)) Zones[reach].reachableCells++;
+                    if (Has(index, ProbeCellStates.ReachableStanding)) Zones[reach].standingCells++;
                 }
             }
         }
@@ -1100,7 +1100,8 @@ namespace SashaRX.UnityMeshLab
                     size++;
                     var center = grid.Center(index);
                     float distance = (center.x - near.x) * (center.x - near.x) + (center.z - near.z) * (center.z - near.z);
-                    if (distance < nearestDistance || distance == nearestDistance && index < nearest)
+                    int order = distance.CompareTo(nearestDistance);
+                    if (order < 0 || order == 0 && index < nearest)
                     {
                         nearest = index;
                         nearestDistance = distance;

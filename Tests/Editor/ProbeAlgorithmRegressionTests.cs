@@ -89,7 +89,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void A5_RefinementKeepsNewProbeWhoseCellBelongsToNeighbour()
         {
             var space = EmptySpace(5, 4, 5);
-            space.State[space.Grid.Index(2, 1, 2)] |= (byte)ProbeCellState.ReachableStanding;
+            space.State[space.Grid.Index(2, 1, 2)] |= (byte)ProbeCellStates.ReachableStanding;
             space.ReachZone[space.Grid.Index(2, 2, 2)] = 1;
             var probes = new List<ProbeCandidate>();
             var report = Refine(space, probes, new ProbeLayoutSettings { Iterations = 1, MaxAdded = 1, UseHeights = new[] { 1.5f }, UseSpacing = 1f });
@@ -174,7 +174,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var grid = new ProbeVoxelGrid(new Bounds(size * .5f, size), 1f, 10000);
             var zones = new List<ProbeSpaceZone> { new ProbeSpaceZone { name = "A", selected = true, bounds = new Bounds(size * .5f, size) }, new ProbeSpaceZone { name = "B" } };
             var space = (ProbeSpaceAnalysis)Activator.CreateInstance(typeof(ProbeSpaceAnalysis), Flags, null, new object[] { grid, zones }, null);
-            Array.Fill(space.State, (byte)(ProbeCellState.Free | ProbeCellState.Reachable));
+            Array.Fill(space.State, (byte)(ProbeCellStates.Free | ProbeCellStates.Reachable));
             Array.Fill(space.ReachZone, (short)0);
             return space;
         }

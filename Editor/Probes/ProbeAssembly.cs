@@ -107,17 +107,17 @@ namespace SashaRX.UnityMeshLab
             {
                 var center = Vector3Int.FloorToInt(position / _cell);
                 for (int x = -1; x <= 1; x++)
-                for (int y = -1; y <= 1; y++)
-                for (int z = -1; z <= 1; z++)
-                {
-                    if (!_cells.TryGetValue(center + new Vector3Int(x, y, z), out var list))
-                        continue;
-                    foreach (var (other, index) in list)
-                    {
-                        if ((other - position).sqrMagnitude < distance * distance)
-                            yield return index;
-                    }
-                }
+                    for (int y = -1; y <= 1; y++)
+                        for (int z = -1; z <= 1; z++)
+                        {
+                            if (!_cells.TryGetValue(center + new Vector3Int(x, y, z), out var list))
+                                continue;
+                            foreach (var (other, index) in list)
+                            {
+                                if ((other - position).sqrMagnitude < distance * distance)
+                                    yield return index;
+                            }
+                        }
             }
         }
     }

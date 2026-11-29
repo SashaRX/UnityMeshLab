@@ -75,16 +75,16 @@ namespace SashaRX.UnityMeshLab
 
         public Vector3 Center(int x, int y, int z) => Aligned ? LocalCenter(x, y, z) : Rotation * LocalCenter(x, y, z);
 
-        public Vector3 ToLocal(Vector3 world) => Aligned ? world : Inverse * world;
-
-        // A direction in the grid's axes (e.g. between two cells) in the world.
-        public Vector3 ToWorldDirection(Vector3 local) => Aligned ? local : Rotation * local;
-
         public Vector3 Center(int index)
         {
             Coordinates(index, out int x, out int y, out int z);
             return Center(x, y, z);
         }
+
+        public Vector3 ToLocal(Vector3 world) => Aligned ? world : Inverse * world;
+
+        // A direction in the grid's axes (e.g. between two cells) in the world.
+        public Vector3 ToWorldDirection(Vector3 local) => Aligned ? local : Rotation * local;
 
         public bool TryCell(Vector3 position, out int index)
         {
@@ -198,12 +198,12 @@ namespace SashaRX.UnityMeshLab
             float half = grid.CellSize * .5f + BoxPadding;
 
             for (int y = y0; y <= y1; y++)
-            for (int z = z0; z <= z1; z++)
-            for (int x = x0; x <= x1; x++)
-            {
-                if (TriangleOverlapsBox(grid.LocalCenter(x, y, z), half, triangle.a, triangle.b, triangle.c))
-                    visit(triangleIndex, grid.Index(x, y, z));
-            }
+                for (int z = z0; z <= z1; z++)
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        if (TriangleOverlapsBox(grid.LocalCenter(x, y, z), half, triangle.a, triangle.b, triangle.c))
+                            visit(triangleIndex, grid.Index(x, y, z));
+                    }
         }
 
         private static int CellOf(ProbeVoxelGrid grid, float value, int axis) => Mathf.FloorToInt((value - grid.Origin[axis]) / grid.CellSize);

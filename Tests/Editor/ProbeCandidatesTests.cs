@@ -70,7 +70,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var geometry = scene.Build();
             foreach (var candidate in Accepted(candidates))
             {
-                Assert.IsTrue(space.Grid.TryCell(candidate.position, out int index) && space.Has(index, ProbeCellState.Reachable), candidate.reason);
+                Assert.IsTrue(space.Grid.TryCell(candidate.position, out int index) && space.Has(index, ProbeCellStates.Reachable), candidate.reason);
                 Assert.IsTrue(geometry.Nearest(candidate.position, 5f, out var hit));
                 Assert.GreaterOrEqual(hit.distance, .05f, candidate.reason);
             }

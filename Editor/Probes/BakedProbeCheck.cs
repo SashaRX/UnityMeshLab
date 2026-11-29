@@ -65,12 +65,12 @@ namespace SashaRX.UnityMeshLab
             for (int t = 0; t + 3 < indices.Length; t += 4)
             {
                 for (int a = 0; a < 4; a++)
-                for (int b = 0; b < 4; b++)
-                {
-                    int from = Original(indices[t + a]), to = Original(indices[t + b]);
-                    if (a != b && from >= 0 && to >= 0 && !neighbours[from].Contains(to))
-                        neighbours[from].Add(to);
-                }
+                    for (int b = 0; b < 4; b++)
+                    {
+                        int from = Original(indices[t + a]), to = Original(indices[t + b]);
+                        if (a != b && from >= 0 && to >= 0 && !neighbours[from].Contains(to))
+                            neighbours[from].Add(to);
+                    }
             }
             return neighbours;
         }
@@ -99,20 +99,20 @@ namespace SashaRX.UnityMeshLab
                 float best = MatchDistance;
                 var center = Cell(finding.position);
                 for (int x = -1; x <= 1; x++)
-                for (int y = -1; y <= 1; y++)
-                for (int z = -1; z <= 1; z++)
-                {
-                    if (!cells.TryGetValue(center + new Vector3Int(x, y, z), out var list))
-                        continue;
-                    foreach (var (position, group, index) in list)
-                    {
-                        float distance = (position - finding.position).magnitude;
-                        if (distance > best)
-                            continue;
-                        best = distance;
-                        (finding.group, finding.groupIndex, finding.shift) = (group, index, distance);
-                    }
-                }
+                    for (int y = -1; y <= 1; y++)
+                        for (int z = -1; z <= 1; z++)
+                        {
+                            if (!cells.TryGetValue(center + new Vector3Int(x, y, z), out var list))
+                                continue;
+                            foreach (var (position, group, index) in list)
+                            {
+                                float distance = (position - finding.position).magnitude;
+                                if (distance > best)
+                                    continue;
+                                best = distance;
+                                (finding.group, finding.groupIndex, finding.shift) = (group, index, distance);
+                            }
+                        }
             }
 
             static Vector3Int Cell(Vector3 position) => Vector3Int.FloorToInt(position / MatchDistance);
