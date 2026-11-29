@@ -310,17 +310,20 @@ namespace SashaRX.UnityMeshLab
 
         public static ProbeJsonRead Read(string path, Action<string> deserialize)
         {
-            if (!File.Exists(path))
-                return ProbeJsonRead.Missing;
+            // Read, not asked about first: File.Exists answers false for a file there is no access to.
             try
             {
                 deserialize(File.ReadAllText(path));
                 return ProbeJsonRead.Read;
             }
+            catch (Exception error) when (error is FileNotFoundException || error is DirectoryNotFoundException)
+            {
+                return ProbeJsonRead.Missing;
+            }
             catch (Exception error) when (error is ArgumentException || error is InvalidDataException || error is FormatException)
             {
-                SetAside(path, error);
-                return ProbeJsonRead.Damaged;
+                // Not moved (held by another program): still in the way, so the first save keeps it.
+                return SetAside(path, error) ? ProbeJsonRead.Damaged : ProbeJsonRead.Unreadable;
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
@@ -332,16 +335,21 @@ namespace SashaRX.UnityMeshLab
         // Moves a file that could not be read out of the way of a write, as .unread. Throws when it still cannot be moved.
         public static void KeepAside(string path)
         {
-            if (!File.Exists(path))
-                return;
             string kept = path + ".unread";
             if (File.Exists(kept))
                 kept += "." + Guid.NewGuid().ToString("N");
-            File.Move(path, kept);
+            try
+            {
+                File.Move(path, kept);
+            }
+            catch (Exception error) when (error is FileNotFoundException || error is DirectoryNotFoundException)
+            {
+                return;
+            }
             UvtLog.Warn($"Light probes: {path} could not be read earlier and was kept as {kept}.");
         }
 
-        private static void SetAside(string path, Exception error)
+        private static bool SetAside(string path, Exception error)
         {
             string corrupt = path + ".corrupt";
             if (File.Exists(corrupt))
@@ -350,10 +358,12 @@ namespace SashaRX.UnityMeshLab
             {
                 File.Move(path, corrupt);
                 UvtLog.Warn($"Light probes: damaged JSON moved to {corrupt}: {error.Message}");
+                return true;
             }
             catch (Exception moveError) when (moveError is IOException || moveError is UnauthorizedAccessException)
             {
                 UvtLog.Error($"Light probes: could not move the damaged JSON {path}: {moveError.Message}");
+                return false;
             }
         }
 
