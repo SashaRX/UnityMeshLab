@@ -408,7 +408,10 @@ namespace SashaRX.UnityMeshLab
             finally { if (copy != null) Object.DestroyImmediate(copy); }
         }
 
-        const float CornerValueTolerance = 1e-5f;
+        // Unity's import merges UV values closer than about 1e-3 on one point (see
+        // FbxSourceDocument.PreserveSmallUvSeams), so a result that came from an import holds
+        // one of them where the file, on points of their own, holds each: twice that is one value.
+        const float CornerValueTolerance = 2e-3f;
 
         // A mesh's vertex channels: those a save writes (UVs, colours) and those the import derives.
         sealed class CornerChannels
@@ -445,9 +448,10 @@ namespace SashaRX.UnityMeshLab
                 return null;
             }
 
-            // Two vertices alike in every channel, the derived ones included.
+            // Two vertices with the same values in every channel, the derived ones included.
+            // Exactly the same: nearby values on separate points are a seam the file keeps.
             internal bool Alike(int a, int b)
-                => written.All(c => Close(c.values[a], c.values[b])) && derived.All(values => Close(values[a], values[b]));
+                => written.All(c => c.values[a].Equals(c.values[b])) && derived.All(values => values[a].Equals(values[b]));
 
             static bool Close(Vector4 a, Vector4 b)
                 => Mathf.Abs(a.x - b.x) <= CornerValueTolerance && Mathf.Abs(a.y - b.y) <= CornerValueTolerance
