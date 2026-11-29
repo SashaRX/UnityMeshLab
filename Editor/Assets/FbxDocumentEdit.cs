@@ -254,19 +254,22 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Joins the coincident control points of each of <paramref name="meshes"/> that share a
+        /// Joins the coincident control points of each mesh of <paramref name="ordinals"/> that share a
         /// corner with the same values (see <see cref="FbxPolygonSplitFile.ApplyPointJoins"/>):
-        /// a Weld made in Unity, kept in the file. The scene is replaced: mesh wrappers taken
-        /// before the call no longer belong to it. Returns how many points were joined.
+        /// a Weld made in Unity, kept in the file. The meshes are named by their ordinal in
+        /// <see cref="Meshes"/>: the scene is replaced, so mesh wrappers taken before the call no
+        /// longer belong to it. Returns the points joined in each mesh, by ordinal.
         /// </summary>
-        internal int JoinWeldedPoints(ICollection<FbxMesh> meshes, bool mergeEdges)
+        internal Dictionary<int, int> JoinWeldedPoints(IEnumerable<int> ordinals, bool mergeEdges)
         {
-            var plans = new Dictionary<int, bool>();
-            for (int ordinal = 0; ordinal < Meshes.Count; ++ordinal)
-                if (meshes.Contains(Meshes[ordinal])) plans.Add(ordinal, true);
-            if (plans.Count == 0) return 0;
-            int joined = 0;
-            EditTopology(plans, (path, named) => joined = FbxPolygonSplitFile.ApplyPointJoins(path, named.Keys, mergeEdges));
+            var plans = ordinals.Where(o => o >= 0 && o < Meshes.Count).Distinct().ToDictionary(o => o, o => o);
+            var joined = new Dictionary<int, int>();
+            if (plans.Count == 0) return joined;
+            EditTopology(plans, (path, named) => {
+                var perMesh = new Dictionary<string, int>();
+                FbxPolygonSplitFile.ApplyPointJoins(path, named.Keys, mergeEdges, perMesh);
+                foreach (var mesh in perMesh) joined[named[mesh.Key]] = mesh.Value;
+            });
             return joined;
         }
 

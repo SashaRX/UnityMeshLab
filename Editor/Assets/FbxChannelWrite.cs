@@ -1613,7 +1613,7 @@ namespace SashaRX.UnityMeshLab
         // deformers keeps its points, and the import brings its vertices back unwelded.
         static int JoinWeldedPoints(FbxSourceDocument document, List<string> names, Dictionary<string, Tagged> tagged, string file)
         {
-            var meshes = new List<Autodesk.Fbx.FbxMesh>();
+            var ordinals = new Dictionary<int, string>();
             foreach (string name in names)
             {
                 if (!tagged.TryGetValue(name, out var tag) || tag.ambiguous)
@@ -1621,25 +1621,25 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Warn($"[FBX Export] '{name}': its mesh in '{file}' cannot be told apart, so the Weld is not written; the import keeps its vertices apart.");
                     continue;
                 }
-                var mesh = document.Meshes[tag.ordinal];
-                if (FbxStructureEdit.HasDeformers(mesh))
+                if (FbxStructureEdit.HasDeformers(document.Meshes[tag.ordinal]))
                 {
                     UvtLog.Warn($"[FBX Export] '{name}': the mesh has deformers (skin or blend shapes), so the Weld is not written into '{file}'.");
                     continue;
                 }
-                meshes.Add(mesh);
+                ordinals[tag.ordinal] = name;
             }
-            if (meshes.Count == 0) return 0;
+            if (ordinals.Count == 0) return 0;
             var order = document.Meshes.Select(m => m.GetName()).ToArray();
             // A Weld by position keeps hard edges: two sides it makes one take the hard edge.
-            int joined = document.JoinWeldedPoints(meshes, WeldSettings.Mode == WeldMode.ByPosition);
+            // The join replaces the scene, so the meshes are named by ordinal, not by wrapper.
+            var joined = document.JoinWeldedPoints(ordinals.Keys, WeldSettings.Mode == WeldMode.ByPosition);
             if (!order.SequenceEqual(document.Meshes.Select(m => m.GetName())))
                 throw new InvalidOperationException("FBX mesh order changed while joining welded points; nothing was written.");
-            if (joined == 0)
-                UvtLog.Warn($"[FBX Export] The Weld of {string.Join(", ", meshes.Select(m => $"'{m.GetName()}'"))} is not kept in '{file}': " +
+            foreach (var mesh in ordinals.Where(o => !joined.TryGetValue(o.Key, out int points) || points == 0))
+                UvtLog.Warn($"[FBX Export] The Weld of '{mesh.Value}' is not kept in '{file}': " +
                     "its points cannot be joined (a seam's edge smoothing differs, which Weld mode By Position resolves, " +
                     "a point would repeat in a polygon, or a per-point value differs). The import keeps the vertices apart.");
-            return joined;
+            return joined.Values.Sum();
         }
 
         static int PrepareSeamSplits(FbxSourceDocument document, List<Donor> donors, Dictionary<string, Tagged> tagged)
