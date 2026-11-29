@@ -154,8 +154,9 @@ namespace SashaRX.UnityMeshLab
         // The editor's update and delayed calls are static: the tab joins and leaves them here.
         static void Updates(EditorApplication.CallbackFunction step, bool on)
         {
+            // Never twice: joining again while already in is one subscription.
+            EditorApplication.update -= step;
             if (on) EditorApplication.update += step;
-            else EditorApplication.update -= step;
         }
 
         // A run starts after the GUI event that asked for it, outside its layout.
@@ -619,9 +620,10 @@ namespace SashaRX.UnityMeshLab
         // ── The draft: the probes of a result taken into a ProbeDraft, edited in the Scene view and written to a LightProbeGroup.
         // The draft is the scene's own, saved under Library/ after every change. Only Write changes the scene. ──
 
-        static readonly string[] OriginNames = { "from the calculation", "from the calculation, moved", "added by hand", "from a group" };
+        static readonly string[] OriginNames = { "from the calculation", "added by hand", "from the calculation, moved", "from a group" };
 
         const double SaveRetrySeconds = 2.0;
+        const double OverlapSeconds = 1.0;
 
         ProbeDraft draft;
         // The scene the draft was loaded for: two unsaved scenes, one after the other, share an empty path.
@@ -639,7 +641,7 @@ namespace SashaRX.UnityMeshLab
         bool draftMessageIsError, editDraft, saveScheduled, saveFailed;
         // Drafts whose file could not be written, the current one or one of a scene already left: kept until a retry writes them.
         readonly List<ProbeDraft> unsaved = new List<ProbeDraft>();
-        double retryAt;
+        double retryAt, overlapAt;
 
         // Undo's callback is a static delegate: the tab joins and leaves it here.
         static void UndoRedo(Undo.UndoRedoCallback callback, bool on)
@@ -658,6 +660,9 @@ namespace SashaRX.UnityMeshLab
         {
             UndoRedo(OnUndoRedo, false);
             editDraft = false;
+            // An unsaved scene's draft has no file: it stays here for the tab's return to the same scene.
+            if (draft != null && string.IsNullOrEmpty(draft.scenePath))
+                return;
             var held = draft;
             draft = null;
             LetGo(held);
@@ -689,6 +694,8 @@ namespace SashaRX.UnityMeshLab
             var old = draft;
             draft = null;
             LetGo(old);
+            // The delayed save still waiting was the old draft's: a change to the new one asks for its own.
+            saveScheduled = false;
             // The scene's draft may be one still waiting for its file: the edits are there, not on disk.
             draft = unsaved.Find(waiting => waiting != null && !string.IsNullOrEmpty(path) && waiting.scenePath == path);
             if (draft == null)
@@ -789,7 +796,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The draft is drawn in the Scene view instead of the result.
-        bool ShowsDraft => draft != null && draft.probes.Count > 0 && (state.showDraft || result == null);
+        // An emptied draft still being edited stays in the Scene view: the next Ctrl+click puts its first probe.
+        bool ShowsDraft => draft != null && (draft.probes.Count > 0 ? state.showDraft || result == null : editDraft);
 
         bool CanTakeResult => run == null && result != null && draft != null && runScene == SceneManager.GetActiveScene()
             && draft.scenePath == runScene.path && result.Accepted.Any();
@@ -824,9 +832,10 @@ namespace SashaRX.UnityMeshLab
                     EditorStyles.wordWrappedMiniLabel);
 
             DrawDraftSources(running);
+            if (draft.probes.Count > 0 || editDraft)
+                DrawDraftEditing();
             if (draft.probes.Count > 0)
             {
-                DrawDraftEditing();
                 DrawDraftIssues();
                 DrawWrite(running);
             }
@@ -860,7 +869,7 @@ namespace SashaRX.UnityMeshLab
                         DraftChanged();
                     }
                 }
-                using (new EditorGUI.DisabledScope(draft.probes.Count == 0))
+                using (new EditorGUI.DisabledScope(draft.probes.Count == 0 && draft.deleted.Count == 0))
                 {
                     if (GUILayout.Button(new GUIContent("Clear", "Remove every probe and every place kept empty from the draft (Undo brings them back)."), GUILayout.Width(60)))
                     {
@@ -958,8 +967,11 @@ namespace SashaRX.UnityMeshLab
             string targetError = TargetError(writeTarget);
             if (targetError != null)
                 EditorGUILayout.HelpBox(targetError, MessageType.Error);
-            if (overlapping == null || overlapVersion != draft.version || overlapTarget != writeTarget)
+            // Another group may be moved or switched on meanwhile: looked for again every second, not only when the draft changes.
+            bool stale = Event.current.type == EventType.Layout && EditorApplication.timeSinceStartup > overlapAt + OverlapSeconds;
+            if (overlapping == null || overlapVersion != draft.version || overlapTarget != writeTarget || stale)
             {
+                overlapAt = EditorApplication.timeSinceStartup;
                 overlapping = ProbeDraft.Overlapping(SceneManager.GetActiveScene(), draft.Area(), writeTarget);
                 overlapVersion = draft.version;
                 overlapTarget = writeTarget;
