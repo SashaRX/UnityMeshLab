@@ -244,6 +244,9 @@ namespace SashaRX.UnityMeshLab
             problems = value != null ? ProbeResultSummary.Problems(value.Layout.Points, new ProbeLayoutSettings().LeakThreshold) : null;
             roomNotes = value != null ? ProbeResultSummary.RoomNotes(value) : null;
             roleCounts = value != null ? ProbeResultSummary.CountByRole(value.Candidates) : null;
+            // The draft's checks go by the run's space and geometry.
+            issuesVersion = -1;
+            draftReport = null;
         }
 
         Dictionary<string, Bounds> Zones()
@@ -519,7 +522,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // One line and one button that walks through the places: each press shows the next one.
-        void StepRow(string key, string text, IReadOnlyList<Vector3> places)
+        void StepRow(string key, string text, IReadOnlyList<Vector3> places, Action<int> shown = null)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -528,6 +531,7 @@ namespace SashaRX.UnityMeshLab
                 if (GUILayout.Button(new GUIContent("Show ›", places.Count > 1 ? $"Next place: {at % places.Count + 1} of {places.Count}" : "Frame it in the Scene view"),
                         EditorStyles.miniButton, GUILayout.Width(64)))
                 {
+                    shown?.Invoke(at % places.Count);
                     Frame(places[at % places.Count]);
                     cursor[key] = at + 1;
                 }
@@ -581,7 +585,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             if (state.compareReference)
                 DrawReference();
-            DrawProblemPoints();
+            DrawProblemPoints(result.Layout);
             if (selected >= 0 && selected < candidates.Count)
             {
                 var probe = candidates[selected];
@@ -592,10 +596,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Only the problem points: outside the probes (orange) and above the behind-the-wall threshold (red).
-        void DrawProblemPoints()
+        static void DrawProblemPoints(ProbeLayoutReport layout)
         {
             float threshold = new ProbeLayoutSettings().LeakThreshold;
-            foreach (var point in result.Layout.Points)
+            foreach (var point in layout.Points)
             {
                 if (!ProbeResultSummary.IsProblem(point, threshold))
                     continue;
@@ -630,7 +634,11 @@ namespace SashaRX.UnityMeshLab
         Scene draftScene;
         readonly List<int> draftSelection = new List<int>();
         // Probes with a remark (a duplicate), by index; worked out again when the draft changes.
-        readonly Dictionary<int, string> draftIssues = new Dictionary<int, string>();
+        Dictionary<int, ProbeDraftIssue> draftIssues = new Dictionary<int, ProbeDraftIssue>();
+        // The coverage of the draft as it was at the press of the button; gone with the next change to the draft.
+        ProbeLayoutReport draftReport;
+        List<ProbeRoomProblems> draftProblems;
+        bool showDraftProblems;
         int issuesVersion = -1;
         LightProbeGroup writeTarget;
         string newGroupName = "";
@@ -741,6 +749,7 @@ namespace SashaRX.UnityMeshLab
             draftSelection.Clear();
             draftIssues.Clear();
             issuesVersion = -1;
+            draftReport = null;
             overlapVersion = -1;
             writeTarget = null;
             // The findings are of the scene that was open.
@@ -950,7 +959,7 @@ namespace SashaRX.UnityMeshLab
                 int index = draftSelection[0];
                 var probe = draft.probes[index];
                 EditorGUILayout.HelpBox($"Selected probe: {OriginNames[(int)probe.origin]}{(probe.pinned ? ", pinned" : "")}.\n{probe.reason}"
-                    + (draftIssues.TryGetValue(index, out string issue) ? "\nRemark: " + issue : ""), MessageType.None);
+                    + (draftIssues.TryGetValue(index, out var issue) ? "\nRemark: " + issue.text : ""), MessageType.None);
             }
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -969,14 +978,69 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // The run whose space and geometry the draft's probes are checked against: this scene's, calculated in one piece.
+        // Rooms calculated one at a time leave only the last room's space.
+        bool ChecksHaveRun => result != null && result.Rooms == null && result.Analysis != null && result.Geometry != null && runScene == draftScene;
+
         void DrawDraftIssues()
         {
             UpdateIssues();
+            if (!ChecksHaveRun)
+                EditorGUILayout.LabelField(result != null && result.Rooms != null && runScene == draftScene
+                        ? "The rooms were calculated one at a time: only duplicates are looked for in the draft. The other checks need the zones calculated together."
+                        : "Only duplicates are looked for now. After Calculate for these zones the draft is also checked for probes inside a model, too close to a "
+                          + "surface and where the player cannot be, and its coverage can be measured.", EditorStyles.wordWrappedMiniLabel);
             if (draftIssues.Count == 0)
+                EditorGUILayout.LabelField("The draft's probes: no problems found.", EditorStyles.miniLabel);
+            foreach (var kind in draftIssues.GroupBy(pair => pair.Value.kind).OrderBy(group => group.Key))
+            {
+                var indices = kind.Select(pair => pair.Key).OrderBy(index => index).ToList();
+                StepRow("draft/" + kind.Key, $"{indices.Count} {ProbeDraftChecks.KindNames[(int)kind.Key]} (a red ring in the Scene view). {ProbeDraftChecks.KindAdvice[(int)kind.Key]}",
+                    indices.Select(index => draft.probes[index].position).ToList(), at =>
+                    {
+                        draftSelection.Clear();
+                        draftSelection.Add(indices[at]);
+                    });
+            }
+            if (!ChecksHaveRun)
                 return;
-            var indices = draftIssues.Keys.OrderBy(index => index).ToList();
-            StepRow("draft/duplicates", $"Duplicates: {indices.Count} (a red ring in the Scene view). A probe on top of another gives nothing; delete one of the two.",
-                indices.Select(index => draft.probes[index].position).ToList());
+            if (GUILayout.Button(new GUIContent("Measure the Draft's Coverage", "As in the calculation: is every place the player can be at inside the probes, and is light "
+                    + "from behind a wall mixed in. Measured against the geometry of the last Calculate; nothing is added or removed.")))
+                MeasureDraft();
+            if (draftReport == null)
+                return;
+            if (draftProblems.Count == 0)
+            {
+                EditorGUILayout.LabelField($"Coverage: all {draftReport.Points.Count} places the player can be at are inside the probes, no light from behind a wall.",
+                    EditorStyles.wordWrappedMiniLabel);
+                return;
+            }
+            showDraftProblems = EditorGUILayout.Foldout(showDraftProblems, new GUIContent(
+                $"Coverage: outside the probes {draftReport.Outside}, light from behind a wall {draftReport.Leaking}, of {draftReport.Points.Count} places",
+                "Orange dots in the scene are outside the probes (an object there is lit worse), red ones have light from behind a wall mixed in."), true);
+            if (!showDraftProblems)
+                return;
+            EditorGUI.indentLevel++;
+            foreach (var room in draftProblems)
+            {
+                var parts = new List<string>();
+                if (room.Outside > 0)
+                    parts.Add($"outside the probes {room.Outside}");
+                if (room.Leaking > 0)
+                    parts.Add($"light from behind a wall {room.Leaking} (up to {room.MaxLeak:0.00})");
+                StepRow("draft/problem/" + room.Room, $"{room.Room}: {string.Join(", ", parts)}", room.Places);
+            }
+            EditorGUI.indentLevel--;
+        }
+
+        void MeasureDraft()
+        {
+            draftReport = ProbeLayout.Measure(result.Analysis, result.Geometry, result.Sources, ProbeDraftChecks.AsCandidates(draft.probes, result.Candidates),
+                new ProbeLayoutSettings(), Lightmapping.Tetrahedralize);
+            draftProblems = ProbeResultSummary.Problems(draftReport.Points, new ProbeLayoutSettings().LeakThreshold);
+            showDraftProblems = true;
+            state.showDraft = true;
+            SceneView.RepaintAll();
         }
 
         void UpdateIssues()
@@ -984,12 +1048,10 @@ namespace SashaRX.UnityMeshLab
             if (issuesVersion == draft.version)
                 return;
             issuesVersion = draft.version;
-            draftIssues.Clear();
-            foreach (var (_, b, distance) in ProbeAssembly.Duplicates(draft.probes.Select(probe => probe.position).ToList()))
-            {
-                if (!draftIssues.ContainsKey(b))
-                    draftIssues.Add(b, $"a duplicate, {distance * 100f:0.#} cm from another probe");
-            }
+            // Measured for the probes as they were.
+            draftReport = null;
+            var positions = draft.probes.Select(probe => probe.position).ToList();
+            draftIssues = ChecksHaveRun ? ProbeDraftChecks.Issues(positions, result.Analysis, result.Geometry) : ProbeDraftChecks.Issues(positions, null, null);
         }
 
         void DrawWrite(bool running)
@@ -1216,6 +1278,17 @@ namespace SashaRX.UnityMeshLab
             if (editDraft && e.type == EventType.Layout)
                 HandleUtility.AddDefaultControl(GUIUtility.GetControlID(FocusType.Passive));
             UpdateIssues();
+
+            if (draftReport != null && e.type == EventType.Repaint)
+            {
+                if (state.showLinks)
+                {
+                    Handles.color = new Color(1f, .92f, .4f, .35f);
+                    foreach (var (a, b) in draftReport.Edges)
+                        Handles.DrawLine(a, b);
+                }
+                DrawProblemPoints(draftReport);
+            }
 
             var forward = sv.camera.transform.forward;
             for (int i = 0; i < draft.probes.Count; i++)
