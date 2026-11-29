@@ -313,10 +313,12 @@ namespace SashaRX.UnityMeshLab
             if (layers == null) return 0;
             var target = JoinTargets(positions, layers, points, pointCount, out int[] sources);
             if (sources.Length == pointCount || HoldsPointTwice(points, next, target)) return 0;
+            var edgeJoin = PlanEdgeJoin(mesh, points, next, target);
+            if (EdgeValuesConflict(mesh, edgeJoin)) return 0;
 
             RemapArray(vertices, sources, pointCount, false);
             SetInts(polygonNode, encoded.Select(v => v < 0 ? ~target[~v] : target[v]).ToArray());
-            JoinPointEdges(mesh, points, next, target);
+            JoinPointEdges(mesh, edgeJoin, points.Length);
             foreach (var layer in mesh.children.Where(n => n.name.StartsWith(LayerElementPrefix, StringComparison.Ordinal)))
                 SplitPointLayer(layer, sources, pointCount);
             return pointCount - sources.Length;
@@ -496,35 +498,71 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // The edge table after a join: the entries kept, the old entry each came from, and for
+        // each entry dropped (a side two joined points made one) the kept entry of that side.
+        sealed class EdgeJoin
+        {
+            internal Node edgesNode;
+            internal int oldCount;
+            internal readonly List<int> edges = new List<int>();
+            internal readonly List<int> sources = new List<int>();
+            internal readonly List<(int dropped, int kept)> merged = new List<(int, int)>();
+        }
+
+        static Node[] EdgeLayers(Node mesh) => mesh.children.Where(n => n.name.StartsWith(LayerElementPrefix, StringComparison.Ordinal)
+            && n.Child(MappingTypeName)?.Text == ByEdgeMapping).ToArray();
+
         // The edge table keeps its first entry for each side; a side two joined points made one
-        // drops its later entries, and the edge-mapped layers follow the entries kept.
-        static void JoinPointEdges(Node mesh, int[] points, int[] next, int[] target)
+        // drops its later entries. A side the file lists more than once keeps its entries.
+        static EdgeJoin PlanEdgeJoin(Node mesh, int[] points, int[] next, int[] target)
         {
             var edgesNode = mesh.Child(EdgesName);
-            var layers = mesh.children.Where(n => n.name.StartsWith(LayerElementPrefix, StringComparison.Ordinal)
-                && n.Child(MappingTypeName)?.Text == ByEdgeMapping).ToArray();
             if (edgesNode == null)
             {
-                if (layers.Length > 0) throw new IOException("FBX edge-mapped data has no edge table.");
-                return;
+                if (EdgeLayers(mesh).Length > 0) throw new IOException("FBX edge-mapped data has no edge table.");
+                return null;
             }
             var oldEdges = IntArray(edgesNode);
+            var join = new EdgeJoin { edgesNode = edgesNode, oldCount = oldEdges.Length };
             var listed = new HashSet<(int, int)>();
-            var joined = new HashSet<(int, int)>();
-            var edges = new List<int>();
-            var sources = new List<int>();
+            var keptBySide = new Dictionary<(int, int), int>();
             for (int e = 0; e < oldEdges.Length; ++e)
             {
                 int c = oldEdges[e];
                 if (c < 0 || c >= points.Length) throw new IOException("FBX has an invalid edge index.");
-                // A side the file lists more than once keeps its entries; only sides the join made one drop.
                 bool repeat = !listed.Add(Edge(points[c], points[next[c]]));
-                if (!joined.Add(Edge(target[points[c]], target[points[next[c]]])) && !repeat) continue;
-                edges.Add(c); sources.Add(e);
+                var side = Edge(target[points[c]], target[points[next[c]]]);
+                if (!repeat && keptBySide.TryGetValue(side, out int kept))
+                {
+                    join.merged.Add((e, kept));
+                    continue;
+                }
+                keptBySide.TryAdd(side, e);
+                join.edges.Add(c); join.sources.Add(e);
             }
+            return join;
+        }
+
+        // An edge-mapped value (smoothing, crease, visibility) that differs between two sides the
+        // join makes one would lose one of them: the file keeps its points instead.
+        static bool EdgeValuesConflict(Node mesh, EdgeJoin join)
+        {
+            if (join == null || join.merged.Count == 0) return false;
+            var values = new List<JoinLayer>();
+            foreach (var layer in EdgeLayers(mesh))
+                if (!TryJoinLayers(layer, false, join.oldCount, values)) return true;
+            foreach (var (dropped, kept) in join.merged)
+                if (values.Any(v => !v.Same(dropped, kept))) return true;
+            return false;
+        }
+
+        static void JoinPointEdges(Node mesh, EdgeJoin join, int cornerCount)
+        {
+            if (join == null) return;
             var plan = new FbxPolygonSplit();
-            foreach (var layer in layers) RemapLayer(layer, plan, points.Length, 0, sources.ToArray(), oldEdges.Length);
-            SetInts(edgesNode, edges.ToArray());
+            var sources = join.sources.ToArray();
+            foreach (var layer in EdgeLayers(mesh)) RemapLayer(layer, plan, cornerCount, 0, sources, join.oldCount);
+            SetInts(join.edgesNode, join.edges.ToArray());
         }
 
         static void SplitPointLayer(Node layer, int[] sources, int oldCount)
