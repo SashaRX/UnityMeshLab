@@ -24,6 +24,10 @@ namespace SashaRX.UnityMeshLab
             public int Skipped;
         }
 
+        // By the project's scene rules: the hand-placed reference probes stay out, the player's layer is the rules'.
+        public static Result Capture(Scene scene, Bounds region, ProbeSceneRules rules) =>
+            Capture(scene, region, ProbeSceneCapture.ReferenceRoot(scene, rules), rules.playerLayer);
+
         public static Result Capture(Scene scene, Bounds region, Transform excluded, int playerLayer)
         {
             var triangles = new List<ProbeTriangle>();
