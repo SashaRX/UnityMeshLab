@@ -1,0 +1,314 @@
+// ProbeDraft.cs — the probes between a calculation and a LightProbeGroup: edited by hand (Undo works on this object) and
+// kept per scene under Library/. A recalculation replaces only the generated probes nobody touched: added, moved, imported
+// and pinned probes stay, and a place a probe was deleted from stays empty.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal enum ProbeDraftOrigin
+    {
+        Generated,
+        Added,
+        Moved,
+        Imported,
+    }
+
+    [Serializable]
+    internal sealed class ProbeDraftEntry
+    {
+        public Vector3 position;
+        // Where the generator put it: a generated probe the user deleted or moved is not brought back by a recalculation.
+        public Vector3 generatedAt;
+        public ProbeCandidatePurpose purpose;
+        public ProbeDraftOrigin origin;
+        public bool pinned;
+        public string zone;
+        public string reason;
+    }
+
+    internal sealed class ProbeDraft : ScriptableObject
+    {
+        // A recalculated probe this close to a kept one, to the original place of a moved one or to a deleted one is not added.
+        public const float SameSpot = .1f;
+
+        public string scenePath;
+        public List<ProbeDraftEntry> probes = new List<ProbeDraftEntry>();
+        public List<Vector3> deleted = new List<Vector3>();
+        // Bumped on every change, so cached checks know when to run again.
+        [NonSerialized] public int version;
+
+        public static ProbeDraft Create(string scenePath)
+        {
+            var draft = CreateInstance<ProbeDraft>();
+            draft.hideFlags = HideFlags.DontSave;
+            draft.scenePath = scenePath;
+            return draft;
+        }
+
+        public int Count(ProbeDraftOrigin origin) => probes.Count(probe => probe.origin == origin);
+
+        // Returns how many generated probes came in.
+        public int TakeResult(IEnumerable<ProbeCandidate> result)
+        {
+            var kept = probes.Where(probe => probe.origin != ProbeDraftOrigin.Generated || probe.pinned).ToList();
+            var fresh = new List<ProbeDraftEntry>();
+            foreach (var candidate in result)
+            {
+                var at = candidate.position;
+                if (kept.Any(probe => Near(probe.position, at) || probe.origin == ProbeDraftOrigin.Moved && Near(probe.generatedAt, at)) || deleted.Any(spot => Near(spot, at)))
+                    continue;
+                fresh.Add(new ProbeDraftEntry
+                {
+                    position = at, generatedAt = at, purpose = candidate.purpose, origin = ProbeDraftOrigin.Generated, zone = candidate.zone, reason = candidate.reason,
+                });
+            }
+            probes = kept.Concat(fresh).ToList();
+            version++;
+            return fresh.Count;
+        }
+
+        // Every place a deleted probe stood stays empty on recalculation: where the generator put it and where the user had
+        // moved it, and the place of a deleted added or imported probe too.
+        public void Delete(IEnumerable<int> indices)
+        {
+            foreach (int index in indices.Distinct().OrderByDescending(index => index))
+            {
+                var probe = probes[index];
+                if (probe.origin == ProbeDraftOrigin.Generated || probe.origin == ProbeDraftOrigin.Moved)
+                    deleted.Add(probe.generatedAt);
+                if (probe.origin != ProbeDraftOrigin.Generated)
+                    deleted.Add(probe.position);
+                probes.RemoveAt(index);
+            }
+            version++;
+        }
+
+        public void Move(IEnumerable<int> indices, Vector3 delta)
+        {
+            foreach (int index in indices)
+            {
+                var probe = probes[index];
+                probe.position += delta;
+                if (probe.origin == ProbeDraftOrigin.Generated)
+                    probe.origin = ProbeDraftOrigin.Moved;
+            }
+            version++;
+        }
+
+        // Pins the chosen probes, or unpins them when every one is pinned already.
+        public void TogglePin(IEnumerable<int> indices)
+        {
+            var chosen = indices.Select(index => probes[index]).ToList();
+            bool pin = chosen.Any(probe => !probe.pinned);
+            foreach (var probe in chosen)
+                probe.pinned = pin;
+            version++;
+        }
+
+        public int Add(Vector3 position, string zone)
+        {
+            probes.Add(new ProbeDraftEntry
+            {
+                position = position, generatedAt = position, purpose = ProbeCandidatePurpose.Manual, origin = ProbeDraftOrigin.Added, pinned = true, zone = zone,
+                reason = "Added by hand",
+            });
+            version++;
+            return probes.Count - 1;
+        }
+
+        public void Clear()
+        {
+            probes.Clear();
+            deleted.Clear();
+            version++;
+        }
+
+        // Replaces the draft with the probes of an existing group (another tool's, or one written before), to edit and write back.
+        public void Import(LightProbeGroup group)
+        {
+            probes = group.probePositions.Select(local => group.transform.TransformPoint(local)).Select((position, i) => new ProbeDraftEntry
+            {
+                position = position,
+                generatedAt = position,
+                purpose = ProbeCandidatePurpose.Manual,
+                origin = ProbeDraftOrigin.Imported,
+                reason = $"From the group {group.name}, probe {i}",
+            }).ToList();
+            deleted.Clear();
+            version++;
+        }
+
+        // One Undo operation, only the chosen group changes, the written coordinates are read back and compared. A missing
+        // target creates a new group at the root of the draft's scene. Returns the result line for the tab.
+        public string Write(LightProbeGroup target, string newName, out LightProbeGroup written)
+        {
+            string error = WriteTargetError(target);
+            if (error != null)
+                throw new InvalidOperationException(error);
+            if (probes.Count == 0)
+                throw new InvalidOperationException("The draft has no probes: nothing to write.");
+            Undo.IncrementCurrentGroup();
+            int undo = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName("Write probes to a LightProbeGroup");
+            if (target == null)
+            {
+                var gameObject = new GameObject(newName);
+                Undo.RegisterCreatedObjectUndo(gameObject, "Create a LightProbeGroup");
+                target = Undo.AddComponent<LightProbeGroup>(gameObject);
+            }
+            Undo.RecordObject(target, "Write probes to a LightProbeGroup");
+            target.probePositions = probes.Select(probe => target.transform.InverseTransformPoint(probe.position)).ToArray();
+            Undo.FlushUndoRecordObjects();
+            Undo.CollapseUndoOperations(undo);
+            EditorSceneManager.MarkSceneDirty(target.gameObject.scene);
+
+            var back = target.probePositions.Select(local => target.transform.TransformPoint(local)).ToArray();
+            if (back.Length != probes.Count)
+                throw new InvalidOperationException($"The group {target.name} holds {back.Length} probes after the write instead of {probes.Count}.");
+            float worst = probes.Select((probe, i) => (probe.position - back[i]).magnitude).Max();
+            written = target;
+            return $"{MeshValidation.Plural(probes.Count, "probe", "probes")} written to {target.name} (one Undo step). "
+                + $"Largest difference of a coordinate read back: {(worst * 1000f).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} mm. "
+                + "The probes are not baked yet.";
+        }
+
+        // Why the draft cannot be written to this group (null: a new group in the active scene), or null.
+        public string WriteTargetError(LightProbeGroup target)
+        {
+            if (target != null && EditorUtility.IsPersistent(target))
+                return "Probes cannot be written to an asset: choose a group in the scene.";
+            string targetScene = target != null ? target.gameObject.scene.path : SceneManager.GetActiveScene().path;
+            return targetScene != scenePath ? "The group and the draft belong to different scenes." : null;
+        }
+
+        // Other active groups of the scene with probes inside the area: an old set left on top of the new one. Never removed
+        // silently; the tab names them.
+        public static List<LightProbeGroup> Overlapping(Scene scene, Bounds area, LightProbeGroup except) =>
+            scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<LightProbeGroup>(false))
+                .Where(group => group != except && group.probePositions.Any(local => area.Contains(group.transform.TransformPoint(local))))
+                .ToList();
+
+        // The box around the probes, a little larger. Only for a draft with probes.
+        public Bounds Area()
+        {
+            var bounds = new Bounds(probes[0].position, Vector3.zero);
+            foreach (var probe in probes)
+                bounds.Encapsulate(probe.position);
+            bounds.Expand(.5f);
+            return bounds;
+        }
+
+        // Where Save writes this draft.
+        public string FilePath => PathFor(Folder, scenePath);
+
+        // Drafts are editor data, not assets: under Library/, one file per scene.
+        public static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/ProbeDrafts"));
+
+        internal static string PathFor(string folder, string scenePath)
+        {
+            string name = string.IsNullOrEmpty(scenePath) ? "untitled" : scenePath.Replace('/', '_').Replace('\\', '_').Replace(':', '_');
+            return Path.Combine(folder, name + ".json");
+        }
+
+        public void Save() => Save(Folder);
+
+        public static ProbeDraft Load(string scenePath) => Load(Folder, scenePath);
+
+        internal void Save(string folder) => ProbeJsonFile.Write(PathFor(folder, scenePath), JsonUtility.ToJson(this, true));
+
+        // The scene's saved draft, or an empty one when there is none or the file is damaged (it is set aside, not deleted).
+        internal static ProbeDraft Load(string folder, string scenePath)
+        {
+            var draft = Create(scenePath);
+            bool read = ProbeJsonFile.Read(PathFor(folder, scenePath), json =>
+            {
+                ProbeJsonFile.RequireArray(json, "probes");
+                ProbeJsonFile.RequireArray(json, "deleted");
+                JsonUtility.FromJsonOverwrite(json, draft);
+                if (draft.probes == null || draft.deleted == null || draft.probes.Any(probe => probe == null))
+                    throw new InvalidDataException("Invalid draft probes.");
+            });
+            if (!read)
+            {
+                draft.probes = new List<ProbeDraftEntry>();
+                draft.deleted = new List<Vector3>();
+            }
+            draft.scenePath = scenePath;
+            return draft;
+        }
+
+        private static bool Near(Vector3 a, Vector3 b) => (a - b).sqrMagnitude < SameSpot * SameSpot;
+    }
+
+    // The probes' editor data on disk: written through a temporary file, a damaged file set aside for a look instead of lost.
+    internal static class ProbeJsonFile
+    {
+        public static void RequireArray(string json, string field)
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(json, "\"" + field + "\"\\s*:\\s*\\["))
+                throw new InvalidDataException("Missing array: " + field);
+        }
+
+        // False when there is no file or it could not be used.
+        public static bool Read(string path, Action<string> deserialize)
+        {
+            if (!File.Exists(path))
+                return false;
+            try
+            {
+                deserialize(File.ReadAllText(path));
+                return true;
+            }
+            catch (Exception error) when (error is ArgumentException || error is InvalidDataException || error is FormatException)
+            {
+                SetAside(path, error);
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                UvtLog.Error($"Light probes: could not read {path}: {error.Message}");
+            }
+            return false;
+        }
+
+        private static void SetAside(string path, Exception error)
+        {
+            string corrupt = path + ".corrupt";
+            if (File.Exists(corrupt))
+                corrupt += "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.Move(path, corrupt);
+                UvtLog.Warn($"Light probes: damaged JSON moved to {corrupt}: {error.Message}");
+            }
+            catch (Exception moveError) when (moveError is IOException || moveError is UnauthorizedAccessException)
+            {
+                UvtLog.Error($"Light probes: could not move the damaged JSON {path}: {moveError.Message}");
+            }
+        }
+
+        public static void Write(string path, string json)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
+            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temporary, json);
+                if (File.Exists(path)) File.Replace(temporary, path, null);
+                else File.Move(temporary, path);
+            }
+            finally
+            {
+                if (File.Exists(temporary))
+                    File.Delete(temporary);
+            }
+        }
+    }
+}
