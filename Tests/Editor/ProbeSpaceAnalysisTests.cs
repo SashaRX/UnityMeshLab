@@ -1,0 +1,154 @@
+using System.Linq;
+using System.Threading;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    public sealed class ProbeSpaceAnalysisTests
+    {
+        private static readonly Matrix4x4[] Worlds =
+        {
+            Matrix4x4.identity,
+            Matrix4x4.TRS(new Vector3(10f, 1f, -5f), Quaternion.Euler(0f, 37f, 0f), Vector3.one),
+        };
+
+        [TestCaseSource(nameof(Worlds))]
+        public void ClosedRoomsHaveNoLeak(Matrix4x4 world)
+        {
+            var (scene, analysis) = Analyze(world);
+            Assert.AreEqual(0, analysis.LeakCells);
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 1.5f), ProbeCellState.Free));
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void HoleInCeilingIsReportedAsLeak(Matrix4x4 world)
+        {
+            var (_, analysis) = Analyze(world, ceilingHole: true);
+            Assert.Greater(analysis.LeakCells, 0);
+            Assert.IsNotEmpty(analysis.LeakSamples);
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void ZeroThicknessPartitionIsNotCrossed(Matrix4x4 world)
+        {
+            var (scene, analysis) = Analyze(world, closedDoor: true, partition: true);
+            bool west = State(analysis, scene, new Vector3(.5f, 1.5f, 1.5f), ProbeCellState.Free);
+            bool east = State(analysis, scene, new Vector3(3.5f, 1.5f, 1.5f), ProbeCellState.Free);
+            Assert.AreNotEqual(west, east, "Free space must stay on one side of the partition.");
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void GapBehindWardrobeIsFreeButNotReachable(Matrix4x4 world)
+        {
+            var (scene, analysis) = Analyze(world);
+            var gap = new Vector3(3.55f, 1f, .12f);
+            Assert.IsTrue(State(analysis, scene, gap, ProbeCellState.Free));
+            Assert.IsFalse(State(analysis, scene, gap, ProbeCellState.Reachable));
+            Assert.IsTrue(State(analysis, scene, new Vector3(2.8f, 1f, 1.5f), ProbeCellState.Reachable));
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void UnderTableIsReachableOnlyForLowPose(Matrix4x4 world)
+        {
+            var under = new Vector3(1.5f, .3f, 1.4f);
+            var (proneScene, prone) = Analyze(world);
+            Assert.IsTrue(State(prone, proneScene, under, ProbeCellState.Reachable));
+            var (standScene, stand) = Analyze(world, settings: ProbeSpaceSettings.Stand());
+            Assert.IsFalse(State(stand, standScene, under, ProbeCellState.Reachable));
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void PodiumAboveStepIsNotStoodOnButItsAirIsReachable(Matrix4x4 world)
+        {
+            var (scene, analysis) = Analyze(world);
+            Assert.IsFalse(State(analysis, scene, new Vector3(.5f, .52f, 2.6f), ProbeCellState.ReachableStanding));
+            Assert.IsTrue(State(analysis, scene, new Vector3(.5f, 1.2f, 2.6f), ProbeCellState.Reachable), "Open air over the podium");
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void AirOverFurnitureIsReachableButNarrowGapsAreNot(Matrix4x4 world)
+        {
+            var (scene, analysis) = Analyze(world);
+            Assert.IsTrue(State(analysis, scene, new Vector3(1.5f, 1.4f, 1.4f), ProbeCellState.Reachable), "Over the table");
+            Assert.IsTrue(State(analysis, scene, new Vector3(3.55f, 2.4f, .55f), ProbeCellState.Reachable), "0.7 m between the wardrobe and the ceiling");
+            Assert.IsFalse(State(analysis, scene, new Vector3(3.55f, 1f, .12f), ProbeCellState.Reachable), "0.25 m behind the wardrobe");
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void OpenDoorwayGivesPortalAndReachesNextRoom(Matrix4x4 world)
+        {
+            var (scene, analysis) = Analyze(world);
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 4.7f), ProbeCellState.Reachable), "Room B over a 0.15 m step");
+            var portal = analysis.Portals.Single();
+            CollectionAssert.AreEquivalent(new[] { "Area_A", "Area_B" }, new[] { analysis.Zones[portal.zoneA].name, analysis.Zones[portal.zoneB].name });
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void NarrowGapUnderThresholdIsSealedNotLeak(Matrix4x4 world)
+        {
+            var (scene, analysis) = Analyze(world, thresholdGap: true);
+            Assert.AreEqual(0, analysis.LeakCells);
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 4.7f), ProbeCellState.Reachable), "Room B across the sealed threshold");
+            Assert.AreEqual(1, analysis.Portals.Count);
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void InnerCornersStayFreeAfterSealing(Matrix4x4 world)
+        {
+            var (scene, analysis) = Analyze(world);
+            Assert.IsTrue(State(analysis, scene, new Vector3(3.94f, 1f, 2.94f), ProbeCellState.Free));
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void ClosedDoorStopsReachAndPortal(Matrix4x4 world)
+        {
+            var (scene, analysis) = Analyze(world, closedDoor: true);
+            Assert.IsFalse(State(analysis, scene, new Vector3(2f, 1f, 4.7f), ProbeCellState.Reachable));
+            Assert.IsEmpty(analysis.Portals);
+            Assert.AreEqual(0, analysis.LeakCells);
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void InvisibleWallStopsWalkingButNotFreeSpace(Matrix4x4 world)
+        {
+            var (scene, analysis) = Analyze(world, colliders: ProbeTestGeometry.Rooms(world, closedDoor: true));
+            var roomB = new Vector3(2f, 1f, 4.7f);
+            Assert.IsTrue(State(analysis, scene, roomB, ProbeCellState.Free), "The doorway is visibly open");
+            Assert.IsFalse(State(analysis, scene, roomB, ProbeCellState.Reachable), "A collider closes it for the player");
+            Assert.IsEmpty(analysis.Portals);
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void PropWithoutColliderIsWalkedThrough(Matrix4x4 world)
+        {
+            var (scene, analysis) = Analyze(world, settings: ProbeSpaceSettings.Stand(), colliders: ProbeTestGeometry.Rooms(world, table: false));
+            Assert.IsTrue(State(analysis, scene, new Vector3(1.5f, .3f, 1.4f), ProbeCellState.Reachable), "Under a table the player walks through");
+            Assert.IsFalse(State(analysis, scene, new Vector3(1.5f, .72f, 1.4f), ProbeCellState.Reachable), "The visible table top still is no free space");
+        }
+
+        [Test]
+        public void SelectedZoneWithoutArchitectureFailsLoudly()
+        {
+            var scene = ProbeTestGeometry.Rooms(Matrix4x4.identity);
+            Assert.Throws<System.InvalidOperationException>(() =>
+                ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Missing" }, scene.WorldBounds(.3f), new ProbeSpaceSettings(), CancellationToken.None));
+        }
+
+        // Colliders default to the visible geometry; a test passes a different scene to model invisible walls or pass-through props.
+        private static (ProbeTestGeometry scene, ProbeSpaceAnalysis analysis) Analyze(Matrix4x4 world, bool ceilingHole = false, bool closedDoor = false,
+            bool partition = false, ProbeSpaceSettings settings = null, bool thresholdGap = false, ProbeTestGeometry colliders = null)
+        {
+            var scene = ProbeTestGeometry.Rooms(world, ceilingHole, closedDoor, partition, thresholdGap);
+            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, (colliders ?? scene).Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f),
+                settings ?? ProbeSpaceSettings.Prone(), CancellationToken.None);
+            return (scene, analysis);
+        }
+
+        private static bool State(ProbeSpaceAnalysis analysis, ProbeTestGeometry scene, Vector3 local, ProbeCellState state)
+        {
+            Assert.IsTrue(analysis.Grid.TryCell(scene.At(local), out int index), $"{local} is outside the grid");
+            return analysis.Has(index, state);
+        }
+    }
+}
