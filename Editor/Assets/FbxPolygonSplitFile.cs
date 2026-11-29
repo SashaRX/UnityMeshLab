@@ -309,18 +309,42 @@ namespace SashaRX.UnityMeshLab
             int pointCount = positions.Length / 3;
             var encoded = IntArray(polygonNode);
             var (points, next, _) = ReadPolygons(polygonNode);
+            var layers = JoinLayers(mesh, pointCount, points.Length);
+            if (layers == null) return 0;
+            var target = JoinTargets(positions, layers, points, pointCount, out int[] sources);
+            if (sources.Length == pointCount || HoldsPointTwice(points, next, target)) return 0;
+
+            RemapArray(vertices, sources, pointCount, false);
+            SetInts(polygonNode, encoded.Select(v => v < 0 ? ~target[~v] : target[v]).ToArray());
+            JoinPointEdges(mesh, points, next, target);
+            foreach (var layer in mesh.children.Where(n => n.name.StartsWith(LayerElementPrefix, StringComparison.Ordinal)))
+                SplitPointLayer(layer, sources, pointCount);
+            return pointCount - sources.Length;
+        }
+
+        // The per-point and per-corner layers a vertex is compared by; null if one cannot be read.
+        static List<JoinLayer> JoinLayers(Node mesh, int pointCount, int cornerCount)
+        {
             var layers = new List<JoinLayer>();
             foreach (var layer in mesh.children.Where(n => n.name.StartsWith(LayerElementPrefix, StringComparison.Ordinal)))
             {
                 string mapping = layer.Child(MappingTypeName)?.Text;
                 bool perPoint = mapping == "ByVertice" || mapping == "ByControlPoint";
                 if (!perPoint && mapping != "ByPolygonVertex") continue; // per polygon, per edge, all same: not a vertex's
-                if (!TryJoinLayers(layer, perPoint, perPoint ? pointCount : points.Length, layers)) return 0;
+                if (!TryJoinLayers(layer, perPoint, perPoint ? pointCount : cornerCount, layers)) return null;
             }
+            return layers;
+        }
 
-            // Corners at one position with the same values (within the Weld's tolerances) are one
-            // vertex after a Weld: their points join. Corners are bucketed on a grid wider than the
-            // position tolerance and compared with those of the neighbouring cells.
+        static readonly (long, long, long)[] JoinNeighbours = Enumerable.Range(0, 27)
+            .Select(i => ((long)(i % 3 - 1), (long)(i / 3 % 3 - 1), (long)(i / 9 - 1))).ToArray();
+
+        // Corners at one position with the same values (within the Weld's tolerances) are one
+        // vertex after a Weld: their points join. Corners are bucketed on a grid wider than the
+        // position tolerance and compared with those of the neighbouring cells. Returns each
+        // point's new index; sources lists the old point each new one keeps.
+        static int[] JoinTargets(float[] positions, List<JoinLayer> layers, int[] points, int pointCount, out int[] sources)
+        {
             var sets = new DisjointSet(pointCount);
             var cells = new Dictionary<(long, long, long), List<int>>();
             for (int c = 0; c < points.Length; ++c)
@@ -330,57 +354,60 @@ namespace SashaRX.UnityMeshLab
                 list.Add(c);
             }
             foreach (var entry in cells)
-            {
-                var (x, y, z) = entry.Key;
                 foreach (int c in entry.Value)
-                    for (long dx = -1; dx <= 1; ++dx)
-                    for (long dy = -1; dy <= 1; ++dy)
-                    for (long dz = -1; dz <= 1; ++dz)
-                    {
-                        if (!cells.TryGetValue((x + dx, y + dy, z + dz), out var others)) continue;
-                        foreach (int d in others)
-                        {
-                            int a = points[c], b = points[d];
-                            if (a >= b || sets.Find(a) == sets.Find(b)) continue;
-                            if (SameVertex(positions, layers, c, d, a, b)) sets.Union(a, b);
-                        }
-                    }
-            }
+                    JoinNeighbourCorners(positions, layers, points, cells, entry.Key, c, sets);
+
             var target = new int[pointCount];
-            var sources = new List<int>();
+            var kept = new List<int>();
             for (int point = 0; point < pointCount; ++point)
-                if (sets.Find(point) == point) { target[point] = sources.Count; sources.Add(point); }
-            if (sources.Count == pointCount) return 0;
+                if (sets.Find(point) == point) { target[point] = kept.Count; kept.Add(point); }
             for (int point = 0; point < pointCount; ++point) target[point] = target[sets.Find(point)];
-            // A polygon that would hold one point twice loses a side: the file keeps its points.
+            sources = kept.ToArray();
+            return target;
+        }
+
+        static void JoinNeighbourCorners(float[] positions, List<JoinLayer> layers, int[] points,
+            Dictionary<(long, long, long), List<int>> cells, (long x, long y, long z) cell, int c, DisjointSet sets)
+        {
+            int a = points[c];
+            foreach (var (dx, dy, dz) in JoinNeighbours)
+            {
+                if (!cells.TryGetValue((cell.x + dx, cell.y + dy, cell.z + dz), out var others)) continue;
+                foreach (int d in others)
+                {
+                    int b = points[d];
+                    if (a < b && sets.Find(a) != sets.Find(b) && SameVertex(positions, layers, c, d, a, b))
+                        sets.Union(a, b);
+                }
+            }
+        }
+
+        // A polygon that would hold one point twice loses a side: the file keeps its points.
+        static bool HoldsPointTwice(int[] points, int[] next, int[] target)
+        {
             for (int c = 0; c < points.Length; ++c)
                 for (int d = next[c]; d != c; d = next[d])
-                    if (target[points[d]] == target[points[c]]) return 0;
-
-            RemapArray(vertices, sources.ToArray(), pointCount, false);
-            SetInts(polygonNode, encoded.Select(v => v < 0 ? ~target[~v] : target[v]).ToArray());
-            JoinPointEdges(mesh, points, next, target);
-            foreach (var layer in mesh.children.Where(n => n.name.StartsWith(LayerElementPrefix, StringComparison.Ordinal)))
-                SplitPointLayer(layer, sources.ToArray(), pointCount);
-            return pointCount - sources.Count;
+                    if (target[points[d]] == target[points[c]]) return true;
+            return false;
         }
 
         // One layer's values, compared corner by corner (or point by point) within its tolerance.
         sealed class JoinLayer
         {
-            public bool perPoint;
-            public float[] values;
-            public int arity;
-            public int[] index;
-            public float tolerance;
+            internal bool perPoint;
+            internal float[] values;
+            internal int arity;
+            internal int[] index;
+            internal float tolerance;
 
             int Item(int slot)
             {
-                int item = index != null ? (slot < index.Length ? index[slot] : -1) : slot;
+                int item = slot;
+                if (index != null) item = slot < index.Length ? index[slot] : -1;
                 return item < 0 || (item + 1) * arity > values.Length ? -1 : item;
             }
 
-            public bool Same(int slotA, int slotB)
+            internal bool Same(int slotA, int slotB)
             {
                 int a = Item(slotA), b = Item(slotB);
                 if (a < 0 || b < 0) return false;
@@ -424,13 +451,16 @@ namespace SashaRX.UnityMeshLab
             {
                 var values = Floats(data);
                 if (values == null) return false;
-                int arity = index != null ? ValueArity(data.name) : (slots > 0 && values.Length % slots == 0 ? values.Length / slots : 0);
+                int arity = index != null ? ValueArity(data.name) : DirectArity(values.Length, slots);
                 if (arity <= 0) return false;
                 float tolerance = layer.name == "LayerElementUV" ? JoinUvTolerance : JoinValueTolerance;
                 output.Add(new JoinLayer { perPoint = perPoint, values = values, arity = arity, index = index, tolerance = tolerance });
             }
             return true;
         }
+
+        // Values per slot of a direct array: its length over the slots, 0 if it does not divide.
+        static int DirectArity(int length, int slots) => slots > 0 && length % slots == 0 ? length / slots : 0;
 
         static bool IsIndexArray(Node data) => data.name.EndsWith(IndexName, StringComparison.Ordinal) || data.name.EndsWith("Indices", StringComparison.Ordinal);
 
