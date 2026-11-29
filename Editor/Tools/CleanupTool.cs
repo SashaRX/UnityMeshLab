@@ -987,7 +987,7 @@ namespace SashaRX.UnityMeshLab
                             }
                         }
 
-                        if (issue.mesh.isReadable)
+                        if (issue.mesh.isReadable && !EditorUtility.IsPersistent(issue.mesh))
                         {
                             Undo.RecordObject(issue.mesh, "Strip Collider Attributes");
                             var pos = issue.mesh.vertices;
@@ -1005,8 +1005,10 @@ namespace SashaRX.UnityMeshLab
 
                             // Positions and triangles only, read through MeshData whatever the
                             // import's Read/Write flag says: no importer flip, no reimport.
-                            Mesh fresh = mf != null ? mf.sharedMesh : (mc != null ? mc.sharedMesh : null);
-                            if (fresh != null)
+                            Mesh fresh = issue.mesh;
+                            if (mf != null && mf.sharedMesh != fresh) mf = null;
+                            if (mc != null && mc.sharedMesh != fresh) mc = null;
+                            if (fresh != null && (mf != null || mc != null))
                             {
                                 var readable = MeshAccess.ReadableCopy(fresh);
                                 var clone = new Mesh { name = fresh.name, indexFormat = readable.indexFormat };
@@ -1017,12 +1019,18 @@ namespace SashaRX.UnityMeshLab
                                 if (mf != null)
                                 {
                                     Undo.RecordObject(mf, "Strip Collider Attributes");
+                                    var source = SceneEditRegistry.TryGetImported(mf, mf.sharedMesh, out var imported)
+                                        ? imported : mf.sharedMesh;
                                     mf.sharedMesh = clone;
+                                    SceneEditRegistry.Register(mf, source, clone);
+                                    PrefabUtility.RecordPrefabInstancePropertyModifications(mf);
                                 }
                                 if (mc != null)
                                 {
                                     Undo.RecordObject(mc, "Strip Collider Attributes");
+                                    FbxSceneSaveGuard.TrackCollider(mc, mc.sharedMesh, clone);
                                     mc.sharedMesh = clone;
+                                    PrefabUtility.RecordPrefabInstancePropertyModifications(mc);
                                 }
                                 UvtLog.Info($"Stripped extra attributes from {issue.gameObject.name}");
                             }
