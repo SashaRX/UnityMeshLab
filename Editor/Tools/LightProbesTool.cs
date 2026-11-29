@@ -87,6 +87,7 @@ namespace SashaRX.UnityMeshLab
         readonly Dictionary<string, int> cursor = new Dictionary<string, int>(StringComparer.Ordinal);
         Dictionary<string, Bounds> zones;
         Dictionary<string, int> zoneReference;
+        Scene zonesScene;
         ProbeRun run;
         ProbeRunResult result;
         // The scene the run was started in: a result is shown only there (two unsaved scenes share an empty path).
@@ -243,13 +244,18 @@ namespace SashaRX.UnityMeshLab
 
         Dictionary<string, Bounds> Zones()
         {
-            if (zones != null)
-                return zones;
             var scene = SceneManager.GetActiveScene();
+            // The list belongs to the scene it was read from, like a result.
+            if (zones != null && zonesScene == scene)
+                return zones;
+            // Another scene's list is not kept when this one's cannot be read.
+            zones = null;
             var rules = Rules;
-            zones = ProbeSceneCapture.Zones(scene, rules);
+            var found = ProbeSceneCapture.Zones(scene, rules);
             var reference = ProbeSceneCapture.ReferencePoints(scene, rules);
-            zoneReference = zones.ToDictionary(pair => pair.Key, pair => reference.Count(pair.Value.Contains));
+            zoneReference = found.ToDictionary(pair => pair.Key, pair => reference.Count(pair.Value.Contains));
+            zonesScene = scene;
+            zones = found;
             return zones;
         }
 
