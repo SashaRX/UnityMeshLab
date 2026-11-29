@@ -635,7 +635,8 @@ namespace SashaRX.UnityMeshLab
         LightProbeGroup overlapTarget;
         string draftMessage = "";
         bool draftMessageIsError, editDraft, saveScheduled, saveFailed;
-        ProbeDraft unsaved;
+        // Drafts whose file could not be written, the current one or one of a scene already left: kept until a retry writes them.
+        readonly List<ProbeDraft> unsaved = new List<ProbeDraft>();
         double retryAt;
 
         // Undo's callback is a static delegate: the tab joins and leaves it here.
@@ -654,14 +655,17 @@ namespace SashaRX.UnityMeshLab
         void DeactivateDraft()
         {
             UndoRedo(OnUndoRedo, false);
-            Updates(RetrySave, false);
-            unsaved = null;
             editDraft = false;
-            if (draft == null)
-                return;
-            SaveDraft(draft);
-            UnityEngine.Object.DestroyImmediate(draft);
+            var held = draft;
             draft = null;
+            LetGo(held);
+        }
+
+        // A draft the tab no longer shows: written and destroyed, or, when its file cannot be written now, kept for the retry.
+        void LetGo(ProbeDraft old)
+        {
+            if (old != null && SaveDraft(old))
+                UnityEngine.Object.DestroyImmediate(old);
         }
 
         // The draft of the scene at this path; the one held is saved and let go when it is another scene's.
@@ -678,19 +682,20 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             draftScene = scene;
-            if (draft != null)
-            {
-                // A change waiting for its delayed save belongs to the old scene's draft: written now, before it is gone.
-                SaveDraft(draft);
-                UnityEngine.Object.DestroyImmediate(draft);
-            }
-            draft = ProbeDraft.Load(path);
+            SetDraftMessage("", false);
+            // A change waiting for its delayed save belongs to the old scene's draft: written now, before it is gone.
+            var old = draft;
+            draft = null;
+            LetGo(old);
+            // The scene's draft may be one still waiting for its file: the edits are there, not on disk.
+            draft = unsaved.Find(waiting => waiting != null && !string.IsNullOrEmpty(path) && waiting.scenePath == path);
+            if (draft == null)
+                draft = ProbeDraft.Load(path);
             draftSelection.Clear();
             draftIssues.Clear();
             issuesVersion = -1;
             overlapVersion = -1;
             writeTarget = null;
-            SetDraftMessage("", false);
         }
 
         void OnUndoRedo()
@@ -722,14 +727,18 @@ namespace SashaRX.UnityMeshLab
 
         // A file held by another program (an antivirus, a sync client) must not lose the edit or throw out of the editor
         // loop: the draft stays in memory, the tab says so, and the write is tried again every few seconds.
-        void SaveDraft(ProbeDraft changed)
+        // False when the file could not be written: the draft is then on the retry list and must stay alive.
+        bool SaveDraft(ProbeDraft changed)
         {
             if (changed == null)
-                return;
+                return true;
+            bool saved = false;
             try
             {
                 changed.Save();
-                if (saveFailed)
+                saved = true;
+                unsaved.Remove(changed);
+                if (saveFailed && unsaved.Count == 0)
                 {
                     saveFailed = false;
                     SetDraftMessage("Draft saved.", false);
@@ -741,11 +750,13 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Warn($"Light probes: the draft was not saved to {changed.FilePath}: {error.Message}. Trying again every {SaveRetrySeconds:0} s.");
                 saveFailed = true;
                 SetDraftMessage($"Draft not saved: {changed.FilePath} is in use ({error.Message}). The edits are in memory; the write is tried again every {SaveRetrySeconds:0} s.", true);
-                unsaved = changed;
+                if (!unsaved.Contains(changed))
+                    unsaved.Add(changed);
                 retryAt = EditorApplication.timeSinceStartup + SaveRetrySeconds;
                 Updates(RetrySave, true);
             }
             RequestRepaint?.Invoke();
+            return saved;
         }
 
         void RetrySave()
@@ -753,10 +764,19 @@ namespace SashaRX.UnityMeshLab
             if (EditorApplication.timeSinceStartup < retryAt)
                 return;
             Updates(RetrySave, false);
-            var waiting = unsaved;
-            unsaved = null;
-            SaveDraft(waiting);
+            foreach (var waiting in unsaved.ToArray())
+            {
+                // Saved at last: a draft the tab no longer shows has nothing left to wait for.
+                if (SaveDraft(waiting) && waiting != draft && waiting != null)
+                    UnityEngine.Object.DestroyImmediate(waiting);
+            }
+            unsaved.RemoveAll(waiting => waiting == null);
         }
+
+        // The draft's own check compares scene paths; the scene itself is compared here, since a prefab's stage and an unsaved
+        // scene both have an empty path.
+        string TargetError(LightProbeGroup target) =>
+            target != null && target.gameObject.scene != draftScene ? "The group and the draft belong to different scenes." : draft.WriteTargetError(target);
 
         void SetDraftMessage(string text, bool error)
         {
@@ -822,7 +842,7 @@ namespace SashaRX.UnityMeshLab
                             + "a probe from stays empty.")))
                         TakeResultIntoDraft();
                 }
-                using (new EditorGUI.DisabledScope(selectedGroup == null || draft.WriteTargetError(selectedGroup) != null))
+                using (new EditorGUI.DisabledScope(selectedGroup == null || TargetError(selectedGroup) != null))
                 {
                     if (GUILayout.Button(new GUIContent(selectedGroup != null ? $"Load {selectedGroup.name}" : "Load Group",
                             "Replace the draft with the probes of the LightProbeGroup selected in the Hierarchy, to edit them here and write them back to it.")))
@@ -931,7 +951,7 @@ namespace SashaRX.UnityMeshLab
                 newGroupName = EditorGUILayout.TextField("New group's name", newGroupName);
             }
 
-            string targetError = draft.WriteTargetError(writeTarget);
+            string targetError = TargetError(writeTarget);
             if (targetError != null)
                 EditorGUILayout.HelpBox(targetError, MessageType.Error);
             if (overlapping == null || overlapVersion != draft.version || overlapTarget != writeTarget)
