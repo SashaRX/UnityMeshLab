@@ -413,7 +413,7 @@ namespace SashaRX.UnityMeshLab
         sealed class JoinLayer
         {
             internal bool perPoint;
-            internal float[] values;
+            internal double[] values;
             internal int arity;
             internal int[] index;
             internal float tolerance;
@@ -465,7 +465,7 @@ namespace SashaRX.UnityMeshLab
             if (index != null && index.Length != slots) return false;
             foreach (var data in arrays.Where(a => !IsIndexArray(a)))
             {
-                var values = Floats(data);
+                var values = LayerValues(data);
                 if (values == null) return false;
                 int arity = index != null ? ValueArity(data.name) : DirectArity(values.Length, slots);
                 if (arity <= 0) return false;
@@ -506,6 +506,15 @@ namespace SashaRX.UnityMeshLab
                 case 'i': { var i = new int[bytes.Length / 4]; Buffer.BlockCopy(bytes, 0, i, 0, bytes.Length); return Array.ConvertAll(i, v => (float)v); }
                 default: return null;
             }
+        }
+
+        // A layer's values for comparison: reals as the floats Unity compares, integers exact
+        // (a float holds them only up to 2^24, past which different values would look the same).
+        static double[] LayerValues(Node node)
+        {
+            if (IsArray(node) && (char)node.properties[0][0] == 'i') return Array.ConvertAll(IntArray(node), v => (double)v);
+            var floats = Floats(node);
+            return floats == null ? null : Array.ConvertAll(floats, v => (double)v);
         }
 
         // The edge table after a join: the entries kept, the old entry each came from, and for

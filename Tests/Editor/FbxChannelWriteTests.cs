@@ -76,6 +76,23 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { 0, 1, 2, 3, 4, 5 }, result.cornerToVertex);
         }
 
+        /// <summary>Two quads on one another facing the same way (doubled geometry) each take one of the result's copies.</summary>
+        [TestCase(false)] [TestCase(true)]
+        public void Match_GivesEachCopyOfADoubledPolygonItsOwnFaces(bool doubleSided)
+        {
+            var quad = Positions((0, 0), (-1, 0), (-1, 1), (0, 1));
+            // The second copy starts at another corner; the result has each copy on its own
+            // vertices (its own lightmap shell), and optionally one back-facing quad as well.
+            var corners = quad.Concat(Positions((-1, 1), (0, 1), (0, 0), (-1, 0))).ToArray();
+            var vertices = quad.Concat(quad).Concat(quad).ToArray();
+            int[] triangles = { 0, 2, 1, 0, 3, 2, 4, 6, 5, 4, 7, 6 };
+            if (doubleSided) triangles = triangles.Concat(new[] { 8, 9, 10, 8, 10, 11 }).ToArray();
+            var result = FbxCornerMatch.Match(new[] { 4, 4 }, corners, vertices, triangles,
+                Enumerable.Repeat(3, triangles.Length / 3).ToArray(), null, (a, b) => a == b);
+            Assert.AreEqual(0, result.unresolved + result.conflicts + result.missing);
+            CollectionAssert.AreEqual(new[] { 0, 1, 2, 3, 6, 7, 4, 5 }, result.cornerToVertex);
+        }
+
         [Test]
         public void Match_PairsAFanAroundAPole()
         {
