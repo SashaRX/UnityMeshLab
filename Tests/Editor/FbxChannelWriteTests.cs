@@ -341,6 +341,40 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(sameJoin, FbxStructureWrite.SameWeldConnectivity(expected, wanted, actual, found));
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AWeldIsKeptWhereTheImportSplitsAVertexItAccepts(bool accepted)
+        {
+            // The Weld shares A and C across the diagonal; the import holds C twice.
+            var a = Vector3.zero;
+            var b = new Vector3(1, 0);
+            var c = new Vector3(1, 1);
+            var d = new Vector3(0, 1);
+            var expected = new[] { a, b, c, d };
+            var actual = new[] { a, b, c, c, d };
+            int[][] wanted = { new[] { 0, 1, 2, 0, 2, 3 } };
+            int[][] found = { new[] { 0, 1, 2, 0, 3, 4 } };
+            Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(expected, wanted, actual, found));
+            Assert.AreEqual(accepted, FbxStructureWrite.SameWeldConnectivity(expected, wanted, actual, found, (x, y) => accepted));
+            // A found vertex never stands for two wanted ones, whatever the split accepts.
+            Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(actual, found, expected, wanted, (x, y) => true));
+        }
+
+        [Test]
+        public void AWeldIsComparedThroughCoincidentFaces()
+        {
+            // One triangle twice, each copy on its own vertices; the import lists the copies the other way round.
+            var a = Vector3.zero;
+            var b = new Vector3(1, 0);
+            var c = new Vector3(1, 1);
+            var expected = new[] { a, b, c, a, b, c };
+            var actual = new[] { c, b, a, c, b, a };
+            int[][] wanted = { new[] { 0, 1, 2, 3, 4, 5 } };
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(expected, wanted, actual, new[] { new[] { 2, 1, 0, 5, 4, 3 } }));
+            // One copy on the other's vertices is another mesh: it leaves three wanted vertices unpaired.
+            Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(expected, wanted, actual, new[] { new[] { 2, 1, 0, 2, 1, 0 } }));
+        }
+
         // Both meshes start as a square with its diagonal split (six control points).
         // The second has either a deformer or one per-point normal the import ignores.
         static void WriteWeldPair(string path, bool deformed)

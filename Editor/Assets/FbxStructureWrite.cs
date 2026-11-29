@@ -369,10 +369,12 @@ namespace SashaRX.UnityMeshLab
             => imported != null && result != null && result != imported && result.vertexCount < imported.vertexCount;
 
         // A positive FBX point count can still be a partial join. Check which triangle corners
-        // share a Unity vertex, allowing the importer to reorder both faces and vertices.
+        // share a Unity vertex, allowing the importer to reorder both faces and vertices. The
+        // import derives tangents from the written UVs and keeps apart vertices that differ in
+        // nothing else, so the imported mesh may hold a welded vertex once per tangent.
         internal static bool ImportKeepsWeld(Mesh imported, Mesh result)
         {
-            if (imported == null || result == null || imported.vertexCount != result.vertexCount
+            if (imported == null || result == null || imported.vertexCount < result.vertexCount
                 || imported.subMeshCount != result.subMeshCount) return false;
             Mesh copy = null;
             try
@@ -382,7 +384,7 @@ namespace SashaRX.UnityMeshLab
                 int[][] Triangles(Mesh mesh) => Enumerable.Range(0, mesh.subMeshCount).Select(mesh.GetTriangles).ToArray();
                 for (int sub = 0; sub < result.subMeshCount; ++sub)
                     if (!Polygonal(result.GetTopology(sub)) || !Polygonal(file.GetTopology(sub))) return false;
-                return SameWeldConnectivity(result.vertices, Triangles(result), file.vertices, Triangles(file));
+                return SameWeldConnectivity(result.vertices, Triangles(result), file.vertices, Triangles(file), SameButTangent(file));
             }
             catch (Exception ex)
             {
@@ -392,32 +394,85 @@ namespace SashaRX.UnityMeshLab
             finally { if (copy != null) Object.DestroyImmediate(copy); }
         }
 
-        internal static bool SameWeldConnectivity(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found)
+        const float SplitValueTolerance = 1e-5f;
+
+        // Whether two vertices of the mesh agree in every channel but the tangent.
+        static Func<int, int, bool> SameButTangent(Mesh mesh)
         {
-            if (expected.Length != actual.Length || wanted.Length != found.Length) return false;
+            var channels = new List<Vector4[]>();
+            var normals = mesh.normals;
+            if (normals.Length == mesh.vertexCount) channels.Add(Array.ConvertAll(normals, n => (Vector4)n));
+            var colors = mesh.colors;
+            if (colors.Length == mesh.vertexCount) channels.Add(Array.ConvertAll(colors, c => (Vector4)c));
+            for (int channel = 0; channel < 8; ++channel)
+            {
+                var uvs = new List<Vector4>();
+                mesh.GetUVs(channel, uvs);
+                if (uvs.Count == mesh.vertexCount) channels.Add(uvs.ToArray());
+            }
+            return (a, b) => channels.All(values => Close(values[a], values[b]));
+        }
+
+        static bool Close(Vector4 a, Vector4 b)
+            => Mathf.Abs(a.x - b.x) <= SplitValueTolerance && Mathf.Abs(a.y - b.y) <= SplitValueTolerance
+            && Mathf.Abs(a.z - b.z) <= SplitValueTolerance && Mathf.Abs(a.w - b.w) <= SplitValueTolerance;
+
+        /// <summary>
+        /// Whether the found faces join the same corners as the wanted ones. With
+        /// <paramref name="sameSplit"/>, a wanted vertex may be held by several found vertices
+        /// it accepts as one (the import's own split); a found vertex is never two wanted ones.
+        /// Coincident faces are paired by the vertices already paired, so a pairing this
+        /// cannot find answers false.
+        /// </summary>
+        internal static bool SameWeldConnectivity(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found,
+            Func<int, int, bool> sameSplit = null)
+        {
+            if (wanted.Length != found.Length || (sameSplit == null ? expected.Length != actual.Length : expected.Length > actual.Length))
+                return false;
             // Identical ordering also settles coincident faces that the position lookup cannot distinguish.
             if (expected.SequenceEqual(actual) && wanted.Zip(found, (a, b) => a.SequenceEqual(b)).All(equal => equal)) return true;
-            var expectedToActual = new Dictionary<int, int>();
-            var actualToExpected = new Dictionary<int, int>();
+            var pairing = new WeldPairing { sameSplit = sameSplit };
             for (int sub = 0; sub < wanted.Length; ++sub)
             {
                 var source = wanted[sub];
                 var target = found[sub];
                 if (source.Length != target.Length) return false;
-                var corners = new Dictionary<(Vector3, Vector3, Vector3), int>();
+                var corners = new Dictionary<(Vector3, Vector3, Vector3), List<int>>();
                 for (int i = 0; i < source.Length; ++i)
-                    if (!corners.TryAdd(TriangleCorner(expected, source, i), source[i])) return false;
-                for (int i = 0; i < target.Length; ++i)
                 {
-                    if (!corners.Remove(TriangleCorner(actual, target, i), out int a)) return false;
-                    int b = target[i];
-                    if (expectedToActual.TryGetValue(a, out int previous) && previous != b
-                        || actualToExpected.TryGetValue(b, out previous) && previous != a) return false;
-                    expectedToActual[a] = b;
-                    actualToExpected[b] = a;
+                    var key = TriangleCorner(expected, source, i);
+                    if (!corners.TryGetValue(key, out var held)) corners.Add(key, held = new List<int>());
+                    held.Add(source[i]);
                 }
+                for (int i = 0; i < target.Length; ++i)
+                    if (!corners.TryGetValue(TriangleCorner(actual, target, i), out var held) || !pairing.Take(held, target[i])) return false;
             }
-            return expectedToActual.Count == expected.Length;
+            return pairing.expectedToActual.Count == expected.Length;
+        }
+
+        // The wanted vertex each found vertex stands for, and the first found vertex of each wanted one.
+        sealed class WeldPairing
+        {
+            internal Func<int, int, bool> sameSplit;
+            internal readonly Dictionary<int, int> expectedToActual = new Dictionary<int, int>();
+            readonly Dictionary<int, int> actualToExpected = new Dictionary<int, int>();
+
+            // Takes, of the wanted vertices still open at a corner, the one the found vertex
+            // already stands for, else the first it can stand for.
+            internal bool Take(List<int> open, int actual)
+            {
+                int at = actualToExpected.TryGetValue(actual, out int paired) ? open.IndexOf(paired) : open.FindIndex(e => Accepts(e, actual));
+                if (at < 0) return false;
+                int expected = open[at];
+                open.RemoveAt(at);
+                actualToExpected[actual] = expected;
+                expectedToActual.TryAdd(expected, actual);
+                return true;
+            }
+
+            bool Accepts(int expected, int actual)
+                => !expectedToActual.TryGetValue(expected, out int first) || first == actual
+                || (sameSplit != null && sameSplit(first, actual));
         }
 
         static (Vector3, Vector3, Vector3) TriangleCorner(Vector3[] vertices, int[] indices, int i)
