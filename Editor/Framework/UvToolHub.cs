@@ -1777,7 +1777,7 @@ namespace SashaRX.UnityMeshLab
 
             if (!hasFbxWorkflow)
             {
-                EditorGUILayout.HelpBox("No FBX source is available. This mesh edit is not saved to a Mesh Asset.", MessageType.Info);
+                EditorGUILayout.HelpBox("No source FBX: this edit stays in the open session only. Mesh Lab saves results into FBX files.", MessageType.Info);
                 return;
             }
 

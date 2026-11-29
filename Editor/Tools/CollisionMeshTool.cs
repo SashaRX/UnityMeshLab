@@ -11,7 +11,7 @@ using UnityEditor;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("collision_mesh", MeshLabLibraries.Collision, MeshLabLibraries.Assets)]
-    public class CollisionMeshTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolMeshExport
+    public class CollisionMeshTool : IUvTool, IUvTool3D, IUvToolFbxExport
     {
         UvToolContext ctx;
         Action requestRepaint;
@@ -633,7 +633,6 @@ namespace SashaRX.UnityMeshLab
         public bool CanExportFbx => ctx?.LodGroup != null && !UvProgress.IsActive && generatedMeshes.Count > 0
             && lastResults.Count > 0 && generatedMeshes.All(mesh => mesh != null)
             && lastResults.Sum(result => result.hullCount) == generatedMeshes.Count;
-        public bool CanSaveMeshAssets => !UvProgress.IsActive && generatedMeshes.Count > 0;
         public void ExportFbx(bool overwriteSource)
         {
             if (!CanExportFbx) return;
@@ -642,7 +641,6 @@ namespace SashaRX.UnityMeshLab
             try { ctx.Assets.ExportCollisionEntries(ctx.MeshEntries, staged, overwriteSource); }
             finally { foreach (var data in staged.Values) UnityEngine.Object.DestroyImmediate(data); }
         }
-        public void SaveMeshAssets() => ctx.Assets.SaveToolMeshes(generatedMeshes.Select(mesh => new MeshEntry { originalMesh = mesh }));
 
         // Caller owns the staged assets; preparation never persists an unconfirmed result.
         internal Dictionary<string, Uv2DataAsset> PrepareSidecars()

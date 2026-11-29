@@ -65,25 +65,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCase(typeof(RemeshBakeTool))]
         [TestCase(typeof(FoliageNormalsTool))]
         [TestCase(typeof(CollisionMeshTool))]
-        public void PrivateResultsUseBothSharedSaveActions(Type tool)
+        public void PrivateResultsUseTheSharedFbxSaveAction(Type tool)
         {
             Assert.IsTrue(typeof(IUvToolFbxExport).IsAssignableFrom(tool));
-            Assert.IsTrue(typeof(IUvToolMeshExport).IsAssignableFrom(tool));
-        }
-
-        [Test]
-        public void MeshSaveSelectsPrivateResultAndPreservesReverseSnapshot()
-        {
-            var context = new UvToolContext(); context.PipeSettings.savePath = Folder;
-            var unrelated = Triangle("Unrelated");
-            context.MeshEntries.Add(new MeshEntry { originalMesh = unrelated });
-            var result = Triangle("Private");
-            var entry = new MeshEntry { originalMesh = result, reverseTransferJson = "{}" };
-            context.Assets.SaveToolMeshes(new[] { entry, new MeshEntry { originalMesh = unrelated, include = false } });
-            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<Mesh>(Folder + "/Private.asset"));
-            Assert.IsNull(AssetDatabase.LoadAssetAtPath<Mesh>(Folder + "/Unrelated.asset"));
-            Assert.AreSame(unrelated, context.MeshEntries.Single().originalMesh);
-            Assert.AreEqual("{}", entry.reverseTransferJson);
         }
 
         [Test]
@@ -398,25 +382,25 @@ namespace SashaRX.UnityMeshLab.Tests
             Set(tool, "bakeKind", VertexColorBakingTool.BakeKind.SolidColor);
             Set(tool, "hierarchyMode", hierarchy);
             if (hierarchy) Set(tool, "hierarchyEntries", new List<MeshEntry> { source.entry });
-            Assert.IsFalse(tool.CanSaveMeshAssets); Assert.IsFalse(tool.CanExportFbx);
+            Assert.IsFalse(tool.CanExportFbx);
             var clones = new List<Mesh>();
             try
             {
                 Assert.IsEmpty(tool.SaveEntries(clones));
                 tool.GetType().GetMethod("ExecuteBakeFirstVariant", Fields).Invoke(tool, null);
-                Assert.IsTrue(tool.CanSaveMeshAssets); Assert.IsTrue(tool.CanExportFbx);
+                Assert.IsTrue(tool.CanExportFbx);
                 var red = tool.SaveEntries(clones).Single().originalMesh;
                 Assert.That(red.colors32, Is.All.EqualTo(new Color32(255, 0, 0, 255)));
                 var variants = Get<List<VariantExportPipeline.Variant>>(tool, "variants");
                 variants[0] = new VariantExportPipeline.Variant { color = Color.green, suffix = "Green" };
-                Assert.IsFalse(tool.CanSaveMeshAssets); Assert.IsFalse(tool.CanExportFbx);
+                Assert.IsFalse(tool.CanExportFbx);
                 Assert.IsEmpty(tool.SaveEntries(clones), "Direct save also refuses a changed swatch.");
                 tool.GetType().GetMethod("ExecuteBakeFirstVariant", Fields).Invoke(tool, null);
-                Assert.IsTrue(tool.CanSaveMeshAssets); Assert.IsTrue(tool.CanExportFbx);
+                Assert.IsTrue(tool.CanExportFbx);
                 var green = tool.SaveEntries(clones).Single().originalMesh;
                 Assert.That(green.colors32, Is.All.EqualTo(new Color32(0, 255, 0, 255)));
                 VertexChannels.FillColors(source.entry.originalMesh, Color.blue, "External color edit");
-                Assert.IsFalse(tool.CanSaveMeshAssets); Assert.IsFalse(tool.CanExportFbx);
+                Assert.IsFalse(tool.CanExportFbx);
                 Assert.IsEmpty(tool.SaveEntries(clones), "A changed mesh invalidates the solid bake.");
             }
             finally { foreach (var clone in clones) Object.DestroyImmediate(clone); }

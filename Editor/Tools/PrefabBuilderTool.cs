@@ -11,7 +11,7 @@ using UnityEditor.SceneManagement;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("prefab_builder", MeshLabLibraries.Simplification, MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets, MeshLabLibraries.Collision)]
-    public class PrefabBuilderTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolMeshExport, IUvToolAssetLifecycle
+    public class PrefabBuilderTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolAssetLifecycle
     {
         UvToolContext ctx;
         UvCanvasView canvas;
@@ -924,8 +924,6 @@ namespace SashaRX.UnityMeshLab
         }
 
         public bool CanExportFbx => ctx != null && !UvProgress.IsActive && ctx.MeshEntries.Any(e => e.include && e.originalMesh != null);
-        public bool CanSaveMeshAssets => CanExportFbx;
-        public void SaveMeshAssets() => ctx.Assets.SaveAllPublic();
         public void BeforeAssetWrite() => preview?.Restore();
         public void AfterAssetWrite() => OnRefresh();
         public void ExportFbx(bool overwriteSource) => ExecBuildSave(overwriteSource);

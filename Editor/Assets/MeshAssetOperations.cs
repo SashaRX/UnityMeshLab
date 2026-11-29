@@ -259,19 +259,6 @@ namespace SashaRX.UnityMeshLab
             return written;
         }
 
-        public void SaveToolMeshes(IEnumerable<MeshEntry> results)
-        {
-            // A separate context selects the supplied meshes through the same SaveAll implementation.
-            var output = new UvToolContext { PipeSettings = ctx.PipeSettings };
-            foreach (var entry in results.Where(e => e != null && e.include))
-            {
-                var copy = entry.PreviewCopy(WorkingMesh(entry));
-                if (!string.IsNullOrEmpty(copy.reverseTransferJson)) copy.repackedMesh = copy.originalMesh;
-                output.MeshEntries.Add(copy);
-            }
-            output.Assets.SaveAllPublic();
-        }
-
         internal static string ResolveModelFbx(GameObject source)
         {
             if (source == null) return null;
@@ -327,8 +314,6 @@ namespace SashaRX.UnityMeshLab
 
         public void ApplyUv2Public()
         { using var previewWrite = PreservePreviewDuringWrite(); ApplyUv2ToFbx(); }
-        public void SaveAllPublic()
-        { using var previewWrite = PreservePreviewDuringWrite(); SaveAll(); }
 
         /// <summary>
         /// Export only vertex colors (e.g. baked AO) to FBX without running the
@@ -1651,63 +1636,5 @@ namespace SashaRX.UnityMeshLab
             }
             return AssetDatabase.IsValidFolder(parent);
         }
-
-        void SaveAll()
-        {
-            RestoreAllPreviews();
-            string p = ctx.PipeSettings.savePath;
-            if (string.IsNullOrEmpty(p)) p = "Assets/UnityMeshLab/Output";
-            p = p.Replace('\\', '/').TrimEnd('/');
-            if (!EnsureOutputFolder(p))
-            {
-                UvtLog.Error("[Save] Output folder does not exist and could not be created: " + p);
-                return;
-            }
-            int n = 0;
-            AssetDatabase.StartAssetEditing();
-            try
-            {
-                foreach (var e in ctx.MeshEntries)
-                {
-                    if (SaveMeshAsset(e, p)) n++;
-                }
-            }
-            finally { AssetDatabase.StopAssetEditing(); }
-            AssetDatabase.SaveAssets(); AssetDatabase.Refresh();
-            UvtLog.Info("[Save] " + n + " assets -> " + p);
-        }
-
-        bool SaveMeshAsset(MeshEntry entry, string folder)
-        {
-            Mesh m = GetResultMesh(entry);
-            if (m == null) return false;
-            // Mesh names can carry characters that are invalid in file names
-            // (':', '/', ...). GenerateUniqueAssetPath then returns an empty
-            // string and CreateAsset throws mid-OnGUI ("path is empty").
-            string clean = m.name;
-            foreach (char c in System.IO.Path.GetInvalidFileNameChars()) clean = clean.Replace(c, '_');
-            if (string.IsNullOrWhiteSpace(clean)) clean = "Mesh";
-            string ap = AssetDatabase.GenerateUniqueAssetPath(folder + "/" + clean + ".asset");
-            if (string.IsNullOrEmpty(ap))
-            {
-                UvtLog.Warn("[Save] Skipped '" + m.name + "': no valid asset path under " + folder);
-                return false;
-            }
-            var saved = UnityEngine.Object.Instantiate(m);
-            saved.name = m.name;
-            saved.hideFlags = HideFlags.None;
-            try
-            {
-                TangentValidator.EnforceTangentsMatchOriginal(saved, entry.fbxMesh, "SaveAll");
-                AssetDatabase.CreateAsset(saved, ap);
-            }
-            catch
-            {
-                if (!EditorUtility.IsPersistent(saved)) UnityEngine.Object.DestroyImmediate(saved);
-                throw;
-            }
-            return true;
-        }
-
     }
 }
