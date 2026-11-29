@@ -1053,7 +1053,14 @@ namespace SashaRX.UnityMeshLab
                         if (existingMc == null && issue.mesh != null)
                         {
                             var mc = Undo.AddComponent<MeshCollider>(issue.gameObject);
-                            mc.sharedMesh = issue.mesh;
+                            // A Strip Collider Attributes fix earlier in this pass leaves the
+                            // cleaned working copy on the MeshFilter; the collider takes that
+                            // copy, and a scene save puts the imported mesh back on both.
+                            var filter = issue.gameObject.GetComponent<MeshFilter>();
+                            var colliderMesh = filter != null && filter.sharedMesh != null ? filter.sharedMesh : issue.mesh;
+                            if (colliderMesh != issue.mesh) FbxSceneSaveGuard.TrackCollider(mc, issue.mesh, colliderMesh);
+                            mc.sharedMesh = colliderMesh;
+                            PrefabUtility.RecordPrefabInstancePropertyModifications(mc);
                             UvtLog.Info($"Added MeshCollider to {issue.gameObject.name}");
                         }
 
