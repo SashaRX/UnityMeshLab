@@ -57,6 +57,11 @@ namespace SashaRX.UnityMeshLab
 
         internal readonly List<NewLod> lods = new List<NewLod>();
         internal readonly List<(string name, Mesh mesh)> reshaped = new List<(string, Mesh)>();
+        /// <summary>
+        /// FBX meshes whose result has the file's faces on fewer vertices (a Weld): their
+        /// coincident control points are joined in the file, polygons and channels kept.
+        /// </summary>
+        internal readonly List<string> joins = new List<string>();
         /// <summary>From the sidecar; the meshes are owned by the plan.</summary>
         internal readonly List<(string key, List<Mesh> meshes, bool convex)> collisions = new List<(string, List<Mesh>, bool)>();
         internal readonly Dictionary<string, CollisionMeshEntry> collisionSources = new Dictionary<string, CollisionMeshEntry>(StringComparer.Ordinal);
@@ -71,7 +76,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A mesh written whole carries UV1 work (repack, transfer) of its own.</summary>
         internal bool wholeMeshUv1Edited;
 
-        public bool IsEmpty => lods.Count == 0 && reshaped.Count == 0 && collisions.Count == 0 && materials.Count == 0 && refusals.Count == 0
+        public bool IsEmpty => lods.Count == 0 && reshaped.Count == 0 && joins.Count == 0 && collisions.Count == 0 && materials.Count == 0 && refusals.Count == 0
             && rootPlacements.Count == 0;
 
         /// <summary>Meshes written whole by the structure step; the channel step leaves them out.</summary>
@@ -121,13 +126,7 @@ namespace SashaRX.UnityMeshLab
                 bool uv1Work = entry.repackedMesh != null || entry.transferredMesh != null;
                 if (InFile(entry))
                 {
-                    if (GeometryDiffers(entry.fbxMesh, result))
-                    {
-                        AddReshaped(plan, entry.fbxMesh.name, result);
-                        plan.wholeMeshUv1Edited |= uv1Work;
-                    }
-                    var edit = MaterialChange(entry);
-                    if (edit != null) plan.materials.Add(edit);
+                    PlanFileMesh(plan, entry, result, uv1Work);
                     continue;
                 }
                 plan.wholeMeshUv1Edited |= uv1Work;
@@ -340,6 +339,34 @@ namespace SashaRX.UnityMeshLab
                 if (ownsSource) UnityEngine.Object.DestroyImmediate(source);
             }
         }
+
+        // A mesh the file has: written whole when its faces changed, its points joined when a
+        // Weld left the faces on fewer vertices, and its renderer's material changes.
+        static void PlanFileMesh(FbxStructurePlan plan, MeshEntry entry, Mesh result, bool uv1Work)
+        {
+            string name = entry.fbxMesh.name;
+            if (GeometryDiffers(entry.fbxMesh, result))
+            {
+                AddReshaped(plan, name, result);
+                plan.wholeMeshUv1Edited |= uv1Work;
+            }
+            else if (FewerVertices(entry.fbxMesh, result) && !plan.joins.Contains(name))
+                plan.joins.Add(name);
+            var edit = MaterialChange(entry);
+            if (edit != null) plan.materials.Add(edit);
+        }
+
+        /// <summary>
+        /// The file's faces on fewer vertices: a Weld joined vertices the import keeps apart,
+        /// which it does (welding off) only for separate points of the file at one position.
+        /// Channels are written corner by corner and cannot join points, so the save joins
+        /// those points in the file (<see cref="FbxSourceDocument.JoinWeldedPoints"/>).
+        /// </summary>
+        internal static bool JoinsFileVertices(Mesh imported, Mesh result)
+            => FewerVertices(imported, result) && !GeometryDiffers(imported, result);
+
+        static bool FewerVertices(Mesh imported, Mesh result)
+            => imported != null && result != null && result != imported && result.vertexCount < imported.vertexCount;
 
         static bool ReadableGeometryDiffers(Mesh imported, Mesh result)
         {

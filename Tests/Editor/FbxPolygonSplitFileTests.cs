@@ -1,6 +1,7 @@
 // FbxPolygonSplitFileTests.cs — the binary split remaps every per-corner and per-point array a
 // layer holds, including LayerElementUserData's, which sit one record deeper than other layers',
 // and keeps every edge-table entry, including a shared side the table names once per polygon.
+// The Weld's point join merges the sides of the points it joins only when their edge values agree.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -71,6 +72,79 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { File.Delete(path); }
         }
 
+        [TestCase(true, false)]
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        public void AWeldJoinKeepsOrMergesDifferingEdgeValues(bool sameSmoothing, bool mergeEdges)
+        {
+            string path = Path.Combine(Path.GetTempPath(), "MeshLabWeldJoin_" + Guid.NewGuid().ToString("N") + ".fbx");
+            try
+            {
+                // Two triangles on a false seam: points 3 and 4 sit on points 0 and 2, and the
+                // side 0-2 is listed by each triangle with its own smoothing value (0: hard).
+                File.WriteAllBytes(path, FalseSeamDocument(sameSmoothing ? 0 : 1));
+                int joined = FbxPolygonSplitFile.ApplyPointJoins(path, new[] { "PartMesh" }, mergeEdges);
+                byte[] file = File.ReadAllBytes(path);
+                var vertices = ReadArray(file, null, "Vertices", 8, BitConverter.ToDouble);
+                if (!sameSmoothing && !mergeEdges)
+                {
+                    // Strict, joining would keep one side's smoothing and lose the other's: the file keeps its points.
+                    Assert.AreEqual(0, joined);
+                    Assert.AreEqual(18, vertices.Length);
+                    return;
+                }
+                // Merged, the joined side keeps the hard edge.
+                Assert.AreEqual(2, joined);
+                Assert.AreEqual(12, vertices.Length);
+                CollectionAssert.AreEqual(new[] { 0, 1, ~2, 0, 2, ~3 }, ReadArray(file, null, "PolygonVertexIndex", 4, BitConverter.ToInt32));
+                CollectionAssert.AreEqual(new[] { 0, 1, 2, 4, 5 }, ReadArray(file, null, "Edges", 4, BitConverter.ToInt32));
+                CollectionAssert.AreEqual(new[] { 1, 1, 0, 1, 1 }, ReadArray(file, null, "Smoothing", 4, BitConverter.ToInt32));
+            }
+            finally { File.Delete(path); }
+        }
+
+        [Test]
+        public void AWeldJoinKeepsEachCornersUvs()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "MeshLabWeldJoinUv_" + Guid.NewGuid().ToString("N") + ".fbx");
+            try
+            {
+                // The seam's corners carry different UVs; the points join and every corner keeps its own.
+                float[] uvs = { 0, 0, 1, 0, 1, 1, .5f, 0, 1, .5f, 0, 1 };
+                File.WriteAllBytes(path, FalseSeamDocument(0, uvs));
+                Assert.AreEqual(2, FbxPolygonSplitFile.ApplyPointJoins(path, new[] { "PartMesh" }));
+                byte[] file = File.ReadAllBytes(path);
+                CollectionAssert.AreEqual(new[] { 0, 1, ~2, 0, 2, ~3 }, ReadArray(file, null, "PolygonVertexIndex", 4, BitConverter.ToInt32));
+                CollectionAssert.AreEqual(uvs, ReadArray(file, null, "UV", 4, BitConverter.ToSingle));
+            }
+            finally { File.Delete(path); }
+        }
+
+        [Test]
+        public void AWeldJoinDoesNotChainPastItsTolerance()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "MeshLabWeldJoinChain_" + Guid.NewGuid().ToString("N") + ".fbx");
+            try
+            {
+                // Points 0, 3 and 6 lie 0.8e-6 apart in a row: 3 is within the tolerance (1e-6) of
+                // 0, and 6 of 3, but 6 is 1.6e-6 from 0. Only 3 joins 0; 6 keeps its own position.
+                const double step = 0.8e-6;
+                var vertices = new double[] {
+                    0, 0, 0,  1, 0, 0,  1, 1, 0,
+                    step, 0, 0,  2, 0, 0,  2, 1, 0,
+                    2 * step, 0, 0,  3, 0, 0,  3, 1, 0 };
+                var geometry = new Record("Geometry", new[] { Long(1), Text("PartMesh\0\u0001Geometry"), Text("Mesh") },
+                    new Record("Vertices", new[] { ArrayOf('d', 8, vertices.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("PolygonVertexIndex", new[] { ArrayOf('i', 4, new[] { 0, 1, ~2, 3, 4, ~5, 6, 7, ~8 }.SelectMany(BitConverter.GetBytes)) }));
+                File.WriteAllBytes(path, Binary(geometry));
+                Assert.AreEqual(1, FbxPolygonSplitFile.ApplyPointJoins(path, new[] { "PartMesh" }));
+                byte[] file = File.ReadAllBytes(path);
+                CollectionAssert.AreEqual(new[] { 0, 1, ~2, 0, 3, ~4, 5, 6, ~7 }, ReadArray(file, null, "PolygonVertexIndex", 4, BitConverter.ToInt32));
+                Assert.AreEqual(2 * step, ReadArray(file, null, "Vertices", 8, BitConverter.ToDouble)[15], "the third point keeps its position");
+            }
+            finally { File.Delete(path); }
+        }
+
         // The array of the first record named <record> after the text <after> (an attribute's name).
         static T[] ReadArray<T>(byte[] file, string after, string record, int size, Func<byte[], int, T> read)
         {
@@ -125,6 +199,29 @@ namespace SashaRX.UnityMeshLab.Tests
                 new Record("PolygonVertexIndex", new[] { ArrayOf('i', 4, new[] { 0, 1, 2, ~3, 2, 1, ~4 }.SelectMany(BitConverter.GetBytes)) }),
                 new Record("Edges", new[] { ArrayOf('i', 4, Enumerable.Range(0, 7).SelectMany(BitConverter.GetBytes)) }),
                 smoothing);
+            return Binary(geometry);
+        }
+
+        static byte[] FalseSeamDocument(int secondSideSmoothing, float[] cornerUvs = null)
+        {
+            var smoothing = new Record("LayerElementSmoothing", new[] { Int(0) },
+                new Record("Version", new[] { Int(102) }),
+                new Record("Name", new[] { Text("") }),
+                new Record("MappingInformationType", new[] { Text("ByEdge") }),
+                new Record("ReferenceInformationType", new[] { Text("Direct") }),
+                new Record("Smoothing", new[] { ArrayOf('i', 4, new[] { 1, 1, 0, secondSideSmoothing, 1, 1 }.SelectMany(BitConverter.GetBytes)) }));
+            var geometry = new Record("Geometry", new[] { Long(1), Text("PartMesh\0\u0001Geometry"), Text("Mesh") },
+                new Record("Vertices", new[] { ArrayOf('d', 8, new double[] { 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0 }.SelectMany(BitConverter.GetBytes)) }),
+                new Record("PolygonVertexIndex", new[] { ArrayOf('i', 4, new[] { 0, 1, ~2, 3, 4, ~5 }.SelectMany(BitConverter.GetBytes)) }),
+                new Record("Edges", new[] { ArrayOf('i', 4, Enumerable.Range(0, 6).SelectMany(BitConverter.GetBytes)) }),
+                smoothing);
+            if (cornerUvs != null)
+                geometry.children = geometry.children.Append(new Record("LayerElementUV", new[] { Int(0) },
+                    new Record("Version", new[] { Int(101) }),
+                    new Record("Name", new[] { Text("UVChannel_1") }),
+                    new Record("MappingInformationType", new[] { Text("ByPolygonVertex") }),
+                    new Record("ReferenceInformationType", new[] { Text("Direct") }),
+                    new Record("UV", new[] { ArrayOf('f', 4, cornerUvs.SelectMany(BitConverter.GetBytes)) }))).ToArray();
             return Binary(geometry);
         }
 

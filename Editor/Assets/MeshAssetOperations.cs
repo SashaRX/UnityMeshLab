@@ -259,19 +259,6 @@ namespace SashaRX.UnityMeshLab
             return written;
         }
 
-        public void SaveToolMeshes(IEnumerable<MeshEntry> results)
-        {
-            // A separate context selects the supplied meshes through the same SaveAll implementation.
-            var output = new UvToolContext { PipeSettings = ctx.PipeSettings };
-            foreach (var entry in results.Where(e => e != null && e.include))
-            {
-                var copy = entry.PreviewCopy(WorkingMesh(entry));
-                if (!string.IsNullOrEmpty(copy.reverseTransferJson)) copy.repackedMesh = copy.originalMesh;
-                output.MeshEntries.Add(copy);
-            }
-            output.Assets.SaveAllPublic();
-        }
-
         internal static string ResolveModelFbx(GameObject source)
         {
             if (source == null) return null;
@@ -327,8 +314,6 @@ namespace SashaRX.UnityMeshLab
 
         public void ApplyUv2Public()
         { using var previewWrite = PreservePreviewDuringWrite(); ApplyUv2ToFbx(); }
-        public void SaveAllPublic()
-        { using var previewWrite = PreservePreviewDuringWrite(); SaveAll(); }
 
         /// <summary>
         /// Export only vertex colors (e.g. baked AO) to FBX without running the
@@ -660,11 +645,14 @@ namespace SashaRX.UnityMeshLab
             var sidecar = sidecarFbx == null ? null
                 : PrepareSidecarSync(sidecarFbx, list.Select(e => (e, WorkingMesh(e))).Where(p => p.Item2 != null).ToList());
             if (!isVariantExport && refreshContext) PrepareStandaloneRelink(sourceFbxPath);
-            // The written file's collision is what the sidecar must hold from here on.
+            // The written file's collision is what the sidecar must hold from here on. In FBX mode
+            // (Sidecar UV2 Mode off) the collision lives in the file alone: no sidecar is created
+            // for it, and one already there is kept in step so it never replays older collision.
             string collisionTarget = isVariantExport ? outputFbxPathOverride : sourceFbxPath;
             void SaveCollisionSidecar()
             {
                 if (collisionData == null || !collisionTarget.StartsWith(AssetPathPrefix, StringComparison.Ordinal)) return;
+                if (!PostprocessorDefineManager.IsEnabled() && !SidecarStore.Exists(collisionTarget)) return;
                 var saved = SidecarStore.LoadOrCreate(collisionTarget);
                 Undo.RecordObject(saved, "Save Collision Sidecar");
                 saved.collisionEntries = new List<CollisionMeshEntry>(collisionData.collisionEntries);
@@ -1076,7 +1064,7 @@ namespace SashaRX.UnityMeshLab
                     // meshes they are named after; the other scene edits take the channels the channel
                     // step writes, after it.
                     var reshaped = new HashSet<MeshEntry>(kv.Value.Select(p => p.entry)
-                        .Where(e => e.fbxMesh != null && plan.reshaped.Any(r => r.name == e.fbxMesh.name)));
+                        .Where(e => e.fbxMesh != null && (plan.reshaped.Any(r => r.name == e.fbxMesh.name) || plan.joins.Contains(e.fbxMesh.name))));
                     // Only an edit whose mesh the channel step writes: a name the structure step writes
                     // whole (a generated LOD may take it) keeps its channels out of the file.
                     var whole = plan.WholeMeshNames();
@@ -1651,63 +1639,5 @@ namespace SashaRX.UnityMeshLab
             }
             return AssetDatabase.IsValidFolder(parent);
         }
-
-        void SaveAll()
-        {
-            RestoreAllPreviews();
-            string p = ctx.PipeSettings.savePath;
-            if (string.IsNullOrEmpty(p)) p = "Assets/UnityMeshLab/Output";
-            p = p.Replace('\\', '/').TrimEnd('/');
-            if (!EnsureOutputFolder(p))
-            {
-                UvtLog.Error("[Save] Output folder does not exist and could not be created: " + p);
-                return;
-            }
-            int n = 0;
-            AssetDatabase.StartAssetEditing();
-            try
-            {
-                foreach (var e in ctx.MeshEntries)
-                {
-                    if (SaveMeshAsset(e, p)) n++;
-                }
-            }
-            finally { AssetDatabase.StopAssetEditing(); }
-            AssetDatabase.SaveAssets(); AssetDatabase.Refresh();
-            UvtLog.Info("[Save] " + n + " assets -> " + p);
-        }
-
-        bool SaveMeshAsset(MeshEntry entry, string folder)
-        {
-            Mesh m = GetResultMesh(entry);
-            if (m == null) return false;
-            // Mesh names can carry characters that are invalid in file names
-            // (':', '/', ...). GenerateUniqueAssetPath then returns an empty
-            // string and CreateAsset throws mid-OnGUI ("path is empty").
-            string clean = m.name;
-            foreach (char c in System.IO.Path.GetInvalidFileNameChars()) clean = clean.Replace(c, '_');
-            if (string.IsNullOrWhiteSpace(clean)) clean = "Mesh";
-            string ap = AssetDatabase.GenerateUniqueAssetPath(folder + "/" + clean + ".asset");
-            if (string.IsNullOrEmpty(ap))
-            {
-                UvtLog.Warn("[Save] Skipped '" + m.name + "': no valid asset path under " + folder);
-                return false;
-            }
-            var saved = UnityEngine.Object.Instantiate(m);
-            saved.name = m.name;
-            saved.hideFlags = HideFlags.None;
-            try
-            {
-                TangentValidator.EnforceTangentsMatchOriginal(saved, entry.fbxMesh, "SaveAll");
-                AssetDatabase.CreateAsset(saved, ap);
-            }
-            catch
-            {
-                if (!EditorUtility.IsPersistent(saved)) UnityEngine.Object.DestroyImmediate(saved);
-                throw;
-            }
-            return true;
-        }
-
     }
 }

@@ -195,6 +195,8 @@ namespace SashaRX.UnityMeshLab
             // An unloaded mesh keeps its polygons: one its imported lightmap UVs do not fit
             // has them unwrapped again instead (WriteRegeneratedUv1).
             int splitPolygons = PrepareSeamSplits(document, donors.Where(d => !unloaded.Contains(d.name)).ToList(), tagged);
+            // A Weld's merged vertices: their coincident points are joined in the file, corners kept.
+            int joinedPoints = hasStructure ? JoinWeldedPoints(document, structure.joins, tagged, Path.GetFileName(sourceFbxPath)) : 0;
 
             int meshesWritten = 0, cornersWritten = 0;
             var written = new HashSet<int>();
@@ -294,7 +296,7 @@ namespace SashaRX.UnityMeshLab
                 if (points > 0) UvtLog.Info($"[FBX Export] Preserved nearby lightmap seams with {points} duplicate control points; positions and UVs unchanged.");
             }
 
-            if (meshesWritten == 0 && structural == 0 && shadingSelection == null)
+            if (meshesWritten == 0 && structural == 0 && joinedPoints == 0 && shadingSelection == null)
             {
                 UvtLog.Info($"[FBX Export] '{Path.GetFileName(sourceFbxPath)}': nothing changed; file left as is.");
                 return FbxWriteOutcome.Unchanged;
@@ -317,6 +319,8 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Info($"[FBX Export] {meshesWritten} mesh(es), {cornersWritten} corner value(s) of {string.Join(", ", channelsWritten.OrderBy(c => c))} -> {targetFbxPath} " +
                     $"({format}; {splitPolygons} polygon(s) split at new internal seams; other channels retained)");
             foreach (string line in structureLog) UvtLog.Info($"[FBX Export] {line} -> {targetFbxPath} ({format})");
+            if (joinedPoints > 0)
+                UvtLog.Info($"[FBX Export] Weld: {joinedPoints} coincident control point(s) joined -> {targetFbxPath} ({format}; polygons and channels unchanged)");
             // What the written file lost of its polygons: said once it is on disk.
             if (splitPolygons > 0)
                 UvtLog.Warn($"[FBX Export] '{Path.GetFileName(targetFbxPath)}': {splitPolygons} polygon(s) (quads or n-gons) were split into triangles " +
@@ -1605,6 +1609,39 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // The welded meshes' points joined in the document; one that cannot be told or has
+        // deformers keeps its points, and the import brings its vertices back unwelded.
+        static int JoinWeldedPoints(FbxSourceDocument document, List<string> names, Dictionary<string, Tagged> tagged, string file)
+        {
+            var meshes = new List<Autodesk.Fbx.FbxMesh>();
+            foreach (string name in names)
+            {
+                if (!tagged.TryGetValue(name, out var tag) || tag.ambiguous)
+                {
+                    UvtLog.Warn($"[FBX Export] '{name}': its mesh in '{file}' cannot be told apart, so the Weld is not written; the import keeps its vertices apart.");
+                    continue;
+                }
+                var mesh = document.Meshes[tag.ordinal];
+                if (FbxStructureEdit.HasDeformers(mesh))
+                {
+                    UvtLog.Warn($"[FBX Export] '{name}': the mesh has deformers (skin or blend shapes), so the Weld is not written into '{file}'.");
+                    continue;
+                }
+                meshes.Add(mesh);
+            }
+            if (meshes.Count == 0) return 0;
+            var order = document.Meshes.Select(m => m.GetName()).ToArray();
+            // A Weld by position keeps hard edges: two sides it makes one take the hard edge.
+            int joined = document.JoinWeldedPoints(meshes, WeldSettings.Mode == WeldMode.ByPosition);
+            if (!order.SequenceEqual(document.Meshes.Select(m => m.GetName())))
+                throw new InvalidOperationException("FBX mesh order changed while joining welded points; nothing was written.");
+            if (joined == 0)
+                UvtLog.Warn($"[FBX Export] The Weld of {string.Join(", ", meshes.Select(m => $"'{m.GetName()}'"))} is not kept in '{file}': " +
+                    "its points cannot be joined (a seam's edge smoothing differs, which Weld mode By Position resolves, " +
+                    "a point would repeat in a polygon, or a per-point value differs). The import keeps the vertices apart.");
+            return joined;
+        }
+
         static int PrepareSeamSplits(FbxSourceDocument document, List<Donor> donors, Dictionary<string, Tagged> tagged)
         {
             var plans = new Dictionary<int, FbxPolygonSplit>();
@@ -1615,7 +1652,9 @@ namespace SashaRX.UnityMeshLab
                 var mesh = document.Meshes[tag.ordinal];
                 var topology = new FbxLayerChannels.Topology(mesh);
                 var match = MatchCorners(donor, tag, topology);
-                if (match.conflicts == 0 || match.unresolved > 0) continue;
+                // A conflict is split whatever else the mesh has: an unresolved corner is refused
+                // later on its own, with its own reason.
+                if (match.conflicts == 0) continue;
                 var plan = FbxPolygonSplit.Plan(topology.polygonSizes, match.conflictingCorners, tag.TriangleCorners());
                 if (plan.splitCount == 0) continue;
                 if (!plans.TryAdd(tag.ordinal, plan))
@@ -1692,9 +1731,68 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Pairs donor vertices with FBX corners using preserved attributes and the source import's winding.</summary>
         static FbxCornerMatch.Result MatchCorners(Donor donor, Tagged tag, in FbxLayerChannels.Topology topology)
-            => FbxCornerMatch.Match(topology.polygonSizes, CornerPositions(donor, tag, topology), donor.positions, donor.faces, donor.faceSizes,
+        {
+            var corners = CornerPositions(donor, tag, topology);
+            return FbxCornerMatch.Match(topology.polygonSizes, corners, SnapToCorners(donor.positions, corners), donor.faces, donor.faceSizes,
                 (c, v) => SignatureMatches(donor, tag, c, v),
                 (a, b) => SameWrittenValues(donor, a, b), tag.TriangleCorners());
+        }
+
+        // A weld keeps one of the vertices it merges, which may sit up to its tolerance (1e-5)
+        // from the others: the corners of a dropped vertex keep the file's position and would
+        // find no face. For the pairing only, a vertex at no corner's exact position takes the
+        // nearest corner position within that tolerance.
+        const float WeldSnapTolerance = 1e-5f;
+
+        static float[] SnapToCorners(float[] vertices, float[] corners)
+        {
+            const float cell = WeldSnapTolerance * 10f;
+            var exact = new HashSet<FbxCornerMatch.PositionKey>();
+            var grid = new Dictionary<(long, long, long), List<int>>();
+            for (int c = 0; c * 3 < corners.Length; ++c)
+            {
+                if (float.IsNaN(corners[c * 3]) || !exact.Add(new FbxCornerMatch.PositionKey(corners[c * 3], corners[c * 3 + 1], corners[c * 3 + 2])))
+                    continue;
+                var key = SnapCell(corners, c, cell);
+                if (!grid.TryGetValue(key, out var list))
+                {
+                    list = new List<int>();
+                    grid.Add(key, list);
+                }
+                list.Add(c);
+            }
+            float[] snapped = null;
+            for (int v = 0; v * 3 < vertices.Length; ++v)
+            {
+                if (exact.Contains(new FbxCornerMatch.PositionKey(vertices[v * 3], vertices[v * 3 + 1], vertices[v * 3 + 2]))) continue;
+                int nearest = NearestCorner(vertices, v, corners, grid, cell);
+                if (nearest < 0) continue;
+                snapped ??= (float[])vertices.Clone();
+                for (int k = 0; k < 3; ++k) snapped[v * 3 + k] = corners[nearest * 3 + k];
+            }
+            return snapped ?? vertices;
+        }
+
+        static (long, long, long) SnapCell(float[] p, int i, float cell)
+            => ((long)Math.Floor(p[i * 3] / cell), (long)Math.Floor(p[i * 3 + 1] / cell), (long)Math.Floor(p[i * 3 + 2] / cell));
+
+        static int NearestCorner(float[] vertices, int v, float[] corners, Dictionary<(long, long, long), List<int>> grid, float cell)
+        {
+            var (x, y, z) = SnapCell(vertices, v, cell);
+            int nearest = -1;
+            float best = WeldSnapTolerance * WeldSnapTolerance;
+            for (int i = 0; i < 27; ++i)
+            {
+                if (!grid.TryGetValue((x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1), out var list)) continue;
+                foreach (int c in list)
+                {
+                    float dx = vertices[v * 3] - corners[c * 3], dy = vertices[v * 3 + 1] - corners[c * 3 + 1], dz = vertices[v * 3 + 2] - corners[c * 3 + 2];
+                    float d = dx * dx + dy * dy + dz * dz;
+                    if (d <= best) { best = d; nearest = c; }
+                }
+            }
+            return nearest;
+        }
 
         /// <summary>Returns working-mesh vertices for FBX corners, refusing conflicts or unmatched faces and retaining missing degenerate corners as -1.</summary>
         static int[] PairCorners(Donor donor, Tagged tag, in FbxLayerChannels.Topology topology)

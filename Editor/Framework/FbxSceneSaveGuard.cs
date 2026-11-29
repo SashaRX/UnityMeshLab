@@ -15,8 +15,11 @@ namespace SashaRX.UnityMeshLab
         {
             public MeshCollider Collider;
             public Mesh Edit;
-            public string Path, Name;
+            public string Guid, Path, Name;
             public long Id;
+            // The FBX can move after the edit; its GUID finds it again.
+            public string CurrentPath => !string.IsNullOrEmpty(Guid) && AssetDatabase.GUIDToAssetPath(Guid) is string moved &&
+                !string.IsNullOrEmpty(moved) ? moved : Path;
         }
 
         sealed class ColliderRegistry : ScriptableSingleton<ColliderRegistry>
@@ -39,19 +42,20 @@ namespace SashaRX.UnityMeshLab
             Colliders.RemoveAll(l => l.Collider == null || l.Edit == null);
             string path = AssetDatabase.GetAssetPath(source);
             long id = 0;
-            string name = source.name;
+            string guid = null, name = source.name;
             if (IsFbx(path))
-                AssetDatabase.TryGetGUIDAndLocalFileIdentifier(source, out string _, out id);
+                AssetDatabase.TryGetGUIDAndLocalFileIdentifier(source, out guid, out id);
             else
             {
                 var previous = Colliders.Find(l => l.Collider == target && l.Edit == source);
                 if (previous == null) return;
-                path = previous.Path;
+                guid = previous.Guid;
+                path = previous.CurrentPath;
                 id = previous.Id;
                 name = previous.Name;
             }
 
-            Colliders.Add(new ColliderLink { Collider = target, Edit = edit, Path = path, Name = name, Id = id });
+            Colliders.Add(new ColliderLink { Collider = target, Edit = edit, Guid = guid, Path = path, Name = name, Id = id });
         }
 
         internal static void Suspend(IEnumerable<GameObject> roots)
@@ -77,7 +81,7 @@ namespace SashaRX.UnityMeshLab
                         if (edit == null || EditorUtility.IsPersistent(edit)) continue;
                         var link = Colliders.Find(l => l.Collider == collider && l.Edit == edit);
                         if (link == null) continue;
-                        var source = SceneEditRegistry.FindImported(link.Path, link.Id, link.Name);
+                        var source = SceneEditRegistry.FindImported(link.CurrentPath, link.Id, link.Name);
                         if (source != null)
                             AddSwap(() => collider != null ? collider.sharedMesh : null, m => collider.sharedMesh = m, source, edit);
                     }

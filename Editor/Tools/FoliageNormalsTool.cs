@@ -8,7 +8,7 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("foliage_normals", MeshLabLibraries.Geometry, MeshLabLibraries.Remesh, MeshLabLibraries.VertexChannels, MeshLabLibraries.Assets)]
-    public sealed class FoliageNormalsTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolMeshExport
+    public sealed class FoliageNormalsTool : IUvTool, IUvTool3D, IUvToolFbxExport
     {
         internal enum Preview
         {
@@ -722,24 +722,6 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Error("[Foliage] " + e.Message);
             }
             RequestRepaint?.Invoke();
-        }
-        public bool CanSaveMeshAssets => CanApplyPreview;
-        public void SaveMeshAssets() => Save();
-        void Save()
-        {
-            string folder = EditorUtility.OpenFolderPanel("Save foliage meshes", Application.dataPath, "");
-            if (string.IsNullOrEmpty(folder))
-            {
-                return;
-            }
-
-            string path = FileUtil.GetProjectRelativePath(folder);
-            try
-            {
-                var saved = pipeline.Save(path);
-                UvtLog.Info("[Foliage] Saved " + string.Join(", ", saved));
-            }
-            catch (Exception e) { UvtLog.Error("[Foliage] " + e.Message); }
         }
         public void ExportFbx(bool overwriteSource)
         {
