@@ -433,20 +433,7 @@ namespace SashaRX.UnityMeshLab
             if (expected.SequenceEqual(actual) && wanted.Zip(found, (a, b) => a.SequenceEqual(b)).All(equal => equal)) return true;
             var pairing = new WeldPairing { sameSplit = sameSplit };
             for (int sub = 0; sub < wanted.Length; ++sub)
-            {
-                var source = wanted[sub];
-                var target = found[sub];
-                if (source.Length != target.Length) return false;
-                var corners = new Dictionary<(Vector3, Vector3, Vector3), List<int>>();
-                for (int i = 0; i < source.Length; ++i)
-                {
-                    var key = TriangleCorner(expected, source, i);
-                    if (!corners.TryGetValue(key, out var held)) corners.Add(key, held = new List<int>());
-                    held.Add(source[i]);
-                }
-                for (int i = 0; i < target.Length; ++i)
-                    if (!corners.TryGetValue(TriangleCorner(actual, target, i), out var held) || !pairing.Take(held, target[i])) return false;
-            }
+                if (!pairing.TakeFaces(expected, wanted[sub], actual, found[sub])) return false;
             return pairing.expectedToActual.Count == expected.Length;
         }
 
@@ -457,9 +444,29 @@ namespace SashaRX.UnityMeshLab
             internal readonly Dictionary<int, int> expectedToActual = new Dictionary<int, int>();
             readonly Dictionary<int, int> actualToExpected = new Dictionary<int, int>();
 
+            // Pairs one submesh's found corners with its wanted ones, corner by corner of a face.
+            internal bool TakeFaces(Vector3[] expected, int[] source, Vector3[] actual, int[] target)
+            {
+                if (source.Length != target.Length) return false;
+                var corners = new Dictionary<(Vector3, Vector3, Vector3), List<int>>();
+                for (int i = 0; i < source.Length; ++i)
+                {
+                    var key = TriangleCorner(expected, source, i);
+                    if (!corners.TryGetValue(key, out var held))
+                    {
+                        held = new List<int>();
+                        corners.Add(key, held);
+                    }
+                    held.Add(source[i]);
+                }
+                for (int i = 0; i < target.Length; ++i)
+                    if (!corners.TryGetValue(TriangleCorner(actual, target, i), out var open) || !Take(open, target[i])) return false;
+                return true;
+            }
+
             // Takes, of the wanted vertices still open at a corner, the one the found vertex
             // already stands for, else the first it can stand for.
-            internal bool Take(List<int> open, int actual)
+            bool Take(List<int> open, int actual)
             {
                 int at = actualToExpected.TryGetValue(actual, out int paired) ? open.IndexOf(paired) : open.FindIndex(e => Accepts(e, actual));
                 if (at < 0) return false;
