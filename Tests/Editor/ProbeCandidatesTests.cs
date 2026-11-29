@@ -1,0 +1,274 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    public sealed class ProbeCandidatesTests
+    {
+        private const float Tolerance = .12f;
+
+        private static readonly Matrix4x4[] Worlds =
+        {
+            Matrix4x4.identity,
+            Matrix4x4.TRS(new Vector3(10f, 1f, -5f), Quaternion.Euler(0f, 37f, 0f), Vector3.one),
+        };
+
+        [TestCaseSource(nameof(Worlds))]
+        public void FreeRoomCornersGetLowAndHighProbes(Matrix4x4 world)
+        {
+            var (scene, candidates) = Generate(world);
+            AssertNear(scene, candidates, new Vector3(.15f, .15f, .15f), ProbeCandidatePurpose.CornerLow);
+            AssertNear(scene, candidates, new Vector3(.15f, 2.55f, .15f), ProbeCandidatePurpose.CornerHigh);
+            AssertNear(scene, candidates, new Vector3(3.85f, .15f, 2.85f), ProbeCandidatePurpose.CornerLow);
+            AssertNear(scene, candidates, new Vector3(3.85f, 2.55f, 2.85f), ProbeCandidatePurpose.CornerHigh);
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void OpenCentreGetsNoCandidate(Matrix4x4 world)
+        {
+            var (scene, candidates) = Generate(world);
+            var centre = scene.At(new Vector3(2.6f, 1.35f, 1.8f));
+            Assert.IsFalse(Accepted(candidates).Any(candidate => (candidate.position - centre).magnitude < .6f));
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void PortalGetsPairsOnBothSides(Matrix4x4 world)
+        {
+            var (_, candidates) = Generate(world);
+            var portal = candidates.Where(candidate => candidate.portal >= 0).ToList();
+            Assert.AreEqual(8, portal.Count, "Two jambs × low/high × two sides");
+            foreach (var candidate in portal)
+            {
+                Assert.AreEqual(ProbeCandidateStatus.Accepted, candidate.status, candidate.check);
+                var partner = candidates[candidate.pair];
+                Assert.AreEqual(candidate.purpose, partner.purpose);
+                Assert.AreNotEqual(candidate.zone, partner.zone);
+            }
+        }
+
+        // ТЗ п. 6.1: a closed door gets pairs on both sides of its leaf; the side that is not analysed (room B) is rejected with a reason.
+        [TestCaseSource(nameof(Worlds))]
+        // The user's decision: a static door never opens, so for the light it is a wall; no pairs, one rejected record says why.
+        public void StaticClosedDoorGetsNoPairs(Matrix4x4 world)
+        {
+            var (_, candidates) = Generate(world, closedDoor: true);
+            var portal = candidates.Where(candidate => candidate.portal >= 0).ToList();
+            Assert.AreEqual(1, portal.Count, string.Join("\n", portal.Select(candidate => $"#{candidate.portal} {candidate.purpose} {candidate.status} {candidate.position:F2} {candidate.reason} | {candidate.check}")));
+            Assert.AreEqual(ProbeCandidateStatus.Rejected, portal[0].status);
+            StringAssert.Contains("DoorLeaf", portal[0].reason);
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void AcceptedCandidatesKeepClearanceAndStayReachable(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            var space = Space(scene, false);
+            var candidates = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            var geometry = scene.Build();
+            foreach (var candidate in Accepted(candidates))
+            {
+                Assert.IsTrue(space.Grid.TryCell(candidate.position, out int index) && space.Has(index, ProbeCellStates.Reachable), candidate.reason);
+                Assert.IsTrue(geometry.Nearest(candidate.position, 5f, out var hit));
+                Assert.GreaterOrEqual(hit.distance, .05f, candidate.reason);
+            }
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void AcceptedCandidatesKeepMinimumSpacing(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            var settings = new ProbeCandidateSettings();
+            var candidates = ProbeCandidateGenerator.Run(Space(scene, false), scene.Triangles, scene.Sources, settings, CancellationToken.None);
+            var geometry = scene.Build();
+            var accepted = Accepted(candidates).ToList();
+            for (int i = 0; i < accepted.Count; i++)
+            for (int j = i + 1; j < accepted.Count; j++)
+            {
+                if (accepted[i].zone != accepted[j].zone || !geometry.Visible(accepted[i].position, accepted[j].position))
+                    continue;
+                Assert.GreaterOrEqual((accepted[i].position - accepted[j].position).magnitude, settings.MinSpacing,
+                    $"{accepted[i].reason} / {accepted[j].reason}");
+            }
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void OpeningClosedByColliderStillGetsPairOnReachableSide(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            var colliders = ProbeTestGeometry.Rooms(world, closedDoor: true);
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, colliders.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var portal = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None)
+                .Where(candidate => candidate.portal >= 0).ToList();
+            Assert.IsNotEmpty(portal);
+            Assert.IsTrue(portal.All(candidate => candidate.reason.Contains("закрыт")));
+            Assert.IsTrue(portal.Any(candidate => candidate.zone == "Area_A" && candidate.status == ProbeCandidateStatus.Accepted));
+            Assert.IsTrue(portal.Where(candidate => candidate.zone == "Area_B").All(candidate => candidate.status == ProbeCandidateStatus.Rejected),
+                "Room B is not reachable when only A is selected");
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void WardrobeGetsProbesTableOnLegsDoesNot(Matrix4x4 world)
+        {
+            var (scene, candidates) = Generate(world);
+            Assert.IsTrue(candidates.Any(candidate => candidate.reason.Contains("Wardrobe")), "A closed 0.84 m³ wardrobe is large");
+            Assert.IsFalse(candidates.Any(candidate => candidate.reason.Contains("Table")), "A table top on thin legs has little body");
+            // 0.84 m³ of body; conservative rasterization adds about a cell on each face.
+            Assert.That(scene.Sources.First(source => source.group == "Wardrobe").groupVolume, Is.InRange(.8f, 1.3f));
+            Assert.Less(scene.Sources.First(source => source.group == "Table").groupVolume, .15f);
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void WindowWithoutGlassIsAnOpeningWithSupportsOnTheRoomSide(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world, window: true);
+            var space = Space(scene, false);
+            var opening = space.Leaks.Single(leak => leak.opening);
+            Assert.IsTrue(opening.window, "The sill is 1 m above the floor");
+            Assert.AreEqual("Area_A", space.Zones[opening.roomZone].name);
+
+            var candidates = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            AssertNear(scene, candidates, new Vector3(1f, 1.15f, .15f), ProbeCandidatePurpose.WindowLow, .15f);
+            AssertNear(scene, candidates, new Vector3(2f, 1.15f, .15f), ProbeCandidatePurpose.WindowLow, .15f);
+            AssertNear(scene, candidates, new Vector3(1f, 1.85f, .15f), ProbeCandidatePurpose.WindowHigh, .15f);
+            AssertNear(scene, candidates, new Vector3(2f, 1.85f, .15f), ProbeCandidatePurpose.WindowHigh, .15f);
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void ChairGetsNoProbesOfItsOwn(Matrix4x4 world)
+        {
+            var (_, candidates) = Generate(world, chair: true);
+            Assert.IsFalse(candidates.Any(candidate => candidate.reason != null && candidate.reason.Contains("Chair")), "A chair is only an obstacle");
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void WardrobeAgainstWallKeepsOnlyReachableCorners(Matrix4x4 world)
+        {
+            var (scene, candidates) = Generate(world);
+            AssertNear(scene, candidates, new Vector3(3.05f, 2.15f, 1f), ProbeCandidatePurpose.FurnitureTop);
+            // Over the wardrobe the gap behind it opens up to the ceiling: the back corner stays there, at the offset from the wall.
+            AssertNear(scene, candidates, new Vector3(3.05f, 2.15f, .15f), ProbeCandidatePurpose.FurnitureTop);
+            // The 0.25 m gap between the wardrobe back and the wall, below the wardrobe top, is not reachable.
+            var gap = new Bounds(new Vector3(3.55f, 1f, .12f), new Vector3(.6f, 2f, .24f));
+            var inverse = world.inverse;
+            Assert.IsFalse(Accepted(candidates).Any(candidate => gap.Contains(inverse.MultiplyPoint3x4(candidate.position))), "A probe in the gap behind the wardrobe");
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void PierGetsProbesAtItsConvexCorners(Matrix4x4 world)
+        {
+            var (scene, candidates) = Generate(world, pier: true);
+            AssertNear(scene, candidates, new Vector3(.51f, .15f, .89f), ProbeCandidatePurpose.ProtrusionLow, .15f);
+            AssertNear(scene, candidates, new Vector3(.51f, 2.55f, .89f), ProbeCandidatePurpose.ProtrusionHigh, .15f);
+            AssertNear(scene, candidates, new Vector3(.51f, .15f, 1.51f), ProbeCandidatePurpose.ProtrusionLow, .15f);
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void FrameArmchairGetsProbesChairAndTableDoNot(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world, armchair: true);
+            var candidates = ProbeCandidateGenerator.Run(Space(scene, false), scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            var armchair = scene.Sources.First(source => source.group == "FrameArmchair");
+            var table = scene.Sources.First(source => source.group == "Table");
+            Assert.Less(armchair.groupVolume, .55f * 8f * armchair.groupExtents.x * armchair.groupExtents.y * armchair.groupExtents.z, "Its box is mostly air");
+            Assert.Greater(armchair.groupSeatCover, .8f, "The seat covers its plan");
+            Assert.Less(table.groupSeatCover, .3f, "At seat height a table has only its legs");
+            Assert.IsTrue(ProbeCandidateGenerator.IsArmchair(armchair, new ProbeCandidateSettings()));
+            Assert.IsTrue(Accepted(candidates).Any(candidate => candidate.reason != null && candidate.reason.Contains("FrameArmchair")));
+            Assert.IsFalse(candidates.Any(candidate => candidate.reason != null && candidate.reason.Contains("Table")));
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void NoFloorCornerInTheGapUnderACabinetOnLegs(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world, table: false, raisedCabinet: true);
+            var candidates = ProbeCandidateGenerator.Run(Space(scene, false), scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            var inverse = world.inverse;
+            var under = new Bounds(new Vector3(.9f, .275f, .3f), new Vector3(1.8f, .55f, .6f));
+            string all = string.Join("\n", candidates.Where(candidate => candidate.purpose == ProbeCandidatePurpose.CornerLow)
+                .Select(candidate => $"{candidate.status} {inverse.MultiplyPoint3x4(candidate.position):F2} {candidate.check} | {candidate.reason}"));
+            Assert.IsFalse(Accepted(candidates).Any(candidate => under.Contains(inverse.MultiplyPoint3x4(candidate.position))), all);
+            // The cabinet's own outer corners stay; the room's other floor corners too.
+            AssertNear(scene, candidates, new Vector3(3.85f, .15f, 2.85f), ProbeCandidatePurpose.CornerLow, .2f);
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void CorridorsJoinedWithoutJambsGetPairsAtTheJoint(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Corridors(world);
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f), ProbeSpaceSettings.Prone(), CancellationToken.None);
+            Assert.AreEqual(1, space.Portals.Count, "The zone boundary is a portal");
+            var candidates = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            var inverse = world.inverse;
+            var pairs = candidates.Where(candidate => candidate.purpose == ProbeCandidatePurpose.PortalLow || candidate.purpose == ProbeCandidatePurpose.PortalHigh).ToList();
+            string all = string.Join("\n", pairs.Select(candidate => $"{candidate.purpose} {candidate.status} {inverse.MultiplyPoint3x4(candidate.position):F2} {candidate.check}"));
+            // Both sides by both walls, low and high: the side walls run on, so each stands off the wall as well as off the joint.
+            foreach (string zone in new[] { "Area_A", "Area_B" })
+                Assert.AreEqual(4, pairs.Count(candidate => candidate.zone == zone && candidate.status != ProbeCandidateStatus.Rejected), $"{zone}\n{all}");
+            Assert.IsTrue(pairs.Where(candidate => candidate.status != ProbeCandidateStatus.Rejected)
+                .All(candidate => inverse.MultiplyPoint3x4(candidate.position).x is >= .14f and <= 1.86f), all);
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void BenchAtTheFootOfABedSharesItsOutline(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world, table: false, bedAndBench: true);
+            var candidates = ProbeCandidateGenerator.Run(Space(scene, false), scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            var inverse = world.inverse;
+            var joint = candidates.Where(candidate => candidate.check != null && candidate.check.StartsWith("Стык")).ToList();
+            string all = string.Join("\n", candidates.Where(candidate => candidate.reason != null && (candidate.reason.Contains("Bed") || candidate.reason.Contains("Bench")))
+                .Select(candidate => $"{candidate.purpose} {candidate.status} {inverse.MultiplyPoint3x4(candidate.position):F2} {candidate.check} | {candidate.reason}"));
+
+            // The bench's back corners lean against the bed, the bed's floor corners at its foot stand by the bench: joints.
+            // Floor probes stand an offset above the floor cell's top, about 0.2 m.
+            foreach (var local in new[] { new Vector3(1.05f, .6f, 1.55f), new Vector3(2.95f, .6f, 1.55f), new Vector3(1.05f, .2f, 1.25f), new Vector3(2.95f, .2f, 1.25f) })
+                Assert.IsTrue(joint.Any(candidate => (inverse.MultiplyPoint3x4(candidate.position) - local).magnitude < .06f), $"No joint at {local}\n{all}");
+            // The bed's top over the bench and the bench's front stay: outer corners of the pair.
+            Assert.IsFalse(joint.Any(candidate => candidate.purpose == ProbeCandidatePurpose.FurnitureTop && candidate.reason.Contains("Bed")), all);
+            AssertNear(scene, candidates, new Vector3(1.05f, .85f, 1.25f), ProbeCandidatePurpose.FurnitureTop);
+            AssertNear(scene, candidates, new Vector3(1.05f, .6f, .75f), ProbeCandidatePurpose.FurnitureTop);
+            AssertNear(scene, candidates, new Vector3(1.05f, .2f, .75f), ProbeCandidatePurpose.FurnitureLow);
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void SmallItemsGetNoProbesOfTheirOwn(Matrix4x4 world)
+        {
+            var (_, candidates) = Generate(world);
+            Assert.IsFalse(candidates.Any(candidate => candidate.reason != null && candidate.reason.Contains("Cup")));
+        }
+
+        [Test]
+        public void SameInputGivesSameCandidates()
+        {
+            var first = Generate(Matrix4x4.identity).candidates.Select(candidate => candidate.position).ToList();
+            var second = Generate(Matrix4x4.identity).candidates.Select(candidate => candidate.position).ToList();
+            CollectionAssert.AreEqual(first, second);
+        }
+
+        private static IEnumerable<ProbeCandidate> Accepted(List<ProbeCandidate> candidates) =>
+            candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted);
+
+        private static void AssertNear(ProbeTestGeometry scene, List<ProbeCandidate> candidates, Vector3 local, ProbeCandidatePurpose purpose, float tolerance = Tolerance)
+        {
+            var target = scene.At(local);
+            var closest = Accepted(candidates).Where(candidate => candidate.purpose == purpose)
+                .OrderBy(candidate => (candidate.position - target).sqrMagnitude).FirstOrDefault();
+            Assert.IsNotNull(closest, $"No accepted {purpose} candidate. All of that purpose:\n" + string.Join("\n",
+                candidates.Select(candidate => $"{candidate.purpose} {candidate.status} {candidate.position:F3} {candidate.check} | {candidate.reason}")));
+            Assert.Less((closest.position - target).magnitude, tolerance, $"{purpose} near {local}: closest at {(closest.position - target).magnitude:0.000} m ({closest.reason})");
+        }
+
+        private static (ProbeTestGeometry scene, List<ProbeCandidate> candidates) Generate(Matrix4x4 world, bool closedDoor = false, bool pier = false, bool chair = false)
+        {
+            var scene = ProbeTestGeometry.Rooms(world, closedDoor: closedDoor, pier: pier, chair: chair);
+            var candidates = ProbeCandidateGenerator.Run(Space(scene, closedDoor), scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            return (scene, candidates);
+        }
+
+        private static ProbeSpaceAnalysis Space(ProbeTestGeometry scene, bool closedDoor) =>
+            ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f), ProbeSpaceSettings.Prone(), CancellationToken.None);
+    }
+}

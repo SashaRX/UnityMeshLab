@@ -1,0 +1,1133 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    [Flags]
+    internal enum ProbeCellStates : byte
+    {
+        Free = 1,
+        Leak = 2,
+        Standing = 4,
+        ReachableStanding = 8,
+        Reachable = 16,
+        Portal = 32,
+        Covered = 64,
+        Sealed = 128,
+    }
+
+    // Player pose for reachability (ТЗ п. 4.2). Defaults are a first-person character: prone, crouching, standing.
+    internal sealed class ProbeSpaceSettings
+    {
+        public float CellSize = .05f;
+        public float PoseRadius = .2f;
+        public float PoseHeight = .5f;
+        public float StepHeight = .3f;
+        public float SeedHeight = 1f;
+        // Cracks in the architecture up to this width (e.g. under a threshold between two room modules) are sealed for leak
+        // detection; wider openings stay leaks.
+        public float SealGap = .3f;
+        public long MaxCells = 40_000_000;
+        public int LeakSamples = 64;
+
+        public static ProbeSpaceSettings Prone() => new ProbeSpaceSettings { PoseRadius = .2f, PoseHeight = .5f };
+        public static ProbeSpaceSettings Crouch() => new ProbeSpaceSettings { PoseRadius = .45f, PoseHeight = 1.36f };
+        public static ProbeSpaceSettings Stand() => new ProbeSpaceSettings { PoseRadius = .45f, PoseHeight = 1.7f };
+    }
+
+    [Serializable]
+    internal sealed class ProbeSpaceZone
+    {
+        public string name;
+        public bool selected;
+        public Bounds bounds;
+        public bool hasFreeSeed;
+        public bool hasReachSeed;
+        public int freeCells;
+        public int reachableCells;
+        public int standingCells;
+        public int leakCells;
+    }
+
+    // Connected unenclosed cells: one opening in the geometry (missing glass, hole in a ceiling, gap between modules).
+    [Serializable]
+    internal sealed class ProbeSpaceLeak
+    {
+        public Bounds bounds;
+        public int cells;
+        public string zone;
+        // A flat vertical leak in a wall plane: an opening to the outside or to a part of the scene that is off (a window
+        // without glass, a balcony door, a doorway to a disabled staircase), not a hole in a model.
+        public bool opening;
+        public bool window;
+        // Found by its glass (ProbeSpaceAnalysis.Glazed), not by a leak: a window with glass stops the flood.
+        public bool glazed;
+        // Towards the room, the room's zone and its floor height in front of the opening; the opening in its wall plane.
+        public Vector3 inward;
+        public int roomZone = -1;
+        public float floor;
+        public Vector3 center;
+        public Vector3 along;
+        public float width;
+        public float bottom;
+        public float top;
+    }
+
+    [Serializable]
+    internal sealed class ProbeSpacePortal
+    {
+        public int zoneA;
+        public int zoneB;
+        // In the grid's axes: a turned opening's world box also takes in cells beside it.
+        public Bounds localBounds;
+        public Bounds bounds;
+        public int cells;
+
+        // Portals between the same rooms can be different doors. Allow one grid cell of positional tolerance.
+        public bool MatchesOpening(ProbeSpacePortal other, float cellSize)
+        {
+            if (!((zoneA == other.zoneA && zoneB == other.zoneB) || (zoneA == other.zoneB && zoneB == other.zoneA)))
+                return false;
+            var expanded = bounds;
+            expanded.Expand(cellSize * 2f);
+            return expanded.Intersects(other.bounds);
+        }
+    }
+
+    // Stage 2: free space (п. 4.1), reachable volume and portals (п. 4.2) on a voxel grid built from a geometry snapshot.
+    // Pure data in, pure data out: runs on a worker, never touches Unity objects.
+    internal sealed class ProbeSpaceAnalysis
+    {
+        // Zone value of a cell: index into Zones, or one of these.
+        public const short NoFloor = -2;
+        public const short FloorWithoutZone = -1;
+
+        private static readonly int[] HorizontalX = { 1, -1, 0, 0 };
+        private static readonly int[] HorizontalZ = { 0, 0, 1, -1 };
+
+        private ProbeSpaceAnalysis(ProbeVoxelGrid grid, List<ProbeSpaceZone> zones)
+        {
+            Grid = grid;
+            Zones = zones;
+            State = new byte[grid.Count];
+            ZoneBelow = new short[grid.Count];
+            ReachZone = new short[grid.Count];
+            Collision = new byte[grid.Count];
+            Array.Fill(ReachZone, NoFloor);
+        }
+
+        public ProbeVoxelGrid Grid { get; }
+        public List<ProbeSpaceZone> Zones { get; }
+        public byte[] State { get; }
+        // Zone of the nearest Architecture cell below (the local floor), NoFloor when there is none.
+        public short[] ZoneBelow { get; }
+        // Zone of the standing cell a reachable cell was reached from: where the player stands, not what lies under the cell.
+        public short[] ReachZone { get; }
+        // 1 where a collider the player collides with touches the cell. Standing and walking use this, not the visible geometry.
+        public byte[] Collision { get; }
+        public List<ProbeSpacePortal> Portals { get; } = new List<ProbeSpacePortal>();
+        // Openings in the architecture between zones, regardless of door leaves, furniture and colliders. One without a matching
+        // portal in Portals is an opening closed for the player (a door leaf or a collider).
+        public List<ProbeSpacePortal> ShellPortals { get; } = new List<ProbeSpacePortal>();
+        // Space enclosed by the architecture alone, flooded from the same seeds; it passes door leaves and furniture.
+        public bool[] Shell { get; private set; }
+        public List<Vector3> LeakSamples { get; } = new List<Vector3>();
+        public List<ProbeSpaceLeak> Leaks { get; } = new List<ProbeSpaceLeak>();
+        // Windows with glass in the walls of the analysed rooms (opening and glazed set).
+        public List<ProbeSpaceLeak> Glazed { get; } = new List<ProbeSpaceLeak>();
+        public int LeakCells { get; private set; }
+        public int TruncatedCells { get; private set; }
+        public Dictionary<string, double> Timings { get; } = new Dictionary<string, double>();
+
+        public bool Has(int index, ProbeCellStates state) => (State[index] & (byte)state) != 0;
+
+        // triangles/sources: visible geometry (free space, leaks, offsets); colliders: what stops the player (standing and walking).
+        public static ProbeSpaceAnalysis Run(ProbeTriangle[] triangles, IReadOnlyList<ProbeGeometrySource> sources, ProbeTriangle[] colliders, ICollection<string> selectedZones,
+            Bounds region, ProbeSpaceSettings settings, CancellationToken cancel, Action<string> progress = null)
+        {
+            var watch = Stopwatch.StartNew();
+            var zoneNames = sources.Where(source => source.kind == ProbeGeometryClass.Architecture && source.area != null)
+                .Select(source => source.area).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToList();
+            var zones = zoneNames.Select(name => new ProbeSpaceZone { name = name, selected = selectedZones.Contains(name) }).ToList();
+            var missing = selectedZones.Where(name => !zoneNames.Contains(name)).ToList();
+            if (missing.Count > 0)
+                throw new InvalidOperationException("No architecture found for selected zones: " + string.Join(", ", missing));
+
+            var zoneIndex = zoneNames.Select((name, i) => (name, i)).ToDictionary(pair => pair.name, pair => (short)pair.i);
+            var sourceZones = sources.Select(source => source.area != null && zoneIndex.TryGetValue(source.area, out short zone) ? zone : ProbeVoxelGrid.NoArea).ToList();
+            ComputeZoneBounds(triangles, sourceZones, zones);
+
+            var analysis = new ProbeSpaceAnalysis(AlignedGrid(triangles, sourceZones, zones, region, settings), zones) { _progress = progress };
+            analysis.Lap("Сетка", watch);
+            ProbeVoxelizer.Rasterize(analysis.Grid, triangles, sources, sourceZones, cancel);
+            ProbeVoxelizer.RasterizeMask(analysis.Grid, colliders, analysis.Collision, cancel);
+            analysis.Lap("Растеризация", watch);
+            analysis.SealCracks(settings, cancel);
+            analysis.Lap("Заделка щелей", watch);
+            analysis.AttributeColumns(cancel);
+            analysis.Lap("Столбцы", watch);
+            analysis.FloodFree(settings, cancel);
+            analysis.ReclaimSealed(cancel);
+            analysis.GroupLeaks(cancel);
+            analysis.FindGlazedOpenings(cancel);
+            analysis.Lap("Свободное пространство", watch);
+            var distance = analysis.Distance(index => analysis.Collision[index] != 0, false, cancel);
+            analysis.Lap("Расстояния", watch);
+            analysis.MarkStanding(distance, settings, cancel);
+            analysis.FloodReachable(settings, cancel);
+            analysis.ReachAir(settings, cancel);
+            analysis.Lap("Доступный объём", watch);
+            analysis.FindPortals(cancel);
+            analysis.CountZones();
+            analysis.Lap("Порталы", watch);
+            return analysis;
+        }
+
+        // The grid turned to the walls of the selected zones and its lattice anchored at their corner, so the same room turned
+        // in the world gives the same cells relative to its walls (and the same probes up to the turn). The wall direction is
+        // the area-weighted mean of the horizontal normals of their vertical architecture faces, modulo 90°.
+        private static ProbeVoxelGrid AlignedGrid(ProbeTriangle[] triangles, List<short> sourceZones, List<ProbeSpaceZone> zones, Bounds region, ProbeSpaceSettings settings)
+        {
+            double sin = 0d, cos = 0d;
+            foreach (var triangle in triangles)
+            {
+                short zone = sourceZones[triangle.source];
+                if (!triangle.architecture || zone < 0 || !zones[zone].selected || Mathf.Abs(triangle.normal.y) > .3f)
+                    continue;
+                double angle = 4d * Math.Atan2(triangle.normal.z, triangle.normal.x);
+                sin += triangle.Area * Math.Sin(angle);
+                cos += triangle.Area * Math.Cos(angle);
+            }
+            float turn = (float)(Math.Atan2(sin, cos) / 4d * (180d / Math.PI));
+            // Unity's yaw turns +x towards -z; the wall normal at `turn` degrees from +x towards +z is the grid's +x.
+            // Under half a degree the walls are taken as axis-aligned: their mean angle is noisy by tenths of a degree.
+            var rotation = Mathf.Abs(turn) < .5f ? Quaternion.identity : Quaternion.Euler(0f, -turn, 0f);
+            var inverse = Quaternion.Inverse(rotation);
+
+            var min = Vector3.positiveInfinity;
+            var max = Vector3.negativeInfinity;
+            for (int i = 0; i < 8; i++)
+            {
+                var corner = new Vector3((i & 1) == 0 ? region.min.x : region.max.x, (i & 2) == 0 ? region.min.y : region.max.y, (i & 4) == 0 ? region.min.z : region.max.z);
+                var local = inverse * corner;
+                min = Vector3.Min(min, local);
+                max = Vector3.Max(max, local);
+            }
+            var anchor = Vector3.positiveInfinity;
+            foreach (var triangle in triangles)
+            {
+                short zone = sourceZones[triangle.source];
+                if (!triangle.architecture || zone < 0 || !zones[zone].selected)
+                    continue;
+                anchor = Vector3.Min(anchor, Vector3.Min(inverse * triangle.a, Vector3.Min(inverse * triangle.b, inverse * triangle.c)));
+            }
+            if (!float.IsPositiveInfinity(anchor.x))
+            {
+                float cell = settings.CellSize;
+                for (int axis = 0; axis < 3; axis++)
+                    min[axis] = anchor[axis] - Mathf.Ceil((anchor[axis] - min[axis]) / cell - 1e-4f) * cell;
+            }
+            var bounds = new Bounds();
+            bounds.SetMinMax(min, max);
+            return new ProbeVoxelGrid(bounds, rotation, settings.CellSize, settings.MaxCells, float.IsPositiveInfinity(anchor.x) ? null : anchor);
+        }
+
+        // Called on the worker after each stage (for the window's progress line).
+        private Action<string> _progress;
+
+        private void Lap(string name, Stopwatch watch)
+        {
+            _progress?.Invoke(name);
+            Timings[name] = watch.Elapsed.TotalSeconds;
+            watch.Restart();
+        }
+
+        private static void ComputeZoneBounds(ProbeTriangle[] triangles, List<short> sourceZones, List<ProbeSpaceZone> zones)
+        {
+            var started = new bool[zones.Count];
+            foreach (var triangle in triangles)
+            {
+                short zone = sourceZones[triangle.source];
+                if (zone < 0 || !triangle.architecture)
+                    continue;
+                var box = triangle.Bounds;
+                if (!started[zone])
+                {
+                    zones[zone].bounds = new Bounds(box.Center, box.Size);
+                    started[zone] = true;
+                }
+                else
+                {
+                    zones[zone].bounds.Encapsulate(new Bounds(box.Center, box.Size));
+                }
+            }
+        }
+
+        // Architecture or a sealed crack in it.
+        private bool IsShell(int index) => (Grid.Solid[index] & (byte)ProbeGeometryClass.Architecture) != 0 || Has(index, ProbeCellStates.Sealed);
+
+        // Solid geometry or a sealed crack that was not reclaimed as free space.
+        public bool Blocked(int index) => Grid.Solid[index] != 0 || (Has(index, ProbeCellStates.Sealed) && !Has(index, ProbeCellStates.Free));
+
+        // Morphological closing of the Architecture cells by half the seal gap: empty cells it fills are Sealed.
+        // Furniture is not closed, so a narrow gap behind a wardrobe stays free space.
+        private void SealCracks(ProbeSpaceSettings settings, CancellationToken cancel)
+        {
+            var grid = Grid;
+            float radius = settings.SealGap * .5f / grid.CellSize;
+            float radiusSquared = radius * radius;
+            if (radius < 1f)
+                return;
+            var toArchitecture = Distance(index => (grid.Solid[index] & (byte)ProbeGeometryClass.Architecture) != 0, true, cancel);
+            var toOutsideDilation = Distance(index => toArchitecture[index] > radiusSquared, true, cancel);
+            for (int index = 0; index < grid.Count; index++)
+            {
+                if (grid.Solid[index] == 0 && toArchitecture[index] <= radiusSquared && toOutsideDilation[index] > radiusSquared)
+                    State[index] |= (byte)ProbeCellStates.Sealed;
+            }
+        }
+
+        // Closing also rounds the inner edges and corners of rooms. Sealed cells with a real zone floor below and cover above that touch
+        // free space go back to free space; what stays sealed are the plugs in floor cracks (no floor under them) and ceiling cracks
+        // (no cover over them).
+        private void ReclaimSealed(CancellationToken cancel)
+        {
+            var grid = Grid;
+            var queue = new Queue<int>();
+            for (int index = 0; index < grid.Count; index++)
+            {
+                if (Has(index, ProbeCellStates.Free) && !Has(index, ProbeCellStates.Leak))
+                    queue.Enqueue(index);
+            }
+
+            int processed = 0;
+            while (queue.Count > 0)
+            {
+                if (++processed % 65536 == 0)
+                    cancel.ThrowIfCancellationRequested();
+                int index = queue.Dequeue();
+                grid.Coordinates(index, out int x, out int y, out int z);
+                Visit(x + 1, y, z); Visit(x - 1, y, z);
+                Visit(x, y + 1, z); Visit(x, y - 1, z);
+                Visit(x, y, z + 1); Visit(x, y, z - 1);
+            }
+
+            void Visit(int x, int y, int z)
+            {
+                if (x < 0 || y < 0 || z < 0 || x >= grid.SizeX || y >= grid.SizeY || z >= grid.SizeZ)
+                    return;
+                int index = grid.Index(x, y, z);
+                if (!Has(index, ProbeCellStates.Sealed) || Has(index, ProbeCellStates.Free) || !Has(index, ProbeCellStates.Covered) || ZoneBelow[index] < 0)
+                    return;
+                State[index] |= (byte)ProbeCellStates.Free;
+                queue.Enqueue(index);
+            }
+        }
+
+        // Per column: Covered = some Architecture above; ZoneBelow = zone of the nearest Architecture below.
+        private void AttributeColumns(CancellationToken cancel)
+        {
+            var grid = Grid;
+            int stride = grid.LayerStride;
+            Parallel.For(0, stride, new ParallelOptions { CancellationToken = cancel }, column =>
+            {
+                bool covered = false;
+                for (int y = grid.SizeY - 1; y >= 0; y--)
+                {
+                    int index = column + y * stride;
+                    if (covered && (grid.Solid[index] & (byte)ProbeGeometryClass.Architecture) == 0)
+                        State[index] |= (byte)ProbeCellStates.Covered;
+                    if (IsShell(index))
+                        covered = true;
+                }
+
+                short below = NoFloor;
+                for (int y = 0; y < grid.SizeY; y++)
+                {
+                    int index = column + y * stride;
+                    // A sealed crack or zone-less architecture keeps the zone of the real floor under it, if any.
+                    if (IsShell(index))
+                        below = grid.Area[index] >= 0 ? grid.Area[index] : below >= 0 ? below : FloorWithoutZone;
+                    ZoneBelow[index] = below;
+                }
+            });
+        }
+
+        // Flood from a seed in each selected zone through empty cells. A leak is free space that is not enclosed:
+        // no floor or no cover above, or the region boundary inside a selected zone. Boundary cells of other zones only truncate.
+        private void FloodFree(ProbeSpaceSettings settings, CancellationToken cancel)
+        {
+            var grid = Grid;
+            int seedLayer = Mathf.RoundToInt(settings.SeedHeight / grid.CellSize);
+            var queue = new Queue<int>();
+            for (int zone = 0; zone < Zones.Count; zone++)
+            {
+                if (!Zones[zone].selected)
+                    continue;
+                int floorOffset = (seedLayer + 1) * grid.LayerStride;
+                int seed = FindSeed(zone, Zones[zone].bounds.center, index => grid.Solid[index] == 0 && !Has(index, ProbeCellStates.Sealed) && Has(index, ProbeCellStates.Covered)
+                    && index >= floorOffset && (grid.Solid[index - floorOffset] & (byte)ProbeGeometryClass.Architecture) != 0
+                    && HeightAboveFloor(index) == seedLayer);
+                Zones[zone].hasFreeSeed = seed >= 0;
+                if (seed >= 0 && !Has(seed, ProbeCellStates.Free))
+                {
+                    State[seed] |= (byte)ProbeCellStates.Free;
+                    queue.Enqueue(seed);
+                }
+            }
+
+            int processed = 0;
+            while (queue.Count > 0)
+            {
+                if (++processed % 65536 == 0)
+                    cancel.ThrowIfCancellationRequested();
+                int index = queue.Dequeue();
+                grid.Coordinates(index, out int x, out int y, out int z);
+                // The flood stops at the first unenclosed cell: a leak marks the opening instead of flooding everything outside it.
+                if (!Enclosed(index, x, y, z, settings))
+                    continue;
+                Visit(x + 1, y, z); Visit(x - 1, y, z);
+                Visit(x, y + 1, z); Visit(x, y - 1, z);
+                Visit(x, y, z + 1); Visit(x, y, z - 1);
+            }
+
+            void Visit(int x, int y, int z)
+            {
+                if (x < 0 || y < 0 || z < 0 || x >= grid.SizeX || y >= grid.SizeY || z >= grid.SizeZ)
+                    return;
+                int index = grid.Index(x, y, z);
+                if (grid.Solid[index] != 0 || Has(index, ProbeCellStates.Sealed) || Has(index, ProbeCellStates.Free))
+                    return;
+                State[index] |= (byte)ProbeCellStates.Free;
+                queue.Enqueue(index);
+            }
+        }
+
+        private void GroupLeaks(CancellationToken cancel)
+        {
+            var grid = Grid;
+            var visited = new HashSet<int>();
+            var queue = new Queue<int>();
+            for (int start = 0; start < grid.Count; start++)
+            {
+                if (!Has(start, ProbeCellStates.Leak) || !visited.Add(start))
+                    continue;
+                cancel.ThrowIfCancellationRequested();
+                var bounds = new Bounds(grid.Center(start), Vector3.one * grid.CellSize);
+                var zones = new Dictionary<short, int>();
+                var points = new List<Vector3>();
+                int cells = 0;
+                queue.Enqueue(start);
+                while (queue.Count > 0)
+                {
+                    int index = queue.Dequeue();
+                    cells++;
+                    bounds.Encapsulate(grid.Center(index));
+                    points.Add(grid.Center(index));
+                    zones[ZoneBelow[index]] = zones.TryGetValue(ZoneBelow[index], out int count) ? count + 1 : 1;
+                    grid.Coordinates(index, out int x, out int y, out int z);
+                    for (int dz = -1; dz <= 1; dz++)
+                        for (int dy = -1; dy <= 1; dy++)
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                int nx = x + dx, ny = y + dy, nz = z + dz;
+                                if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
+                                    continue;
+                                int next = grid.Index(nx, ny, nz);
+                                if (Has(next, ProbeCellStates.Leak) && visited.Add(next))
+                                    queue.Enqueue(next);
+                            }
+                }
+                short zone = zones.OrderByDescending(item => item.Value).First().Key;
+                var leak = new ProbeSpaceLeak { bounds = bounds, cells = cells, zone = zone >= 0 ? Zones[zone].name : zone == NoFloor ? "нет пола" : "пол без зоны" };
+                ClassifyOpening(leak, points);
+                Leaks.Add(leak);
+            }
+            Leaks.Sort((a, b) => b.cells.CompareTo(a.cells));
+        }
+
+        // A flat vertical leak (a few cells thick across its principal plan axis, at least MinOpening wide and high) with enclosed
+        // free space of a zone on one side. The plane comes from the cells, so a rotated wall works as well as an axis-aligned one.
+        private void ClassifyOpening(ProbeSpaceLeak leak, List<Vector3> points, bool glazed = false)
+        {
+            var grid = Grid;
+            var mean = points.Aggregate(Vector3.zero, (sum, point) => sum + point) / points.Count;
+            float xx = 0f, xz = 0f, zz = 0f;
+            foreach (var point in points)
+            {
+                float dx = point.x - mean.x, dz = point.z - mean.z;
+                xx += dx * dx; xz += dx * dz; zz += dz * dz;
+            }
+            float angle = .5f * Mathf.Atan2(2f * xz, xx - zz);
+            var along = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+            var axis = Vector3.Cross(along, Vector3.up);
+            float aMin = points.Min(point => Vector3.Dot(point - mean, along)), aMax = points.Max(point => Vector3.Dot(point - mean, along));
+            float tMin = points.Min(point => Vector3.Dot(point - mean, axis)), tMax = points.Max(point => Vector3.Dot(point - mean, axis));
+            float yMin = points.Min(point => point.y), yMax = points.Max(point => point.y);
+            float width = aMax - aMin + grid.CellSize, height = yMax - yMin + grid.CellSize;
+            // A voxelized slanted plane is up to about three cells thick.
+            if (tMax - tMin > grid.CellSize * 4f || width < MinOpening || height < MinOpening)
+                return;
+            var center = mean + along * ((aMin + aMax) * .5f) + axis * ((tMin + tMax) * .5f);
+            center.y = (yMin + yMax) * .5f;
+            foreach (float sign in new[] { 1f, -1f })
+            {
+                for (int k = 2; k <= 12; k++)
+                {
+                    var point = center + axis * (sign * k * grid.CellSize);
+                    if (!grid.TryCell(point, out int cell))
+                        break;
+                    if (!Has(cell, ProbeCellStates.Free) || Has(cell, ProbeCellStates.Leak) || ZoneBelow[cell] < 0)
+                        continue;
+                    // The room floor half a metre inside, past the reveal (whose "floor" is the sill).
+                    if (!grid.TryCell(point + axis * (sign * .5f), out int inside))
+                        break;
+                    // Glass between two rooms is a partition, glass without the wall at its ends is furniture (a cabinet door).
+                    if (glazed && (RoomAlong(center, -axis * sign) || !Framed(center, along, width)))
+                        return;
+                    leak.opening = true;
+                    leak.glazed = glazed;
+                    leak.inward = axis * sign;
+                    leak.roomZone = ZoneBelow[cell];
+                    leak.floor = FloorBelow(inside);
+                    leak.center = center;
+                    leak.along = along;
+                    leak.width = width;
+                    leak.bottom = yMin - grid.CellSize * .5f;
+                    leak.top = yMax + grid.CellSize * .5f;
+                    leak.window = leak.bottom - leak.floor > WindowSill;
+                    return;
+                }
+            }
+        }
+
+        private bool RoomAlong(Vector3 center, Vector3 direction)
+        {
+            for (int k = 2; k <= 12; k++)
+            {
+                if (Grid.TryCell(center + direction * (k * Grid.CellSize), out int cell) && Has(cell, ProbeCellStates.Free) && !Has(cell, ProbeCellStates.Leak) && ZoneBelow[cell] >= 0)
+                    return true;
+            }
+            return false;
+        }
+
+        // The shell (architecture or a sealed crack) a few cells past both ends of the opening.
+        private bool Framed(Vector3 center, Vector3 along, float width)
+        {
+            foreach (float side in new[] { -1f, 1f })
+            {
+                bool wall = false;
+                for (int k = 1; k <= 3 && !wall; k++)
+                    wall = Grid.TryCell(center + along * (side * (width * .5f + k * Grid.CellSize)), out int cell) && IsShell(cell);
+                if (!wall)
+                    return false;
+            }
+            return true;
+        }
+
+        // Windows with glass: the glass stops the flood, so there is no leak to find them by. Glass cells touching the analysed
+        // free space, grouped, and kept when they make a flat vertical opening with the room on one side only, in a wall.
+        private void FindGlazedOpenings(CancellationToken cancel)
+        {
+            var grid = Grid;
+            var visited = new bool[grid.Count];
+            var queue = new Queue<int>();
+            for (int start = 0; start < grid.Count; start++)
+            {
+                if (visited[start] || (grid.Solid[start] & (byte)ProbeGeometryClass.Glass) == 0 || !TouchesRoom(start))
+                    continue;
+                cancel.ThrowIfCancellationRequested();
+                var points = new List<Vector3>();
+                var bounds = new Bounds(grid.Center(start), Vector3.one * grid.CellSize);
+                visited[start] = true;
+                queue.Enqueue(start);
+                while (queue.Count > 0)
+                {
+                    int index = queue.Dequeue();
+                    points.Add(grid.Center(index));
+                    bounds.Encapsulate(grid.Center(index));
+                    grid.Coordinates(index, out int x, out int y, out int z);
+                    for (int dz = -1; dz <= 1; dz++)
+                        for (int dy = -1; dy <= 1; dy++)
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                int nx = x + dx, ny = y + dy, nz = z + dz;
+                                if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
+                                    continue;
+                                int next = grid.Index(nx, ny, nz);
+                                if (visited[next] || (grid.Solid[next] & (byte)ProbeGeometryClass.Glass) == 0)
+                                    continue;
+                                visited[next] = true;
+                                queue.Enqueue(next);
+                            }
+                }
+                var window = new ProbeSpaceLeak { bounds = bounds, zone = "стекло" };
+                ClassifyOpening(window, points, glazed: true);
+                if (window.opening)
+                    Glazed.Add(window);
+            }
+
+            bool TouchesRoom(int index)
+            {
+                grid.Coordinates(index, out int x, out int y, out int z);
+                return Room(x + 1, y, z) || Room(x - 1, y, z) || Room(x, y + 1, z) || Room(x, y - 1, z) || Room(x, y, z + 1) || Room(x, y, z - 1);
+            }
+
+            bool Room(int x, int y, int z) =>
+                x >= 0 && y >= 0 && z >= 0 && x < grid.SizeX && y < grid.SizeY && z < grid.SizeZ
+                && Has(grid.Index(x, y, z), ProbeCellStates.Free) && !Has(grid.Index(x, y, z), ProbeCellStates.Leak);
+        }
+
+        private const float MinOpening = .4f;
+        private const float WindowSill = .3f;
+
+        private float FloorBelow(int index)
+        {
+            for (; index >= 0; index -= Grid.LayerStride)
+            {
+                if ((Grid.Solid[index] & (byte)ProbeGeometryClass.Architecture) != 0)
+                    return Grid.Center(index).y + Grid.CellSize * .5f;
+            }
+            return float.NegativeInfinity;
+        }
+
+        // False for a leak cell and for a truncated one: the region boundary, or space open to the outside, inside a zone that is
+        // not selected (its openings are reported when it is analysed; here it is context cut by the region).
+        private bool Enclosed(int index, int x, int y, int z, ProbeSpaceSettings settings)
+        {
+            short zone = ZoneBelow[index];
+            bool open = zone == NoFloor || !Has(index, ProbeCellStates.Covered);
+            bool boundary = Grid.OnBoundary(x, y, z);
+            if ((boundary || open) && zone >= 0 && !Zones[zone].selected || boundary && !open && zone == FloorWithoutZone)
+            {
+                TruncatedCells++;
+                return false;
+            }
+            if (!open && !boundary)
+                return true;
+
+            State[index] |= (byte)ProbeCellStates.Leak;
+            LeakCells++;
+            if (LeakSamples.Count < settings.LeakSamples)
+                LeakSamples.Add(Grid.Center(x, y, z));
+            return false;
+        }
+
+        // Exact squared Euclidean distance (in cells) to the nearest source cell; separable passes along x and z, and y when vertical.
+        // Horizontal only (per layer) is what standing uses, like a navmesh: what is below step height is stepped over.
+        // When nearest is given it receives the index of that source cell (-1 when there is none): the feature transform.
+        public float[] Distance(Func<int, bool> isSource, bool vertical, CancellationToken cancel, int[] nearest = null)
+        {
+            var grid = Grid;
+            var distance = new float[grid.Count];
+            for (int i = 0; i < distance.Length; i++)
+            {
+                bool source = isSource(i);
+                distance[i] = source ? 0f : float.PositiveInfinity;
+                if (nearest != null)
+                    nearest[i] = source ? i : -1;
+            }
+
+            Transform(grid.SizeX, 1, grid.SizeY * grid.SizeZ, line => line * grid.SizeX);
+            Transform(grid.SizeZ, grid.SizeX, grid.SizeY * grid.SizeX, line => line / grid.SizeX * grid.LayerStride + line % grid.SizeX);
+            if (vertical)
+                Transform(grid.SizeY, grid.LayerStride, grid.LayerStride, line => line);
+            return distance;
+
+            void Transform(int length, int step, int lines, Func<int, int> start)
+            {
+                Parallel.For(0, lines, new ParallelOptions { CancellationToken = cancel }, () => new LineBuffers(length), (line, _, buffers) =>
+                {
+                    int first = start(line);
+                    for (int i = 0; i < length; i++)
+                    {
+                        buffers.Input[i] = distance[first + i * step];
+                        if (nearest != null)
+                            buffers.Sources[i] = nearest[first + i * step];
+                    }
+                    DistanceLine(buffers, length);
+                    for (int i = 0; i < length; i++)
+                    {
+                        distance[first + i * step] = buffers.Output[i];
+                        if (nearest != null)
+                            nearest[first + i * step] = buffers.Winner[i] >= 0 ? buffers.Sources[buffers.Winner[i]] : -1;
+                    }
+                    return buffers;
+                }, _ => { });
+            }
+        }
+
+        private sealed class LineBuffers
+        {
+            public LineBuffers(int length)
+            {
+                Input = new float[length];
+                Output = new float[length];
+                Parabolas = new int[length];
+                Bounds = new float[length + 1];
+                Sources = new int[length];
+                Winner = new int[length];
+            }
+
+            public int[] Sources { get; }
+            // Position along the line whose parabola wins at each point, -1 when none.
+            public int[] Winner { get; }
+
+            public float[] Input { get; }
+            public float[] Output { get; }
+            public int[] Parabolas { get; }
+            public float[] Bounds { get; }
+        }
+
+        // Felzenszwalb & Huttenlocher lower envelope of parabolas; infinite inputs are skipped.
+        private static void DistanceLine(LineBuffers buffers, int length)
+        {
+            var f = buffers.Input; var v = buffers.Parabolas; var z = buffers.Bounds;
+            int k = -1;
+            for (int q = 0; q < length; q++)
+            {
+                if (float.IsPositiveInfinity(f[q]))
+                    continue;
+                while (k >= 0)
+                {
+                    float s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2f * q - 2f * v[k]);
+                    if (s > z[k])
+                    {
+                        k++;
+                        v[k] = q;
+                        z[k] = s;
+                        z[k + 1] = float.PositiveInfinity;
+                        break;
+                    }
+                    k--;
+                }
+                if (k < 0)
+                {
+                    k = 0;
+                    v[0] = q;
+                    z[0] = float.NegativeInfinity;
+                    z[1] = float.PositiveInfinity;
+                }
+            }
+
+            if (k < 0)
+            {
+                for (int q = 0; q < length; q++)
+                {
+                    buffers.Output[q] = float.PositiveInfinity;
+                    buffers.Winner[q] = -1;
+                }
+                return;
+            }
+
+            int j = 0;
+            for (int q = 0; q < length; q++)
+            {
+                while (z[j + 1] < q)
+                    j++;
+                float d = q - v[j];
+                buffers.Output[q] = d * d + f[v[j]];
+                buffers.Winner[q] = v[j];
+            }
+        }
+
+        // A standing cell is under a roof, right above a collider or a sealed threshold, where the pose fits between colliders:
+        // the column has no collider up to the pose height, and above the step height every layer keeps the pose radius
+        // from colliders horizontally (half a cell of tolerance). Below the step height the player steps over things.
+        private void MarkStanding(float[] distance, ProbeSpaceSettings settings, CancellationToken cancel)
+        {
+            var grid = Grid;
+            float required = Math.Max(0f, settings.PoseRadius / grid.CellSize - .5f);
+            float requiredSquared = required * required;
+            int height = Math.Max(1, Mathf.CeilToInt(settings.PoseHeight / grid.CellSize));
+            int step = Math.Min(height - 1, Mathf.FloorToInt(settings.StepHeight / grid.CellSize));
+            int stride = grid.LayerStride;
+
+            Parallel.For(1, grid.SizeY - height + 1, new ParallelOptions { CancellationToken = cancel }, y =>
+            {
+                for (int column = 0; column < stride; column++)
+                {
+                    int index = column + y * stride;
+                    int below = index - stride;
+                    bool support = Collision[below] != 0 || (Has(below, ProbeCellStates.Sealed) && !Has(below, ProbeCellStates.Free));
+                    if (Collision[index] != 0 || !Has(index, ProbeCellStates.Covered) || !support)
+                        continue;
+                    bool fits = true;
+                    for (int k = 0; k < height && fits; k++)
+                    {
+                        int axis = index + k * stride;
+                        fits = Collision[axis] == 0 && (k < step || distance[axis] >= requiredSquared);
+                    }
+                    if (fits)
+                        State[index] |= (byte)ProbeCellStates.Standing;
+                }
+            });
+        }
+
+        // Walk between standing cells (4 horizontal neighbours, height change within the step), then raise columns up to the
+        // colliders above and widen them back by the pose radius, never through a collider. Only cells that are also visibly
+        // free become Reachable: probes go where the player can be and nothing is rendered.
+        private void FloodReachable(ProbeSpaceSettings settings, CancellationToken cancel)
+        {
+            var grid = Grid;
+            int step = Mathf.FloorToInt(settings.StepHeight / grid.CellSize);
+            var queue = new Queue<int>();
+            for (int zone = 0; zone < Zones.Count; zone++)
+            {
+                if (!Zones[zone].selected)
+                    continue;
+                int seed = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing));
+                Zones[zone].hasReachSeed = seed >= 0;
+                if (seed >= 0 && !Has(seed, ProbeCellStates.ReachableStanding))
+                {
+                    State[seed] |= (byte)ProbeCellStates.ReachableStanding;
+                    ReachZone[seed] = (short)zone;
+                    queue.Enqueue(seed);
+                }
+            }
+
+            int processed = 0;
+            var columns = new List<int>();
+            while (queue.Count > 0)
+            {
+                if (++processed % 65536 == 0)
+                    cancel.ThrowIfCancellationRequested();
+                int index = queue.Dequeue();
+                columns.Add(index);
+                grid.Coordinates(index, out int x, out int y, out int z);
+                for (int d = 0; d < 4; d++)
+                {
+                    int nx = x + HorizontalX[d], nz = z + HorizontalZ[d];
+                    if (nx < 0 || nz < 0 || nx >= grid.SizeX || nz >= grid.SizeZ)
+                        continue;
+                    for (int dy = -step; dy <= step; dy++)
+                    {
+                        int ny = y + dy;
+                        if (ny < 0 || ny >= grid.SizeY)
+                            continue;
+                        int next = grid.Index(nx, ny, nz);
+                        if (!Has(next, ProbeCellStates.Standing) || Has(next, ProbeCellStates.ReachableStanding))
+                            continue;
+                        State[next] |= (byte)ProbeCellStates.ReachableStanding;
+                        // Standing over a sealed threshold has no zone of its own: it belongs to the room the player came from.
+                        ReachZone[next] = ZoneBelow[next] >= 0 ? ZoneBelow[next] : ReachZone[index];
+                        queue.Enqueue(next);
+                    }
+                }
+            }
+
+            var visited = new bool[grid.Count];
+            var frontier = new List<int>();
+            foreach (int standing in columns)
+            {
+                short zone = ReachZone[standing];
+                for (int index = standing; index < grid.Count && Collision[index] == 0 && !visited[index]; index += grid.LayerStride)
+                {
+                    visited[index] = true;
+                    ReachZone[index] = zone;
+                    if (Has(index, ProbeCellStates.Free))
+                        State[index] |= (byte)ProbeCellStates.Reachable;
+                    frontier.Add(index);
+                }
+            }
+
+            int depth = Mathf.RoundToInt(settings.PoseRadius / grid.CellSize);
+            for (int level = 0; level < depth && frontier.Count > 0; level++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var next = new List<int>();
+                foreach (int index in frontier)
+                {
+                    grid.Coordinates(index, out int x, out int y, out int z);
+                    short zone = ReachZone[index];
+                    Widen(x + 1, y, z, zone); Widen(x - 1, y, z, zone);
+                    Widen(x, y, z + 1, zone); Widen(x, y, z - 1, zone);
+                    Widen(x, y + 1, z, zone); Widen(x, y - 1, z, zone);
+                }
+                frontier = next;
+
+                void Widen(int x, int y, int z, short zone)
+                {
+                    if (x < 0 || y < 0 || z < 0 || x >= grid.SizeX || y >= grid.SizeY || z >= grid.SizeZ)
+                        return;
+                    int index = grid.Index(x, y, z);
+                    if (Collision[index] != 0 || visited[index])
+                        return;
+                    visited[index] = true;
+                    ReachZone[index] = zone;
+                    if (Has(index, ProbeCellStates.Free))
+                        State[index] |= (byte)ProbeCellStates.Reachable;
+                    next.Add(index);
+                }
+            }
+        }
+
+        // Open air the player gets to without standing in it: over a sofa or a sideboard up to the ceiling, where a body leans,
+        // a jump goes and thrown loot lands. Visibly free, collider-free cells farther than the pose radius from anything,
+        // connected to the reachable volume through such cells, widened back by the radius (a morphological opening). Gaps
+        // narrower than the pose (behind a wardrobe, between its top and the ceiling) stay out. Zone: the local floor's.
+        private void ReachAir(ProbeSpaceSettings settings, CancellationToken cancel)
+        {
+            var grid = Grid;
+            float radius = settings.PoseRadius / grid.CellSize;
+            float radiusSquared = radius * radius;
+            bool Air(int index) => Has(index, ProbeCellStates.Free) && Collision[index] == 0;
+            var clearance = Distance(index => !Air(index), true, cancel);
+
+            var core = new bool[grid.Count];
+            var queue = new Queue<int>();
+            for (int index = 0; index < grid.Count; index++)
+            {
+                if (Has(index, ProbeCellStates.Reachable) && clearance[index] >= radiusSquared)
+                {
+                    core[index] = true;
+                    queue.Enqueue(index);
+                }
+            }
+            int processed = 0;
+            while (queue.Count > 0)
+            {
+                if (++processed % 65536 == 0)
+                    cancel.ThrowIfCancellationRequested();
+                int index = queue.Dequeue();
+                grid.Coordinates(index, out int x, out int y, out int z);
+                Visit(x + 1, y, z); Visit(x - 1, y, z);
+                Visit(x, y + 1, z); Visit(x, y - 1, z);
+                Visit(x, y, z + 1); Visit(x, y, z - 1);
+
+                void Visit(int nx, int ny, int nz)
+                {
+                    if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
+                        return;
+                    int next = grid.Index(nx, ny, nz);
+                    if (core[next] || clearance[next] < radiusSquared)
+                        return;
+                    core[next] = true;
+                    queue.Enqueue(next);
+                }
+            }
+
+            var toCore = Distance(index => core[index], true, cancel);
+            for (int index = 0; index < grid.Count; index++)
+            {
+                if (Has(index, ProbeCellStates.Reachable) || !Air(index) || toCore[index] > radiusSquared || ZoneBelow[index] < 0)
+                    continue;
+                State[index] |= (byte)ProbeCellStates.Reachable;
+                ReachZone[index] = ZoneBelow[index];
+            }
+        }
+
+        // Reachable cells next to reachable cells of another zone (by ReachZone); grouped into connected portals.
+        private void FindPortals(CancellationToken cancel)
+        {
+            foreach (int index in GroupPortals(index => Has(index, ProbeCellStates.Reachable), ReachZone, Portals, cancel))
+                State[index] |= (byte)ProbeCellStates.Portal;
+            FloodShell(cancel);
+            GroupPortals(index => Shell[index], ZoneBelow, ShellPortals, cancel);
+        }
+
+        // Like the free-space flood, but only Architecture and sealed plugs block, and it stops at unenclosed cells without
+        // reporting them: it only has to find the openings in the walls between enclosed rooms.
+        private void FloodShell(CancellationToken cancel)
+        {
+            var grid = Grid;
+            Shell = new bool[grid.Count];
+            var queue = new Queue<int>();
+            for (int index = 0; index < grid.Count; index++)
+            {
+                if (Has(index, ProbeCellStates.Free) && !Has(index, ProbeCellStates.Leak))
+                {
+                    Shell[index] = true;
+                    queue.Enqueue(index);
+                }
+            }
+
+            int processed = 0;
+            while (queue.Count > 0)
+            {
+                if (++processed % 65536 == 0)
+                    cancel.ThrowIfCancellationRequested();
+                int index = queue.Dequeue();
+                grid.Coordinates(index, out int x, out int y, out int z);
+                if (ZoneBelow[index] == NoFloor || !Has(index, ProbeCellStates.Covered) || grid.OnBoundary(x, y, z))
+                    continue;
+                Visit(x + 1, y, z); Visit(x - 1, y, z);
+                Visit(x, y + 1, z); Visit(x, y - 1, z);
+                Visit(x, y, z + 1); Visit(x, y, z - 1);
+            }
+
+            void Visit(int x, int y, int z)
+            {
+                if (x < 0 || y < 0 || z < 0 || x >= grid.SizeX || y >= grid.SizeY || z >= grid.SizeZ)
+                    return;
+                int index = grid.Index(x, y, z);
+                if (Shell[index] || (grid.Solid[index] & (byte)ProbeGeometryClass.Architecture) != 0 || (Has(index, ProbeCellStates.Sealed) && !Has(index, ProbeCellStates.Free)))
+                    return;
+                Shell[index] = true;
+                queue.Enqueue(index);
+            }
+        }
+
+        // Member cells next to member cells of another zone, grouped into connected portals; returns the portal cells.
+        private List<int> GroupPortals(Func<int, bool> member, short[] zoneOf, List<ProbeSpacePortal> output, CancellationToken cancel)
+        {
+            var grid = Grid;
+            var portalCells = new List<int>();
+            var portalSet = new HashSet<int>();
+            for (int index = 0; index < grid.Count; index++)
+            {
+                if (!member(index) || zoneOf[index] < 0)
+                    continue;
+                grid.Coordinates(index, out int x, out int y, out int z);
+                if (Differs(x + 1, y, z) || Differs(x - 1, y, z) || Differs(x, y, z + 1) || Differs(x, y, z - 1))
+                {
+                    portalCells.Add(index);
+                    portalSet.Add(index);
+                }
+
+                bool Differs(int nx, int ny, int nz)
+                {
+                    if (nx < 0 || nz < 0 || nx >= grid.SizeX || nz >= grid.SizeZ)
+                        return false;
+                    int next = grid.Index(nx, ny, nz);
+                    return member(next) && zoneOf[next] >= 0 && zoneOf[next] != zoneOf[index];
+                }
+            }
+
+            var visited = new HashSet<int>();
+            var queue = new Queue<int>();
+            foreach (int start in portalCells)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (!visited.Add(start))
+                    continue;
+                var counts = new Dictionary<int, int>();
+                var bounds = new Bounds(grid.Center(start), Vector3.one * grid.CellSize);
+                var localBounds = new Bounds(grid.ToLocal(grid.Center(start)), Vector3.one * grid.CellSize);
+                int cells = 0;
+                queue.Enqueue(start);
+                while (queue.Count > 0)
+                {
+                    int index = queue.Dequeue();
+                    cells++;
+                    counts[zoneOf[index]] = counts.TryGetValue(zoneOf[index], out int count) ? count + 1 : 1;
+                    bounds.Encapsulate(grid.Center(index));
+                    localBounds.Encapsulate(grid.ToLocal(grid.Center(index)));
+                    grid.Coordinates(index, out int x, out int y, out int z);
+                    Step(x + 1, y, z); Step(x - 1, y, z); Step(x, y + 1, z); Step(x, y - 1, z); Step(x, y, z + 1); Step(x, y, z - 1);
+                }
+
+                var pair = counts.OrderByDescending(item => item.Value).Select(item => item.Key).Take(2).ToList();
+                if (pair.Count == 2)
+                    output.Add(new ProbeSpacePortal { zoneA = Math.Min(pair[0], pair[1]), zoneB = Math.Max(pair[0], pair[1]), bounds = bounds, localBounds = localBounds, cells = cells });
+
+                void Step(int x, int y, int z)
+                {
+                    if (x < 0 || y < 0 || z < 0 || x >= grid.SizeX || y >= grid.SizeY || z >= grid.SizeZ)
+                        return;
+                    int next = grid.Index(x, y, z);
+                    if (portalSet.Contains(next) && visited.Add(next))
+                        queue.Enqueue(next);
+                }
+            }
+            return portalCells;
+        }
+
+        private void CountZones()
+        {
+            for (int index = 0; index < Grid.Count; index++)
+            {
+                short below = ZoneBelow[index];
+                if (below >= 0)
+                {
+                    if (Has(index, ProbeCellStates.Free)) Zones[below].freeCells++;
+                    if (Has(index, ProbeCellStates.Leak)) Zones[below].leakCells++;
+                }
+                short reach = ReachZone[index];
+                if (reach >= 0)
+                {
+                    if (Has(index, ProbeCellStates.Reachable)) Zones[reach].reachableCells++;
+                    if (Has(index, ProbeCellStates.ReachableStanding)) Zones[reach].standingCells++;
+                }
+            }
+        }
+
+        private int HeightAboveFloor(int index)
+        {
+            int stride = Grid.LayerStride;
+            int height = 0;
+            for (int below = index - stride; below >= 0; below -= stride, height++)
+            {
+                if ((Grid.Solid[below] & (byte)ProbeGeometryClass.Architecture) != 0)
+                    return height;
+            }
+            return -1;
+        }
+
+        // The candidate of the zone closest to a point in plan; ties broken by index, so the result is deterministic.
+        // The candidate cell nearest to `near` in plan, within the largest connected group of the zone's candidate cells. The
+        // inside of a closed solid (a column, a closed wardrobe) is hollow on a surface-rasterized grid and passes the same cell
+        // tests, but it is far smaller than the room around it.
+        private int FindSeed(int zone, Vector3 near, Func<int, bool> candidate)
+        {
+            var grid = Grid;
+            var cells = new HashSet<int>();
+            for (int index = 0; index < grid.Count; index++)
+            {
+                if (ZoneBelow[index] == zone && candidate(index))
+                    cells.Add(index);
+            }
+
+            int best = -1, bestSize = 0;
+            float bestDistance = float.PositiveInfinity;
+            var visited = new HashSet<int>();
+            var queue = new Queue<int>();
+            foreach (int start in cells.OrderBy(index => index))
+            {
+                if (!visited.Add(start))
+                    continue;
+                int size = 0, nearest = -1;
+                float nearestDistance = float.PositiveInfinity;
+                queue.Enqueue(start);
+                while (queue.Count > 0)
+                {
+                    int index = queue.Dequeue();
+                    size++;
+                    var center = grid.Center(index);
+                    float distance = (center.x - near.x) * (center.x - near.x) + (center.z - near.z) * (center.z - near.z);
+                    int order = distance.CompareTo(nearestDistance);
+                    if (order < 0 || order == 0 && index < nearest)
+                    {
+                        nearest = index;
+                        nearestDistance = distance;
+                    }
+                    grid.Coordinates(index, out int x, out int y, out int z);
+                    Visit(x + 1, y, z); Visit(x - 1, y, z);
+                    Visit(x, y + 1, z); Visit(x, y - 1, z);
+                    Visit(x, y, z + 1); Visit(x, y, z - 1);
+                }
+                if (size > bestSize || size == bestSize && nearestDistance < bestDistance)
+                {
+                    best = nearest;
+                    bestSize = size;
+                    bestDistance = nearestDistance;
+                }
+            }
+            return best;
+
+            void Visit(int x, int y, int z)
+            {
+                if (x < 0 || y < 0 || z < 0 || x >= grid.SizeX || y >= grid.SizeY || z >= grid.SizeZ)
+                    return;
+                int next = grid.Index(x, y, z);
+                if (cells.Contains(next) && visited.Add(next))
+                    queue.Enqueue(next);
+            }
+        }
+    }
+}
