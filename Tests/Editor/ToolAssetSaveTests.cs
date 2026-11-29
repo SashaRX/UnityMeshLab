@@ -692,7 +692,9 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(originalUv, fresh.uv2, "Collision export must not save pending Reverse/Forward UV work.");
             Assert.AreSame(pending, source.entry.transferredMesh);
             Assert.AreEqual(guid, AssetDatabase.AssetPathToGUID(source.path));
-            Assert.AreEqual(1, SidecarStore.Load(target).collisionEntries.Count);
+            // FBX mode keeps the collision in the file only; sidecar mode also records it in the sidecar.
+            if (PostprocessorDefineManager.IsEnabled()) Assert.AreEqual(1, SidecarStore.Load(target).collisionEntries.Count);
+            else Assert.IsNull(SidecarStore.Load(target), "FBX mode must not create a sidecar for saved collision.");
             Assert.IsTrue(AssetDatabase.LoadAllAssetsAtPath(target).OfType<Mesh>().Any(mesh => MeshNaming.IsCollision(mesh.name)));
             if (previewWorkingMesh) Assert.AreSame(pending, source.entry.meshFilter.sharedMesh);
             else if (overwrite) Assert.AreSame(fresh, source.entry.meshFilter.sharedMesh);
@@ -720,7 +722,8 @@ namespace SashaRX.UnityMeshLab.Tests
             context.Assets.ToolExportPathChooser = (path, intent, overwrite) => path == cancelled ? null : "";
             tool.ExportFbx(true);
             AssertFilesUnchanged(before); Assert.IsNull(SidecarStore.Load(cancelled));
-            Assert.AreEqual(1, SidecarStore.Load(saved).collisionEntries.Count);
+            if (PostprocessorDefineManager.IsEnabled()) Assert.AreEqual(1, SidecarStore.Load(saved).collisionEntries.Count);
+            else Assert.IsNull(SidecarStore.Load(saved), "FBX mode must not create a sidecar for saved collision.");
             Assert.IsTrue(AssetDatabase.LoadAllAssetsAtPath(saved).OfType<Mesh>().Any(mesh => MeshNaming.IsCollision(mesh.name)));
             Assert.IsTrue(tool.CanExportFbx, "The skipped result remains available for retry.");
         }

@@ -645,11 +645,14 @@ namespace SashaRX.UnityMeshLab
             var sidecar = sidecarFbx == null ? null
                 : PrepareSidecarSync(sidecarFbx, list.Select(e => (e, WorkingMesh(e))).Where(p => p.Item2 != null).ToList());
             if (!isVariantExport && refreshContext) PrepareStandaloneRelink(sourceFbxPath);
-            // The written file's collision is what the sidecar must hold from here on.
+            // The written file's collision is what the sidecar must hold from here on. In FBX mode
+            // (Sidecar UV2 Mode off) the collision lives in the file alone: no sidecar is created
+            // for it, and one already there is kept in step so it never replays older collision.
             string collisionTarget = isVariantExport ? outputFbxPathOverride : sourceFbxPath;
             void SaveCollisionSidecar()
             {
                 if (collisionData == null || !collisionTarget.StartsWith(AssetPathPrefix, StringComparison.Ordinal)) return;
+                if (!PostprocessorDefineManager.IsEnabled() && !SidecarStore.Exists(collisionTarget)) return;
                 var saved = SidecarStore.LoadOrCreate(collisionTarget);
                 Undo.RecordObject(saved, "Save Collision Sidecar");
                 saved.collisionEntries = new List<CollisionMeshEntry>(collisionData.collisionEntries);
