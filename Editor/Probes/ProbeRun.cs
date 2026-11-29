@@ -265,9 +265,19 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             }
 
+            // The size check above is an estimate; the grid itself has the last word. Several zones it refuses go one at a time.
             var run = new ZoneRun();
-            foreach (string step in Calculate(_zones, run))
+            Exception failure = null;
+            foreach (string step in Guarded(Calculate(_zones, run), exception => failure = exception))
                 yield return step;
+            if (failure is ProbeGridTooLargeException && _zones.Length > 1)
+            {
+                foreach (string step in RoomByRoom())
+                    yield return step;
+                yield break;
+            }
+            if (failure != null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
             Result = run.ToResult(_scene.path, _zones);
         }
 

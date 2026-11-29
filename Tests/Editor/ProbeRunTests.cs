@@ -28,6 +28,7 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var created in _created.Where(created => created != null))
                 Object.DestroyImmediate(created);
             _created.Clear();
+            LogAssert.ignoreFailingMessages = false;
         }
 
         [Test]
@@ -123,6 +124,15 @@ namespace SashaRX.UnityMeshLab.Tests
                 StringAssert.Contains("Area_Nowhere", run.Error);
                 Assert.IsNull(run.Result);
             }
+        }
+
+        [Test]
+        public void AGridOverTheLimitSaysSoByItsType()
+        {
+            // What a run with several zones takes as "go room by room" when its size estimate let the shared grid through.
+            var bounds = new Bounds(Vector3.zero, Vector3.one);
+            Assert.Throws<ProbeGridTooLargeException>(() => new ProbeVoxelGrid(bounds, .05f, 10));
+            Assert.DoesNotThrow(() => new ProbeVoxelGrid(bounds, .05f, 10_000));
         }
 
         [Test]
