@@ -19,6 +19,42 @@ namespace SashaRX.UnityMeshLab.Tests
             public Record(string name, byte[][] properties, params Record[] children) { this.name = name; this.properties = properties; this.children = children; }
         }
 
+        [Test]
+        public void ARepeatedSaveReportsCompletePartialAndRefusedJoinsInOneFile()
+        {
+            // Two pairs of coincident points. A different normal on a duplicate forbids
+            // only that pair from joining (the values live on its control points).
+            Record Part(string name, long id, params int[] different)
+            {
+                var positions = new double[] { 0,0,0, 1,0,0, 1,1,0, 0,0,0, 1,1,0, 0,1,0 };
+                var normals = Enumerable.Range(0, 6).SelectMany(i => new double[] { 0, 0, different.Contains(i) ? -1 : 1 });
+                return new Record("Geometry", new[] { Long(id), Text(name + "\0\u0001Geometry"), Text("Mesh") },
+                    new Record("Vertices", new[] { ArrayOf('d', 8, positions.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("PolygonVertexIndex", new[] { ArrayOf('i', 4, new[] { 0, 1, ~2, 3, 4, ~5 }.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("LayerElementNormal", new[] { Int(0) },
+                        new Record("MappingInformationType", new[] { Text("ByVertice") }),
+                        new Record("ReferenceInformationType", new[] { Text("Direct") }),
+                        new Record("Normals", new[] { ArrayOf('d', 8, normals.SelectMany(BitConverter.GetBytes)) })));
+            }
+
+            string path = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllBytes(path, Binary(Part("Full", 1), Part("Partial", 2, 4), Part("Blocked", 3, 3, 4)));
+                var counts = new Dictionary<string, int>();
+                var names = new[] { "Blocked", "Full", "Partial" };
+                Assert.AreEqual(3, FbxPolygonSplitFile.ApplyPointJoins(path, names, false, counts));
+                CollectionAssert.AreEqual(new[] { 0, 2, 1 }, names.Select(name => counts[name]));
+                byte[] written = File.ReadAllBytes(path);
+                foreach (string name in names)
+                    Assert.AreEqual(6 - counts[name], ReadArray(written, name, "Vertices", 8, BitConverter.ToDouble).Length / 3);
+                Assert.AreEqual(0, FbxPolygonSplitFile.ApplyPointJoins(path, names, false, counts));
+                CollectionAssert.AreEqual(new[] { 0, 0, 0 }, names.Select(name => counts[name]));
+                CollectionAssert.AreEqual(written, File.ReadAllBytes(path));
+            }
+            finally { File.Delete(path); }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void SplitRemapsUserDataInItsAttributeRecords(bool points)
@@ -249,7 +285,7 @@ namespace SashaRX.UnityMeshLab.Tests
             return Binary(geometry);
         }
 
-        static byte[] Binary(Record geometry)
+        static byte[] Binary(params Record[] geometry)
         {
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream);
