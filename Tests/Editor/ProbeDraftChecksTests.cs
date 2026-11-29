@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
@@ -40,6 +41,20 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbeDraftIssueKind.InsideModel, issues[1].kind);
             Assert.AreEqual(ProbeDraftIssueKind.TooClose, issues[2].kind);
             Assert.AreEqual(ProbeDraftIssueKind.Unreachable, issues[3].kind);
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void TheCalculationsOwnProbesAreNotCalledUnreachable(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f), ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var candidates = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None, out var geometry);
+            var positions = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList();
+            var issues = ProbeDraftChecks.Issues(positions, space, geometry);
+
+            Assert.IsNotEmpty(positions);
+            Assert.IsFalse(issues.Values.Any(issue => issue.kind == ProbeDraftIssueKind.Unreachable),
+                string.Join("\n", issues.Where(pair => pair.Value.kind == ProbeDraftIssueKind.Unreachable).Select(pair => positions[pair.Key].ToString("F3"))));
         }
 
         [Test]

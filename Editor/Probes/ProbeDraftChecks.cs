@@ -49,13 +49,14 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < positions.Count; i++)
             {
                 var position = positions[i];
-                if (issues.ContainsKey(i) || !grid.TryCell(position, out int cell))
+                if (issues.ContainsKey(i) || !grid.TryCell(position, out _))
                     continue;
                 if (ProbeCandidateGenerator.InsideSolid(geometry, position, grid.Rotation))
                     issues.Add(i, Issue(ProbeDraftIssueKind.InsideModel, "inside a model"));
                 else if (geometry.Nearest(position, clearance, out var hit))
                     issues.Add(i, Issue(ProbeDraftIssueKind.TooClose, $"too close to a surface ({hit.distance * 100f:0.#} cm)"));
-                else if (!space.Has(cell, ProbeCellStates.Reachable))
+                // The calculation's own rule: the cell or a face neighbour seen from the point, so a probe on the volume's edge is in.
+                else if (!ProbeCandidateGenerator.ReachableNear(space, geometry, position, out _))
                     issues.Add(i, Issue(ProbeDraftIssueKind.Unreachable, "outside the volume the player can be in"));
             }
             return issues;
