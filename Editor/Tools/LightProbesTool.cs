@@ -2,7 +2,8 @@
 // by the project's scene rules) are ticked in a list, Calculate starts a ProbeRun and the tab advances it from the editor's
 // update, so the editor stays usable and Cancel works. The result is shown in the Scene view: the probes coloured by what
 // they are for, the links light is blended along, the hand-placed probes for comparison and the places that need a look,
-// each with a button that frames it. Nothing in the scene is changed: writing the probes is a later step.
+// each with a button that frames it. The calculation changes nothing in the scene; the draft half (below the result's)
+// takes the result, lets it be edited and writes it to a LightProbeGroup.
 
 using System;
 using System.Collections.Generic;
@@ -44,7 +45,7 @@ namespace SashaRX.UnityMeshLab
             public float minSpacing = new ProbeCandidateSettings().MinSpacing;
             public float redundancyError = new ProbeLayoutSettings().RedundancyError;
             public bool showInScene = true, showLinks = true, compareReference;
-            public bool onlyReferenceZones, showSettings;
+            public bool onlyReferenceZones, showSettings, showDraft;
             public string zoneFilter = "";
 
             public bool IsDefault()
@@ -113,6 +114,7 @@ namespace SashaRX.UnityMeshLab
             EditorApplication.hierarchyChanged += ForgetZones;
             MeshLabProjectSettings.Changed += ForgetZones;
             ForgetZones();
+            ActivateDraft();
         }
 
         // A run does not outlive the tab: it holds script reloads off and nothing would show its progress.
@@ -126,6 +128,7 @@ namespace SashaRX.UnityMeshLab
                 run.Cancel();
                 EndRun();
             }
+            DeactivateDraft();
             SaveWindowPreferences();
             SceneView.RepaintAll();
         }
@@ -151,8 +154,9 @@ namespace SashaRX.UnityMeshLab
         // The editor's update and delayed calls are static: the tab joins and leaves them here.
         static void Updates(EditorApplication.CallbackFunction step, bool on)
         {
+            // Never twice: joining again while already in is one subscription.
+            EditorApplication.update -= step;
             if (on) EditorApplication.update += step;
-            else EditorApplication.update -= step;
         }
 
         // A run starts after the GUI event that asked for it, outside its layout.
@@ -269,15 +273,20 @@ namespace SashaRX.UnityMeshLab
                 SetResult(null);
                 SetStatus("The scene changed: the result was dropped.", false);
             }
+            // So does the draft: the one of the scene that is open now.
+            if (active)
+                ReplaceDraft(SceneManager.GetActiveScene());
             bool running = run != null;
             DrawToolbar(running);
             DrawStatus(running);
             scroll = EditorGUILayout.BeginScrollView(scroll);
-            EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. The scene is not changed.",
+            EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. The scene is changed only when the draft is written.",
                 EditorStyles.wordWrappedMiniLabel);
             DrawZones();
             if (result != null && !running)
                 DrawResultPanel();
+            DrawDraftPanel(running);
+            DrawBakedPanel();
             DrawSettings();
             EditorGUILayout.EndScrollView();
         }
@@ -298,7 +307,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 GUILayout.FlexibleSpace();
                 EditorGUI.BeginChangeCheck();
-                state.showInScene = GUILayout.Toggle(state.showInScene, new GUIContent("Show in Scene", "Draw the result in the Scene view. Click a probe there to see why it is where it is."),
+                state.showInScene = GUILayout.Toggle(state.showInScene, new GUIContent("Show in Scene", "Draw the result or the draft in the Scene view. Click a probe there to see why it is where it is."),
                     EditorStyles.toolbarButton);
                 if (EditorGUI.EndChangeCheck())
                     SceneView.RepaintAll();
@@ -537,7 +546,15 @@ namespace SashaRX.UnityMeshLab
         public void OnSceneGUI(SceneView sv)
         {
             // The Scene view's own Gizmos switch hides it too, like any gizmo.
-            if (result == null || run != null || !state.showInScene || !sv.drawGizmos)
+            if (run != null || !state.showInScene || !sv.drawGizmos)
+                return;
+            DrawBakedScene(sv);
+            if (ShowsDraft)
+            {
+                DrawDraftScene(sv);
+                return;
+            }
+            if (result == null)
                 return;
             bool repaint = Event.current.type == EventType.Repaint;
             if (state.showLinks && repaint)
@@ -598,6 +615,727 @@ namespace SashaRX.UnityMeshLab
                 Handles.DrawLine(point + new Vector3(-.1f, 0f, -.1f), point + new Vector3(.1f, 0f, .1f), 2f);
                 Handles.DrawLine(point + new Vector3(-.1f, 0f, .1f), point + new Vector3(.1f, 0f, -.1f), 2f);
             }
+        }
+
+        // ── The draft: the probes of a result taken into a ProbeDraft, edited in the Scene view and written to a LightProbeGroup.
+        // The draft is the scene's own, saved under Library/ after every change. Only Write changes the scene. ──
+
+        static readonly string[] OriginNames = { "from the calculation", "added by hand", "from the calculation, moved", "from a group" };
+
+        const double SaveRetrySeconds = 2.0;
+        const double OverlapSeconds = 1.0;
+
+        ProbeDraft draft;
+        // The scene the draft was loaded for: two unsaved scenes, one after the other, share an empty path.
+        Scene draftScene;
+        readonly List<int> draftSelection = new List<int>();
+        // Probes with a remark (a duplicate), by index; worked out again when the draft changes.
+        readonly Dictionary<int, string> draftIssues = new Dictionary<int, string>();
+        int issuesVersion = -1;
+        LightProbeGroup writeTarget;
+        string newGroupName = "";
+        List<LightProbeGroup> overlapping;
+        int overlapVersion = -1;
+        LightProbeGroup overlapTarget;
+        string draftMessage = "";
+        bool draftMessageIsError, editDraft, saveScheduled, saveFailed;
+        // Drafts whose file could not be written, the current one or one of a scene already left: kept until a retry writes them.
+        readonly List<ProbeDraft> unsaved = new List<ProbeDraft>();
+        double retryAt, overlapAt;
+        // The draft of an unsaved scene that is open but not the active one.
+        ProbeDraft pathless;
+        Scene pathlessScene;
+
+        // Undo's callback is a static delegate: the tab joins and leaves it here.
+        static void UndoRedo(Undo.UndoRedoCallback callback, bool on)
+        {
+            if (on) Undo.undoRedoPerformed += callback;
+            else Undo.undoRedoPerformed -= callback;
+        }
+
+        void ActivateDraft()
+        {
+            UndoRedo(OnUndoRedo, true);
+            ReplaceDraft(SceneManager.GetActiveScene());
+        }
+
+        void DeactivateDraft()
+        {
+            UndoRedo(OnUndoRedo, false);
+            editDraft = false;
+            // An unsaved scene's draft has no file: it stays here for the tab's return to the same scene.
+            if (draft != null && string.IsNullOrEmpty(draft.scenePath))
+                return;
+            var held = draft;
+            draft = null;
+            LetGo(held);
+        }
+
+        // A draft the tab no longer shows: written and destroyed, or, when its file cannot be written now, kept for the retry.
+        void LetGo(ProbeDraft old)
+        {
+            if (old != null && SaveDraft(old))
+                UnityEngine.Object.DestroyImmediate(old);
+        }
+
+        // The draft of the scene at this path; the one held is saved and let go when it is another scene's.
+        void ReplaceDraft(Scene scene)
+        {
+            string path = scene.path;
+            if (draft != null && draft.scenePath == path && draftScene == scene)
+                return;
+            // The unsaved scene was saved: its draft goes with it to the file of the new path.
+            if (draft != null && draftScene == scene && string.IsNullOrEmpty(draft.scenePath))
+            {
+                draft.scenePath = path;
+                SaveDraft(draft);
+                return;
+            }
+            var old = draft;
+            var oldScene = draftScene;
+            draft = null;
+            draftScene = scene;
+            SetDraftMessage("", false);
+            // A draft set aside for an unsaved scene that is gone has nowhere to go back to.
+            if (pathless != null && !pathlessScene.isLoaded)
+            {
+                UnityEngine.Object.DestroyImmediate(pathless);
+                pathless = null;
+            }
+            // The scene of the draft set aside was saved meanwhile: the draft has a file now and frees the place.
+            if (pathless != null && pathlessScene != scene && !string.IsNullOrEmpty(pathlessScene.path))
+            {
+                pathless.scenePath = pathlessScene.path;
+                LetGo(pathless);
+                pathless = null;
+            }
+            // An unsaved scene still open (another scene became the active one) keeps its draft here: it has no file to wait in.
+            if (old != null && string.IsNullOrEmpty(old.scenePath) && oldScene.isLoaded && pathless == null)
+            {
+                pathless = old;
+                pathlessScene = oldScene;
+            }
+            else
+            {
+                // A change waiting for its delayed save belongs to the old scene's draft: written now, before it is gone.
+                LetGo(old);
+            }
+            // The delayed save still waiting was the old draft's: a change to the new one asks for its own.
+            saveScheduled = false;
+            if (pathless != null && pathlessScene == scene)
+            {
+                // Back to the unsaved scene, or to the scene it became when it was saved meanwhile.
+                draft = pathless;
+                pathless = null;
+                if (draft.scenePath != path)
+                {
+                    draft.scenePath = path;
+                    SaveDraft(draft);
+                }
+            }
+            // The scene's draft may be one still waiting for its file: the edits are there, not on disk.
+            if (draft == null)
+                draft = unsaved.Find(waiting => waiting != null && !string.IsNullOrEmpty(path) && waiting.scenePath == path);
+            if (draft == null)
+                draft = ProbeDraft.Load(path);
+            draftSelection.Clear();
+            draftIssues.Clear();
+            issuesVersion = -1;
+            overlapVersion = -1;
+            writeTarget = null;
+            // The findings are of the scene that was open.
+            dark = null;
+        }
+
+        void OnUndoRedo()
+        {
+            if (draft == null)
+                return;
+            draft.version++;
+            DraftChanged();
+        }
+
+        void DraftChanged()
+        {
+            draftSelection.RemoveAll(index => index < 0 || index >= draft.probes.Count);
+            // One write per editor tick, not one per drag frame.
+            if (!saveScheduled)
+            {
+                saveScheduled = true;
+                // The draft that changed, not whatever the field holds by then (another scene's after a switch).
+                var changed = draft;
+                Later(() =>
+                {
+                    saveScheduled = false;
+                    SaveDraft(changed);
+                });
+            }
+            RequestRepaint?.Invoke();
+            SceneView.RepaintAll();
+        }
+
+        // A file held by another program (an antivirus, a sync client) must not lose the edit or throw out of the editor
+        // loop: the draft stays in memory, the tab says so, and the write is tried again every few seconds.
+        // False when the file could not be written: the draft is then on the retry list and must stay alive.
+        bool SaveDraft(ProbeDraft changed)
+        {
+            if (changed == null)
+                return true;
+            bool saved = false;
+            try
+            {
+                changed.Save();
+                saved = true;
+                unsaved.Remove(changed);
+                if (saveFailed && unsaved.Count == 0)
+                {
+                    saveFailed = false;
+                    SetDraftMessage("Draft saved.", false);
+                }
+            }
+            catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException)
+            {
+                if (!saveFailed)
+                    UvtLog.Warn($"Light probes: the draft was not saved to {changed.FilePath}: {error.Message}. Trying again every {SaveRetrySeconds:0} s.");
+                saveFailed = true;
+                SetDraftMessage($"Draft not saved: {changed.FilePath} is in use ({error.Message}). The edits are in memory; the write is tried again every {SaveRetrySeconds:0} s.", true);
+                if (!unsaved.Contains(changed))
+                    unsaved.Add(changed);
+                retryAt = EditorApplication.timeSinceStartup + SaveRetrySeconds;
+                Updates(RetrySave, true);
+            }
+            RequestRepaint?.Invoke();
+            return saved;
+        }
+
+        void RetrySave()
+        {
+            if (EditorApplication.timeSinceStartup < retryAt)
+                return;
+            Updates(RetrySave, false);
+            foreach (var waiting in unsaved.ToArray())
+            {
+                // Saved at last: a draft the tab no longer shows has nothing left to wait for.
+                if (SaveDraft(waiting) && waiting != draft && waiting != null)
+                    UnityEngine.Object.DestroyImmediate(waiting);
+            }
+            unsaved.RemoveAll(waiting => waiting == null);
+        }
+
+        // The draft's own check compares scene paths; the scene itself is compared here, since a prefab's stage and an unsaved
+        // scene both have an empty path.
+        string TargetError(LightProbeGroup target) =>
+            target != null && target.gameObject.scene != draftScene ? "The group and the draft belong to different scenes." : draft.WriteTargetError(target);
+
+        void SetDraftMessage(string text, bool error)
+        {
+            draftMessage = text;
+            draftMessageIsError = error;
+        }
+
+        // The draft is drawn in the Scene view instead of the result.
+        // An emptied draft still being edited stays in the Scene view: the next Ctrl+click puts its first probe.
+        bool ShowsDraft => draft != null && (draft.probes.Count > 0 ? state.showDraft || result == null : editDraft);
+
+        bool CanTakeResult => run == null && result != null && draft != null && runScene == SceneManager.GetActiveScene()
+            && draft.scenePath == runScene.path && result.Accepted.Any();
+
+        void TakeResultIntoDraft()
+        {
+            if (!CanTakeResult)
+                return;
+            Undo.RecordObject(draft, "Take the result into the draft");
+            int taken = draft.TakeResult(result.Accepted);
+            draftSelection.Clear();
+            state.showDraft = true;
+            SetDraftMessage($"{MeshValidation.Plural(taken, "probe", "probes")} taken from the calculation; your edits are kept.", false);
+            DraftChanged();
+        }
+
+        // ── The draft in the tab ──
+
+        void DrawDraftPanel(bool running)
+        {
+            if (draft == null)
+                return;
+            EditorGUILayout.Space(6f);
+            EditorGUILayout.LabelField("Draft", EditorStyles.boldLabel);
+            if (draft.probes.Count == 0)
+                EditorGUILayout.LabelField("The draft is empty. Take Result brings the calculated probes here; Load brings the probes of the LightProbeGroup selected in the "
+                    + "Hierarchy, to edit them here and write them back.", EditorStyles.wordWrappedMiniLabel);
+            else
+                EditorGUILayout.LabelField($"{MeshValidation.Plural(draft.probes.Count, "probe", "probes")}: from the calculation {draft.Count(ProbeDraftOrigin.Generated)}, "
+                    + $"moved {draft.Count(ProbeDraftOrigin.Moved)}, added {draft.Count(ProbeDraftOrigin.Added)}, from a group {draft.Count(ProbeDraftOrigin.Imported)}; "
+                    + $"pinned {draft.probes.Count(probe => probe.pinned)}; places kept empty {draft.deleted.Count}. "
+                    + (string.IsNullOrEmpty(draft.scenePath) ? "The scene is not saved yet: the draft is in memory only, save the scene to keep it."
+                        : "Kept in Library/, it survives a restart."),
+                    EditorStyles.wordWrappedMiniLabel);
+
+            DrawDraftSources(running);
+            if (draft.probes.Count > 0 || editDraft)
+                DrawDraftEditing();
+            if (draft.probes.Count > 0)
+            {
+                DrawDraftIssues();
+                DrawWrite(running);
+            }
+            if (!string.IsNullOrEmpty(draftMessage))
+                EditorGUILayout.HelpBox(draftMessage, draftMessageIsError ? MessageType.Error : MessageType.Info);
+        }
+
+        // Where the draft's probes come from, and Clear.
+        void DrawDraftSources(bool running)
+        {
+            var selectedGroup = Selection.activeGameObject != null ? Selection.activeGameObject.GetComponent<LightProbeGroup>() : null;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUI.DisabledScope(running || !CanTakeResult))
+                {
+                    if (GUILayout.Button(new GUIContent("Take Result", "The calculated probes go into the draft. Probes you added, moved or pinned stay, and a place you deleted "
+                            + "a probe from stays empty.")))
+                        TakeResultIntoDraft();
+                }
+                using (new EditorGUI.DisabledScope(selectedGroup == null || TargetError(selectedGroup) != null))
+                {
+                    if (GUILayout.Button(new GUIContent(selectedGroup != null ? $"Load {selectedGroup.name}" : "Load Group",
+                            "Replace the draft with the probes of the LightProbeGroup selected in the Hierarchy, to edit them here and write them back to it.")))
+                    {
+                        Undo.RecordObject(draft, "Load a probe group into the draft");
+                        draft.Import(selectedGroup);
+                        writeTarget = selectedGroup;
+                        draftSelection.Clear();
+                        state.showDraft = true;
+                        SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, "probe", "probes")} loaded from {selectedGroup.name}; Write puts them back into it.", false);
+                        DraftChanged();
+                    }
+                }
+                using (new EditorGUI.DisabledScope(draft.probes.Count == 0 && draft.deleted.Count == 0))
+                {
+                    if (GUILayout.Button(new GUIContent("Clear", "Remove every probe and every place kept empty from the draft (Undo brings them back)."), GUILayout.Width(60)))
+                    {
+                        Undo.RecordObject(draft, "Clear the probe draft");
+                        draft.Clear();
+                        draftSelection.Clear();
+                        DraftChanged();
+                    }
+                }
+            }
+        }
+
+        void DrawDraftEditing()
+        {
+            EditorGUI.BeginChangeCheck();
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUI.DisabledScope(result == null))
+                    state.showDraft = GUILayout.Toggle(state.showDraft || result == null, new GUIContent("Draft in Scene", "The Scene view shows the draft instead of the result."),
+                        EditorStyles.miniButtonLeft);
+                editDraft = GUILayout.Toggle(editDraft, new GUIContent(editDraft ? "Editing in Scene" : "Edit in Scene",
+                    "The draft's probes are picked, moved, added and deleted in the Scene view."), EditorStyles.miniButtonRight);
+            }
+            if (EditorGUI.EndChangeCheck())
+            {
+                if (editDraft)
+                    state.showDraft = true;
+                SceneView.RepaintAll();
+            }
+            if (editDraft)
+                EditorGUILayout.LabelField("In the Scene view: click a probe to select it, Shift+click adds to the selection; drag the arrows to move; Ctrl+click on a surface "
+                    + "puts a new probe 15 cm off it; Delete removes; P pins (a pinned probe survives a recalculation); Esc clears the selection. Undo works.",
+                    EditorStyles.wordWrappedMiniLabel);
+            if (draftSelection.Count == 0)
+                return;
+            if (draftSelection.Count == 1)
+            {
+                int index = draftSelection[0];
+                var probe = draft.probes[index];
+                EditorGUILayout.HelpBox($"Selected probe: {OriginNames[(int)probe.origin]}{(probe.pinned ? ", pinned" : "")}.\n{probe.reason}"
+                    + (draftIssues.TryGetValue(index, out string issue) ? "\nRemark: " + issue : ""), MessageType.None);
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.LabelField($"Selected: {draftSelection.Count}", GUILayout.Width(90));
+                if (GUILayout.Button("Delete", EditorStyles.miniButtonLeft))
+                    DeleteSelection();
+                if (GUILayout.Button("Pin / Unpin", EditorStyles.miniButtonMid))
+                    PinSelection();
+                if (GUILayout.Button("Show", EditorStyles.miniButtonMid))
+                    FrameAll(draftSelection.Select(index => draft.probes[index].position));
+                if (GUILayout.Button("Deselect", EditorStyles.miniButtonRight))
+                {
+                    draftSelection.Clear();
+                    SceneView.RepaintAll();
+                }
+            }
+        }
+
+        void DrawDraftIssues()
+        {
+            UpdateIssues();
+            if (draftIssues.Count == 0)
+                return;
+            var indices = draftIssues.Keys.OrderBy(index => index).ToList();
+            StepRow("draft/duplicates", $"Duplicates: {indices.Count} (a red ring in the Scene view). A probe on top of another gives nothing; delete one of the two.",
+                indices.Select(index => draft.probes[index].position).ToList());
+        }
+
+        void UpdateIssues()
+        {
+            if (issuesVersion == draft.version)
+                return;
+            issuesVersion = draft.version;
+            draftIssues.Clear();
+            foreach (var (_, b, distance) in ProbeAssembly.Duplicates(draft.probes.Select(probe => probe.position).ToList()))
+            {
+                if (!draftIssues.ContainsKey(b))
+                    draftIssues.Add(b, $"a duplicate, {distance * 100f:0.#} cm from another probe");
+            }
+        }
+
+        void DrawWrite(bool running)
+        {
+            EditorGUILayout.Space(4f);
+            writeTarget = (LightProbeGroup)EditorGUILayout.ObjectField(new GUIContent("Write to", "The LightProbeGroup whose probes the draft replaces (one Undo step). "
+                + "Empty: a new group at the root of the scene."), writeTarget, typeof(LightProbeGroup), true);
+            if (writeTarget == null)
+            {
+                if (string.IsNullOrEmpty(newGroupName))
+                    newGroupName = "LightProbes_" + (state.zones.Count == 1 ? state.zones[0] : "Interior");
+                newGroupName = EditorGUILayout.TextField("New group's name", newGroupName);
+            }
+
+            string targetError = TargetError(writeTarget);
+            if (targetError != null)
+                EditorGUILayout.HelpBox(targetError, MessageType.Error);
+            // Another group may be moved or switched on meanwhile: looked for again every second, not only when the draft changes.
+            bool stale = Event.current.type == EventType.Layout && EditorApplication.timeSinceStartup > overlapAt + OverlapSeconds;
+            if (overlapping == null || overlapVersion != draft.version || overlapTarget != writeTarget || stale)
+            {
+                overlapAt = EditorApplication.timeSinceStartup;
+                overlapping = ProbeDraft.Overlapping(SceneManager.GetActiveScene(), draft.Area(), writeTarget);
+                overlapVersion = draft.version;
+                overlapTarget = writeTarget;
+            }
+            DrawOverlapping();
+
+            using (new EditorGUI.DisabledScope(running || targetError != null))
+            {
+                if (GUILayout.Button(new GUIContent(writeTarget != null ? $"Write to {writeTarget.name}" : "Create a LightProbeGroup and Write",
+                        "The draft's coordinates become the group's probes; what was written is read back and compared. Saving the scene is yours."), GUILayout.Height(24f)))
+                    WriteDraft();
+            }
+        }
+
+        // Other groups in the same place are named and left alone.
+        void DrawOverlapping()
+        {
+            var others = overlapping.Where(group => group != null).ToList();
+            if (others.Count == 0)
+                return;
+            EditorGUILayout.HelpBox($"There {(others.Count == 1 ? "is another probe group" : $"are {others.Count} other probe groups")} here. They stay and are blended with "
+                + "the new one: switch them off or delete them yourself when they are not needed. The tab does not touch them.", MessageType.Warning);
+            foreach (var group in others.Take(6))
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUILayout.LabelField($"{group.name}: {MeshValidation.Plural(group.probePositions.Length, "probe", "probes")}", EditorStyles.miniLabel);
+                    if (GUILayout.Button("Select", EditorStyles.miniButton, GUILayout.Width(64)))
+                        Selection.activeGameObject = group.gameObject;
+                }
+            }
+        }
+
+        void WriteDraft()
+        {
+            try
+            {
+                SetDraftMessage(draft.Write(writeTarget, newGroupName, out var written), false);
+                writeTarget = written;
+                overlapVersion = -1;
+                // The group is not the one that was baked any more: its dark probes cannot be told from their neighbours.
+                dark?.RemoveAll(finding => finding.group == written);
+                EditorGUIUtility.PingObject(written);
+            }
+            catch (InvalidOperationException error)
+            {
+                SetDraftMessage("Not written: " + error.Message, true);
+                UvtLog.Error("Light probes: " + error.Message);
+            }
+        }
+
+        // ── After a bake: probes that came out black or far darker than the ones Unity blends them with. Such a probe usually
+        // sits inside a model, under the floor or behind a wall and darkens characters near it. Read-only; a finding's group is
+        // taken into the draft to move or delete the probe. ──
+
+        const int DarkShown = 15;
+
+        List<BakedProbeCheck.Finding> dark;
+
+        void DrawBakedPanel()
+        {
+            EditorGUILayout.Space(6f);
+            EditorGUILayout.LabelField("After a Bake", EditorStyles.boldLabel);
+            var probes = LightmapSettings.lightProbes;
+            bool baked = probes != null && probes.count > 0;
+            using (new EditorGUI.DisabledScope(!baked))
+            {
+                if (GUILayout.Button(new GUIContent(baked ? $"Find Dark Probes among {probes.count} baked" : "Find Dark Probes (the open scenes have no baked probes)",
+                        "A probe that is black (no light from any side) or many times darker than every probe Unity blends it with usually sits inside a model, "
+                        + "under the floor or behind a wall, and darkens characters near it. Reads the baked data; the scene is not changed.")))
+                {
+                    dark = BakedProbeCheck.Run(probes.positions, probes.bakedProbes, Lightmapping.Tetrahedralize);
+                    BakedProbeCheck.MapToGroups(dark);
+                    SceneView.RepaintAll();
+                }
+            }
+            if (dark == null)
+                return;
+            if (dark.Count == 0)
+            {
+                EditorGUILayout.HelpBox($"No dark probes: none is black, none is more than {1f / BakedProbeCheck.DarkRatio:0} times darker than its neighbours.", MessageType.Info);
+                return;
+            }
+            EditorGUILayout.HelpBox($"{MeshValidation.Plural(dark.Count, "dark probe", "dark probes")} (black spheres with a red ring in the Scene view). "
+                + "After moving or deleting one, bake the probes again.", MessageType.Warning);
+            foreach (var finding in dark.Take(DarkShown).ToList())
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    string owner = finding.group == null ? "no group of the scene has this probe (removed after the bake?)"
+                        : $"{finding.group.name} #{finding.groupIndex}" + (finding.shift > .001f ? $", moved {finding.shift * 1000f:0} mm since the bake" : "");
+                    EditorGUILayout.LabelField(new GUIContent($"{finding.reason}: {owner}", $"Luminance {finding.luminance:0.0000}, median of the neighbours {finding.neighbours:0.0000}"),
+                        EditorStyles.miniLabel);
+                    if (GUILayout.Button("Show", EditorStyles.miniButton, GUILayout.Width(50)))
+                        Frame(finding.position);
+                    using (new EditorGUI.DisabledScope(!CanTakeFinding(finding)))
+                    {
+                        if (GUILayout.Button(new GUIContent("To Draft", "Replace the draft with this probe's group and select the probe, to move or delete it and write the group back."),
+                                EditorStyles.miniButton, GUILayout.Width(64)))
+                            TakeFinding(finding);
+                    }
+                }
+            }
+            if (dark.Count > DarkShown)
+                EditorGUILayout.LabelField($"and {dark.Count - DarkShown} more, all marked in the Scene view", EditorStyles.miniLabel);
+        }
+
+        bool CanTakeFinding(BakedProbeCheck.Finding finding) => draft != null && finding.group != null && TargetError(finding.group) == null
+            && CurrentIndex(finding) >= 0;
+
+        // The finding's probe in its group as the group is now: a Write since the check may have shifted the indices or removed
+        // the probe.
+        static int CurrentIndex(BakedProbeCheck.Finding finding)
+        {
+            var local = finding.group.probePositions;
+            var transform = finding.group.transform;
+            float Distance(int index) => (transform.TransformPoint(local[index]) - finding.position).magnitude;
+            // The nearest one, as the check itself matched it; the old index says nothing once the group was written.
+            int found = -1;
+            float best = BakedProbeCheck.MatchDistance;
+            for (int i = 0; i < local.Length; i++)
+            {
+                float distance = Distance(i);
+                if (distance > best)
+                    continue;
+                best = distance;
+                found = i;
+            }
+            return found;
+        }
+
+        void TakeFinding(BakedProbeCheck.Finding finding)
+        {
+            int index = CurrentIndex(finding);
+            if (index < 0)
+                return;
+            Undo.RecordObject(draft, "Load a probe group into the draft");
+            draft.Import(finding.group);
+            writeTarget = finding.group;
+            draftSelection.Clear();
+            draftSelection.Add(index);
+            state.showDraft = true;
+            editDraft = true;
+            SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, "probe", "probes")} loaded from {finding.group.name}, the dark one selected; Write puts them back into it.", false);
+            DraftChanged();
+            Frame(finding.position);
+        }
+
+        void DrawBakedScene(SceneView sv)
+        {
+            if (dark == null || Event.current.type != EventType.Repaint)
+                return;
+            var forward = sv.camera.transform.forward;
+            foreach (var finding in dark)
+            {
+                float size = HandleUtility.GetHandleSize(finding.position) * .14f;
+                Handles.color = Color.black;
+                Handles.SphereHandleCap(0, finding.position, Quaternion.identity, size, EventType.Repaint);
+                Handles.color = Color.red;
+                Handles.DrawWireDisc(finding.position, forward, size * .9f, 3f);
+            }
+        }
+
+        void DeleteSelection()
+        {
+            if (draftSelection.Count == 0)
+                return;
+            Undo.RecordObject(draft, "Delete probes");
+            draft.Delete(draftSelection);
+            draftSelection.Clear();
+            DraftChanged();
+        }
+
+        void PinSelection()
+        {
+            if (draftSelection.Count == 0)
+                return;
+            Undo.RecordObject(draft, "Pin probes");
+            draft.TogglePin(draftSelection);
+            DraftChanged();
+        }
+
+        static void FrameAll(IEnumerable<Vector3> points)
+        {
+            var list = points.ToList();
+            if (list.Count == 0 || SceneView.lastActiveSceneView == null)
+                return;
+            var bounds = new Bounds(list[0], Vector3.one);
+            foreach (var point in list)
+                bounds.Encapsulate(point);
+            bounds.Expand(1.5f);
+            SceneView.lastActiveSceneView.Frame(bounds, false);
+        }
+
+        // ── The draft in the Scene view ──
+
+        // The draft's probes, and while editing: picking, moving, adding and deleting them.
+        void DrawDraftScene(SceneView sv)
+        {
+            var e = Event.current;
+            // While editing, a click on empty space must not select the scene object under it.
+            if (editDraft && e.type == EventType.Layout)
+                HandleUtility.AddDefaultControl(GUIUtility.GetControlID(FocusType.Passive));
+            UpdateIssues();
+
+            var forward = sv.camera.transform.forward;
+            for (int i = 0; i < draft.probes.Count; i++)
+            {
+                var probe = draft.probes[i];
+                float size = HandleUtility.GetHandleSize(probe.position) * .12f;
+                Handles.color = RoleColors[(int)ProbeResultSummary.RoleOf(probe.purpose)];
+                bool shift = e.shift;
+                if (Handles.Button(probe.position, Quaternion.identity, size, size, Handles.SphereHandleCap))
+                {
+                    if (!shift)
+                        draftSelection.Clear();
+                    if (!draftSelection.Remove(i))
+                        draftSelection.Add(i);
+                    RequestRepaint?.Invoke();
+                }
+                if (e.type != EventType.Repaint)
+                    continue;
+                if (probe.pinned)
+                {
+                    Handles.color = Color.white;
+                    Handles.DrawWireCube(probe.position, Vector3.one * size * 1.3f);
+                }
+                if (draftIssues.ContainsKey(i))
+                {
+                    Handles.color = Color.red;
+                    Handles.DrawWireDisc(probe.position, forward, size * 1.2f, 3f);
+                }
+                if (draftSelection.Contains(i))
+                {
+                    Handles.color = Color.white;
+                    Handles.DrawWireDisc(probe.position, forward, size * 1.5f, 2f);
+                }
+            }
+
+            if (!editDraft)
+                return;
+            HandleDraftInput(e);
+            if (draftSelection.Count == 0)
+                return;
+            var center = draftSelection.Aggregate(Vector3.zero, (sum, index) => sum + draft.probes[index].position) / draftSelection.Count;
+            // Local pivot: along the walls, the way the calculation's grid was turned.
+            var axes = Tools.pivotRotation == PivotRotation.Local && result?.Analysis != null ? result.Analysis.Grid.Rotation : Quaternion.identity;
+            EditorGUI.BeginChangeCheck();
+            var moved = Handles.PositionHandle(center, axes);
+            if (EditorGUI.EndChangeCheck())
+            {
+                Undo.RecordObject(draft, "Move probes");
+                draft.Move(draftSelection, moved - center);
+                DraftChanged();
+            }
+        }
+
+        void HandleDraftInput(Event e)
+        {
+            if (e.type == EventType.MouseDown && e.button == 0 && (e.control || e.command) && !e.alt)
+            {
+                if (!TryHitSurface(HandleUtility.GUIPointToWorldRay(e.mousePosition), out var point, out var normal))
+                    return;
+                Undo.RecordObject(draft, "Add a probe");
+                var at = point + normal * new ProbeCandidateSettings().Offset;
+                int index = draft.Add(at, ZoneAt(at));
+                draftSelection.Clear();
+                draftSelection.Add(index);
+                DraftChanged();
+                e.Use();
+            }
+            else if (e.type == EventType.KeyDown && draftSelection.Count > 0)
+            {
+                if (e.keyCode == KeyCode.Delete || e.keyCode == KeyCode.Backspace)
+                    DeleteSelection();
+                else if (e.keyCode == KeyCode.P)
+                    PinSelection();
+                else if (e.keyCode == KeyCode.Escape)
+                {
+                    draftSelection.Clear();
+                    RequestRepaint?.Invoke();
+                }
+                else
+                    return;
+                e.Use();
+            }
+            // Delete in the Scene view arrives as a command; left alone it would delete the selected GameObjects instead.
+            else if ((e.type == EventType.ValidateCommand || e.type == EventType.ExecuteCommand) && draftSelection.Count > 0
+                     && (e.commandName == "SoftDelete" || e.commandName == "Delete"))
+            {
+                if (e.type == EventType.ExecuteCommand)
+                    DeleteSelection();
+                e.Use();
+            }
+        }
+
+        // The surface under the mouse: the calculation's triangles when there are some, else Unity's own scene pick.
+        bool TryHitSurface(Ray ray, out Vector3 point, out Vector3 normal)
+        {
+            if (result?.Geometry != null && result.Rooms == null && result.Geometry.Ray(ray.origin, ray.direction, 1000f, out var hit))
+            {
+                point = hit.point;
+                normal = Vector3.Dot(hit.normal, ray.direction) > 0f ? -hit.normal : hit.normal;
+                return true;
+            }
+            if (HandleUtility.RaySnap(ray) is RaycastHit sceneHit)
+            {
+                point = sceneHit.point;
+                normal = Vector3.Dot(sceneHit.normal, ray.direction) > 0f ? -sceneHit.normal : sceneHit.normal;
+                return true;
+            }
+            point = normal = default;
+            return false;
+        }
+
+        // The room of the calculation a point is in, when it has one.
+        string ZoneAt(Vector3 position)
+        {
+            var analysis = result?.Analysis;
+            // Rooms calculated one at a time leave only the last room's space.
+            if (analysis == null || result.Rooms != null || !analysis.Grid.TryCell(position, out int cell))
+                return null;
+            int zone = analysis.ReachZone[cell];
+            return zone >= 0 ? analysis.Zones[zone].name : null;
         }
     }
 }
