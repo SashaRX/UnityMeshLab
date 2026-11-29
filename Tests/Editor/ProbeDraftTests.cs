@@ -244,6 +244,17 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Throws<InvalidDataException>(() => ProbeJsonFile.RequireArray("{ \"deleted\": [] }", "probes"));
         }
 
+        [Test]
+        public void AnUnsavedScenesDraftIsNotKeptOnDisk()
+        {
+            var draft = Track(ProbeDraft.Create(""));
+            draft.Add(Vector3.one, null);
+            draft.Save(_folder);
+
+            Assert.IsFalse(Directory.Exists(_folder));
+            Assert.IsEmpty(Track(ProbeDraft.Load(_folder, "")).probes);
+        }
+
         private ProbeDraft Draft() => Track(ProbeDraft.Create(SceneManager.GetActiveScene().path));
 
         private static ProbeCandidate At(float x) => new ProbeCandidate { position = new Vector3(x, 0f, 0f), purpose = ProbeCandidatePurpose.Corner };

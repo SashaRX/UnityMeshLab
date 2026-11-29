@@ -220,8 +220,6 @@ namespace SashaRX.UnityMeshLab
 
         internal static string PathFor(string folder, string scenePath)
         {
-            if (string.IsNullOrEmpty(scenePath))
-                return Path.Combine(folder, "untitled.json");
             // Readable, and with the path's hash: A/B.unity and A_B.unity are two scenes.
             var invalid = Path.GetInvalidFileNameChars();
             string name = new string(scenePath.Select(c => c == ':' || Array.IndexOf(invalid, c) >= 0 ? '_' : c).ToArray());
@@ -235,8 +233,11 @@ namespace SashaRX.UnityMeshLab
 
         public static ProbeDraft Load(string scenePath) => Load(Folder, scenePath);
 
+        // An unsaved scene's draft lives in memory only: the next unsaved scene is another scene with the same empty path.
         internal void Save(string folder)
         {
+            if (string.IsNullOrEmpty(scenePath))
+                return;
             string path = PathFor(folder, scenePath);
             if (_keepOldFile)
             {
@@ -251,6 +252,8 @@ namespace SashaRX.UnityMeshLab
         internal static ProbeDraft Load(string folder, string scenePath)
         {
             var draft = Create(scenePath);
+            if (string.IsNullOrEmpty(scenePath))
+                return draft;
             var read = ProbeJsonFile.Read(PathFor(folder, scenePath), json =>
             {
                 ProbeJsonFile.RequireArray(json, "probes");

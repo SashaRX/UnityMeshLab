@@ -274,7 +274,7 @@ namespace SashaRX.UnityMeshLab
             }
             // So does the draft: the one of the scene that is open now.
             if (active)
-                ReplaceDraft(SceneManager.GetActiveScene().path);
+                ReplaceDraft(SceneManager.GetActiveScene());
             bool running = run != null;
             DrawToolbar(running);
             DrawStatus(running);

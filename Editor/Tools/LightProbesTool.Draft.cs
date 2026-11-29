@@ -18,6 +18,8 @@ namespace SashaRX.UnityMeshLab
         const double SaveRetrySeconds = 2.0;
 
         ProbeDraft draft;
+        // The scene the draft was loaded for: two unsaved scenes, one after the other, share an empty path.
+        Scene draftScene;
         readonly List<int> draftSelection = new List<int>();
         // Probes with a remark (a duplicate), by index; worked out again when the draft changes.
         readonly Dictionary<int, string> draftIssues = new Dictionary<int, string>();
@@ -42,7 +44,7 @@ namespace SashaRX.UnityMeshLab
         void ActivateDraft()
         {
             UndoRedo(OnUndoRedo, true);
-            ReplaceDraft(SceneManager.GetActiveScene().path);
+            ReplaceDraft(SceneManager.GetActiveScene());
         }
 
         void DeactivateDraft()
@@ -59,10 +61,19 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The draft of the scene at this path; the one held is saved and let go when it is another scene's.
-        void ReplaceDraft(string path)
+        void ReplaceDraft(Scene scene)
         {
-            if (draft != null && draft.scenePath == path)
+            string path = scene.path;
+            if (draft != null && draft.scenePath == path && draftScene == scene)
                 return;
+            // The unsaved scene was saved: its draft goes with it to the file of the new path.
+            if (draft != null && draftScene == scene && string.IsNullOrEmpty(draft.scenePath))
+            {
+                draft.scenePath = path;
+                SaveDraft(draft);
+                return;
+            }
+            draftScene = scene;
             if (draft != null)
             {
                 // A change waiting for its delayed save belongs to the old scene's draft: written now, before it is gone.
