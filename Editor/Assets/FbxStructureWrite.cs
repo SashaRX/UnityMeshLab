@@ -372,6 +372,7 @@ namespace SashaRX.UnityMeshLab
         // share a Unity vertex, allowing the importer to reorder both faces and vertices. The
         // import derives tangents from the written UVs and keeps apart vertices that differ in
         // nothing else, so the imported mesh may hold a welded vertex once per tangent.
+        // A null import (the file's mesh was not found again) confirms nothing.
         internal static bool ImportKeepsWeld(Mesh imported, Mesh result)
         {
             if (imported == null || result == null || imported.vertexCount < result.vertexCount
@@ -396,9 +397,12 @@ namespace SashaRX.UnityMeshLab
 
         const float SplitValueTolerance = 1e-5f;
 
-        // Whether two vertices of the mesh agree in every channel but the tangent.
+        // Whether two vertices of the mesh differ in the tangent and agree in every other channel.
+        // Vertices alike in the tangent too are the file's own separate points: an unwelded mesh.
         static Func<int, int, bool> SameButTangent(Mesh mesh)
         {
+            var tangents = mesh.tangents;
+            if (tangents.Length != mesh.vertexCount) return null;
             var channels = new List<Vector4[]>();
             var normals = mesh.normals;
             if (normals.Length == mesh.vertexCount) channels.Add(Array.ConvertAll(normals, n => (Vector4)n));
@@ -410,7 +414,7 @@ namespace SashaRX.UnityMeshLab
                 mesh.GetUVs(channel, uvs);
                 if (uvs.Count == mesh.vertexCount) channels.Add(uvs.ToArray());
             }
-            return (a, b) => channels.All(values => Close(values[a], values[b]));
+            return (a, b) => !Close(tangents[a], tangents[b]) && channels.All(values => Close(values[a], values[b]));
         }
 
         static bool Close(Vector4 a, Vector4 b)
