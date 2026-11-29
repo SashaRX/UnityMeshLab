@@ -6,6 +6,14 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
+    // The region asked for needs more cells than the limit allows: fewer zones at once, or a larger cell.
+    internal sealed class ProbeGridTooLargeException : InvalidOperationException
+    {
+        public ProbeGridTooLargeException(string message) : base(message)
+        {
+        }
+    }
+
     // Occupancy grid, its axes turned about the vertical by Rotation (aligned with the walls of the analysed rooms, so a
     // turned room voxelizes like an axis-aligned one). Origin and sizes are in the grid's own axes; Center and TryCell take
     // and give world positions. Layers (y) are outermost so a horizontal slice is contiguous.
@@ -33,7 +41,7 @@ namespace SashaRX.UnityMeshLab
             SizeZ = Math.Max(1, Mathf.CeilToInt(bounds.size.z / cellSize));
             long cells = (long)SizeX * SizeY * SizeZ;
             if (cells > maxCells)
-                throw new InvalidOperationException($"Voxel grid {SizeX}×{SizeY}×{SizeZ} = {cells} cells exceeds the limit of {maxCells}. Select fewer zones or a larger cell.");
+                throw new ProbeGridTooLargeException($"Voxel grid {SizeX}×{SizeY}×{SizeZ} = {cells} cells exceeds the limit of {maxCells}. Select fewer zones or a larger cell.");
 
             Solid = new byte[cells];
             Area = new short[cells];
