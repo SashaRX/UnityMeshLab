@@ -1,7 +1,7 @@
 // TriangleBvh.cs — the package's triangle BVH: binned-SAH build (Wald 2007, 8 bins
 // per axis, SAH-terminated leaves), ordered ray traversal with the watertight
 // two-sided ray–triangle test (Woop, Benthin, Wald 2013), nearest-point queries with
-// optional normal / facing / either-side filters. GetGPUData hands the same tree to
+// optional normal / facing / either-side / group filters. GetGPUData hands the same tree to
 // Shaders/BvhTraversal.hlsl, which mirrors every test here.
 
 using System;
@@ -139,6 +139,18 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// Nearest point within maxDist among the triangles of accepted groups:
+        /// groups is indexed by local face index and accept decides per group
+        /// (a null accept takes every triangle). One tree serves any subset.
+        /// </summary>
+        internal HitResult FindNearestInGroups(Vector3 queryPoint, float maxDist, int[] groups, Func<int, bool> accept)
+        {
+            var best = new HitResult { triangleIndex = -1, distSq = maxDist * maxDist };
+            FindNearestInGroupsRecursive(0, queryPoint, groups, accept, ref best);
+            return best;
+        }
+
+        /// <summary>
         /// Find nearest triangle whose face normal has dot >= normalDotMin with queryNormal.
         /// faceNormals is indexed by local face index (same as returned triangleIndex).
         /// </summary>
@@ -206,6 +218,19 @@ namespace SashaRX.UnityMeshLab
             var best = new RayHit { triangleIndex = -1, t = maxDist };
             var frame = new RayFrame(direction);
             RaycastRecursive(0, origin, direction, in frame, ref best);
+            return best;
+        }
+
+        /// <summary>
+        /// Closest intersection farther than minDist among the triangles of accepted
+        /// groups (see FindNearestInGroups). minDist lets a ray leave the surface its
+        /// origin lies on.
+        /// </summary>
+        internal RayHit RaycastInGroups(Vector3 origin, Vector3 direction, float maxDist, float minDist, int[] groups, Func<int, bool> accept)
+        {
+            var best = new RayHit { triangleIndex = -1, t = maxDist };
+            var frame = new RayFrame(direction);
+            RaycastInGroupsRecursive(0, origin, direction, in frame, minDist, groups, accept, ref best);
             return best;
         }
 
@@ -421,6 +446,39 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        void FindNearestInGroupsRecursive(int nodeIdx, Vector3 q, int[] groups, Func<int, bool> accept, ref HitResult best)
+        {
+            ref Node node = ref nodes[nodeIdx];
+            if (AabbDistSq(node.bMin, node.bMax, q) >= best.distSq) return;
+
+            if (node.left == -1)
+            {
+                for (int i = node.triStart; i < node.triStart + node.triCount; i++)
+                {
+                    int f = triIndices[i];
+                    if (accept != null && !accept(groups[f])) continue;
+                    Vector3 closest = ClosestPointOnTriangle(q, verts[tris[f * 3]], verts[tris[f * 3 + 1]], verts[tris[f * 3 + 2]],
+                                                              out Vector3 bary);
+                    float dSq = (closest - q).sqrMagnitude;
+                    if (dSq < best.distSq)
+                    {
+                        best.distSq = dSq;
+                        best.triangleIndex = f;
+                        best.point = closest;
+                        best.barycentric = bary;
+                    }
+                }
+                return;
+            }
+
+            float dL = AabbDistSq(nodes[node.left].bMin, nodes[node.left].bMax, q);
+            float dR = AabbDistSq(nodes[node.right].bMin, nodes[node.right].bMax, q);
+            int first = dL < dR ? node.left : node.right;
+            int second = dL < dR ? node.right : node.left;
+            FindNearestInGroupsRecursive(first, q, groups, accept, ref best);
+            FindNearestInGroupsRecursive(second, q, groups, accept, ref best);
+        }
+
         // ─── Normal-filtered nearest-point query ───
         void FindNearestNormFiltRecursive(int nodeIdx, Vector3 q, Vector3 qNrm,
             Vector3[] fNrm, float dotMin, bool[] eitherSide, ref HitResult best)
@@ -501,6 +559,34 @@ namespace SashaRX.UnityMeshLab
             OrderChildren(node, origin, dir, best.t, out int first, out int second);
             if (first >= 0) RaycastRecursive(first, origin, dir, in frame, ref best);
             if (second >= 0) RaycastRecursive(second, origin, dir, in frame, ref best);
+        }
+
+        void RaycastInGroupsRecursive(int nodeIdx, Vector3 origin, Vector3 dir, in RayFrame frame, float minDist, int[] groups, Func<int, bool> accept, ref RayHit best)
+        {
+            ref Node node = ref nodes[nodeIdx];
+            if (!RayEntersAabb(origin, dir, node.bMin, node.bMax, best.t, out _))
+                return;
+
+            if (node.left == -1)
+            {
+                for (int i = node.triStart; i < node.triStart + node.triCount; i++)
+                {
+                    int f = triIndices[i];
+                    if (accept != null && !accept(groups[f])) continue;
+                    if (Watertight(in frame, origin, verts[tris[f * 3]], verts[tris[f * 3 + 1]], verts[tris[f * 3 + 2]], best.t, out float t, out Vector3 bary)
+                        && t > minDist)
+                    {
+                        best.t = t;
+                        best.triangleIndex = f;
+                        best.barycentric = bary;
+                    }
+                }
+                return;
+            }
+
+            OrderChildren(node, origin, dir, best.t, out int first, out int second);
+            if (first >= 0) RaycastInGroupsRecursive(first, origin, dir, in frame, minDist, groups, accept, ref best);
+            if (second >= 0) RaycastInGroupsRecursive(second, origin, dir, in frame, minDist, groups, accept, ref best);
         }
 
         void RaycastFacingRecursive(int nodeIdx, Vector3 origin, Vector3 dir, in RayFrame frame, Vector3[] fNrm, bool[] eitherSide, ref RayHit best)
