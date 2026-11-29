@@ -591,73 +591,66 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static (Vector3, Vector3, Vector3) TriangleCorner(Vector3[] vertices, int[] indices, int i)
-        {
-            int start = i - i % 3;
-            return (vertices[indices[i]], vertices[indices[start + (i + 1) % 3]], vertices[indices[start + (i + 2) % 3]]);
-        }
-
         static bool ReadableGeometryDiffers(Mesh imported, Mesh result)
         {
             if (imported.subMeshCount != result.subMeshCount) return true;
-            var importedVertices = imported.vertices;
-            var resultVertices = result.vertices;
+            // A Weld's join keeps one of the points it joins, so the file's vertex may stand
+            // within the Weld's reach of the result's: that is the same place, not a moved face.
+            var places = new PositionIds();
+            int[] importedPlaces = Array.ConvertAll(imported.vertices, places.Of);
+            int[] resultPlaces = Array.ConvertAll(result.vertices, places.Of);
             for (int s = 0; s < imported.subMeshCount; s++)
             {
                 var topology = imported.GetTopology(s);
                 if (topology == result.GetTopology(s))
                 {
                     int size = topology == MeshTopology.Quads ? 4 : 3;
-                    if (!SameFaces(importedVertices, imported.GetIndices(s), resultVertices, result.GetIndices(s), size)) return true;
+                    if (!SameFaces(importedPlaces, imported.GetIndices(s), resultPlaces, result.GetIndices(s), size)) return true;
                 }
                 // A Keep Quads import whose result stores each quad as Unity's two triangles has the
                 // same faces; channels are written onto the quad polygons corner by corner.
                 else if (!Polygonal(topology) || !Polygonal(result.GetTopology(s))
-                    || !SameFaces(importedVertices, imported.GetTriangles(s), resultVertices, result.GetTriangles(s), 3)) return true;
+                    || !SameFaces(importedPlaces, imported.GetTriangles(s), resultPlaces, result.GetTriangles(s), 3)) return true;
             }
             return false;
         }
 
         static bool Polygonal(MeshTopology topology) => topology == MeshTopology.Triangles || topology == MeshTopology.Quads;
 
-        static bool SameFaces(Vector3[] aVertices, int[] aIndices, Vector3[] bVertices, int[] bIndices, int size)
+        static bool SameFaces(int[] aPlaces, int[] aIndices, int[] bPlaces, int[] bIndices, int size)
         {
             if (aIndices.Length != bIndices.Length) return false;
-            var counts = new Dictionary<(Vector3, Vector3, Vector3, Vector3), int>();
+            var counts = new Dictionary<(int, int, int, int), int>();
             for (int f = 0; f + size <= aIndices.Length; f += size)
             {
-                var key = FaceLoop(aVertices, aIndices, f, size);
+                var key = FaceLoop(aPlaces, aIndices, f, size);
                 counts.TryGetValue(key, out int n);
                 counts[key] = n + 1;
             }
             for (int f = 0; f + size <= bIndices.Length; f += size)
             {
-                var key = FaceLoop(bVertices, bIndices, f, size);
+                var key = FaceLoop(bPlaces, bIndices, f, size);
                 if (!counts.TryGetValue(key, out int n) || n == 0) return false;
                 counts[key] = n - 1;
             }
             return true;
         }
 
-        // The face's positions in winding order, started at the rotation that is smallest.
-        static (Vector3, Vector3, Vector3, Vector3) FaceLoop(Vector3[] vertices, int[] indices, int start, int size)
+        // The face's places in winding order, started at the rotation that is smallest.
+        static (int, int, int, int) FaceLoop(int[] places, int[] indices, int start, int size)
         {
             int best = 0;
             for (int r = 1; r < size; r++)
-                if (CompareRotations(vertices, indices, start, size, r, best) < 0) best = r;
-            Vector3 At(int k) => k < size ? vertices[indices[start + (best + k) % size]] : default;
+                if (CompareRotations(places, indices, start, size, r, best) < 0) best = r;
+            int At(int k) => k < size ? places[indices[start + (best + k) % size]] : -1;
             return (At(0), At(1), At(2), At(3));
         }
 
-        static int CompareRotations(Vector3[] vertices, int[] indices, int start, int size, int r1, int r2)
+        static int CompareRotations(int[] places, int[] indices, int start, int size, int r1, int r2)
         {
             for (int k = 0; k < size; k++)
             {
-                var a = vertices[indices[start + (r1 + k) % size]];
-                var b = vertices[indices[start + (r2 + k) % size]];
-                int c = a.x.CompareTo(b.x);
-                if (c == 0) c = a.y.CompareTo(b.y);
-                if (c == 0) c = a.z.CompareTo(b.z);
+                int c = places[indices[start + (r1 + k) % size]].CompareTo(places[indices[start + (r2 + k) % size]]);
                 if (c != 0) return c;
             }
             return 0;

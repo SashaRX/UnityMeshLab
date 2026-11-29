@@ -170,6 +170,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 moved = UnityEngine.Object.Instantiate(triangulated);
                 var vertices = moved.vertices; vertices[5].z = .25f; moved.vertices = vertices;
                 Assert.IsTrue(FbxStructureWrite.GeometryDiffers(imported, moved), "A moved corner is geometry.");
+
+                // A Weld's join keeps one of the points it joins: the same place within its reach.
+                vertices[5].z = 1e-6f; moved.vertices = vertices;
+                Assert.IsFalse(FbxStructureWrite.GeometryDiffers(imported, moved), "A corner within the Weld's reach is the same face.");
             }
             finally
             {
