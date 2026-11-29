@@ -142,6 +142,16 @@ namespace SashaRX.UnityMeshLab
 
         static ProbeSceneRules Rules => MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules();
 
+        // The editor's update and delayed calls are static: the tab joins and leaves them here.
+        static void Updates(EditorApplication.CallbackFunction step, bool on)
+        {
+            if (on) EditorApplication.update += step;
+            else EditorApplication.update -= step;
+        }
+
+        // A run starts after the GUI event that asked for it, outside its layout.
+        static void Later(EditorApplication.CallbackFunction action) => EditorApplication.delayCall += action;
+
         // ── The run ──
 
         void StartRun()
@@ -162,7 +172,7 @@ namespace SashaRX.UnityMeshLab
             SetResult(null);
             SetStatus("", false);
             run = new ProbeRun(scene, Rules, state.RunSettings(), names, Lightmapping.Tetrahedralize);
-            EditorApplication.update += Tick;
+            Updates(Tick, true);
         }
 
         // One step of the run per editor update; the window is repainted a few times a second for the stage and the clock.
@@ -170,7 +180,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (run == null)
             {
-                EditorApplication.update -= Tick;
+                Updates(Tick, false);
                 return;
             }
             if (run.Advance())
@@ -188,7 +198,7 @@ namespace SashaRX.UnityMeshLab
         // What the run left: a result, a result cut short (room by room), a cancellation or an error.
         void EndRun()
         {
-            EditorApplication.update -= Tick;
+            Updates(Tick, false);
             var ended = run;
             run = null;
             ended.Dispose();
@@ -264,7 +274,7 @@ namespace SashaRX.UnityMeshLab
                 using (new EditorGUI.DisabledScope(running || state.zones.Count == 0))
                 {
                     if (GUILayout.Button(new GUIContent("Calculate", "Calculate the ticked rooms. The scene is not changed."), EditorStyles.toolbarButton))
-                        EditorApplication.delayCall += StartRun;
+                        Later(StartRun);
                 }
                 using (new EditorGUI.DisabledScope(!running))
                 {
@@ -350,9 +360,10 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.EndScrollView();
         }
 
-        List<string> Shown(Dictionary<string, Bounds> all) => all.Keys.OrderBy(name => name, StringComparer.Ordinal)
+        List<string> Shown(Dictionary<string, Bounds> all) => all.Keys
             .Where(name => string.IsNullOrEmpty(state.zoneFilter) || name.IndexOf(state.zoneFilter, StringComparison.OrdinalIgnoreCase) >= 0)
-            .Where(name => !state.onlyReferenceZones || zoneReference[name] > 0).ToList();
+            .Where(name => !state.onlyReferenceZones || zoneReference[name] > 0)
+            .OrderBy(name => name, StringComparer.Ordinal).ToList();
 
         void DrawSettings()
         {
