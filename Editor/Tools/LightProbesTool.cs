@@ -828,7 +828,9 @@ namespace SashaRX.UnityMeshLab
             else
                 EditorGUILayout.LabelField($"{MeshValidation.Plural(draft.probes.Count, "probe", "probes")}: from the calculation {draft.Count(ProbeDraftOrigin.Generated)}, "
                     + $"moved {draft.Count(ProbeDraftOrigin.Moved)}, added {draft.Count(ProbeDraftOrigin.Added)}, from a group {draft.Count(ProbeDraftOrigin.Imported)}; "
-                    + $"pinned {draft.probes.Count(probe => probe.pinned)}; places kept empty {draft.deleted.Count}. Kept in Library/, it survives a restart.",
+                    + $"pinned {draft.probes.Count(probe => probe.pinned)}; places kept empty {draft.deleted.Count}. "
+                    + (string.IsNullOrEmpty(draft.scenePath) ? "The scene is not saved yet: the draft is in memory only, save the scene to keep it."
+                        : "Kept in Library/, it survives a restart."),
                     EditorStyles.wordWrappedMiniLabel);
 
             DrawDraftSources(running);
@@ -1077,16 +1079,36 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.LabelField($"and {dark.Count - DarkShown} more, all marked in the Scene view", EditorStyles.miniLabel);
         }
 
-        bool CanTakeFinding(BakedProbeCheck.Finding finding) => draft != null && finding.group != null && finding.groupIndex >= 0
-            && finding.groupIndex < finding.group.probePositions.Length && TargetError(finding.group) == null;
+        bool CanTakeFinding(BakedProbeCheck.Finding finding) => draft != null && finding.group != null && TargetError(finding.group) == null
+            && CurrentIndex(finding) >= 0;
+
+        // The finding's probe in its group as the group is now: a Write since the check may have shifted the indices or removed
+        // the probe.
+        static int CurrentIndex(BakedProbeCheck.Finding finding)
+        {
+            var local = finding.group.probePositions;
+            var transform = finding.group.transform;
+            bool Here(int index) => (transform.TransformPoint(local[index]) - finding.position).magnitude <= BakedProbeCheck.MatchDistance;
+            if (finding.groupIndex >= 0 && finding.groupIndex < local.Length && Here(finding.groupIndex))
+                return finding.groupIndex;
+            for (int i = 0; i < local.Length; i++)
+            {
+                if (Here(i))
+                    return i;
+            }
+            return -1;
+        }
 
         void TakeFinding(BakedProbeCheck.Finding finding)
         {
+            int index = CurrentIndex(finding);
+            if (index < 0)
+                return;
             Undo.RecordObject(draft, "Load a probe group into the draft");
             draft.Import(finding.group);
             writeTarget = finding.group;
             draftSelection.Clear();
-            draftSelection.Add(finding.groupIndex);
+            draftSelection.Add(index);
             state.showDraft = true;
             editDraft = true;
             SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, "probe", "probes")} loaded from {finding.group.name}, the dark one selected; Write puts them back into it.", false);
