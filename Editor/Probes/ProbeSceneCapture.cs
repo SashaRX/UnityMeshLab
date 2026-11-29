@@ -49,7 +49,10 @@ namespace SashaRX.UnityMeshLab
 
                     var group = rules.ObjectOf(transform);
                     if (!objects.TryGetValue(group, out var owner))
-                        objects.Add(group, owner = new SceneObject { Bounds = renderer.bounds });
+                    {
+                        owner = new SceneObject { Bounds = renderer.bounds };
+                        objects.Add(group, owner);
+                    }
                     var sources = Sources(renderer, mesh, rules, group.name);
                     owner.Add(renderer, mesh, sources);
                     entries.Add((meshIndex, transform.localToWorldMatrix, sources, owner));
@@ -213,6 +216,8 @@ namespace SashaRX.UnityMeshLab
                     source.groupExtents = extents;
                 }
             }
+
+            private static Vector3 Abs(Vector3 value) => new Vector3(Mathf.Abs(value.x), Mathf.Abs(value.y), Mathf.Abs(value.z));
         }
 
         private static HashSet<Renderer> CollectSecondaryLods(GameObject[] roots)
@@ -234,7 +239,5 @@ namespace SashaRX.UnityMeshLab
             secondary.ExceptWith(primary);
             return secondary;
         }
-
-        private static Vector3 Abs(Vector3 value) => new Vector3(Mathf.Abs(value.x), Mathf.Abs(value.y), Mathf.Abs(value.z));
     }
 }
