@@ -89,6 +89,9 @@ namespace SashaRX.UnityMeshLab
         Dictionary<string, int> zoneReference;
         ProbeRun run;
         ProbeRunResult result;
+        // The scene the run was started in: a result is shown only there (two unsaved scenes share an empty path).
+        Scene runScene;
+        bool active;
         List<ProbeRoomProblems> problems;
         List<(string room, string note)> roomNotes;
         int[] roleCounts;
@@ -105,6 +108,7 @@ namespace SashaRX.UnityMeshLab
 
         public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
         {
+            active = true;
             EditorApplication.hierarchyChanged += ForgetZones;
             MeshLabProjectSettings.Changed += ForgetZones;
             ForgetZones();
@@ -113,6 +117,7 @@ namespace SashaRX.UnityMeshLab
         // A run does not outlive the tab: it holds script reloads off and nothing would show its progress.
         public void OnDeactivate()
         {
+            active = false;
             EditorApplication.hierarchyChanged -= ForgetZones;
             MeshLabProjectSettings.Changed -= ForgetZones;
             if (run != null)
@@ -156,6 +161,9 @@ namespace SashaRX.UnityMeshLab
 
         void StartRun()
         {
+            // Asked for a moment ago: the tab may have been left since, or a run started.
+            if (!active || run != null)
+                return;
             string blocked = ProbeRun.Blocked();
             if (blocked != null)
             {
@@ -171,6 +179,7 @@ namespace SashaRX.UnityMeshLab
             }
             SetResult(null);
             SetStatus("", false);
+            runScene = scene;
             run = new ProbeRun(scene, Rules, state.RunSettings(), names, Lightmapping.Tetrahedralize);
             Updates(Tick, true);
         }
@@ -249,7 +258,7 @@ namespace SashaRX.UnityMeshLab
         public void OnDrawWindowContent()
         {
             // A result belongs to the scene it was calculated in.
-            if (result != null && result.ScenePath != SceneManager.GetActiveScene().path)
+            if (result != null && runScene != SceneManager.GetActiveScene())
             {
                 SetResult(null);
                 SetStatus("The scene changed: the result was dropped.", false);

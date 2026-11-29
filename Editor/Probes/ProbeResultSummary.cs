@@ -100,7 +100,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (room.Error != null)
                     notes.Add((room.Zone, "not calculated: " + room.Error));
-                else if (result.Candidates.Count(candidate => candidate.zone == room.Zone) < FewProbes)
+                else if (result.Accepted.Count(candidate => candidate.zone == room.Zone) < FewProbes)
                     notes.Add((room.Zone, "fewer than four probes: the room cannot be entered or is switched off"));
             }
             return notes;
