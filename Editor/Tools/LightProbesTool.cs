@@ -1088,15 +1088,21 @@ namespace SashaRX.UnityMeshLab
         {
             var local = finding.group.probePositions;
             var transform = finding.group.transform;
-            bool Here(int index) => (transform.TransformPoint(local[index]) - finding.position).magnitude <= BakedProbeCheck.MatchDistance;
-            if (finding.groupIndex >= 0 && finding.groupIndex < local.Length && Here(finding.groupIndex))
+            float Distance(int index) => (transform.TransformPoint(local[index]) - finding.position).magnitude;
+            if (finding.groupIndex >= 0 && finding.groupIndex < local.Length && Distance(finding.groupIndex) <= finding.shift + 1e-4f)
                 return finding.groupIndex;
+            // The nearest one, as the check itself matched it.
+            int found = -1;
+            float best = BakedProbeCheck.MatchDistance;
             for (int i = 0; i < local.Length; i++)
             {
-                if (Here(i))
-                    return i;
+                float distance = Distance(i);
+                if (distance > best)
+                    continue;
+                best = distance;
+                found = i;
             }
-            return -1;
+            return found;
         }
 
         void TakeFinding(BakedProbeCheck.Finding finding)
