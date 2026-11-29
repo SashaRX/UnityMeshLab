@@ -370,6 +370,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AWeldIsKeptWhereAPolygonHoldsTwoOfItsPoints()
+        {
+            // The Weld made B and its twin one vertex; a polygon without area holds both, and a
+            // polygon cannot hold one point twice, so the file keeps them apart.
+            var a = Vector3.zero;
+            var b = new Vector3(1, 0);
+            var c = new Vector3(1, 1);
+            var welded = new[] { a, b, c };
+            var apart = new[] { a, b, c, b };
+            int[][] weldedFaces = { new[] { 0, 1, 2, 0, 1, 1 } };
+            int[][] apartFaces = { new[] { 0, 1, 2, 0, 1, 3 } };
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, apart, apartFaces));
+            // Twins that share no triangle are points the file could have joined.
+            int[][] unjoined = { new[] { 0, 1, 2, 0, 3, 3 } };
+            Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, apart, unjoined));
+        }
+
+        [Test]
         public void AWeldIsComparedThroughCoincidentFaces()
         {
             // One triangle twice, each copy on its own vertices and with its own values; the

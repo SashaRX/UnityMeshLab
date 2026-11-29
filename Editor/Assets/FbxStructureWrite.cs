@@ -464,8 +464,9 @@ namespace SashaRX.UnityMeshLab
         /// (<paramref name="cornerDifference"/> null), and no wanted vertex held by two found
         /// vertices that are one point twice (<paramref name="samePoint"/>; without it any two
         /// are). Positions are one within the Weld's reach, as a join keeps one of the points it
-        /// joins; a triangle without area has no corner values to compare. Coincident faces are
-        /// paired by the corners that accept each other.
+        /// joins; a triangle without area has no corner values to compare, and its
+        /// corners at one place are two points of one polygon, which stay apart in any file.
+        /// Coincident faces are paired by the corners that accept each other.
         /// </summary>
         internal static bool SameWeldConnectivity(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found,
             Func<int, int, string> cornerDifference = null, Func<int, int, bool> samePoint = null)
@@ -477,6 +478,8 @@ namespace SashaRX.UnityMeshLab
             internal Func<int, int, string> cornerDifference;
             internal Func<int, int, bool> samePoint;
             readonly Dictionary<int, List<int>> holders = new Dictionary<int, List<int>>();
+            // Found vertices at one place in one triangle: two points of one polygon, which no file joins.
+            readonly HashSet<(int, int)> onePolygon = new HashSet<(int, int)>();
 
             // What keeps the found faces from being the wanted ones, or null.
             internal string Mismatch(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found)
@@ -514,6 +517,12 @@ namespace SashaRX.UnityMeshLab
                     if (!corners.TryGetValue(key, out var open) || open.Count == 0)
                         return $"triangle {i / 3} of the import is not a triangle of the result";
                     bool hasArea = key.Item1 != key.Item2 && key.Item2 != key.Item3 && key.Item3 != key.Item1;
+                    int following = target[i - i % 3 + (i + 1) % 3];
+                    if (key.Item1 == key.Item2 && following != target[i])
+                    {
+                        onePolygon.Add((target[i], following));
+                        onePolygon.Add((following, target[i]));
+                    }
                     string why = Take(open, target[i], hasArea);
                     if (why != null) return $"triangle {i / 3} of the import, vertex {target[i]}: {why}";
                 }
@@ -542,14 +551,19 @@ namespace SashaRX.UnityMeshLab
                 return null;
             }
 
-            // A wanted vertex held by two found vertices that are one point twice: the points are apart.
+            // A wanted vertex held by two found vertices that are one point twice: the points are
+            // apart. Not so where one of them stands in a triangle with another holder of that
+            // vertex: a polygon cannot hold one point twice, so the file keeps that point its own.
             string SeparatePoints()
             {
                 foreach (var held in holders.Values)
-                    for (int a = 0; a < held.Count; ++a)
-                        for (int b = a + 1; b < held.Count; ++b)
-                            if (samePoint == null || samePoint(held[a], held[b]))
-                                return $"vertices {held[a]} and {held[b]} of the import are one vertex of the result and alike in every channel: the file keeps their points apart";
+                {
+                    var free = held.Where(v => !held.Any(other => onePolygon.Contains((v, other)))).ToList();
+                    for (int a = 0; a < free.Count; ++a)
+                        for (int b = a + 1; b < free.Count; ++b)
+                            if (samePoint == null || samePoint(free[a], free[b]))
+                                return $"vertices {free[a]} and {free[b]} of the import are one vertex of the result and alike in every channel: the file keeps their points apart";
+                }
                 return null;
             }
         }
