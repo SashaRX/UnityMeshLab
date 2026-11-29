@@ -120,6 +120,31 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { File.Delete(path); }
         }
 
+        [Test]
+        public void AWeldJoinDoesNotChainPastItsTolerance()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "MeshLabWeldJoinChain_" + Guid.NewGuid().ToString("N") + ".fbx");
+            try
+            {
+                // Points 0, 3 and 6 lie 0.8e-6 apart in a row: 3 is within the tolerance (1e-6) of
+                // 0, and 6 of 3, but 6 is 1.6e-6 from 0. Only 3 joins 0; 6 keeps its own position.
+                const double step = 0.8e-6;
+                var vertices = new double[] {
+                    0, 0, 0,  1, 0, 0,  1, 1, 0,
+                    step, 0, 0,  2, 0, 0,  2, 1, 0,
+                    2 * step, 0, 0,  3, 0, 0,  3, 1, 0 };
+                var geometry = new Record("Geometry", new[] { Long(1), Text("PartMesh\0\u0001Geometry"), Text("Mesh") },
+                    new Record("Vertices", new[] { ArrayOf('d', 8, vertices.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("PolygonVertexIndex", new[] { ArrayOf('i', 4, new[] { 0, 1, ~2, 3, 4, ~5, 6, 7, ~8 }.SelectMany(BitConverter.GetBytes)) }));
+                File.WriteAllBytes(path, Binary(geometry));
+                Assert.AreEqual(1, FbxPolygonSplitFile.ApplyPointJoins(path, new[] { "PartMesh" }));
+                byte[] file = File.ReadAllBytes(path);
+                CollectionAssert.AreEqual(new[] { 0, 1, ~2, 0, 3, ~4, 5, 6, ~7 }, ReadArray(file, null, "PolygonVertexIndex", 4, BitConverter.ToInt32));
+                Assert.AreEqual(2 * step, ReadArray(file, null, "Vertices", 8, BitConverter.ToDouble)[15], "the third point keeps its position");
+            }
+            finally { File.Delete(path); }
+        }
+
         // The array of the first record named <record> after the text <after> (an attribute's name).
         static T[] ReadArray<T>(byte[] file, string after, string record, int size, Func<byte[], int, T> read)
         {

@@ -349,51 +349,49 @@ namespace SashaRX.UnityMeshLab
         static readonly (long, long, long)[] JoinNeighbours = Enumerable.Range(0, 27)
             .Select(i => ((long)(i % 3 - 1), (long)(i / 3 % 3 - 1), (long)(i / 9 - 1))).ToArray();
 
-        // Corners at one position with the same values (within the Weld's tolerances) are one
-        // vertex after a Weld: their points join. Corners are bucketed on a grid wider than the
-        // position tolerance and compared with those of the neighbouring cells. Returns each
+        // A point joins the first earlier point it matches within the Weld's tolerances, and only
+        // a point that joined none is matched against: as in the Weld itself, a chain of nearby
+        // points does not carry a join past the tolerance. Kept points are bucketed on a grid
+        // wider than the position tolerance. Points no corner uses stay as they are. Returns each
         // point's new index; sources lists the old point each new one keeps.
         static int[] JoinTargets(float[] positions, List<JoinLayer> layers, int[] points, int pointCount, out int[] sources)
         {
-            var sets = new DisjointSet(pointCount);
+            var used = new bool[pointCount];
+            foreach (int point in points) used[point] = true;
             var cells = new Dictionary<(long, long, long), List<int>>();
-            for (int c = 0; c < points.Length; ++c)
+            var target = new int[pointCount];
+            var kept = new List<int>();
+            for (int point = 0; point < pointCount; ++point)
             {
-                var cell = JoinCell(positions, points[c]);
+                int match = used[point] ? KeptMatch(positions, layers, cells, point) : -1;
+                if (match >= 0) { target[point] = target[match]; continue; }
+                target[point] = kept.Count;
+                kept.Add(point);
+                if (!used[point]) continue;
+                var cell = JoinCell(positions, point);
                 if (!cells.TryGetValue(cell, out var list))
                 {
                     list = new List<int>();
                     cells.Add(cell, list);
                 }
-                list.Add(c);
+                list.Add(point);
             }
-            foreach (var entry in cells)
-                foreach (int c in entry.Value)
-                    JoinNeighbourCorners(positions, layers, points, cells, entry.Key, c, sets);
-
-            var target = new int[pointCount];
-            var kept = new List<int>();
-            for (int point = 0; point < pointCount; ++point)
-                if (sets.Find(point) == point) { target[point] = kept.Count; kept.Add(point); }
-            for (int point = 0; point < pointCount; ++point) target[point] = target[sets.Find(point)];
             sources = kept.ToArray();
             return target;
         }
 
-        static void JoinNeighbourCorners(float[] positions, List<JoinLayer> layers, int[] points,
-            Dictionary<(long, long, long), List<int>> cells, (long x, long y, long z) cell, int c, DisjointSet sets)
+        // The first kept point (lowest index) the point matches, or -1.
+        static int KeptMatch(float[] positions, List<JoinLayer> layers, Dictionary<(long, long, long), List<int>> cells, int point)
         {
-            int a = points[c];
+            var (x, y, z) = JoinCell(positions, point);
+            int match = -1;
             foreach (var (dx, dy, dz) in JoinNeighbours)
             {
-                if (!cells.TryGetValue((cell.x + dx, cell.y + dy, cell.z + dz), out var others)) continue;
-                foreach (int d in others)
-                {
-                    int b = points[d];
-                    if (a < b && sets.Find(a) != sets.Find(b) && SameVertex(positions, layers, c, d, a, b))
-                        sets.Union(a, b);
-                }
+                if (!cells.TryGetValue((x + dx, y + dy, z + dz), out var others)) continue;
+                foreach (int other in others)
+                    if ((match < 0 || other < match) && SameVertex(positions, layers, other, point)) match = other;
             }
+            return match;
         }
 
         // A polygon that would hold one point twice loses a side: the file keeps its points.
@@ -442,13 +440,11 @@ namespace SashaRX.UnityMeshLab
                 (long)Math.Floor(positions[point * 3 + 1] / JoinCellSize),
                 (long)Math.Floor(positions[point * 3 + 2] / JoinCellSize));
 
-        static bool SameVertex(float[] positions, List<JoinLayer> layers, int cornerA, int cornerB, int pointA, int pointB)
+        static bool SameVertex(float[] positions, List<JoinLayer> layers, int pointA, int pointB)
         {
             for (int k = 0; k < 3; ++k)
                 if (Math.Abs(positions[pointA * 3 + k] - positions[pointB * 3 + k]) > JoinPositionTolerance) return false;
-            foreach (var layer in layers)
-                if (!(layer.perPoint ? layer.Same(pointA, pointB) : layer.Same(cornerA, cornerB))) return false;
-            return true;
+            return layers.All(layer => layer.Same(pointA, pointB));
         }
 
         static bool TryJoinLayers(Node layer, bool perPoint, int slots, List<JoinLayer> output)
