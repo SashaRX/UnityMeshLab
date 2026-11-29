@@ -102,7 +102,8 @@ namespace SashaRX.UnityMeshLab
             Mesh.MeshDataArray array;
             try
             {
-                array = Mesh.AcquireReadOnlyMeshData(mesh);
+                // The editor's own call: Mesh.AcquireReadOnlyMeshData refuses a mesh that is not readable.
+                array = MeshUtility.AcquireReadOnlyMeshData(mesh);
             }
             catch (InvalidOperationException)
             {
