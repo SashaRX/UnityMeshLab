@@ -34,12 +34,12 @@ namespace SashaRX.UnityMeshLab
                 _done = true;
                 End();
             }
-        }
 
-        private static void End()
-        {
-            if (--_depth == 0)
-                _session = null;
+            private static void End()
+            {
+                if (--_depth == 0)
+                    _session = null;
+            }
         }
 
         public static (Vector3[] vertices, int[][] submeshes) Read(Mesh mesh)
