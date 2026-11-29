@@ -55,7 +55,7 @@ namespace SashaRX.UnityMeshLab
         // ── Results ──
         CollisionMode generatedMode; // mode used during last Generate
         List<GeneratedCollisionInfo> lastResults = new List<GeneratedCollisionInfo>();
-        List<Mesh> generatedMeshes = new List<Mesh>(); // kept alive for the FBX save and preview
+        readonly List<Mesh> generatedMeshes = new List<Mesh>(); // kept alive for the FBX save and preview
         readonly List<Mesh> previewMeshes = new List<Mesh>(); // normals for surface preview only
         readonly List<Vector3[]> previewVertices = new List<Vector3[]>();
         readonly List<int[]> previewEdges = new List<int[]>();
