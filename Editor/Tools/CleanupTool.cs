@@ -1058,7 +1058,10 @@ namespace SashaRX.UnityMeshLab
                             // copy, and a scene save puts the imported mesh back on both.
                             var filter = issue.gameObject.GetComponent<MeshFilter>();
                             var colliderMesh = filter != null && filter.sharedMesh != null ? filter.sharedMesh : issue.mesh;
-                            if (colliderMesh != issue.mesh) FbxSceneSaveGuard.TrackCollider(mc, issue.mesh, colliderMesh);
+                            // The issue may already name that copy: the file's mesh is then the
+                            // one the registry holds for it.
+                            var fileMesh = filter != null && SceneEditRegistry.TryGetImported(filter, colliderMesh, out var imported) ? imported : issue.mesh;
+                            if (colliderMesh != fileMesh) FbxSceneSaveGuard.TrackCollider(mc, fileMesh, colliderMesh);
                             mc.sharedMesh = colliderMesh;
                             PrefabUtility.RecordPrefabInstancePropertyModifications(mc);
                             UvtLog.Info($"Added MeshCollider to {issue.gameObject.name}");
