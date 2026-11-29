@@ -368,11 +368,12 @@ namespace SashaRX.UnityMeshLab
         static bool FewerVertices(Mesh imported, Mesh result)
             => imported != null && result != null && result != imported && result.vertexCount < imported.vertexCount;
 
-        // A positive FBX point count can still be a partial join. Check which triangle corners
-        // share a Unity vertex, allowing the importer to reorder both faces and vertices. The
-        // import derives tangents from the written UVs and keeps apart vertices that differ in
-        // nothing else, so the imported mesh may hold a welded vertex once per tangent.
-        // A null import (the file's mesh was not found again) confirms nothing.
+        // A positive FBX point count can still be a partial join, and a save that joins none can
+        // hold the Weld. The import decides, corner by corner of each face, whatever order the
+        // importer gives faces and vertices: each corner has the result's UVs and colours, and
+        // no vertex of the result is held by vertices of the import alike in every channel
+        // (separate points of the file). The import derives normals and tangents itself and
+        // shares or splits vertices by them, which changes nothing a save writes.
         internal static bool ImportKeepsWeld(Mesh imported, Mesh result) => ImportKeepsWeld(imported, result, out _);
 
         /// <summary>As above; <paramref name="why"/> says what in the import does not match.</summary>
@@ -385,8 +386,6 @@ namespace SashaRX.UnityMeshLab
         static string WeldMismatch(Mesh imported, Mesh result)
         {
             if (imported == null || result == null) return "the file's mesh was not found after the import";
-            if (imported.vertexCount < result.vertexCount)
-                return $"the import has {imported.vertexCount} vertices, fewer than the result's {result.vertexCount}";
             if (imported.subMeshCount != result.subMeshCount)
                 return $"the import has {imported.subMeshCount} submesh(es), the result {result.subMeshCount}";
             Mesh copy = null;
@@ -397,8 +396,9 @@ namespace SashaRX.UnityMeshLab
                 int[][] Triangles(Mesh mesh) => Enumerable.Range(0, mesh.subMeshCount).Select(mesh.GetTriangles).ToArray();
                 for (int sub = 0; sub < result.subMeshCount; ++sub)
                     if (!Polygonal(result.GetTopology(sub)) || !Polygonal(file.GetTopology(sub))) return $"submesh {sub} is not made of faces";
-                var channels = new SplitChannels(file);
-                var pairing = new WeldPairing { sameSplit = channels.SameButTangent, describeSplit = channels.Difference };
+                var wanted = new CornerChannels(result);
+                var found = new CornerChannels(file);
+                var pairing = new WeldPairing { cornerDifference = (r, i) => wanted.WrittenDifference(r, found, i), samePoint = found.Alike };
                 return pairing.Mismatch(result.vertices, Triangles(result), file.vertices, Triangles(file));
             }
             catch (Exception ex)
@@ -408,84 +408,80 @@ namespace SashaRX.UnityMeshLab
             finally { if (copy != null) Object.DestroyImmediate(copy); }
         }
 
-        const float SplitValueTolerance = 1e-5f;
+        const float CornerValueTolerance = 1e-5f;
 
-        // A mesh's vertex channels, to tell the import's own split of a vertex from separate vertices.
-        sealed class SplitChannels
+        // A mesh's vertex channels: those a save writes (UVs, colours) and those the import derives.
+        sealed class CornerChannels
         {
-            readonly Vector4[] tangents;
-            readonly List<(string name, Vector4[] values)> channels = new List<(string, Vector4[])>();
+            readonly List<(string name, Vector4[] values)> written = new List<(string, Vector4[])>();
+            readonly List<Vector4[]> derived = new List<Vector4[]>();
 
-            internal SplitChannels(Mesh mesh)
+            internal CornerChannels(Mesh mesh)
             {
                 int count = mesh.vertexCount;
-                var t = mesh.tangents;
-                if (t.Length == count) tangents = t;
-                var normals = mesh.normals;
-                if (normals.Length == count) channels.Add(("normal", Array.ConvertAll(normals, n => (Vector4)n)));
                 var colors = mesh.colors;
-                if (colors.Length == count) channels.Add(("colour", Array.ConvertAll(colors, c => (Vector4)c)));
+                if (colors.Length == count) written.Add(("colour", Array.ConvertAll(colors, c => (Vector4)c)));
                 for (int channel = 0; channel < 8; ++channel)
                 {
                     var uvs = new List<Vector4>();
                     mesh.GetUVs(channel, uvs);
-                    if (uvs.Count == count) channels.Add(("UV" + channel, uvs.ToArray()));
+                    if (uvs.Count == count) written.Add(("UV" + channel, uvs.ToArray()));
                 }
+                var normals = mesh.normals;
+                if (normals.Length == count) derived.Add(Array.ConvertAll(normals, n => (Vector4)n));
+                var tangents = mesh.tangents;
+                if (tangents.Length == count) derived.Add(tangents);
             }
 
-            // Two vertices that differ in the tangent and agree in every other channel. Vertices
-            // alike in the tangent too are the file's own separate points: an unwelded mesh.
-            internal bool SameButTangent(int a, int b)
-                => tangents != null && !Close(tangents[a], tangents[b]) && channels.All(c => Close(c.values[a], c.values[b]));
-
-            internal string Difference(int a, int b)
+            // The first written channel of this mesh's vertex the other mesh's vertex does not have, or null.
+            internal string WrittenDifference(int vertex, CornerChannels other, int otherVertex)
             {
-                var names = channels.Where(c => !Close(c.values[a], c.values[b])).Select(c => c.name).ToList();
-                if (names.Count > 0) return "they differ in " + string.Join(", ", names);
-                return tangents == null ? "the mesh has no tangents to tell them apart by" : "they agree in every channel, the tangent included";
+                foreach (var (name, values) in written)
+                {
+                    var theirs = other.written.FirstOrDefault(c => c.name == name).values;
+                    if (theirs == null) return $"the import has no {name}";
+                    if (!Close(values[vertex], theirs[otherVertex])) return $"{name} is {theirs[otherVertex]} for {values[vertex]}";
+                }
+                return null;
             }
+
+            // Two vertices alike in every channel, the derived ones included.
+            internal bool Alike(int a, int b)
+                => written.All(c => Close(c.values[a], c.values[b])) && derived.All(values => Close(values[a], values[b]));
 
             static bool Close(Vector4 a, Vector4 b)
-                => Mathf.Abs(a.x - b.x) <= SplitValueTolerance && Mathf.Abs(a.y - b.y) <= SplitValueTolerance
-                && Mathf.Abs(a.z - b.z) <= SplitValueTolerance && Mathf.Abs(a.w - b.w) <= SplitValueTolerance;
+                => Mathf.Abs(a.x - b.x) <= CornerValueTolerance && Mathf.Abs(a.y - b.y) <= CornerValueTolerance
+                && Mathf.Abs(a.z - b.z) <= CornerValueTolerance && Mathf.Abs(a.w - b.w) <= CornerValueTolerance;
         }
 
         /// <summary>
-        /// Whether the found faces join the same corners as the wanted ones. With
-        /// <paramref name="sameSplit"/>, a wanted vertex may be held by several found vertices
-        /// it accepts as one (the import's own split); a found vertex is never two wanted ones.
-        /// Coincident faces are paired by the vertices already paired, so a pairing this
-        /// cannot find answers false.
+        /// Whether the found faces are the wanted ones corner by corner: the same triangles by
+        /// position, each found corner accepted by its wanted vertex
+        /// (<paramref name="cornerDifference"/> null), and no wanted vertex held by two found
+        /// vertices that are one point twice (<paramref name="samePoint"/>; without it any two
+        /// are). Coincident faces are paired by the corners that accept each other.
         /// </summary>
         internal static bool SameWeldConnectivity(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found,
-            Func<int, int, bool> sameSplit = null)
-        {
-            if (sameSplit == null && expected.Length != actual.Length) return false;
-            return new WeldPairing { sameSplit = sameSplit }.Mismatch(expected, wanted, actual, found) == null;
-        }
+            Func<int, int, string> cornerDifference = null, Func<int, int, bool> samePoint = null)
+            => new WeldPairing { cornerDifference = cornerDifference, samePoint = samePoint }.Mismatch(expected, wanted, actual, found) == null;
 
-        // The wanted vertex each found vertex stands for, and the first found vertex of each wanted one.
+        // The found vertices that hold each wanted vertex's corners.
         sealed class WeldPairing
         {
-            internal Func<int, int, bool> sameSplit;
-            internal Func<int, int, string> describeSplit;
-            readonly Dictionary<int, int> expectedToActual = new Dictionary<int, int>();
-            readonly Dictionary<int, int> actualToExpected = new Dictionary<int, int>();
+            internal Func<int, int, string> cornerDifference;
+            internal Func<int, int, bool> samePoint;
+            readonly Dictionary<int, List<int>> holders = new Dictionary<int, List<int>>();
 
-            // What keeps the found faces from joining the wanted corners, or null.
+            // What keeps the found faces from being the wanted ones, or null.
             internal string Mismatch(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found)
             {
                 if (wanted.Length != found.Length) return $"{found.Length} submesh(es) for {wanted.Length}";
-                if (expected.Length > actual.Length) return $"{actual.Length} vertices for {expected.Length}";
-                // Identical ordering also settles coincident faces that the position lookup cannot distinguish.
-                if (expected.SequenceEqual(actual) && wanted.Zip(found, (a, b) => a.SequenceEqual(b)).All(equal => equal)) return null;
                 for (int sub = 0; sub < wanted.Length; ++sub)
                 {
                     string why = TakeFaces(expected, wanted[sub], actual, found[sub]);
                     if (why != null) return $"submesh {sub}: {why}";
                 }
-                return expectedToActual.Count == expected.Length ? null
-                    : $"{expected.Length - expectedToActual.Count} of the result's vertices are on no face of the import";
+                return SeparatePoints();
             }
 
             // Pairs one submesh's found corners with its wanted ones, corner by corner of a face.
@@ -505,38 +501,39 @@ namespace SashaRX.UnityMeshLab
                 }
                 for (int i = 0; i < target.Length; ++i)
                 {
-                    if (!corners.TryGetValue(TriangleCorner(actual, target, i), out var open))
+                    if (!corners.TryGetValue(TriangleCorner(actual, target, i), out var open) || open.Count == 0)
                         return $"triangle {i / 3} of the import is not a triangle of the result";
                     string why = Take(open, target[i]);
-                    if (why != null) return $"triangle {i / 3} of the import: {why}";
+                    if (why != null) return $"triangle {i / 3} of the import, vertex {target[i]}: {why}";
                 }
                 return null;
             }
 
-            // Takes, of the wanted vertices still open at a corner, the one the found vertex
-            // already stands for, else the first it can stand for.
+            // Takes, of the wanted vertices still open at a corner, the first that accepts the found vertex.
             string Take(List<int> open, int actual)
             {
-                bool known = actualToExpected.TryGetValue(actual, out int paired);
-                int at = known ? open.IndexOf(paired) : open.FindIndex(e => Accepts(e, actual));
-                if (at < 0) return known ? $"vertex {actual} holds corners the result keeps on separate vertices" : Refusal(open, actual);
+                int at = cornerDifference == null ? 0 : open.FindIndex(e => cornerDifference(e, actual) == null);
+                if (at < 0) return cornerDifference(open[0], actual);
                 int expected = open[at];
                 open.RemoveAt(at);
-                actualToExpected[actual] = expected;
-                expectedToActual.TryAdd(expected, actual);
+                if (!holders.TryGetValue(expected, out var held))
+                {
+                    held = new List<int>();
+                    holders.Add(expected, held);
+                }
+                if (!held.Contains(actual)) held.Add(actual);
                 return null;
             }
 
-            bool Accepts(int expected, int actual)
-                => !expectedToActual.TryGetValue(expected, out int first) || first == actual
-                || (sameSplit != null && sameSplit(first, actual));
-
-            string Refusal(List<int> open, int actual)
+            // A wanted vertex held by two found vertices that are one point twice: the points are apart.
+            string SeparatePoints()
             {
-                if (open.Count == 0) return "it repeats a triangle more often than the result";
-                int first = expectedToActual[open[0]];
-                string detail = describeSplit != null ? ": " + describeSplit(first, actual) : "";
-                return $"vertices {first} and {actual} hold one vertex of the result{detail}";
+                foreach (var held in holders.Values)
+                    for (int a = 0; a < held.Count; ++a)
+                        for (int b = a + 1; b < held.Count; ++b)
+                            if (samePoint == null || samePoint(held[a], held[b]))
+                                return $"vertices {held[a]} and {held[b]} of the import are one vertex of the result and alike in every channel: the file keeps their points apart";
+                return null;
             }
         }
 
