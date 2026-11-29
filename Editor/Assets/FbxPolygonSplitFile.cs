@@ -350,7 +350,11 @@ namespace SashaRX.UnityMeshLab
             for (int c = 0; c < points.Length; ++c)
             {
                 var cell = JoinCell(positions, points[c]);
-                if (!cells.TryGetValue(cell, out var list)) cells.Add(cell, list = new List<int>());
+                if (!cells.TryGetValue(cell, out var list))
+                {
+                    list = new List<int>();
+                    cells.Add(cell, list);
+                }
                 list.Add(c);
             }
             foreach (var entry in cells)

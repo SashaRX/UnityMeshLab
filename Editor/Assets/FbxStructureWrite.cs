@@ -126,15 +126,7 @@ namespace SashaRX.UnityMeshLab
                 bool uv1Work = entry.repackedMesh != null || entry.transferredMesh != null;
                 if (InFile(entry))
                 {
-                    if (GeometryDiffers(entry.fbxMesh, result))
-                    {
-                        AddReshaped(plan, entry.fbxMesh.name, result);
-                        plan.wholeMeshUv1Edited |= uv1Work;
-                    }
-                    else if (FewerVertices(entry.fbxMesh, result) && !plan.joins.Contains(entry.fbxMesh.name))
-                        plan.joins.Add(entry.fbxMesh.name);
-                    var edit = MaterialChange(entry);
-                    if (edit != null) plan.materials.Add(edit);
+                    PlanFileMesh(plan, entry, result, uv1Work);
                     continue;
                 }
                 plan.wholeMeshUv1Edited |= uv1Work;
@@ -346,6 +338,22 @@ namespace SashaRX.UnityMeshLab
                 if (ownsTarget) UnityEngine.Object.DestroyImmediate(target);
                 if (ownsSource) UnityEngine.Object.DestroyImmediate(source);
             }
+        }
+
+        // A mesh the file has: written whole when its faces changed, its points joined when a
+        // Weld left the faces on fewer vertices, and its renderer's material changes.
+        static void PlanFileMesh(FbxStructurePlan plan, MeshEntry entry, Mesh result, bool uv1Work)
+        {
+            string name = entry.fbxMesh.name;
+            if (GeometryDiffers(entry.fbxMesh, result))
+            {
+                AddReshaped(plan, name, result);
+                plan.wholeMeshUv1Edited |= uv1Work;
+            }
+            else if (FewerVertices(entry.fbxMesh, result) && !plan.joins.Contains(name))
+                plan.joins.Add(name);
+            var edit = MaterialChange(entry);
+            if (edit != null) plan.materials.Add(edit);
         }
 
         /// <summary>
