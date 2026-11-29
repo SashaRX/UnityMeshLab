@@ -2,7 +2,8 @@
 // by the project's scene rules) are ticked in a list, Calculate starts a ProbeRun and the tab advances it from the editor's
 // update, so the editor stays usable and Cancel works. The result is shown in the Scene view: the probes coloured by what
 // they are for, the links light is blended along, the hand-placed probes for comparison and the places that need a look,
-// each with a button that frames it. Nothing in the scene is changed: writing the probes is a later step.
+// each with a button that frames it. The calculation changes nothing in the scene; the draft half (LightProbesTool.Draft.cs)
+// takes the result, lets it be edited and writes it to a LightProbeGroup.
 
 using System;
 using System.Collections.Generic;
@@ -14,7 +15,7 @@ using UnityEngine.SceneManagement;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("light_probes", MeshLabLibraries.Geometry)]
-    public sealed class LightProbesTool : IUvTool, IUvToolFullWindow, IUvToolWindowPreferences
+    public sealed partial class LightProbesTool : IUvTool, IUvToolFullWindow, IUvToolWindowPreferences
     {
         enum Pose { Prone, Crouch, Stand, Custom }
 
@@ -44,7 +45,7 @@ namespace SashaRX.UnityMeshLab
             public float minSpacing = new ProbeCandidateSettings().MinSpacing;
             public float redundancyError = new ProbeLayoutSettings().RedundancyError;
             public bool showInScene = true, showLinks = true, compareReference;
-            public bool onlyReferenceZones, showSettings;
+            public bool onlyReferenceZones, showSettings, showDraft;
             public string zoneFilter = "";
 
             public bool IsDefault()
@@ -113,6 +114,7 @@ namespace SashaRX.UnityMeshLab
             EditorApplication.hierarchyChanged += ForgetZones;
             MeshLabProjectSettings.Changed += ForgetZones;
             ForgetZones();
+            ActivateDraft();
         }
 
         // A run does not outlive the tab: it holds script reloads off and nothing would show its progress.
@@ -126,6 +128,7 @@ namespace SashaRX.UnityMeshLab
                 run.Cancel();
                 EndRun();
             }
+            DeactivateDraft();
             SaveWindowPreferences();
             SceneView.RepaintAll();
         }
@@ -269,15 +272,19 @@ namespace SashaRX.UnityMeshLab
                 SetResult(null);
                 SetStatus("The scene changed: the result was dropped.", false);
             }
+            // So does the draft: the one of the scene that is open now.
+            if (active)
+                ReplaceDraft(SceneManager.GetActiveScene().path);
             bool running = run != null;
             DrawToolbar(running);
             DrawStatus(running);
             scroll = EditorGUILayout.BeginScrollView(scroll);
-            EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. The scene is not changed.",
+            EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. The scene is changed only when the draft is written.",
                 EditorStyles.wordWrappedMiniLabel);
             DrawZones();
             if (result != null && !running)
                 DrawResultPanel();
+            DrawDraftPanel(running);
             DrawSettings();
             EditorGUILayout.EndScrollView();
         }
@@ -298,7 +305,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 GUILayout.FlexibleSpace();
                 EditorGUI.BeginChangeCheck();
-                state.showInScene = GUILayout.Toggle(state.showInScene, new GUIContent("Show in Scene", "Draw the result in the Scene view. Click a probe there to see why it is where it is."),
+                state.showInScene = GUILayout.Toggle(state.showInScene, new GUIContent("Show in Scene", "Draw the result or the draft in the Scene view. Click a probe there to see why it is where it is."),
                     EditorStyles.toolbarButton);
                 if (EditorGUI.EndChangeCheck())
                     SceneView.RepaintAll();
@@ -537,7 +544,14 @@ namespace SashaRX.UnityMeshLab
         public void OnSceneGUI(SceneView sv)
         {
             // The Scene view's own Gizmos switch hides it too, like any gizmo.
-            if (result == null || run != null || !state.showInScene || !sv.drawGizmos)
+            if (run != null || !state.showInScene || !sv.drawGizmos)
+                return;
+            if (ShowsDraft)
+            {
+                DrawDraftScene(sv);
+                return;
+            }
+            if (result == null)
                 return;
             bool repaint = Event.current.type == EventType.Repaint;
             if (state.showLinks && repaint)
