@@ -702,6 +702,13 @@ namespace SashaRX.UnityMeshLab
                 UnityEngine.Object.DestroyImmediate(pathless);
                 pathless = null;
             }
+            // The scene of the draft set aside was saved meanwhile: the draft has a file now and frees the place.
+            if (pathless != null && pathlessScene != scene && !string.IsNullOrEmpty(pathlessScene.path))
+            {
+                pathless.scenePath = pathlessScene.path;
+                LetGo(pathless);
+                pathless = null;
+            }
             // An unsaved scene still open (another scene became the active one) keeps its draft here: it has no file to wait in.
             if (old != null && string.IsNullOrEmpty(old.scenePath) && oldScene.isLoaded && pathless == null)
             {
