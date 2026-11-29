@@ -642,6 +642,9 @@ namespace SashaRX.UnityMeshLab
         // Drafts whose file could not be written, the current one or one of a scene already left: kept until a retry writes them.
         readonly List<ProbeDraft> unsaved = new List<ProbeDraft>();
         double retryAt, overlapAt;
+        // The draft of an unsaved scene that is open but not the active one.
+        ProbeDraft pathless;
+        Scene pathlessScene;
 
         // Undo's callback is a static delegate: the tab joins and leaves it here.
         static void UndoRedo(Undo.UndoRedoCallback callback, bool on)
@@ -688,16 +691,44 @@ namespace SashaRX.UnityMeshLab
                 SaveDraft(draft);
                 return;
             }
+            var old = draft;
+            var oldScene = draftScene;
+            draft = null;
             draftScene = scene;
             SetDraftMessage("", false);
-            // A change waiting for its delayed save belongs to the old scene's draft: written now, before it is gone.
-            var old = draft;
-            draft = null;
-            LetGo(old);
+            // A draft set aside for an unsaved scene that is gone has nowhere to go back to.
+            if (pathless != null && !pathlessScene.isLoaded)
+            {
+                UnityEngine.Object.DestroyImmediate(pathless);
+                pathless = null;
+            }
+            // An unsaved scene still open (another scene became the active one) keeps its draft here: it has no file to wait in.
+            if (old != null && string.IsNullOrEmpty(old.scenePath) && oldScene.isLoaded && pathless == null)
+            {
+                pathless = old;
+                pathlessScene = oldScene;
+            }
+            else
+            {
+                // A change waiting for its delayed save belongs to the old scene's draft: written now, before it is gone.
+                LetGo(old);
+            }
             // The delayed save still waiting was the old draft's: a change to the new one asks for its own.
             saveScheduled = false;
+            if (pathless != null && pathlessScene == scene)
+            {
+                // Back to the unsaved scene, or to the scene it became when it was saved meanwhile.
+                draft = pathless;
+                pathless = null;
+                if (draft.scenePath != path)
+                {
+                    draft.scenePath = path;
+                    SaveDraft(draft);
+                }
+            }
             // The scene's draft may be one still waiting for its file: the edits are there, not on disk.
-            draft = unsaved.Find(waiting => waiting != null && !string.IsNullOrEmpty(path) && waiting.scenePath == path);
+            if (draft == null)
+                draft = unsaved.Find(waiting => waiting != null && !string.IsNullOrEmpty(path) && waiting.scenePath == path);
             if (draft == null)
                 draft = ProbeDraft.Load(path);
             draftSelection.Clear();
@@ -1014,6 +1045,8 @@ namespace SashaRX.UnityMeshLab
                 SetDraftMessage(draft.Write(writeTarget, newGroupName, out var written), false);
                 writeTarget = written;
                 overlapVersion = -1;
+                // The group is not the one that was baked any more: its dark probes cannot be told from their neighbours.
+                dark?.RemoveAll(finding => finding.group == written);
                 EditorGUIUtility.PingObject(written);
             }
             catch (InvalidOperationException error)
@@ -1089,9 +1122,7 @@ namespace SashaRX.UnityMeshLab
             var local = finding.group.probePositions;
             var transform = finding.group.transform;
             float Distance(int index) => (transform.TransformPoint(local[index]) - finding.position).magnitude;
-            if (finding.groupIndex >= 0 && finding.groupIndex < local.Length && Distance(finding.groupIndex) <= finding.shift + 1e-4f)
-                return finding.groupIndex;
-            // The nearest one, as the check itself matched it.
+            // The nearest one, as the check itself matched it; the old index says nothing once the group was written.
             int found = -1;
             float best = BakedProbeCheck.MatchDistance;
             for (int i = 0; i < local.Length; i++)
