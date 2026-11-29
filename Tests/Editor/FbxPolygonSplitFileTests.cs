@@ -104,6 +104,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AWeldJoinKeepsPointsWhoseLargeIntegerValuesDiffer()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "MeshLabWeldJoinIds_" + Guid.NewGuid().ToString("N") + ".fbx");
+            try
+            {
+                // Points 0 and 3 coincide with integer values a float cannot tell apart; 2 and 4 agree.
+                File.WriteAllBytes(path, FalseSeamDocument(0, null, new[] { 16777216, 5, 7, 16777217, 7, 5 }));
+                Assert.AreEqual(1, FbxPolygonSplitFile.ApplyPointJoins(path, new[] { "PartMesh" }));
+                CollectionAssert.AreEqual(new[] { 16777216, 5, 7, 16777217, 5 },
+                    ReadArray(File.ReadAllBytes(path), "LayerElementUserData", "UserData", 4, BitConverter.ToInt32));
+            }
+            finally { File.Delete(path); }
+        }
+
+        [Test]
         public void AWeldJoinKeepsEachCornersUvs()
         {
             string path = Path.Combine(Path.GetTempPath(), "MeshLabWeldJoinUv_" + Guid.NewGuid().ToString("N") + ".fbx");
@@ -204,7 +219,7 @@ namespace SashaRX.UnityMeshLab.Tests
             return Binary(geometry);
         }
 
-        static byte[] FalseSeamDocument(int secondSideSmoothing, float[] cornerUvs = null)
+        static byte[] FalseSeamDocument(int secondSideSmoothing, float[] cornerUvs = null, int[] pointIds = null)
         {
             var smoothing = new Record("LayerElementSmoothing", new[] { Int(0) },
                 new Record("Version", new[] { Int(102) }),
@@ -224,6 +239,13 @@ namespace SashaRX.UnityMeshLab.Tests
                     new Record("MappingInformationType", new[] { Text("ByPolygonVertex") }),
                     new Record("ReferenceInformationType", new[] { Text("Direct") }),
                     new Record("UV", new[] { ArrayOf('f', 4, cornerUvs.SelectMany(BitConverter.GetBytes)) }))).ToArray();
+            if (pointIds != null)
+                geometry.children = geometry.children.Append(new Record("LayerElementUserData", new[] { Int(0) },
+                    new Record("Version", new[] { Int(100) }),
+                    new Record("Name", new[] { Text("Ids") }),
+                    new Record("MappingInformationType", new[] { Text("ByControlPoint") }),
+                    new Record("ReferenceInformationType", new[] { Text("Direct") }),
+                    new Record("UserData", new[] { ArrayOf('i', 4, pointIds.SelectMany(BitConverter.GetBytes)) }))).ToArray();
             return Binary(geometry);
         }
 
