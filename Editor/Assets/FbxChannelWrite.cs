@@ -1732,63 +1732,63 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Pairs donor vertices with FBX corners using preserved attributes and the source import's winding.</summary>
         static FbxCornerMatch.Result MatchCorners(Donor donor, Tagged tag, in FbxLayerChannels.Topology topology)
         {
-            var corners = CornerPositions(donor, tag, topology);
-            return FbxCornerMatch.Match(topology.polygonSizes, corners, SnapToCorners(donor.positions, corners), donor.faces, donor.faceSizes,
+            var corners = SnapToVertices(CornerPositions(donor, tag, topology), donor.positions);
+            return FbxCornerMatch.Match(topology.polygonSizes, corners, donor.positions, donor.faces, donor.faceSizes,
                 (c, v) => SignatureMatches(donor, tag, c, v),
                 (a, b) => SameWrittenValues(donor, a, b), tag.TriangleCorners());
         }
 
         // A weld keeps one of the vertices it merges, which may sit up to its tolerance (1e-5)
         // from the others: the corners of a dropped vertex keep the file's position and would
-        // find no face. For the pairing only, a vertex at no corner's exact position takes the
-        // nearest corner position within that tolerance.
+        // find no face. For the pairing only, a corner at no vertex's exact position takes the
+        // nearest vertex position within that tolerance.
         const float WeldSnapTolerance = 1e-5f;
 
-        static float[] SnapToCorners(float[] vertices, float[] corners)
+        static float[] SnapToVertices(float[] corners, float[] vertices)
         {
             const float cell = WeldSnapTolerance * 10f;
             var exact = new HashSet<FbxCornerMatch.PositionKey>();
             var grid = new Dictionary<(long, long, long), List<int>>();
-            for (int c = 0; c * 3 < corners.Length; ++c)
+            for (int v = 0; v * 3 < vertices.Length; ++v)
             {
-                if (float.IsNaN(corners[c * 3]) || !exact.Add(new FbxCornerMatch.PositionKey(corners[c * 3], corners[c * 3 + 1], corners[c * 3 + 2])))
-                    continue;
-                var key = SnapCell(corners, c, cell);
+                if (!exact.Add(new FbxCornerMatch.PositionKey(vertices[v * 3], vertices[v * 3 + 1], vertices[v * 3 + 2]))) continue;
+                var key = SnapCell(vertices, v, cell);
                 if (!grid.TryGetValue(key, out var list))
                 {
                     list = new List<int>();
                     grid.Add(key, list);
                 }
-                list.Add(c);
+                list.Add(v);
             }
             float[] snapped = null;
-            for (int v = 0; v * 3 < vertices.Length; ++v)
+            for (int c = 0; c * 3 < corners.Length; ++c)
             {
-                if (exact.Contains(new FbxCornerMatch.PositionKey(vertices[v * 3], vertices[v * 3 + 1], vertices[v * 3 + 2]))) continue;
-                int nearest = NearestCorner(vertices, v, corners, grid, cell);
+                if (float.IsNaN(corners[c * 3]) || exact.Contains(new FbxCornerMatch.PositionKey(corners[c * 3], corners[c * 3 + 1], corners[c * 3 + 2])))
+                    continue;
+                int nearest = NearestPoint(corners, c, vertices, grid, cell);
                 if (nearest < 0) continue;
-                snapped ??= (float[])vertices.Clone();
-                for (int k = 0; k < 3; ++k) snapped[v * 3 + k] = corners[nearest * 3 + k];
+                snapped ??= (float[])corners.Clone();
+                for (int k = 0; k < 3; ++k) snapped[c * 3 + k] = vertices[nearest * 3 + k];
             }
-            return snapped ?? vertices;
+            return snapped ?? corners;
         }
 
         static (long, long, long) SnapCell(float[] p, int i, float cell)
             => ((long)Math.Floor(p[i * 3] / cell), (long)Math.Floor(p[i * 3 + 1] / cell), (long)Math.Floor(p[i * 3 + 2] / cell));
 
-        static int NearestCorner(float[] vertices, int v, float[] corners, Dictionary<(long, long, long), List<int>> grid, float cell)
+        static int NearestPoint(float[] points, int p, float[] anchors, Dictionary<(long, long, long), List<int>> grid, float cell)
         {
-            var (x, y, z) = SnapCell(vertices, v, cell);
+            var (x, y, z) = SnapCell(points, p, cell);
             int nearest = -1;
             float best = WeldSnapTolerance * WeldSnapTolerance;
             for (int i = 0; i < 27; ++i)
             {
                 if (!grid.TryGetValue((x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1), out var list)) continue;
-                foreach (int c in list)
+                foreach (int a in list)
                 {
-                    float dx = vertices[v * 3] - corners[c * 3], dy = vertices[v * 3 + 1] - corners[c * 3 + 1], dz = vertices[v * 3 + 2] - corners[c * 3 + 2];
+                    float dx = points[p * 3] - anchors[a * 3], dy = points[p * 3 + 1] - anchors[a * 3 + 1], dz = points[p * 3 + 2] - anchors[a * 3 + 2];
                     float d = dx * dx + dy * dy + dz * dz;
-                    if (d <= best) { best = d; nearest = c; }
+                    if (d <= best) { best = d; nearest = a; }
                 }
             }
             return nearest;
