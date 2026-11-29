@@ -280,24 +280,28 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Joins, in each named mesh, the control points at one position that share a corner with
-        /// the same values (within the Weld's tolerances) in every per-corner and per-point layer: the vertices a Weld merged,
-        /// which Unity's import (welding off) keeps apart only because they are separate points.
-        /// Polygons, their corners and every per-corner layer stay as they are; the points, the
-        /// per-point layers and the edge table follow the joined points. A mesh with clusters or
-        /// shapes on its points is refused; one whose join would put a point twice in a polygon,
-        /// or with a layer this cannot compare, is left as it is. Returns the points joined.
+        /// Joins, in each named mesh, the control points at one position (within the Weld's
+        /// tolerance) whose per-point values agree: Unity's import (welding off) keeps vertices
+        /// apart only across separate points, so a Weld's merged vertices need their points joined.
+        /// Polygons, their corners and every per-corner layer stay as they are, so the import
+        /// still splits a joined point where its corners' UVs or normals differ. The points, the
+        /// per-point layers and the edge table follow the joined points. Two sides the join makes
+        /// one keep both edge values only if they agree; otherwise the mesh keeps its points, or,
+        /// with <paramref name="mergeEdges"/>, the side takes the hard edge and the larger crease.
+        /// A mesh with clusters or shapes on its points is refused; one whose join would put a
+        /// point twice in a polygon, or with a layer this cannot compare, is left as it is.
+        /// Returns the points joined.
         /// </summary>
-        internal static int ApplyPointJoins(string path, IEnumerable<string> meshNames)
+        internal static int ApplyPointJoins(string path, IEnumerable<string> meshNames, bool mergeEdges = false)
         {
             int joined = 0;
             Rewrite(path, (objects, meshes) => {
-                foreach (string name in meshNames) joined += JoinPoints(objects, meshes(name));
+                foreach (string name in meshNames) joined += JoinPoints(objects, meshes(name), mergeEdges);
             });
             return joined;
         }
 
-        static int JoinPoints(Node objects, Node mesh)
+        static int JoinPoints(Node objects, Node mesh, bool mergeEdges)
         {
             long meshId = BitConverter.ToInt64(mesh.properties[0], 1);
             if (BoundPointNodes(objects, meshId).Any())
@@ -309,12 +313,14 @@ namespace SashaRX.UnityMeshLab
             int pointCount = positions.Length / 3;
             var encoded = IntArray(polygonNode);
             var (points, next, _) = ReadPolygons(polygonNode);
-            var layers = JoinLayers(mesh, pointCount, points.Length);
+            var layers = JoinLayers(mesh, pointCount);
             if (layers == null) return 0;
             var target = JoinTargets(positions, layers, points, pointCount, out int[] sources);
             if (sources.Length == pointCount || HoldsPointTwice(points, next, target)) return 0;
             var edgeJoin = PlanEdgeJoin(mesh, points, next, target);
-            if (EdgeValuesConflict(mesh, edgeJoin)) return 0;
+            var mergedEdgeLayers = EdgeLayersToMerge(mesh, edgeJoin, mergeEdges);
+            if (mergedEdgeLayers == null) return 0;
+            foreach (var layer in mergedEdgeLayers) MergeEdgeValues(layer, edgeJoin);
 
             RemapArray(vertices, sources, pointCount, false);
             SetInts(polygonNode, encoded.Select(v => v < 0 ? ~target[~v] : target[v]).ToArray());
@@ -325,15 +331,17 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The per-point and per-corner layers a vertex is compared by; null if one cannot be read.
-        static List<JoinLayer> JoinLayers(Node mesh, int pointCount, int cornerCount)
+        static List<JoinLayer> JoinLayers(Node mesh, int pointCount)
         {
             var layers = new List<JoinLayer>();
             foreach (var layer in mesh.children.Where(n => n.name.StartsWith(LayerElementPrefix, StringComparison.Ordinal)))
             {
+                // Per-corner values stay on their corners, so the import splits joined points where
+                // they differ: a Weld's UVs and normals come back as the channels write them. Only a
+                // per-point value is lost by a join, so only those keep points apart.
                 string mapping = layer.Child(MappingTypeName)?.Text;
-                bool perPoint = mapping == "ByVertice" || mapping == "ByControlPoint";
-                if (!perPoint && mapping != "ByPolygonVertex") continue; // per polygon, per edge, all same: not a vertex's
-                if (!TryJoinLayers(layer, perPoint, perPoint ? pointCount : cornerCount, layers)) return null;
+                if (mapping != "ByVertice" && mapping != "ByControlPoint") continue;
+                if (!TryJoinLayers(layer, true, pointCount, layers)) return null;
             }
             return layers;
         }
@@ -543,17 +551,67 @@ namespace SashaRX.UnityMeshLab
             return join;
         }
 
-        // An edge-mapped value (smoothing, crease, visibility) that differs between two sides the
-        // join makes one would lose one of them: the file keeps its points instead.
-        static bool EdgeValuesConflict(Node mesh, EdgeJoin join)
+        // The edge-mapped layers (smoothing, crease, visibility) whose values differ between two
+        // sides the join makes one. Strict, any such layer keeps the points apart (null); merging,
+        // they are listed for MergeEdgeValues, and null only for a layer that cannot be merged.
+        static List<Node> EdgeLayersToMerge(Node mesh, EdgeJoin join, bool merge)
         {
-            if (join == null || join.merged.Count == 0) return false;
-            var values = new List<JoinLayer>();
+            var differing = new List<Node>();
+            if (join == null || join.merged.Count == 0) return differing;
             foreach (var layer in EdgeLayers(mesh))
-                if (!TryJoinLayers(layer, false, join.oldCount, values)) return true;
-            foreach (var (dropped, kept) in join.merged)
-                if (values.Any(v => !v.Same(dropped, kept))) return true;
-            return false;
+            {
+                var values = new List<JoinLayer>();
+                if (!TryJoinLayers(layer, false, join.oldCount, values)) return null;
+                if (!join.merged.Any(m => values.Any(v => !v.Same(m.dropped, m.kept)))) continue;
+                if (!merge || !CanMergeEdgeValues(layer, join.oldCount)) return null;
+                differing.Add(layer);
+            }
+            return differing;
+        }
+
+        static bool CanMergeEdgeValues(Node layer, int edgeCount)
+            => layer.Child(ReferenceTypeName)?.Text == DirectReference
+            && LayerArrays(layer).All(a => "idf".IndexOf((char)a.properties[0][0]) >= 0
+                && BitConverter.ToInt32(a.properties[0], 1) == edgeCount);
+
+        // The side kept takes both sides' value: a hard edge wins (smoothing 0), and of a crease,
+        // a visibility or another edge value, the larger.
+        static void MergeEdgeValues(Node layer, EdgeJoin join)
+        {
+            bool smoothing = layer.name == "LayerElementSmoothing";
+            foreach (var data in LayerArrays(layer))
+            {
+                char type = (char)data.properties[0][0];
+                byte[] bytes = ArrayData(data.properties[0]);
+                foreach (var (dropped, kept) in join.merged)
+                {
+                    double a = EdgeValue(bytes, type, kept), b = EdgeValue(bytes, type, dropped);
+                    SetEdgeValue(bytes, type, kept, smoothing ? Math.Min(a, b) : Math.Max(a, b));
+                }
+                data.properties[0] = ArrayProperty(type, bytes);
+            }
+        }
+
+        static double EdgeValue(byte[] bytes, char type, int item)
+        {
+            switch (type)
+            {
+                case 'i': return BitConverter.ToInt32(bytes, item * 4);
+                case 'f': return BitConverter.ToSingle(bytes, item * 4);
+                default: return BitConverter.ToDouble(bytes, item * 8);
+            }
+        }
+
+        static void SetEdgeValue(byte[] bytes, char type, int item, double value)
+        {
+            byte[] encoded;
+            switch (type)
+            {
+                case 'i': encoded = BitConverter.GetBytes((int)value); break;
+                case 'f': encoded = BitConverter.GetBytes((float)value); break;
+                default: encoded = BitConverter.GetBytes(value); break;
+            }
+            Buffer.BlockCopy(encoded, 0, bytes, item * encoded.Length, encoded.Length);
         }
 
         static void JoinPointEdges(Node mesh, EdgeJoin join, int cornerCount)

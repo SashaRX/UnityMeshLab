@@ -1631,9 +1631,14 @@ namespace SashaRX.UnityMeshLab
             }
             if (meshes.Count == 0) return 0;
             var order = document.Meshes.Select(m => m.GetName()).ToArray();
-            int joined = document.JoinWeldedPoints(meshes);
+            // A Weld by position keeps hard edges: two sides it makes one take the hard edge.
+            int joined = document.JoinWeldedPoints(meshes, WeldSettings.Mode == WeldMode.ByPosition);
             if (!order.SequenceEqual(document.Meshes.Select(m => m.GetName())))
                 throw new InvalidOperationException("FBX mesh order changed while joining welded points; nothing was written.");
+            if (joined == 0)
+                UvtLog.Warn($"[FBX Export] The Weld of {string.Join(", ", meshes.Select(m => $"'{m.GetName()}'"))} is not kept in '{file}': " +
+                    "its points cannot be joined (a seam's edge smoothing differs, which Weld mode By Position resolves, " +
+                    "a point would repeat in a polygon, or a per-point value differs). The import keeps the vertices apart.");
             return joined;
         }
 

@@ -259,14 +259,14 @@ namespace SashaRX.UnityMeshLab
         /// a Weld made in Unity, kept in the file. The scene is replaced: mesh wrappers taken
         /// before the call no longer belong to it. Returns how many points were joined.
         /// </summary>
-        internal int JoinWeldedPoints(ICollection<FbxMesh> meshes)
+        internal int JoinWeldedPoints(ICollection<FbxMesh> meshes, bool mergeEdges)
         {
             var plans = new Dictionary<int, bool>();
             for (int ordinal = 0; ordinal < Meshes.Count; ++ordinal)
                 if (meshes.Contains(Meshes[ordinal])) plans.Add(ordinal, true);
             if (plans.Count == 0) return 0;
             int joined = 0;
-            EditTopology(plans, (path, named) => joined = FbxPolygonSplitFile.ApplyPointJoins(path, named.Keys));
+            EditTopology(plans, (path, named) => joined = FbxPolygonSplitFile.ApplyPointJoins(path, named.Keys, mergeEdges));
             return joined;
         }
 

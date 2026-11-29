@@ -1455,6 +1455,7 @@ namespace SashaRX.UnityMeshLab
             if (GUILayout.Button("Scan Mesh", GUILayout.Height(22)))
                 ScanMesh();
             GUI.backgroundColor = bgc;
+            DrawWeldMode();
 
             if (meshReport == null) return;
 
@@ -1478,8 +1479,9 @@ namespace SashaRX.UnityMeshLab
             if (meshReport.weldCandidates.Count > 0)
             {
                 EditorGUILayout.Space(4);
-                EditorGUILayout.HelpBox(
-                    $"{meshReport.weldCandidates.Count} mesh(es) with false seams (weld candidates).",
+                EditorGUILayout.HelpBox(WeldSettings.Mode == WeldMode.Strict
+                    ? $"{meshReport.weldCandidates.Count} mesh(es) with false seams (weld candidates)."
+                    : $"{meshReport.weldCandidates.Count} mesh(es) with vertices to weld by position; their UVs follow the kept vertex.",
                     MessageType.Info);
 
                 GUI.backgroundColor = new Color(.4f, .8f, .4f);
@@ -1751,9 +1753,29 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The scan's weld check: only false seams, the one thing a weld merges. A triangle with no
-        // UV0 area is no weld candidate; a weld leaves it as it is.
-        internal static bool IsWeldCandidate(Mesh mesh) => Uv0Analyzer.Analyze(mesh).HasFalseSeams;
+        static readonly GUIContent WeldModeLabel = new GUIContent("Weld",
+            "Strict: only false seams, where every UV, tangent, colour and normal agrees.\n" +
+            "By Position: every vertex at one position with one normal, whatever its UVs; the kept vertex's UVs win. " +
+            "Hard edges (two normals) stay split. Overwrite FBX joins the points either way; Strict keeps them apart " +
+            "where an edge setting (smoothing, crease) differs, By Position keeps the hard edge.");
+
+        // The Weld mode, for the scan and Batch Weld; a change asks for a new scan.
+        void DrawWeldMode()
+        {
+            var mode = (WeldMode)EditorGUILayout.EnumPopup(WeldModeLabel, WeldSettings.Mode);
+            if (mode == WeldSettings.Mode) return;
+            WeldSettings.Mode = mode;
+            meshReport = null;
+            requestRepaint?.Invoke();
+        }
+
+        // The scan's weld check: strict, only false seams; a triangle with no UV0 area is no weld
+        // candidate, a weld leaves it as it is. By position, every vertex that would merge.
+        internal static bool IsWeldCandidate(Mesh mesh) => IsWeldCandidate(mesh, WeldSettings.Mode);
+
+        internal static bool IsWeldCandidate(Mesh mesh, WeldMode mode) => mode == WeldMode.Strict
+            ? Uv0Analyzer.Analyze(mesh).HasFalseSeams
+            : Uv0Analyzer.WeldPairs(mesh, mode) > 0;
 
         // The vertex-data checks of one entry's mesh, which is readable.
         void CheckMeshData(MeshEntry e, Mesh mesh, bool hasBlendShapes, List<Vector2> tmpUv)
@@ -1839,7 +1861,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
 
                 int before = mesh.vertexCount;
-                if (Uv0Analyzer.WeldInPlace(mesh))
+                if (Uv0Analyzer.WeldInPlace(mesh, WeldSettings.Mode))
                 {
                     // The optimizer's own line compares its input with its output, both after the weld.
                     int after = mesh.vertexCount;
