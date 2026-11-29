@@ -636,7 +636,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (pipeline.InPrefabMode)
                 {
-                    EditorGUILayout.HelpBox("Save a Mesh Asset or Separate FBX and assign the saved mesh in Prefab Mode.", MessageType.Info);
+                    EditorGUILayout.HelpBox("Apply to Scene is unavailable in Prefab Mode. Open the object in a scene to apply the result.", MessageType.Info);
                 }
 
                 using (new EditorGUI.DisabledScope(pipeline.InPrefabMode))
