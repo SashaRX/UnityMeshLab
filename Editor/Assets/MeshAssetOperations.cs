@@ -1205,10 +1205,10 @@ namespace SashaRX.UnityMeshLab
             var fresh = SceneEditRegistry.FindImported(path, target.id, target.name);
             if (fresh != null && fresh.name != target.name) fresh = SceneEditRegistry.FindImported(path, 0, target.name);
             if (fresh != null) entry.fbxMesh = fresh;
-            if (!FbxStructureWrite.ImportKeepsWeld(fresh, target.result))
+            if (!FbxStructureWrite.ImportKeepsWeld(fresh, target.result, out string why))
             {
                 workLeftUnsaved = true;
-                UvtLog.Warn($"[FBX Export] '{target.name}': the imported mesh does not confirm the complete Weld. Its working mesh stays unsaved.");
+                UvtLog.Warn($"[FBX Export] '{target.name}': the imported mesh does not confirm the complete Weld ({why}). Its working mesh stays unsaved.");
                 return false;
             }
             // A sibling can still be unsaved, in which case the batch skips its global refresh.

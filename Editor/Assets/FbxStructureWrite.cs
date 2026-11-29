@@ -373,10 +373,22 @@ namespace SashaRX.UnityMeshLab
         // import derives tangents from the written UVs and keeps apart vertices that differ in
         // nothing else, so the imported mesh may hold a welded vertex once per tangent.
         // A null import (the file's mesh was not found again) confirms nothing.
-        internal static bool ImportKeepsWeld(Mesh imported, Mesh result)
+        internal static bool ImportKeepsWeld(Mesh imported, Mesh result) => ImportKeepsWeld(imported, result, out _);
+
+        /// <summary>As above; <paramref name="why"/> says what in the import does not match.</summary>
+        internal static bool ImportKeepsWeld(Mesh imported, Mesh result, out string why)
         {
-            if (imported == null || result == null || imported.vertexCount < result.vertexCount
-                || imported.subMeshCount != result.subMeshCount) return false;
+            why = WeldMismatch(imported, result);
+            return why == null;
+        }
+
+        static string WeldMismatch(Mesh imported, Mesh result)
+        {
+            if (imported == null || result == null) return "the file's mesh was not found after the import";
+            if (imported.vertexCount < result.vertexCount)
+                return $"the import has {imported.vertexCount} vertices, fewer than the result's {result.vertexCount}";
+            if (imported.subMeshCount != result.subMeshCount)
+                return $"the import has {imported.subMeshCount} submesh(es), the result {result.subMeshCount}";
             Mesh copy = null;
             try
             {
@@ -384,42 +396,59 @@ namespace SashaRX.UnityMeshLab
                 var file = copy != null ? copy : imported;
                 int[][] Triangles(Mesh mesh) => Enumerable.Range(0, mesh.subMeshCount).Select(mesh.GetTriangles).ToArray();
                 for (int sub = 0; sub < result.subMeshCount; ++sub)
-                    if (!Polygonal(result.GetTopology(sub)) || !Polygonal(file.GetTopology(sub))) return false;
-                return SameWeldConnectivity(result.vertices, Triangles(result), file.vertices, Triangles(file), SameButTangent(file));
+                    if (!Polygonal(result.GetTopology(sub)) || !Polygonal(file.GetTopology(sub))) return $"submesh {sub} is not made of faces";
+                var channels = new SplitChannels(file);
+                var pairing = new WeldPairing { sameSplit = channels.SameButTangent, describeSplit = channels.Difference };
+                return pairing.Mismatch(result.vertices, Triangles(result), file.vertices, Triangles(file));
             }
             catch (Exception ex)
             {
-                UvtLog.Warn($"[FBX Export] Could not verify the imported Weld: {ex.Message}");
-                return false;
+                return $"the import could not be read ({ex.Message})";
             }
             finally { if (copy != null) Object.DestroyImmediate(copy); }
         }
 
         const float SplitValueTolerance = 1e-5f;
 
-        // Whether two vertices of the mesh differ in the tangent and agree in every other channel.
-        // Vertices alike in the tangent too are the file's own separate points: an unwelded mesh.
-        static Func<int, int, bool> SameButTangent(Mesh mesh)
+        // A mesh's vertex channels, to tell the import's own split of a vertex from separate vertices.
+        sealed class SplitChannels
         {
-            var tangents = mesh.tangents;
-            if (tangents.Length != mesh.vertexCount) return null;
-            var channels = new List<Vector4[]>();
-            var normals = mesh.normals;
-            if (normals.Length == mesh.vertexCount) channels.Add(Array.ConvertAll(normals, n => (Vector4)n));
-            var colors = mesh.colors;
-            if (colors.Length == mesh.vertexCount) channels.Add(Array.ConvertAll(colors, c => (Vector4)c));
-            for (int channel = 0; channel < 8; ++channel)
-            {
-                var uvs = new List<Vector4>();
-                mesh.GetUVs(channel, uvs);
-                if (uvs.Count == mesh.vertexCount) channels.Add(uvs.ToArray());
-            }
-            return (a, b) => !Close(tangents[a], tangents[b]) && channels.All(values => Close(values[a], values[b]));
-        }
+            readonly Vector4[] tangents;
+            readonly List<(string name, Vector4[] values)> channels = new List<(string, Vector4[])>();
 
-        static bool Close(Vector4 a, Vector4 b)
-            => Mathf.Abs(a.x - b.x) <= SplitValueTolerance && Mathf.Abs(a.y - b.y) <= SplitValueTolerance
-            && Mathf.Abs(a.z - b.z) <= SplitValueTolerance && Mathf.Abs(a.w - b.w) <= SplitValueTolerance;
+            internal SplitChannels(Mesh mesh)
+            {
+                int count = mesh.vertexCount;
+                var t = mesh.tangents;
+                if (t.Length == count) tangents = t;
+                var normals = mesh.normals;
+                if (normals.Length == count) channels.Add(("normal", Array.ConvertAll(normals, n => (Vector4)n)));
+                var colors = mesh.colors;
+                if (colors.Length == count) channels.Add(("colour", Array.ConvertAll(colors, c => (Vector4)c)));
+                for (int channel = 0; channel < 8; ++channel)
+                {
+                    var uvs = new List<Vector4>();
+                    mesh.GetUVs(channel, uvs);
+                    if (uvs.Count == count) channels.Add(("UV" + channel, uvs.ToArray()));
+                }
+            }
+
+            // Two vertices that differ in the tangent and agree in every other channel. Vertices
+            // alike in the tangent too are the file's own separate points: an unwelded mesh.
+            internal bool SameButTangent(int a, int b)
+                => tangents != null && !Close(tangents[a], tangents[b]) && channels.All(c => Close(c.values[a], c.values[b]));
+
+            internal string Difference(int a, int b)
+            {
+                var names = channels.Where(c => !Close(c.values[a], c.values[b])).Select(c => c.name).ToList();
+                if (names.Count > 0) return "they differ in " + string.Join(", ", names);
+                return tangents == null ? "the mesh has no tangents to tell them apart by" : "they agree in every channel, the tangent included";
+            }
+
+            static bool Close(Vector4 a, Vector4 b)
+                => Mathf.Abs(a.x - b.x) <= SplitValueTolerance && Mathf.Abs(a.y - b.y) <= SplitValueTolerance
+                && Mathf.Abs(a.z - b.z) <= SplitValueTolerance && Mathf.Abs(a.w - b.w) <= SplitValueTolerance;
+        }
 
         /// <summary>
         /// Whether the found faces join the same corners as the wanted ones. With
@@ -431,27 +460,38 @@ namespace SashaRX.UnityMeshLab
         internal static bool SameWeldConnectivity(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found,
             Func<int, int, bool> sameSplit = null)
         {
-            if (wanted.Length != found.Length || (sameSplit == null ? expected.Length != actual.Length : expected.Length > actual.Length))
-                return false;
-            // Identical ordering also settles coincident faces that the position lookup cannot distinguish.
-            if (expected.SequenceEqual(actual) && wanted.Zip(found, (a, b) => a.SequenceEqual(b)).All(equal => equal)) return true;
-            var pairing = new WeldPairing { sameSplit = sameSplit };
-            for (int sub = 0; sub < wanted.Length; ++sub)
-                if (!pairing.TakeFaces(expected, wanted[sub], actual, found[sub])) return false;
-            return pairing.expectedToActual.Count == expected.Length;
+            if (sameSplit == null && expected.Length != actual.Length) return false;
+            return new WeldPairing { sameSplit = sameSplit }.Mismatch(expected, wanted, actual, found) == null;
         }
 
         // The wanted vertex each found vertex stands for, and the first found vertex of each wanted one.
         sealed class WeldPairing
         {
             internal Func<int, int, bool> sameSplit;
-            internal readonly Dictionary<int, int> expectedToActual = new Dictionary<int, int>();
+            internal Func<int, int, string> describeSplit;
+            readonly Dictionary<int, int> expectedToActual = new Dictionary<int, int>();
             readonly Dictionary<int, int> actualToExpected = new Dictionary<int, int>();
 
-            // Pairs one submesh's found corners with its wanted ones, corner by corner of a face.
-            internal bool TakeFaces(Vector3[] expected, int[] source, Vector3[] actual, int[] target)
+            // What keeps the found faces from joining the wanted corners, or null.
+            internal string Mismatch(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found)
             {
-                if (source.Length != target.Length) return false;
+                if (wanted.Length != found.Length) return $"{found.Length} submesh(es) for {wanted.Length}";
+                if (expected.Length > actual.Length) return $"{actual.Length} vertices for {expected.Length}";
+                // Identical ordering also settles coincident faces that the position lookup cannot distinguish.
+                if (expected.SequenceEqual(actual) && wanted.Zip(found, (a, b) => a.SequenceEqual(b)).All(equal => equal)) return null;
+                for (int sub = 0; sub < wanted.Length; ++sub)
+                {
+                    string why = TakeFaces(expected, wanted[sub], actual, found[sub]);
+                    if (why != null) return $"submesh {sub}: {why}";
+                }
+                return expectedToActual.Count == expected.Length ? null
+                    : $"{expected.Length - expectedToActual.Count} of the result's vertices are on no face of the import";
+            }
+
+            // Pairs one submesh's found corners with its wanted ones, corner by corner of a face.
+            string TakeFaces(Vector3[] expected, int[] source, Vector3[] actual, int[] target)
+            {
+                if (source.Length != target.Length) return $"the import has {target.Length / 3} triangle(s), the result {source.Length / 3}";
                 var corners = new Dictionary<(Vector3, Vector3, Vector3), List<int>>();
                 for (int i = 0; i < source.Length; ++i)
                 {
@@ -464,26 +504,40 @@ namespace SashaRX.UnityMeshLab
                     held.Add(source[i]);
                 }
                 for (int i = 0; i < target.Length; ++i)
-                    if (!corners.TryGetValue(TriangleCorner(actual, target, i), out var open) || !Take(open, target[i])) return false;
-                return true;
+                {
+                    if (!corners.TryGetValue(TriangleCorner(actual, target, i), out var open))
+                        return $"triangle {i / 3} of the import is not a triangle of the result";
+                    string why = Take(open, target[i]);
+                    if (why != null) return $"triangle {i / 3} of the import: {why}";
+                }
+                return null;
             }
 
             // Takes, of the wanted vertices still open at a corner, the one the found vertex
             // already stands for, else the first it can stand for.
-            bool Take(List<int> open, int actual)
+            string Take(List<int> open, int actual)
             {
-                int at = actualToExpected.TryGetValue(actual, out int paired) ? open.IndexOf(paired) : open.FindIndex(e => Accepts(e, actual));
-                if (at < 0) return false;
+                bool known = actualToExpected.TryGetValue(actual, out int paired);
+                int at = known ? open.IndexOf(paired) : open.FindIndex(e => Accepts(e, actual));
+                if (at < 0) return known ? $"vertex {actual} holds corners the result keeps on separate vertices" : Refusal(open, actual);
                 int expected = open[at];
                 open.RemoveAt(at);
                 actualToExpected[actual] = expected;
                 expectedToActual.TryAdd(expected, actual);
-                return true;
+                return null;
             }
 
             bool Accepts(int expected, int actual)
                 => !expectedToActual.TryGetValue(expected, out int first) || first == actual
                 || (sameSplit != null && sameSplit(first, actual));
+
+            string Refusal(List<int> open, int actual)
+            {
+                if (open.Count == 0) return "it repeats a triangle more often than the result";
+                int first = expectedToActual[open[0]];
+                string detail = describeSplit != null ? ": " + describeSplit(first, actual) : "";
+                return $"vertices {first} and {actual} hold one vertex of the result{detail}";
+            }
         }
 
         static (Vector3, Vector3, Vector3) TriangleCorner(Vector3[] vertices, int[] indices, int i)
