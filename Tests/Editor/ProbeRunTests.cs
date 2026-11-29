@@ -28,7 +28,6 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var created in _created.Where(created => created != null))
                 Object.DestroyImmediate(created);
             _created.Clear();
-            LogAssert.ignoreFailingMessages = false;
         }
 
         [Test]
@@ -106,7 +105,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsTrue(run.Cancelled);
                 Assert.IsNull(run.Error);
                 Assert.IsNull(run.Result);
+                Assert.IsNull(run.Stage);
                 Assert.IsFalse(run.Advance());
+                // A second Dispose (the using block's is the third) is ignored.
+                run.Dispose();
+                run.Dispose();
             }
         }
 
@@ -114,7 +117,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void AZoneTheSceneDoesNotHaveIsAnError()
         {
             var scene = Spawn(ProbeTestGeometry.Rooms(World));
-            LogAssert.ignoreFailingMessages = true;
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("Area_Nowhere"));
             using (var run = new ProbeRun(scene, new ProbeSceneRules(), Settings(), new[] { "Area_Nowhere" }, Lightmapping.Tetrahedralize))
             {
                 Pump(run);

@@ -149,6 +149,7 @@ namespace SashaRX.UnityMeshLab
         private readonly System.Diagnostics.Stopwatch _watch = new System.Diagnostics.Stopwatch();
         private IEnumerator<string> _steps;
         private bool _locked;
+        private bool _disposed;
         // Written by the worker too (stage names), read by the GUI.
         private volatile string _stage;
 
@@ -161,7 +162,8 @@ namespace SashaRX.UnityMeshLab
             _tetrahedralize = tetrahedralize;
         }
 
-        public string Stage => _stage;
+        // Null once the run is over, whatever the worker wrote last.
+        public string Stage => Finished ? null : _stage;
         // Which room of how many, while the rooms go one at a time.
         public string Room { get; private set; }
         public double Seconds => _watch.Elapsed.TotalSeconds;
@@ -233,6 +235,9 @@ namespace SashaRX.UnityMeshLab
 
         public void Dispose()
         {
+            if (_disposed)
+                return;
+            _disposed = true;
             _cancel.Cancel();
             Finish();
             _cancel.Dispose();
@@ -484,6 +489,7 @@ namespace SashaRX.UnityMeshLab
                 string zone = rooms[i].Zone;
                 Room = $"сборка: комната {i + 1} из {rooms.Count} ({zone})";
                 yield return "снимок геометрии комнаты";
+                token.ThrowIfCancellationRequested();
                 var scene = Capture(new[] { zone });
                 var work = Task.Run(() =>
                 {
@@ -510,12 +516,14 @@ namespace SashaRX.UnityMeshLab
                 string zone = rooms[i].Zone;
                 Room = $"итоговая проверка: комната {i + 1} из {rooms.Count} ({zone})";
                 yield return "треугольники комнаты";
+                token.ThrowIfCancellationRequested();
                 var scene = Capture(new[] { zone });
                 var work = Task.Run(() => new ProbeGeometryIndex(scene.Snapshot.BuildTriangles(token), token), token);
                 while (!work.IsCompleted)
                     yield return null;
                 var geometry = work.GetAwaiter().GetResult();
                 yield return "покрытие и утечки на итоговом наборе";
+                token.ThrowIfCancellationRequested();
                 var own = refined.Refined[i];
                 refined.Final.Add(ProbeLayout.MeasureAt(own.Points, geometry, scene.Snapshot.Sources, own.DoorLeaves, refined.Candidates, layoutSettings, _tetrahedralize));
             }
@@ -539,7 +547,8 @@ namespace SashaRX.UnityMeshLab
                 layout.AddedIsolation += own.AddedIsolation;
                 layout.Iterations = Mathf.Max(layout.Iterations, own.Iterations);
                 layout.Tetrahedra = Mathf.Max(layout.Tetrahedra, part.Tetrahedra);
-                layout.Stretched += part.Stretched;
+                // Pass 3 measures every room on the tetrahedra of the one final set: the same count each time, not a sum.
+                layout.Stretched = room.Final != null ? Mathf.Max(layout.Stretched, part.Stretched) : layout.Stretched + part.Stretched;
                 layout.EdgesThroughWalls += part.EdgesThroughWalls;
                 layout.Outside += part.Outside;
                 layout.Leaking += part.Leaking;
