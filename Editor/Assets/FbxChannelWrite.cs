@@ -195,6 +195,8 @@ namespace SashaRX.UnityMeshLab
             // An unloaded mesh keeps its polygons: one its imported lightmap UVs do not fit
             // has them unwrapped again instead (WriteRegeneratedUv1).
             int splitPolygons = PrepareSeamSplits(document, donors.Where(d => !unloaded.Contains(d.name)).ToList(), tagged);
+            // A Weld's merged vertices: their coincident points are joined in the file, corners kept.
+            int joinedPoints = hasStructure ? JoinWeldedPoints(document, structure.joins, tagged, Path.GetFileName(sourceFbxPath)) : 0;
 
             int meshesWritten = 0, cornersWritten = 0;
             var written = new HashSet<int>();
@@ -294,7 +296,7 @@ namespace SashaRX.UnityMeshLab
                 if (points > 0) UvtLog.Info($"[FBX Export] Preserved nearby lightmap seams with {points} duplicate control points; positions and UVs unchanged.");
             }
 
-            if (meshesWritten == 0 && structural == 0 && shadingSelection == null)
+            if (meshesWritten == 0 && structural == 0 && joinedPoints == 0 && shadingSelection == null)
             {
                 UvtLog.Info($"[FBX Export] '{Path.GetFileName(sourceFbxPath)}': nothing changed; file left as is.");
                 return FbxWriteOutcome.Unchanged;
@@ -317,6 +319,8 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Info($"[FBX Export] {meshesWritten} mesh(es), {cornersWritten} corner value(s) of {string.Join(", ", channelsWritten.OrderBy(c => c))} -> {targetFbxPath} " +
                     $"({format}; {splitPolygons} polygon(s) split at new internal seams; other channels retained)");
             foreach (string line in structureLog) UvtLog.Info($"[FBX Export] {line} -> {targetFbxPath} ({format})");
+            if (joinedPoints > 0)
+                UvtLog.Info($"[FBX Export] Weld: {joinedPoints} coincident control point(s) joined -> {targetFbxPath} ({format}; polygons and channels unchanged)");
             // What the written file lost of its polygons: said once it is on disk.
             if (splitPolygons > 0)
                 UvtLog.Warn($"[FBX Export] '{Path.GetFileName(targetFbxPath)}': {splitPolygons} polygon(s) (quads or n-gons) were split into triangles " +
@@ -1603,6 +1607,34 @@ namespace SashaRX.UnityMeshLab
                     donor.selectedCorners[c] = donor.shadingSubmeshes[s];
                 }
             }
+        }
+
+        // The welded meshes' points joined in the document; one that cannot be told or has
+        // deformers keeps its points, and the import brings its vertices back unwelded.
+        static int JoinWeldedPoints(FbxSourceDocument document, List<string> names, Dictionary<string, Tagged> tagged, string file)
+        {
+            var meshes = new List<Autodesk.Fbx.FbxMesh>();
+            foreach (string name in names)
+            {
+                if (!tagged.TryGetValue(name, out var tag) || tag.ambiguous)
+                {
+                    UvtLog.Warn($"[FBX Export] '{name}': its mesh in '{file}' cannot be told apart, so the Weld is not written; the import keeps its vertices apart.");
+                    continue;
+                }
+                var mesh = document.Meshes[tag.ordinal];
+                if (FbxStructureEdit.HasDeformers(mesh))
+                {
+                    UvtLog.Warn($"[FBX Export] '{name}': the mesh has deformers (skin or blend shapes), so the Weld is not written into '{file}'.");
+                    continue;
+                }
+                meshes.Add(mesh);
+            }
+            if (meshes.Count == 0) return 0;
+            var order = document.Meshes.Select(m => m.GetName()).ToArray();
+            int joined = document.JoinWeldedPoints(meshes);
+            if (!order.SequenceEqual(document.Meshes.Select(m => m.GetName())))
+                throw new InvalidOperationException("FBX mesh order changed while joining welded points; nothing was written.");
+            return joined;
         }
 
         static int PrepareSeamSplits(FbxSourceDocument document, List<Donor> donors, Dictionary<string, Tagged> tagged)

@@ -279,6 +279,220 @@ namespace SashaRX.UnityMeshLab
             SplitPointBindings(objects, BitConverter.ToInt64(mesh.properties[0], 1), plan, oldCount);
         }
 
+        /// <summary>
+        /// Joins, in each named mesh, the control points at one position that share a corner with
+        /// the same values (within the Weld's tolerances) in every per-corner and per-point layer: the vertices a Weld merged,
+        /// which Unity's import (welding off) keeps apart only because they are separate points.
+        /// Polygons, their corners and every per-corner layer stay as they are; the points, the
+        /// per-point layers and the edge table follow the joined points. A mesh with clusters or
+        /// shapes on its points is refused; one whose join would put a point twice in a polygon,
+        /// or with a layer this cannot compare, is left as it is. Returns the points joined.
+        /// </summary>
+        internal static int ApplyPointJoins(string path, IEnumerable<string> meshNames)
+        {
+            int joined = 0;
+            Rewrite(path, (objects, meshes) => {
+                foreach (string name in meshNames) joined += JoinPoints(objects, meshes(name));
+            });
+            return joined;
+        }
+
+        static int JoinPoints(Node objects, Node mesh)
+        {
+            long meshId = BitConverter.ToInt64(mesh.properties[0], 1);
+            if (BoundPointNodes(objects, meshId).Any())
+                throw new IOException("FBX mesh has deformers on its points; a Weld cannot join them in the file.");
+            var vertices = mesh.Child("Vertices") ?? throw new IOException("FBX has no control points.");
+            var polygonNode = mesh.Child(PolygonIndexName) ?? throw new IOException("FBX has no polygon indices.");
+            var positions = Floats(vertices);
+            if (positions == null || positions.Length % 3 != 0) return 0;
+            int pointCount = positions.Length / 3;
+            var encoded = IntArray(polygonNode);
+            var (points, next, _) = ReadPolygons(polygonNode);
+            var layers = new List<JoinLayer>();
+            foreach (var layer in mesh.children.Where(n => n.name.StartsWith(LayerElementPrefix, StringComparison.Ordinal)))
+            {
+                string mapping = layer.Child(MappingTypeName)?.Text;
+                bool perPoint = mapping == "ByVertice" || mapping == "ByControlPoint";
+                if (!perPoint && mapping != "ByPolygonVertex") continue; // per polygon, per edge, all same: not a vertex's
+                if (!TryJoinLayers(layer, perPoint, perPoint ? pointCount : points.Length, layers)) return 0;
+            }
+
+            // Corners at one position with the same values (within the Weld's tolerances) are one
+            // vertex after a Weld: their points join. Corners are bucketed on a grid wider than the
+            // position tolerance and compared with those of the neighbouring cells.
+            var sets = new DisjointSet(pointCount);
+            var cells = new Dictionary<(long, long, long), List<int>>();
+            for (int c = 0; c < points.Length; ++c)
+            {
+                var cell = JoinCell(positions, points[c]);
+                if (!cells.TryGetValue(cell, out var list)) cells.Add(cell, list = new List<int>());
+                list.Add(c);
+            }
+            foreach (var entry in cells)
+            {
+                var (x, y, z) = entry.Key;
+                foreach (int c in entry.Value)
+                    for (long dx = -1; dx <= 1; ++dx)
+                    for (long dy = -1; dy <= 1; ++dy)
+                    for (long dz = -1; dz <= 1; ++dz)
+                    {
+                        if (!cells.TryGetValue((x + dx, y + dy, z + dz), out var others)) continue;
+                        foreach (int d in others)
+                        {
+                            int a = points[c], b = points[d];
+                            if (a >= b || sets.Find(a) == sets.Find(b)) continue;
+                            if (SameVertex(positions, layers, c, d, a, b)) sets.Union(a, b);
+                        }
+                    }
+            }
+            var target = new int[pointCount];
+            var sources = new List<int>();
+            for (int point = 0; point < pointCount; ++point)
+                if (sets.Find(point) == point) { target[point] = sources.Count; sources.Add(point); }
+            if (sources.Count == pointCount) return 0;
+            for (int point = 0; point < pointCount; ++point) target[point] = target[sets.Find(point)];
+            // A polygon that would hold one point twice loses a side: the file keeps its points.
+            for (int c = 0; c < points.Length; ++c)
+                for (int d = next[c]; d != c; d = next[d])
+                    if (target[points[d]] == target[points[c]]) return 0;
+
+            RemapArray(vertices, sources.ToArray(), pointCount, false);
+            SetInts(polygonNode, encoded.Select(v => v < 0 ? ~target[~v] : target[v]).ToArray());
+            JoinPointEdges(mesh, points, next, target);
+            foreach (var layer in mesh.children.Where(n => n.name.StartsWith(LayerElementPrefix, StringComparison.Ordinal)))
+                SplitPointLayer(layer, sources.ToArray(), pointCount);
+            return pointCount - sources.Count;
+        }
+
+        // One layer's values, compared corner by corner (or point by point) within its tolerance.
+        sealed class JoinLayer
+        {
+            public bool perPoint;
+            public float[] values;
+            public int arity;
+            public int[] index;
+            public float tolerance;
+
+            int Item(int slot)
+            {
+                int item = index != null ? (slot < index.Length ? index[slot] : -1) : slot;
+                return item < 0 || (item + 1) * arity > values.Length ? -1 : item;
+            }
+
+            public bool Same(int slotA, int slotB)
+            {
+                int a = Item(slotA), b = Item(slotB);
+                if (a < 0 || b < 0) return false;
+                for (int k = 0; k < arity; ++k)
+                    if (Math.Abs(values[a * arity + k] - values[b * arity + k]) > tolerance) return false;
+                return true;
+            }
+        }
+
+        // The Weld's tolerances (Uv0Analyzer): position and UVs 1e-6, normals, tangents and colours 1e-4.
+        const float JoinPositionTolerance = 1e-6f;
+        const float JoinUvTolerance = 1e-6f;
+        const float JoinValueTolerance = 1e-4f;
+        const float JoinCellSize = 1e-4f;
+
+        static (long, long, long) JoinCell(float[] positions, int point)
+            => ((long)Math.Floor(positions[point * 3] / JoinCellSize),
+                (long)Math.Floor(positions[point * 3 + 1] / JoinCellSize),
+                (long)Math.Floor(positions[point * 3 + 2] / JoinCellSize));
+
+        static bool SameVertex(float[] positions, List<JoinLayer> layers, int cornerA, int cornerB, int pointA, int pointB)
+        {
+            for (int k = 0; k < 3; ++k)
+                if (Math.Abs(positions[pointA * 3 + k] - positions[pointB * 3 + k]) > JoinPositionTolerance) return false;
+            foreach (var layer in layers)
+                if (!(layer.perPoint ? layer.Same(pointA, pointB) : layer.Same(cornerA, cornerB))) return false;
+            return true;
+        }
+
+        static bool TryJoinLayers(Node layer, bool perPoint, int slots, List<JoinLayer> output)
+        {
+            string reference = layer.Child(ReferenceTypeName)?.Text;
+            bool indexed = reference == IndexToDirectReference || reference == IndexName;
+            if (!indexed && reference != DirectReference) return false;
+            var arrays = LayerArrays(layer).ToList();
+            var indexArray = indexed ? arrays.FirstOrDefault(IsIndexArray) : null;
+            if (indexed && indexArray == null) return false;
+            int[] index = indexArray != null ? IntArray(indexArray) : null;
+            if (index != null && index.Length != slots) return false;
+            foreach (var data in arrays.Where(a => !IsIndexArray(a)))
+            {
+                var values = Floats(data);
+                if (values == null) return false;
+                int arity = index != null ? ValueArity(data.name) : (slots > 0 && values.Length % slots == 0 ? values.Length / slots : 0);
+                if (arity <= 0) return false;
+                float tolerance = layer.name == "LayerElementUV" ? JoinUvTolerance : JoinValueTolerance;
+                output.Add(new JoinLayer { perPoint = perPoint, values = values, arity = arity, index = index, tolerance = tolerance });
+            }
+            return true;
+        }
+
+        static bool IsIndexArray(Node data) => data.name.EndsWith(IndexName, StringComparison.Ordinal) || data.name.EndsWith("Indices", StringComparison.Ordinal);
+
+        // Values per item of an indexed layer's direct array, by its name.
+        static int ValueArity(string name)
+        {
+            if (name.EndsWith("W", StringComparison.Ordinal)) return 1;
+            switch (name)
+            {
+                case "UV": return 2;
+                case "Colors": return 4;
+                case "Normals": case "Tangents": case "Binormals": return 3;
+                default: return 0;
+            }
+        }
+
+        // A numeric array as floats (Unity compares vertices in float); null for other types.
+        static float[] Floats(Node node)
+        {
+            if (!IsArray(node)) return null;
+            char type = (char)node.properties[0][0];
+            byte[] bytes = ArrayData(node.properties[0]);
+            switch (type)
+            {
+                case 'f': { var f = new float[bytes.Length / 4]; Buffer.BlockCopy(bytes, 0, f, 0, bytes.Length); return f; }
+                case 'd': { var d = new double[bytes.Length / 8]; Buffer.BlockCopy(bytes, 0, d, 0, bytes.Length); return Array.ConvertAll(d, v => (float)v); }
+                case 'i': { var i = new int[bytes.Length / 4]; Buffer.BlockCopy(bytes, 0, i, 0, bytes.Length); return Array.ConvertAll(i, v => (float)v); }
+                default: return null;
+            }
+        }
+
+        // The edge table keeps its first entry for each side; a side two joined points made one
+        // drops its later entries, and the edge-mapped layers follow the entries kept.
+        static void JoinPointEdges(Node mesh, int[] points, int[] next, int[] target)
+        {
+            var edgesNode = mesh.Child(EdgesName);
+            var layers = mesh.children.Where(n => n.name.StartsWith(LayerElementPrefix, StringComparison.Ordinal)
+                && n.Child(MappingTypeName)?.Text == ByEdgeMapping).ToArray();
+            if (edgesNode == null)
+            {
+                if (layers.Length > 0) throw new IOException("FBX edge-mapped data has no edge table.");
+                return;
+            }
+            var oldEdges = IntArray(edgesNode);
+            var listed = new HashSet<(int, int)>();
+            var joined = new HashSet<(int, int)>();
+            var edges = new List<int>();
+            var sources = new List<int>();
+            for (int e = 0; e < oldEdges.Length; ++e)
+            {
+                int c = oldEdges[e];
+                if (c < 0 || c >= points.Length) throw new IOException("FBX has an invalid edge index.");
+                // A side the file lists more than once keeps its entries; only sides the join made one drop.
+                bool repeat = !listed.Add(Edge(points[c], points[next[c]]));
+                if (!joined.Add(Edge(target[points[c]], target[points[next[c]]])) && !repeat) continue;
+                edges.Add(c); sources.Add(e);
+            }
+            var plan = new FbxPolygonSplit();
+            foreach (var layer in layers) RemapLayer(layer, plan, points.Length, 0, sources.ToArray(), oldEdges.Length);
+            SetInts(edgesNode, edges.ToArray());
+        }
+
         static void SplitPointLayer(Node layer, int[] sources, int oldCount)
         {
             string mapping = layer.Child(MappingTypeName)?.Text;

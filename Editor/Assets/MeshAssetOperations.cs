@@ -1064,7 +1064,7 @@ namespace SashaRX.UnityMeshLab
                     // meshes they are named after; the other scene edits take the channels the channel
                     // step writes, after it.
                     var reshaped = new HashSet<MeshEntry>(kv.Value.Select(p => p.entry)
-                        .Where(e => e.fbxMesh != null && plan.reshaped.Any(r => r.name == e.fbxMesh.name)));
+                        .Where(e => e.fbxMesh != null && (plan.reshaped.Any(r => r.name == e.fbxMesh.name) || plan.joins.Contains(e.fbxMesh.name))));
                     // Only an edit whose mesh the channel step writes: a name the structure step writes
                     // whole (a generated LOD may take it) keeps its channels out of the file.
                     var whole = plan.WholeMeshNames();
