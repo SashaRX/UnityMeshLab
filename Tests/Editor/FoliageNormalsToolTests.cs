@@ -91,7 +91,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsFalse(pipeline.CaptureCurrent(), "Edited channel " + channel);
                 Assert.IsFalse(pipeline.CanApply);
                 Assert.Throws<InvalidOperationException>(() => pipeline.Apply());
-                Assert.Throws<InvalidOperationException>(() => pipeline.Save("Assets"));
                 Assert.Throws<InvalidOperationException>(() => pipeline.SaveFbx("Assets"));
                 Assert.AreSame(fixture.mesh, fixture.root.GetComponent<MeshFilter>().sharedMesh);
                 Assert.AreEqual(current, FoliageTargetSnapshot.ContentFingerprint(fixture.mesh));
@@ -121,7 +120,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 fixture.mesh.colors = new[] { Color.red, Color.green, Color.blue, Color.white };
                 for (int draw = 0; draw < 20; draw++) Assert.IsTrue(tool.CanApplyPreview, "Drawing must reuse eligibility until an event invalidates it.");
                 Assert.Throws<InvalidOperationException>(() => tool.pipeline.Apply());
-                Assert.Throws<InvalidOperationException>(() => tool.pipeline.Save("Assets"));
                 Assert.Throws<InvalidOperationException>(() => tool.pipeline.SaveFbx("Assets"));
                 Assert.AreSame(fixture.mesh, fixture.root.GetComponent<MeshFilter>().sharedMesh);
                 var current = FoliageTargetSnapshot.ContentFingerprint(fixture.mesh);
@@ -227,36 +225,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [UnityTest]
-        public IEnumerator SharedSourceMeshesSaveToDistinctPersistentAssets()
-        {
-            string folder = "Assets/FoliageSave_" + Guid.NewGuid().ToString("N");
-            using var fixture = new FoliageNormalTransferTests.Fixture();
-            var child = new GameObject("Second leaves"); child.transform.SetParent(fixture.root.transform, false);
-            child.transform.localPosition = Vector3.right * .5f;
-            child.AddComponent<MeshFilter>().sharedMesh = fixture.mesh; child.AddComponent<MeshRenderer>();
-            using var pipeline = new FoliageNormalsPipeline(new TestProxy());
-            try
-            {
-                var task = pipeline.Run(fixture.root, FoliageSurfaceSamplerTests.Settings(), FoliageNormalsPipeline.Stage.Transfer);
-                yield return Await(task); Assert.IsTrue(task.Result, pipeline.Status); Assert.AreEqual(2, pipeline.Targets.Count);
-                var paths = pipeline.Save(folder);
-                Assert.AreEqual(2, paths.Length); Assert.AreNotEqual(paths[0], paths[1]);
-                for (int i = 0; i < paths.Length; i++)
-                {
-                    var saved = AssetDatabase.LoadAssetAtPath<Mesh>(paths[i]); Assert.IsTrue(saved);
-                    CollectionAssert.AreEqual(pipeline.Targets[i].working.normals, saved.normals);
-                    CollectionAssert.AreEqual(fixture.mesh.vertices, saved.vertices);
-                }
-                var again = pipeline.Save(folder);
-                Assert.AreNotEqual(again[0], again[1]);
-                foreach (string path in again) CollectionAssert.DoesNotContain(paths, path);
-                Assert.AreEqual(4, AssetDatabase.FindAssets("t:Mesh", new[] { folder }).Length);
-            }
-            finally { AssetDatabase.DeleteAsset(folder); }
-        }
-
-        [UnityTest]
-        public IEnumerator PrefabModeApplyIsBlockedWhilePersistentSaveRemainsAvailable()
+        public IEnumerator PrefabModeApplyIsBlocked()
         {
             string folder = "Assets/FoliagePrefab_" + Guid.NewGuid().ToString("N");
             using var fixture = new FoliageNormalTransferTests.Fixture();
@@ -274,7 +243,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsTrue(pipeline.CanApply); Assert.IsTrue(pipeline.InPrefabMode); Assert.IsFalse(pipeline.CanApplyToScene);
                 Assert.Throws<InvalidOperationException>(() => pipeline.Apply());
                 Assert.AreSame(source, root.GetComponent<MeshFilter>().sharedMesh);
-                var paths = pipeline.Save(folder); Assert.IsTrue(EditorUtility.IsPersistent(AssetDatabase.LoadAssetAtPath<Mesh>(paths[0])));
             }
             finally { pipeline.Dispose(); StageUtility.GoToMainStage(); Undo.ClearAll(); AssetDatabase.DeleteAsset(folder); }
         }
@@ -300,7 +268,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [UnityTest]
-        public IEnumerator LightmapPreviewCapturePreservesSourceUvsMaterialsAndSavedAppliedMeshes()
+        public IEnumerator LightmapPreviewCapturePreservesSourceUvsMaterialsAndAppliedMeshes()
         {
             const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
             var preferences = new Dictionary<string, string>();
@@ -337,8 +305,6 @@ namespace SashaRX.UnityMeshLab.Tests
                         var canvas = (UvCanvasView)typeof(UvToolHub).GetField("canvas", flags).GetValue(hub);
                         Assert.AreEqual(UvCanvasView.PreviewMode.Off, canvas.CurrentPreviewMode);
                         CollectionAssert.AreEqual(uv0, pipeline.Targets[0].working.uv); CollectionAssert.AreEqual(uv1, pipeline.Targets[0].working.uv2);
-                        var paths = pipeline.Save(folder); Assert.AreEqual(1, paths.Length);
-                        var saved = AssetDatabase.LoadAssetAtPath<Mesh>(paths[0]); CollectionAssert.AreEqual(uv0, saved.uv); CollectionAssert.AreEqual(uv1, saved.uv2);
                         pipeline.Apply(); Undo.FlushUndoRecordObjects(); var applied = fixture.root.GetComponent<MeshFilter>().sharedMesh;
                         CollectionAssert.AreEqual(uv0, applied.uv); CollectionAssert.AreEqual(uv1, applied.uv2);
                         Undo.PerformUndo(); Assert.AreSame(fixture.mesh, fixture.root.GetComponent<MeshFilter>().sharedMesh);
@@ -522,7 +488,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [UnityTest]
-        public IEnumerator SavedAssetsPreserveUnreadableSourceAndRepeatedRunsDoNotAccumulateMeshes()
+        public IEnumerator UnreadableSourceStaysUnreadableAndRepeatedRunsDoNotAccumulateMeshes()
         {
             string folder = "Assets/FoliageTest_" + Guid.NewGuid().ToString("N");
             using var fixture = new FoliageNormalTransferTests.Fixture(); using var pipeline = new FoliageNormalsPipeline(new TestProxy());
@@ -542,9 +508,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 fixture.root.GetComponent<MeshFilter>().sharedMesh = sourceCopy;
                 var task = pipeline.Run(fixture.root,s,FoliageNormalsPipeline.Stage.Transfer); yield return Await(task); Assert.IsTrue(task.Result,pipeline.Status);
                 Assert.IsFalse(sourceCopy.isReadable); Assert.AreEqual(sourceId,fixture.root.GetComponent<MeshFilter>().sharedMesh.GetInstanceID());
-                var paths = pipeline.Save(folder); Assert.AreEqual(1,paths.Length); var saved = AssetDatabase.LoadAssetAtPath<Mesh>(paths[0]);
-                Assert.IsTrue(saved); StringAssert.EndsWith("_FoliageNormals.asset",paths[0]);
-                CollectionAssert.AreEqual(pipeline.Targets[0].localPositions,saved.vertices); Assert.AreEqual(pipeline.Targets[0].original.subMeshCount,saved.subMeshCount);
+                var working = pipeline.Targets[0].working; Assert.IsTrue(working); Assert.IsFalse(EditorUtility.IsPersistent(working));
+                CollectionAssert.AreEqual(pipeline.Targets[0].localPositions,working.vertices); Assert.AreEqual(pipeline.Targets[0].original.subMeshCount,working.subMeshCount);
                 Assert.IsFalse(((ModelImporter)AssetImporter.GetAtPath(sourcePath)).isReadable);
                 var old = pipeline.Targets[0].working; pipeline.ClearFrom(FoliageNormalsPipeline.Stage.Capture); Assert.IsFalse(old);
                 task = pipeline.Run(fixture.root,s,FoliageNormalsPipeline.Stage.Transfer); yield return Await(task); Assert.IsTrue(task.Result,pipeline.Status);

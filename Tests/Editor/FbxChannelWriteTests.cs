@@ -76,6 +76,23 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { 0, 1, 2, 3, 4, 5 }, result.cornerToVertex);
         }
 
+        /// <summary>Two quads on one another facing the same way (doubled geometry) each take one of the result's copies.</summary>
+        [TestCase(false)] [TestCase(true)]
+        public void Match_GivesEachCopyOfADoubledPolygonItsOwnFaces(bool doubleSided)
+        {
+            var quad = Positions((0, 0), (-1, 0), (-1, 1), (0, 1));
+            // The second copy starts at another corner; the result has each copy on its own
+            // vertices (its own lightmap shell), and optionally one back-facing quad as well.
+            var corners = quad.Concat(Positions((-1, 1), (0, 1), (0, 0), (-1, 0))).ToArray();
+            var vertices = quad.Concat(quad).Concat(quad).ToArray();
+            int[] triangles = { 0, 2, 1, 0, 3, 2, 4, 6, 5, 4, 7, 6 };
+            if (doubleSided) triangles = triangles.Concat(new[] { 8, 9, 10, 8, 10, 11 }).ToArray();
+            var result = FbxCornerMatch.Match(new[] { 4, 4 }, corners, vertices, triangles,
+                Enumerable.Repeat(3, triangles.Length / 3).ToArray(), null, (a, b) => a == b);
+            Assert.AreEqual(0, result.unresolved + result.conflicts + result.missing);
+            CollectionAssert.AreEqual(new[] { 0, 1, 2, 3, 6, 7, 4, 5 }, result.cornerToVertex);
+        }
+
         [Test]
         public void Match_PairsAFanAroundAPole()
         {
@@ -305,6 +322,246 @@ namespace SashaRX.UnityMeshLab.Tests
             int format = manager.GetIOPluginRegistry().FindWriterIDByDescription(binary ? "FBX binary (*.fbx)" : "FBX ascii (*.fbx)");
             Assert.IsTrue(exporter.Initialize(path, format, io) && exporter.SetFileExportVersion(version) && exporter.Export(scene));
             return path;
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AWeldRequiresTheSameSharedCornersAfterReordering(bool sameJoin)
+        {
+            // Both results have five vertices and the same two faces. One shares A across
+            // the diagonal, the other shares C instead. Face order and vertex IDs differ.
+            var a = Vector3.zero;
+            var b = new Vector3(1, 0);
+            var c = new Vector3(1, 1);
+            var d = new Vector3(0, 1);
+            var expected = new[] { a, b, c, c, d };
+            var actual = new[] { d, c, a, b, sameJoin ? c : a };
+            int[][] wanted = { new[] { 0, 1, 2, 0, 3, 4 } };
+            int[][] found = { sameJoin ? new[] { 4, 0, 2, 3, 1, 2 } : new[] { 1, 0, 4, 3, 1, 2 } };
+            Assert.AreEqual(sameJoin, FbxStructureWrite.SameWeldConnectivity(expected, wanted, actual, found));
+        }
+
+        [Test]
+        public void AWeldIsKeptWhereTheImportSplitsOrSharesVerticesItself()
+        {
+            // The Weld shares A and C across the diagonal; the import holds C twice.
+            var a = Vector3.zero;
+            var b = new Vector3(1, 0);
+            var c = new Vector3(1, 1);
+            var d = new Vector3(0, 1);
+            var welded = new[] { a, b, c, d };
+            var split = new[] { a, b, c, c, d };
+            int[][] weldedFaces = { new[] { 0, 1, 2, 0, 2, 3 } };
+            int[][] splitFaces = { new[] { 0, 1, 2, 0, 3, 4 } };
+            // The two C are one point twice (separate points of the file) unless they differ in a channel.
+            Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, split, splitFaces));
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, split, splitFaces, null, (x, y) => false));
+            // An import that shares what the result keeps apart has the same corners.
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(split, splitFaces, welded, weldedFaces));
+            // A corner with another written value is not the result's corner.
+            Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(split, splitFaces, welded, weldedFaces, (x, y) => x == 3 ? "UV0 differs" : null));
+            // A join keeps one of the points it joins: a position within the Weld's reach is the same place.
+            var near = new[] { a, b, new Vector3(1.000001f, 1), d };
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, near, weldedFaces));
+            Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, new[] { a, b, new Vector3(1.001f, 1), d }, weldedFaces));
+            // A triangle without area has no corner values to compare.
+            int[][] sliver = { new[] { 0, 1, 1 } };
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(welded, sliver, welded, sliver, (x, y) => "differs", (x, y) => false));
+        }
+
+        [Test]
+        public void AWeldIsKeptWhereAPolygonHoldsTwoOfItsPoints()
+        {
+            // The Weld made B and its twin one vertex; a polygon without area holds both, and a
+            // polygon cannot hold one point twice, so the file keeps them apart.
+            var a = Vector3.zero;
+            var b = new Vector3(1, 0);
+            var c = new Vector3(1, 1);
+            var welded = new[] { a, b, c };
+            var apart = new[] { a, b, c, b };
+            int[][] weldedFaces = { new[] { 0, 1, 2, 0, 1, 1 } };
+            int[][] apartFaces = { new[] { 0, 1, 2, 0, 1, 3 } };
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, apart, apartFaces));
+            // Twins that share no triangle are points the file could have joined.
+            int[][] unjoined = { new[] { 0, 1, 2, 0, 3, 3 } };
+            Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, apart, unjoined));
+        }
+
+        [Test]
+        public void AWeldIsComparedThroughCoincidentFaces()
+        {
+            // One triangle twice, each copy on its own vertices and with its own values; the
+            // import lists the copies the other way round.
+            var a = Vector3.zero;
+            var b = new Vector3(1, 0);
+            var c = new Vector3(1, 1);
+            var expected = new[] { a, b, c, a, b, c };
+            var actual = new[] { c, b, a, c, b, a };
+            int[][] wanted = { new[] { 0, 1, 2, 3, 4, 5 } };
+            int[][] found = { new[] { 2, 1, 0, 5, 4, 3 } };
+            // Wanted vertices 0-2 take found 3-5 and the reverse.
+            Func<int, int, string> crossed = (x, y) => (x < 3) != (y < 3) ? null : "another copy";
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(expected, wanted, actual, found, crossed));
+            Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(expected, wanted, actual, found, (x, y) => "no copy"));
+        }
+
+        // Both meshes start as a square with its diagonal split (six control points).
+        // The second has either a deformer or one per-point normal the import ignores.
+        static void WriteWeldPair(string path, bool deformed)
+        {
+            using var manager = FbxManager.Create();
+            var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
+            manager.SetIOSettings(io);
+            var scene = FbxScene.Create(manager, "WeldPair");
+            foreach (string name in new[] { "Writable", "Blocked" })
+            {
+                var data = new FbxMeshData {
+                    controlPoints = new double[] { 0,0,0, 100,0,0, 100,100,0, 0,0,0, 100,100,0, 0,100,0 },
+                    polygonSizes = new[] { 3, 3 }, polygonVertices = new[] { 0, 1, 2, 3, 4, 5 }
+                };
+                var mesh = FbxStructureEdit.CreateMesh(scene, name, data);
+                var node = FbxNode.Create(scene, name);
+                node.SetNodeAttribute(mesh);
+                scene.GetRootNode().AddChild(node);
+                if (name != "Blocked") continue;
+                if (deformed)
+                {
+                    var shape = FbxShape.Create(scene, "Raised");
+                    shape.InitControlPoints(6);
+                    for (int i = 0; i < 6; ++i)
+                    {
+                        var point = mesh.GetControlPointAt(i);
+                        shape.SetControlPointAt(new FbxVector4(point.X, point.Y, 1), i);
+                    }
+                    var channel = FbxBlendShapeChannel.Create(scene, "Raised");
+                    channel.AddTargetShape(shape);
+                    var blend = FbxBlendShape.Create(scene, "Blend");
+                    blend.AddBlendShapeChannel(channel);
+                    mesh.AddDeformer(blend);
+                }
+                else
+                {
+                    var normals = FbxLayerElementNormal.Create(mesh, "Normals");
+                    normals.SetMappingMode(FbxLayerElement.EMappingMode.eByControlPoint);
+                    normals.SetReferenceMode(FbxLayerElement.EReferenceMode.eDirect);
+                    for (int i = 0; i < 6; ++i)
+                        normals.GetDirectArray().Add(new FbxVector4(0, 0, i == 4 ? -1 : 1));
+                    FbxLayerChannels.Layer(mesh, 0).SetNormals(normals);
+                }
+            }
+            using var exporter = FbxExporter.Create(manager, "Write");
+            int format = manager.GetIOPluginRegistry().FindWriterIDByDescription("FBX binary (*.fbx)");
+            Assert.IsTrue(exporter.Initialize(path, format, io) && exporter.Export(scene));
+        }
+
+        [TestCase(true, false)]
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        public void DocumentSaveReleasesOnlyTheFullyImportedWeld(bool deformed, bool failFirstImport)
+        {
+            string assetFolder = "Assets/MeshLabWeld_" + Guid.NewGuid().ToString("N");
+            string path = assetFolder + "/pair.fbx";
+            AssetDatabase.CreateFolder("Assets", assetFolder.Substring(7));
+            var root = new GameObject("Weld pair");
+            var edits = new Dictionary<string, Mesh>();
+            var filters = new Dictionary<string, MeshFilter>();
+            try
+            {
+                WriteWeldPair(path, deformed);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                importer.isReadable = true;
+                importer.weldVertices = false;
+                importer.importNormals = ModelImporterNormals.None;
+                importer.importTangents = ModelImporterTangents.None;
+                importer.importBlendShapes = false;
+                importer.generateSecondaryUV = false;
+                importer.materialImportMode = ModelImporterMaterialImportMode.None;
+                importer.SaveAndReimport();
+                var renderers = new List<Renderer>();
+                foreach (var mesh in AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>())
+                {
+                    Assert.AreEqual(6, mesh.vertexCount, mesh.name);
+                    var go = new GameObject(mesh.name);
+                    go.transform.SetParent(root.transform, false);
+                    var filter = go.AddComponent<MeshFilter>();
+                    filter.sharedMesh = mesh;
+                    filters.Add(mesh.name, filter);
+                    renderers.Add(go.AddComponent<MeshRenderer>());
+                }
+                var group = root.AddComponent<LODGroup>();
+                group.SetLODs(new[] { new LOD(.1f, renderers.ToArray()) });
+                var ctx = new UvToolContext();
+                ctx.Refresh(group);
+                foreach (var entry in ctx.MeshEntries)
+                {
+                    Assert.IsTrue(MeshHygieneUtility.PrepareWritable(entry, "Weld", out var edit));
+                    edits.Add(entry.fbxMesh.name, edit);
+                    Assert.IsTrue(Uv0Analyzer.WeldInPlace(edit, WeldMode.ByPosition));
+                    Assert.AreEqual(4, edit.vertexCount);
+                }
+
+                ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
+                Undo.FlushUndoRecordObjects();
+                Undo.IncrementCurrentGroup();
+                int saveGroup = Undo.GetCurrentGroup();
+                if (failFirstImport)
+                {
+                    ctx.Assets.DocumentImporter = (_, __) => throw new IOException("Injected Weld reimport failure");
+                    UnityEngine.TestTools.LogAssert.Expect(LogType.Error,
+                        new System.Text.RegularExpressions.Regex("Injected Weld reimport failure"));
+                    ctx.Assets.ExportFbxPublic(true);
+                    using (var disk = FbxSourceDocument.Load(Path.GetFullPath(path)))
+                        Assert.AreEqual(4, disk.Meshes.Single(m => m.GetName() == "Writable").GetControlPointsCount());
+                    foreach (var pair in edits)
+                    {
+                        Assert.IsTrue(pair.Value);
+                        Assert.AreSame(pair.Value, filters[pair.Key].sharedMesh);
+                        Assert.AreSame(pair.Value, ctx.MeshEntries.Single(e => e.meshFilter == filters[pair.Key]).sceneEditMesh);
+                    }
+                    ctx.Assets.DocumentImporter = AssetDatabase.ImportAsset;
+                }
+                ctx.Assets.ExportFbxPublic(true);
+                Undo.FlushUndoRecordObjects();
+                Undo.CollapseUndoOperations(saveGroup);
+                using (var saved = FbxSourceDocument.Load(Path.GetFullPath(path)))
+                {
+                    Assert.AreEqual(4, saved.Meshes.Single(m => m.GetName() == "Writable").GetControlPointsCount());
+                    Assert.AreEqual(deformed ? 6 : 5, saved.Meshes.Single(m => m.GetName() == "Blocked").GetControlPointsCount());
+                }
+
+                void CheckBlocked()
+                {
+                    var edit = edits["Blocked"];
+                    Assert.IsTrue(edit);
+                    Assert.AreEqual(4, edit.vertexCount);
+                    Assert.AreSame(edit, filters["Blocked"].sharedMesh);
+                    Assert.AreSame(edit, ctx.MeshEntries.Single(e => e.meshFilter == filters["Blocked"]).sceneEditMesh);
+                    Assert.IsTrue(SceneEditRegistry.TryGetImported(filters["Blocked"], edit, out var behind));
+                    Assert.AreEqual(deformed ? 6 : 5, behind.vertexCount);
+                }
+                Assert.IsFalse(edits["Writable"]);
+                Assert.AreEqual(4, filters["Writable"].sharedMesh.vertexCount);
+                Assert.AreEqual(path, AssetDatabase.GetAssetPath(filters["Writable"].sharedMesh));
+                CheckBlocked();
+                Undo.PerformUndo();
+                Assert.IsTrue(edits["Writable"]);
+                Assert.AreEqual(edits["Writable"].GetInstanceID(), filters["Writable"].sharedMesh.GetInstanceID());
+                CheckBlocked();
+                Undo.PerformRedo();
+                Assert.IsFalse(edits["Writable"]);
+                Assert.AreEqual(path, AssetDatabase.GetAssetPath(filters["Writable"].sharedMesh));
+                CheckBlocked();
+                ctx.Refresh(group);
+                ctx.Assets.ExportFbxPublic(true);
+                CheckBlocked();
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                foreach (var edit in edits.Values) if (edit) UnityEngine.Object.DestroyImmediate(edit);
+                AssetDatabase.DeleteAsset(assetFolder);
+            }
         }
 
         sealed class PreviewMaterialAsset : IDisposable

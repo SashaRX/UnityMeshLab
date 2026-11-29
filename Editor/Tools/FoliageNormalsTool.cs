@@ -8,7 +8,7 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("foliage_normals", MeshLabLibraries.Geometry, MeshLabLibraries.Remesh, MeshLabLibraries.VertexChannels, MeshLabLibraries.Assets)]
-    public sealed class FoliageNormalsTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolMeshExport
+    public sealed class FoliageNormalsTool : IUvTool, IUvTool3D, IUvToolFbxExport
     {
         internal enum Preview
         {
@@ -636,7 +636,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (pipeline.InPrefabMode)
                 {
-                    EditorGUILayout.HelpBox("Save a Mesh Asset or Separate FBX and assign the saved mesh in Prefab Mode.", MessageType.Info);
+                    EditorGUILayout.HelpBox("Apply to Scene is unavailable in Prefab Mode. Open the object in a scene to apply the result.", MessageType.Info);
                 }
 
                 using (new EditorGUI.DisabledScope(pipeline.InPrefabMode))
@@ -722,24 +722,6 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Error("[Foliage] " + e.Message);
             }
             RequestRepaint?.Invoke();
-        }
-        public bool CanSaveMeshAssets => CanApplyPreview;
-        public void SaveMeshAssets() => Save();
-        void Save()
-        {
-            string folder = EditorUtility.OpenFolderPanel("Save foliage meshes", Application.dataPath, "");
-            if (string.IsNullOrEmpty(folder))
-            {
-                return;
-            }
-
-            string path = FileUtil.GetProjectRelativePath(folder);
-            try
-            {
-                var saved = pipeline.Save(path);
-                UvtLog.Info("[Foliage] Saved " + string.Join(", ", saved));
-            }
-            catch (Exception e) { UvtLog.Error("[Foliage] " + e.Message); }
         }
         public void ExportFbx(bool overwriteSource)
         {

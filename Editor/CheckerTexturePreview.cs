@@ -52,6 +52,7 @@ namespace SashaRX.UnityMeshLab
         static void OnSceneSaving(UnityEngine.SceneManagement.Scene scene, string path)
         {
             RestoreAll();
+            FbxSceneSaveGuard.Suspend(scene.GetRootGameObjects());
         }
 
         static void OnSceneClosing(UnityEngine.SceneManagement.Scene scene, bool removingScene)
@@ -65,6 +66,7 @@ namespace SashaRX.UnityMeshLab
         static void OnPrefabSaving(GameObject prefabRoot)
         {
             RestoreAll();
+            FbxSceneSaveGuard.Suspend(new[] { prefabRoot });
         }
 
         internal static void RestoreAll()
