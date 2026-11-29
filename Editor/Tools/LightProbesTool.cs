@@ -1000,6 +1000,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         draftSelection.Clear();
                         draftSelection.Add(indices[at]);
+                        state.showDraft = true;
                     });
             }
             if (!ChecksHaveRun)
@@ -1028,7 +1029,7 @@ namespace SashaRX.UnityMeshLab
                     parts.Add($"outside the probes {room.Outside}");
                 if (room.Leaking > 0)
                     parts.Add($"light from behind a wall {room.Leaking} (up to {room.MaxLeak:0.00})");
-                StepRow("draft/problem/" + room.Room, $"{room.Room}: {string.Join(", ", parts)}", room.Places);
+                StepRow("draft/problem/" + room.Room, $"{room.Room}: {string.Join(", ", parts)}", room.Places, _ => state.showDraft = true);
             }
             EditorGUI.indentLevel--;
         }
