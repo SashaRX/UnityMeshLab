@@ -82,7 +82,7 @@ namespace SashaRX.UnityMeshLab
         public static void MapToGroups(List<Finding> findings)
         {
             var cells = new Dictionary<Vector3Int, List<(Vector3 position, LightProbeGroup group, int index)>>();
-            foreach (var group in Object.FindObjectsByType<LightProbeGroup>(FindObjectsInactive.Exclude, FindObjectsSortMode.InstanceID))
+            foreach (var group in Object.FindObjectsByType<LightProbeGroup>(FindObjectsSortMode.None).OrderBy(found => found.GetInstanceID()))
             {
                 var local = group.probePositions;
                 for (int i = 0; i < local.Length; i++)
