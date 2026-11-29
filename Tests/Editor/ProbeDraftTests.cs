@@ -201,6 +201,49 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(File.Exists(path + ".corrupt"));
         }
 
+        [Test]
+        public void ScenesWhosePathsDifferOnlyBySeparatorsKeepSeparateDrafts()
+        {
+            Assert.AreNotEqual(ProbeDraft.PathFor(_folder, "Assets/A/B.unity"), ProbeDraft.PathFor(_folder, "Assets/A_B.unity"));
+            Assert.AreEqual(ProbeDraft.PathFor(_folder, "Assets/A/B.unity"), ProbeDraft.PathFor(_folder, "Assets/A/B.unity"));
+            Assert.AreEqual(_folder, Path.GetDirectoryName(ProbeDraft.PathFor(_folder, "Assets/A/B: c?.unity")));
+        }
+
+        [Test]
+        public void AFileThatCouldNotBeReadIsKeptAsideByTheFirstSave()
+        {
+            if (Application.platform != RuntimePlatform.WindowsEditor)
+                Assert.Ignore("An open file stops a read only on Windows.");
+            const string scene = "Assets/Scenes/Held.unity";
+            var saved = Track(ProbeDraft.Create(scene));
+            saved.Add(new Vector3(1f, 2f, 3f), null);
+            saved.Save(_folder);
+            string path = ProbeDraft.PathFor(_folder, scene);
+
+            ProbeDraft loaded;
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("could not read"));
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                loaded = Track(ProbeDraft.Load(_folder, scene));
+            Assert.IsEmpty(loaded.probes);
+
+            loaded.Add(Vector3.zero, null);
+            loaded.Save(_folder);
+            loaded.Save(_folder);
+
+            Assert.AreEqual(1, Track(ProbeDraft.Load(_folder, scene)).probes.Count);
+            var kept = Directory.GetFiles(_folder, "*.unread");
+            Assert.AreEqual(1, kept.Length);
+            StringAssert.Contains("\"x\": 1.0", File.ReadAllText(kept[0]));
+        }
+
+        [Test]
+        public void AnArrayFieldIsRequiredWhereverItStands()
+        {
+            Assert.DoesNotThrow(() => ProbeJsonFile.RequireArray("{ \"name\": \"probes\", \"probes\" :\n [ ] }", "probes"));
+            Assert.Throws<InvalidDataException>(() => ProbeJsonFile.RequireArray("{ \"probes\": 5 }", "probes"));
+            Assert.Throws<InvalidDataException>(() => ProbeJsonFile.RequireArray("{ \"deleted\": [] }", "probes"));
+        }
+
         private ProbeDraft Draft() => Track(ProbeDraft.Create(SceneManager.GetActiveScene().path));
 
         private static ProbeCandidate At(float x) => new ProbeCandidate { position = new Vector3(x, 0f, 0f), purpose = ProbeCandidatePurpose.Corner };

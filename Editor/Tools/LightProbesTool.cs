@@ -248,11 +248,14 @@ namespace SashaRX.UnityMeshLab
             // The list belongs to the scene it was read from, like a result.
             if (zones != null && zonesScene == scene)
                 return zones;
-            zonesScene = scene;
+            // Another scene's list is not kept when this one's cannot be read.
+            zones = null;
             var rules = Rules;
-            zones = ProbeSceneCapture.Zones(scene, rules);
+            var found = ProbeSceneCapture.Zones(scene, rules);
             var reference = ProbeSceneCapture.ReferencePoints(scene, rules);
-            zoneReference = zones.ToDictionary(pair => pair.Key, pair => reference.Count(pair.Value.Contains));
+            zoneReference = found.ToDictionary(pair => pair.Key, pair => reference.Count(pair.Value.Contains));
+            zonesScene = scene;
+            zones = found;
             return zones;
         }
 

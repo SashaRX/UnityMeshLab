@@ -44,6 +44,8 @@ namespace SashaRX.UnityMeshLab
         public List<Vector3> deleted = new List<Vector3>();
         // Bumped on every change, so cached checks know when to run again.
         [NonSerialized] public int version;
+        // The scene's file was there and could not be read (held by another program): the first save keeps it aside.
+        [NonSerialized] private bool _keepOldFile;
 
         public static ProbeDraft Create(string scenePath)
         {
@@ -215,29 +217,47 @@ namespace SashaRX.UnityMeshLab
 
         internal static string PathFor(string folder, string scenePath)
         {
-            string name = string.IsNullOrEmpty(scenePath) ? "untitled" : scenePath.Replace('/', '_').Replace('\\', '_').Replace(':', '_');
-            return Path.Combine(folder, name + ".json");
+            if (string.IsNullOrEmpty(scenePath))
+                return Path.Combine(folder, "untitled.json");
+            // Readable, and with the path's hash: A/B.unity and A_B.unity are two scenes.
+            var invalid = Path.GetInvalidFileNameChars();
+            string name = new string(scenePath.Select(c => c == ':' || Array.IndexOf(invalid, c) >= 0 ? '_' : c).ToArray());
+            uint hash = 2166136261;
+            foreach (char c in scenePath)
+                hash = unchecked((hash ^ (uint)c) * 16777619u);
+            return Path.Combine(folder, $"{name}-{hash:x8}.json");
         }
 
         public void Save() => Save(Folder);
 
         public static ProbeDraft Load(string scenePath) => Load(Folder, scenePath);
 
-        internal void Save(string folder) => ProbeJsonFile.Write(PathFor(folder, scenePath), JsonUtility.ToJson(this, true));
+        internal void Save(string folder)
+        {
+            string path = PathFor(folder, scenePath);
+            if (_keepOldFile)
+            {
+                ProbeJsonFile.KeepAside(path);
+                _keepOldFile = false;
+            }
+            ProbeJsonFile.Write(path, JsonUtility.ToJson(this, true));
+        }
 
-        // The scene's saved draft, or an empty one when there is none or the file is damaged (it is set aside, not deleted).
+        // The scene's saved draft, or an empty one when there is none, the file is damaged (it is set aside, not deleted) or
+        // it could not be read (it is set aside by the first save instead of being overwritten).
         internal static ProbeDraft Load(string folder, string scenePath)
         {
             var draft = Create(scenePath);
-            bool read = ProbeJsonFile.Read(PathFor(folder, scenePath), json =>
+            var read = ProbeJsonFile.Read(PathFor(folder, scenePath), json =>
             {
                 ProbeJsonFile.RequireArray(json, "probes");
                 ProbeJsonFile.RequireArray(json, "deleted");
                 JsonUtility.FromJsonOverwrite(json, draft);
-                if (draft.probes == null || draft.deleted == null || draft.probes.Any(probe => probe == null))
+                if (draft.probes == null || draft.deleted == null || draft.probes.Contains(null))
                     throw new InvalidDataException("Invalid draft probes.");
             });
-            if (!read)
+            draft._keepOldFile = read == ProbeJsonRead.Unreadable;
+            if (read != ProbeJsonRead.Read)
             {
                 draft.probes = new List<ProbeDraftEntry>();
                 draft.deleted = new List<Vector3>();
@@ -250,33 +270,72 @@ namespace SashaRX.UnityMeshLab
     }
 
     // The probes' editor data on disk: written through a temporary file, a damaged file set aside for a look instead of lost.
+    internal enum ProbeJsonRead
+    {
+        Missing,
+        Read,
+        // Not what was expected: set aside as .corrupt.
+        Damaged,
+        // There, and not readable now (in use, no access): left where it is.
+        Unreadable,
+    }
+
     internal static class ProbeJsonFile
     {
+        // JsonUtility leaves a missing or mistyped field at its default without a word: "field": [ has to be there.
         public static void RequireArray(string json, string field)
         {
-            if (!System.Text.RegularExpressions.Regex.IsMatch(json, "\"" + field + "\"\\s*:\\s*\\["))
-                throw new InvalidDataException("Missing array: " + field);
+            string key = "\"" + field + "\"";
+            for (int at = json.IndexOf(key, StringComparison.Ordinal); at >= 0; at = json.IndexOf(key, at + key.Length, StringComparison.Ordinal))
+            {
+                int colon = SkipSpace(json, at + key.Length);
+                if (colon >= json.Length || json[colon] != ':')
+                    continue;
+                int value = SkipSpace(json, colon + 1);
+                if (value < json.Length && json[value] == '[')
+                    return;
+            }
+            throw new InvalidDataException("Missing array: " + field);
         }
 
-        // False when there is no file or it could not be used.
-        public static bool Read(string path, Action<string> deserialize)
+        private static int SkipSpace(string text, int at)
+        {
+            while (at < text.Length && char.IsWhiteSpace(text[at]))
+                at++;
+            return at;
+        }
+
+        public static ProbeJsonRead Read(string path, Action<string> deserialize)
         {
             if (!File.Exists(path))
-                return false;
+                return ProbeJsonRead.Missing;
             try
             {
                 deserialize(File.ReadAllText(path));
-                return true;
+                return ProbeJsonRead.Read;
             }
             catch (Exception error) when (error is ArgumentException || error is InvalidDataException || error is FormatException)
             {
                 SetAside(path, error);
+                return ProbeJsonRead.Damaged;
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
                 UvtLog.Error($"Light probes: could not read {path}: {error.Message}");
+                return ProbeJsonRead.Unreadable;
             }
-            return false;
+        }
+
+        // Moves a file that could not be read out of the way of a write, as .unread. Throws when it still cannot be moved.
+        public static void KeepAside(string path)
+        {
+            if (!File.Exists(path))
+                return;
+            string kept = path + ".unread";
+            if (File.Exists(kept))
+                kept += "." + Guid.NewGuid().ToString("N");
+            File.Move(path, kept);
+            UvtLog.Warn($"Light probes: {path} could not be read earlier and was kept as {kept}.");
         }
 
         private static void SetAside(string path, Exception error)
