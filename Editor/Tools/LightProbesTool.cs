@@ -285,6 +285,7 @@ namespace SashaRX.UnityMeshLab
             if (result != null && !running)
                 DrawResultPanel();
             DrawDraftPanel(running);
+            DrawBakedPanel();
             DrawSettings();
             EditorGUILayout.EndScrollView();
         }
@@ -546,6 +547,7 @@ namespace SashaRX.UnityMeshLab
             // The Scene view's own Gizmos switch hides it too, like any gizmo.
             if (run != null || !state.showInScene || !sv.drawGizmos)
                 return;
+            DrawBakedScene(sv);
             if (ShowsDraft)
             {
                 DrawDraftScene(sv);
@@ -696,6 +698,8 @@ namespace SashaRX.UnityMeshLab
             issuesVersion = -1;
             overlapVersion = -1;
             writeTarget = null;
+            // The findings are of the scene that was open.
+            dark = null;
         }
 
         void OnUndoRedo()
@@ -1002,6 +1006,94 @@ namespace SashaRX.UnityMeshLab
             {
                 SetDraftMessage("Not written: " + error.Message, true);
                 UvtLog.Error("Light probes: " + error.Message);
+            }
+        }
+
+        // ── After a bake: probes that came out black or far darker than the ones Unity blends them with. Such a probe usually
+        // sits inside a model, under the floor or behind a wall and darkens characters near it. Read-only; a finding's group is
+        // taken into the draft to move or delete the probe. ──
+
+        const int DarkShown = 15;
+
+        List<BakedProbeCheck.Finding> dark;
+
+        void DrawBakedPanel()
+        {
+            EditorGUILayout.Space(6f);
+            EditorGUILayout.LabelField("After a Bake", EditorStyles.boldLabel);
+            var probes = LightmapSettings.lightProbes;
+            bool baked = probes != null && probes.count > 0;
+            using (new EditorGUI.DisabledScope(!baked))
+            {
+                if (GUILayout.Button(new GUIContent(baked ? $"Find Dark Probes among {probes.count} baked" : "Find Dark Probes (the open scenes have no baked probes)",
+                        "A probe that is black (no light from any side) or many times darker than every probe Unity blends it with usually sits inside a model, "
+                        + "under the floor or behind a wall, and darkens characters near it. Reads the baked data; the scene is not changed.")))
+                {
+                    dark = BakedProbeCheck.Run(probes.positions, probes.bakedProbes, Lightmapping.Tetrahedralize);
+                    BakedProbeCheck.MapToGroups(dark);
+                    SceneView.RepaintAll();
+                }
+            }
+            if (dark == null)
+                return;
+            if (dark.Count == 0)
+            {
+                EditorGUILayout.HelpBox($"No dark probes: none is black, none is more than {1f / BakedProbeCheck.DarkRatio:0} times darker than its neighbours.", MessageType.Info);
+                return;
+            }
+            EditorGUILayout.HelpBox($"{MeshValidation.Plural(dark.Count, "dark probe", "dark probes")} (black spheres with a red ring in the Scene view). "
+                + "After moving or deleting one, bake the probes again.", MessageType.Warning);
+            foreach (var finding in dark.Take(DarkShown).ToList())
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    string owner = finding.group == null ? "no group of the scene has this probe (removed after the bake?)"
+                        : $"{finding.group.name} #{finding.groupIndex}" + (finding.shift > .001f ? $", moved {finding.shift * 1000f:0} mm since the bake" : "");
+                    EditorGUILayout.LabelField(new GUIContent($"{finding.reason}: {owner}", $"Luminance {finding.luminance:0.0000}, median of the neighbours {finding.neighbours:0.0000}"),
+                        EditorStyles.miniLabel);
+                    if (GUILayout.Button("Show", EditorStyles.miniButton, GUILayout.Width(50)))
+                        Frame(finding.position);
+                    using (new EditorGUI.DisabledScope(!CanTakeFinding(finding)))
+                    {
+                        if (GUILayout.Button(new GUIContent("To Draft", "Replace the draft with this probe's group and select the probe, to move or delete it and write the group back."),
+                                EditorStyles.miniButton, GUILayout.Width(64)))
+                            TakeFinding(finding);
+                    }
+                }
+            }
+            if (dark.Count > DarkShown)
+                EditorGUILayout.LabelField($"and {dark.Count - DarkShown} more, all marked in the Scene view", EditorStyles.miniLabel);
+        }
+
+        bool CanTakeFinding(BakedProbeCheck.Finding finding) => draft != null && finding.group != null && finding.groupIndex >= 0
+            && finding.groupIndex < finding.group.probePositions.Length && TargetError(finding.group) == null;
+
+        void TakeFinding(BakedProbeCheck.Finding finding)
+        {
+            Undo.RecordObject(draft, "Load a probe group into the draft");
+            draft.Import(finding.group);
+            writeTarget = finding.group;
+            draftSelection.Clear();
+            draftSelection.Add(finding.groupIndex);
+            state.showDraft = true;
+            editDraft = true;
+            SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, "probe", "probes")} loaded from {finding.group.name}, the dark one selected; Write puts them back into it.", false);
+            DraftChanged();
+            Frame(finding.position);
+        }
+
+        void DrawBakedScene(SceneView sv)
+        {
+            if (dark == null || Event.current.type != EventType.Repaint)
+                return;
+            var forward = sv.camera.transform.forward;
+            foreach (var finding in dark)
+            {
+                float size = HandleUtility.GetHandleSize(finding.position) * .14f;
+                Handles.color = Color.black;
+                Handles.SphereHandleCap(0, finding.position, Quaternion.identity, size, EventType.Repaint);
+                Handles.color = Color.red;
+                Handles.DrawWireDisc(finding.position, forward, size * .9f, 3f);
             }
         }
 

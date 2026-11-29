@@ -40,8 +40,8 @@ namespace SashaRX.UnityMeshLab
             {
                 var around = neighbours[i].Select(n => luminance[n]).OrderBy(value => value).ToList();
                 float median = around.Count == 0 ? 0f : around.Count % 2 == 1 ? around[around.Count / 2] : (around[around.Count / 2 - 1] + around[around.Count / 2]) * .5f;
-                string reason = luminance[i] <= black ? "чёрная: света почти нет ни с одной стороны"
-                    : around.Count > 0 && luminance[i] < darkRatio * median ? $"в {median / Mathf.Max(luminance[i], 1e-6f):0} раз темнее соседей"
+                string reason = luminance[i] <= black ? "black: almost no light from any side"
+                    : around.Count > 0 && luminance[i] < darkRatio * median ? $"{median / Mathf.Max(luminance[i], 1e-6f):0} times darker than its neighbours"
                     : null;
                 if (reason != null)
                     findings.Add(new Finding { index = i, position = positions[i], luminance = luminance[i], neighbours = median, reason = reason });
