@@ -79,13 +79,12 @@ namespace SashaRX.UnityMeshLab.Tests
                 yield return FoliageNormalsToolTests.Await(task); Assert.IsTrue(task.Result, pipeline.Status);
                 CollectionAssert.AreEqual(tree.leaves, pipeline.Targets.Select(t => t.renderer));
                 Assert.AreEqual(1, pipeline.CaptureSourceCount);
-                var paths = pipeline.Save(folder); Assert.AreEqual(3, paths.Length); Assert.AreEqual(3, paths.Distinct().Count());
+                Assert.AreEqual(3, pipeline.Targets.Count); Assert.AreEqual(3, pipeline.Targets.Select(t => t.working).Distinct().Count());
                 for (int level = 0; level < 3; level++)
                 {
-                    var target = pipeline.Targets[level]; var saved = AssetDatabase.LoadAssetAtPath<Mesh>(paths[level]);
+                    var target = pipeline.Targets[level];
                     Assert.IsTrue(target.working.normals.Where((n, i) => Vector3.Dot(n, target.localNormals[i]) < .99f).Any());
-                    CollectionAssert.AreEqual(target.working.normals, saved.normals);
-                    CollectionAssert.AreEqual(target.localPositions, saved.vertices);
+                    CollectionAssert.AreEqual(target.localPositions, target.working.vertices);
                 }
                 pipeline.Apply(); Undo.FlushUndoRecordObjects(); Assert.IsTrue(pipeline.CanApply);
                 foreach (var target in pipeline.Targets)
@@ -195,9 +194,9 @@ namespace SashaRX.UnityMeshLab.Tests
                         for (int v = 0; v < gpu.Length; v++) Assert.Greater(Vector3.Dot(relaxed[level][v], gpu[v]), .9999f);
                     }
                 }
-                var paths = pipeline.Save(folder); Assert.AreEqual(3, paths.Length);
-                for (int level = 0; level < paths.Length; level++)
-                    CollectionAssert.AreEqual(snapshots[level].working.normals, AssetDatabase.LoadAssetAtPath<Mesh>(paths[level]).normals);
+                Assert.AreEqual(3, pipeline.Targets.Count);
+                for (int level = 0; level < pipeline.Targets.Count; level++)
+                    CollectionAssert.AreEqual(snapshots[level].working.normals, pipeline.Targets[level].working.normals);
                 Assert.AreSame(proxy, pipeline.Remeshed);
             }
             finally { AssetDatabase.DeleteAsset(folder); }
@@ -316,7 +315,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var added = tree.Add("Leaves_LOD3"); added.sharedMaterials = new[] { tree.leaf, tree.leaf };
             tree.group.SetLODs(tree.group.GetLODs().Concat(new[] { new LOD(.05f, new[] { added }) }).ToArray());
             Assert.IsFalse(pipeline.CaptureCurrent()); Assert.Throws<InvalidOperationException>(() => pipeline.Apply());
-            Assert.Throws<InvalidOperationException>(() => pipeline.Save("Assets")); Assert.Throws<InvalidOperationException>(() => pipeline.SaveFbx("Assets"));
+            Assert.Throws<InvalidOperationException>(() => pipeline.SaveFbx("Assets"));
         }
 
         [UnityTest]

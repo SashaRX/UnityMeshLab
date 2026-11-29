@@ -63,6 +63,8 @@ SHIMS = [
      "PrefabStage / PrefabStageUtility moved out of Experimental in 2021.2."),
     ("**/*.cs", r"PrefabStageUtility\.OpenPrefab\(([^()]*)\)", r"((PrefabStage)null)",
      "PrefabStageUtility.OpenPrefab is 2021.2+; the check only needs the call to type."),
+    ("**/FbxSceneSaveGuardTests.cs", r"EditorSceneManager\.OpenPreviewScene", "PreviewSceneShim.OpenPreviewScene",
+     "The 2021.1 references lack the public preview-scene loader used in the real Unity save/reopen test."),
     ("**/RemeshNormalPreviewPacking.cs", r"UnityEditor\.Build\.NamedBuildTarget\.FromBuildTargetGroup\(([^()]*)\)", r"\1",
      "NamedBuildTarget is 2021.2+; the 2021.1 GetNormalMapEncoding overload takes BuildTargetGroup."),
 ]
@@ -95,6 +97,14 @@ namespace UnityEngine.Networking
     {
         public static UnityWebRequest GetTexture(string uri, DownloadedTextureParams parameters) =>
             UnityWebRequestTexture.GetTexture(uri, !parameters.readable);
+    }
+}
+namespace UnityEditor.SceneManagement
+{
+    public static class PreviewSceneShim
+    {
+        public static UnityEngine.SceneManagement.Scene OpenPreviewScene(string scenePath) =>
+            throw new System.NotSupportedException();
     }
 }
 namespace UnityEngine.TestTools
@@ -135,7 +145,8 @@ namespace Autodesk.Fbx
         public void Dispose() { }
     }
     public class FbxIOPluginRegistry { public int FindWriterIDByDescription(string desc) => 0; }
-    public class FbxIOSettings {
+    public class FbxIOSettings : System.IDisposable {
+        public void Dispose() { }
         public static FbxIOSettings Create(FbxManager manager, string name) => new FbxIOSettings();
         public void SetBoolProp(string name, bool value) { }
     }
@@ -149,7 +160,8 @@ namespace Autodesk.Fbx
         public FbxScene GetScene() => null;
         public virtual void Destroy() { }
     }
-    public class FbxScene : FbxObject {
+    public class FbxScene : FbxObject, System.IDisposable {
+        public void Dispose() { }
         public static FbxScene Create(FbxManager manager, string name) => new FbxScene();
         public int GetMaterialCount() => 0;
         public FbxSurfaceMaterial GetMaterial(string name) => null;

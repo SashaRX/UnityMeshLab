@@ -204,8 +204,8 @@ directly with those recorded trials instead of rerunning the legacy solver.
 Acceptance, finest inherited area and atlas size remain regression gates.
 
 Legacy sidecar replay cannot recreate Reverse UV seam splits or deleted faces.
-Saving such a result through a sidecar is refused explicitly; use Save Mesh Assets
-or export a new FBX. Unchanged topology with an unambiguous position/UV0 mapping
+Saving such a result through a sidecar is refused explicitly; overwrite or export a
+new FBX. Unchanged topology with an unambiguous position/UV0 mapping
 can still use a sidecar. Imported legacy entries with unreplayable split UVs are
 refused before modifying the mesh.
 

@@ -14,7 +14,7 @@ using UnityEditor;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("vertex_color_baking", MeshLabLibraries.Baking, MeshLabLibraries.Assets)]
-    public class VertexColorBakingTool : IUvTool, IUvToolAssetLifecycle, IUvTool3D, IUvToolUvContent, IUvToolFbxExport, IUvToolMeshExport
+    public class VertexColorBakingTool : IUvTool, IUvToolAssetLifecycle, IUvTool3D, IUvToolUvContent, IUvToolFbxExport
     {
         UvToolContext ctx;
         UvCanvasView canvas;
@@ -979,9 +979,9 @@ namespace SashaRX.UnityMeshLab
         void DrawFbxOverwritePicker()
             => FbxSaveSelection.Draw(hierarchyEntries, fbxOverwriteMap, ref fbxOverwriteFoldout, ref fbxOverwriteScroll, listVisibleRows);
 
-        public bool CanSaveMeshAssets => ctx != null && !UvProgress.IsActive && activeGpuJob == null &&
+        bool HasSaveEntries => ctx != null && !UvProgress.IsActive && activeGpuJob == null &&
             bakeKind != BakeKind.TextureAO && ActiveEntries().Any(IsSaveEntry);
-        public bool CanExportFbx => CanSaveMeshAssets && ActiveEntries().Any(e => IsSaveEntry(e) &&
+        public bool CanExportFbx => HasSaveEntries && ActiveEntries().Any(e => IsSaveEntry(e) &&
             SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(e.fbxMesh)) &&
             (!hierarchyMode || !fbxOverwriteMap.TryGetValue(AssetDatabase.GetAssetPath(e.fbxMesh), out var use) || use));
 
@@ -1033,13 +1033,6 @@ namespace SashaRX.UnityMeshLab
                 return VertexChannels.WriteSubmesh(mesh, values, TargetChannel, selectedSubmeshIndex) ? mesh : null;
             VertexChannels.Write(mesh, values, TargetChannel);
             return mesh;
-        }
-
-        public void SaveMeshAssets()
-        {
-            var owned = new List<Mesh>();
-            try { ctx.Assets.SaveToolMeshes(SaveEntries(owned)); }
-            finally { foreach (var mesh in owned) UnityEngine.Object.DestroyImmediate(mesh); }
         }
 
         public void ExportFbx(bool overwriteSource)

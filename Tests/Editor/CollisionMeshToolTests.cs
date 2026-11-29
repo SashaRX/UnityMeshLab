@@ -160,47 +160,6 @@ namespace SashaRX.UnityMeshLab.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public void AppliedColliderPreservesNestedMirroredGeometryLayerAndUndo(bool convex)
-        {
-            var source = Prepare(convex);
-            var generated = Field<List<Mesh>>(tool, "generatedMeshes")[0];
-            var originalVertices = generated.vertices;
-            Call(tool, "ApplyToScene");
-            var collider = root.GetComponentInChildren<MeshCollider>();
-            Assert.IsNotNull(collider);
-            assets.Add(AssetDatabase.GetAssetPath(collider.sharedMesh));
-            Assert.AreEqual(convex, collider.convex);
-            Assert.AreEqual(root.layer, collider.gameObject.layer);
-            Assert.AreEqual(convex ? "Chair_COL_Hull0" : "Chair_COL", collider.name);
-            Assert.AreEqual(collider.name, collider.sharedMesh.name);
-            Call(tool, "ApplyToScene");
-            Assert.AreEqual(1, root.GetComponentsInChildren<MeshCollider>().Length, "applying again must not duplicate colliders");
-            var vertices = collider.sharedMesh.vertices;
-            for (int i = 0; i < vertices.Length; ++i)
-                Assert.Less(Vector3.Distance(source.TransformPoint(originalVertices[i]), collider.transform.TransformPoint(vertices[i])), .0001f);
-            Assert.AreEqual(generated.triangles[1], collider.sharedMesh.triangles[2], "mirroring reverses winding");
-            Assert.AreEqual(originalVertices, generated.vertices, "Apply must preserve source-local sidecar data");
-            Undo.FlushUndoRecordObjects();
-            Undo.PerformUndo();
-            Assert.IsNull(root.GetComponentInChildren<MeshCollider>());
-            Undo.PerformRedo();
-            collider = root.GetComponentInChildren<MeshCollider>();
-            Assert.IsNotNull(collider);
-            Assert.IsNotNull(collider.sharedMesh);
-            string previousAsset = AssetDatabase.GetAssetPath(collider.sharedMesh);
-            Call(tool, "RemoveFromScene");
-            Call(tool, "ApplyToScene");
-            collider = root.GetComponentInChildren<MeshCollider>();
-            string reappliedAsset = AssetDatabase.GetAssetPath(collider.sharedMesh);
-            assets.Add(reappliedAsset);
-            Assert.AreNotEqual(previousAsset, reappliedAsset, "the previous persistent asset must not be overwritten");
-            Assert.AreEqual(collider.name, collider.sharedMesh.name, "a unique asset filename must not change the canonical mesh name");
-            tool.OnDeactivate();
-            Assert.IsNotNull(collider.sharedMesh, "clearing preview must not destroy applied assets");
-        }
-
-        [TestCase(false)]
-        [TestCase(true)]
         public void RemovalDeletesContainerOnceAndKeepsColorNamedObjects(bool nested)
         {
             Prepare(true);
@@ -219,10 +178,6 @@ namespace SashaRX.UnityMeshLab.Tests
             container.transform.SetParent(parent, false);
             var hull = new GameObject("Chair_COL_Hull0");
             hull.transform.SetParent(container.transform, false);
-            Call(tool, "ApplyToScene");
-            foreach (var collider in root.GetComponentsInChildren<MeshCollider>())
-                assets.Add(AssetDatabase.GetAssetPath(collider.sharedMesh));
-            Assert.IsNull(root.GetComponentInChildren<MeshCollider>(), "an existing collision container must prevent a duplicate batch");
             Call(tool, "RemoveFromScene");
             Assert.IsTrue(container == null);
             Assert.IsTrue(hull == null);

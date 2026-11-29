@@ -344,7 +344,7 @@ namespace SashaRX.UnityMeshLab.Tests
             LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Proxy triangle budget exceeded"));
             task = pipeline.Run(fixture.root, settings, FoliageNormalsPipeline.Stage.Transfer); yield return FoliageNormalsToolTests.Await(task);
             Assert.IsFalse(task.Result); Assert.IsNull(pipeline.EnvelopeMesh); Assert.IsNull(pipeline.SmoothedMesh);
-            Assert.Throws<InvalidOperationException>(() => pipeline.Save("Assets")); Assert.Throws<InvalidOperationException>(() => pipeline.Apply());
+            Assert.Throws<InvalidOperationException>(() => pipeline.Apply());
         }
 
         sealed class DirectionRemesher : IFoliageProxyRemesher

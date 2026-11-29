@@ -13,7 +13,7 @@ using UnityEditor;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("uv1_hierarchy", MeshLabLibraries.Uv, MeshLabLibraries.Assets)]
-    public class UvPackHierarchyTool : IUvTool, IUvToolFbxExport, IUvToolMeshExport
+    public class UvPackHierarchyTool : IUvTool, IUvToolFbxExport
     {
         UvToolContext ctx;
         UvCanvasView canvas;
@@ -487,10 +487,8 @@ namespace SashaRX.UnityMeshLab
                 .Select(p => p.entry.PreviewCopy(packedMeshes[p.source])).ToList();
         }
 
-        public bool CanSaveMeshAssets => !UvProgress.IsActive && SaveEntries().Count > 0;
-        public bool CanExportFbx => CanSaveMeshAssets && SaveEntries().Any(e => SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(e.fbxMesh)) &&
+        public bool CanExportFbx => !UvProgress.IsActive && SaveEntries().Any(e => SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(e.fbxMesh)) &&
             (!fbxOverwriteMap.TryGetValue(AssetDatabase.GetAssetPath(e.fbxMesh), out var use) || use));
-        public void SaveMeshAssets() => ctx.Assets.SaveToolMeshes(SaveEntries());
         public void ExportFbx(bool overwriteSource)
         {
             SyncFbxOverwriteMap();

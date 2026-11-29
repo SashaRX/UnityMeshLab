@@ -454,15 +454,6 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.Space(6);
             DrawPipelineSection();
 
-            // ── Output (always visible, production setting) ──
-            EditorGUILayout.Space(8);
-            H("Output");
-            EditorGUI.indentLevel++;
-            ctx.PipeSettings.saveNewMeshAssets = EditorGUILayout.Toggle("Save Assets", ctx.PipeSettings.saveNewMeshAssets);
-            if (ctx.PipeSettings.saveNewMeshAssets)
-                ctx.PipeSettings.savePath = EditorGUILayout.TextField("Path", ctx.PipeSettings.savePath);
-            EditorGUI.indentLevel--;
-
             // ── Debug / diagnostics ──
             // Hidden by default — toggleable from Project Settings ▸ Mesh Lab
             // ▸ Developer. Houses UV0 Analysis & Fix; the sweep, the benchmark
@@ -3033,7 +3024,6 @@ namespace SashaRX.UnityMeshLab
         public void ExportFbxPublic(bool overwriteSource) => ctx.Assets.ExportFbxPublic(overwriteSource);
         public void ExportFbxPublic(bool overwriteSource, FbxExportIntent intent) => ctx.Assets.ExportFbxPublic(overwriteSource, intent);
         public void ApplyUv2Public() => ctx.Assets.ApplyUv2Public();
-        public void SaveAllPublic() => ctx.Assets.SaveAllPublic();
         public void ExportVertexColorsToFbx() => ctx.Assets.ExportVertexColorsToFbx();
         public void ExportVertexColorsToFbx(string path, IEnumerable<MeshEntry> entries, int uvChannelOverride = -1)
             => ctx.Assets.ExportVertexColorsToFbx(path, entries, uvChannelOverride);

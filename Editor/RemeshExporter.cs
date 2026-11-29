@@ -77,7 +77,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Exports the baked result into a new folder under parentFolder and
         /// returns the status line. Throws after rolling the folder back on failure.</summary>
-        public static string Export(RemeshPipeline pipeline, RemeshSettings settings, string parentFolder, string outputFbxPath = null, bool meshAssetsOnly = false, bool fbxModel = false)
+        public static string Export(RemeshPipeline pipeline, RemeshSettings settings, string parentFolder, string outputFbxPath = null, bool fbxModel = false)
         {
             if (pipeline.Nodes.Count == 0 || !pipeline.Has(RemeshPipeline.Stage.Bake)) throw new InvalidOperationException("Nothing to save: run the bake first.");
             string clean = SafeName(pipeline.ResultName, "Remesh");
@@ -95,7 +95,7 @@ namespace SashaRX.UnityMeshLab
                 var names = ExportNames(pipeline.Nodes, model.hierarchy, sourceOverwrite, outputFbxPath);
                 var paths = WriteNodeMaps(folder, pipeline.Nodes, names, model.hierarchy);
                 BuildResultModel(model, pipeline, settings, names, paths, sourceOverwrite, temporary);
-                var ping = WriteResultModel(model, folder, clean, names, outputFbxPath, meshAssetsOnly, fbxModel,
+                var ping = WriteResultModel(model, folder, clean, names, outputFbxPath, fbxModel,
                     () => sourceCommitted = sourceOverwrite);
                 AssetDatabase.SaveAssets();
                 EditorGUIUtility.PingObject(ping);
@@ -214,14 +214,14 @@ namespace SashaRX.UnityMeshLab
         }
 
         static Object WriteResultModel(SavedModel model, string folder, string clean, string[] names,
-            string outputFbxPath, bool meshAssetsOnly, bool fbxModel, Action committed)
+            string outputFbxPath, bool fbxModel, Action committed)
         {
             string prefabPath = Path.Combine(folder, clean + ".prefab").Replace('\\', '/');
             using (new AssetDatabase.AssetEditingScope())
                 for (int i = 0; i < names.Length; ++i)
                     AssetDatabase.CreateAsset(model.materials[i], Path.Combine(folder, names[i] + ".mat").Replace('\\', '/'));
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (!meshAssetsOnly && (!model.hierarchy || outputFbxPath != null || fbxModel))
+            if (!model.hierarchy || outputFbxPath != null || fbxModel)
                 return ExportFbx(outputFbxPath ?? Path.Combine(folder, clean + ".fbx").Replace('\\', '/'), model.root, model.materials, prefabPath,
                     model.normalize || model.sourceOverwrite, committed);
 #endif

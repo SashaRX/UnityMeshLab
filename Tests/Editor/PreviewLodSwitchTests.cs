@@ -2783,23 +2783,6 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void PreviewSurvivesSavingMeshAssets(
-            [Values(UvCanvasView.PreviewMode.Checker, UvCanvasView.PreviewMode.Shells3D, UvCanvasView.PreviewMode.Lightmap)] UvCanvasView.PreviewMode mode)
-        {
-            var ctx = Open(Group(true, out var renderer, out _));
-            var previousLightmaps = LightmapSettings.lightmaps;
-            string folder = "Assets/PreviewWriteRegression_" + System.Guid.NewGuid().ToString("N");
-            try {
-                if (mode == UvCanvasView.PreviewMode.Lightmap) AssignLightmap(renderer);
-                ctx.PipeSettings.savePath = folder; SetPreviewFrame(); Call(hub, "ApplyPreviewMode", mode);
-                ctx.Assets.SaveAllPublic();
-                Assert.AreEqual(2, UnityEditor.AssetDatabase.FindAssets("t:Mesh", new[] { folder }).Length);
-                Call(hub, "CollectCanvasEntries"); AssertFreshPreview(ctx, ctx.MeshEntries.Find(e => e.renderer == renderer), mode); AssertPreviewFrame();
-            }
-            finally { UnityEditor.AssetDatabase.DeleteAsset(folder); LightmapSettings.lightmaps = previousLightmaps; }
-        }
-
-        [Test]
         public void SurfaceAreaDisplayUpdatesWhenGeometryChangesInPlace()
         {
             var ctx = Open(Group(true, out var renderer, out _));
