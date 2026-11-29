@@ -368,6 +368,64 @@ namespace SashaRX.UnityMeshLab
         static bool FewerVertices(Mesh imported, Mesh result)
             => imported != null && result != null && result != imported && result.vertexCount < imported.vertexCount;
 
+        // A positive FBX point count can still be a partial join. Check which triangle corners
+        // share a Unity vertex, allowing the importer to reorder both faces and vertices.
+        internal static bool ImportKeepsWeld(Mesh imported, Mesh result)
+        {
+            if (imported == null || result == null || imported.vertexCount != result.vertexCount
+                || imported.subMeshCount != result.subMeshCount) return false;
+            Mesh copy = null;
+            try
+            {
+                if (!imported.isReadable) copy = MeshAccess.ReadableCopy(imported);
+                var file = copy != null ? copy : imported;
+                int[][] Triangles(Mesh mesh) => Enumerable.Range(0, mesh.subMeshCount).Select(mesh.GetTriangles).ToArray();
+                for (int sub = 0; sub < result.subMeshCount; ++sub)
+                    if (!Polygonal(result.GetTopology(sub)) || !Polygonal(file.GetTopology(sub))) return false;
+                return SameWeldConnectivity(result.vertices, Triangles(result), file.vertices, Triangles(file));
+            }
+            catch (Exception ex)
+            {
+                UvtLog.Warn($"[FBX Export] Could not verify the imported Weld: {ex.Message}");
+                return false;
+            }
+            finally { if (copy != null) Object.DestroyImmediate(copy); }
+        }
+
+        internal static bool SameWeldConnectivity(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found)
+        {
+            if (expected.Length != actual.Length || wanted.Length != found.Length) return false;
+            // Identical ordering also settles coincident faces that the position lookup cannot distinguish.
+            if (expected.SequenceEqual(actual) && wanted.Zip(found, (a, b) => a.SequenceEqual(b)).All(equal => equal)) return true;
+            var expectedToActual = new Dictionary<int, int>();
+            var actualToExpected = new Dictionary<int, int>();
+            for (int sub = 0; sub < wanted.Length; ++sub)
+            {
+                var source = wanted[sub];
+                var target = found[sub];
+                if (source.Length != target.Length) return false;
+                var corners = new Dictionary<(Vector3, Vector3, Vector3), int>();
+                for (int i = 0; i < source.Length; ++i)
+                    if (!corners.TryAdd(TriangleCorner(expected, source, i), source[i])) return false;
+                for (int i = 0; i < target.Length; ++i)
+                {
+                    if (!corners.Remove(TriangleCorner(actual, target, i), out int a)) return false;
+                    int b = target[i];
+                    if (expectedToActual.TryGetValue(a, out int previous) && previous != b
+                        || actualToExpected.TryGetValue(b, out previous) && previous != a) return false;
+                    expectedToActual[a] = b;
+                    actualToExpected[b] = a;
+                }
+            }
+            return expectedToActual.Count == expected.Length;
+        }
+
+        static (Vector3, Vector3, Vector3) TriangleCorner(Vector3[] vertices, int[] indices, int i)
+        {
+            int start = i - i % 3;
+            return (vertices[indices[i]], vertices[indices[start + (i + 1) % 3]], vertices[indices[start + (i + 2) % 3]]);
+        }
+
         static bool ReadableGeometryDiffers(Mesh imported, Mesh result)
         {
             if (imported.subMeshCount != result.subMeshCount) return true;

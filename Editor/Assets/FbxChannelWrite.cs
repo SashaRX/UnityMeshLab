@@ -117,6 +117,15 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // Counts are provisional until the caller has the file outcome. A failed import
+        // can be retried without rewriting points only if the required settings were applied.
+        internal sealed class WeldWriteReport
+        {
+            internal readonly Dictionary<string, int> joined = new Dictionary<string, int>(StringComparer.Ordinal);
+            internal Action<string, ImportAssetOptions> importAsset = AssetDatabase.ImportAsset;
+            internal bool retryImport;
+        }
+
         /// <summary>
         /// Writes the intent's channels of <paramref name="entries"/> into the FBX at
         /// <paramref name="sourceFbxPath"/> (or into a new file at <paramref name="outputFbxPath"/>),
@@ -137,7 +146,8 @@ namespace SashaRX.UnityMeshLab
         /// way). Validation-only mode returns <see cref="FbxWriteOutcome.Written"/> for a save that would be.
         /// </summary>
         internal static FbxWriteOutcome WriteOutcome(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent,
-            string outputFbxPath, LODGroup sceneRoot, FbxStructurePlan structure = null, FbxExport.ShadingSelection shadingSelection = null, bool validationOnly = false)
+            string outputFbxPath, LODGroup sceneRoot, FbxStructurePlan structure = null, FbxExport.ShadingSelection shadingSelection = null, bool validationOnly = false,
+            WeldWriteReport weld = null)
         {
             string targetFbxPath = string.IsNullOrEmpty(outputFbxPath) ? sourceFbxPath : outputFbxPath;
             bool isVariant = !string.Equals(targetFbxPath, sourceFbxPath, StringComparison.OrdinalIgnoreCase);
@@ -196,7 +206,7 @@ namespace SashaRX.UnityMeshLab
             // has them unwrapped again instead (WriteRegeneratedUv1).
             int splitPolygons = PrepareSeamSplits(document, donors.Where(d => !unloaded.Contains(d.name)).ToList(), tagged);
             // A Weld's merged vertices: their coincident points are joined in the file, corners kept.
-            int joinedPoints = hasStructure ? JoinWeldedPoints(document, structure.joins, tagged, Path.GetFileName(sourceFbxPath)) : 0;
+            int joinedPoints = hasStructure ? JoinWeldedPoints(document, structure.joins, tagged, Path.GetFileName(sourceFbxPath), weld?.joined) : 0;
 
             int meshesWritten = 0, cornersWritten = 0;
             var written = new HashSet<int>();
@@ -337,7 +347,7 @@ namespace SashaRX.UnityMeshLab
             // remaps) that cannot be set (read-only metadata) fail the save: the file is still
             // imported, but the caller keeps the working copies unsaved, and a save once the
             // cause is fixed sets them. An import that fails (a third-party postprocessor) is
-            // reported, and the caller still finishes the save (sidecar, scene). Partial
+            // reported. A Weld caller needs that failure to keep its working meshes. Partial
             // foliage variants instead propagate import failures and remove the failed output. The
             // postprocessor consumes the overwrite marker; an import that throws before it runs
             // must not leave it for a later, unrelated import.
@@ -352,7 +362,9 @@ namespace SashaRX.UnityMeshLab
                             if (uv1Written) KeepWrittenUv1(sourceFbxPath);
                             MapMaterials(sourceFbxPath, options.materialRemaps);
                         });
-                    ImportWrittenAsset(targetFbxPath, shadingSelection);
+                    if (!isVariant && weld != null)
+                        weld.importAsset(targetFbxPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+                    else ImportWrittenAsset(targetFbxPath, shadingSelection);
                 }
                 finally { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); }
                 if (isVariant)
@@ -382,6 +394,11 @@ namespace SashaRX.UnityMeshLab
             catch (Exception ex)
             {
                 if (shadingSelection != null) throw;
+                if (weld != null && !isVariant)
+                {
+                    weld.retryImport = configured;
+                    configured = false;
+                }
                 UvtLog.Error($"[FBX Export] '{targetFbxPath}' was written, but setting up or running its import failed: {ex.Message}. Reimport it once the cause is fixed.");
                 UvtLog.Verbose(ex.ToString());
             }
@@ -1611,7 +1628,8 @@ namespace SashaRX.UnityMeshLab
 
         // The welded meshes' points joined in the document; one that cannot be told or has
         // deformers keeps its points, and the import brings its vertices back unwelded.
-        static int JoinWeldedPoints(FbxSourceDocument document, List<string> names, Dictionary<string, Tagged> tagged, string file)
+        static int JoinWeldedPoints(FbxSourceDocument document, List<string> names, Dictionary<string, Tagged> tagged, string file,
+            Dictionary<string, int> joinedByMesh)
         {
             var ordinals = new Dictionary<int, string>();
             foreach (string name in names)
@@ -1635,10 +1653,14 @@ namespace SashaRX.UnityMeshLab
             var joined = document.JoinWeldedPoints(ordinals.Keys, WeldSettings.Mode == WeldMode.ByPosition);
             if (!order.SequenceEqual(document.Meshes.Select(m => m.GetName())))
                 throw new InvalidOperationException("FBX mesh order changed while joining welded points; nothing was written.");
-            foreach (var mesh in ordinals.Where(o => !joined.TryGetValue(o.Key, out int points) || points == 0))
-                UvtLog.Warn($"[FBX Export] The Weld of '{mesh.Value}' is not kept in '{file}': " +
-                    "its points cannot be joined (a seam's edge smoothing differs, which Weld mode By Position resolves, " +
-                    "a point would repeat in a polygon, or a per-point value differs). The import keeps the vertices apart.");
+            foreach (var mesh in ordinals)
+            {
+                bool reported = joined.TryGetValue(mesh.Key, out int points);
+                if (reported && joinedByMesh != null) joinedByMesh[mesh.Value] = points;
+                if (points > 0) continue;
+                UvtLog.Warn($"[FBX Export] '{mesh.Value}': no additional control points joined in '{file}'. " +
+                    "The points may already be joined, or differ in edge smoothing or per-point values, or repeat in a polygon.");
+            }
             return joined.Values.Sum();
         }
 
