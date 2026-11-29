@@ -168,6 +168,9 @@ namespace SashaRX.UnityMeshLab
             }
             Undo.RecordObject(target, "Write probes to a LightProbeGroup");
             target.probePositions = probes.Select(probe => target.transform.InverseTransformPoint(probe.position)).ToArray();
+            // A group inside a prefab instance keeps the probes as an override only when told so.
+            if (PrefabUtility.IsPartOfPrefabInstance(target))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(target);
             Undo.FlushUndoRecordObjects();
             Undo.CollapseUndoOperations(undo);
             EditorSceneManager.MarkSceneDirty(target.gameObject.scene);
