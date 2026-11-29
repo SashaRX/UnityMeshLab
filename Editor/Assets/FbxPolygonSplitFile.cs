@@ -290,13 +290,19 @@ namespace SashaRX.UnityMeshLab
         /// with <paramref name="mergeEdges"/>, the side takes the hard edge and the larger crease.
         /// A mesh with clusters or shapes on its points is refused; one whose join would put a
         /// point twice in a polygon, or with a layer this cannot compare, is left as it is.
-        /// Returns the points joined.
+        /// Returns the points joined, and those of each mesh in <paramref name="joinedByMesh"/>.
         /// </summary>
-        internal static int ApplyPointJoins(string path, IEnumerable<string> meshNames, bool mergeEdges = false)
+        internal static int ApplyPointJoins(string path, IEnumerable<string> meshNames, bool mergeEdges = false,
+            IDictionary<string, int> joinedByMesh = null)
         {
             int joined = 0;
             Rewrite(path, (objects, meshes) => {
-                foreach (string name in meshNames) joined += JoinPoints(objects, meshes(name), mergeEdges);
+                foreach (string name in meshNames)
+                {
+                    int points = JoinPoints(objects, meshes(name), mergeEdges);
+                    if (joinedByMesh != null) joinedByMesh[name] = points;
+                    joined += points;
+                }
             });
             return joined;
         }

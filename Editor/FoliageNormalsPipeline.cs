@@ -588,7 +588,7 @@ namespace SashaRX.UnityMeshLab
 
             if (InPrefabMode)
             {
-                throw new InvalidOperationException("Apply to Scene is unavailable in Prefab Mode. Save a Mesh Asset or Separate FBX and assign that persistent asset to the prefab.");
+                throw new InvalidOperationException("Apply to Scene is unavailable in Prefab Mode. Open the object in a scene to apply the result.");
             }
 
             Undo.IncrementCurrentGroup();

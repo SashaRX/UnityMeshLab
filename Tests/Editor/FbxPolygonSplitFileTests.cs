@@ -112,7 +112,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 // The seam's corners carry different UVs; the points join and every corner keeps its own.
                 float[] uvs = { 0, 0, 1, 0, 1, 1, .5f, 0, 1, .5f, 0, 1 };
                 File.WriteAllBytes(path, FalseSeamDocument(0, uvs));
-                Assert.AreEqual(2, FbxPolygonSplitFile.ApplyPointJoins(path, new[] { "PartMesh" }));
+                var joinedByMesh = new System.Collections.Generic.Dictionary<string, int>();
+                Assert.AreEqual(2, FbxPolygonSplitFile.ApplyPointJoins(path, new[] { "PartMesh" }, false, joinedByMesh));
+                Assert.AreEqual(2, joinedByMesh["PartMesh"], "each mesh reports its own joined points");
                 byte[] file = File.ReadAllBytes(path);
                 CollectionAssert.AreEqual(new[] { 0, 1, ~2, 0, 2, ~3 }, ReadArray(file, null, "PolygonVertexIndex", 4, BitConverter.ToInt32));
                 CollectionAssert.AreEqual(uvs, ReadArray(file, null, "UV", 4, BitConverter.ToSingle));
