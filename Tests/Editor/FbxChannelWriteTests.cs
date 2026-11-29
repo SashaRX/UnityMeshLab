@@ -341,6 +341,70 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(sameJoin, FbxStructureWrite.SameWeldConnectivity(expected, wanted, actual, found));
         }
 
+        [Test]
+        public void AWeldIsKeptWhereTheImportSplitsOrSharesVerticesItself()
+        {
+            // The Weld shares A and C across the diagonal; the import holds C twice.
+            var a = Vector3.zero;
+            var b = new Vector3(1, 0);
+            var c = new Vector3(1, 1);
+            var d = new Vector3(0, 1);
+            var welded = new[] { a, b, c, d };
+            var split = new[] { a, b, c, c, d };
+            int[][] weldedFaces = { new[] { 0, 1, 2, 0, 2, 3 } };
+            int[][] splitFaces = { new[] { 0, 1, 2, 0, 3, 4 } };
+            // The two C are one point twice (separate points of the file) unless they differ in a channel.
+            Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, split, splitFaces));
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, split, splitFaces, null, (x, y) => false));
+            // An import that shares what the result keeps apart has the same corners.
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(split, splitFaces, welded, weldedFaces));
+            // A corner with another written value is not the result's corner.
+            Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(split, splitFaces, welded, weldedFaces, (x, y) => x == 3 ? "UV0 differs" : null));
+            // A join keeps one of the points it joins: a position within the Weld's reach is the same place.
+            var near = new[] { a, b, new Vector3(1.000001f, 1), d };
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, near, weldedFaces));
+            Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, new[] { a, b, new Vector3(1.001f, 1), d }, weldedFaces));
+            // A triangle without area has no corner values to compare.
+            int[][] sliver = { new[] { 0, 1, 1 } };
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(welded, sliver, welded, sliver, (x, y) => "differs", (x, y) => false));
+        }
+
+        [Test]
+        public void AWeldIsKeptWhereAPolygonHoldsTwoOfItsPoints()
+        {
+            // The Weld made B and its twin one vertex; a polygon without area holds both, and a
+            // polygon cannot hold one point twice, so the file keeps them apart.
+            var a = Vector3.zero;
+            var b = new Vector3(1, 0);
+            var c = new Vector3(1, 1);
+            var welded = new[] { a, b, c };
+            var apart = new[] { a, b, c, b };
+            int[][] weldedFaces = { new[] { 0, 1, 2, 0, 1, 1 } };
+            int[][] apartFaces = { new[] { 0, 1, 2, 0, 1, 3 } };
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, apart, apartFaces));
+            // Twins that share no triangle are points the file could have joined.
+            int[][] unjoined = { new[] { 0, 1, 2, 0, 3, 3 } };
+            Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, apart, unjoined));
+        }
+
+        [Test]
+        public void AWeldIsComparedThroughCoincidentFaces()
+        {
+            // One triangle twice, each copy on its own vertices and with its own values; the
+            // import lists the copies the other way round.
+            var a = Vector3.zero;
+            var b = new Vector3(1, 0);
+            var c = new Vector3(1, 1);
+            var expected = new[] { a, b, c, a, b, c };
+            var actual = new[] { c, b, a, c, b, a };
+            int[][] wanted = { new[] { 0, 1, 2, 3, 4, 5 } };
+            int[][] found = { new[] { 2, 1, 0, 5, 4, 3 } };
+            // Wanted vertices 0-2 take found 3-5 and the reverse.
+            Func<int, int, string> crossed = (x, y) => (x < 3) != (y < 3) ? null : "another copy";
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(expected, wanted, actual, found, crossed));
+            Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(expected, wanted, actual, found, (x, y) => "no copy"));
+        }
+
         // Both meshes start as a square with its diagonal split (six control points).
         // The second has either a deformer or one per-point normal the import ignores.
         static void WriteWeldPair(string path, bool deformed)

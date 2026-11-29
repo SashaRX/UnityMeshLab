@@ -288,8 +288,9 @@ namespace SashaRX.UnityMeshLab
         /// per-point layers and the edge table follow the joined points. Two sides the join makes
         /// one keep both edge values only if they agree; otherwise the mesh keeps its points, or,
         /// with <paramref name="mergeEdges"/>, the side takes the hard edge and the larger crease.
-        /// A mesh with clusters or shapes on its points is refused; one whose join would put a
-        /// point twice in a polygon, or with a layer this cannot compare, is left as it is.
+        /// A mesh with clusters or shapes on its points is refused; one with a layer this cannot
+        /// compare is left as it is. Two points of one polygon (a polygon without area) stay
+        /// apart, as the polygon would lose a side; the mesh's other points are joined.
         /// Returns the points joined, and those of each mesh in <paramref name="joinedByMesh"/>.
         /// </summary>
         internal static int ApplyPointJoins(string path, IEnumerable<string> meshNames, bool mergeEdges = false,
@@ -321,8 +322,8 @@ namespace SashaRX.UnityMeshLab
             var (points, next, _) = ReadPolygons(polygonNode);
             var layers = JoinLayers(mesh, pointCount);
             if (layers == null) return 0;
-            var target = JoinTargets(positions, layers, points, pointCount, out int[] sources);
-            if (sources.Length == pointCount || HoldsPointTwice(points, next, target)) return 0;
+            var target = JoinTargets(positions, layers, points, next, pointCount, out int[] sources);
+            if (sources.Length == pointCount) return 0;
             var edgeJoin = PlanEdgeJoin(mesh, points, next, target);
             var mergedEdgeLayers = EdgeLayersToMerge(mesh, edgeJoin, mergeEdges);
             if (mergedEdgeLayers == null) return 0;
@@ -358,22 +359,32 @@ namespace SashaRX.UnityMeshLab
         // A point joins the first earlier point it matches within the Weld's tolerances, and only
         // a point that joined none is matched against: as in the Weld itself, a chain of nearby
         // points does not carry a join past the tolerance. Kept points are bucketed on a grid
-        // wider than the position tolerance. Points no corner uses stay as they are. Returns each
-        // point's new index; sources lists the old point each new one keeps.
-        static int[] JoinTargets(float[] positions, List<JoinLayer> layers, int[] points, int pointCount, out int[] sources)
+        // wider than the position tolerance. Points no corner uses stay as they are, and so does
+        // a point whose join would put a point twice in a polygon. Returns each point's new
+        // index; sources lists the old point each new one keeps.
+        static int[] JoinTargets(float[] positions, List<JoinLayer> layers, int[] points, int[] next, int pointCount, out int[] sources)
         {
-            var used = new bool[pointCount];
-            foreach (int point in points) used[point] = true;
+            var joinable = new bool[pointCount];
+            foreach (int point in points) joinable[point] = true;
+            while (true)
+            {
+                var target = JoinTargets(positions, layers, joinable, pointCount, out sources);
+                if (!KeepApartPointsOfOnePolygon(points, next, target, joinable)) return target;
+            }
+        }
+
+        static int[] JoinTargets(float[] positions, List<JoinLayer> layers, bool[] joinable, int pointCount, out int[] sources)
+        {
             var cells = new Dictionary<(long, long, long), List<int>>();
             var target = new int[pointCount];
             var kept = new List<int>();
             for (int point = 0; point < pointCount; ++point)
             {
-                int match = used[point] ? KeptMatch(positions, layers, cells, point) : -1;
+                int match = joinable[point] ? KeptMatch(positions, layers, cells, point) : -1;
                 if (match >= 0) { target[point] = target[match]; continue; }
                 target[point] = kept.Count;
                 kept.Add(point);
-                if (!used[point]) continue;
+                if (!joinable[point]) continue;
                 var cell = JoinCell(positions, point);
                 if (!cells.TryGetValue(cell, out var list))
                 {
@@ -384,6 +395,22 @@ namespace SashaRX.UnityMeshLab
             }
             sources = kept.ToArray();
             return target;
+        }
+
+        // Takes out of the join the later of two points of one polygon the join would make one.
+        // A point the file itself has twice in a polygon is the file's own. True if any was taken out.
+        static bool KeepApartPointsOfOnePolygon(int[] points, int[] next, int[] target, bool[] joinable)
+        {
+            bool any = false;
+            for (int c = 0; c < points.Length; ++c)
+                for (int d = next[c]; d != c; d = next[d])
+                {
+                    if (points[d] == points[c] || target[points[d]] != target[points[c]]) continue;
+                    int later = Math.Max(points[c], points[d]);
+                    any |= joinable[later];
+                    joinable[later] = false;
+                }
+            return any;
         }
 
         // The first kept point (lowest index) the point matches, or -1.
@@ -398,15 +425,6 @@ namespace SashaRX.UnityMeshLab
                     if ((match < 0 || other < match) && SameVertex(positions, layers, other, point)) match = other;
             }
             return match;
-        }
-
-        // A polygon that would hold one point twice loses a side: the file keeps its points.
-        static bool HoldsPointTwice(int[] points, int[] next, int[] target)
-        {
-            for (int c = 0; c < points.Length; ++c)
-                for (int d = next[c]; d != c; d = next[d])
-                    if (target[points[d]] == target[points[c]]) return true;
-            return false;
         }
 
         // One layer's values, compared corner by corner (or point by point) within its tolerance.

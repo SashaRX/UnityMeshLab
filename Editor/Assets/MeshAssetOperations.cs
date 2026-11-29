@@ -1166,10 +1166,7 @@ namespace SashaRX.UnityMeshLab
                     var keptEdits = new HashSet<Mesh>();
                     foreach (var (entry, target) in welds)
                     {
-                        report.joined.TryGetValue(target.name, out int points);
-                        bool previouslyJoined = retry?.Contains(target.name) == true &&
-                            (!plan.joins.Contains(target.name) || report.joined.ContainsKey(target.name));
-                        if (!FinishWeld(sourceFbxPath, entry, target, points > 0 || previouslyJoined) && entry.sceneEditMesh != null)
+                        if (!FinishWeld(sourceFbxPath, entry, target) && entry.sceneEditMesh != null)
                             keptEdits.Add(entry.sceneEditMesh);
                     }
                     // Duplicated renderers may still share the same scene-edit object.
@@ -1201,15 +1198,17 @@ namespace SashaRX.UnityMeshLab
             UvtLog.Info($"[FBX Export] FBX document save: {okCount}/{fbxGroups.Count} file(s) written.");
         }
 
-        bool FinishWeld(string path, MeshEntry entry, (string name, long id, Mesh result) target, bool joined)
+        // The import decides: a file whose points were joined before, or never apart, joins none
+        // in this save and still holds the Weld.
+        bool FinishWeld(string path, MeshEntry entry, (string name, long id, Mesh result) target)
         {
             var fresh = SceneEditRegistry.FindImported(path, target.id, target.name);
             if (fresh != null && fresh.name != target.name) fresh = SceneEditRegistry.FindImported(path, 0, target.name);
             if (fresh != null) entry.fbxMesh = fresh;
-            if (!joined || !FbxStructureWrite.ImportKeepsWeld(fresh, target.result))
+            if (!FbxStructureWrite.ImportKeepsWeld(fresh, target.result, out string why))
             {
                 workLeftUnsaved = true;
-                UvtLog.Warn($"[FBX Export] '{target.name}': the imported mesh does not confirm the complete Weld. Its working mesh stays unsaved.");
+                UvtLog.Warn($"[FBX Export] '{target.name}': the imported mesh does not confirm the complete Weld ({why}). Its working mesh stays unsaved.");
                 return false;
             }
             // A sibling can still be unsaved, in which case the batch skips its global refresh.

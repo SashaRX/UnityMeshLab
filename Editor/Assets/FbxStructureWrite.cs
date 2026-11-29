@@ -368,12 +368,26 @@ namespace SashaRX.UnityMeshLab
         static bool FewerVertices(Mesh imported, Mesh result)
             => imported != null && result != null && result != imported && result.vertexCount < imported.vertexCount;
 
-        // A positive FBX point count can still be a partial join. Check which triangle corners
-        // share a Unity vertex, allowing the importer to reorder both faces and vertices.
-        internal static bool ImportKeepsWeld(Mesh imported, Mesh result)
+        // A positive FBX point count can still be a partial join, and a save that joins none can
+        // hold the Weld. The import decides, corner by corner of each face, whatever order the
+        // importer gives faces and vertices: each corner has the result's UVs and colours, and
+        // no vertex of the result is held by vertices of the import alike in every channel
+        // (separate points of the file). The import derives normals and tangents itself and
+        // shares or splits vertices by them, which changes nothing a save writes.
+        internal static bool ImportKeepsWeld(Mesh imported, Mesh result) => ImportKeepsWeld(imported, result, out _);
+
+        /// <summary>As above; <paramref name="why"/> says what in the import does not match.</summary>
+        internal static bool ImportKeepsWeld(Mesh imported, Mesh result, out string why)
         {
-            if (imported == null || result == null || imported.vertexCount != result.vertexCount
-                || imported.subMeshCount != result.subMeshCount) return false;
+            why = WeldMismatch(imported, result);
+            return why == null;
+        }
+
+        static string WeldMismatch(Mesh imported, Mesh result)
+        {
+            if (imported == null || result == null) return "the file's mesh was not found after the import";
+            if (imported.subMeshCount != result.subMeshCount)
+                return $"the import has {imported.subMeshCount} submesh(es), the result {result.subMeshCount}";
             Mesh copy = null;
             try
             {
@@ -381,112 +395,276 @@ namespace SashaRX.UnityMeshLab
                 var file = copy != null ? copy : imported;
                 int[][] Triangles(Mesh mesh) => Enumerable.Range(0, mesh.subMeshCount).Select(mesh.GetTriangles).ToArray();
                 for (int sub = 0; sub < result.subMeshCount; ++sub)
-                    if (!Polygonal(result.GetTopology(sub)) || !Polygonal(file.GetTopology(sub))) return false;
-                return SameWeldConnectivity(result.vertices, Triangles(result), file.vertices, Triangles(file));
+                    if (!Polygonal(result.GetTopology(sub)) || !Polygonal(file.GetTopology(sub))) return $"submesh {sub} is not made of faces";
+                var wanted = new CornerChannels(result);
+                var found = new CornerChannels(file);
+                var pairing = new WeldPairing { cornerDifference = (r, i) => wanted.WrittenDifference(r, found, i), samePoint = found.Alike };
+                return pairing.Mismatch(result.vertices, Triangles(result), file.vertices, Triangles(file));
             }
             catch (Exception ex)
             {
-                UvtLog.Warn($"[FBX Export] Could not verify the imported Weld: {ex.Message}");
-                return false;
+                return $"the import could not be read ({ex.Message})";
             }
             finally { if (copy != null) Object.DestroyImmediate(copy); }
         }
 
-        internal static bool SameWeldConnectivity(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found)
+        // Unity's import merges UV values closer than about 1e-3 on one point (see
+        // FbxSourceDocument.PreserveSmallUvSeams), so a result that came from an import holds
+        // one of them where the file, on points of their own, holds each: twice that is one value.
+        const float CornerValueTolerance = 2e-3f;
+
+        // A mesh's vertex channels: those a save writes (UVs, colours) and those the import derives.
+        sealed class CornerChannels
         {
-            if (expected.Length != actual.Length || wanted.Length != found.Length) return false;
-            // Identical ordering also settles coincident faces that the position lookup cannot distinguish.
-            if (expected.SequenceEqual(actual) && wanted.Zip(found, (a, b) => a.SequenceEqual(b)).All(equal => equal)) return true;
-            var expectedToActual = new Dictionary<int, int>();
-            var actualToExpected = new Dictionary<int, int>();
-            for (int sub = 0; sub < wanted.Length; ++sub)
+            readonly List<(string name, Vector4[] values)> written = new List<(string, Vector4[])>();
+            readonly List<Vector4[]> derived = new List<Vector4[]>();
+
+            internal CornerChannels(Mesh mesh)
             {
-                var source = wanted[sub];
-                var target = found[sub];
-                if (source.Length != target.Length) return false;
-                var corners = new Dictionary<(Vector3, Vector3, Vector3), int>();
-                for (int i = 0; i < source.Length; ++i)
-                    if (!corners.TryAdd(TriangleCorner(expected, source, i), source[i])) return false;
-                for (int i = 0; i < target.Length; ++i)
+                int count = mesh.vertexCount;
+                var colors = mesh.colors;
+                if (colors.Length == count) written.Add(("colour", Array.ConvertAll(colors, c => (Vector4)c)));
+                for (int channel = 0; channel < 8; ++channel)
                 {
-                    if (!corners.Remove(TriangleCorner(actual, target, i), out int a)) return false;
-                    int b = target[i];
-                    if (expectedToActual.TryGetValue(a, out int previous) && previous != b
-                        || actualToExpected.TryGetValue(b, out previous) && previous != a) return false;
-                    expectedToActual[a] = b;
-                    actualToExpected[b] = a;
+                    var uvs = new List<Vector4>();
+                    mesh.GetUVs(channel, uvs);
+                    if (uvs.Count == count) written.Add(("UV" + channel, uvs.ToArray()));
                 }
+                var normals = mesh.normals;
+                if (normals.Length == count) derived.Add(Array.ConvertAll(normals, n => (Vector4)n));
+                var tangents = mesh.tangents;
+                if (tangents.Length == count) derived.Add(tangents);
             }
-            return expectedToActual.Count == expected.Length;
+
+            // The first written channel of this mesh's vertex the other mesh's vertex does not have, or null.
+            internal string WrittenDifference(int vertex, CornerChannels other, int otherVertex)
+            {
+                foreach (var (name, values) in written)
+                {
+                    var theirs = other.written.FirstOrDefault(c => c.name == name).values;
+                    if (theirs == null) return $"the import has no {name}";
+                    if (!Close(values[vertex], theirs[otherVertex])) return $"{name} is {theirs[otherVertex]:F6} for {values[vertex]:F6}";
+                }
+                return null;
+            }
+
+            // Two vertices with the same values in every channel, the derived ones included.
+            // Exactly the same: nearby values on separate points are a seam the file keeps.
+            internal bool Alike(int a, int b)
+                => written.All(c => c.values[a].Equals(c.values[b])) && derived.All(values => values[a].Equals(values[b]));
+
+            static bool Close(Vector4 a, Vector4 b)
+                => Mathf.Abs(a.x - b.x) <= CornerValueTolerance && Mathf.Abs(a.y - b.y) <= CornerValueTolerance
+                && Mathf.Abs(a.z - b.z) <= CornerValueTolerance && Mathf.Abs(a.w - b.w) <= CornerValueTolerance;
         }
 
-        static (Vector3, Vector3, Vector3) TriangleCorner(Vector3[] vertices, int[] indices, int i)
+        /// <summary>
+        /// Whether the found faces are the wanted ones corner by corner: the same triangles by
+        /// position, each found corner accepted by its wanted vertex
+        /// (<paramref name="cornerDifference"/> null), and no wanted vertex held by two found
+        /// vertices that are one point twice (<paramref name="samePoint"/>; without it any two
+        /// are). Positions are one within the Weld's reach, as a join keeps one of the points it
+        /// joins; a triangle without area has no corner values to compare, and its
+        /// corners at one place are two points of one polygon, which stay apart in any file.
+        /// Coincident faces are paired by the corners that accept each other.
+        /// </summary>
+        internal static bool SameWeldConnectivity(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found,
+            Func<int, int, string> cornerDifference = null, Func<int, int, bool> samePoint = null)
+            => new WeldPairing { cornerDifference = cornerDifference, samePoint = samePoint }.Mismatch(expected, wanted, actual, found) == null;
+
+        // The found vertices that hold each wanted vertex's corners.
+        sealed class WeldPairing
         {
-            int start = i - i % 3;
-            return (vertices[indices[i]], vertices[indices[start + (i + 1) % 3]], vertices[indices[start + (i + 2) % 3]]);
+            internal Func<int, int, string> cornerDifference;
+            internal Func<int, int, bool> samePoint;
+            readonly Dictionary<int, List<int>> holders = new Dictionary<int, List<int>>();
+            // Found vertices at one place in one triangle: two points of one polygon, which no file joins.
+            readonly HashSet<(int, int)> onePolygon = new HashSet<(int, int)>();
+
+            // What keeps the found faces from being the wanted ones, or null.
+            internal string Mismatch(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found)
+            {
+                if (wanted.Length != found.Length) return $"{found.Length} submesh(es) for {wanted.Length}";
+                var places = new PositionIds();
+                int[] expectedPlace = Array.ConvertAll(expected, places.Of);
+                int[] actualPlace = Array.ConvertAll(actual, places.Of);
+                for (int sub = 0; sub < wanted.Length; ++sub)
+                {
+                    string why = TakeFaces(expectedPlace, wanted[sub], actualPlace, found[sub]);
+                    if (why != null) return $"submesh {sub}: {why}";
+                }
+                return SeparatePoints();
+            }
+
+            // Pairs one submesh's found corners with its wanted ones, corner by corner of a face.
+            string TakeFaces(int[] expected, int[] source, int[] actual, int[] target)
+            {
+                if (source.Length != target.Length) return $"the import has {target.Length / 3} triangle(s), the result {source.Length / 3}";
+                var corners = new Dictionary<(int, int, int), List<int>>();
+                for (int i = 0; i < source.Length; ++i)
+                {
+                    var key = Corner(expected, source, i);
+                    if (!corners.TryGetValue(key, out var held))
+                    {
+                        held = new List<int>();
+                        corners.Add(key, held);
+                    }
+                    held.Add(source[i]);
+                }
+                for (int i = 0; i < target.Length; ++i)
+                {
+                    var key = Corner(actual, target, i);
+                    if (!corners.TryGetValue(key, out var open) || open.Count == 0)
+                        return $"triangle {i / 3} of the import is not a triangle of the result";
+                    bool hasArea = key.Item1 != key.Item2 && key.Item2 != key.Item3 && key.Item3 != key.Item1;
+                    int following = target[i - i % 3 + (i + 1) % 3];
+                    if (key.Item1 == key.Item2 && following != target[i])
+                    {
+                        onePolygon.Add((target[i], following));
+                        onePolygon.Add((following, target[i]));
+                    }
+                    string why = Take(open, target[i], hasArea);
+                    if (why != null) return $"triangle {i / 3} of the import, vertex {target[i]}: {why}";
+                }
+                return null;
+            }
+
+            static (int, int, int) Corner(int[] places, int[] indices, int i)
+            {
+                int start = i - i % 3;
+                return (places[indices[i]], places[indices[start + (i + 1) % 3]], places[indices[start + (i + 2) % 3]]);
+            }
+
+            // Takes, of the wanted vertices still open at a corner, the first that accepts the found vertex.
+            string Take(List<int> open, int actual, bool compare)
+            {
+                int at = cornerDifference == null || !compare ? 0 : open.FindIndex(e => cornerDifference(e, actual) == null);
+                if (at < 0) return cornerDifference(open[0], actual);
+                int expected = open[at];
+                open.RemoveAt(at);
+                if (!holders.TryGetValue(expected, out var held))
+                {
+                    held = new List<int>();
+                    holders.Add(expected, held);
+                }
+                if (!held.Contains(actual)) held.Add(actual);
+                return null;
+            }
+
+            // A wanted vertex held by two found vertices that are one point twice: the points are
+            // apart. Not so where one of them stands in a triangle with another holder of that
+            // vertex: a polygon cannot hold one point twice, so the file keeps that point its own.
+            string SeparatePoints()
+            {
+                foreach (var held in holders.Values)
+                {
+                    var free = held.Where(v => !held.Any(other => onePolygon.Contains((v, other)))).ToList();
+                    for (int a = 0; a < free.Count; ++a)
+                        for (int b = a + 1; b < free.Count; ++b)
+                            if (samePoint == null || samePoint(free[a], free[b]))
+                                return $"vertices {free[a]} and {free[b]} of the import are one vertex of the result and alike in every channel: the file keeps their points apart";
+                }
+                return null;
+            }
+        }
+
+        // One id for the positions within the Weld's reach of each other (the first seen stands for its place).
+        sealed class PositionIds
+        {
+            const float Reach = 1e-5f;
+            const float Cell = 1e-3f;
+            readonly Dictionary<(long, long, long), List<(Vector3 position, int id)>> cells = new Dictionary<(long, long, long), List<(Vector3, int)>>();
+            int count;
+
+            internal int Of(Vector3 p)
+            {
+                long x = (long)Mathf.Floor(p.x / Cell), y = (long)Mathf.Floor(p.y / Cell), z = (long)Mathf.Floor(p.z / Cell);
+                for (long dx = -1; dx <= 1; ++dx)
+                    for (long dy = -1; dy <= 1; ++dy)
+                        for (long dz = -1; dz <= 1; ++dz)
+                            if (cells.TryGetValue((x + dx, y + dy, z + dz), out var near) && Find(near, p, out int id)) return id;
+                if (!cells.TryGetValue((x, y, z), out var own))
+                {
+                    own = new List<(Vector3, int)>();
+                    cells.Add((x, y, z), own);
+                }
+                own.Add((p, count));
+                return count++;
+            }
+
+            static bool Find(List<(Vector3 position, int id)> near, Vector3 p, out int id)
+            {
+                foreach (var (position, held) in near)
+                {
+                    if (Mathf.Abs(position.x - p.x) > Reach || Mathf.Abs(position.y - p.y) > Reach || Mathf.Abs(position.z - p.z) > Reach) continue;
+                    id = held;
+                    return true;
+                }
+                id = -1;
+                return false;
+            }
         }
 
         static bool ReadableGeometryDiffers(Mesh imported, Mesh result)
         {
             if (imported.subMeshCount != result.subMeshCount) return true;
-            var importedVertices = imported.vertices;
-            var resultVertices = result.vertices;
+            // A Weld's join keeps one of the points it joins, so the file's vertex may stand
+            // within the Weld's reach of the result's: that is the same place, not a moved face.
+            var places = new PositionIds();
+            int[] importedPlaces = Array.ConvertAll(imported.vertices, places.Of);
+            int[] resultPlaces = Array.ConvertAll(result.vertices, places.Of);
             for (int s = 0; s < imported.subMeshCount; s++)
             {
                 var topology = imported.GetTopology(s);
                 if (topology == result.GetTopology(s))
                 {
                     int size = topology == MeshTopology.Quads ? 4 : 3;
-                    if (!SameFaces(importedVertices, imported.GetIndices(s), resultVertices, result.GetIndices(s), size)) return true;
+                    if (!SameFaces(importedPlaces, imported.GetIndices(s), resultPlaces, result.GetIndices(s), size)) return true;
                 }
                 // A Keep Quads import whose result stores each quad as Unity's two triangles has the
                 // same faces; channels are written onto the quad polygons corner by corner.
                 else if (!Polygonal(topology) || !Polygonal(result.GetTopology(s))
-                    || !SameFaces(importedVertices, imported.GetTriangles(s), resultVertices, result.GetTriangles(s), 3)) return true;
+                    || !SameFaces(importedPlaces, imported.GetTriangles(s), resultPlaces, result.GetTriangles(s), 3)) return true;
             }
             return false;
         }
 
         static bool Polygonal(MeshTopology topology) => topology == MeshTopology.Triangles || topology == MeshTopology.Quads;
 
-        static bool SameFaces(Vector3[] aVertices, int[] aIndices, Vector3[] bVertices, int[] bIndices, int size)
+        static bool SameFaces(int[] aPlaces, int[] aIndices, int[] bPlaces, int[] bIndices, int size)
         {
             if (aIndices.Length != bIndices.Length) return false;
-            var counts = new Dictionary<(Vector3, Vector3, Vector3, Vector3), int>();
+            var counts = new Dictionary<(int, int, int, int), int>();
             for (int f = 0; f + size <= aIndices.Length; f += size)
             {
-                var key = FaceLoop(aVertices, aIndices, f, size);
+                var key = FaceLoop(aPlaces, aIndices, f, size);
                 counts.TryGetValue(key, out int n);
                 counts[key] = n + 1;
             }
             for (int f = 0; f + size <= bIndices.Length; f += size)
             {
-                var key = FaceLoop(bVertices, bIndices, f, size);
+                var key = FaceLoop(bPlaces, bIndices, f, size);
                 if (!counts.TryGetValue(key, out int n) || n == 0) return false;
                 counts[key] = n - 1;
             }
             return true;
         }
 
-        // The face's positions in winding order, started at the rotation that is smallest.
-        static (Vector3, Vector3, Vector3, Vector3) FaceLoop(Vector3[] vertices, int[] indices, int start, int size)
+        // The face's places in winding order, started at the rotation that is smallest.
+        static (int, int, int, int) FaceLoop(int[] places, int[] indices, int start, int size)
         {
             int best = 0;
             for (int r = 1; r < size; r++)
-                if (CompareRotations(vertices, indices, start, size, r, best) < 0) best = r;
-            Vector3 At(int k) => k < size ? vertices[indices[start + (best + k) % size]] : default;
+                if (CompareRotations(places, indices, start, size, r, best) < 0) best = r;
+            int At(int k) => k < size ? places[indices[start + (best + k) % size]] : -1;
             return (At(0), At(1), At(2), At(3));
         }
 
-        static int CompareRotations(Vector3[] vertices, int[] indices, int start, int size, int r1, int r2)
+        static int CompareRotations(int[] places, int[] indices, int start, int size, int r1, int r2)
         {
             for (int k = 0; k < size; k++)
             {
-                var a = vertices[indices[start + (r1 + k) % size]];
-                var b = vertices[indices[start + (r2 + k) % size]];
-                int c = a.x.CompareTo(b.x);
-                if (c == 0) c = a.y.CompareTo(b.y);
-                if (c == 0) c = a.z.CompareTo(b.z);
+                int c = places[indices[start + (r1 + k) % size]].CompareTo(places[indices[start + (r2 + k) % size]]);
                 if (c != 0) return c;
             }
             return 0;

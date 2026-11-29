@@ -55,6 +55,27 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { File.Delete(path); }
         }
 
+        [Test]
+        public void AWeldJoinKeepsApartOnlyThePointsOfOnePolygon()
+        {
+            // Points 0, 1 and 3 sit at one place. 0 and 1 are corners of one triangle (it has
+            // no area) and stay two points; 3 joins 0.
+            string path = Path.GetTempFileName();
+            try
+            {
+                var positions = new double[] { 0,0,0, 0,0,0, 1,0,0, 0,0,0, 1,1,0, 0,1,0 };
+                var geometry = new Record("Geometry", new[] { Long(1), Text("PartMesh\0\u0001Geometry"), Text("Mesh") },
+                    new Record("Vertices", new[] { ArrayOf('d', 8, positions.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("PolygonVertexIndex", new[] { ArrayOf('i', 4, new[] { 0, 1, ~2, 3, 4, ~5 }.SelectMany(BitConverter.GetBytes)) }));
+                File.WriteAllBytes(path, Binary(geometry));
+                Assert.AreEqual(1, FbxPolygonSplitFile.ApplyPointJoins(path, new[] { "PartMesh" }));
+                byte[] file = File.ReadAllBytes(path);
+                CollectionAssert.AreEqual(new[] { 0, 1, ~2, 0, 3, ~4 }, ReadArray(file, null, "PolygonVertexIndex", 4, BitConverter.ToInt32));
+                Assert.AreEqual(5, ReadArray(file, null, "Vertices", 8, BitConverter.ToDouble).Length / 3);
+            }
+            finally { File.Delete(path); }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void SplitRemapsUserDataInItsAttributeRecords(bool points)
