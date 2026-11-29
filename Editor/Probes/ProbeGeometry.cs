@@ -66,7 +66,7 @@ namespace SashaRX.UnityMeshLab
             }
             for (int i = 0; i < indices.Length; i++)
                 indices[i] = i;
-            _bvh = new TriangleBvh(vertices, indices);
+            _bvh = new TriangleBvh(vertices, indices, cancel);
         }
 
         public bool Nearest(Vector3 p, float radius, out ProbeSurfaceHit hit, Func<int, bool> sourceFilter = null)

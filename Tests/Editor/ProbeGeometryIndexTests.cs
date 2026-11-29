@@ -25,6 +25,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void BvhBuildStopsWhenCancelled()
+        {
+            var triangles = RandomSoup(new System.Random(3), 50);
+            var vertices = triangles.SelectMany(triangle => new[] { triangle.a, triangle.b, triangle.c }).ToArray();
+            var indices = Enumerable.Range(0, vertices.Length).ToArray();
+            using (var source = new CancellationTokenSource())
+            {
+                source.Cancel();
+                Assert.Throws<System.OperationCanceledException>(() => new TriangleBvh(vertices, indices, source.Token));
+            }
+            Assert.DoesNotThrow(() => new TriangleBvh(vertices, indices, CancellationToken.None));
+        }
+
+        [Test]
         public void RayMatchesBruteForce()
         {
             var random = new System.Random(11);

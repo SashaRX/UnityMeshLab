@@ -37,8 +37,15 @@ namespace SashaRX.UnityMeshLab
         readonly float[] leftArea = new float[BINS - 1], rightArea = new float[BINS - 1];
         readonly Vector3[] binMin = new Vector3[BINS], binMax = new Vector3[BINS];
 
-        public TriangleBvh(Vector3[] vertices, int[] triangles)
+        // Checked at every node of the build, so a caller on a worker can give a large build up.
+        readonly System.Threading.CancellationToken buildCancel;
+
+        public TriangleBvh(Vector3[] vertices, int[] triangles) : this(vertices, triangles, default) { }
+
+        // The build throws OperationCanceledException once cancel is requested.
+        internal TriangleBvh(Vector3[] vertices, int[] triangles, System.Threading.CancellationToken cancel)
         {
+            buildCancel = cancel;
             verts = vertices;
             tris = triangles;
             int faceCount = triangles.Length / 3;
@@ -291,6 +298,7 @@ namespace SashaRX.UnityMeshLab
         // the SAH finds nothing (coincident centroids).
         int BuildRecursive(int start, int count)
         {
+            buildCancel.ThrowIfCancellationRequested();
             int idx = nodeCount++;
             ref Node node = ref nodes[idx];
             ComputeBounds(start, count, out node.bMin, out node.bMax, out Vector3 cMin, out Vector3 cMax);
