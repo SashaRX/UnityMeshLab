@@ -192,8 +192,9 @@ namespace SashaRX.UnityMeshLab
         // Other active groups of the scene with probes inside the area: an old set left on top of the new one. Never removed
         // silently; the tab names them.
         public static List<LightProbeGroup> Overlapping(Scene scene, Bounds area, LightProbeGroup except) =>
-            scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<LightProbeGroup>(false))
-                .Where(group => group != except && group.probePositions.Any(local => area.Contains(group.transform.TransformPoint(local))))
+            scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<LightProbeGroup>(true))
+                .Where(group => group != except && group.enabled && group.gameObject.activeInHierarchy
+                    && group.probePositions.Any(local => area.Contains(group.transform.TransformPoint(local))))
                 .ToList();
 
         // The box around the probes, a little larger. Only for a draft with probes.
