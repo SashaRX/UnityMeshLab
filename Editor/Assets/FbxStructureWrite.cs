@@ -440,7 +440,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     var theirs = other.written.FirstOrDefault(c => c.name == name).values;
                     if (theirs == null) return $"the import has no {name}";
-                    if (!Close(values[vertex], theirs[otherVertex])) return $"{name} is {theirs[otherVertex]} for {values[vertex]}";
+                    if (!Close(values[vertex], theirs[otherVertex])) return $"{name} is {theirs[otherVertex]:F6} for {values[vertex]:F6}";
                 }
                 return null;
             }
@@ -459,7 +459,9 @@ namespace SashaRX.UnityMeshLab
         /// position, each found corner accepted by its wanted vertex
         /// (<paramref name="cornerDifference"/> null), and no wanted vertex held by two found
         /// vertices that are one point twice (<paramref name="samePoint"/>; without it any two
-        /// are). Coincident faces are paired by the corners that accept each other.
+        /// are). Positions are one within the Weld's reach, as a join keeps one of the points it
+        /// joins; a triangle without area has no corner values to compare. Coincident faces are
+        /// paired by the corners that accept each other.
         /// </summary>
         internal static bool SameWeldConnectivity(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found,
             Func<int, int, string> cornerDifference = null, Func<int, int, bool> samePoint = null)
@@ -476,22 +478,25 @@ namespace SashaRX.UnityMeshLab
             internal string Mismatch(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found)
             {
                 if (wanted.Length != found.Length) return $"{found.Length} submesh(es) for {wanted.Length}";
+                var places = new PositionIds();
+                int[] expectedPlace = Array.ConvertAll(expected, places.Of);
+                int[] actualPlace = Array.ConvertAll(actual, places.Of);
                 for (int sub = 0; sub < wanted.Length; ++sub)
                 {
-                    string why = TakeFaces(expected, wanted[sub], actual, found[sub]);
+                    string why = TakeFaces(expectedPlace, wanted[sub], actualPlace, found[sub]);
                     if (why != null) return $"submesh {sub}: {why}";
                 }
                 return SeparatePoints();
             }
 
             // Pairs one submesh's found corners with its wanted ones, corner by corner of a face.
-            string TakeFaces(Vector3[] expected, int[] source, Vector3[] actual, int[] target)
+            string TakeFaces(int[] expected, int[] source, int[] actual, int[] target)
             {
                 if (source.Length != target.Length) return $"the import has {target.Length / 3} triangle(s), the result {source.Length / 3}";
-                var corners = new Dictionary<(Vector3, Vector3, Vector3), List<int>>();
+                var corners = new Dictionary<(int, int, int), List<int>>();
                 for (int i = 0; i < source.Length; ++i)
                 {
-                    var key = TriangleCorner(expected, source, i);
+                    var key = Corner(expected, source, i);
                     if (!corners.TryGetValue(key, out var held))
                     {
                         held = new List<int>();
@@ -501,18 +506,26 @@ namespace SashaRX.UnityMeshLab
                 }
                 for (int i = 0; i < target.Length; ++i)
                 {
-                    if (!corners.TryGetValue(TriangleCorner(actual, target, i), out var open) || open.Count == 0)
+                    var key = Corner(actual, target, i);
+                    if (!corners.TryGetValue(key, out var open) || open.Count == 0)
                         return $"triangle {i / 3} of the import is not a triangle of the result";
-                    string why = Take(open, target[i]);
+                    bool hasArea = key.Item1 != key.Item2 && key.Item2 != key.Item3 && key.Item3 != key.Item1;
+                    string why = Take(open, target[i], hasArea);
                     if (why != null) return $"triangle {i / 3} of the import, vertex {target[i]}: {why}";
                 }
                 return null;
             }
 
-            // Takes, of the wanted vertices still open at a corner, the first that accepts the found vertex.
-            string Take(List<int> open, int actual)
+            static (int, int, int) Corner(int[] places, int[] indices, int i)
             {
-                int at = cornerDifference == null ? 0 : open.FindIndex(e => cornerDifference(e, actual) == null);
+                int start = i - i % 3;
+                return (places[indices[i]], places[indices[start + (i + 1) % 3]], places[indices[start + (i + 2) % 3]]);
+            }
+
+            // Takes, of the wanted vertices still open at a corner, the first that accepts the found vertex.
+            string Take(List<int> open, int actual, bool compare)
+            {
+                int at = cornerDifference == null || !compare ? 0 : open.FindIndex(e => cornerDifference(e, actual) == null);
                 if (at < 0) return cornerDifference(open[0], actual);
                 int expected = open[at];
                 open.RemoveAt(at);
@@ -534,6 +547,43 @@ namespace SashaRX.UnityMeshLab
                             if (samePoint == null || samePoint(held[a], held[b]))
                                 return $"vertices {held[a]} and {held[b]} of the import are one vertex of the result and alike in every channel: the file keeps their points apart";
                 return null;
+            }
+        }
+
+        // One id for the positions within the Weld's reach of each other (the first seen stands for its place).
+        sealed class PositionIds
+        {
+            const float Reach = 1e-5f;
+            const float Cell = 1e-3f;
+            readonly Dictionary<(long, long, long), List<(Vector3 position, int id)>> cells = new Dictionary<(long, long, long), List<(Vector3, int)>>();
+            int count;
+
+            internal int Of(Vector3 p)
+            {
+                long x = (long)Mathf.Floor(p.x / Cell), y = (long)Mathf.Floor(p.y / Cell), z = (long)Mathf.Floor(p.z / Cell);
+                for (long dx = -1; dx <= 1; ++dx)
+                    for (long dy = -1; dy <= 1; ++dy)
+                        for (long dz = -1; dz <= 1; ++dz)
+                            if (cells.TryGetValue((x + dx, y + dy, z + dz), out var near) && Find(near, p, out int id)) return id;
+                if (!cells.TryGetValue((x, y, z), out var own))
+                {
+                    own = new List<(Vector3, int)>();
+                    cells.Add((x, y, z), own);
+                }
+                own.Add((p, count));
+                return count++;
+            }
+
+            static bool Find(List<(Vector3 position, int id)> near, Vector3 p, out int id)
+            {
+                foreach (var (position, held) in near)
+                {
+                    if (Mathf.Abs(position.x - p.x) > Reach || Mathf.Abs(position.y - p.y) > Reach || Mathf.Abs(position.z - p.z) > Reach) continue;
+                    id = held;
+                    return true;
+                }
+                id = -1;
+                return false;
             }
         }
 

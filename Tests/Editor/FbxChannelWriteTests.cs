@@ -360,6 +360,13 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(split, splitFaces, welded, weldedFaces));
             // A corner with another written value is not the result's corner.
             Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(split, splitFaces, welded, weldedFaces, (x, y) => x == 3 ? "UV0 differs" : null));
+            // A join keeps one of the points it joins: a position within the Weld's reach is the same place.
+            var near = new[] { a, b, new Vector3(1.000001f, 1), d };
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, near, weldedFaces));
+            Assert.IsFalse(FbxStructureWrite.SameWeldConnectivity(welded, weldedFaces, new[] { a, b, new Vector3(1.001f, 1), d }, weldedFaces));
+            // A triangle without area has no corner values to compare.
+            int[][] sliver = { new[] { 0, 1, 1 } };
+            Assert.IsTrue(FbxStructureWrite.SameWeldConnectivity(welded, sliver, welded, sliver, (x, y) => "differs", (x, y) => false));
         }
 
         [Test]
