@@ -95,19 +95,22 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(mesh); }
         }
 
-        // A sliver with almost no UV area but a UV length like its 3D length keeps the fixed
-        // clamp: reaching the density would stretch it far past its 3D length.
-        [Test]
-        public void SliverShell_KeepsTheFixedClamp()
+        // A UV sliver: almost no UV area, a UV length. Reaching the density by area would grow
+        // it far past its 3D length (×10 under the old clamp: a strip three UV units long became
+        // a chart 30 atlas widths long). It ends at most twice its 3D length at the density.
+        [TestCase(.4f)]
+        [TestCase(3f)]
+        public void SliverShell_EndsAtMostTwiceItsLength(float uvLength)
         {
-            var mesh = TwoQuads(new Vector2(.4f, .4f), new Vector2(.4f, 1e-7f));
+            var mesh = TwoQuads(new Vector2(.4f, .4f), new Vector2(uvLength, 1e-6f));
             try
             {
                 var uv = Flatten(mesh.uv);
                 var shells = UvShellExtractor.Extract(mesh.uv, mesh.triangles);
                 TexelDensityNormalizer.Normalize(uv, shells, mesh.triangles, mesh.vertices);
-                float length = uv.Skip(8).Where((_, i) => i % 2 == 0).Max() - uv.Skip(8).Where((_, i) => i % 2 == 0).Min();
-                Assert.That(length, Is.LessThanOrEqualTo(.4f * 10f * 1.0001f));
+                var xs = uv.Skip(8).Where((_, i) => i % 2 == 0).ToArray();
+                // Coverage budget 0.75 over two 1 m² quads: density 0.375, a 1 m edge is sqrt(0.375) long.
+                Assert.That(xs.Max() - xs.Min(), Is.LessThanOrEqualTo(2 * Math.Sqrt(.375) * 1.001));
             }
             finally { Object.DestroyImmediate(mesh); }
         }
