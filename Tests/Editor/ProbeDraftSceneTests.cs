@@ -236,24 +236,28 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(saved); }
         }
 
+        // The editor holds one untitled scene at a time: the second is opened once the first has a path.
         [Test]
-        public void TwoUntitledScenesKeepIndependentDraftsThroughInterleavedSaves()
+        public void UntitledScenesOpenedInTurnKeepIndependentDrafts()
         {
             var first = Select(b);
             Edit(first);
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, FirstPath));
             var another = NewUntitled();
             try
             {
                 var second = Select(another);
                 Assert.AreNotSame(first, second);
+                CheckFile(FirstPath);
                 Assert.IsEmpty(second.probes);
+                Assert.IsEmpty(second.deleted);
                 second.Add(Vector3.forward, "Other room");
                 tool.DraftChanged();
-                Assert.AreSame(first, Select(b));
+                CheckEdits(Select(b));
 
+                // Saved while the tab shows the other scene.
                 Assert.IsTrue(EditorSceneManager.SaveScene(another, PathB));
-                Assert.IsTrue(EditorSceneManager.SaveScene(b, FirstPath));
-                CheckFile(FirstPath);
+                CheckEdits(Select(b));
                 var restored = Select(another);
                 CollectionAssert.AreEqual(new[] { Vector3.forward }, restored.probes.Select(probe => probe.position));
                 Assert.IsEmpty(restored.deleted);
