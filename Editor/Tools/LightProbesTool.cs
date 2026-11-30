@@ -93,6 +93,8 @@ namespace SashaRX.UnityMeshLab
         ProbeRunResult result;
         // The scene the run was started in: a result is shown only there (two unsaved scenes share an empty path).
         Scene runScene;
+        // What the run was asked for: a result does not carry its settings, the report names them.
+        ProbeRunSettings runSettings;
         // The run's scene was changed since the run read it: the result is of the geometry as it was.
         bool sceneChanged;
         bool active;
@@ -219,7 +221,8 @@ namespace SashaRX.UnityMeshLab
             SetStatus("", false);
             runScene = scene;
             sceneChanged = false;
-            run = new ProbeRun(scene, Rules, state.RunSettings(), names, Lightmapping.Tetrahedralize);
+            runSettings = state.RunSettings();
+            run = new ProbeRun(scene, Rules, runSettings, names, Lightmapping.Tetrahedralize);
             Updates(Tick, true);
         }
 
@@ -505,6 +508,14 @@ namespace SashaRX.UnityMeshLab
             }
             if (EditorGUI.EndChangeCheck())
                 SceneView.RepaintAll();
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button(new GUIContent("Save Report", "Write the calculation as a text file under Library/: what was asked for, the numbers, "
+                    + "the places a room is not enclosed with the objects next to them, the openings the player cannot pass, every probe with its reason"),
+                    EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                    SaveReport();
+            }
 
             DrawProblems();
             DrawNotes();
@@ -515,6 +526,22 @@ namespace SashaRX.UnityMeshLab
                 var probe = result.Candidates[selected];
                 EditorGUILayout.HelpBox($"Selected probe: {RoleNames[(int)ProbeResultSummary.RoleOf(probe.purpose)].ToLowerInvariant()}.\n{probe.reason}\nCheck: {probe.check}",
                     MessageType.None);
+            }
+        }
+
+        // The result as a text file, shown in the file browser: what one sends along with a question about a room.
+        void SaveReport()
+        {
+            try
+            {
+                string path = ProbeRunReport.Write(result, ProbeRunReport.Lines(result, runSettings, runScene, sceneChanged));
+                SetStatus($"Report saved: {path}", false);
+                EditorUtility.RevealInFinder(path);
+            }
+            catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException)
+            {
+                UvtLog.Error($"Light Probes: the report was not written. {e.Message}");
+                SetStatus($"The report was not written: {e.Message}", true);
             }
         }
 
