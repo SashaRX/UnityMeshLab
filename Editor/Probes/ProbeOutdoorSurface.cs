@@ -26,8 +26,8 @@ namespace SashaRX.UnityMeshLab
         public float MinClearance = .15f;
         // The two probes of a node closer than this (under a low ceiling) are one probe.
         public float MinLayerGap = .5f;
-        // Floors of one lattice cell further apart than this in height are different levels (a bridge over a road): each gets
-        // its own probes.
+        // Floors of one lattice cell more than this over the lowest of their level start the next level (a bridge over a
+        // road, the top of a ramp): each level gets its own probes.
         public float LevelGap = 2f;
     }
 
@@ -162,7 +162,11 @@ namespace SashaRX.UnityMeshLab
                     Seed(triangle, settings.NavMeshReach, queue);
             cancel.ThrowIfCancellationRequested();
 
-            Seeded = queue.Count > 0;
+            // A NavMesh that is there but marks no floor (far over or under the colliders) is not the same as none: nothing is
+            // reachable then, and the note says why.
+            Seeded = navMesh != null && navMesh.Count > 0;
+            if (Seeded && queue.Count == 0)
+                Notes.Add("The NavMesh of the region lies on no floor found by the colliders: nothing counts as reachable.");
             if (!Seeded)
             {
                 for (int i = 0; i < Spans.Length; i++)
@@ -210,12 +214,22 @@ namespace SashaRX.UnityMeshLab
                     if (u < 0f || v < 0f || w < 0f)
                         continue;
                     p.y = triangle.a.y * u + triangle.b.y * v + triangle.c.y * w;
-                    int span = SpanAt(p, reach);
-                    if (span < 0 || Spans[span].reachable)
-                        continue;
-                    Spans[span].reachable = true;
-                    queue.Enqueue(span);
+                    SeedAt(p, reach, queue);
                 }
+            // A triangle narrower than a column may cover no centre: the columns under its corners and its middle are marked too.
+            SeedAt(triangle.a, reach, queue);
+            SeedAt(triangle.b, reach, queue);
+            SeedAt(triangle.c, reach, queue);
+            SeedAt(triangle.Center, reach, queue);
+        }
+
+        private void SeedAt(Vector3 point, float reach, Queue<int> queue)
+        {
+            int span = SpanAt(point, reach);
+            if (span < 0 || Spans[span].reachable)
+                return;
+            Spans[span].reachable = true;
+            queue.Enqueue(span);
         }
 
         // A wall, a fence or a railing thinner than a column stands between two columns' rays: looked for along the step itself,
@@ -232,7 +246,8 @@ namespace SashaRX.UnityMeshLab
         private static float Cross(Vector3 a, Vector3 b) => a.z * b.x - a.x * b.z;
 
         // A step from one floor to the next column's: the height may differ from where the slope of either floor leads by the
-        // step height, and the two must share room to stand.
+        // step height, and nothing may stand in the way. Each floor has room to stand by itself; what hangs between the two
+        // is found by the upper ray of Walled, which follows the slope.
         private void Spread(ProbeGeometryIndex colliders, int from, int fromColumn, int column, ProbeOutdoorSettings settings, Queue<int> queue)
         {
             var a = Spans[from];
@@ -246,8 +261,6 @@ namespace SashaRX.UnityMeshLab
                 float rise = b.floor - a.floor;
                 float bySlopeA = -(a.normal.x * dx + a.normal.z * dz) / a.normal.y, bySlopeB = -(b.normal.x * dx + b.normal.z * dz) / b.normal.y;
                 if (Mathf.Min(Mathf.Abs(rise - bySlopeA), Mathf.Abs(rise - bySlopeB)) > settings.StepHeight)
-                    continue;
-                if (Mathf.Min(a.ceiling, b.ceiling) - Mathf.Max(a.floor, b.floor) < settings.PoseHeight)
                     continue;
                 start.y = a.floor;
                 end.y = b.floor;

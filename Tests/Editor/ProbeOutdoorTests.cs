@@ -193,6 +193,60 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void RampBetweenTwoLevelsInOneCellDoesNotJoinThem()
+        {
+            var settings = new ProbeOutdoorSettings { MaxSlope = 60f };
+            var scene = Ground(out int ground);
+            // A deck over the western half of the cell of the node at (24, 24) and a ramp from the ground up to it in the eastern.
+            scene.Box(new Vector3(20f, 4f, 20f), new Vector3(24f, 4.3f, 28f), ground);
+            scene.Quad(new Vector3(28f, 0f, 20f), new Vector3(24f, 4.3f, 20f), new Vector3(24f, 4.3f, 28f), new Vector3(28f, 0f, 28f), ground);
+            var surface = Build(scene, settings: settings);
+            var inCell = ProbeOutdoorLattice.Generate(surface, null, settings, CancellationToken.None)
+                .Where(probe => Mathf.Abs(probe.position.x - 24f) < 4f && Mathf.Abs(probe.position.z - 24f) < 4f).ToList();
+            Assert.IsTrue(inCell.Any(probe => Mathf.Abs(probe.position.y - settings.LowHeight) < .05f), "over the ground");
+            Assert.IsTrue(inCell.Any(probe => Mathf.Abs(probe.position.y - (4.3f + settings.LowHeight)) < .05f), "over the deck");
+        }
+
+        [Test]
+        public void HighProbeUnderAHangingModelMovesThePairToAFreePlace()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out _);
+            var surface = Build(scene, settings: settings);
+            // A sign the colliders do not know of hangs over the node at (16, 16), where the upper probe would stand.
+            int sign = scene.Source("", false, "Sign", 1f, 1f);
+            scene.Box(new Vector3(15.6f, 2.1f, 15.6f), new Vector3(16.4f, 2.9f, 16.4f), sign);
+            var probes = ProbeOutdoorLattice.Generate(surface, scene.Build(), settings, CancellationToken.None);
+            Assert.IsTrue(probes.All(probe => probe.status == ProbeCandidateStatus.Accepted));
+            Assert.AreEqual(6 * 6 * 2, probes.Count);
+            Assert.IsFalse(probes.Any(probe => Mathf.Abs(probe.position.x - 16f) < .4f && Mathf.Abs(probe.position.z - 16f) < .4f));
+        }
+
+        [Test]
+        public void NavMeshNarrowerThanAColumnStillSeedsAndOneOffTheFloorsSeedsNothing()
+        {
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(10f, 4f, 10f), new Vector3(30f, 4.3f, 30f), ground);
+            // A strip between two columns' centres, x 5.1..5.2.
+            Vector3 a = new Vector3(5.1f, 0f, 3.1f), b = new Vector3(5.1f, 0f, 3.4f), c = new Vector3(5.2f, 0f, 3.4f);
+            var strip = Build(scene, new List<ProbeTriangle> { new ProbeTriangle(a, b, c, Vector3.up, 0, false) });
+            Assert.IsTrue(strip.Seeded);
+            Assert.IsTrue(Reachable(strip, new Vector3(35f, 0f, 35f)));
+            Assert.IsFalse(Reachable(strip, new Vector3(20f, 4.3f, 20f)), "the bridge is not reached from the ground");
+
+            var lost = Build(scene, NavMesh(40f, 8f));
+            Assert.IsTrue(lost.Seeded);
+            Assert.AreEqual(0, lost.ReachableCount);
+            Assert.AreEqual(1, lost.Notes.Count);
+        }
+
+        [Test]
+        public void NavMeshCaptureOfASceneWithoutOneIsEmpty()
+        {
+            Assert.AreEqual(0, ProbeNavMeshCapture.Capture(new Bounds(new Vector3(0f, -5000f, 0f), Vector3.one)).Count);
+        }
+
+        [Test]
         public void TooManyColumnsIsRefused()
         {
             var scene = Ground(out _);

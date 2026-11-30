@@ -43,7 +43,9 @@ namespace SashaRX.UnityMeshLab
                 int first = 0;
                 for (int i = 1; i <= byHeight.Count; i++)
                 {
-                    if (i < byHeight.Count && surface.Spans[byHeight[i]].floor - surface.Spans[byHeight[i - 1]].floor <= settings.LevelGap)
+                    // Measured from the level's lowest floor, not from the floor before: a ramp between two levels in one cell
+                    // must not chain them into one.
+                    if (i < byHeight.Count && surface.Spans[byHeight[i]].floor - surface.Spans[byHeight[first]].floor <= settings.LevelGap)
                         continue;
                     Place(surface, geometry, settings, node, byHeight.GetRange(first, i - first), columnOf, candidates);
                     first = i;
@@ -57,7 +59,7 @@ namespace SashaRX.UnityMeshLab
             List<int> level, int[] columnOf, List<ProbeCandidate> candidates)
         {
             float Distance(int span) { var c = surface.ColumnCenter(columnOf[span]); return (c.x - node.x) * (c.x - node.x) + (c.z - node.z) * (c.z - node.z); }
-            ProbeCandidate blocked = null;
+            ProbeCandidate blocked = null, lowOnly = null, highBlocked = null;
             foreach (int index in level.OrderBy(Distance).ThenBy(i => surface.Spans[i].floor))
             {
                 var span = surface.Spans[index];
@@ -71,18 +73,37 @@ namespace SashaRX.UnityMeshLab
                     blocked = blocked ?? low;
                     continue;
                 }
-                candidates.Add(low);
                 float highY = Mathf.Min(settings.HighHeight, room);
                 if (highY - (low.position.y - span.floor) < settings.MinLayerGap)
+                {
+                    candidates.Add(low);
                     return;
+                }
                 var high = Make(ground + Vector3.up * highY, ProbeCandidatePurpose.OutdoorHigh,
                     float.IsPositiveInfinity(span.ceiling) ? "Lattice of the open space, over the player's head" : "Lattice of the open space, under what is overhead",
                     geometry, settings);
+                if (high.status == ProbeCandidateStatus.Rejected)
+                {
+                    // A model hangs over this place: the pair goes to the next place free at both heights.
+                    if (lowOnly == null)
+                    {
+                        lowOnly = low;
+                        highBlocked = high;
+                    }
+                    continue;
+                }
+                candidates.Add(low);
                 candidates.Add(high);
                 return;
             }
-            // Kept as a rejected candidate, so the debug view and the report can say why a cell has no probe.
-            if (blocked != null)
+            // No place free at both heights: the low probe alone where it stood free. What was rejected is kept, so the debug
+            // view and the report can say why a cell has a probe less.
+            if (lowOnly != null)
+            {
+                candidates.Add(lowOnly);
+                candidates.Add(highBlocked);
+            }
+            else if (blocked != null)
                 candidates.Add(blocked);
         }
 
