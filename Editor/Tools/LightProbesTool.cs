@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -1028,13 +1029,19 @@ namespace SashaRX.UnityMeshLab
         int overlapVersion = -1;
         LightProbeGroup overlapTarget;
         string draftMessage = "";
-        bool draftMessageIsError, editDraft, saveScheduled, saveFailed;
+        bool draftMessageIsError, editDraft, saveScheduled;
+        double overlapAt;
+
+        // The saved path and retry belong to the editor session. Only visible tabs are held by the event handlers.
+        static readonly HashSet<LightProbesTool> activeDraftTabs = new HashSet<LightProbesTool>();
         // Drafts whose file could not be written, the current one or one of a scene already left: kept until a retry writes them.
-        readonly List<ProbeDraft> unsaved = new List<ProbeDraft>();
-        double retryAt, overlapAt;
-        // The draft of an unsaved scene that is open but not the active one.
-        ProbeDraft pathless;
-        Scene pathlessScene;
+        static readonly List<ProbeDraft> unsaved = new List<ProbeDraft>();
+        static double retryAt;
+        // Keep the last path until sceneClosed. Saved, inactive drafts can still be released to disk.
+        static readonly Dictionary<Scene, string> scenePaths = new Dictionary<Scene, string>();
+        // The first write at a new scene path must never replace a draft another writer already owns.
+        static readonly HashSet<ProbeDraft> firstWrites = new HashSet<ProbeDraft>();
+        static readonly Dictionary<Scene, ProbeDraft> untitledDrafts = new Dictionary<Scene, ProbeDraft>();
 
         // Undo's callback is a static delegate: the tab joins and leaves it here.
         static void UndoRedo(Undo.UndoRedoCallback callback, bool on)
@@ -1045,89 +1052,145 @@ namespace SashaRX.UnityMeshLab
 
         void ActivateDraft()
         {
+            activeDraftTabs.Add(this);
             UndoRedo(OnUndoRedo, true);
             ReplaceDraft(SceneManager.GetActiveScene());
         }
 
         void DeactivateDraft()
         {
+            activeDraftTabs.Remove(this);
             UndoRedo(OnUndoRedo, false);
             editDraft = false;
-            // An unsaved scene's draft has no file: it stays here for the tab's return to the same scene.
-            if (draft != null && string.IsNullOrEmpty(draft.scenePath))
-                return;
             var held = draft;
             draft = null;
-            LetGo(held);
+            saveScheduled = false;
+            SaveAndReleaseIfHidden(held); // A pathless draft stays in untitledDrafts until its scene is saved or closed.
         }
 
         // A draft the tab no longer shows: written and destroyed, or, when its file cannot be written now, kept for the retry.
-        void LetGo(ProbeDraft old)
+        static void SaveAndReleaseIfHidden(ProbeDraft old)
         {
-            if (old != null && SaveDraft(old))
+            if (SaveDraft(old) && old != null && !activeDraftTabs.Any(tab => tab.draft == old))
                 UnityEngine.Object.DestroyImmediate(old);
         }
 
-        // The draft of the scene at this path; the one held is saved and let go when it is another scene's.
-        void ReplaceDraft(Scene scene)
+        static ProbeDraft WaitingAt(string path) => unsaved.Find(waiting => waiting != null && waiting.scenePath == path);
+
+        static IEnumerable<LightProbesTool> Viewing(Scene scene) =>
+            activeDraftTabs.Where(tab => tab.draft != null && tab.draftScene == scene);
+
+        static void SetViewedDraft(IEnumerable<LightProbesTool> tabs, ProbeDraft replacement)
+        {
+            foreach (var tab in tabs)
+            {
+                tab.draft = replacement;
+                tab.saveScheduled = false;
+            }
+        }
+
+        // A draft waiting for its file or already on disk at this scene path.
+        static bool HasDraftAt(string path) =>
+            WaitingAt(path) != null || System.IO.File.Exists(ProbeDraft.PathFor(ProbeDraft.Folder, path));
+
+        // The draft that goes to a scene's new path: its own copy of one still waiting for the old path's file,
+        // the one held, or the old path's file.
+        static ProbeDraft DraftFollowing(ProbeDraft held, ProbeDraft pending, string previous)
+        {
+            if (pending == null)
+                return held != null ? held : ProbeDraft.Load(previous);
+            // A and B must retry independent snapshots, including edits made to B after this save.
+            var copy = UnityEngine.Object.Instantiate(pending);
+            copy.hideFlags = HideFlags.DontSave;
+            return copy;
+        }
+
+        static void OnSceneSaved(Scene scene)
         {
             string path = scene.path;
-            if (draft != null && draft.scenePath == path && draftScene == scene)
+            if (string.IsNullOrEmpty(path) || !scenePaths.TryGetValue(scene, out var previous) || path == previous)
                 return;
-            // The unsaved scene was saved: its draft goes with it to the file of the new path.
-            if (draft != null && draftScene == scene && string.IsNullOrEmpty(draft.scenePath))
+
+            scenePaths[scene] = path;
+            untitledDrafts.Remove(scene, out var source);
+            var views = Viewing(scene).ToArray();
+            if (views.Length > 0)
             {
-                draft.scenePath = path;
-                SaveDraft(draft);
+                source = views[0].draft;
+                // Flush the source before following the new path if a UI edit hasn't reached its delayed write yet.
+                if (!string.IsNullOrEmpty(previous) && views.Any(tab => tab.saveScheduled))
+                    SaveDraft(source);
+            }
+            var pendingSource = WaitingAt(previous);
+            if (!string.IsNullOrEmpty(previous) && HasDraftAt(path))
+            {
+                // B already has a draft. Leave both files in place and select B on the next draw.
+                SetViewedDraft(views, null);
+                if (source != null && source != pendingSource)
+                    UnityEngine.Object.DestroyImmediate(source);
                 return;
             }
+
+            source = DraftFollowing(source, pendingSource, previous);
+            source.scenePath = path;
+            firstWrites.Add(source);
+            SetViewedDraft(views, source);
+            SaveAndReleaseIfHidden(source);
+        }
+
+        static void OnSceneClosed(Scene scene)
+        {
+            if (!scenePaths.Remove(scene))
+                return;
+            if (scenePaths.Count == 0)
+            {
+                EditorSceneManager.sceneSaved -= OnSceneSaved;
+                EditorSceneManager.sceneClosed -= OnSceneClosed;
+            }
+            untitledDrafts.Remove(scene, out var untitled);
+            var views = Viewing(scene).ToArray();
+            var closing = views.FirstOrDefault()?.draft;
+            SetViewedDraft(views, null);
+            if (untitled != null)
+                UnityEngine.Object.DestroyImmediate(untitled);
+            else
+                SaveAndReleaseIfHidden(closing);
+        }
+
+        static ProbeDraft GetSceneDraft(Scene scene)
+        {
+            string path = scene.path;
+            if (!scenePaths.ContainsKey(scene))
+            {
+                if (scenePaths.Count == 0)
+                {
+                    EditorSceneManager.sceneSaved += OnSceneSaved;
+                    EditorSceneManager.sceneClosed += OnSceneClosed;
+                }
+                scenePaths.Add(scene, path);
+            }
+            if (!string.IsNullOrEmpty(path))
+                return Viewing(scene).FirstOrDefault()?.draft ?? WaitingAt(path) ?? ProbeDraft.Load(path);
+            if (!untitledDrafts.TryGetValue(scene, out var held))
+            {
+                held = ProbeDraft.Create(path);
+                untitledDrafts.Add(scene, held);
+            }
+            return held;
+        }
+
+        internal ProbeDraft ReplaceDraft(Scene scene)
+        {
+            OnSceneSaved(scene); // A draw can also observe a changed path before the save callback.
+            if (draft != null && draftScene == scene && draft.scenePath == scene.path)
+                return draft;
             var old = draft;
-            var oldScene = draftScene;
             draft = null;
             draftScene = scene;
             SetDraftMessage("", false);
-            // A draft set aside for an unsaved scene that is gone has nowhere to go back to.
-            if (pathless != null && !pathlessScene.isLoaded)
-            {
-                UnityEngine.Object.DestroyImmediate(pathless);
-                pathless = null;
-            }
-            // The scene of the draft set aside was saved meanwhile: the draft has a file now and frees the place.
-            if (pathless != null && pathlessScene != scene && !string.IsNullOrEmpty(pathlessScene.path))
-            {
-                pathless.scenePath = pathlessScene.path;
-                LetGo(pathless);
-                pathless = null;
-            }
-            // An unsaved scene still open (another scene became the active one) keeps its draft here: it has no file to wait in.
-            if (old != null && string.IsNullOrEmpty(old.scenePath) && oldScene.isLoaded && pathless == null)
-            {
-                pathless = old;
-                pathlessScene = oldScene;
-            }
-            else
-            {
-                // A change waiting for its delayed save belongs to the old scene's draft: written now, before it is gone.
-                LetGo(old);
-            }
-            // The delayed save still waiting was the old draft's: a change to the new one asks for its own.
+            SaveAndReleaseIfHidden(old);
             saveScheduled = false;
-            if (pathless != null && pathlessScene == scene)
-            {
-                // Back to the unsaved scene, or to the scene it became when it was saved meanwhile.
-                draft = pathless;
-                pathless = null;
-                if (draft.scenePath != path)
-                {
-                    draft.scenePath = path;
-                    SaveDraft(draft);
-                }
-            }
-            // The scene's draft may be one still waiting for its file: the edits are there, not on disk.
-            if (draft == null)
-                draft = unsaved.Find(waiting => waiting != null && !string.IsNullOrEmpty(path) && waiting.scenePath == path);
-            if (draft == null)
-                draft = ProbeDraft.Load(path);
+            draft = GetSceneDraft(scene);
             draftSelection.Clear();
             draftIssues.Clear();
             issuesVersion = -1;
@@ -1136,6 +1199,7 @@ namespace SashaRX.UnityMeshLab
             writeTarget = null;
             // The findings are of the scene that was open.
             dark = null;
+            return draft;
         }
 
         void OnUndoRedo()
@@ -1146,7 +1210,7 @@ namespace SashaRX.UnityMeshLab
             DraftChanged();
         }
 
-        void DraftChanged()
+        internal void DraftChanged()
         {
             draftSelection.RemoveAll(index => index < 0 || index >= draft.probes.Count);
             // One write per editor tick, not one per drag frame.
@@ -1157,6 +1221,9 @@ namespace SashaRX.UnityMeshLab
                 var changed = draft;
                 Later(() =>
                 {
+                    // Switching drafts already parked the edit, wrote it, or handed it to RetrySave.
+                    if (!saveScheduled || changed == null || changed != draft)
+                        return;
                     saveScheduled = false;
                     SaveDraft(changed);
                 });
@@ -1167,49 +1234,67 @@ namespace SashaRX.UnityMeshLab
 
         // A file held by another program (an antivirus, a sync client) must not lose the edit or throw out of the editor
         // loop: the draft stays in memory, the tab says so, and the write is tried again every few seconds.
-        // False when the file could not be written: the draft is then on the retry list and must stay alive.
-        bool SaveDraft(ProbeDraft changed)
+        // A pathless draft stays with its scene; a failed file write stays on the retry list.
+        static bool SaveDraft(ProbeDraft changed)
         {
             if (changed == null)
                 return true;
+            if (string.IsNullOrEmpty(changed.scenePath))
+                return false;
             bool saved = false;
             try
             {
-                changed.Save();
+                bool adopted = WriteDraftFile(changed);
                 saved = true;
-                unsaved.Remove(changed);
-                if (saveFailed && unsaved.Count == 0)
+                bool retried = unsaved.Remove(changed);
+                if (!adopted)
                 {
-                    saveFailed = false;
-                    SetDraftMessage("Draft saved.", false);
+                    SetViewedDraft(activeDraftTabs.Where(tab => tab.draft == changed), null);
+                    UnityEngine.Object.DestroyImmediate(changed);
                 }
+                if (retried && unsaved.Count == 0)
+                    foreach (var tab in activeDraftTabs)
+                        tab.SetDraftMessage("Draft saved.", false);
             }
             catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException)
             {
-                if (!saveFailed)
+                if (unsaved.Count == 0)
                     UvtLog.Warn($"Light probes: the draft was not saved to {changed.FilePath}: {error.Message}. Trying again every {SaveRetrySeconds:0} s.");
-                saveFailed = true;
-                SetDraftMessage($"Draft not saved: {changed.FilePath} is in use ({error.Message}). The edits are in memory; the write is tried again every {SaveRetrySeconds:0} s.", true);
+                foreach (var tab in activeDraftTabs)
+                    tab.SetDraftMessage($"Draft not saved: {changed.FilePath} is in use ({error.Message}). The edits are in memory; the write is tried again every {SaveRetrySeconds:0} s.", true);
                 if (!unsaved.Contains(changed))
                     unsaved.Add(changed);
                 retryAt = EditorApplication.timeSinceStartup + SaveRetrySeconds;
                 Updates(RetrySave, true);
             }
-            RequestRepaint?.Invoke();
+            foreach (var tab in activeDraftTabs)
+                tab.RequestRepaint?.Invoke();
             return saved;
         }
 
-        void RetrySave()
+        // False means the destination already has its own draft and the incoming edit has been put aside.
+        static bool WriteDraftFile(ProbeDraft changed)
+        {
+            if (!firstWrites.Contains(changed))
+            {
+                changed.Save();
+                return true;
+            }
+            var owner = WaitingAt(changed.scenePath);
+            bool adopted = (owner == null || owner == changed) && changed.TrySaveNew();
+            if (!adopted)
+                changed.SaveIncoming();
+            firstWrites.Remove(changed);
+            return adopted;
+        }
+
+        static void RetrySave()
         {
             if (EditorApplication.timeSinceStartup < retryAt)
                 return;
             Updates(RetrySave, false);
             foreach (var waiting in unsaved.ToArray())
-            {
-                // Saved at last: a draft the tab no longer shows has nothing left to wait for.
-                if (SaveDraft(waiting) && waiting != draft && waiting != null)
-                    UnityEngine.Object.DestroyImmediate(waiting);
-            }
+                SaveAndReleaseIfHidden(waiting);
             unsaved.RemoveAll(waiting => waiting == null);
         }
 
