@@ -49,7 +49,7 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
-        // ТЗ п. 6.1: a closed door gets pairs on both sides of its leaf; the side that is not analysed (room B) is rejected with a reason.
+        // spec §6.1: a closed door gets pairs on both sides of its leaf; the side that is not analysed (room B) is rejected with a reason.
         [TestCaseSource(nameof(Worlds))]
         // The user's decision: a static door never opens, so for the light it is a wall; no pairs, one rejected record says why.
         public void StaticClosedDoorGetsNoPairs(Matrix4x4 world)
@@ -104,7 +104,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var portal = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None)
                 .Where(candidate => candidate.portal >= 0).ToList();
             Assert.IsNotEmpty(portal);
-            Assert.IsTrue(portal.All(candidate => candidate.reason.Contains("закрыт")));
+            Assert.IsTrue(portal.All(candidate => candidate.reason.Contains("closed")));
             Assert.IsTrue(portal.Any(candidate => candidate.zone == "Area_A" && candidate.status == ProbeCandidateStatus.Accepted));
             Assert.IsTrue(portal.Where(candidate => candidate.zone == "Area_B").All(candidate => candidate.status == ProbeCandidateStatus.Rejected),
                 "Room B is not reachable when only A is selected");
@@ -218,7 +218,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var scene = ProbeTestGeometry.Rooms(world, table: false, bedAndBench: true);
             var candidates = ProbeCandidateGenerator.Run(Space(scene, false), scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
             var inverse = world.inverse;
-            var joint = candidates.Where(candidate => candidate.check != null && candidate.check.StartsWith("Стык")).ToList();
+            var joint = candidates.Where(candidate => candidate.check != null && candidate.check.StartsWith("Joint")).ToList();
             string all = string.Join("\n", candidates.Where(candidate => candidate.reason != null && (candidate.reason.Contains("Bed") || candidate.reason.Contains("Bench")))
                 .Select(candidate => $"{candidate.purpose} {candidate.status} {inverse.MultiplyPoint3x4(candidate.position):F2} {candidate.check} | {candidate.reason}"));
 

@@ -5,13 +5,13 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
-    // Stage 5 parameters (ТЗ пп. 8–10).
+    // Stage 5 parameters (spec §8–10).
     internal sealed class ProbeLayoutSettings
     {
         // Compatible supports (same zone, in sight, close in height) closer than this in plan merge into the higher-priority one.
         public float MergeRadius = .6f;
         public float MergeHeightBand = .35f;
-        // Isolation: weight of probes behind a wall allowed at a use point (п. 9.1).
+        // Isolation: weight of probes behind a wall allowed at a use point (§9.1).
         public float LeakThreshold = .1f;
         public float[] UseHeights = { .5f, 1f, 1.5f };
         public float UseSpacing = .5f;
@@ -20,7 +20,7 @@ namespace SashaRX.UnityMeshLab
         public int Iterations = 5;
         public int FixesPerIteration = 8;
         public float FixSeparation = 1f;
-        // Isolation columns along a wall stand in slots of this step (п. 10), half of it where a slot is already taken.
+        // Isolation columns along a wall stand in slots of this step (§10), half of it where a slot is already taken.
         public float WallPairStep = 1.5f;
         public int MaxAdded = 40;
         // An isolation fix stays only if it lowered its point's behind-the-wall weight by at least this share (or below the
@@ -41,7 +41,7 @@ namespace SashaRX.UnityMeshLab
         public float OptimizeError = .2f;
         // Diagnostics: a tetrahedron whose longest edge is this many times its inradius is reported as stretched (regular ≈ 4.9).
         public float StretchedRatio = 20f;
-        // Redundancy (п. 8): a probe whose SH L2 openness the others predict within this RMS error (over the sphere) is removable.
+        // Redundancy (§8): a probe whose SH L2 openness the others predict within this RMS error (over the sphere) is removable.
         public float RedundancyError = .2f;
         public int DescriptorRays = 64;
         public float DescriptorRange = 2f;
@@ -83,8 +83,8 @@ namespace SashaRX.UnityMeshLab
         public List<string> Notes = new List<string>();
     }
 
-    // Stage 5: thinning of compatible supports (п. 8), then coverage and isolation measured on Unity's own tetrahedralization
-    // at the points where dynamic objects are lit (п. 9), adding a probe only for a concrete problem. Runs on the main thread:
+    // Stage 5: thinning of compatible supports (§8), then coverage and isolation measured on Unity's own tetrahedralization
+    // at the points where dynamic objects are lit (§9), adding a probe only for a concrete problem. Runs on the main thread:
     // Lightmapping.Tetrahedralize is an editor call (passed in, so tests can use the same one).
     internal static class ProbeLayout
     {
@@ -101,7 +101,7 @@ namespace SashaRX.UnityMeshLab
             return report;
         }
 
-        // ТЗ п. 9 on a given set (an edited draft): coverage and isolation at the use points, nothing added or removed. probes:
+        // spec §9 on a given set (an edited draft): coverage and isolation at the use points, nothing added or removed. probes:
         // the set as Accepted candidates, plus the neighbours' Context ones from the calculation.
         public static ProbeLayoutReport Measure(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, List<ProbeCandidate> probes,
             ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
@@ -114,7 +114,7 @@ namespace SashaRX.UnityMeshLab
             return report;
         }
 
-        // п. 9 at given use points with only the geometry: the final check of an assembled set, where the room's space was
+        // §9 at given use points with only the geometry: the final check of an assembled set, where the room's space was
         // analysed in an earlier pass and only its use points and door leaves were kept. Probes are taken as they are.
         public static ProbeLayoutReport MeasureAt(IEnumerable<ProbeUsePoint> points, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ICollection<string> doorLeaves,
             List<ProbeCandidate> probes, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
@@ -130,7 +130,7 @@ namespace SashaRX.UnityMeshLab
             return report;
         }
 
-        // п. 9.1: the shell and glass, and whatever fills an opening closed for the player (a door leaf that is furniture is
+        // §9.1: the shell and glass, and whatever fills an opening closed for the player (a door leaf that is furniture is
         // furniture by class, but it separates the rooms like a wall).
         private static Func<int, bool> Barrier(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeLayoutReport report)
         {
@@ -150,17 +150,17 @@ namespace SashaRX.UnityMeshLab
         {
             var barrier = Barrier(space, sources, report);
             var selected = new HashSet<string>(space.Zones.Where(zone => zone.selected).Select(zone => zone.name));
-            // The far side of an opening of a selected zone belongs to the result (п. 6.1); everything else outside them is context.
+            // The far side of an opening of a selected zone belongs to the result (§6.1); everything else outside them is context.
             bool Outside(ProbeCandidate candidate) => !selected.Contains(candidate.zone) && (candidate.pair < 0 || !selected.Contains(candidates[candidate.pair].zone));
             foreach (var candidate in candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && Outside(candidate)))
             {
                 candidate.status = ProbeCandidateStatus.Context;
-                candidate.check = "Соседняя зона: участвует в проверке тетраэдров вместо её будущих проб, в результат не входит";
+                candidate.check = "A neighbouring zone: takes part in the tetrahedra check in place of its future probes, not part of the result";
                 report.Context++;
             }
             report.Merged = Merge(geometry, candidates, settings);
             report.Points = UsePoints(space, geometry, settings);
-            yield return "Точки использования";
+            yield return "Use points";
 
             int added = 0;
             var pending = new List<(ProbeUsePoint point, float before, List<ProbeCandidate> probes)>();
@@ -172,7 +172,7 @@ namespace SashaRX.UnityMeshLab
                     problems = Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
                 // Next to a point given up the cause is the same wall: no new columns there either.
                 problems = problems.Where(problem => givenUp.All(point => (point.position - problem.point.position).magnitude >= settings.FixSeparation)).ToList();
-                yield return $"Покрытие и изоляция, проход {report.Iterations}: проблемных точек {problems.Count}";
+                yield return $"Coverage and isolation, pass {report.Iterations}: problem points {problems.Count}";
                 if (problems.Count == 0 || added >= settings.MaxAdded)
                     break;
                 int fixedNow = 0;
@@ -183,7 +183,7 @@ namespace SashaRX.UnityMeshLab
                         break;
                     var groups = isolation
                         ? IsolationProbes(space, geometry, barrier, candidates, point, candidateSettings, settings)
-                        : new[] { new[] { new ProbeCandidate { position = point.position, found = point.position, purpose = ProbeCandidatePurpose.Coverage, reason = "Покрытие: точка использования вне оболочки проб" } } };
+                        : new[] { new[] { new ProbeCandidate { position = point.position, found = point.position, purpose = ProbeCandidatePurpose.Coverage, reason = "Coverage: a use point outside the hull of the probes" } } };
                     // The first group that places anything wins: a wall column (low and high), else a single fallback probe.
                     foreach (var group in groups)
                     {
@@ -199,7 +199,7 @@ namespace SashaRX.UnityMeshLab
                             }
                             if (TooClose(geometry, candidates, probe, candidateSettings))
                             {
-                                lastRefusal = $"{point.position:F2}: ближе {candidateSettings.MinSpacing:0.00} м к принятой пробе";
+                                lastRefusal = $"{point.position:F2}: closer than {candidateSettings.MinSpacing:0.00} m to an accepted probe";
                                 continue;
                             }
                             candidates.Add(probe);
@@ -218,7 +218,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (fixedNow == 0)
                 {
-                    report.Notes.Add("Остались проблемы, которые нельзя исправить добавлением пробы (нет допустимого места рядом)" + (lastRefusal != null ? $"; последний отказ {lastRefusal}." : "."));
+                    report.Notes.Add("Problems are left that adding a probe cannot fix (no valid place nearby)" + (lastRefusal != null ? $"; the last refusal: {lastRefusal}." : "."));
                     break;
                 }
             }
@@ -228,9 +228,9 @@ namespace SashaRX.UnityMeshLab
                 TakeBackUseless(pending, givenUp, report, settings);
             }
             if (givenUp.Count > 0)
-                report.Notes.Add($"Изоляция не исправляется пробами у {givenUp.Count} точек: добавленные пробы почти не снижали вес из-за стены и сняты (точки — в списке проблем).");
+                report.Notes.Add($"Isolation is not fixed by probes at {givenUp.Count} points: the added probes hardly lowered the weight from behind the wall and were removed (the points are in the list of problems).");
             if (added >= settings.MaxAdded)
-                report.Notes.Add($"Достигнут лимит добавленных проб ({settings.MaxAdded}); оставшиеся проблемы — в отчёте, а не новыми пробами.");
+                report.Notes.Add($"The limit of added probes is reached ({settings.MaxAdded}); the problems left are reported, not met with new probes.");
 
             foreach (string step in Thin(space, geometry, barrier, candidates, report, settings, tetrahedralize))
                 yield return step;
@@ -240,10 +240,10 @@ namespace SashaRX.UnityMeshLab
                 yield return step;
             Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out var tetrahedra);
             Diagnose(geometry, barrier, tetrahedra, report, settings);
-            yield return "Итоговая проверка";
+            yield return "Final check";
         }
 
-        // ТЗ п. 8: only a removable probe goes (a mid-edge probe or one added by the checks), for an earlier accepted one that
+        // spec §8: only a removable probe goes (a mid-edge probe or one added by the checks), for an earlier accepted one that
         // sees it, in one zone and at a similar height. Supports of elements — corners, openings, protrusions — all stay.
         private static int Merge(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeLayoutSettings settings)
         {
@@ -263,7 +263,7 @@ namespace SashaRX.UnityMeshLab
                         continue;
                     if (!geometry.Visible(kept.position, candidate.position))
                         continue;
-                    ProbeCandidateGenerator.Reject(candidate, $"Объединена с #{i} ({kept.purpose}, {delta.magnitude:0.00} м): та же зона, видимость, высота");
+                    ProbeCandidateGenerator.Reject(candidate, $"Merged with #{i} ({kept.purpose}, {delta.magnitude:0.00} m): the same zone, in sight, at its height");
                     merged++;
                     break;
                 }
@@ -336,7 +336,7 @@ namespace SashaRX.UnityMeshLab
             report.MaxLeak = report.MeanLeak = 0f;
             if (accepted.Count < 4)
             {
-                report.Notes.Add("Меньше четырёх проб: тетраэдров нет.");
+                report.Notes.Add("Fewer than four probes: no tetrahedra.");
                 foreach (var point in report.Points)
                 {
                     point.inside = false;
@@ -393,10 +393,10 @@ namespace SashaRX.UnityMeshLab
             return problems;
         }
 
-        // ТЗ п. 8, second step: a probe is redundant when the others already predict it. Its descriptor (distance to geometry in
+        // spec §8, second step: a probe is redundant when the others already predict it. Its descriptor (distance to geometry in
         // fixed directions, a cheap stand-in for how light changes around it) interpolated over Unity's tetrahedralization of the
         // remaining probes must be close to its own, and without it no use point may fall outside the hull or above the
-        // behind-the-wall threshold. Only removable probes are considered (п. 8: a needed support never goes). Least error
+        // behind-the-wall threshold. Only removable probes are considered (§8: a needed support never goes). Least error
         // first, ties by candidate order: deterministic.
         private static IEnumerable<string> Thin(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, Func<int, bool> barrier, List<ProbeCandidate> candidates, ProbeLayoutReport report,
             ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
@@ -417,8 +417,8 @@ namespace SashaRX.UnityMeshLab
                 if (first)
                 {
                     var sorted = errors.Select(entry => entry.error).OrderBy(error => error).ToList();
-                    report.Notes.Add($"Ошибка предсказания до разрежения ({sorted.Count} проб): 25% ≤ {Percentile(sorted, .25f):0.000}, 50% ≤ {Percentile(sorted, .5f):0.000}, " +
-                        $"75% ≤ {Percentile(sorted, .75f):0.000}; вне оболочки остальных {sorted.Count(float.IsPositiveInfinity)}.");
+                    report.Notes.Add($"Prediction error before thinning ({sorted.Count} probes): 25% ≤ {Percentile(sorted, .25f):0.000}, 50% ≤ {Percentile(sorted, .5f):0.000}, " +
+                        $"75% ≤ {Percentile(sorted, .75f):0.000}; outside the hull of the others {sorted.Count(float.IsPositiveInfinity)}.");
                 }
                 var order = errors
                     .Where(entry => entry.error <= settings.RedundancyError)
@@ -427,7 +427,7 @@ namespace SashaRX.UnityMeshLab
                 for (int attempt = 0; attempt < order.Count; attempt++)
                 {
                     var candidate = order[attempt];
-                    yield return $"Разрежение: проба {attempt + 1} из {order.Count}";
+                    yield return $"Thinning: probe {attempt + 1} of {order.Count}";
                     float error = Error(candidate);
                     if (error > settings.RedundancyError)
                         continue;
@@ -439,18 +439,18 @@ namespace SashaRX.UnityMeshLab
                         blocked++;
                         continue;
                     }
-                    ProbeCandidateGenerator.Reject(candidate, $"Избыточна: остальные пробы предсказывают её окружение (ошибка {error:0.000}), покрытие и изоляция не ухудшаются");
+                    ProbeCandidateGenerator.Reject(candidate, $"Redundant: the other probes predict its surroundings (error {error:0.000}), coverage and isolation do not get worse");
                     thinned++;
                     removed = true;
                 }
                 first = false;
             }
             if (blocked > 0)
-                report.Notes.Add($"Удаление избыточных отменено {blocked} раз: точки использования выходили из оболочки или превышали порог веса из-за стены.");
+                report.Notes.Add($"Removing a redundant probe was undone {blocked} times: use points left the hull or went over the threshold of weight from behind a wall.");
             report.Thinned = thinned;
         }
 
-        // How well the other probes predict one (ТЗ п. 8): its openness descriptor against the one interpolated over Unity's
+        // How well the other probes predict one (spec §8): its openness descriptor against the one interpolated over Unity's
         // tetrahedralization of the others. Descriptors are cached per probe.
         private sealed class Predictor
         {
@@ -560,7 +560,7 @@ namespace SashaRX.UnityMeshLab
                 for (int i = 0; i < order.Count; i++)
                 {
                     var (candidate, why) = order[i];
-                    yield return $"Оптимизация рядов и скоплений: {i + 1} из {order.Count}";
+                    yield return $"Optimisation of rows and clusters: {i + 1} of {order.Count}";
                     tried.Add(candidate);
                     float error = predictor.Error(candidate, candidates);
                     if (error > settings.OptimizeError)
@@ -572,7 +572,7 @@ namespace SashaRX.UnityMeshLab
                         candidate.status = ProbeCandidateStatus.Accepted;
                         continue;
                     }
-                    ProbeCandidateGenerator.Reject(candidate, $"Оптимизация: {why}; остальные пробы предсказывают её окружение (ошибка {error:0.000}), покрытие и изоляция не ухудшаются");
+                    ProbeCandidateGenerator.Reject(candidate, $"Optimisation: {why}; the other probes predict its surroundings (error {error:0.000}), coverage and isolation do not get worse");
                     if (candidate.purpose == ProbeCandidatePurpose.Isolation)
                         report.AddedIsolation--;
                     else if (candidate.purpose == ProbeCandidatePurpose.Coverage)
@@ -583,7 +583,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             if (report.Optimized > 0)
-                report.Notes.Add($"Оптимизация: убрано {report.Optimized} проб из рядов и скоплений.");
+                report.Notes.Add($"Optimisation: {report.Optimized} probes removed from rows and clusters.");
 
             // The supports the user asked for (corners of the room, protrusions, furniture top corners) never go for standing in a
             // row, only when another support at least as important marks the same spot. What lines up along walls is the rest:
@@ -596,7 +596,7 @@ namespace SashaRX.UnityMeshLab
                 var keeper = zone.Where(other => other != probe && other.zone == probe.zone && Rank(other.purpose) >= Rank(probe.purpose)
                         && (other.position - probe.position).magnitude < settings.ClusterRadius && geometry.Visible(probe.position, other.position))
                     .OrderByDescending(other => Rank(other.purpose)).FirstOrDefault();
-                return keeper == null ? null : $"то же место отмечает {keeper.purpose} в {(keeper.position - probe.position).magnitude:0.00} м";
+                return keeper == null ? null : $"the same place is marked by {keeper.purpose} {(keeper.position - probe.position).magnitude:0.00} m away";
             }
         }
 
@@ -623,7 +623,7 @@ namespace SashaRX.UnityMeshLab
             var near = zone.Where(other => other != probe && other.zone == probe.zone && (other.position - p).sqrMagnitude <= settings.LineLength * settings.LineLength).ToList();
             var close = near.FirstOrDefault(other => (other.position - p).magnitude < settings.ClusterRadius && geometry.Visible(p, other.position));
             if (close != null)
-                return $"скопление, ближе {settings.ClusterRadius:0.00} м к другой пробе ({(close.position - p).magnitude:0.00} м)";
+                return $"a cluster, closer than {settings.ClusterRadius:0.00} m to another probe ({(close.position - p).magnitude:0.00} m)";
             var level = near.Where(other => Mathf.Abs(other.position.y - p.y) <= settings.LineHeightBand).ToList();
             for (int a = 0; a < level.Count; a++)
                 for (int c = a + 1; c < level.Count; c++)
@@ -637,7 +637,7 @@ namespace SashaRX.UnityMeshLab
                     if (t < .15f || t > .85f || (from + segment * t - p).magnitude > settings.LineTolerance)
                         continue;
                     if (geometry.Visible(from, p) && geometry.Visible(p, to))
-                        return "в ряду на одной высоте между двумя другими";
+                        return "in a row at one height between two others";
                 }
             return null;
         }
@@ -724,7 +724,7 @@ namespace SashaRX.UnityMeshLab
                     .All(entry => (entry.point.inside || !before[entry.k].inside) && entry.point.leak <= before[entry.k].leak + settings.PruneTolerance);
                 if (useless)
                 {
-                    probe.check = "Лишняя в итоговом наборе: без неё вес проб из-за стены ни в одной точке использования не растёт";
+                    probe.check = "Not needed in the final set: without it the weight of probes from behind a wall grows at no use point";
                     report.AddedIsolation--;
                     before = report.Points.Select(point => (point.inside, point.leak)).ToArray();
                 }
@@ -732,7 +732,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     probe.status = ProbeCandidateStatus.Accepted;
                 }
-                yield return $"Проверка проб изоляции: {i + 1} из {isolation.Count}";
+                yield return $"Checking the isolation probes: {i + 1} of {isolation.Count}";
             }
         }
 
@@ -749,7 +749,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var probe in probes)
                 {
                     probe.status = ProbeCandidateStatus.Rejected;
-                    probe.check = $"Не помогла: вес проб из-за стены у {point.position:F2} был {before:0.00}, стал {point.leak:0.00}";
+                    probe.check = $"Did not help: the weight of probes from behind the wall at {point.position:F2} was {before:0.00}, became {point.leak:0.00}";
                     report.AddedIsolation--;
                 }
                 givenUp.Add(point);
@@ -775,7 +775,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // On the use point's side of the wall that separates it from the probe with the largest behind-the-wall weight, narrowing
-        // the mixing layer where it matters (п. 9.1). First the pair of that probe (п. 6.1: mirrored through the wall, same height
+        // the mixing layer where it matters (§9.1). First the pair of that probe (§6.1: mirrored through the wall, same height
         // and plan position). Else a column at the offset from a vertical wall, low and high by the local floor and ceiling, in a
         // slot along the wall — never at the heights where rays happened to cross it. Not a vertical wall: at the crossing,
         // halfway back to the use point, then the use point itself.
@@ -789,13 +789,13 @@ namespace SashaRX.UnityMeshLab
             if (!geometry.Ray(point.position, direction, (target - point.position).magnitude, out var hit, barrier))
                 yield break;
             var normal = Vector3.Dot(hit.normal, direction) > 0f ? -hit.normal : hit.normal;
-            var reason = $"Изоляция: в точке {point.position:F2} вес проб из-за стены {point.leak:0.00} (больше всего у #{point.worst})";
+            var reason = $"Isolation: at {point.position:F2} the weight of probes from behind the wall is {point.leak:0.00} (most of it from #{point.worst})";
             ProbeCandidate Make(Vector3 position, string where) =>
                 new ProbeCandidate { position = position, found = position, purpose = ProbeCandidatePurpose.Isolation, reason = reason + where };
 
-            // п. 6.1 pair: the behind-the-wall probe mirrored onto this side of the wall, at the offset from this face, at its height.
+            // §6.1 pair: the behind-the-wall probe mirrored onto this side of the wall, at the offset from this face, at its height.
             var mirror = target - normal * Vector3.Dot(target - hit.point, normal) + normal * settings.Offset;
-            yield return new[] { Make(mirror, $", пара к #{point.worst} через стену") };
+            yield return new[] { Make(mirror, $", the pair of #{point.worst} through the wall") };
 
             // A vertical wall: columns in slots along it (the step, then half of it where the slot is taken), at the offset,
             // nearest to the use point. Neighbouring problems land in the same slot instead of a column each.
@@ -815,8 +815,8 @@ namespace SashaRX.UnityMeshLab
                     if (ProbeCandidateGenerator.LocalFloorAndCeiling(space, slot, out float floor, out float ceiling))
                         yield return new[]
                         {
-                            Make(new Vector3(slot.x, floor + settings.Offset, slot.z), ", у стены внизу"),
-                            Make(new Vector3(slot.x, ceiling - settings.Offset, slot.z), ", у стены вверху"),
+                            Make(new Vector3(slot.x, floor + settings.Offset, slot.z), ", at the wall, bottom"),
+                            Make(new Vector3(slot.x, ceiling - settings.Offset, slot.z), ", at the wall, top"),
                         };
                 }
                 yield break;

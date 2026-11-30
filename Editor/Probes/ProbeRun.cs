@@ -32,7 +32,7 @@ namespace SashaRX.UnityMeshLab
         };
     }
 
-    // The probes placed by hand (ProbeSceneRules.referenceRoot) against a result, one to one, nearest pairs first (ТЗ п. 11).
+    // The probes placed by hand (ProbeSceneRules.referenceRoot) against a result, one to one, nearest pairs first (spec §11).
     internal sealed class ProbeReferenceMatch
     {
         public const float Near = .25f, Far = .35f;
@@ -176,9 +176,9 @@ namespace SashaRX.UnityMeshLab
         // Why a calculation cannot start now, or null.
         public static string Blocked()
         {
-            if (EditorApplication.isPlayingOrWillChangePlaymode) return "Недоступно в Play Mode.";
-            if (EditorApplication.isCompiling) return "Идёт компиляция.";
-            return Lightmapping.isRunning ? "Идёт запекание." : null;
+            if (EditorApplication.isPlayingOrWillChangePlaymode) return "Not available in Play Mode.";
+            if (EditorApplication.isCompiling) return "Scripts are compiling.";
+            return Lightmapping.isRunning ? "A bake is running." : null;
         }
 
         // Whether one voxel grid over the zones stays within the cell limit: the grid turns to the walls, so its box can be up
@@ -303,13 +303,13 @@ namespace SashaRX.UnityMeshLab
             foreach (string name in names)
             {
                 if (!zones.TryGetValue(name, out var bounds))
-                    throw new InvalidOperationException($"Зона {name} не найдена в сцене {_scene.path}.");
+                    throw new InvalidOperationException($"The zone {name} is not in the scene {_scene.path}.");
                 if (started) region.Encapsulate(bounds);
                 else region = bounds;
                 started = true;
             }
             if (!started)
-                throw new InvalidOperationException("Не выбрано ни одной зоны.");
+                throw new InvalidOperationException("No zone is selected.");
             region.Expand(_settings.Margin * 2f);
             return new Captured
             {
@@ -346,7 +346,7 @@ namespace SashaRX.UnityMeshLab
 
         private IEnumerable<string> Calculate(IReadOnlyList<string> names, ZoneRun run)
         {
-            yield return "снимок геометрии сцены";
+            yield return "reading the scene's geometry";
             var scene = Capture(names);
             var sources = scene.Snapshot.Sources;
             var token = _cancel.Token;
@@ -354,14 +354,14 @@ namespace SashaRX.UnityMeshLab
             var space = _settings.Space;
             var work = Task.Run(() =>
             {
-                _stage = "треугольники";
+                _stage = "triangles";
                 var triangles = scene.Snapshot.BuildTriangles(token);
                 var analysis = ProbeSpaceAnalysis.Run(triangles, sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token,
-                    done => _stage = $"пространство: готово «{done}»");
-                _stage = "кандидаты: углы, проёмы, мебель";
+                    done => _stage = $"space: {done} done");
+                _stage = "candidates: corners, openings, furniture";
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 var found = ProbeCandidateGenerator.Run(analysis, triangles, sources, candidateSettings, token, out var index);
-                analysis.Timings["Кандидаты"] = watch.Elapsed.TotalSeconds;
+                analysis.Timings["Candidates"] = watch.Elapsed.TotalSeconds;
                 return (analysis, found, index);
             }, token);
             while (!work.IsCompleted)
@@ -378,7 +378,7 @@ namespace SashaRX.UnityMeshLab
                 yield return step;
             }
             token.ThrowIfCancellationRequested();
-            spaceAnalysis.Timings["Разрежение и тетраэдры"] = watchLayout.Elapsed.TotalSeconds;
+            spaceAnalysis.Timings["Thinning and tetrahedra"] = watchLayout.Elapsed.TotalSeconds;
 
             run.Scene = scene;
             run.Analysis = spaceAnalysis;
@@ -399,7 +399,7 @@ namespace SashaRX.UnityMeshLab
                 bool stopped = false;
                 for (int i = 0; i < _zones.Length && !stopped; i++)
                 {
-                    Room = $"комната {i + 1} из {_zones.Length} ({_zones[i]})";
+                    Room = $"room {i + 1} of {_zones.Length} ({_zones[i]})";
                     var run = new ZoneRun();
                     Exception failure = null;
                     foreach (string step in Guarded(Calculate(new[] { _zones[i] }, run), exception => failure = exception))
@@ -487,13 +487,13 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < rooms.Count; i++)
             {
                 string zone = rooms[i].Zone;
-                Room = $"сборка: комната {i + 1} из {rooms.Count} ({zone})";
-                yield return "снимок геометрии комнаты";
+                Room = $"assembly: room {i + 1} of {rooms.Count} ({zone})";
+                yield return "reading the room's geometry";
                 token.ThrowIfCancellationRequested();
                 var scene = Capture(new[] { zone });
                 var work = Task.Run(() =>
                 {
-                    _stage = "пространство комнаты";
+                    _stage = "the room's space";
                     var triangles = scene.Snapshot.BuildTriangles(token);
                     var analysis = ProbeSpaceAnalysis.Run(triangles, scene.Snapshot.Sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token);
                     return (analysis, new ProbeGeometryIndex(triangles, token));
@@ -514,15 +514,15 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < rooms.Count; i++)
             {
                 string zone = rooms[i].Zone;
-                Room = $"итоговая проверка: комната {i + 1} из {rooms.Count} ({zone})";
-                yield return "треугольники комнаты";
+                Room = $"final check: room {i + 1} of {rooms.Count} ({zone})";
+                yield return "the room's triangles";
                 token.ThrowIfCancellationRequested();
                 var scene = Capture(new[] { zone });
                 var work = Task.Run(() => new ProbeGeometryIndex(scene.Snapshot.BuildTriangles(token), token), token);
                 while (!work.IsCompleted)
                     yield return null;
                 var geometry = work.GetAwaiter().GetResult();
-                yield return "покрытие и утечки на итоговом наборе";
+                yield return "coverage and leaks on the final set";
                 token.ThrowIfCancellationRequested();
                 var own = refined.Refined[i];
                 refined.Final.Add(ProbeLayout.MeasureAt(own.Points, geometry, scene.Snapshot.Sources, own.DoorLeaves, refined.Candidates, layoutSettings, _tetrahedralize));
@@ -557,15 +557,15 @@ namespace SashaRX.UnityMeshLab
                 // `worst` indexes the room's own candidate list, so it is left out.
                 layout.Points.AddRange(part.Points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone, inside = point.inside, leak = point.leak }));
                 layout.DoorLeaves.AddRange(own.DoorLeaves.Except(layout.DoorLeaves).ToList());
-                layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Ошибка предсказания", StringComparison.Ordinal)).Select(note => $"{room.Zone}: {note}"));
+                layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Prediction error", StringComparison.Ordinal)).Select(note => $"{room.Zone}: {note}"));
                 if (room.Final == null)
-                    layout.Notes.Add($"{room.Zone}: итоговая проверка на собранном наборе не выполнена (прервано) — цифры отдельного расчёта комнаты.");
+                    layout.Notes.Add($"{room.Zone}: the final check on the assembled set was not made (stopped); the numbers are of the room's own calculation.");
             }
             layout.MeanLeak /= Mathf.Max(1, layout.Points.Count);
-            layout.Notes.AddRange(rooms.Where(room => room.Error != null).Select(room => $"{room.Zone}: не посчитана — {room.Error}"));
+            layout.Notes.AddRange(rooms.Where(room => room.Error != null).Select(room => $"{room.Zone}: not calculated, {room.Error}"));
             int foreign = done.Sum(room => room.Foreign);
-            layout.Notes.Insert(0, $"Собрано из {done.Count} комнат по очереди; снято копий и слишком близких проб соседних прогонов {duplicates}"
-                + (foreign > 0 ? $", проб вне доступного объёма своей комнаты {foreign}" : "") + "; второй проход — с настоящими пробами соседей.");
+            layout.Notes.Insert(0, $"Put together from {done.Count} rooms calculated one at a time; copies and too close probes of neighbouring runs removed: {duplicates}"
+                + (foreign > 0 ? $", probes outside the reachable volume of their own room: {foreign}" : "") + "; the second pass ran with the neighbours' real probes.");
             return layout;
         }
 
