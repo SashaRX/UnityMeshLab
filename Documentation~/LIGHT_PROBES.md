@@ -37,7 +37,11 @@ rooms has its own calculation, **Open Space** (below).
 ## Calculate
 
 Tick the rooms in the list (Search, **All shown**, **None**, and **Only rooms with
-hand-placed probes** narrow it) and press **Calculate**. The editor is not blocked;
+hand-placed probes** narrow it) and press **Calculate**. The list is a tree like the
+Hierarchy: each room under the objects that hold it. A group's tick ticks every room
+under it (mixed when only some are ticked); folded groups are remembered, and a search
+unfolds everything it keeps. Drag the line under the list to make it taller or shorter;
+the height is kept between sessions. The editor is not blocked;
 the status line names the stage, and **Cancel** stops the run. Rooms too large for
 one voxel grid are calculated one at a time and put together.
 
