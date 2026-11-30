@@ -231,6 +231,21 @@ namespace SashaRX.UnityMeshLab
 
         public void Save() => Save(Folder);
 
+        internal bool TrySaveNew()
+        {
+            _keepOldFile = false; // Any unreadable file belonged to the previous path.
+            return ProbeJsonFile.Write(FilePath, JsonUtility.ToJson(this, true), overwrite: false);
+        }
+
+        internal void SaveIncoming()
+        {
+            if (probes.Count == 0 && deleted.Count == 0)
+                return;
+            string recovery = FilePath + "." + Guid.NewGuid().ToString("N") + ".incoming.json";
+            ProbeJsonFile.Write(recovery, JsonUtility.ToJson(this, true));
+            UvtLog.Warn($"Light probes: {FilePath} already has a draft. The incoming probes were saved to {recovery}.");
+        }
+
         public static ProbeDraft Load(string scenePath) => Load(Folder, scenePath);
 
         // An unsaved scene's draft lives in memory only: the next unsaved scene is another scene with the same empty path.
@@ -370,15 +385,23 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        public static void Write(string path, string json)
+        public static void Write(string path, string json) => Write(path, json, overwrite: true);
+
+        internal static bool Write(string path, string json, bool overwrite)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 File.WriteAllText(temporary, json);
-                if (File.Exists(path)) File.Replace(temporary, path, null);
-                else File.Move(temporary, path);
+                if (overwrite && File.Exists(path))
+                    File.Replace(temporary, path, null);
+                else
+                {
+                    try { File.Move(temporary, path); }
+                    catch (IOException) when (!overwrite && File.Exists(path)) { return false; }
+                }
+                return true;
             }
             finally
             {

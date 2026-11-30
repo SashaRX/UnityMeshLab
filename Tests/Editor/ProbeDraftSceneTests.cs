@@ -19,6 +19,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
         string PathA => folder + "/A.unity";
         string PathB => folder + "/B.unity";
+        string FirstPath => folder + "/First.unity";
         string JsonB => ProbeDraft.PathFor(ProbeDraft.Folder, PathB);
 
         [SetUp]
@@ -52,6 +53,11 @@ namespace SashaRX.UnityMeshLab.Tests
             string jsonA = ProbeDraft.PathFor(ProbeDraft.Folder, PathA);
             if (File.Exists(jsonA)) File.Delete(jsonA);
             if (File.Exists(JsonB)) File.Delete(JsonB);
+            string firstJson = ProbeDraft.PathFor(ProbeDraft.Folder, FirstPath);
+            if (File.Exists(firstJson)) File.Delete(firstJson);
+            if (Directory.Exists(ProbeDraft.Folder))
+                foreach (var recovery in Directory.GetFiles(ProbeDraft.Folder, Path.GetFileName(JsonB) + ".*.incoming.json"))
+                    File.Delete(recovery);
             AssetDatabase.DeleteAsset(folder);
         }
 
@@ -81,10 +87,12 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { Vector3.forward }, draft.deleted);
         }
 
-        void CheckFile()
+        void CheckFile() => CheckFile(PathB);
+
+        static void CheckFile(string scenePath)
         {
-            Assert.IsTrue(File.Exists(JsonB), "First save must create B's draft JSON.");
-            var loaded = ProbeDraft.Load(PathB);
+            Assert.IsTrue(File.Exists(ProbeDraft.PathFor(ProbeDraft.Folder, scenePath)), scenePath);
+            var loaded = ProbeDraft.Load(scenePath);
             try { CheckEdits(loaded); }
             finally { Object.DestroyImmediate(loaded); }
         }
@@ -141,6 +149,272 @@ namespace SashaRX.UnityMeshLab.Tests
             var fresh = Select(b);
             Assert.IsEmpty(fresh.probes);
             Assert.IsEmpty(fresh.deleted);
+        }
+
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void RepeatedSaveAsWritesBeforeAnotherDraw(bool switchScene, bool leaveTab)
+        {
+            var edited = Select(b);
+            Edit(edited);
+            if (switchScene)
+                Select(a);
+            if (leaveTab)
+            {
+                tool.OnDeactivate();
+                active = false;
+            }
+
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, FirstPath));
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+            CheckFile(FirstPath);
+            CheckFile();
+            if (!leaveTab && !switchScene)
+            {
+                Assert.AreSame(edited, Select(b));
+                CheckEdits(edited);
+            }
+            Assert.IsTrue(EditorSceneManager.CloseScene(b, true));
+            CheckFile();
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LeavingTheSceneOrTabBetweenSavesStillWritesTheSecondPath(bool leaveTab)
+        {
+            Edit(Select(b));
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, FirstPath));
+            if (leaveTab)
+            {
+                tool.OnDeactivate();
+                active = false;
+            }
+            else
+                Select(a);
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+            Assert.IsTrue(EditorSceneManager.CloseScene(b, true));
+            CheckFile(FirstPath);
+            CheckFile();
+        }
+
+        [Test]
+        public void AlreadyNamedSceneFollowsSaveAsWhileTheTabIsInactive()
+        {
+            Edit(Select(a));
+            tool.OnDeactivate();
+            active = false;
+            Assert.IsTrue(EditorSceneManager.SaveScene(a, PathB));
+            Assert.IsTrue(EditorSceneManager.CloseScene(a, true));
+            CheckFile(PathA);
+            CheckFile();
+        }
+
+        [Test]
+        public void ReopenedToolUsesLatestEditsWhenTheSameSceneIsSavedAs()
+        {
+            Edit(Select(b));
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, FirstPath));
+            tool.OnDeactivate();
+            active = false;
+            tool = new LightProbesTool();
+            tool.OnActivate(null, null);
+            active = true;
+            var current = Select(b);
+            current.Add(Vector3.forward, "After reopening");
+            tool.DraftChanged();
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+            Assert.IsTrue(EditorSceneManager.CloseScene(b, true));
+            var saved = ProbeDraft.Load(PathB);
+            try { Assert.AreEqual("After reopening", saved.probes.Last().zone); }
+            finally { Object.DestroyImmediate(saved); }
+        }
+
+        [Test]
+        public void TwoUntitledScenesKeepIndependentDraftsThroughInterleavedSaves()
+        {
+            var first = Select(b);
+            Edit(first);
+            var another = NewUntitled();
+            try
+            {
+                var second = Select(another);
+                Assert.AreNotSame(first, second);
+                Assert.IsEmpty(second.probes);
+                second.Add(Vector3.forward, "Other room");
+                tool.DraftChanged();
+                Assert.AreSame(first, Select(b));
+
+                Assert.IsTrue(EditorSceneManager.SaveScene(another, PathB));
+                Assert.IsTrue(EditorSceneManager.SaveScene(b, FirstPath));
+                CheckFile(FirstPath);
+                var restored = Select(another);
+                CollectionAssert.AreEqual(new[] { Vector3.forward }, restored.probes.Select(probe => probe.position));
+                Assert.IsEmpty(restored.deleted);
+            }
+            finally { EditorSceneManager.CloseScene(another, true); }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SaveAsCopyKeepsTheOpenSceneAndItsDraft(bool existingDestination)
+        {
+            var source = Select(b);
+            Edit(source);
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, FirstPath));
+            string originalJson = File.ReadAllText(source.FilePath);
+            string destination = existingDestination ? SeedDestination() : null;
+
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB, true));
+            Assert.IsTrue(File.Exists(PathB));
+            Assert.AreEqual(FirstPath, b.path);
+            Assert.AreSame(source, Select(b));
+            CheckEdits(source);
+            Assert.AreEqual(originalJson, File.ReadAllText(source.FilePath));
+            if (existingDestination)
+                Assert.AreEqual(destination, File.ReadAllText(JsonB));
+            else
+                Assert.IsFalse(File.Exists(JsonB));
+        }
+
+        string SeedDestination()
+        {
+            var prior = ProbeDraft.Create(PathB);
+            try
+            {
+                prior.Add(Vector3.forward, "Destination");
+                prior.Save();
+                return File.ReadAllText(JsonB);
+            }
+            finally { Object.DestroyImmediate(prior); }
+        }
+
+        [Test]
+        public void SaveAsKeepsExistingDestinationAndFlushesPendingSourceEdits()
+        {
+            var source = Select(a);
+            string destination = SeedDestination();
+            Edit(source);
+            Assert.IsTrue(EditorSceneManager.SaveScene(a, PathB));
+            CheckFile(PathA);
+            Assert.AreEqual(destination, File.ReadAllText(JsonB));
+            var current = Select(a);
+            CollectionAssert.AreEqual(new[] { Vector3.forward }, current.probes.Select(probe => probe.position));
+            Assert.IsEmpty(current.deleted);
+        }
+
+        [Test]
+        public void CopyOfAnUntitledSceneKeepsItsEditsInMemoryUntilFirstSave()
+        {
+            var source = Select(b);
+            Edit(source);
+            string destination = SeedDestination();
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB, true));
+            Assert.IsEmpty(b.path);
+            Assert.AreSame(source, Select(b));
+            CheckEdits(source);
+            Assert.AreEqual(destination, File.ReadAllText(JsonB));
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, FirstPath));
+            CheckFile(FirstPath);
+        }
+
+        void CheckIncoming()
+        {
+            string recovery = Directory.GetFiles(ProbeDraft.Folder, Path.GetFileName(JsonB) + ".*.incoming.json").Single();
+            var incoming = ProbeDraft.Create(PathB);
+            try
+            {
+                JsonUtility.FromJsonOverwrite(File.ReadAllText(recovery), incoming);
+                CheckEdits(incoming);
+            }
+            finally { Object.DestroyImmediate(incoming); }
+        }
+
+        [Test]
+        public void FirstSaveOverAnExistingDraftPreservesBothSetsOfEdits()
+        {
+            Edit(Select(b));
+            string destination = SeedDestination();
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+            Assert.AreEqual(destination, File.ReadAllText(JsonB));
+            CheckIncoming();
+            Assert.AreEqual("Destination", Select(b).probes.Single().zone);
+        }
+
+        [UnityTest]
+        public IEnumerator DestinationCreatedWhileRetryIsPendingSurvives()
+        {
+            Edit(Select(b));
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, FirstPath));
+            Directory.CreateDirectory(JsonB);
+            try
+            {
+                Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+                Assert.IsTrue(EditorSceneManager.CloseScene(b, true));
+            }
+            finally { Directory.Delete(JsonB); }
+            string destination = SeedDestination();
+            double deadline = EditorApplication.timeSinceStartup + 10;
+            string pattern = Path.GetFileName(JsonB) + ".*.incoming.json";
+            while (Directory.GetFiles(ProbeDraft.Folder, pattern).Length == 0 && EditorApplication.timeSinceStartup < deadline)
+                yield return null;
+            Assert.AreEqual(destination, File.ReadAllText(JsonB));
+            CheckFile(FirstPath);
+            CheckIncoming();
+        }
+
+        [UnityTest]
+        public IEnumerator BlockedSecondSaveRetriesAfterImmediateClose()
+        {
+            var source = Select(b);
+            Edit(source);
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, FirstPath));
+            Directory.CreateDirectory(JsonB);
+            try
+            {
+                Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+                Assert.AreSame(source, Select(b));
+                CheckEdits(source);
+                Assert.IsTrue(EditorSceneManager.CloseScene(b, true));
+                Assert.IsTrue(source != null);
+                CheckFile(FirstPath);
+            }
+            finally { Directory.Delete(JsonB); }
+
+            double deadline = EditorApplication.timeSinceStartup + 10;
+            while (source != null && EditorApplication.timeSinceStartup < deadline)
+                yield return null;
+            Assert.IsTrue(source == null);
+            CheckFile();
+        }
+
+        [UnityTest]
+        public IEnumerator SaveAsDuringFailedFirstWriteRetriesBothPathsIndependently()
+        {
+            var source = Select(b);
+            Edit(source);
+            string firstJson = ProbeDraft.PathFor(ProbeDraft.Folder, FirstPath);
+            Directory.CreateDirectory(firstJson);
+            try
+            {
+                Assert.IsTrue(EditorSceneManager.SaveScene(b, FirstPath));
+                Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+                var second = Select(b);
+                CheckEdits(second);
+                second.Add(Vector3.forward, "B only");
+                tool.DraftChanged();
+                Assert.IsTrue(EditorSceneManager.CloseScene(b, true));
+            }
+            finally { Directory.Delete(firstJson); }
+
+            double deadline = EditorApplication.timeSinceStartup + 10;
+            while (!File.Exists(firstJson) && EditorApplication.timeSinceStartup < deadline)
+                yield return null;
+            CheckFile(FirstPath);
+            var loaded = ProbeDraft.Load(PathB);
+            try { Assert.AreEqual("B only", loaded.probes.Last().zone); }
+            finally { Object.DestroyImmediate(loaded); }
         }
 
         [UnityTest]
