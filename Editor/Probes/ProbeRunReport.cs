@@ -74,8 +74,9 @@ namespace SashaRX.UnityMeshLab
                     lines.Add($"not enclosed: {leak.zone}, {leak.cells} cells, centre {leak.bounds.center:F2}, size {leak.bounds.size:F2}; " + (leak.opening
                         ? $"an opening to the outside ({(leak.window ? "window" : "door")}), room {ZoneName(space, leak.roomZone)}, floor at {leak.floor:0.00}"
                         : "a hole"));
+                    // The renderers are the scene's of this moment, told from the run's by path alone: after a change, said so.
                     if (scene.IsValid() && scene.isLoaded)
-                        lines.AddRange(RenderersNear(scene, leak.bounds, result.Sources).Select(line => "  near: " + line));
+                        lines.AddRange(RenderersNear(scene, leak.bounds, result.Sources).Select(line => (stale ? "  near, as the scene is now: " : "  near: ") + line));
                     lines.AddRange(CollidersNear(colliders, leak.bounds, LeakReach, int.MaxValue).Select(name => "  near: collider " + name));
                 }
                 if (space.Leaks.Count > LeaksListed)
@@ -161,7 +162,7 @@ namespace SashaRX.UnityMeshLab
                     string materials = string.Join(", ", renderer.sharedMaterials.Select(material => material == null ? "no material"
                         : $"{material.name} ({(material.shader != null ? material.shader.name : "no shader")}, queue {material.renderQueue})"));
                     lines.Add($"{renderer.GetType().Name} {path}: {(renderer.gameObject.activeInHierarchy ? "active" : "inactive")}, {(renderer.enabled ? "enabled" : "disabled")}, "
-                        + $"{(taken.Contains(path) ? "read by the run" : "not read by the run")}, size {renderer.bounds.size:F2} [{materials}]");
+                        + $"{(taken.Contains(path) ? "its path read by the run" : "its path not read by the run")}, size {renderer.bounds.size:F2} [{materials}]");
                 }
             }
             return lines;
