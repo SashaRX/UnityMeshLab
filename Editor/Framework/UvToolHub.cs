@@ -1748,6 +1748,8 @@ namespace SashaRX.UnityMeshLab
             if (canvas != null && ActiveTool != null && mode != UvCanvasView.PreviewMode.Off
                 && canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Off)
             {
+                // During an asset write the deactivation parked Off as the mode to come back to: park the picked one.
+                if (suspendedPreviewMode.HasValue) suspendedPreviewMode = mode;
                 canvas.CurrentPreviewMode = mode;
                 reapplyPreview = true;
             }

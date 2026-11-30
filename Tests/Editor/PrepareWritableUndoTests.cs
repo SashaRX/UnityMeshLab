@@ -81,6 +81,13 @@ namespace SashaRX.UnityMeshLab.Tests
                     Assert.IsTrue(MeshOptimizer.Optimize(mesh).ok);
                 }
             Assert.Less(watch.ElapsedMilliseconds, 10000, "Undo must not make each rewritten mesh cost more than the last");
+
+            // Undoing the group was where the time went: it must stay fast too, and give every renderer its mesh back.
+            var undo = Stopwatch.StartNew();
+            Undo.PerformUndo();
+            Assert.Less(undo.ElapsedMilliseconds, 10000, "Undoing the group must not cost seconds per rewritten mesh");
+            foreach (var e in entries)
+                Assert.AreSame(e.fbxMesh, e.meshFilter.sharedMesh, e.fbxMesh.name);
         }
 
         [Test]
