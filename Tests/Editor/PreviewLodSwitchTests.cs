@@ -1175,6 +1175,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
                 var ctx = Open(group);
                 var canvas = Get<UvCanvasView>(hub, "canvas");
+                Assume.That(Get<List<IUvTool>>(hub, "tools").Any(t => t is CleanupTool), Is.True, "the Cleanup tab must be enabled");
                 otherHub = ScriptableObject.CreateInstance<UvToolHub>();
                 otherHub.DiagnosticContext.RefreshStandalone(other);
                 AssignLightmap(first, second, other);
@@ -1739,6 +1740,24 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.AreEqual(UvCanvasView.PreviewMode.Lightmap, canvas.CurrentPreviewMode);
             Assert.AreSame(authoredMaterial, renderer.sharedMaterial);
+        }
+
+        [Test]
+        public void TabSwitchDuringAnAssetWriteKeepsThePickedPreviewMode()
+        {
+            Open(Group(true, out var renderer, out _));
+            var canvas = Get<UvCanvasView>(hub, "canvas");
+            int nextTab = AddPreviewTab((_, __) => { });
+            Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Checker);
+            Assert.That(ShowsChecker(renderer), Is.True);
+
+            Call(hub, "BeforeAssetWrite");
+            Call(hub, "SwitchTool", nextTab);
+            Call(hub, "FinishAssetWrite");
+
+            Assert.AreEqual(UvCanvasView.PreviewMode.Checker, canvas.CurrentPreviewMode, "the write must give back the mode picked before it");
+            Call(hub, "CollectCanvasEntries");
+            Assert.That(ShowsChecker(renderer), Is.True);
         }
 
         [Test]
