@@ -22,7 +22,7 @@ namespace SashaRX.UnityMeshLab
         Coverage,
         Isolation,
         // Room side of an opening to the outside (a window without glass, a balcony door): by the jambs, at the sill or the floor
-        // and at the lintel (ТЗ п. 6, «Окно»).
+        // and at the lintel (spec §6, "Window").
         WindowLow,
         WindowHigh,
         // Put by hand in the draft (ProbeDraft).
@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab
         Accepted,
         Ambiguous,
         Rejected,
-        // Valid probe of a neighbouring, unselected zone: stands in for that zone's own probes in the tetrahedra checks (п. 9),
+        // Valid probe of a neighbouring, unselected zone: stands in for that zone's own probes in the tetrahedra checks (§9),
         // not part of the result.
         Context,
     }
@@ -54,7 +54,7 @@ namespace SashaRX.UnityMeshLab
         public int pair = -1;
     }
 
-    // Stage 3 parameters (ТЗ п. 10). Angles separate surfaces meeting at a corner from the stair-stepping of a voxelized wall.
+    // Stage 3 parameters (spec §10). Angles separate surfaces meeting at a corner from the stair-stepping of a voxelized wall.
     internal sealed class ProbeCandidateSettings
     {
         public float Offset = .15f;
@@ -69,7 +69,7 @@ namespace SashaRX.UnityMeshLab
         // Where the side wall runs on past the opening (two corridor modules joined, a door frame's trim) the jamb line is against
         // it: the probe moves into the opening by up to this, never past its middle.
         public float PortalInset = .4f;
-        // Compatible candidates (same zone, seeing each other) closer than this are redundant (ТЗ п. 10, local radius).
+        // Compatible candidates (same zone, seeing each other) closer than this are redundant (spec §10, local radius).
         public float MinSpacing = .35f;
         // Stage 4. Furniture smaller than this gets no probes of its own (it is still an obstacle); long top edges get a middle probe.
         public float FurnitureMinSize = .4f;
@@ -119,8 +119,8 @@ namespace SashaRX.UnityMeshLab
         public float SliceHeight = 1.2f;
     }
 
-    // Stage 3: candidates at the inner corners of the eroded reachable volume (п. 5.1) and paired probes at portals (п. 6.1),
-    // each checked against the real triangles (п. 7). Pure data in and out; runs on a worker.
+    // Stage 3: candidates at the inner corners of the eroded reachable volume (§5.1) and paired probes at portals (§6.1),
+    // each checked against the real triangles (§7). Pure data in and out; runs on a worker.
     internal static class ProbeCandidateGenerator
     {
         public static List<ProbeCandidate> Run(ProbeSpaceAnalysis space, ProbeTriangle[] triangles, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
@@ -235,7 +235,7 @@ namespace SashaRX.UnityMeshLab
                             }
                 }
 
-                // ТЗ п. 6: an inner corner has a low and a high support. A cluster that runs the whole vertical edge gives both
+                // spec §6: an inner corner has a low and a high support. A cluster that runs the whole vertical edge gives both
                 // (its cells by the floor and by the ceiling); one without floor or ceiling (mid-height) gives none.
                 var low = members.Where(index => corners[index].Any(direction => direction.y > .7f)).ToList();
                 var high = members.Where(index => corners[index].Any(direction => direction.y < -.7f)).ToList();
@@ -270,12 +270,12 @@ namespace SashaRX.UnityMeshLab
                         found = found,
                         zone = ZoneName(space, representative),
                         purpose = purpose,
-                        reason = $"Внутренний угол: {DescribeSurfaces(surfaces)}, {part.Count} клеток",
+                        reason = $"Inner corner: {DescribeSurfaces(surfaces)}, {part.Count} cells",
                     };
                     if (shellWalls.Count < 2)
-                        Reject(corner, $"Не угол: стен оболочки или крупной мебели рядом {shellWalls.Count} ({string.Join(", ", shellWalls.Select(wall => wall.ToString("F2")))})");
+                        Reject(corner, $"Not a corner: walls of the shell or of large furniture nearby {shellWalls.Count} ({string.Join(", ", shellWalls.Select(wall => wall.ToString("F2")))})");
                     else if (purpose == ProbeCandidatePurpose.CornerLow && UnderFurniture(geometry, sources, found, settings) is string cover)
-                        Reject(corner, $"Щель под предметом {cover}, не угол комнаты");
+                        Reject(corner, $"A gap under the object {cover}, not a corner of the room");
                     candidates.Add(corner);
                 }
             }
@@ -317,7 +317,7 @@ namespace SashaRX.UnityMeshLab
                 ? sources[hit.source].group
                 : null;
 
-        // ТЗ п. 6: an inner corner has a low and a high support. When only one end shows up in the voxels (the ceiling corner
+        // spec §6: an inner corner has a low and a high support. When only one end shows up in the voxels (the ceiling corner
         // over a sideboard is a corner of air, the floor one hides under it), the other is put at the local ceiling or floor
         // in the same plan position, if at least two walls of the shell are still there (rays within a few offsets).
         private static ProbeCandidate OtherEnd(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Vector3 found, ProbeCandidatePurpose purpose, List<Vector3> surfaces,
@@ -342,7 +342,7 @@ namespace SashaRX.UnityMeshLab
                 position = PinToSurfaces(space, geometry, start, bounds, settings),
                 found = start,
                 purpose = up ? ProbeCandidatePurpose.CornerHigh : ProbeCandidatePurpose.CornerLow,
-                reason = $"Внутренний угол: {(up ? "верх" : "низ")} того же вертикального угла ({DescribeSurfaces(surfaces)} найдены {(up ? "внизу" : "вверху")})",
+                reason = $"Inner corner: the {(up ? "top" : "bottom")} of the same vertical corner ({DescribeSurfaces(surfaces)} found {(up ? "below" : "above")})",
             };
         }
 
@@ -444,15 +444,15 @@ namespace SashaRX.UnityMeshLab
                     var tip = centre + grid.ToWorldDirection(new Vector3(away.x, 0f, away.y)) * settings.Offset;
                     if (!LocalFloorAndCeiling(space, tip, out float floor, out float ceiling))
                         continue;
-                    string reason = $"Выпуклый угол стены: доля стены {share:0.00} в круге {settings.ProtrusionRadius:0.00} м, {members.Count} клеток";
-                    candidates.Add(Make(new Vector3(tip.x, floor + settings.Offset, tip.z), ProbeCandidatePurpose.ProtrusionLow, reason + ", низ"));
-                    candidates.Add(Make(new Vector3(tip.x, ceiling - settings.Offset, tip.z), ProbeCandidatePurpose.ProtrusionHigh, reason + ", верх"));
+                    string reason = $"Convex wall corner: wall share {share:0.00} in a circle of {settings.ProtrusionRadius:0.00} m, {members.Count} cells";
+                    candidates.Add(Make(new Vector3(tip.x, floor + settings.Offset, tip.z), ProbeCandidatePurpose.ProtrusionLow, reason + ", bottom"));
+                    candidates.Add(Make(new Vector3(tip.x, ceiling - settings.Offset, tip.z), ProbeCandidatePurpose.ProtrusionHigh, reason + ", top"));
                 }
             }
         }
 
         // Outer corners of each piece of furniture from its oriented box: above the top corners, at the floor (or under a raised object)
-        // by the outer corners, and the middle of long top edges. A cheap source of candidates; ТЗ п. 7 checks each against the real
+        // by the outer corners, and the middle of long top edges. A cheap source of candidates; spec §7 checks each against the real
         // triangles and drops those outside the reachable volume (e.g. behind a wardrobe against a wall). A top point pushed into a
         // wall the object stands against comes back over the object, at the offset inside its outline: the back of a sofa.
         private static void AddFurniture(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings, List<ProbeCandidate> candidates)
@@ -486,16 +486,16 @@ namespace SashaRX.UnityMeshLab
                     for (int sz = -1; sz <= 1; sz += 2)
                     {
                         var corner = rotation * new Vector3(sx * (e.x + o), 0f, sz * (e.z + o));
-                        tops.Add(Make(Top(sx, sz), ProbeCandidatePurpose.FurnitureTop, $"Над углом предмета {name}"));
+                        tops.Add(Make(Top(sx, sz), ProbeCandidatePurpose.FurnitureTop, $"Over a corner of the object {name}"));
                         lows.Add(Make(new Vector3(center.x + corner.x, lowY, center.z + corner.z), ProbeCandidatePurpose.FurnitureLow,
-                            standsOnFloor ? $"У пола по внешнему углу предмета {name}" : $"Под углом поднятого предмета {name}"));
+                            standsOnFloor ? $"At the floor by an outer corner of the object {name}" : $"Under a corner of the raised object {name}"));
                     }
                 for (int side = -1; side <= 1; side += 2)
                 {
                     if (2f * e.x > settings.FurnitureEdgeLength)
-                        tops.Add(Make(Top(0, side), ProbeCandidatePurpose.FurnitureEdge, $"Над серединой длинного ребра {name}"));
+                        tops.Add(Make(Top(0, side), ProbeCandidatePurpose.FurnitureEdge, $"Over the middle of a long edge of {name}"));
                     if (2f * e.z > settings.FurnitureEdgeLength)
-                        tops.Add(Make(Top(side, 0), ProbeCandidatePurpose.FurnitureEdge, $"Над серединой длинного ребра {name}"));
+                        tops.Add(Make(Top(side, 0), ProbeCandidatePurpose.FurnitureEdge, $"Over the middle of a long edge of {name}"));
                 }
                 foreach (var candidate in tops.Skip(topsFrom).Concat(lows.Skip(lowsFrom)))
                 {
@@ -508,7 +508,7 @@ namespace SashaRX.UnityMeshLab
                     if (other == null)
                         continue;
                     candidate.status = ProbeCandidateStatus.Rejected;
-                    candidate.check = $"Стык с {other.group}: угол упирается в соседний крупный предмет, это не внешний угол";
+                    candidate.check = $"Joint with {other.group}: the corner meets a large object next to it, it is not an outer corner";
                 }
 
                 // Outside the outline on each axis with a sign, or inside it where outside is not reachable (a wall behind).
@@ -723,9 +723,9 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             var parts = new List<string>();
-            if (directions.Any(direction => direction.y > .7f)) parts.Add("пол");
-            if (directions.Any(direction => direction.y < -.7f)) parts.Add("потолок");
-            parts.Add($"стен {walls}");
+            if (directions.Any(direction => direction.y > .7f)) parts.Add("floor");
+            if (directions.Any(direction => direction.y < -.7f)) parts.Add("ceiling");
+            parts.Add($"walls {walls}");
             return string.Join(" + ", parts);
         }
 
@@ -735,7 +735,7 @@ namespace SashaRX.UnityMeshLab
             List<ProbeCandidate> candidates, CancellationToken cancel)
         {
             var grid = space.Grid;
-            // Walkable portals, then openings in the walls closed for the player by a collider only (ТЗ п. 6.1): seen open, light
+            // Walkable portals, then openings in the walls closed for the player by a collider only (spec §6.1): seen open, light
             // goes through. One filled by a leaf (a static door, which never opens; furniture in its bounds, as in the layout's
             // barrier) is a wall for the light and gets no pairs (the user's decision).
             var openings = space.Portals.Select(portal => (portal, closed: false))
@@ -763,8 +763,8 @@ namespace SashaRX.UnityMeshLab
                     candidates.Add(new ProbeCandidate
                     {
                         position = center, found = center, purpose = ProbeCandidatePurpose.PortalLow, status = ProbeCandidateStatus.Rejected, portal = portalIndex,
-                        reason = $"Проём {space.Zones[portal.zoneA].name} ↔ {space.Zones[portal.zoneB].name} закрыт полотном {leaf}",
-                        check = "Статичная дверь не открывается: для света это стена, парных проб не нужно",
+                        reason = $"Opening {space.Zones[portal.zoneA].name} ↔ {space.Zones[portal.zoneB].name} closed by the leaf {leaf}",
+                        check = "A static door does not open: for light it is a wall, no paired probes are needed",
                     });
                     continue;
                 }
@@ -788,8 +788,8 @@ namespace SashaRX.UnityMeshLab
                         foreach (var candidate in new[] { sideA, sideB })
                         {
                             candidate.portal = portalIndex;
-                            candidate.reason = $"Проём {space.Zones[portal.zoneA].name} ↔ {space.Zones[portal.zoneB].name}{(closed ? " (закрыт для игрока: полотно или коллайдер)" : "")}: откос, {(purpose == ProbeCandidatePurpose.PortalLow ? "низ" : "верх")}" +
-                                (candidate.status == ProbeCandidateStatus.Rejected ? "" : $", сторона {candidate.zone}");
+                            candidate.reason = $"Opening {space.Zones[portal.zoneA].name} ↔ {space.Zones[portal.zoneB].name}{(closed ? " (closed to the player: a leaf or a collider)" : "")}: jamb, {(purpose == ProbeCandidatePurpose.PortalLow ? "bottom" : "top")}" +
+                                (candidate.status == ProbeCandidateStatus.Rejected ? "" : $", the side of {candidate.zone}");
                         }
                         sideA.pair = candidates.Count + 1;
                         sideB.pair = candidates.Count;
@@ -836,9 +836,9 @@ namespace SashaRX.UnityMeshLab
                         var basePoint = leak.center + leak.along * jamb;
                         basePoint.y = height;
                         var candidate = PlaceOnSide(space, geometry, settings, basePoint, leak.inward, leak.roomZone, purpose);
-                        candidate.reason = (leak.glazed ? $"{(leak.window ? "Окно" : "Дверь")} со стеклом ({space.Zones[leak.roomZone].name}), "
-                            : $"{(leak.window ? "Окно" : "Проём")} наружу или в выключенную часть сцены ({space.Zones[leak.roomZone].name}), ") +
-                            $"{leak.width:0.00}×{leak.top - leak.bottom:0.00} м: откос, {(purpose == ProbeCandidatePurpose.WindowLow ? leak.window ? "подоконник" : "низ" : "перемычка")}";
+                        candidate.reason = (leak.glazed ? $"Glazed {(leak.window ? "window" : "door")} ({space.Zones[leak.roomZone].name}), "
+                            : $"{(leak.window ? "Window" : "Opening")} to the outside or into a part of the scene that is switched off ({space.Zones[leak.roomZone].name}), ") +
+                            $"{leak.width:0.00}×{leak.top - leak.bottom:0.00} m: jamb, {(purpose == ProbeCandidatePurpose.WindowLow ? leak.window ? "sill" : "bottom" : "lintel")}";
                         candidates.Add(candidate);
                     }
                 }
@@ -881,7 +881,7 @@ namespace SashaRX.UnityMeshLab
                 zone = space.Zones[zone].name,
                 purpose = purpose,
                 status = ProbeCandidateStatus.Rejected,
-                check = $"С этой стороны проёма нет места с отступом {settings.Offset:0.00} м в пределах {settings.PortalSearch:0.00} м",
+                check = $"No place on this side of the opening at {settings.Offset:0.00} m from the surfaces within {settings.PortalSearch:0.00} m",
             };
         }
 
@@ -929,7 +929,7 @@ namespace SashaRX.UnityMeshLab
             return zone >= 0 ? space.Zones[zone].name : null;
         }
 
-        // ТЗ п. 7 against the real triangles: in the reachable volume, outside solids, with clearance. A small correction away from the
+        // spec §7 against the real triangles: in the reachable volume, outside solids, with clearance. A small correction away from the
         // nearest surface is allowed if the segment does not cross geometry and stays in the same zone.
         internal static void Check(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeCandidate candidate, ProbeCandidateSettings settings)
         {
@@ -983,34 +983,34 @@ namespace SashaRX.UnityMeshLab
             var grid = space.Grid;
             if (!ReachableNear(space, geometry, candidate.position, out int cell))
             {
-                Reject(candidate, "Вне доступного объёма");
+                Reject(candidate, "Outside the reachable volume");
                 return;
             }
             int zone = space.ReachZone[cell];
             candidate.zone ??= zone >= 0 ? space.Zones[zone].name : null;
             if (InsideSolid(geometry, candidate.position, grid.Rotation))
             {
-                Reject(candidate, "Внутри замкнутого тела: большинство лучей из точки упираются в изнанку поверхностей");
+                Reject(candidate, "Inside a closed body: most rays from the point end on the back of surfaces");
                 return;
             }
 
             if (!geometry.Nearest(candidate.position, 2f, out var hit))
             {
                 candidate.status = ProbeCandidateStatus.Accepted;
-                candidate.check = "Поверхностей ближе 2 м нет";
+                candidate.check = "No surface within 2 m";
                 return;
             }
             candidate.clearance = hit.distance;
             if (Vector3.Dot(candidate.position - hit.point, hit.normal) < -.001f)
             {
                 candidate.status = ProbeCandidateStatus.Ambiguous;
-                candidate.check = "Ближайшая поверхность обращена изнанкой: возможно, внутри объекта";
+                candidate.check = "The nearest surface faces away: possibly inside an object";
                 return;
             }
             if (hit.distance >= settings.Offset - settings.ClearanceTolerance)
             {
                 candidate.status = ProbeCandidateStatus.Accepted;
-                candidate.check = $"Зазор {hit.distance:0.000} м";
+                candidate.check = $"Clearance {hit.distance:0.000} m";
                 return;
             }
 
@@ -1026,16 +1026,16 @@ namespace SashaRX.UnityMeshLab
                 candidate.position = moved;
                 candidate.clearance = after.distance;
                 candidate.status = after.distance >= settings.MinClearance ? ProbeCandidateStatus.Accepted : ProbeCandidateStatus.Rejected;
-                candidate.check = $"Сдвинута на {shift:0.000} м от поверхности, зазор {after.distance:0.000} м";
+                candidate.check = $"Moved {shift:0.000} m off the surface, clearance {after.distance:0.000} m";
                 return;
             }
             if (hit.distance >= settings.MinClearance)
             {
                 candidate.status = ProbeCandidateStatus.Accepted;
-                candidate.check = $"Зазор {hit.distance:0.000} м меньше желаемого, сдвинуть нельзя";
+                candidate.check = $"Clearance {hit.distance:0.000} m is less than wanted, cannot be moved";
                 return;
             }
-            Reject(candidate, $"Зазор {hit.distance:0.000} м меньше {settings.MinClearance:0.00} м, сдвинуть нельзя");
+            Reject(candidate, $"Clearance {hit.distance:0.000} m is less than {settings.MinClearance:0.00} m, cannot be moved");
         }
 
         private static readonly Vector3[] InsideRays = Enumerable.Range(0, 14).Select(i => i < 6
@@ -1083,10 +1083,10 @@ namespace SashaRX.UnityMeshLab
                     float squared = (kept.position - candidates[j].position).sqrMagnitude;
                     if (squared >= limit || !geometry.Visible(kept.position, candidates[j].position))
                         continue;
-                    Reject(candidates[j], $"Ближе {settings.MinSpacing:0.00} м к #{i} ({Mathf.Sqrt(squared):0.00} м), в прямой видимости");
+                    Reject(candidates[j], $"Closer than {settings.MinSpacing:0.00} m to #{i} ({Mathf.Sqrt(squared):0.00} m), in line of sight");
                     int partner = candidates[j].pair;
                     if (partner >= 0 && candidates[partner].status != ProbeCandidateStatus.Rejected)
-                        Reject(candidates[partner], $"Пара #{j} снята по минимальной дистанции");
+                        Reject(candidates[partner], $"Its pair #{j} was removed by the minimum distance");
                     break;
                 }
             }
@@ -1103,7 +1103,7 @@ namespace SashaRX.UnityMeshLab
                 for (int j = i + 1; j < candidates.Count; j++)
                 {
                     if (candidates[j].status == ProbeCandidateStatus.Accepted && (candidates[i].position - candidates[j].position).sqrMagnitude <= limit)
-                        Reject(candidates[j], $"Дубль кандидата {i}");
+                        Reject(candidates[j], $"A duplicate of candidate {i}");
                 }
             }
         }

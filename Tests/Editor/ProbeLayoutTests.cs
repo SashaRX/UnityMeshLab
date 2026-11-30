@@ -23,12 +23,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var settings = new ProbeLayoutSettings();
             var report = ProbeLayout.Run(space, geometry, scene.Sources, candidates, new ProbeCandidateSettings(), settings, Lightmapping.Tetrahedralize);
 
-            // ТЗ п. 8: no needed support goes — corners, openings, protrusions, furniture corners. Only the final optimisation may
+            // spec §8: no needed support goes — corners, openings, protrusions, furniture corners. Only the final optimisation may
             // take one, and a support only where another at least as important marks the same spot.
             Assert.IsNotEmpty(supports);
             var lost = supports.Where(candidate => candidate.status != ProbeCandidateStatus.Accepted).ToList();
-            Assert.IsTrue(lost.All(candidate => candidate.check.StartsWith("Оптимизация")), string.Join("\n", lost.Select(candidate => $"{candidate.purpose}: {candidate.check}")));
-            Assert.IsTrue(lost.Where(candidate => candidate.check.StartsWith("Оптимизация: то же место")).All(candidate => candidates.Any(other =>
+            Assert.IsTrue(lost.All(candidate => candidate.check.StartsWith("Optimisation")), string.Join("\n", lost.Select(candidate => $"{candidate.purpose}: {candidate.check}")));
+            Assert.IsTrue(lost.Where(candidate => candidate.check.StartsWith("Optimisation: the same place")).All(candidate => candidates.Any(other =>
                 other != candidate && other.status == ProbeCandidateStatus.Accepted && (other.position - candidate.position).magnitude < settings.ClusterRadius)),
                 "every support taken for marking the same spot has a kept one near it");
             // Only the selected zone and the far side of its openings are the result; the neighbour's own probes are context.
@@ -63,7 +63,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.LessOrEqual(row.Count(probe => probe.status == ProbeCandidateStatus.Accepted), 2,
                 string.Join("\n", row.Select(probe => $"{probe.status} {probe.check}")));
             Assert.GreaterOrEqual(report.Optimized, 3);
-            Assert.IsTrue(row.Where(probe => probe.status == ProbeCandidateStatus.Rejected).All(probe => probe.check.StartsWith("Оптимизация")));
+            Assert.IsTrue(row.Where(probe => probe.status == ProbeCandidateStatus.Rejected).All(probe => probe.check.StartsWith("Optimisation")));
         }
 
         [TestCaseSource(nameof(Worlds))]

@@ -158,5 +158,3 @@ the problem places. A run made room by room has no one grid to show.
   everywhere.
 * A result is of the scene at the moment of Calculate; the checks of the draft
   go by the same geometry until the next one.
-* Some lines of the calculation's own wording (stage names, layout notes) are
-  still in Russian.

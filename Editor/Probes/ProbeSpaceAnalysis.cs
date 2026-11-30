@@ -21,7 +21,7 @@ namespace SashaRX.UnityMeshLab
         Sealed = 128,
     }
 
-    // Player pose for reachability (ТЗ п. 4.2). Defaults are a first-person character: prone, crouching, standing.
+    // Player pose for reachability (spec §4.2). Defaults are a first-person character: prone, crouching, standing.
     internal sealed class ProbeSpaceSettings
     {
         public float CellSize = .05f;
@@ -99,7 +99,7 @@ namespace SashaRX.UnityMeshLab
         }
     }
 
-    // Stage 2: free space (п. 4.1), reachable volume and portals (п. 4.2) on a voxel grid built from a geometry snapshot.
+    // Stage 2: free space (§4.1), reachable volume and portals (§4.2) on a voxel grid built from a geometry snapshot.
     // Pure data in, pure data out: runs on a worker, never touches Unity objects.
     internal sealed class ProbeSpaceAnalysis
     {
@@ -163,28 +163,28 @@ namespace SashaRX.UnityMeshLab
             ComputeZoneBounds(triangles, sourceZones, zones);
 
             var analysis = new ProbeSpaceAnalysis(AlignedGrid(triangles, sourceZones, zones, region, settings), zones) { _progress = progress };
-            analysis.Lap("Сетка", watch);
+            analysis.Lap("Grid", watch);
             ProbeVoxelizer.Rasterize(analysis.Grid, triangles, sources, sourceZones, cancel);
             ProbeVoxelizer.RasterizeMask(analysis.Grid, colliders, analysis.Collision, cancel);
-            analysis.Lap("Растеризация", watch);
+            analysis.Lap("Rasterisation", watch);
             analysis.SealCracks(settings, cancel);
-            analysis.Lap("Заделка щелей", watch);
+            analysis.Lap("Closing gaps", watch);
             analysis.AttributeColumns(cancel);
-            analysis.Lap("Столбцы", watch);
+            analysis.Lap("Columns", watch);
             analysis.FloodFree(settings, cancel);
             analysis.ReclaimSealed(cancel);
             analysis.GroupLeaks(cancel);
             analysis.FindGlazedOpenings(cancel);
-            analysis.Lap("Свободное пространство", watch);
+            analysis.Lap("Free space", watch);
             var distance = analysis.Distance(index => analysis.Collision[index] != 0, false, cancel);
-            analysis.Lap("Расстояния", watch);
+            analysis.Lap("Distances", watch);
             analysis.MarkStanding(distance, settings, cancel);
             analysis.FloodReachable(settings, cancel);
             analysis.ReachAir(settings, cancel);
-            analysis.Lap("Доступный объём", watch);
+            analysis.Lap("Reachable volume", watch);
             analysis.FindPortals(cancel);
             analysis.CountZones();
-            analysis.Lap("Порталы", watch);
+            analysis.Lap("Portals", watch);
             return analysis;
         }
 
@@ -444,7 +444,7 @@ namespace SashaRX.UnityMeshLab
                             }
                 }
                 short zone = zones.OrderByDescending(item => item.Value).First().Key;
-                var leak = new ProbeSpaceLeak { bounds = bounds, cells = cells, zone = zone >= 0 ? Zones[zone].name : zone == NoFloor ? "нет пола" : "пол без зоны" };
+                var leak = new ProbeSpaceLeak { bounds = bounds, cells = cells, zone = zone >= 0 ? Zones[zone].name : zone == NoFloor ? "no floor" : "floor outside the rooms" };
                 ClassifyOpening(leak, points);
                 Leaks.Add(leak);
             }
@@ -566,7 +566,7 @@ namespace SashaRX.UnityMeshLab
                                 queue.Enqueue(next);
                             }
                 }
-                var window = new ProbeSpaceLeak { bounds = bounds, zone = "стекло" };
+                var window = new ProbeSpaceLeak { bounds = bounds, zone = "glass" };
                 ClassifyOpening(window, points, glazed: true);
                 if (window.opening)
                     Glazed.Add(window);

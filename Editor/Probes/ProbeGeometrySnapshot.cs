@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
-    // Role of geometry in space analysis (ТЗ п. 9.1). Glass is a barrier for isolation but is told apart for windows.
+    // Role of geometry in space analysis (spec §9.1). Glass is a barrier for isolation but is told apart for windows.
     internal enum ProbeGeometryClass : byte
     {
         Architecture = 1,

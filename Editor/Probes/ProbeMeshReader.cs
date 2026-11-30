@@ -66,8 +66,8 @@ namespace SashaRX.UnityMeshLab
                 return (vertices, Triangles(mesh));
             if (TryReadOnly(mesh, out vertices, out var submeshes))
                 return (vertices, submeshes);
-            throw new InvalidOperationException($"Меш «{mesh.name}» ({AssetDatabase.GetAssetPath(mesh)}) не читается: isReadable={mesh.isReadable}, " +
-                $"вершин {mesh.vertexCount}, прочитано {vertices.Length}. Расчёт без него пропустил бы стену или предмет.");
+            throw new InvalidOperationException($"The mesh \"{mesh.name}\" ({AssetDatabase.GetAssetPath(mesh)}) cannot be read: isReadable={mesh.isReadable}, " +
+                $"{mesh.vertexCount} vertices, {vertices.Length} read. A calculation without it would miss a wall or an object.");
         }
 
         // All triangles of the mesh as one index list (colliders).
