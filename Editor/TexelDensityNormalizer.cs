@@ -55,8 +55,9 @@ namespace SashaRX.UnityMeshLab
         /// <param name="shells">Per-mesh shells (read-only).</param>
         /// <param name="tris">Mesh triangle index buffer.</param>
         /// <param name="positions">Mesh vertex positions in mesh-local space.</param>
-        /// <param name="scaleMin">Safety clamp on the per-shell scale. Default 0.1.</param>
-        /// <param name="scaleMax">Safety clamp on the per-shell scale. Default 10.</param>
+        /// <param name="scaleMin">Safety clamp on the per-shell scale. Default 0.1. A shell whose UV
+        /// bounds are as far off as its area goes past it (<see cref="ShellScaleRange"/>).</param>
+        /// <param name="scaleMax">Safety clamp on the per-shell scale. Default 10, widened the same way.</param>
         /// <param name="medianDensity">When true the density target is the median per-shell density (robust
         /// against outliers); when false it's the area-weighted average. Default false.</param>
         /// <param name="targetCoverage">After per-shell density normalisation, total UV area is rescaled
@@ -166,7 +167,9 @@ namespace SashaRX.UnityMeshLab
                 if (double.IsNaN(scaleSq) || double.IsInfinity(scaleSq) || scaleSq <= 0.0) continue;
                 float scale = (float)Math.Sqrt(scaleSq);
                 if (float.IsNaN(scale) || float.IsInfinity(scale)) continue;
-                scale = Mathf.Clamp(scale, scaleMin, scaleMax);
+                ShellScaleRange(shells[si], uvFlat, positions, densityTarget, scaleMin, scaleMax,
+                    out float lo, out float hi);
+                scale = Mathf.Clamp(scale, lo, hi);
 
                 // Track distribution before the early-skip (so a uniform-input
                 // run reports scale≈1 spread, proving it was a no-op rather
@@ -227,6 +230,45 @@ namespace SashaRX.UnityMeshLab
                 $"scale: min={scaleMinSeen:F3} max={scaleMaxSeen:F3} spread={scaleSpread:F2}x");
 
             return modifiedDensity;
+        }
+
+        /// <summary>
+        /// The scale a shell may take. The fixed clamp guards slivers: a shell with almost no UV
+        /// area but a UV length in proportion to its 3D length would grow far past its 3D length
+        /// to reach the density, and a shell with almost no 3D area would shrink to a point.
+        /// A shell whose UV0 is uniformly far too small or far too large for its 3D size (UV0
+        /// collapsed onto one texel of a trim sheet, a zero-size shell after ARAP keeps its
+        /// size) is not such a sliver: its UV bounds are as far off as its area. Such a shell may
+        /// go past the fixed clamp, up to twice (down to half) the scale that brings its UV
+        /// bounds' diagonal to its 3D bounds' diagonal at the density, so it is packed at the
+        /// density, not left at a tenth of it or less.
+        /// </summary>
+        internal static void ShellScaleRange(UvShell shell, float[] uvFlat, Vector3[] positions,
+            double densityTarget, float scaleMin, float scaleMax, out float lo, out float hi)
+        {
+            lo = scaleMin;
+            hi = scaleMax;
+            if (shell?.vertexIndices == null || shell.vertexIndices.Count == 0) return;
+            float uMin = float.MaxValue, vMin = float.MaxValue, uMax = float.MinValue, vMax = float.MinValue;
+            Vector3 pMin = Vector3.positiveInfinity, pMax = Vector3.negativeInfinity;
+            foreach (int v in shell.vertexIndices)
+            {
+                int idx = v * 2;
+                if ((uint)(idx + 1) >= (uint)uvFlat.Length || (uint)v >= (uint)positions.Length) continue;
+                float u = uvFlat[idx], w = uvFlat[idx + 1];
+                uMin = Math.Min(uMin, u); uMax = Math.Max(uMax, u);
+                vMin = Math.Min(vMin, w); vMax = Math.Max(vMax, w);
+                pMin = Vector3.Min(pMin, positions[v]);
+                pMax = Vector3.Max(pMax, positions[v]);
+            }
+            if (uMin > uMax) return;
+            double uvDiagonal = Math.Sqrt((double)(uMax - uMin) * (uMax - uMin) + (double)(vMax - vMin) * (vMax - vMin));
+            double diagonal3D = (pMax - pMin).magnitude;
+            if (!(uvDiagonal > 1e-30) || !(diagonal3D > 1e-12)) return;
+            double fit = diagonal3D * Math.Sqrt(densityTarget) / uvDiagonal;
+            if (double.IsNaN(fit) || double.IsInfinity(fit)) return;
+            if (fit * 2.0 > hi) hi = (float)Math.Min(fit * 2.0, float.MaxValue);
+            if (fit * 0.5 < lo) lo = (float)Math.Max(fit * 0.5, 1e-30);
         }
 
         static void MeasureAreas(float[] uvFlat, List<UvShell> shells, int[] tris, Vector3[] positions,

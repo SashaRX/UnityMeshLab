@@ -51,6 +51,55 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(mesh); }
         }
 
+        // A shell whose UV0 is collapsed to a speck (a trim-sheet texel) is as far off in its
+        // bounds as in its area: it reaches the density of the others, not a tenth of it.
+        [Test]
+        public void CollapsedShell_ReachesTheDensityPastTheFixedClamp()
+        {
+            var mesh = TwoQuads(new Vector2(.4f, .4f), new Vector2(1e-5f, 1e-5f));
+            try
+            {
+                var uv = Flatten(mesh.uv);
+                var shells = UvShellExtractor.Extract(mesh.uv, mesh.triangles);
+                Assert.AreEqual(2, shells.Count);
+                TexelDensityNormalizer.Normalize(uv, shells, mesh.triangles, mesh.vertices);
+                double first = UvArea(uv, mesh.triangles.Take(6).ToArray());
+                double second = UvArea(uv, mesh.triangles.Skip(6).ToArray());
+                Assert.That(second / first, Is.EqualTo(1d).Within(1e-3));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        // A sliver with almost no UV area but a UV length like its 3D length keeps the fixed
+        // clamp: reaching the density would stretch it far past its 3D length.
+        [Test]
+        public void SliverShell_KeepsTheFixedClamp()
+        {
+            var mesh = TwoQuads(new Vector2(.4f, .4f), new Vector2(.4f, 1e-7f));
+            try
+            {
+                var uv = Flatten(mesh.uv);
+                var shells = UvShellExtractor.Extract(mesh.uv, mesh.triangles);
+                TexelDensityNormalizer.Normalize(uv, shells, mesh.triangles, mesh.vertices);
+                float length = uv.Skip(8).Where((_, i) => i % 2 == 0).Max() - uv.Skip(8).Where((_, i) => i % 2 == 0).Min();
+                Assert.That(length, Is.LessThanOrEqualTo(.4f * 10f * 1.0001f));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        static Mesh TwoQuads(Vector2 firstUvSize, Vector2 secondUvSize)
+        {
+            Vector3[] Corners(Vector3 o) => new[] { o, o + Vector3.right, o + Vector3.right + Vector3.up, o + Vector3.up };
+            Vector2[] Uv(Vector2 o, Vector2 s) => new[] { o, o + new Vector2(s.x, 0), o + s, o + new Vector2(0, s.y) };
+            return new Mesh
+            {
+                name = "DensityTwoQuads",
+                vertices = Corners(Vector3.zero).Concat(Corners(Vector3.right * 2)).ToArray(),
+                uv = Uv(Vector2.zero, firstUvSize).Concat(Uv(new Vector2(.6f, .6f), secondUvSize)).ToArray(),
+                triangles = QuadTriangles.Concat(QuadTriangles.Select(i => i + 4)).ToArray()
+            };
+        }
+
         [TestCase(true)]
         [TestCase(false)]
         public void NativeJointAtlas_RespectsDensityOptionAndPreservesUv0(bool normalize)
