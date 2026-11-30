@@ -1,0 +1,184 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    public sealed class ProbeOutdoorTests
+    {
+        private static readonly ProbeBox Region = new ProbeBox(new Vector3(0f, -1f, 0f), new Vector3(40f, 10f, 40f));
+
+        private static ProbeTestGeometry Ground(out int source)
+        {
+            var scene = new ProbeTestGeometry(Matrix4x4.identity);
+            source = scene.Source("", true, "Ground", 48f, .1f);
+            // Wider than the region, so no column stands on the ground's own edge.
+            scene.Quad(new Vector3(-4f, 0f, -4f), new Vector3(-4f, 0f, 44f), new Vector3(44f, 0f, 44f), new Vector3(44f, 0f, -4f), source);
+            return scene;
+        }
+
+        // A NavMesh triangle pair over x 0..toX of the ground.
+        private static List<ProbeTriangle> NavMesh(float toX, float y = 0f)
+        {
+            Vector3 a = new Vector3(0f, y, 0f), b = new Vector3(0f, y, 40f), c = new Vector3(toX, y, 40f), d = new Vector3(toX, y, 0f);
+            return new List<ProbeTriangle> { new ProbeTriangle(a, b, c, Vector3.up, 0, false), new ProbeTriangle(a, c, d, Vector3.up, 0, false) };
+        }
+
+        private static ProbeOutdoorSurface Build(ProbeTestGeometry scene, List<ProbeTriangle> navMesh = null, ProbeBox[] interiors = null, ProbeOutdoorSettings settings = null) =>
+            ProbeOutdoorSurface.Build(scene.Build(), Region, navMesh, interiors, settings ?? new ProbeOutdoorSettings(), CancellationToken.None);
+
+        private static bool Reachable(ProbeOutdoorSurface surface, Vector3 point)
+        {
+            int span = surface.SpanAt(point, .2f);
+            return span >= 0 && surface.Spans[span].reachable;
+        }
+
+        [Test]
+        public void OpenGroundIsOneFloorPerColumnUnderTheSky()
+        {
+            var surface = Build(Ground(out _));
+            Assert.AreEqual(81 * 81, surface.ColumnCount);
+            Assert.AreEqual(surface.ColumnCount, surface.Spans.Length);
+            Assert.IsTrue(surface.Spans.All(span => Mathf.Abs(span.floor) < 1e-3f && float.IsPositiveInfinity(span.ceiling) && span.reachable));
+            Assert.IsFalse(surface.Seeded);
+            Assert.AreEqual(1, surface.Notes.Count);
+        }
+
+        [Test]
+        public void ColumnsStandOnWorldMultiplesOfTheirSize()
+        {
+            var scene = Ground(out _);
+            var region = new ProbeBox(new Vector3(3.3f, -1f, 7.1f), new Vector3(12.2f, 10f, 9.9f));
+            var surface = ProbeOutdoorSurface.Build(scene.Build(), region, null, null, new ProbeOutdoorSettings(), CancellationToken.None);
+            var first = surface.ColumnCenter(0);
+            Assert.AreEqual(3.5f, first.x, 1e-4f);
+            Assert.AreEqual(7.5f, first.z, 1e-4f);
+            Assert.AreEqual(18, surface.SizeX);
+            Assert.AreEqual(5, surface.SizeZ);
+        }
+
+        [Test]
+        public void LowSlabLeavesNoRoomToStandUnderIt()
+        {
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(10f, 1f, 10f), new Vector3(20f, 1.2f, 20f), ground);
+            var surface = Build(scene);
+            Assert.Less(surface.SpanAt(new Vector3(15f, 0f, 15f), .2f), 0);
+            Assert.GreaterOrEqual(surface.SpanAt(new Vector3(15f, 1.2f, 15f), .2f), 0);
+            Assert.GreaterOrEqual(surface.SpanAt(new Vector3(5f, 0f, 5f), .2f), 0);
+        }
+
+        [Test]
+        public void BridgeGivesTwoFloorsAndTheNavMeshDecidesWhichIsReached()
+        {
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(10f, 4f, 10f), new Vector3(30f, 4.3f, 30f), ground);
+
+            var open = Build(scene);
+            int under = open.SpanAt(new Vector3(20f, 0f, 20f), .2f);
+            Assert.GreaterOrEqual(under, 0);
+            Assert.AreEqual(4f, open.Spans[under].ceiling, 1e-3f);
+            Assert.IsTrue(Reachable(open, new Vector3(20f, 4.3f, 20f)));
+
+            var seeded = Build(scene, NavMesh(40f));
+            Assert.IsTrue(seeded.Seeded);
+            Assert.IsTrue(Reachable(seeded, new Vector3(20f, 0f, 20f)));
+            Assert.IsFalse(Reachable(seeded, new Vector3(20f, 4.3f, 20f)));
+        }
+
+        [Test]
+        public void ReachSpreadsFromTheNavMeshOverStepsAndSlopesButNotOverAWall()
+        {
+            var scene = Ground(out int ground);
+            // A kerb the player steps on, a block too high to step on, and a ramp up to that block.
+            scene.Box(new Vector3(20f, 0f, 0f), new Vector3(30f, .3f, 40f), ground);
+            scene.Box(new Vector3(30f, 0f, 0f), new Vector3(40f, 1.5f, 20f), ground);
+            var surface = Build(scene, NavMesh(10f));
+            Assert.IsTrue(Reachable(surface, new Vector3(15f, 0f, 5f)), "past the NavMesh's edge on the same ground");
+            Assert.IsTrue(Reachable(surface, new Vector3(25f, .3f, 5f)), "on the kerb");
+            Assert.IsFalse(Reachable(surface, new Vector3(35f, 1.5f, 5f)), "on the block");
+
+            // The ramp rises 1.2 m over 2.4 m along z, from the kerb at z 22.4 to the block's edge at z 20.
+            scene.Quad(new Vector3(30f, .3f, 22.4f), new Vector3(40f, .3f, 22.4f), new Vector3(40f, 1.5f, 20f), new Vector3(30f, 1.5f, 20f), ground);
+            scene.Box(new Vector3(30f, 0f, 22.4f), new Vector3(40f, .3f, 40f), ground);
+            var ramped = Build(scene, NavMesh(10f));
+            Assert.IsTrue(Reachable(ramped, new Vector3(35f, 1.5f, 5f)), "on the block, up the ramp");
+        }
+
+        [Test]
+        public void LatticeHasTwoProbesAtEveryNodeOfOpenGround()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var surface = Build(Ground(out _), settings: settings);
+            var probes = ProbeOutdoorLattice.Generate(surface, null, settings, CancellationToken.None);
+            Assert.AreEqual(6 * 6 * 2, probes.Count);
+            Assert.AreEqual(36, probes.Count(probe => probe.purpose == ProbeCandidatePurpose.OutdoorLow));
+            Assert.IsTrue(probes.All(probe => probe.status == ProbeCandidateStatus.Accepted));
+            foreach (var probe in probes)
+            {
+                Assert.AreEqual(0f, Mathf.Repeat(probe.position.x + .01f, settings.GridStep), .02f);
+                Assert.AreEqual(0f, Mathf.Repeat(probe.position.z + .01f, settings.GridStep), .02f);
+                Assert.AreEqual(probe.purpose == ProbeCandidatePurpose.OutdoorLow ? settings.LowHeight : settings.HighHeight, probe.position.y, 1e-3f);
+            }
+        }
+
+        [Test]
+        public void LatticeFollowsLevelsCeilingsAndInteriors()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            // A canopy 2.2 m over the node at (8, 8), a bridge over the node at (24, 24), a room around the node at (32, 8).
+            scene.Box(new Vector3(6f, 2.2f, 6f), new Vector3(10f, 2.4f, 10f), ground);
+            scene.Box(new Vector3(20f, 4f, 20f), new Vector3(28f, 4.3f, 28f), ground);
+            var room = new ProbeBox(new Vector3(29f, -.5f, 5f), new Vector3(35f, 3f, 11f));
+            var surface = Build(scene, interiors: new[] { room }, settings: settings);
+            var probes = ProbeOutdoorLattice.Generate(surface, scene.Build(), settings, CancellationToken.None)
+                .Where(probe => probe.status == ProbeCandidateStatus.Accepted).ToList();
+
+            List<ProbeCandidate> At(float x, float z) => probes.Where(probe => Mathf.Abs(probe.position.x - x) < .1f && Mathf.Abs(probe.position.z - z) < .1f)
+                .OrderBy(probe => probe.position.y).ToList();
+
+            // Under the canopy and on it: the upper probe under the canopy is lowered to stay clear of it.
+            var canopy = At(8f, 8f);
+            Assert.AreEqual(4, canopy.Count);
+            Assert.AreEqual(2.2f - settings.MinClearance, canopy[1].position.y, 1e-3f);
+            Assert.AreEqual(2.4f + settings.LowHeight, canopy[2].position.y, 1e-3f);
+
+            var bridge = At(24f, 24f);
+            Assert.AreEqual(4, bridge.Count);
+            Assert.AreEqual(settings.HighHeight, bridge[1].position.y, 1e-3f);
+            Assert.AreEqual(4.3f + settings.LowHeight, bridge[2].position.y, 1e-3f);
+
+            // The room's own node moves to the nearest place outside the room; nothing stands inside.
+            Assert.IsFalse(probes.Any(probe => room.ContainsXZ(probe.position) && probe.position.y < room.max.y));
+            int inside = surface.SpanAt(new Vector3(32f, 0f, 8f), .2f);
+            Assert.IsTrue(surface.Spans[inside].interior && surface.Spans[inside].reachable);
+            Assert.AreEqual(2, At(0f, 0f).Count);
+        }
+
+        [Test]
+        public void ProbeInsideAModelIsMovedToTheNextFreePlace()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out _);
+            var surface = Build(scene, settings: settings);
+            // A crate the colliders do not know of stands on the node at (16, 16).
+            int crate = scene.Source("", false, "Crate", 1f, 1f);
+            scene.Box(new Vector3(15.6f, 0f, 15.6f), new Vector3(16.4f, 1f, 16.4f), crate);
+            var probes = ProbeOutdoorLattice.Generate(surface, scene.Build(), settings, CancellationToken.None);
+            Assert.IsTrue(probes.All(probe => probe.status == ProbeCandidateStatus.Accepted));
+            var moved = probes.Where(probe => Mathf.Abs(probe.position.x - 16f) < 1.1f && Mathf.Abs(probe.position.z - 16f) < 1.1f).ToList();
+            Assert.AreEqual(2, moved.Count);
+            Assert.IsTrue(moved.All(probe => Mathf.Max(Mathf.Abs(probe.position.x - 16f), Mathf.Abs(probe.position.z - 16f)) > .4f + settings.MinClearance - 1e-3f));
+        }
+
+        [Test]
+        public void TooManyColumnsIsRefused()
+        {
+            var scene = Ground(out _);
+            Assert.Throws<System.InvalidOperationException>(() => Build(scene, settings: new ProbeOutdoorSettings { MaxColumns = 100 }));
+        }
+    }
+}

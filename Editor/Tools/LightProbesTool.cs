@@ -27,9 +27,10 @@ namespace SashaRX.UnityMeshLab
         static readonly string[] RoleNames =
         {
             "At openings (both sides of a door)", "Wall corners and protrusions", "Over and by furniture", "Added by the checks (coverage, isolation)", "Placed by hand",
+            "Lattice of an open space",
         };
-        static readonly string[] RoleShort = { "openings", "corners", "furniture", "added", "by hand" };
-        static readonly Color[] RoleColors = { new Color(.25f, .9f, .35f), new Color(1f, .6f, .1f), new Color(.35f, .75f, 1f), Color.white, new Color(1f, .35f, 1f) };
+        static readonly string[] RoleShort = { "openings", "corners", "furniture", "added", "by hand", "open space" };
+        static readonly Color[] RoleColors = { new Color(.25f, .9f, .35f), new Color(1f, .6f, .1f), new Color(.35f, .75f, 1f), Color.white, new Color(1f, .35f, 1f), new Color(.95f, .9f, .3f) };
 
         const string PreferencesSection = "LightProbes";
         const float RowHeight = 20f, ZoneListMaxHeight = 220f;

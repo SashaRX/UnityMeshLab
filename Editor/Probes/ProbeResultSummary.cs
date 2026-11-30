@@ -15,6 +15,7 @@ namespace SashaRX.UnityMeshLab
         Furniture,
         Added,
         Manual,
+        Outdoor,
     }
 
     // One room's problem places: use points outside the probes, and those whose light mixes with light from behind a wall.
@@ -54,6 +55,9 @@ namespace SashaRX.UnityMeshLab
                     return ProbeRole.Added;
                 case ProbeCandidatePurpose.Manual:
                     return ProbeRole.Manual;
+                case ProbeCandidatePurpose.OutdoorLow:
+                case ProbeCandidatePurpose.OutdoorHigh:
+                    return ProbeRole.Outdoor;
                 default:
                     return ProbeRole.Wall;
             }
