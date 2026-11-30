@@ -1100,9 +1100,27 @@ namespace SashaRX.UnityMeshLab
             if (pending == null)
                 return held != null ? held : ProbeDraft.Load(previous);
             // A and B must retry independent snapshots, including edits made to B after this save.
-            var copy = UnityEngine.Object.Instantiate(pending);
+            return Snapshot(pending);
+        }
+
+        static ProbeDraft Snapshot(ProbeDraft source)
+        {
+            var copy = UnityEngine.Object.Instantiate(source);
             copy.hideFlags = HideFlags.DontSave;
             return copy;
+        }
+
+        // Writes the edits still waiting for their delayed write to the old path before the draft follows the new one.
+        // A first write that finds another draft at the old path puts the edits aside there and destroys the source:
+        // the new path still takes them, from a snapshot made before the write.
+        static ProbeDraft FlushBeforeMove(ProbeDraft source)
+        {
+            var snapshot = Snapshot(source);
+            SaveDraft(source);
+            if (source == null)
+                return snapshot;
+            UnityEngine.Object.DestroyImmediate(snapshot);
+            return source;
         }
 
         static void OnSceneSaved(Scene scene)
@@ -1119,7 +1137,7 @@ namespace SashaRX.UnityMeshLab
                 source = views[0].draft;
                 // Flush the source before following the new path if a UI edit hasn't reached its delayed write yet.
                 if (!string.IsNullOrEmpty(previous) && views.Any(tab => tab.saveScheduled))
-                    SaveDraft(source);
+                    source = FlushBeforeMove(source);
             }
             var pendingSource = WaitingAt(previous);
             if (!string.IsNullOrEmpty(previous) && HasDraftAt(path))

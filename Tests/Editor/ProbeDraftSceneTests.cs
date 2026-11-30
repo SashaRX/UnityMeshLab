@@ -53,8 +53,9 @@ namespace SashaRX.UnityMeshLab.Tests
             string firstJson = ProbeDraft.PathFor(ProbeDraft.Folder, FirstPath);
             if (File.Exists(firstJson)) File.Delete(firstJson);
             if (Directory.Exists(ProbeDraft.Folder))
-                foreach (var recovery in Directory.GetFiles(ProbeDraft.Folder, Path.GetFileName(JsonB) + ".*.incoming.json"))
-                    File.Delete(recovery);
+                foreach (string json in new[] { JsonB, firstJson })
+                    foreach (var recovery in Directory.GetFiles(ProbeDraft.Folder, Path.GetFileName(json) + ".*.incoming.json"))
+                        File.Delete(recovery);
             AssetDatabase.DeleteAsset(folder);
         }
 
@@ -287,14 +288,16 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsFalse(File.Exists(JsonB));
         }
 
-        string SeedDestination()
+        string SeedDestination() => SeedDraft(PathB);
+
+        static string SeedDraft(string scenePath)
         {
-            var prior = ProbeDraft.Create(PathB);
+            var prior = ProbeDraft.Create(scenePath);
             try
             {
                 prior.Add(Vector3.forward, "Destination");
                 prior.Save();
-                return File.ReadAllText(JsonB);
+                return File.ReadAllText(prior.FilePath);
             }
             finally { Object.DestroyImmediate(prior); }
         }
@@ -423,6 +426,40 @@ namespace SashaRX.UnityMeshLab.Tests
             CheckFile(FirstPath);
             var loaded = ProbeDraft.Load(PathB);
             try { Assert.AreEqual("B only", loaded.probes.Last().zone); }
+            finally { Object.DestroyImmediate(loaded); }
+        }
+
+        // The first write at First failed and another draft took First's file before the retry: the edits made since
+        // go to First's recovery file, and Save As takes them to B instead of First's other draft.
+        [Test]
+        public void SaveAsAfterAFailedFirstWriteKeepsTheEditsWhenAnotherDraftTookTheOldPath()
+        {
+            var source = Select(b);
+            Edit(source);
+            string firstJson = ProbeDraft.PathFor(ProbeDraft.Folder, FirstPath);
+            Directory.CreateDirectory(firstJson);
+            try { Assert.IsTrue(EditorSceneManager.SaveScene(b, FirstPath)); }
+            finally { Directory.Delete(firstJson); }
+            string other = SeedDraft(FirstPath);
+            var current = Select(b);
+            Assert.AreSame(source, current);
+            current.Add(Vector3.left, "Current");
+            tool.DraftChanged();
+
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+
+            Assert.AreEqual(other, File.ReadAllText(firstJson));
+            Assert.AreEqual(1, Directory.GetFiles(ProbeDraft.Folder, Path.GetFileName(firstJson) + ".*.incoming.json").Length);
+            var shown = Select(b);
+            Assert.AreEqual(PathB, shown.scenePath);
+            Assert.AreEqual("Current", shown.probes.Last().zone);
+            var loaded = ProbeDraft.Load(PathB);
+            try
+            {
+                Assert.AreEqual(3, loaded.probes.Count);
+                Assert.AreEqual("Current", loaded.probes.Last().zone);
+                Assert.IsFalse(loaded.probes.Any(probe => probe.zone == "Destination"));
+            }
             finally { Object.DestroyImmediate(loaded); }
         }
 
