@@ -17,12 +17,13 @@ namespace SashaRX.UnityMeshLab
         public const float LeakReach = .3f, OpeningReach = .2f;
         public const int LeaksListed = 30, CollidersListed = 6;
 
-        // Reports are editor data, not assets: under Library/, one file per scene, the last run's.
+        // Reports are editor data, not assets: under Library/, one file per scene path, the last one saved (scenes not yet saved
+        // share one file; the first line of a report names its scene).
         public static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/ProbeReports"));
 
         public static string PathFor(string folder, string scenePath) => Path.ChangeExtension(ProbeDraft.PathFor(folder, scenePath), ".txt");
 
-        public static string Write(ProbeRunResult result, IEnumerable<string> lines) => Write(Folder, result.ScenePath ?? "", lines);
+        public static string Write(ProbeRunResult result, IEnumerable<string> lines) => Write(Folder, string.IsNullOrEmpty(result.ScenePath) ? "unsaved scene" : result.ScenePath, lines);
 
         internal static string Write(string folder, string scenePath, IEnumerable<string> lines)
         {
@@ -130,7 +131,8 @@ namespace SashaRX.UnityMeshLab
             return lines;
         }
 
-        // The names of the colliders with a triangle within `reach` of the box, each once.
+        // The names of the colliders with a triangle in the box grown by `reach` in all (half of it on each side, as Bounds.Expand
+        // grows the renderers' box), each once.
         public static List<string> CollidersNear(ProbeColliderCapture.Result colliders, Bounds bounds, float reach, int most)
         {
             if (colliders?.Triangles == null)
