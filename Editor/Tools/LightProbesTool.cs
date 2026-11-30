@@ -1220,7 +1220,8 @@ namespace SashaRX.UnityMeshLab
         bool ShowsDraft => draft != null && (draft.probes.Count > 0 ? state.showDraft || result == null : editDraft);
 
         bool CanTakeResult => run == null && result != null && draft != null && runScene == SceneManager.GetActiveScene()
-            && draft.scenePath == runScene.path && result.Accepted.Any();
+            // An open space that came out empty is taken too: it clears the lattice of a calculation before it.
+            && draft.scenePath == runScene.path && (result.Accepted.Any() || result.Outdoor != null);
 
         void TakeResultIntoDraft()
         {

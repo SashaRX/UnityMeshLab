@@ -231,7 +231,8 @@ namespace SashaRX.UnityMeshLab
 
         private void SeedAt(Vector3 point, float reach, Queue<int> queue)
         {
-            if (ColumnAt(point) >= 0)
+            // The rim columns take points up to half a column past the region: those are not the region's NavMesh.
+            if (ColumnAt(point) >= 0 && Region.ContainsXZ(point))
                 _navMeshColumns++;
             int span = SpanAt(point, reach);
             if (span < 0 || Spans[span].reachable)

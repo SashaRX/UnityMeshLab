@@ -253,6 +253,9 @@ namespace SashaRX.UnityMeshLab.Tests
             var elsewhere = Build(scene, new List<ProbeTriangle> { outside });
             Assert.IsFalse(elsewhere.Seeded);
             Assert.IsTrue(Reachable(elsewhere, new Vector3(5f, 0f, 5f)));
+            // Nor is one just past the rim, in the reach of the rim's columns.
+            var past = new ProbeTriangle(new Vector3(39.9f, 2f, 40.3f), new Vector3(40.3f, 2f, 39.9f), new Vector3(40.3f, 2f, 40.3f), Vector3.up, 0, false);
+            Assert.IsFalse(Build(scene, new List<ProbeTriangle> { past }).Seeded);
         }
 
         [Test]
