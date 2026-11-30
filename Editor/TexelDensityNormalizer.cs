@@ -121,12 +121,13 @@ namespace SashaRX.UnityMeshLab
             {
                 densityTarget = sumAreaUV / sumArea3D;
             }
-            if (densityTarget < 1e-12) return 0;
-
             // Coverage budget: scale density target so total post-normalize UV
             // area equals targetCoverage fraction of [0,1]².
             if (!hasSharedDensity && targetCoverage > 0f && targetCoverage < 1f && sumArea3D > 1e-12)
                 densityTarget = targetCoverage / sumArea3D;
+            // Checked after the budget: a mesh whose every shell is collapsed has a tiny
+            // density of its own, and the budget is what gives it its size.
+            if (!(densityTarget > 0) || double.IsInfinity(densityTarget)) return 0;
 
             // ── Diagnostics: pre-normalize density distribution ──
             // Density (au/a3) ratio across shells before normalisation. A

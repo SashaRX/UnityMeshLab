@@ -73,6 +73,28 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(mesh); }
         }
 
+        // Every shell of the mesh collapsed: its own density is ~1e-14, the coverage budget
+        // gives it its size.
+        [Test]
+        public void AllCollapsedMesh_TakesTheCoverageBudget()
+        {
+            var mesh = new Mesh
+            {
+                name = "DensityCollapsedQuad",
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.right + Vector3.up, Vector3.up },
+                uv = new[] { new Vector2(1e-5f, 1e-5f), new Vector2(1.01e-5f, 1e-5f), new Vector2(1.01e-5f, 1.01e-5f), new Vector2(1e-5f, 1.01e-5f) },
+                triangles = QuadTriangles
+            };
+            try
+            {
+                var uv = Flatten(mesh.uv);
+                var shells = UvShellExtractor.Extract(mesh.uv, mesh.triangles);
+                TexelDensityNormalizer.Normalize(uv, shells, mesh.triangles, mesh.vertices);
+                Assert.That(UvArea(uv, mesh.triangles), Is.EqualTo(.75).Within(1e-3));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
         // A sliver with almost no UV area but a UV length like its 3D length keeps the fixed
         // clamp: reaching the density would stretch it far past its 3D length.
         [Test]
