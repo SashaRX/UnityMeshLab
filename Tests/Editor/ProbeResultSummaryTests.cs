@@ -17,6 +17,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbeRole.Furniture, ProbeResultSummary.RoleOf(ProbeCandidatePurpose.FurnitureEdge));
             Assert.AreEqual(ProbeRole.Added, ProbeResultSummary.RoleOf(ProbeCandidatePurpose.Isolation));
             Assert.AreEqual(ProbeRole.Manual, ProbeResultSummary.RoleOf(ProbeCandidatePurpose.Manual));
+            Assert.AreEqual(ProbeRole.Outdoor, ProbeResultSummary.RoleOf(ProbeCandidatePurpose.OutdoorHigh));
         }
 
         [Test]

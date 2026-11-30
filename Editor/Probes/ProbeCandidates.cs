@@ -27,6 +27,9 @@ namespace SashaRX.UnityMeshLab
         WindowHigh,
         // Put by hand in the draft (ProbeDraft).
         Manual,
+        // Base lattice of an open space (ProbeOutdoorLattice): low over the ground and above it.
+        OutdoorLow,
+        OutdoorHigh,
     }
 
     internal enum ProbeCandidateStatus
