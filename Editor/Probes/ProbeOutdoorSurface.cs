@@ -304,6 +304,9 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
+            // A NavMesh point past the region's rim may have marked a floor without counting as the region's NavMesh.
+            for (int i = 0; i < Spans.Length; i++)
+                Spans[i].reachable = false;
             var piece = new int[Spans.Length];
             var sizes = new List<int>();
             var queue = new Queue<int>();

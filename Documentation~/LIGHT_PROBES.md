@@ -79,8 +79,8 @@ the player can stand on. It reads the scene by the same rules.
   and slopes, never through a wall or a fence. Without a NavMesh the ground is
   what a player walks over without a break: the largest such piece and every
   piece of at least a tenth of it. A roof no stairs lead to, the top of a kiosk
-  or a ledge is a small piece of its own and gets no probes; a note counts what
-  was left out.
+  or a ledge is a piece of its own, and one smaller than that tenth gets no
+  probes (a roof larger than it is kept); a note counts what was left out.
 * A street filed like a room (an object named as a zone, `Area_0_0` under
   `OutdoorArea`) is open ground, not a room: Project Settings ▸ Mesh Lab ▸ Light
   Probes: Scene ▸ **Open Ground Container** names the objects whose zones are

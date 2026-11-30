@@ -131,12 +131,15 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // Ground 37 m wide (a collider alone, under no room) and a hut 6 m wide filed as a room, standing on a node of the lattice.
         // Neither has an edge on a column's centre line.
+        private GameObject _ground;
+
         private Transform OpenGround(out Bounds hut)
         {
             var origin = World.MultiplyPoint3x4(Vector3.zero);
             var ground = Track(new GameObject("Ground_Test"));
             ground.transform.position = origin + new Vector3(20f, -.5f, 20f);
             ground.AddComponent<BoxCollider>().size = new Vector3(37.2f, 1f, 37.2f);
+            _ground = ground;
 
             var zone = Track(new GameObject("Area_Hut"));
             var shell = new GameObject("StaticModules");
@@ -202,7 +205,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var street = Track(new GameObject("OutdoorArea"));
             var area = new GameObject("Area_0_0");
             area.transform.SetParent(street.transform, false);
-            var ground = GameObject.Find("Ground_Test");
+            var ground = _ground;
             ground.transform.SetParent(area.transform, true);
             // The street is seen as well: as a room its box would be the whole ground.
             var road = new GameObject("Road");
@@ -219,6 +222,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
             var rules = new ProbeSceneRules();
             Assert.IsNull(rules.ZoneOf(ground.transform));
+            // The same inside a level filed as a zone of its own.
+            var level = Track(new GameObject("Area_Level"));
+            street.transform.SetParent(level.transform, true);
+            Assert.IsNull(rules.ZoneOf(ground.transform));
+            Assert.AreEqual("Area_Level", rules.ZoneOf(level.transform));
+            street.transform.SetParent(null, true);
             Assert.IsFalse(ProbeSceneCapture.Zones(scene, rules).ContainsKey("Area_0_0"));
             using (var run = ProbeRun.Outdoor(scene, rules, new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
             {

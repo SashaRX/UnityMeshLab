@@ -107,6 +107,15 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var every = Build(scene, settings: new ProbeOutdoorSettings { GroundShare = 0f });
             Assert.IsTrue(Reachable(every, new Vector3(12f, 3f, 12f)));
+
+            // A NavMesh triangle just past the rim, at the height of a roof standing on the rim: not the region's NavMesh, and
+            // the floor it touches is still judged with its roof.
+            scene.Box(new Vector3(37.2f, 0f, 10.2f), new Vector3(41f, 3f, 13.8f), ground);
+            Vector3 a = new Vector3(40.1f, 3f, 11.9f), b = new Vector3(40.1f, 3f, 12.1f), c = new Vector3(40.2f, 3f, 12f);
+            var rim = Build(scene, new List<ProbeTriangle> { new ProbeTriangle(a, b, c, Vector3.up, 0, false) });
+            Assert.IsFalse(rim.Seeded);
+            Assert.IsFalse(Reachable(rim, new Vector3(40f, 3f, 12f)));
+            Assert.IsTrue(Reachable(rim, new Vector3(5f, 0f, 5f)));
         }
 
         [Test]

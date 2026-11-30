@@ -49,6 +49,9 @@ namespace SashaRX.UnityMeshLab
         // The zone an object is filed under: the nearest object up its parents named as a zone, itself included.
         public string ZoneOf(Transform transform)
         {
+            // Open ground inside a larger zone (a level filed as one) is still under no room.
+            if (IsOpenGround(transform))
+                return null;
             var zone = ZoneRootOf(transform);
             return zone != null ? zone.name : null;
         }
