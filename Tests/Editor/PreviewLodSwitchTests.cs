@@ -1161,15 +1161,16 @@ namespace SashaRX.UnityMeshLab.Tests
             var previousLightmaps = LightmapSettings.lightmaps;
             var activeScene = SceneManager.GetActiveScene();
             string folder = "Assets/__LightmapRollback_" + System.Guid.NewGuid().ToString("N");
-            AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
-            // The test runner's own scene is untitled and usually changed, and the editor refuses a second untitled
-            // scene beside it: the scene starts as an empty file and opens additively.
-            string path = folder + "/rollback.unity";
-            System.IO.File.WriteAllText(path, "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
-            AssetDatabase.ImportAsset(path);
-            var scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+            Scene scene = default;
             UvToolHub otherHub = null;
             try {
+                AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
+                // The test runner's own scene is untitled and usually changed, and the editor refuses a second untitled
+                // scene beside it: the scene starts as an empty file and opens additively.
+                string path = folder + "/rollback.unity";
+                System.IO.File.WriteAllText(path, "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
+                AssetDatabase.ImportAsset(path);
+                scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
                 SceneManager.MoveGameObjectToScene(group.gameObject, scene);
                 for (int i = 0; i < renderers.Length; ++i) {
                     AssetDatabase.CreateAsset(meshes[i], $"{folder}/mesh{i}.asset");
@@ -1242,9 +1243,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 if (otherHub) Object.DestroyImmediate(otherHub);
                 if (hub) Object.DestroyImmediate(hub);
                 if (activeScene.isLoaded) SceneManager.SetActiveScene(activeScene);
-                if (scene.isLoaded) EditorSceneManager.CloseScene(scene, true);
+                if (scene.IsValid() && scene.isLoaded) EditorSceneManager.CloseScene(scene, true);
                 LightmapSettings.lightmaps = previousLightmaps;
-                AssetDatabase.DeleteAsset(folder);
+                if (AssetDatabase.IsValidFolder(folder)) AssetDatabase.DeleteAsset(folder);
             }
         }
 
