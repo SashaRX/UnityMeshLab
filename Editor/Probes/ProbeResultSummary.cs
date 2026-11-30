@@ -15,6 +15,7 @@ namespace SashaRX.UnityMeshLab
         Furniture,
         Added,
         Manual,
+        Outdoor,
     }
 
     // One room's problem places: use points outside the probes, and those whose light mixes with light from behind a wall.
@@ -54,6 +55,9 @@ namespace SashaRX.UnityMeshLab
                     return ProbeRole.Added;
                 case ProbeCandidatePurpose.Manual:
                     return ProbeRole.Manual;
+                case ProbeCandidatePurpose.OutdoorLow:
+                case ProbeCandidatePurpose.OutdoorHigh:
+                    return ProbeRole.Outdoor;
                 default:
                     return ProbeRole.Wall;
             }
@@ -67,6 +71,11 @@ namespace SashaRX.UnityMeshLab
                 counts[(int)RoleOf(candidate.purpose)]++;
             return counts;
         }
+
+        // What a result leaves unchecked, in a line, or null: an open space is a lattice with nothing measured on it.
+        public static string Unchecked(ProbeRunResult result) => result.Outdoor == null ? null
+            : "Open space: the base lattice over the ground the player can stand on. Whether every place is inside the probes and whether light "
+              + "from behind a wall is mixed in is not checked here.";
 
         public static bool IsProblem(ProbeUsePoint point, float leakThreshold) => !point.inside || point.leak > leakThreshold;
 

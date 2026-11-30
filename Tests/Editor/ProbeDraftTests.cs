@@ -56,6 +56,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheRoomsAndTheOpenSpaceReplaceOnlyTheirOwnProbes()
+        {
+            var draft = Draft();
+            ProbeCandidate Open(float x) => new ProbeCandidate { position = new Vector3(x, 0f, 50f), purpose = ProbeCandidatePurpose.OutdoorLow };
+            draft.TakeResult(new[] { At(0f), At(1f) });
+            Assert.AreEqual(2, draft.TakeResult(new[] { Open(0f), Open(8f) }, true));
+            Assert.AreEqual(4, draft.probes.Count);
+
+            // A new lattice leaves the rooms' probes, a new calculation of the rooms leaves the lattice.
+            Assert.AreEqual(1, draft.TakeResult(new[] { Open(16f) }, true));
+            Assert.AreEqual(3, draft.probes.Count);
+            Assert.AreEqual(1, draft.TakeResult(new[] { At(5f) }));
+            Assert.AreEqual(2, draft.probes.Count);
+            Assert.IsTrue(draft.probes.Any(probe => probe.position == new Vector3(16f, 0f, 50f)));
+            Assert.IsTrue(draft.probes.Any(probe => probe.position == new Vector3(5f, 0f, 0f)));
+        }
+
+        [Test]
         public void ADeletedProbeLeavesEveryPlaceItStoodEmpty()
         {
             var draft = Draft();

@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
-    // Colliders the player's CharacterController collides with, as world triangles. Reachability (ТЗ п. 4.2) uses these,
+    // Colliders the player's CharacterController collides with, as world triangles. Reachability (spec §4.2) uses these,
     // because the player is stopped by colliders, not by what is rendered. Read-only, main thread.
     internal static class ProbeColliderCapture
     {
@@ -37,11 +37,7 @@ namespace SashaRX.UnityMeshLab
             {
                 foreach (var collider in root.GetComponentsInChildren<Collider>(false))
                 {
-                    if (!collider.enabled || collider.isTrigger || collider is CharacterController)
-                        continue;
-                    if (Physics.GetIgnoreLayerCollision(playerLayer, collider.gameObject.layer) || !region.Intersects(collider.bounds))
-                        continue;
-                    if (excluded != null && collider.transform.IsChildOf(excluded))
+                    if (!StopsPlayer(collider, excluded, playerLayer) || !region.Intersects(collider.bounds))
                         continue;
 
                     var matrix = collider.transform.localToWorldMatrix;
@@ -94,6 +90,13 @@ namespace SashaRX.UnityMeshLab
             result.Triangles = triangles.ToArray();
             return result;
         }
+
+        // Whether a collider of an active object is one the player runs into: enabled, solid, on a layer the player's layer
+        // collides with, and not one of the probes placed by hand (under excluded).
+        public static bool StopsPlayer(Collider collider, Transform excluded, int playerLayer) =>
+            collider.enabled && !collider.isTrigger && !(collider is CharacterController)
+            && !Physics.GetIgnoreLayerCollision(playerLayer, collider.gameObject.layer)
+            && (excluded == null || !collider.transform.IsChildOf(excluded));
 
         private static string PathOf(Transform transform) =>
             transform.parent == null ? transform.name : PathOf(transform.parent) + "/" + transform.name;

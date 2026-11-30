@@ -28,9 +28,10 @@ namespace SashaRX.UnityMeshLab
         static readonly string[] RoleNames =
         {
             "At openings (both sides of a door)", "Wall corners and protrusions", "Over and by furniture", "Added by the checks (coverage, isolation)", "Placed by hand",
+            "Lattice of an open space",
         };
-        static readonly string[] RoleShort = { "openings", "corners", "furniture", "added", "by hand" };
-        static readonly Color[] RoleColors = { new Color(.25f, .9f, .35f), new Color(1f, .6f, .1f), new Color(.35f, .75f, 1f), Color.white, new Color(1f, .35f, 1f) };
+        static readonly string[] RoleShort = { "openings", "corners", "furniture", "added", "by hand", "open space" };
+        static readonly Color[] RoleColors = { new Color(.25f, .9f, .35f), new Color(1f, .6f, .1f), new Color(.35f, .75f, 1f), Color.white, new Color(1f, .35f, 1f), new Color(.95f, .9f, .3f) };
 
         const string PreferencesSection = "LightProbes";
         const float RowHeight = 20f, ZoneListMaxHeight = 220f;
@@ -48,13 +49,18 @@ namespace SashaRX.UnityMeshLab
             public bool showInScene = true, showLinks = true, compareReference;
             public bool onlyReferenceZones, showSettings, showDraft;
             public string zoneFilter = "";
+            // Open space: metres between the nodes of the lattice.
+            public float outdoorStep = new ProbeOutdoorSettings().GridStep;
+            // Open space: more probes at the edge of what is overhead and by the ways into rooms.
+            public bool outdoorRefine = true;
 
             public bool IsDefault()
             {
                 var fresh = new State();
                 return pose == fresh.pose && Mathf.Approximately(cellSize, fresh.cellSize) && Mathf.Approximately(margin, fresh.margin)
                     && Mathf.Approximately(proxyMaxSize, fresh.proxyMaxSize) && Mathf.Approximately(minSpacing, fresh.minSpacing)
-                    && Mathf.Approximately(redundancyError, fresh.redundancyError);
+                    && Mathf.Approximately(redundancyError, fresh.redundancyError) && Mathf.Approximately(outdoorStep, fresh.outdoorStep)
+                    && outdoorRefine == fresh.outdoorRefine;
             }
 
             public void ResetSettings()
@@ -68,6 +74,8 @@ namespace SashaRX.UnityMeshLab
                 proxyMaxSize = fresh.proxyMaxSize;
                 minSpacing = fresh.minSpacing;
                 redundancyError = fresh.redundancyError;
+                outdoorStep = fresh.outdoorStep;
+                outdoorRefine = fresh.outdoorRefine;
             }
 
             public ProbeRunSettings RunSettings()
@@ -94,6 +102,10 @@ namespace SashaRX.UnityMeshLab
         ProbeRunResult result;
         // The scene the run was started in: a result is shown only there (two unsaved scenes share an empty path).
         Scene runScene;
+        // What the run was asked for: a result does not carry its settings, the report names them.
+        ProbeRunSettings runSettings;
+        // The run's scene was changed since the run read it: the result is of the geometry as it was.
+        bool sceneChanged;
         bool active;
         List<ProbeRoomProblems> problems;
         List<(string room, string note)> roomNotes;
@@ -114,6 +126,7 @@ namespace SashaRX.UnityMeshLab
             active = true;
             EditorApplication.hierarchyChanged += ForgetZones;
             MeshLabProjectSettings.Changed += ForgetZones;
+            SceneChanges(OnSceneChanged, true);
             ForgetZones();
             ActivateDraft();
         }
@@ -131,6 +144,12 @@ namespace SashaRX.UnityMeshLab
             }
             DeactivateDraft();
             ReleaseDebug();
+            // The dark probes found are not kept over the tab's absence: a bake meanwhile would go unnoticed.
+            Bakes(OnBaked, false);
+            dark = null;
+            // A result outlives the tab's absence, and so does the watch over its scene.
+            if (result == null || sceneChanged)
+                SceneChanges(OnSceneChanged, false);
             SaveWindowPreferences();
             SceneView.RepaintAll();
         }
@@ -161,6 +180,29 @@ namespace SashaRX.UnityMeshLab
             if (on) EditorApplication.update += step;
         }
 
+        static void SceneChanges(ObjectChangeEvents.ObjectChangeEventsHandler handler, bool on)
+        {
+            ObjectChangeEvents.changesPublished -= handler;
+            if (on) ObjectChangeEvents.changesPublished += handler;
+        }
+
+        // A change to the run's scene while it is calculated or after: the result no longer describes the scene.
+        void OnSceneChanged(ref ObjectChangeEventStream stream)
+        {
+            if ((run == null && result == null) || sceneChanged)
+            {
+                if (!active)
+                    SceneChanges(OnSceneChanged, false);
+                return;
+            }
+            if (!ProbeSceneChanges.Affects(ref stream, runScene))
+                return;
+            sceneChanged = true;
+            if (!active)
+                SceneChanges(OnSceneChanged, false);
+            RequestRepaint?.Invoke();
+        }
+
         // A run starts after the GUI event that asked for it, outside its layout.
         static void Later(EditorApplication.CallbackFunction action) => EditorApplication.delayCall += action;
 
@@ -187,7 +229,35 @@ namespace SashaRX.UnityMeshLab
             SetResult(null);
             SetStatus("", false);
             runScene = scene;
-            run = new ProbeRun(scene, Rules, state.RunSettings(), names, Lightmapping.Tetrahedralize);
+            sceneChanged = false;
+            runSettings = state.RunSettings();
+            run = new ProbeRun(scene, Rules, runSettings, names, Lightmapping.Tetrahedralize);
+            Updates(Tick, true);
+        }
+
+        // The open space of the scene: the selected objects' colliders make the region, or every collider outside the rooms.
+        void StartOutdoorRun()
+        {
+            if (!active || run != null)
+                return;
+            string blocked = ProbeRun.Blocked();
+            if (blocked != null)
+            {
+                SetStatus(blocked, true);
+                return;
+            }
+            var scene = SceneManager.GetActiveScene();
+            SetResult(null);
+            SetStatus("", false);
+            runScene = scene;
+            sceneChanged = false;
+            // The interiors' settings do not apply: the report names the open space's own.
+            runSettings = null;
+            var outdoor = new ProbeOutdoorSettings { GridStep = Mathf.Max(1f, state.outdoorStep) };
+            if (!state.outdoorRefine)
+                outdoor.RefineStep = 0f;
+            run = ProbeRun.Outdoor(scene, Rules, outdoor,
+                Selection.transforms.Where(transform => transform.gameObject.scene == scene), Lightmapping.Tetrahedralize);
             Updates(Tick, true);
         }
 
@@ -290,7 +360,8 @@ namespace SashaRX.UnityMeshLab
             DrawToolbar(running);
             DrawStatus(running);
             scroll = EditorGUILayout.BeginScrollView(scroll);
-            EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. The scene is changed only when the draft is written.",
+            EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. "
+                + "Open Space calculates the ground outside the rooms instead. The scene is changed only when the draft is written.",
                 EditorStyles.wordWrappedMiniLabel);
             DrawZones();
             if (result != null && !running)
@@ -309,6 +380,13 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (GUILayout.Button(new GUIContent("Calculate", "Calculate the ticked rooms. The scene is not changed."), EditorStyles.toolbarButton))
                         Later(StartRun);
+                }
+                using (new EditorGUI.DisabledScope(running))
+                {
+                    if (GUILayout.Button(new GUIContent("Open Space", "Calculate the probes of the open space: a lattice over the ground the player can stand on, outside the rooms. "
+                        + "The region is the box around the colliders of the objects selected in the Hierarchy, or around every collider outside the rooms when nothing is selected. "
+                        + "The scene is not changed."), EditorStyles.toolbarButton))
+                        Later(StartOutdoorRun);
                 }
                 using (new EditorGUI.DisabledScope(!running))
                 {
@@ -428,6 +506,10 @@ namespace SashaRX.UnityMeshLab
                 state.cellSize, .025f, .2f);
             state.margin = EditorGUILayout.Slider(new GUIContent("Margin around rooms, m",
                 "How much of the neighbouring rooms is taken in: their probes are needed to check that light does not leak through walls"), state.margin, 0f, 4f);
+            state.outdoorStep = EditorGUILayout.Slider(new GUIContent("Open space: probe step, m",
+                "Metres between the nodes of the open space's lattice; each node has a probe low over the ground and one over the player's head"), state.outdoorStep, 2f, 32f);
+            state.outdoorRefine = EditorGUILayout.Toggle(new GUIContent("Open space: where light changes",
+                "More probes, every 2 m, at the edge of what is overhead (a canopy, a roof, a bridge, a crown) and by the ways into rooms"), state.outdoorRefine);
             EditorGUI.indentLevel--;
             EditorGUIUtility.labelWidth = labelWidth;
             using (new EditorGUI.DisabledScope(state.IsDefault()))
@@ -442,13 +524,19 @@ namespace SashaRX.UnityMeshLab
         void DrawResultPanel()
         {
             EditorGUILayout.Space(6f);
+            if (sceneChanged)
+                EditorGUILayout.HelpBox("The scene was changed during or after this calculation: the result and the checks of the draft go by the geometry "
+                    + "as it was. Press Calculate to bring them up to date.", MessageType.Warning);
             // Count and colours in one line; a role's full name is its tooltip.
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.Label($"Result: {MeshValidation.Plural(roleCounts.Sum(), "probe", "probes")}", EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
                 GUILayout.Space(8f);
-                for (int role = 0; role < (int)ProbeRole.Manual; role++)
+                for (int role = 0; role < roleCounts.Length; role++)
                 {
+                    // A role no calculation of rooms gives is named only when the result has it.
+                    if (role >= (int)ProbeRole.Manual && roleCounts[role] == 0)
+                        continue;
                     var rect = GUILayoutUtility.GetRect(12f, 12f, GUILayout.Width(12f), GUILayout.Height(EditorGUIUtility.singleLineHeight));
                     EditorGUI.DrawRect(new Rect(rect.x, rect.y + 3f, 12f, 12f), RoleColors[role]);
                     GUILayout.Label(new GUIContent($"{RoleShort[role]} {roleCounts[role]}", RoleNames[role]), GUILayout.ExpandWidth(false));
@@ -470,6 +558,14 @@ namespace SashaRX.UnityMeshLab
             }
             if (EditorGUI.EndChangeCheck())
                 SceneView.RepaintAll();
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button(new GUIContent("Save Report", "Write the calculation as a text file under Library/: what was asked for, the numbers, "
+                    + "the places a room is not enclosed with the objects next to them, the openings the player cannot pass, every probe with its reason"),
+                    EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                    SaveReport();
+            }
 
             DrawProblems();
             DrawNotes();
@@ -483,9 +579,31 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // The result as a text file, shown in the file browser: what one sends along with a question about a room.
+        void SaveReport()
+        {
+            try
+            {
+                string path = ProbeRunReport.Write(result, ProbeRunReport.Lines(result, runSettings, runScene, sceneChanged));
+                SetStatus($"Report saved: {path}", false);
+                EditorUtility.RevealInFinder(path);
+            }
+            catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException)
+            {
+                UvtLog.Error($"Light Probes: the report was not written. {e.Message}");
+                SetStatus($"The report was not written: {e.Message}", true);
+            }
+        }
+
         // Problem places by room, folded by default: a line per room and one button that walks the camera through its places.
         void DrawProblems()
         {
+            string notChecked = ProbeResultSummary.Unchecked(result);
+            if (notChecked != null)
+            {
+                EditorGUILayout.LabelField(notChecked, EditorStyles.wordWrappedMiniLabel);
+                return;
+            }
             if (problems.Count == 0 && roomNotes.Count == 0)
             {
                 EditorGUILayout.LabelField("No problems: every place the player can be at is inside the probes and no light from behind a wall is mixed in.",
@@ -660,7 +778,8 @@ namespace SashaRX.UnityMeshLab
             EditorGUI.indentLevel++;
             if (!DebugHasSpace)
             {
-                EditorGUILayout.LabelField("The rooms were calculated one at a time: there is no one voxel grid to show. The numbers below are of the whole run.",
+                EditorGUILayout.LabelField(result.Outdoor != null ? "An open space is not voxelised: there is no grid to show. The numbers below are of the run."
+                    : "The rooms were calculated one at a time: there is no one voxel grid to show. The numbers below are of the whole run.",
                     EditorStyles.wordWrappedMiniLabel);
             }
             else
@@ -1195,14 +1314,15 @@ namespace SashaRX.UnityMeshLab
         bool ShowsDraft => draft != null && (draft.probes.Count > 0 ? state.showDraft || result == null : editDraft);
 
         bool CanTakeResult => run == null && result != null && draft != null && runScene == SceneManager.GetActiveScene()
-            && draft.scenePath == runScene.path && result.Accepted.Any();
+            // An open space that came out empty is taken too: it clears the lattice of a calculation before it.
+            && draft.scenePath == runScene.path && (result.Accepted.Any() || result.Outdoor != null);
 
         void TakeResultIntoDraft()
         {
             if (!CanTakeResult)
                 return;
             Undo.RecordObject(draft, "Take the result into the draft");
-            int taken = draft.TakeResult(result.Accepted);
+            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null);
             draftSelection.Clear();
             state.showDraft = true;
             SetDraftMessage($"{MeshValidation.Plural(taken, "probe", "probes")} taken from the calculation; your edits are kept.", false);
@@ -1465,6 +1585,10 @@ namespace SashaRX.UnityMeshLab
                 overlapVersion = -1;
                 // The group is not the one that was baked any more: its dark probes cannot be told from their neighbours.
                 dark?.RemoveAll(finding => finding.group == written);
+                // A bake under way started from the probes as they were: it does not answer for this write.
+                WrittenSinceBake[written.gameObject.scene.path] = Lightmapping.isRunning;
+                Bakes(ForgetWrites, true);
+                Bakes(OnBaked, true);
                 EditorGUIUtility.PingObject(written);
             }
             catch (InvalidOperationException error)
@@ -1481,6 +1605,48 @@ namespace SashaRX.UnityMeshLab
         const int DarkShown = 15;
 
         List<BakedProbeCheck.Finding> dark;
+        // The scenes a group was written in from this tab with nothing baked since: their baked probes are not the groups' any
+        // more. By scene path; the value is whether a bake was under way at the write. The editor's, not a window's: no
+        // tab is held by watching the bakes for it.
+        static readonly Dictionary<string, bool> WrittenSinceBake = new Dictionary<string, bool>(StringComparer.Ordinal);
+
+        static bool IsOpen(string scenePath)
+        {
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (scene.isLoaded && scene.path == scenePath)
+                    return true;
+            }
+            return false;
+        }
+
+        static void Bakes(Action handler, bool on)
+        {
+            Lightmapping.bakeCompleted -= handler;
+            if (on) Lightmapping.bakeCompleted += handler;
+        }
+
+        // A bake is of the open scenes; a write made while it ran waits for the next one.
+        static void ForgetWrites()
+        {
+            foreach (string path in WrittenSinceBake.Keys.Where(IsOpen).ToList())
+            {
+                if (WrittenSinceBake[path]) WrittenSinceBake[path] = false;
+                else WrittenSinceBake.Remove(path);
+            }
+            if (WrittenSinceBake.Count == 0)
+                Bakes(ForgetWrites, false);
+        }
+
+        void OnBaked()
+        {
+            Bakes(OnBaked, false);
+            // The findings were of the bake before this one.
+            dark = null;
+            RequestRepaint?.Invoke();
+            SceneView.RepaintAll();
+        }
 
         void DrawBakedPanel()
         {
@@ -1488,6 +1654,9 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.LabelField("After a Bake", EditorStyles.boldLabel);
             var probes = LightmapSettings.lightProbes;
             bool baked = probes != null && probes.count > 0;
+            if (baked && WrittenSinceBake.Keys.Any(IsOpen))
+                EditorGUILayout.HelpBox("Probes were written to a group after the last bake: the baked probes are the ones from before. A dark probe found now "
+                    + "may have been moved or deleted since; bake again to check the probes as they are.", MessageType.Warning);
             using (new EditorGUI.DisabledScope(!baked))
             {
                 if (GUILayout.Button(new GUIContent(baked ? $"Find Dark Probes among {probes.count} baked" : "Find Dark Probes (the open scenes have no baked probes)",
@@ -1496,6 +1665,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     dark = BakedProbeCheck.Run(probes.positions, probes.bakedProbes, Lightmapping.Tetrahedralize);
                     BakedProbeCheck.MapToGroups(dark);
+                    // The findings are this bake's: the next one drops them.
+                    Bakes(OnBaked, true);
                     SceneView.RepaintAll();
                 }
             }

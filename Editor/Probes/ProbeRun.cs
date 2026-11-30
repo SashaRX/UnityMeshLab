@@ -32,7 +32,7 @@ namespace SashaRX.UnityMeshLab
         };
     }
 
-    // The probes placed by hand (ProbeSceneRules.referenceRoot) against a result, one to one, nearest pairs first (ТЗ п. 11).
+    // The probes placed by hand (ProbeSceneRules.referenceRoot) against a result, one to one, nearest pairs first (spec §11).
     internal sealed class ProbeReferenceMatch
     {
         public const float Near = .25f, Far = .35f;
@@ -106,6 +106,17 @@ namespace SashaRX.UnityMeshLab
         public int Foreign => Refined != null ? Refined.Foreign : 0;
     }
 
+    // The open-space half of a result: the region and rooms taken from the hierarchy, the ground found, what was asked for.
+    internal sealed class ProbeOutdoorRun
+    {
+        public ProbeOutdoorScope Scope;
+        public ProbeOutdoorSurface Surface;
+        public ProbeOutdoorSettings Settings;
+        public int NavMeshTriangles;
+        // Probes added to the base lattice where the light changes.
+        public ProbeOutdoorLattice.Refined Refined;
+    }
+
     internal sealed class ProbeRunResult
     {
         public string ScenePath;
@@ -128,6 +139,8 @@ namespace SashaRX.UnityMeshLab
         // Room by room only: stopped before every room was calculated and checked on the final set.
         public bool Interrupted;
         public double Seconds;
+        // Set by a run of an open space, which has no zones, no voxel space and no layout: what it read and found instead.
+        public ProbeOutdoorRun Outdoor;
 
         public IEnumerable<ProbeCandidate> Accepted => Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted);
     }
@@ -138,6 +151,8 @@ namespace SashaRX.UnityMeshLab
     // voxel grid together are calculated one at a time, each with its neighbours' probes as context, and put together; the
     // neighbours a room saw were their candidates, not their final probes, so the assembled set is laid out once more room by
     // room (pass 2) and measured on the final set (pass 3). Script reloads are held off while it runs.
+    // A run made by Outdoor calculates the open space instead: the ground the player can stand on outside the rooms and the base
+    // lattice of probes over it, read and reported the same way.
     internal sealed class ProbeRun : IDisposable
     {
         private readonly Scene _scene;
@@ -147,6 +162,9 @@ namespace SashaRX.UnityMeshLab
         private readonly ProbeLayout.Tetrahedralizer _tetrahedralize;
         private readonly CancellationTokenSource _cancel = new CancellationTokenSource();
         private readonly System.Diagnostics.Stopwatch _watch = new System.Diagnostics.Stopwatch();
+        // An open-space run: its settings and the objects whose colliders make the region (none: the scene outside the rooms).
+        private ProbeOutdoorSettings _outdoor;
+        private Transform[] _within;
         private IEnumerator<string> _steps;
         private bool _locked;
         private bool _disposed;
@@ -162,6 +180,16 @@ namespace SashaRX.UnityMeshLab
             _tetrahedralize = tetrahedralize;
         }
 
+        // The open space of a scene instead of its rooms. within: the objects whose colliders make the region; none or null:
+        // every collider outside the rooms.
+        public static ProbeRun Outdoor(Scene scene, ProbeSceneRules rules, ProbeOutdoorSettings settings, IEnumerable<Transform> within,
+            ProbeLayout.Tetrahedralizer tetrahedralize) =>
+            new ProbeRun(scene, rules, new ProbeRunSettings(), Array.Empty<string>(), tetrahedralize)
+            {
+                _outdoor = settings.Copy(),
+                _within = within != null ? within.ToArray() : Array.Empty<Transform>(),
+            };
+
         // Null once the run is over, whatever the worker wrote last.
         public string Stage => Finished ? null : _stage;
         // Which room of how many, while the rooms go one at a time.
@@ -176,9 +204,9 @@ namespace SashaRX.UnityMeshLab
         // Why a calculation cannot start now, or null.
         public static string Blocked()
         {
-            if (EditorApplication.isPlayingOrWillChangePlaymode) return "Недоступно в Play Mode.";
-            if (EditorApplication.isCompiling) return "Идёт компиляция.";
-            return Lightmapping.isRunning ? "Идёт запекание." : null;
+            if (EditorApplication.isPlayingOrWillChangePlaymode) return "Not available in Play Mode.";
+            if (EditorApplication.isCompiling) return "Scripts are compiling.";
+            return Lightmapping.isRunning ? "A bake is running." : null;
         }
 
         // Whether one voxel grid over the zones stays within the cell limit: the grid turns to the walls, so its box can be up
@@ -262,6 +290,12 @@ namespace SashaRX.UnityMeshLab
 
         private IEnumerable<string> Steps()
         {
+            if (_outdoor != null)
+            {
+                foreach (string step in OutdoorSteps())
+                    yield return step;
+                yield break;
+            }
             var zones = ProbeSceneCapture.Zones(_scene, _rules);
             if (_zones.Length > 1 && !FitTogether(zones, _zones, _settings))
             {
@@ -286,6 +320,81 @@ namespace SashaRX.UnityMeshLab
             Result = run.ToResult(_scene.path, _zones);
         }
 
+        // The open space: the scene is read here, the ground and the lattice are worked out on a worker, the links between the
+        // probes come from Unity's tetrahedra. No coverage or leak check is made: a lattice has no rooms to keep apart.
+        private IEnumerable<string> OutdoorSteps()
+        {
+            yield return "reading the open space";
+            var settings = _outdoor;
+            var scope = ProbeOutdoorScope.Read(_scene, _rules, _within, settings);
+            var snapshot = ProbeSceneCapture.Capture(_scene, scope.Region, _rules);
+            var colliders = ProbeColliderCapture.Capture(_scene, scope.Region, _rules);
+            if (colliders.Triangles.Length == 0)
+                throw new InvalidOperationException("The colliders of the region are of a kind that is not read (terrain, wheel): there is no ground to stand on.");
+            var navMesh = ProbeNavMeshCapture.Capture(scope.Region);
+            var region = new ProbeBox(scope.Region.min, scope.Region.max);
+            var token = _cancel.Token;
+            var work = Task.Run(() =>
+            {
+                _stage = "triangles";
+                var triangles = snapshot.BuildTriangles(token);
+                // A scene of colliders alone has nothing a probe could be inside of.
+                var geometry = triangles.Length > 0 ? new ProbeGeometryIndex(triangles, token) : null;
+                _stage = "the ground the player can stand on";
+                var surface = ProbeOutdoorSurface.Build(new ProbeGeometryIndex(colliders.Triangles, token), region, navMesh, scope.Interiors, settings, token);
+                _stage = "the lattice of probes";
+                var candidates = ProbeOutdoorLattice.Generate(surface, geometry, settings, token);
+                _stage = "probes where the light changes";
+                surface.MarkCover(geometry, settings, token);
+                candidates.AddRange(ProbeOutdoorLattice.Refine(surface, geometry, settings, candidates, token, out var refined));
+                return (geometry: geometry, surface: surface, candidates: candidates, refined: refined);
+            }, token);
+            while (!work.IsCompleted)
+                yield return null;
+            var found = work.GetAwaiter().GetResult();
+
+            yield return "links between the probes";
+            token.ThrowIfCancellationRequested();
+            var layout = new ProbeLayoutReport();
+            layout.Notes.Add($"Open space: the region is the box around {scope.From}, {scope.Region.size.x:0} × {scope.Region.size.z:0} m. "
+                + "The base lattice only: coverage and light from behind a wall are not checked.");
+            if (scope.InteriorNames.Count > 0)
+                layout.Notes.Add($"Rooms left to the interior calculation, no probes in their boxes: {scope.InteriorNames.Count}.");
+            layout.Notes.AddRange(found.surface.Notes);
+            if (settings.RefineStep > 0f)
+                layout.Notes.Add($"Added to the lattice, a probe every {settings.RefineStep:0.##} m: {found.refined.CoverEdges} at the edge of what is overhead, "
+                    + $"{found.refined.Entrances} by the ways into rooms.");
+            if (colliders.Skipped > 0)
+                layout.Notes.Add($"Colliders of a kind that is not read (terrain, wheel): {colliders.Skipped}. Ground made of them is missing here.");
+            var accepted = found.candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToArray();
+            if (accepted.Length == 0)
+                layout.Notes.Add(found.surface.Spans.Length == 0 ? "No ground with room to stand was found under the region."
+                    : scope.Interiors.Count > 0 ? "Every place found lies in a room's box or cannot be reached. A room selected in the Hierarchy is taken as open space."
+                    : "No place of the region can be reached from the NavMesh.");
+            var edges = new List<(Vector3 a, Vector3 b)>();
+            if (accepted.Length >= 4)
+            {
+                _tetrahedralize(accepted, out var indices, out var positions);
+                var seen = new HashSet<(int, int)>();
+                for (int t = 0; t + 3 < indices.Length; t += 4)
+                    for (int i = 0; i < 4; i++)
+                        for (int j = i + 1; j < 4; j++)
+                        {
+                            int a = Math.Min(indices[t + i], indices[t + j]), b = Math.Max(indices[t + i], indices[t + j]);
+                            if (seen.Add((a, b)))
+                                edges.Add((positions[a], positions[b]));
+                        }
+                layout.Tetrahedra = indices.Length / 4;
+            }
+
+            Result = new ProbeRunResult
+            {
+                ScenePath = _scene.path, Zones = _zones, Geometry = found.geometry, Sources = snapshot.Sources, Colliders = colliders,
+                Candidates = found.candidates, Layout = layout, Edges = edges,
+                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = navMesh.Count, Refined = found.refined },
+            };
+        }
+
         // What a run reads from the scene: the zones' region, the geometry and the colliders in it.
         private sealed class Captured
         {
@@ -303,13 +412,13 @@ namespace SashaRX.UnityMeshLab
             foreach (string name in names)
             {
                 if (!zones.TryGetValue(name, out var bounds))
-                    throw new InvalidOperationException($"Зона {name} не найдена в сцене {_scene.path}.");
+                    throw new InvalidOperationException($"The zone {name} is not in the scene {_scene.path}.");
                 if (started) region.Encapsulate(bounds);
                 else region = bounds;
                 started = true;
             }
             if (!started)
-                throw new InvalidOperationException("Не выбрано ни одной зоны.");
+                throw new InvalidOperationException("No zone is selected.");
             region.Expand(_settings.Margin * 2f);
             return new Captured
             {
@@ -346,7 +455,7 @@ namespace SashaRX.UnityMeshLab
 
         private IEnumerable<string> Calculate(IReadOnlyList<string> names, ZoneRun run)
         {
-            yield return "снимок геометрии сцены";
+            yield return "reading the scene's geometry";
             var scene = Capture(names);
             var sources = scene.Snapshot.Sources;
             var token = _cancel.Token;
@@ -354,14 +463,14 @@ namespace SashaRX.UnityMeshLab
             var space = _settings.Space;
             var work = Task.Run(() =>
             {
-                _stage = "треугольники";
+                _stage = "triangles";
                 var triangles = scene.Snapshot.BuildTriangles(token);
                 var analysis = ProbeSpaceAnalysis.Run(triangles, sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token,
-                    done => _stage = $"пространство: готово «{done}»");
-                _stage = "кандидаты: углы, проёмы, мебель";
+                    done => _stage = $"space: {done} done");
+                _stage = "candidates: corners, openings, furniture";
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 var found = ProbeCandidateGenerator.Run(analysis, triangles, sources, candidateSettings, token, out var index);
-                analysis.Timings["Кандидаты"] = watch.Elapsed.TotalSeconds;
+                analysis.Timings["Candidates"] = watch.Elapsed.TotalSeconds;
                 return (analysis, found, index);
             }, token);
             while (!work.IsCompleted)
@@ -378,7 +487,7 @@ namespace SashaRX.UnityMeshLab
                 yield return step;
             }
             token.ThrowIfCancellationRequested();
-            spaceAnalysis.Timings["Разрежение и тетраэдры"] = watchLayout.Elapsed.TotalSeconds;
+            spaceAnalysis.Timings["Thinning and tetrahedra"] = watchLayout.Elapsed.TotalSeconds;
 
             run.Scene = scene;
             run.Analysis = spaceAnalysis;
@@ -399,7 +508,7 @@ namespace SashaRX.UnityMeshLab
                 bool stopped = false;
                 for (int i = 0; i < _zones.Length && !stopped; i++)
                 {
-                    Room = $"комната {i + 1} из {_zones.Length} ({_zones[i]})";
+                    Room = $"room {i + 1} of {_zones.Length} ({_zones[i]})";
                     var run = new ZoneRun();
                     Exception failure = null;
                     foreach (string step in Guarded(Calculate(new[] { _zones[i] }, run), exception => failure = exception))
@@ -487,13 +596,13 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < rooms.Count; i++)
             {
                 string zone = rooms[i].Zone;
-                Room = $"сборка: комната {i + 1} из {rooms.Count} ({zone})";
-                yield return "снимок геометрии комнаты";
+                Room = $"assembly: room {i + 1} of {rooms.Count} ({zone})";
+                yield return "reading the room's geometry";
                 token.ThrowIfCancellationRequested();
                 var scene = Capture(new[] { zone });
                 var work = Task.Run(() =>
                 {
-                    _stage = "пространство комнаты";
+                    _stage = "the room's space";
                     var triangles = scene.Snapshot.BuildTriangles(token);
                     var analysis = ProbeSpaceAnalysis.Run(triangles, scene.Snapshot.Sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token);
                     return (analysis, new ProbeGeometryIndex(triangles, token));
@@ -514,15 +623,15 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < rooms.Count; i++)
             {
                 string zone = rooms[i].Zone;
-                Room = $"итоговая проверка: комната {i + 1} из {rooms.Count} ({zone})";
-                yield return "треугольники комнаты";
+                Room = $"final check: room {i + 1} of {rooms.Count} ({zone})";
+                yield return "the room's triangles";
                 token.ThrowIfCancellationRequested();
                 var scene = Capture(new[] { zone });
                 var work = Task.Run(() => new ProbeGeometryIndex(scene.Snapshot.BuildTriangles(token), token), token);
                 while (!work.IsCompleted)
                     yield return null;
                 var geometry = work.GetAwaiter().GetResult();
-                yield return "покрытие и утечки на итоговом наборе";
+                yield return "coverage and leaks on the final set";
                 token.ThrowIfCancellationRequested();
                 var own = refined.Refined[i];
                 refined.Final.Add(ProbeLayout.MeasureAt(own.Points, geometry, scene.Snapshot.Sources, own.DoorLeaves, refined.Candidates, layoutSettings, _tetrahedralize));
@@ -557,15 +666,15 @@ namespace SashaRX.UnityMeshLab
                 // `worst` indexes the room's own candidate list, so it is left out.
                 layout.Points.AddRange(part.Points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone, inside = point.inside, leak = point.leak }));
                 layout.DoorLeaves.AddRange(own.DoorLeaves.Except(layout.DoorLeaves).ToList());
-                layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Ошибка предсказания", StringComparison.Ordinal)).Select(note => $"{room.Zone}: {note}"));
+                layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Prediction error", StringComparison.Ordinal)).Select(note => $"{room.Zone}: {note}"));
                 if (room.Final == null)
-                    layout.Notes.Add($"{room.Zone}: итоговая проверка на собранном наборе не выполнена (прервано) — цифры отдельного расчёта комнаты.");
+                    layout.Notes.Add($"{room.Zone}: the final check on the assembled set was not made (stopped); the numbers are of the room's own calculation.");
             }
             layout.MeanLeak /= Mathf.Max(1, layout.Points.Count);
-            layout.Notes.AddRange(rooms.Where(room => room.Error != null).Select(room => $"{room.Zone}: не посчитана — {room.Error}"));
+            layout.Notes.AddRange(rooms.Where(room => room.Error != null).Select(room => $"{room.Zone}: not calculated, {room.Error}"));
             int foreign = done.Sum(room => room.Foreign);
-            layout.Notes.Insert(0, $"Собрано из {done.Count} комнат по очереди; снято копий и слишком близких проб соседних прогонов {duplicates}"
-                + (foreign > 0 ? $", проб вне доступного объёма своей комнаты {foreign}" : "") + "; второй проход — с настоящими пробами соседей.");
+            layout.Notes.Insert(0, $"Put together from {done.Count} rooms calculated one at a time; copies and too close probes of neighbouring runs removed: {duplicates}"
+                + (foreign > 0 ? $", probes outside the reachable volume of their own room: {foreign}" : "") + "; the second pass ran with the neighbours' real probes.");
             return layout;
         }
 

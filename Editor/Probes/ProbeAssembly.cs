@@ -14,7 +14,7 @@ namespace SashaRX.UnityMeshLab
         public const float DuplicateDistance = .15f;
 
         // A room's own probes first: placed by the run that saw the whole room. A probe of the same zone from another run (the far
-        // side of a neighbour's opening) is dropped when it is a copy of a kept one or closer than `spacing` to it (п. 8: one
+        // side of a neighbour's opening) is dropped when it is a copy of a kept one or closer than `spacing` to it (§8: one
         // zone's probes keep the minimum spacing whichever run placed them). Only accepted probes are taken. `removed` counts both.
         public static List<ProbeCandidate> Merge(IReadOnlyList<(string room, IReadOnlyList<ProbeCandidate> result)> runs, out int removed, float spacing = .35f)
         {
@@ -61,7 +61,7 @@ namespace SashaRX.UnityMeshLab
                     && space.ReachZone[cell] >= 0 && space.Zones[space.ReachZone[cell]].name == room)
                     continue;
                 probe.status = ProbeCandidateStatus.Rejected;
-                probe.check = "Вне доступного объёма своей комнаты (поставлена расчётом соседней)";
+                probe.check = "Outside the reachable volume of its own room (placed by the neighbour's calculation)";
                 report.Foreign++;
             }
             int originalCount = set.Count;
