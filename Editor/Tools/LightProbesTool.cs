@@ -133,6 +133,9 @@ namespace SashaRX.UnityMeshLab
             }
             DeactivateDraft();
             ReleaseDebug();
+            // The dark probes found are not kept over the tab's absence: a bake meanwhile would go unnoticed.
+            Bakes(OnBaked, false);
+            dark = null;
             // A result outlives the tab's absence, and so does the watch over its scene.
             if (result == null || sceneChanged)
                 SceneChanges(OnSceneChanged, false);
@@ -1414,7 +1417,8 @@ namespace SashaRX.UnityMeshLab
                 // The group is not the one that was baked any more: its dark probes cannot be told from their neighbours.
                 dark?.RemoveAll(finding => finding.group == written);
                 // A bake under way started from the probes as they were: it does not answer for this write.
-                writtenSinceBake[written.gameObject.scene.path] = Lightmapping.isRunning;
+                WrittenSinceBake[written.gameObject.scene.path] = Lightmapping.isRunning;
+                Bakes(ForgetWrites, true);
                 Bakes(OnBaked, true);
                 EditorGUIUtility.PingObject(written);
             }
@@ -1433,8 +1437,9 @@ namespace SashaRX.UnityMeshLab
 
         List<BakedProbeCheck.Finding> dark;
         // The scenes a group was written in from this tab with nothing baked since: their baked probes are not the groups' any
-        // more. By scene path; the value is whether a bake was under way at the write.
-        readonly Dictionary<string, bool> writtenSinceBake = new Dictionary<string, bool>(StringComparer.Ordinal);
+        // more. By scene path; the value is whether a bake was under way at the write. The editor's, not a window's: no
+        // tab is held by watching the bakes for it.
+        static readonly Dictionary<string, bool> WrittenSinceBake = new Dictionary<string, bool>(StringComparer.Ordinal);
 
         static bool IsOpen(string scenePath)
         {
@@ -1453,16 +1458,21 @@ namespace SashaRX.UnityMeshLab
             if (on) Lightmapping.bakeCompleted += handler;
         }
 
+        // A bake is of the open scenes; a write made while it ran waits for the next one.
+        static void ForgetWrites()
+        {
+            foreach (string path in WrittenSinceBake.Keys.Where(IsOpen).ToList())
+            {
+                if (WrittenSinceBake[path]) WrittenSinceBake[path] = false;
+                else WrittenSinceBake.Remove(path);
+            }
+            if (WrittenSinceBake.Count == 0)
+                Bakes(ForgetWrites, false);
+        }
+
         void OnBaked()
         {
-            // A bake is of the open scenes; a write made while it ran waits for the next one.
-            foreach (string path in writtenSinceBake.Keys.Where(IsOpen).ToList())
-            {
-                if (writtenSinceBake[path]) writtenSinceBake[path] = false;
-                else writtenSinceBake.Remove(path);
-            }
-            if (writtenSinceBake.Count == 0)
-                Bakes(OnBaked, false);
+            Bakes(OnBaked, false);
             // The findings were of the bake before this one.
             dark = null;
             RequestRepaint?.Invoke();
@@ -1475,7 +1485,7 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.LabelField("After a Bake", EditorStyles.boldLabel);
             var probes = LightmapSettings.lightProbes;
             bool baked = probes != null && probes.count > 0;
-            if (baked && writtenSinceBake.Keys.Any(IsOpen))
+            if (baked && WrittenSinceBake.Keys.Any(IsOpen))
                 EditorGUILayout.HelpBox("Probes were written to a group after the last bake: the baked probes are the ones from before. A dark probe found now "
                     + "may have been moved or deleted since; bake again to check the probes as they are.", MessageType.Warning);
             using (new EditorGUI.DisabledScope(!baked))
