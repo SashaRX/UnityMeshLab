@@ -247,6 +247,12 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(lost.Seeded);
             Assert.AreEqual(0, lost.ReachableCount);
             Assert.AreEqual(1, lost.Notes.Count);
+
+            // A triangle whose box touches the region while it lies outside is no NavMesh of the region.
+            var outside = new ProbeTriangle(new Vector3(0f, 0f, 100f), new Vector3(100f, 0f, 100f), new Vector3(100f, 0f, 0f), Vector3.up, 0, false);
+            var elsewhere = Build(scene, new List<ProbeTriangle> { outside });
+            Assert.IsFalse(elsewhere.Seeded);
+            Assert.IsTrue(Reachable(elsewhere, new Vector3(5f, 0f, 5f)));
         }
 
         [Test]

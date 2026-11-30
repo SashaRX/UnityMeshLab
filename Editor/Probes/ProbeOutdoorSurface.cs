@@ -61,6 +61,8 @@ namespace SashaRX.UnityMeshLab
         public List<string> Notes { get; } = new List<string>();
 
         private float _originX, _originZ;
+        // How many times a NavMesh triangle was found over a column of the region; zero is no NavMesh here.
+        private int _navMeshColumns;
 
         public int ColumnCount => SizeX * SizeZ;
 
@@ -164,7 +166,8 @@ namespace SashaRX.UnityMeshLab
 
             // A NavMesh that is there but marks no floor (far over or under the colliders) is not the same as none: nothing is
             // reachable then, and the note says why.
-            Seeded = navMesh != null && navMesh.Count > 0;
+            // A triangle handed in by its box alone may lie wholly outside the region: only one over a column counts.
+            Seeded = _navMeshColumns > 0;
             if (Seeded && queue.Count == 0)
                 Notes.Add("The NavMesh of the region lies on no floor found by the colliders: nothing counts as reachable.");
             if (!Seeded)
@@ -213,6 +216,7 @@ namespace SashaRX.UnityMeshLab
                     float u = Cross(triangle.b - p, triangle.c - p) / area, v = Cross(triangle.c - p, triangle.a - p) / area, w = 1f - u - v;
                     if (u < 0f || v < 0f || w < 0f)
                         continue;
+                    _navMeshColumns++;
                     p.y = triangle.a.y * u + triangle.b.y * v + triangle.c.y * w;
                     SeedAt(p, reach, queue);
                 }
@@ -225,6 +229,8 @@ namespace SashaRX.UnityMeshLab
 
         private void SeedAt(Vector3 point, float reach, Queue<int> queue)
         {
+            if (ColumnAt(point) >= 0)
+                _navMeshColumns++;
             int span = SpanAt(point, reach);
             if (span < 0 || Spans[span].reachable)
                 return;
