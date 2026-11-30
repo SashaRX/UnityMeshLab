@@ -12,7 +12,7 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     public sealed class ProbeDraftSceneTests
     {
-        Scene original, a, b;
+        Scene a, b;
         string folder;
         LightProbesTool tool;
         bool active;
@@ -25,11 +25,12 @@ namespace SashaRX.UnityMeshLab.Tests
         [SetUp]
         public void SetUp()
         {
-            original = SceneManager.GetActiveScene();
             string name = "MeshLabProbeScenes_" + System.Guid.NewGuid().ToString("N");
             folder = "Assets/" + name;
             AssetDatabase.CreateFolder("Assets", name);
-            a = NewUntitled();
+            // The test runner's own scene is untitled, and the editor holds one untitled scene at a time:
+            // A replaces it and is saved before B is added.
+            a = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             Assert.IsTrue(EditorSceneManager.SaveScene(a, PathA));
             b = NewUntitled();
             Assert.IsTrue(SceneManager.SetActiveScene(b));
@@ -44,12 +45,8 @@ namespace SashaRX.UnityMeshLab.Tests
             if (active)
                 tool.OnDeactivate();
             active = false;
-            if (original.IsValid() && original.isLoaded)
-                SceneManager.SetActiveScene(original);
-            if (b.IsValid() && b.isLoaded)
-                EditorSceneManager.CloseScene(b, true);
-            if (a.IsValid() && a.isLoaded)
-                EditorSceneManager.CloseScene(a, true);
+            // Closes A and B, whichever are still open: the last open scene cannot be closed, only replaced.
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             string jsonA = ProbeDraft.PathFor(ProbeDraft.Folder, PathA);
             if (File.Exists(jsonA)) File.Delete(jsonA);
             if (File.Exists(JsonB)) File.Delete(JsonB);
