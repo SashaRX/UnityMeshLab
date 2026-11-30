@@ -10,9 +10,12 @@ namespace SashaRX.UnityMeshLab
     internal sealed class ProbeZoneNode
     {
         public string name;
-        // The names from the scene root down to this node, joined by '/' (a '/' or a backslash in a name escaped by a backslash, so two
-        // nodes never share it): what a folded group is remembered by.
+        // The objects from the scene root down to this node, each as its sibling index and name, joined by '/' (a '/' or a
+        // backslash in a name escaped by a backslash): what a folded group is remembered by. Two nodes never share it, not
+        // even two siblings of one name.
         public string path;
+        // The names from the scene root down to this node, joined by '/', as the Hierarchy would read them.
+        public string label;
         // The room's name when this object is a room, else null. A room may also hold rooms.
         public string zone;
         public readonly List<ProbeZoneNode> children = new List<ProbeZoneNode>();
@@ -20,30 +23,33 @@ namespace SashaRX.UnityMeshLab
 
     internal static class ProbeZoneTree
     {
-        // Each room with the names of the objects above it, root first. Objects of one name under one parent are one node.
-        public static List<ProbeZoneNode> Build(IEnumerable<(IReadOnlyList<string> ancestors, string zone)> zones)
+        // Each room as the chain of objects from the scene root down to it, each object with its sibling index; the last is the
+        // room itself.
+        public static List<ProbeZoneNode> Build(IEnumerable<IReadOnlyList<(string name, int sibling)>> chains)
         {
             var roots = new List<ProbeZoneNode>();
-            foreach (var (ancestors, zone) in zones)
+            foreach (var chain in chains)
             {
                 var level = roots;
-                string path = null;
+                string path = null, label = null;
                 ProbeZoneNode node = null;
-                foreach (string name in ancestors.Append(zone))
+                foreach (var (name, sibling) in chain)
                 {
-                    string part = Escape(name);
+                    // The index first, digits up to the ':', so no name can be read as another index.
+                    string part = sibling + ":" + Escape(name);
                     path = path == null ? part : path + "/" + part;
+                    label = label == null ? name : label + "/" + name;
                     string key = path;
                     node = level.Find(candidate => candidate.path == key);
                     if (node == null)
                     {
-                        node = new ProbeZoneNode { name = name, path = path };
+                        node = new ProbeZoneNode { name = name, path = path, label = label };
                         level.Add(node);
                     }
                     level = node.children;
                 }
                 if (node != null)
-                    node.zone = zone;
+                    node.zone = node.name;
             }
             return roots;
         }
@@ -76,7 +82,7 @@ namespace SashaRX.UnityMeshLab
                 bool passes = node.zone != null && keep(node.zone);
                 if (!passes && children.Count == 0)
                     continue;
-                var copy = new ProbeZoneNode { name = node.name, path = node.path, zone = passes ? node.zone : null };
+                var copy = new ProbeZoneNode { name = node.name, path = node.path, label = node.label, zone = passes ? node.zone : null };
                 copy.children.AddRange(children);
                 kept.Add(copy);
             }

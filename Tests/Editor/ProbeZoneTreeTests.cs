@@ -6,14 +6,19 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     public sealed class ProbeZoneTreeTests
     {
-        static List<ProbeZoneNode> Sample() => ProbeZoneTree.Build(new (IReadOnlyList<string>, string)[]
+        static IReadOnlyList<(string name, int sibling)> Chain(params (string name, int sibling)[] objects) => objects;
+
+        static List<ProbeZoneNode> Sample() => ProbeZoneTree.Build(new[]
         {
-            (new[] { "Level", "SovietBuilding_A" }, "Area_0_1"),
-            (new[] { "Level", "SovietBuilding_A" }, "Area_0_2"),
-            (new[] { "Level", "Univer_A" }, "Area_0_1"),
-            (new string[0], "Area_Service"),
-            (new[] { "Area_Service" }, "Area_Service_Inner"),
+            Chain(("Level", 0), ("SovietBuilding_A", 0), ("Area_0_1", 0)),
+            Chain(("Level", 0), ("SovietBuilding_A", 0), ("Area_0_2", 1)),
+            Chain(("Level", 0), ("Univer_A", 1), ("Area_0_1", 0)),
+            Chain(("Area_Service", 1)),
+            Chain(("Area_Service", 1), ("Area_Service_Inner", 0)),
         });
+
+        static ProbeZoneNode Find(IEnumerable<ProbeZoneNode> nodes, string label) =>
+            nodes.Select(node => node.label == label ? node : Find(node.children, label)).FirstOrDefault(found => found != null);
 
         [Test]
         public void RoomsSitUnderTheObjectsThatHoldThemInHierarchyOrder()
@@ -23,7 +28,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var level = roots[0];
             Assert.IsNull(level.zone);
             Assert.AreEqual(new[] { "SovietBuilding_A", "Univer_A" }, level.children.Select(node => node.name).ToArray());
-            Assert.AreEqual("Level/SovietBuilding_A/Area_0_2", level.children[0].children[1].path);
+            Assert.AreEqual("Level/SovietBuilding_A/Area_0_2", level.children[0].children[1].label);
             Assert.AreEqual("Area_0_2", level.children[0].children[1].zone);
         }
 
@@ -55,10 +60,10 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ASlashInANameNeverMakesTwoGroupsOne()
         {
-            var roots = ProbeZoneTree.Build(new (IReadOnlyList<string>, string)[]
+            var roots = ProbeZoneTree.Build(new[]
             {
-                (new[] { "A/B" }, "Area_1"),
-                (new[] { "A", "B" }, "Area_2"),
+                Chain(("A/B", 0), ("Area_1", 0)),
+                Chain(("A", 0), ("B", 0), ("Area_2", 0)),
             });
             Assert.AreEqual(2, roots.Count);
             var slashed = roots[0];
@@ -74,9 +79,26 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var roots = Sample();
             Assert.AreEqual(8, ProbeZoneTree.Rows(roots, node => false).Count);
-            var rows = ProbeZoneTree.Rows(roots, node => node.path == "Level/SovietBuilding_A");
+            string folded = Find(roots, "Level/SovietBuilding_A").path;
+            var rows = ProbeZoneTree.Rows(roots, node => node.path == folded);
             Assert.AreEqual(6, rows.Count);
-            Assert.AreEqual(2, rows.First(row => row.node.path == "Level/Univer_A/Area_0_1").depth);
+            Assert.AreEqual(2, rows.First(row => row.node.label == "Level/Univer_A/Area_0_1").depth);
+        }
+
+        [Test]
+        public void SiblingsOfOneNameStayTwoGroups()
+        {
+            var roots = ProbeZoneTree.Build(new[]
+            {
+                Chain(("Building", 0), ("Area_1", 0)),
+                Chain(("Building", 1), ("Area_2", 0)),
+            });
+            Assert.AreEqual(2, roots.Count, "two objects named Building under the scene root, as in the Hierarchy");
+            Assert.AreNotEqual(roots[0].path, roots[1].path);
+            Assert.AreEqual(new[] { "Area_1" }, ProbeZoneTree.ZonesUnder(roots[0]).ToArray());
+            var rows = ProbeZoneTree.Rows(roots, node => node.path == roots[0].path);
+            Assert.IsFalse(rows.Any(row => row.node.zone == "Area_1"));
+            Assert.IsTrue(rows.Any(row => row.node.zone == "Area_2"), "folding one Building leaves the other open");
         }
     }
 }

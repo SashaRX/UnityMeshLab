@@ -346,7 +346,7 @@ namespace SashaRX.UnityMeshLab
             var found = ProbeSceneCapture.Zones(scene, rules);
             var reference = ProbeSceneCapture.ReferencePoints(scene, rules);
             zoneReference = found.ToDictionary(pair => pair.Key, pair => reference.Count(pair.Value.Contains));
-            zoneTree = ProbeZoneTree.Build(ProbeSceneCapture.ZoneBoxes(scene, rules).Select(box => ((IReadOnlyList<string>)Ancestors(box.zone), box.zone.name)));
+            zoneTree = ProbeZoneTree.Build(ProbeSceneCapture.ZoneBoxes(scene, rules).Select(box => Chain(box.zone)));
             zonesScene = scene;
             zones = found;
             return zones;
@@ -468,13 +468,14 @@ namespace SashaRX.UnityMeshLab
             DrawZoneSplitter(height, content);
         }
 
-        static List<string> Ancestors(Transform zone)
+        // The objects from the scene root down to the zone, each with its place among its siblings.
+        static IReadOnlyList<(string name, int sibling)> Chain(Transform zone)
         {
-            var names = new List<string>();
-            for (var parent = zone.parent; parent != null; parent = parent.parent)
-                names.Add(parent.name);
-            names.Reverse();
-            return names;
+            var chain = new List<(string name, int sibling)>();
+            for (var current = zone; current != null; current = current.parent)
+                chain.Add((current.name, current.GetSiblingIndex()));
+            chain.Reverse();
+            return chain;
         }
 
         bool ShownZone(string name) =>
@@ -503,7 +504,7 @@ namespace SashaRX.UnityMeshLab
             if (node.zone != null && node.children.Count == 0)
             {
                 int count = zoneReference[node.zone];
-                var label = count > 0 ? new GUIContent($"{node.zone} ({count})", $"{node.zone}: {count} hand-placed probes") : new GUIContent(node.zone, node.path);
+                var label = count > 0 ? new GUIContent($"{node.zone} ({count})", $"{node.zone}: {count} hand-placed probes") : new GUIContent(node.zone, node.label);
                 bool ticked = state.zones.Contains(node.zone);
                 if (EditorGUI.ToggleLeft(tick, label, ticked) == ticked)
                     return;
@@ -517,7 +518,7 @@ namespace SashaRX.UnityMeshLab
             bool all = tickedCount == under.Count;
             string text = node.zone != null ? $"{node.name} (room, {tickedCount}/{under.Count})" : $"{node.name} ({tickedCount}/{under.Count})";
             EditorGUI.showMixedValue = tickedCount > 0 && !all;
-            bool now = EditorGUI.ToggleLeft(tick, new GUIContent(text, node.path), all, EditorStyles.boldLabel);
+            bool now = EditorGUI.ToggleLeft(tick, new GUIContent(text, node.label), all, EditorStyles.boldLabel);
             EditorGUI.showMixedValue = false;
             if (now == all)
                 return;
