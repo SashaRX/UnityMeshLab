@@ -56,6 +56,8 @@ Settings:
 * **Margin around rooms, m**: how far past a room's box the space is looked at.
 * **Open space: probe step, m**: metres between the nodes of the open space's
   lattice.
+* **Open space: where light changes**: more probes at the edge of what is
+  overhead and by the ways into rooms (on by default).
 
 **Defaults** restores them.
 
@@ -79,6 +81,11 @@ the player can stand on. It reads the scene by the same rules.
 * A node every 8 m (the step above) on the world's grid gets a probe 0.5 m over
   the ground and one 2.5 m over it, lower under a canopy, per floor. A probe that
   would stand inside a model moves to the nearest free place of its cell.
+
+* Where the light changes within a step the lattice is made finer, a node every
+  2 m: on both sides of the edge of what is overhead (a canopy, a roof, a
+  bridge, a crown; anything seen within 30 m straight up), and on the doorstep
+  of a room, where the rooms' own probes begin. A note counts both.
 
 The result is drawn like the rooms' one and goes into the draft with **Take
 Result**. The draft keeps the two apart: a new lattice replaces the lattice, a
@@ -182,9 +189,11 @@ the problem places. A run made room by room has no one grid to show.
 
 ## Limits
 
-* An open space gets the base lattice only: no extra probes where the light
-  changes (a shadow's edge, under a canopy, at a facade) and no check against
-  the rooms' probes next to it yet.
+* An open space is refined only at the edge of what is straight overhead and
+  at doorsteps: the shadow a wall or a tree throws sideways is not looked for,
+  and coverage is not measured against the rooms' probes next to it.
+* A doorstep is found through the colliders: a door closed by a collider is a
+  wall.
 * A room's box is the box around its walls in world axes: next to a room turned
   to the axes the lattice keeps a little further away than the walls are.
 * Terrain colliders are not read: ground made of a Terrain is missing, and a

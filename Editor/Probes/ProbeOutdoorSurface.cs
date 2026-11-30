@@ -30,6 +30,14 @@ namespace SashaRX.UnityMeshLab
         // road, the top of a ramp): each level gets its own probes.
         public float LevelGap = 2f;
 
+        // Refinement: a finer lattice only where the light changes, at the edge of what is overhead and by the ways into the
+        // rooms. Metres between its nodes; 0 leaves the base lattice alone.
+        public float RefineStep = 2f;
+        // What is overhead within this height shades the place under it.
+        public float CoverHeight = 30f;
+        // A refinement probe closer than this to a probe already there is left out.
+        public float RefineSpacing = 1f;
+
         public ProbeOutdoorSettings Copy() => (ProbeOutdoorSettings)MemberwiseClone();
     }
 
@@ -42,6 +50,10 @@ namespace SashaRX.UnityMeshLab
         public bool reachable;
         // Inside a room the interior calculation covers: walked through, given no probes here.
         public bool interior;
+        // Outside, one step from a roofed place inside a room with nothing in the way: a doorstep.
+        public bool entrance;
+        // Something is overhead (MarkCover): a roof, a canopy, a bridge, a crown.
+        public bool covered;
     }
 
     internal sealed class ProbeOutdoorSurface
@@ -117,7 +129,73 @@ namespace SashaRX.UnityMeshLab
 
             surface.Cast(colliders, interiors, settings, cancel);
             surface.Reach(colliders, navMesh, settings, cancel);
+            surface.MarkEntrances(colliders, settings, cancel);
             return surface;
+        }
+
+        // Marks what has something overhead: the colliders' own ceiling, or anything seen (geometry; null: the colliders alone)
+        // straight up within the cover height. Only where probes can go: reachable and outside the rooms.
+        public void MarkCover(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, CancellationToken cancel)
+        {
+            for (int column = 0; column < ColumnCount; column++)
+            {
+                if (column % SizeX == 0)
+                    cancel.ThrowIfCancellationRequested();
+                var center = ColumnCenter(column);
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                {
+                    if (!Spans[i].reachable || Spans[i].interior)
+                        continue;
+                    center.y = Spans[i].floor + .2f;
+                    Spans[i].covered = Spans[i].ceiling - Spans[i].floor <= settings.CoverHeight
+                        || (geometry != null && geometry.Ray(center, Vector3.up, settings.CoverHeight, out _));
+                }
+            }
+        }
+
+        // A doorstep: a reachable place outside the rooms with a step to a reachable, roofed place inside one. The roof tells a
+        // room from open ground that merely lies in a room's box.
+        private void MarkEntrances(ProbeGeometryIndex colliders, ProbeOutdoorSettings settings, CancellationToken cancel)
+        {
+            for (int column = 0; column < ColumnCount; column++)
+            {
+                if (column % SizeX == 0)
+                    cancel.ThrowIfCancellationRequested();
+                int x = column % SizeX, z = column / SizeX;
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                {
+                    if (!Spans[i].reachable || Spans[i].interior)
+                        continue;
+                    Spans[i].entrance = (x > 0 && Enters(colliders, i, column, column - 1, settings))
+                        || (x < SizeX - 1 && Enters(colliders, i, column, column + 1, settings))
+                        || (z > 0 && Enters(colliders, i, column, column - SizeX, settings))
+                        || (z < SizeZ - 1 && Enters(colliders, i, column, column + SizeX, settings));
+                }
+            }
+        }
+
+        private bool Enters(ProbeGeometryIndex colliders, int from, int fromColumn, int column, ProbeOutdoorSettings settings)
+        {
+            Vector3 start = ColumnCenter(fromColumn), end = ColumnCenter(column);
+            start.y = Spans[from].floor;
+            for (int i = Start[column]; i < Start[column + 1]; i++)
+            {
+                var b = Spans[i];
+                if (!b.interior || !b.reachable || float.IsPositiveInfinity(b.ceiling) || !IsStep(Spans[from], b, end.x - start.x, end.z - start.z, settings))
+                    continue;
+                end.y = b.floor;
+                if (!Walled(colliders, start, end, settings))
+                    return true;
+            }
+            return false;
+        }
+
+        // The height between two neighbouring floors may differ from where the slope of either leads by the step height.
+        private static bool IsStep(ProbeOutdoorSpan a, ProbeOutdoorSpan b, float dx, float dz, ProbeOutdoorSettings settings)
+        {
+            float rise = b.floor - a.floor;
+            float bySlopeA = -(a.normal.x * dx + a.normal.z * dz) / a.normal.y, bySlopeB = -(b.normal.x * dx + b.normal.z * dz) / b.normal.y;
+            return Mathf.Min(Mathf.Abs(rise - bySlopeA), Mathf.Abs(rise - bySlopeB)) <= settings.StepHeight;
         }
 
         private void Cast(ProbeGeometryIndex colliders, IReadOnlyList<ProbeBox> interiors, ProbeOutdoorSettings settings, CancellationToken cancel)
@@ -276,9 +354,7 @@ namespace SashaRX.UnityMeshLab
                 var b = Spans[i];
                 if (b.reachable)
                     continue;
-                float rise = b.floor - a.floor;
-                float bySlopeA = -(a.normal.x * dx + a.normal.z * dz) / a.normal.y, bySlopeB = -(b.normal.x * dx + b.normal.z * dz) / b.normal.y;
-                if (Mathf.Min(Mathf.Abs(rise - bySlopeA), Mathf.Abs(rise - bySlopeB)) > settings.StepHeight)
+                if (!IsStep(a, b, dx, dz, settings))
                     continue;
                 start.y = a.floor;
                 end.y = b.floor;

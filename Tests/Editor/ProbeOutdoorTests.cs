@@ -259,6 +259,70 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void RefinementPutsProbesOnBothSidesOfTheEdgeOfACanopy()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            // A canopy 4 m up over x, z 10.2..19.8: no column stands on its edge.
+            scene.Box(new Vector3(10.2f, 4f, 10.2f), new Vector3(19.8f, 4.2f, 19.8f), ground);
+            var surface = Build(scene, settings: settings);
+            surface.MarkCover(null, settings, CancellationToken.None);
+            var lattice = ProbeOutdoorLattice.Generate(surface, scene.Build(), settings, CancellationToken.None);
+            var added = ProbeOutdoorLattice.Refine(surface, scene.Build(), settings, lattice, CancellationToken.None, out var counts);
+
+            Assert.IsNotEmpty(added);
+            Assert.AreEqual(added.Count, counts.CoverEdges);
+            Assert.AreEqual(0, counts.Entrances);
+            Assert.IsTrue(added.All(probe => probe.status == ProbeCandidateStatus.Accepted));
+            // Only by the edge, 5 m from the canopy's middle: the node inside it and the node outside.
+            foreach (var probe in added)
+            {
+                float fromMiddle = Mathf.Max(Mathf.Abs(probe.position.x - 15f), Mathf.Abs(probe.position.z - 15f));
+                Assert.That(fromMiddle, Is.InRange(2.9f, 5.1f), probe.position.ToString());
+                Assert.Less(probe.position.y, 4f);
+                Assert.IsTrue(lattice.All(other => (other.position - probe.position).magnitude >= settings.RefineSpacing));
+            }
+            Assert.IsTrue(added.Any(probe => probe.reason.Contains("under it")));
+            Assert.IsTrue(added.Any(probe => probe.reason.Contains("under the sky")));
+
+            settings.RefineStep = 0f;
+            Assert.IsEmpty(ProbeOutdoorLattice.Refine(surface, scene.Build(), settings, lattice, CancellationToken.None, out _));
+        }
+
+        [Test]
+        public void RefinementPutsProbesAtTheDoorOfARoomAndNotAlongItsWalls()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            // A room over x, z 20.1..26.1 with walls 0.3 m thick, a roof and a door 1.6 m wide in the wall at x 20.1.
+            scene.Box(new Vector3(20.1f, 0f, 20.1f), new Vector3(20.4f, 3f, 22.2f), ground);
+            scene.Box(new Vector3(20.1f, 0f, 23.8f), new Vector3(20.4f, 3f, 26.1f), ground);
+            scene.Box(new Vector3(25.8f, 0f, 20.1f), new Vector3(26.1f, 3f, 26.1f), ground);
+            scene.Box(new Vector3(20.1f, 0f, 20.1f), new Vector3(26.1f, 3f, 20.4f), ground);
+            scene.Box(new Vector3(20.1f, 0f, 25.8f), new Vector3(26.1f, 3f, 26.1f), ground);
+            scene.Box(new Vector3(20.1f, 3f, 20.1f), new Vector3(26.1f, 3.2f, 26.1f), ground);
+            var room = new ProbeBox(new Vector3(20.1f, -.5f, 20.1f), new Vector3(26.1f, 3.5f, 26.1f));
+            var surface = Build(scene, interiors: new[] { room }, settings: settings);
+            surface.MarkCover(scene.Build(), settings, CancellationToken.None);
+
+            int doorstep = surface.SpanAt(new Vector3(20f, 0f, 23f), .2f), byTheWall = surface.SpanAt(new Vector3(20f, 0f, 21f), .2f);
+            Assert.IsTrue(surface.Spans[doorstep].entrance);
+            Assert.IsFalse(surface.Spans[byTheWall].entrance);
+
+            var lattice = ProbeOutdoorLattice.Generate(surface, scene.Build(), settings, CancellationToken.None);
+            var added = ProbeOutdoorLattice.Refine(surface, scene.Build(), settings, lattice, CancellationToken.None, out var counts);
+            Assert.GreaterOrEqual(counts.Entrances, 2);
+            Assert.AreEqual(added.Count, counts.Entrances);
+            Assert.AreEqual(0, counts.CoverEdges);
+            foreach (var probe in added)
+            {
+                StringAssert.StartsWith("By the way into a room", probe.reason);
+                Assert.IsFalse(room.ContainsXZ(probe.position));
+                Assert.Less(new Vector2(probe.position.x - 20.1f, probe.position.z - 23f).magnitude, 2.5f, probe.position.ToString());
+            }
+        }
+
+        [Test]
         public void NavMeshCaptureOfASceneWithoutOneIsEmpty()
         {
             Assert.AreEqual(0, ProbeNavMeshCapture.Capture(new Bounds(new Vector3(0f, -5000f, 0f), Vector3.one)).Count);
