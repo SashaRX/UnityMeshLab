@@ -34,7 +34,10 @@ namespace SashaRX.UnityMeshLab
         static readonly Color[] RoleColors = { new Color(.25f, .9f, .35f), new Color(1f, .6f, .1f), new Color(.35f, .75f, 1f), Color.white, new Color(1f, .35f, 1f), new Color(.95f, .9f, .3f) };
 
         const string PreferencesSection = "LightProbes";
-        const float RowHeight = 20f, ZoneListMaxHeight = 220f;
+        const float RowHeight = 20f;
+        // The room list's height, dragged by the splitter under it and kept between sessions.
+        const string ZoneListHeightPref = "SashaRX.UnityMeshLab.LightProbes.ZoneListHeight";
+        internal const float ZoneListDefaultHeight = 220f, ZoneListMinHeight = 60f, ZoneListMaxHeight = 1600f, ZoneSplitterHeight = 6f;
 
         // What the tab remembers between sessions, per project.
         [Serializable]
@@ -115,6 +118,7 @@ namespace SashaRX.UnityMeshLab
         int selected = -1;
         double lastRepaint;
         Vector2 scroll, zoneScroll;
+        float zoneListHeight = -1f, zoneDragStartY, zoneDragStartHeight;
 
         public string ToolName => "Light Probes";
         public string ToolId => "light_probes";
@@ -450,7 +454,9 @@ namespace SashaRX.UnityMeshLab
             int columns = Mathf.Clamp(Mathf.FloorToInt(available / longest), 1, Mathf.Max(1, shown.Count));
             float columnWidth = available / columns;
             int rows = Mathf.Max(1, Mathf.CeilToInt(shown.Count / (float)columns));
-            zoneScroll = EditorGUILayout.BeginScrollView(zoneScroll, GUILayout.Height(Mathf.Min(RowHeight * rows + 6f, ZoneListMaxHeight)));
+            float content = RowHeight * rows + 6f;
+            float height = ZoneListShownHeight(ZoneListHeight, content);
+            zoneScroll = EditorGUILayout.BeginScrollView(zoneScroll, GUILayout.Height(height));
             using (new EditorGUILayout.HorizontalScope())
             {
                 for (int column = 0; column < columns; column++)
@@ -470,6 +476,57 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             EditorGUILayout.EndScrollView();
+            DrawZoneSplitter(height, content);
+        }
+
+        float ZoneListHeight
+        {
+            get
+            {
+                if (zoneListHeight < 0f)
+                    zoneListHeight = ClampZoneListHeight(EditorPrefs.GetFloat(ZoneListHeightPref, ZoneListDefaultHeight));
+                return zoneListHeight;
+            }
+        }
+
+        internal static float ClampZoneListHeight(float requested) => Mathf.Clamp(requested, ZoneListMinHeight, ZoneListMaxHeight);
+
+        // A short list takes only its own height; a longer one the height the splitter was left at.
+        internal static float ZoneListShownHeight(float chosen, float content) => Mathf.Min(content, ClampZoneListHeight(chosen));
+
+        // The line under the room list: dragged up or down, it sets the list's height.
+        void DrawZoneSplitter(float shown, float content)
+        {
+            var rect = GUILayoutUtility.GetRect(0f, ZoneSplitterHeight, GUILayout.ExpandWidth(true));
+            int id = GUIUtility.GetControlID(FocusType.Passive);
+            var e = Event.current;
+            bool dragging = GUIUtility.hotControl == id;
+            if (e.type == EventType.Repaint)
+            {
+                var line = new Rect(rect.x, rect.y + rect.height * .5f - 1f, rect.width, 2f);
+                EditorGUI.DrawRect(line, dragging ? new Color(.35f, .55f, .9f) : new Color(0f, 0f, 0f, .35f));
+            }
+            EditorGUIUtility.AddCursorRect(rect, MouseCursor.ResizeVertical);
+            switch (e.GetTypeForControl(id))
+            {
+                case EventType.MouseDown when e.button == 0 && rect.Contains(e.mousePosition):
+                    GUIUtility.hotControl = id;
+                    zoneDragStartY = e.mousePosition.y;
+                    zoneDragStartHeight = shown;
+                    e.Use();
+                    break;
+                case EventType.MouseDrag when dragging:
+                    // Not past the end of the list: the splitter stays under the mouse.
+                    zoneListHeight = ClampZoneListHeight(Mathf.Min(zoneDragStartHeight + e.mousePosition.y - zoneDragStartY, Mathf.Max(content, ZoneListMinHeight)));
+                    e.Use();
+                    RequestRepaint?.Invoke();
+                    break;
+                case EventType.MouseUp when dragging:
+                    GUIUtility.hotControl = 0;
+                    EditorPrefs.SetFloat(ZoneListHeightPref, ZoneListHeight);
+                    e.Use();
+                    break;
+            }
         }
 
         List<string> Shown(Dictionary<string, Bounds> all) => all.Keys
