@@ -1766,7 +1766,6 @@ namespace SashaRX.UnityMeshLab
         void DrawSidebarFooter()
         {
             var previewExport = ActiveTool as IUvToolFbxExport;
-            var meshExport = ActiveTool as IUvToolMeshExport;
             bool hasMeshEntries = ctx != null && ctx.MeshEntries != null && ctx.MeshEntries.Count > 0;
             bool hasFbxWorkflow = previewExport != null || ctx != null && !string.IsNullOrEmpty(ctx.SourceFbxPath);
             if ((!hasMeshEntries && previewExport == null) || modules.LibraryUnavailableReason(MeshLabLibraries.Assets) != null) return;
@@ -1776,19 +1775,11 @@ namespace SashaRX.UnityMeshLab
             EditorGUI.DrawRect(r, new Color(.3f, .3f, .3f));
             EditorGUILayout.Space(2);
 
-            using (new EditorGUI.DisabledScope(UvProgress.IsActive || (meshExport != null && !meshExport.CanSaveMeshAssets)))
-                if ((meshExport != null || hasMeshEntries && previewExport == null)
-                    && GUILayout.Button("Save Mesh Assets", EditorStyles.miniButton))
-                {
-                    if (meshExport == null) ctx.Assets.SaveAllPublic();
-                    else
-                    {
-                        try { BeforeAssetWrite(); meshExport.SaveMeshAssets(); }
-                        finally { FinishAssetWrite(); }
-                    }
-                }
-
-            if (!hasFbxWorkflow) return;
+            if (!hasFbxWorkflow)
+            {
+                EditorGUILayout.HelpBox("No source FBX: this edit stays in the open session only. Mesh Lab saves results into FBX files.", MessageType.Info);
+                return;
+            }
 
             EditorGUILayout.Space(4);
 
@@ -1826,11 +1817,6 @@ namespace SashaRX.UnityMeshLab
 #else
             EditorGUILayout.HelpBox("Install com.unity.formats.fbx for FBX export.", MessageType.Info);
 #endif
-
-            if (previewExport == null && hasMeshEntries && !UvProgress.IsActive && GUILayout.Button("Apply UV2 (sidecar)", EditorStyles.miniButton))
-            {
-                ctx.Assets.ApplyUv2Public();
-            }
 
             if (previewExport == null && ctx != null && !string.IsNullOrEmpty(ctx.SourceFbxPath)
                 && GUILayout.Button("Backup from main", EditorStyles.miniButton))

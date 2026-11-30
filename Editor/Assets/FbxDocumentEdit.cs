@@ -253,6 +253,26 @@ namespace SashaRX.UnityMeshLab
             return plans.Count;
         }
 
+        /// <summary>
+        /// Joins the coincident control points of each mesh of <paramref name="ordinals"/> that share a
+        /// corner with the same values (see <see cref="FbxPolygonSplitFile.ApplyPointJoins"/>):
+        /// a Weld made in Unity, kept in the file. The meshes are named by their ordinal in
+        /// <see cref="Meshes"/>: the scene is replaced, so mesh wrappers taken before the call no
+        /// longer belong to it. Returns the points joined in each mesh, by ordinal.
+        /// </summary>
+        internal Dictionary<int, int> JoinWeldedPoints(IEnumerable<int> ordinals, bool mergeEdges)
+        {
+            var plans = ordinals.Where(o => o >= 0 && o < Meshes.Count).Distinct().ToDictionary(o => o, o => o);
+            var joined = new Dictionary<int, int>();
+            if (plans.Count == 0) return joined;
+            EditTopology(plans, (path, named) => {
+                var perMesh = new Dictionary<string, int>();
+                FbxPolygonSplitFile.ApplyPointJoins(path, named.Keys, mergeEdges, perMesh);
+                foreach (var mesh in perMesh) joined[named[mesh.Key]] = mesh.Value;
+            });
+            return joined;
+        }
+
         static FbxUvPointSplit SmallUvSeamPlan(FbxMesh mesh, int uvSet)
         {
             var sets = FbxLayerChannels.UvElements(mesh);

@@ -9,6 +9,30 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
+    /// <summary>What a Weld merges besides position and normal.</summary>
+    internal enum WeldMode
+    {
+        /// <summary>Only false seams: every UV channel, tangent, colour and bone weight agrees.</summary>
+        Strict,
+        /// <summary>
+        /// Every vertex at one position with one normal, colour and bone weight, whatever its UVs:
+        /// the kept vertex's UVs win. A hard edge (two normals) stays split.
+        /// </summary>
+        ByPosition,
+    }
+
+    /// <summary>The Weld mode the Cleanup tab welds with and the FBX save joins points by.</summary>
+    internal static class WeldSettings
+    {
+        const string ModeKey = "SashaRX.UnityMeshLab.WeldMode";
+
+        internal static WeldMode Mode
+        {
+            get => (WeldMode)UnityEditor.EditorPrefs.GetInt(ModeKey, (int)WeldMode.Strict);
+            set => UnityEditor.EditorPrefs.SetInt(ModeKey, (int)value);
+        }
+    }
+
     /// <summary>Analysis report for one mesh's UV0 quality.</summary>
     public struct Uv0Report
     {
@@ -143,6 +167,21 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// The vertices a Weld in this mode would merge into others; strict, the false seams
+        /// <see cref="Analyze"/> counts.
+        /// </summary>
+        internal static int WeldPairs(Mesh mesh, WeldMode mode)
+        {
+            if (mesh == null || !mesh.isReadable) return 0;
+            var verts = mesh.vertices;
+            var normals = mesh.normals;
+            var uv0 = mesh.uv ?? Array.Empty<Vector2>();
+            if (uv0.Length == 0 && mode == WeldMode.Strict) return 0;
+            bool hasNormals = normals != null && normals.Length == mesh.vertexCount;
+            return BuildWeldMap(verts, uv0, normals, hasNormals, new WeldChannels(mesh), mode).Count;
+        }
+
+        /// <summary>
         /// Returns the set of vertex indices that participate in false seams
         /// (duplicate position+UV0+normal). Used by Prefab Builder problem preview.
         /// Returns null if no false seams found or mesh has no UV0.
@@ -266,15 +305,18 @@ namespace SashaRX.UnityMeshLab
         //  Returns true if weld was applied (vertex count changed).
         // ═══════════════════════════════════════════════════════════
 
-        public static bool WeldInPlace(Mesh mesh)
+        public static bool WeldInPlace(Mesh mesh) => WeldInPlace(mesh, WeldMode.Strict);
+
+        internal static bool WeldInPlace(Mesh mesh, WeldMode mode)
         {
             var verts = mesh.vertices;
             var normals = mesh.normals;
-            var uv0 = mesh.uv;
+            var uv0 = mesh.uv ?? Array.Empty<Vector2>();
             var topology = SubmeshTopology.Capture(mesh);
             int vertCount = mesh.vertexCount;
 
-            if (uv0 == null || uv0.Length == 0 || !CanWeld(topology, mesh, "WeldInPlace")) return false;
+            // A strict weld compares UV0, so a mesh without it has nothing to weld; by position it does.
+            if ((uv0.Length == 0 && mode == WeldMode.Strict) || !CanWeld(topology, mesh, "WeldInPlace")) return false;
             var tris = topology.Triangles;
 
             // Snapshot tangent presence before the in-place rebuild so the post-weld
@@ -283,7 +325,7 @@ namespace SashaRX.UnityMeshLab
 
             bool hasNormals = normals != null && normals.Length == vertCount;
             var channels = new WeldChannels(mesh);
-            var weldMap = BuildWeldMap(verts, uv0, normals, hasNormals, channels);
+            var weldMap = BuildWeldMap(verts, uv0, normals, hasNormals, channels, mode);
             if (weldMap.Count == 0) return false;
 
             // Remap index buffer
@@ -1114,7 +1156,8 @@ namespace SashaRX.UnityMeshLab
         // ═══════════════════════════════════════════════════════════
 
         static Dictionary<int, int> BuildWeldMap(
-            Vector3[] verts, Vector2[] uv0, Vector3[] normals, bool hasNormals, WeldChannels channels)
+            Vector3[] verts, Vector2[] uv0, Vector3[] normals, bool hasNormals, WeldChannels channels,
+            WeldMode mode = WeldMode.Strict)
         {
             int vertCount = verts.Length;
             var weldMap = new Dictionary<int, int>();
@@ -1149,12 +1192,12 @@ namespace SashaRX.UnityMeshLab
                         if (weldMap.ContainsKey(vj)) continue;
 
                         if (!VecEqual(verts[vi], verts[vj], POS_EPS)) continue;
-                        if (vi < uv0.Length && vj < uv0.Length &&
+                        if (mode == WeldMode.Strict && vi < uv0.Length && vj < uv0.Length &&
                             !Vec2Equal(uv0[vi], uv0[vj], UV_EPS)) continue;
                         if (hasNormals &&
                             !VecEqual(normals[vi], normals[vj], NORMAL_EPS)) continue;
                         // A lightmap seam (UV1), a tangent split or a colour edge is no false seam.
-                        if (!channels.Same(vi, vj)) continue;
+                        if (!channels.Same(vi, vj, mode)) continue;
 
                         // vj is duplicate of vi — map vj → vi (keep lower index)
                         weldMap[vj] = vi;
@@ -1210,13 +1253,20 @@ namespace SashaRX.UnityMeshLab
                 if (w != null && w.Length == count) boneWeights = w;
             }
 
-            internal bool Same(int a, int b)
+            // By position, UVs and the tangents that follow them do not keep vertices apart.
+            internal bool Same(int a, int b, WeldMode mode)
+            {
+                if (mode == WeldMode.Strict && !SameUvs(a, b)) return false;
+                if (colors != null && !Vec4Equal(colors[a], colors[b], NORMAL_EPS)) return false;
+                if (boneWeights != null && !boneWeights[a].Equals(boneWeights[b])) return false;
+                return true;
+            }
+
+            bool SameUvs(int a, int b)
             {
                 for (int ch = 0; ch < 8; ch++)
                     if (uvs[ch] != null && !Vec4Equal(uvs[ch][a], uvs[ch][b], UV_EPS)) return false;
                 if (tangents != null && !Vec4Equal(tangents[a], tangents[b], NORMAL_EPS)) return false;
-                if (colors != null && !Vec4Equal(colors[a], colors[b], NORMAL_EPS)) return false;
-                if (boneWeights != null && !boneWeights[a].Equals(boneWeights[b])) return false;
                 return true;
             }
 

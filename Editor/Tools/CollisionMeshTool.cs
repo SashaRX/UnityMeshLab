@@ -11,7 +11,7 @@ using UnityEditor;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("collision_mesh", MeshLabLibraries.Collision, MeshLabLibraries.Assets)]
-    public class CollisionMeshTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolMeshExport
+    public class CollisionMeshTool : IUvTool, IUvTool3D, IUvToolFbxExport
     {
         UvToolContext ctx;
         Action requestRepaint;
@@ -53,9 +53,9 @@ namespace SashaRX.UnityMeshLab
         bool showElementSettings, showElementDetails;
 
         // ── Results ──
-        CollisionMode generatedMode; // mode used during last Generate (for Apply)
+        CollisionMode generatedMode; // mode used during last Generate
         List<GeneratedCollisionInfo> lastResults = new List<GeneratedCollisionInfo>();
-        List<Mesh> generatedMeshes = new List<Mesh>(); // kept alive for Apply and preview
+        readonly List<Mesh> generatedMeshes = new List<Mesh>(); // kept alive for the FBX save and preview
         readonly List<Mesh> previewMeshes = new List<Mesh>(); // normals for surface preview only
         readonly List<Vector3[]> previewVertices = new List<Vector3[]>();
         readonly List<int[]> previewEdges = new List<int[]>();
@@ -213,15 +213,10 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.Space(8);
                 EditorGUILayout.LabelField("Scene", EditorStyles.boldLabel);
 
-                EditorGUILayout.BeginHorizontal();
-                using (new EditorGUI.DisabledScope(FindExistingCollisionObjects(ctx.LodGroup.transform).Count > 0))
-                    if (GUILayout.Button("Apply to Scene", GUILayout.Height(24)))
-                        ApplyToScene();
                 if (GUILayout.Button("Remove from Scene", GUILayout.Height(24)))
                     RemoveFromScene();
-                EditorGUILayout.EndHorizontal();
 
-                EditorGUILayout.LabelField("Save using the shared footer below. FBX saves include generated collision.", EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.LabelField("Save into the FBX with the shared footer below: Overwrite FBX or Export New FBX.", EditorStyles.wordWrappedMiniLabel);
             }
 
             // Existing collision objects info
@@ -232,8 +227,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     EditorGUILayout.Space(8);
                     EditorGUILayout.LabelField("Existing Collision Objects", EditorStyles.boldLabel);
-                    EditorGUILayout.HelpBox("Remove existing collision objects before applying a new result.", MessageType.Info);
-                    foreach (var go in existing)
+                            foreach (var go in existing)
                     {
                         var mc = go.GetComponent<MeshCollider>();
                         string info = mc != null && mc.sharedMesh != null
@@ -492,148 +486,16 @@ namespace SashaRX.UnityMeshLab
             $"{reports.Count(s => s.kind == CollisionMeshBuilder.ShapeKind.Projected)} projected profiles, " +
             $"{reports.Count(s => s.kind == CollisionMeshBuilder.ShapeKind.ConvexMesh)} 3D hulls";
 
-        // ── Apply / Remove ──
-
-        void ApplyToScene()
-        {
-            if (ctx.LodGroup == null || generatedMeshes.Count == 0) return;
-
-            Transform root = ctx.LodGroup.transform;
-            if (EditorUtility.IsPersistent(root.gameObject))
-            {
-                UvtLog.Warn("Open the prefab in Prefab Mode before applying collision meshes.");
-                return;
-            }
-            if (FindExistingCollisionObjects(root).Count > 0)
-            {
-                UvtLog.Warn("Remove existing collision objects before applying a new result.");
-                return;
-            }
-            Undo.IncrementCurrentGroup();
-            int undoGroup = Undo.GetCurrentGroup();
-            Undo.SetCurrentGroupName("Apply Collision Meshes");
-            EnsureAppliedMeshFolderExists();
-            try
-            {
-                int meshIdx = 0;
-                using (new AssetDatabase.AssetEditingScope())
-                {
-                    foreach (var r in lastResults)
-                    {
-                        string baseName = UvToolContext.ExtractGroupKey(r.meshName);
-                        var container = CreateCollisionObject(baseName + "_COL", root);
-                        // A single TRS cannot represent nested non-uniform scale + rotation.
-                        // Bake the full relative matrix into the applied copy; sidecar and
-                        // generated meshes stay in source-local space.
-                        var toRoot = root.worldToLocalMatrix * SourceMatrix(r);
-                        for (int h = 0; h < r.hullCount && meshIdx < generatedMeshes.Count; h++, meshIdx++)
-                        {
-                            var go = generatedMode == CollisionMode.Simplified ? container :
-                                CreateCollisionObject($"{baseName}_COL_Hull{h}", container.transform);
-                            if (r.shapeReports != null && h < r.shapeReports.Count &&
-                                r.shapeReports[h].kind == CollisionMeshBuilder.ShapeKind.Box &&
-                                TryApplyBox(go, r.shapeReports[h], toRoot, root.localToWorldMatrix)) continue;
-                            var mc = Undo.AddComponent<MeshCollider>(go);
-                            Undo.RecordObject(mc, "Configure Collision Mesh");
-                            mc.convex = generatedMode == CollisionMode.ConvexDecomposition;
-                            mc.sharedMesh = CreateAppliedMeshCopy(generatedMeshes[meshIdx], go.name, toRoot);
-                            PrefabUtility.RecordPrefabInstancePropertyModifications(mc);
-                        }
-                    }
-                }
-                AssetDatabase.SaveAssets();
-            }
-            finally { Undo.CollapseUndoOperations(undoGroup); }
-            UvtLog.Info("Collision meshes applied to scene.");
-        }
-
-        internal static bool TryApplyBox(GameObject go, CollisionMeshBuilder.ShapeReport shape, Matrix4x4 toRoot, Matrix4x4 rootToWorld)
-        {
-            var local = toRoot * Matrix4x4.TRS(shape.center, shape.rotation, shape.size);
-            // A BoxCollider cannot represent shear, including shear introduced by
-            // its scaled parent. Keep the exact transformed mesh proxy in that case.
-            if (!BoxFrame(local, out var rotation, out var size) || !BoxFrame(rootToWorld * local, out _, out _)) return false;
-            Undo.RecordObject(go.transform, "Place Box Collider");
-            go.transform.localPosition = local.GetColumn(3);
-            go.transform.localRotation = rotation;
-            go.transform.localScale = Vector3.one;
-            PrefabUtility.RecordPrefabInstancePropertyModifications(go.transform);
-            var box = Undo.AddComponent<BoxCollider>(go);
-            Undo.RecordObject(box, "Configure Box Collider");
-            box.center = Vector3.zero;
-            box.size = size;
-            PrefabUtility.RecordPrefabInstancePropertyModifications(box);
-            return true;
-        }
-
-        static bool BoxFrame(Matrix4x4 matrix, out Quaternion rotation, out Vector3 size)
-        {
-            rotation = Quaternion.identity;
-            Vector3 x = matrix.GetColumn(0), y = matrix.GetColumn(1), z = matrix.GetColumn(2);
-            size = new Vector3(x.magnitude, y.magnitude, z.magnitude);
-            if (size.x <= 0 || size.y <= 0 || size.z <= 0 || !float.IsFinite(size.sqrMagnitude)) return false;
-            x /= size.x; y /= size.y; z /= size.z;
-            if (Mathf.Abs(Vector3.Dot(x,y)) > .0001f || Mathf.Abs(Vector3.Dot(x,z)) > .0001f || Mathf.Abs(Vector3.Dot(y,z)) > .0001f) return false;
-            rotation = Quaternion.LookRotation(z, y);
-            return true;
-        }
-
-        static GameObject CreateCollisionObject(string name, Transform parent)
-        {
-            var go = new GameObject(name) { layer = parent.gameObject.layer };
-            Undo.RegisterCreatedObjectUndo(go, "Create Collision Object");
-            Undo.SetTransformParent(go.transform, parent, "Parent Collision Object");
-            Undo.RecordObject(go.transform, "Reset Collision Transform");
-            go.transform.localPosition = Vector3.zero;
-            go.transform.localRotation = Quaternion.identity;
-            go.transform.localScale = Vector3.one;
-            PrefabUtility.RecordPrefabInstancePropertyModifications(go.transform);
-            return go;
-        }
-
-        const string AppliedMeshAssetFolder = "Assets/UnityMeshLab/GeneratedCollisionMeshes";
-
-        static Mesh CreateAppliedMeshCopy(Mesh source, string meshName, Matrix4x4 toRoot)
-        {
-            if (source == null) return null;
-
-            var instance = UnityEngine.Object.Instantiate(source);
-            instance.name = meshName;
-            MeshGeometry.TransformCollisionMesh(instance, toRoot);
-
-            string assetPath = AssetDatabase.GenerateUniqueAssetPath(Path.Combine(AppliedMeshAssetFolder, meshName + ".asset"));
-            AssetDatabase.CreateAsset(instance, assetPath.Replace('\\', '/'));
-            // CreateAsset adopts the unique filename; keep the mesh's canonical
-            // collision identity even when an earlier applied asset still exists.
-            instance.name = meshName;
-            EditorUtility.SetDirty(instance);
-            return instance;
-        }
-
         Matrix4x4 SourceMatrix(GeneratedCollisionInfo result) => result.sourceTransform != null
             ? result.sourceTransform.localToWorldMatrix : ctx.LodGroup.transform.localToWorldMatrix;
 
         Matrix4x4 PreviewMatrix(GeneratedCollisionInfo result) => ctx.PreviewMatrix(result.sourceTransform);
-
-        static void EnsureAppliedMeshFolderExists()
-        {
-            if (AssetDatabase.IsValidFolder("Assets/UnityMeshLab"))
-            {
-                if (!AssetDatabase.IsValidFolder(AppliedMeshAssetFolder))
-                    AssetDatabase.CreateFolder("Assets/UnityMeshLab", "GeneratedCollisionMeshes");
-                return;
-            }
-
-            AssetDatabase.CreateFolder("Assets", "UnityMeshLab");
-            AssetDatabase.CreateFolder("Assets/UnityMeshLab", "GeneratedCollisionMeshes");
-        }
 
         // ── Sidecar persistence ──
 
         public bool CanExportFbx => ctx?.LodGroup != null && !UvProgress.IsActive && generatedMeshes.Count > 0
             && lastResults.Count > 0 && generatedMeshes.All(mesh => mesh != null)
             && lastResults.Sum(result => result.hullCount) == generatedMeshes.Count;
-        public bool CanSaveMeshAssets => !UvProgress.IsActive && generatedMeshes.Count > 0;
         public void ExportFbx(bool overwriteSource)
         {
             if (!CanExportFbx) return;
@@ -642,7 +504,6 @@ namespace SashaRX.UnityMeshLab
             try { ctx.Assets.ExportCollisionEntries(ctx.MeshEntries, staged, overwriteSource); }
             finally { foreach (var data in staged.Values) UnityEngine.Object.DestroyImmediate(data); }
         }
-        public void SaveMeshAssets() => ctx.Assets.SaveToolMeshes(generatedMeshes.Select(mesh => new MeshEntry { originalMesh = mesh }));
 
         // Caller owns the staged assets; preparation never persists an unconfirmed result.
         internal Dictionary<string, Uv2DataAsset> PrepareSidecars()

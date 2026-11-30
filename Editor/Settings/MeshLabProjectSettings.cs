@@ -49,6 +49,10 @@ namespace SashaRX.UnityMeshLab
         [SerializeField] internal UnityEditor.Presets.Preset importerPreset;
         [SerializeField] internal bool presetLodScreenPercentages;
 
+        // ── Light probes ──
+        // How the project's scenes are laid out for light probe placement: zones, the shell, objects, glass, the player's layer.
+        [SerializeField] internal ProbeSceneRules probeScene = new ProbeSceneRules();
+
         // ── Developer UI ──
         // When true, the UV2 Transfer tool exposes diagnostic / benchmarking
         // sections (Parameter Sweep, Log Filters, UV0 Analysis & Fix, the
@@ -155,7 +159,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     "mesh", "lab", "atlas", "repack", "padding",
                     "uv", "sidecar", "ao", "vertex", "lightmap", "fbx", "binary", "textures",
-                    "prepare", "collider", "surface", "preset", "recipe"
+                    "prepare", "collider", "surface", "preset", "recipe",
+                    "probe", "light", "zone", "glass"
                 }
             };
         }
@@ -239,6 +244,10 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.LabelField("Prepare: LOD Group Components", EditorStyles.boldLabel);
             DrawLodGroupComponents(inst.lodGroupComponents ?? (inst.lodGroupComponents = new List<string>()));
 
+            EditorGUILayout.Space(12);
+            EditorGUILayout.LabelField("Light Probes: Scene", EditorStyles.boldLabel);
+            DrawProbeScene(inst.probeScene ?? (inst.probeScene = new ProbeSceneRules()));
+
             if (EditorGUI.EndChangeCheck())
             {
                 Save();
@@ -271,7 +280,7 @@ namespace SashaRX.UnityMeshLab
                 if (GUILayout.Button(
                         new GUIContent("Reset to defaults",
                             "Reset every Mesh Lab project setting (Repack defaults, Output path, FBX export, "
-                            + "Sidecar mode, Vertex AO defaults, prepare recipes and collider surfaces, Show Debug UI) back to its built-in "
+                            + "Sidecar mode, Vertex AO defaults, prepare recipes and collider surfaces, light probe scene rules, Show Debug UI) back to its built-in "
                             + "default value. Does NOT touch existing sidecar files or scene state."),
                         GUILayout.Height(22), GUILayout.MaxWidth(180)))
                 {
@@ -440,6 +449,51 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        static void DrawProbeScene(ProbeSceneRules rules)
+        {
+            EditorGUILayout.LabelField(" ", "How light probe placement reads a scene: which objects are rooms, which hold the walls, "
+                + "what one piece of furniture is. Object names are matched exactly, case included.", EditorStyles.wordWrappedMiniLabel);
+            rules.zonePrefix = EditorGUILayout.TextField(new GUIContent("Zone Prefix",
+                "An object whose name starts with this is a room (a zone), named as the object. Empty: the scene has no zones."), rules.zonePrefix ?? "");
+            DrawNames(rules.architectureContainers ?? (rules.architectureContainers = new List<string>()), new GUIContent("Shell Container",
+                "Renderers under an object with this name are the room's shell: walls, floors, ceilings. The rest is furniture."), "+ Container");
+            DrawNames(rules.objectContainers ?? (rules.objectContainers = new List<string>()), new GUIContent("Object Container",
+                "Each direct child of an object with this name is one object (a chair with all its parts). "
+                + "A renderer under none belongs to its scene root."), "+ Container");
+            DrawNames(rules.glassWords ?? (rules.glassWords = new List<string>()), new GUIContent("Glass Word",
+                "A material whose name holds this word is glass: it stops light leaks but is told apart for windows. Case is ignored."), "+ Word");
+            rules.transparentIsGlass = EditorGUILayout.Toggle(new GUIContent("Transparent Is Glass",
+                "A material drawn after the opaque geometry (render queue above 2500) is glass too."), rules.transparentIsGlass);
+            DrawNames(rules.ignoredNamespaces ?? (rules.ignoredNamespaces = new List<string>()), new GUIContent("Ignored Namespace",
+                "Objects under a component from this namespace (another probe tool's helpers, say) are left out of the geometry."), "+ Namespace");
+            rules.referenceRoot = EditorGUILayout.TextField(new GUIContent("Reference Root",
+                "The scene root whose sphere colliders mark probes placed by hand, to compare a result with; it is left out of the geometry. "
+                + "Empty: none."), rules.referenceRoot ?? "");
+            rules.playerLayer = EditorGUILayout.LayerField(new GUIContent("Player Layer",
+                "The layer of the player's body. A collider on a layer this one does not collide with (Physics settings) does not stop the player."),
+                Mathf.Clamp(rules.playerLayer, 0, 31));
+        }
+
+        // A list of names, one row each, with a button to add one.
+        static void DrawNames(List<string> names, GUIContent label, string add)
+        {
+            int remove = -1;
+            for (int i = 0; i < names.Count; i++)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    names[i] = EditorGUILayout.TextField(label, names[i] ?? "");
+                    if (GUILayout.Button("−", GUILayout.Width(22))) remove = i;
+                }
+            }
+            if (remove >= 0) names.RemoveAt(remove);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Space(EditorGUIUtility.labelWidth);
+                if (GUILayout.Button(add, GUILayout.Width(120))) names.Add("");
+            }
+        }
+
         static void DrawModules(MeshLabProjectSettings settings)
         {
             settings.disabledToolIds = settings.disabledToolIds ?? new List<string>();
@@ -506,6 +560,7 @@ namespace SashaRX.UnityMeshLab
                 inst.surfaceBinding  = fresh.surfaceBinding;
                 inst.lodGroupComponents = fresh.lodGroupComponents;
                 inst.recipes         = fresh.recipes;
+                inst.probeScene      = fresh.probeScene;
                 ModulesChanged?.Invoke();
                 Save();
             }
