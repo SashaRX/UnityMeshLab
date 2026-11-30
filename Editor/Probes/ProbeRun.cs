@@ -1,0 +1,596 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab
+{
+    // What one calculation takes besides the scene and its rules. Copied when the run starts: the controls can change meanwhile.
+    internal sealed class ProbeRunSettings
+    {
+        // The pose the player can get anywhere in (reachability) and the voxel size.
+        public ProbeSpaceSettings Space = ProbeSpaceSettings.Prone();
+        // How far around the selected zones the scene is read, metres.
+        public float Margin = 1.5f;
+        // Furniture up to this size on every axis is taken as its box in the space analysis; 0: never.
+        public float ProxyMaxSize = .5f;
+        public float MinSpacing = new ProbeCandidateSettings().MinSpacing;
+        public float RedundancyError = new ProbeLayoutSettings().RedundancyError;
+
+        public ProbeRunSettings Copy() => new ProbeRunSettings
+        {
+            Space = new ProbeSpaceSettings
+            {
+                CellSize = Space.CellSize, PoseRadius = Space.PoseRadius, PoseHeight = Space.PoseHeight, StepHeight = Space.StepHeight,
+                SeedHeight = Space.SeedHeight, SealGap = Space.SealGap, MaxCells = Space.MaxCells, LeakSamples = Space.LeakSamples,
+            },
+            Margin = Margin, ProxyMaxSize = ProxyMaxSize, MinSpacing = MinSpacing, RedundancyError = RedundancyError,
+        };
+    }
+
+    // The probes placed by hand (ProbeSceneRules.referenceRoot) against a result, one to one, nearest pairs first (spec §11).
+    internal sealed class ProbeReferenceMatch
+    {
+        public const float Near = .25f, Far = .35f;
+
+        public int InScope, WithinNear, WithinFar;
+        public List<Vector3> Unmatched = new List<Vector3>();
+
+        // Reference points standing in the selected zones of the analysis, matched with the accepted candidates.
+        public static ProbeReferenceMatch Match(ProbeSpaceAnalysis analysis, IReadOnlyList<Vector3> reference, IEnumerable<ProbeCandidate> candidates)
+        {
+            var grid = analysis.Grid;
+            var selected = new HashSet<int>(Enumerable.Range(0, analysis.Zones.Count).Where(i => analysis.Zones[i].selected));
+            var inScope = reference.Where(point => grid.TryCell(point, out int index)
+                && (selected.Contains(analysis.ZoneBelow[index]) || selected.Contains(analysis.ReachZone[index]))).ToList();
+            var accepted = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList();
+            var pairs = new List<(float distance, int reference, int candidate)>();
+            for (int r = 0; r < inScope.Count; r++)
+            {
+                for (int c = 0; c < accepted.Count; c++)
+                {
+                    float distance = (inScope[r] - accepted[c]).magnitude;
+                    if (distance <= Far)
+                        pairs.Add((distance, r, c));
+                }
+            }
+
+            var match = new ProbeReferenceMatch { InScope = inScope.Count };
+            var usedReference = new HashSet<int>();
+            var usedCandidate = new HashSet<int>();
+            foreach (var (distance, r, c) in pairs.OrderBy(pair => pair.distance).ThenBy(pair => pair.reference).ThenBy(pair => pair.candidate))
+            {
+                if (usedReference.Contains(r) || !usedCandidate.Add(c))
+                    continue;
+                usedReference.Add(r);
+                match.WithinFar++;
+                if (distance <= Near)
+                    match.WithinNear++;
+            }
+            match.Unmatched = inScope.Where((_, i) => !usedReference.Contains(i)).ToList();
+            return match;
+        }
+
+        // Rooms calculated one at a time: each against its own reference points.
+        public static ProbeReferenceMatch Sum(IEnumerable<ProbeReferenceMatch> matches)
+        {
+            var sum = new ProbeReferenceMatch();
+            foreach (var match in matches)
+            {
+                sum.InScope += match.InScope;
+                sum.WithinNear += match.WithinNear;
+                sum.WithinFar += match.WithinFar;
+                sum.Unmatched.AddRange(match.Unmatched);
+            }
+            return sum;
+        }
+    }
+
+    // One room of a room-by-room run.
+    internal sealed class ProbeRoomRun
+    {
+        public string Zone;
+        // Why the room was not calculated (no architecture, nowhere to stand); the other rooms go on.
+        public string Error;
+        // Pass 1, the room alone: its accepted probes, its layout and its reference match.
+        public List<ProbeCandidate> Result;
+        public ProbeLayoutReport Layout;
+        public ProbeReferenceMatch Reference;
+        // Pass 2: the room laid out again against the assembled set. Pass 3: measured on the final set.
+        public ProbeLayoutReport Refined;
+        public ProbeLayoutReport Final;
+        public int Foreign => Refined != null ? Refined.Foreign : 0;
+    }
+
+    internal sealed class ProbeRunResult
+    {
+        public string ScenePath;
+        public IReadOnlyList<string> Zones;
+        // The space, geometry and colliders of the run; of the last room calculated when the rooms went one at a time.
+        public ProbeSpaceAnalysis Analysis;
+        public ProbeGeometryIndex Geometry;
+        public IReadOnlyList<ProbeGeometrySource> Sources;
+        public ProbeColliderCapture.Result Colliders;
+        // One run: every candidate with its status. Room by room: the assembled probes, all accepted.
+        public List<ProbeCandidate> Candidates = new List<ProbeCandidate>();
+        public ProbeLayoutReport Layout = new ProbeLayoutReport();
+        // Links between two result probes (not to the neighbours' context).
+        public List<(Vector3 a, Vector3 b)> Edges = new List<(Vector3 a, Vector3 b)>();
+        public List<Vector3> ReferencePoints = new List<Vector3>();
+        public ProbeReferenceMatch Reference = new ProbeReferenceMatch();
+        // Null when the zones fitted one voxel grid and were calculated together.
+        public List<ProbeRoomRun> Rooms;
+        public int RoomDuplicates;
+        // Room by room only: stopped before every room was calculated and checked on the final set.
+        public bool Interrupted;
+        public double Seconds;
+
+        public IEnumerable<ProbeCandidate> Accepted => Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted);
+    }
+
+    // One calculation of probes for some zones of a scene, from the scene read by its rules to the laid-out result. The owner
+    // calls Advance on the main thread (from EditorApplication.update) until it returns false: the scene is read and Unity's
+    // tetrahedra are asked for there, the space and candidates are worked out on a worker meanwhile. Zones that do not fit one
+    // voxel grid together are calculated one at a time, each with its neighbours' probes as context, and put together; the
+    // neighbours a room saw were their candidates, not their final probes, so the assembled set is laid out once more room by
+    // room (pass 2) and measured on the final set (pass 3). Script reloads are held off while it runs.
+    internal sealed class ProbeRun : IDisposable
+    {
+        private readonly Scene _scene;
+        private readonly ProbeSceneRules _rules;
+        private readonly ProbeRunSettings _settings;
+        private readonly string[] _zones;
+        private readonly ProbeLayout.Tetrahedralizer _tetrahedralize;
+        private readonly CancellationTokenSource _cancel = new CancellationTokenSource();
+        private readonly System.Diagnostics.Stopwatch _watch = new System.Diagnostics.Stopwatch();
+        private IEnumerator<string> _steps;
+        private bool _locked;
+        private bool _disposed;
+        // Written by the worker too (stage names), read by the GUI.
+        private volatile string _stage;
+
+        public ProbeRun(Scene scene, ProbeSceneRules rules, ProbeRunSettings settings, IEnumerable<string> zones, ProbeLayout.Tetrahedralizer tetrahedralize)
+        {
+            _scene = scene;
+            _rules = rules;
+            _settings = settings.Copy();
+            _zones = zones.ToArray();
+            _tetrahedralize = tetrahedralize;
+        }
+
+        // Null once the run is over, whatever the worker wrote last.
+        public string Stage => Finished ? null : _stage;
+        // Which room of how many, while the rooms go one at a time.
+        public string Room { get; private set; }
+        public double Seconds => _watch.Elapsed.TotalSeconds;
+        public bool Finished { get; private set; }
+        public bool Cancelled { get; private set; }
+        public string Error { get; private set; }
+        // Set when the run finished; a room-by-room run that was stopped still gives what it had put together (Interrupted).
+        public ProbeRunResult Result { get; private set; }
+
+        // Why a calculation cannot start now, or null.
+        public static string Blocked()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode) return "Not available in Play Mode.";
+            if (EditorApplication.isCompiling) return "Scripts are compiling.";
+            return Lightmapping.isRunning ? "A bake is running." : null;
+        }
+
+        // Whether one voxel grid over the zones stays within the cell limit: the grid turns to the walls, so its box can be up
+        // to twice the region's.
+        public static bool FitTogether(IReadOnlyDictionary<string, Bounds> zones, IEnumerable<string> names, ProbeRunSettings settings)
+        {
+            var known = names.Where(zones.ContainsKey).Select(name => zones[name]).ToList();
+            if (known.Count == 0)
+                return true;
+            var region = known[0];
+            foreach (var bounds in known)
+                region.Encapsulate(bounds);
+            region.Expand(settings.Margin * 2f);
+            float cell = settings.Space.CellSize;
+            double cells = 2.0 * (region.size.x / cell) * (region.size.y / cell) * (region.size.z / cell);
+            return cells <= settings.Space.MaxCells;
+        }
+
+        public void Cancel() => _cancel.Cancel();
+
+        // One short step on the main thread. False once the run is over: Result, Cancelled or Error say how.
+        public bool Advance()
+        {
+            if (Finished)
+                return false;
+            try
+            {
+                if (_steps == null)
+                {
+                    EditorApplication.LockReloadAssemblies();
+                    _locked = true;
+                    _watch.Start();
+                    _steps = Steps().GetEnumerator();
+                }
+                if (_steps.MoveNext())
+                {
+                    if (_steps.Current != null)
+                        _stage = _steps.Current;
+                    return true;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                Cancelled = true;
+            }
+            catch (Exception exception)
+            {
+                Error = exception.Message;
+                UvtLog.Error("Light probes: " + exception);
+            }
+            Finish();
+            return false;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            _cancel.Cancel();
+            Finish();
+            _cancel.Dispose();
+        }
+
+        private void Finish()
+        {
+            if (Finished)
+                return;
+            Finished = true;
+            _watch.Stop();
+            _stage = null;
+            Room = null;
+            if (_steps != null)
+                _steps.Dispose();
+            if (_locked)
+                EditorApplication.UnlockReloadAssemblies();
+            _locked = false;
+            if (Result != null)
+                Result.Seconds = _watch.Elapsed.TotalSeconds;
+        }
+
+        private IEnumerable<string> Steps()
+        {
+            var zones = ProbeSceneCapture.Zones(_scene, _rules);
+            if (_zones.Length > 1 && !FitTogether(zones, _zones, _settings))
+            {
+                foreach (string step in RoomByRoom())
+                    yield return step;
+                yield break;
+            }
+
+            // The size check above is an estimate; the grid itself has the last word. Several zones it refuses go one at a time.
+            var run = new ZoneRun();
+            Exception failure = null;
+            foreach (string step in Guarded(Calculate(_zones, run), exception => failure = exception))
+                yield return step;
+            if (failure is ProbeGridTooLargeException && _zones.Length > 1)
+            {
+                foreach (string step in RoomByRoom())
+                    yield return step;
+                yield break;
+            }
+            if (failure != null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            Result = run.ToResult(_scene.path, _zones);
+        }
+
+        // What a run reads from the scene: the zones' region, the geometry and the colliders in it.
+        private sealed class Captured
+        {
+            public ProbeGeometrySnapshot Snapshot;
+            public ProbeColliderCapture.Result Colliders;
+            public Bounds Region;
+            public HashSet<string> Selected;
+        }
+
+        private Captured Capture(IReadOnlyList<string> names)
+        {
+            var zones = ProbeSceneCapture.Zones(_scene, _rules);
+            var region = new Bounds();
+            bool started = false;
+            foreach (string name in names)
+            {
+                if (!zones.TryGetValue(name, out var bounds))
+                    throw new InvalidOperationException($"The zone {name} is not in the scene {_scene.path}.");
+                if (started) region.Encapsulate(bounds);
+                else region = bounds;
+                started = true;
+            }
+            if (!started)
+                throw new InvalidOperationException("No zone is selected.");
+            region.Expand(_settings.Margin * 2f);
+            return new Captured
+            {
+                Snapshot = ProbeSceneCapture.Capture(_scene, region, _rules, _settings.ProxyMaxSize),
+                Colliders = ProbeColliderCapture.Capture(_scene, region, _rules),
+                Region = region,
+                Selected = new HashSet<string>(names),
+            };
+        }
+
+        // The zones on one voxel grid: stages 1 to 4 on a worker, stage 5 here in short steps.
+        private sealed class ZoneRun
+        {
+            public Captured Scene;
+            public ProbeSpaceAnalysis Analysis;
+            public ProbeGeometryIndex Geometry;
+            public List<ProbeCandidate> Candidates;
+            public ProbeLayoutReport Layout;
+            public List<Vector3> ReferencePoints;
+            public ProbeReferenceMatch Reference;
+
+            public List<(Vector3 a, Vector3 b)> Edges()
+            {
+                var result = new HashSet<Vector3>(Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position));
+                return Layout.Edges.Where(edge => result.Contains(edge.a) && result.Contains(edge.b)).ToList();
+            }
+
+            public ProbeRunResult ToResult(string scenePath, IReadOnlyList<string> zones) => new ProbeRunResult
+            {
+                ScenePath = scenePath, Zones = zones, Analysis = Analysis, Geometry = Geometry, Sources = Scene.Snapshot.Sources, Colliders = Scene.Colliders,
+                Candidates = Candidates, Layout = Layout, Edges = Edges(), ReferencePoints = ReferencePoints, Reference = Reference,
+            };
+        }
+
+        private IEnumerable<string> Calculate(IReadOnlyList<string> names, ZoneRun run)
+        {
+            yield return "reading the scene's geometry";
+            var scene = Capture(names);
+            var sources = scene.Snapshot.Sources;
+            var token = _cancel.Token;
+            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing };
+            var space = _settings.Space;
+            var work = Task.Run(() =>
+            {
+                _stage = "triangles";
+                var triangles = scene.Snapshot.BuildTriangles(token);
+                var analysis = ProbeSpaceAnalysis.Run(triangles, sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token,
+                    done => _stage = $"space: {done} done");
+                _stage = "candidates: corners, openings, furniture";
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var found = ProbeCandidateGenerator.Run(analysis, triangles, sources, candidateSettings, token, out var index);
+                analysis.Timings["Candidates"] = watch.Elapsed.TotalSeconds;
+                return (analysis, found, index);
+            }, token);
+            while (!work.IsCompleted)
+                yield return null;
+            var (spaceAnalysis, candidates, geometry) = work.GetAwaiter().GetResult();
+
+            // Stage 5 on the main thread (the tetrahedra are an editor call), the editor getting control back between its steps.
+            var watchLayout = System.Diagnostics.Stopwatch.StartNew();
+            var layout = new ProbeLayoutReport();
+            foreach (string step in ProbeLayout.Steps(spaceAnalysis, geometry, sources, candidates, candidateSettings,
+                         new ProbeLayoutSettings { RedundancyError = _settings.RedundancyError }, _tetrahedralize, layout))
+            {
+                token.ThrowIfCancellationRequested();
+                yield return step;
+            }
+            token.ThrowIfCancellationRequested();
+            spaceAnalysis.Timings["Thinning and tetrahedra"] = watchLayout.Elapsed.TotalSeconds;
+
+            run.Scene = scene;
+            run.Analysis = spaceAnalysis;
+            run.Geometry = geometry;
+            run.Candidates = candidates;
+            run.Layout = layout;
+            run.ReferencePoints = ProbeSceneCapture.ReferencePoints(_scene, _rules);
+            run.Reference = ProbeReferenceMatch.Match(spaceAnalysis, run.ReferencePoints, candidates);
+        }
+
+        private IEnumerable<string> RoomByRoom()
+        {
+            // All three passes read each mesh once: passes 2 and 3 must not fail on a mesh the editor stopped letting us read.
+            using (ProbeMeshReader.Session())
+            {
+                var rooms = new List<ProbeRoomRun>();
+                ZoneRun last = null;
+                bool stopped = false;
+                for (int i = 0; i < _zones.Length && !stopped; i++)
+                {
+                    Room = $"room {i + 1} of {_zones.Length} ({_zones[i]})";
+                    var run = new ZoneRun();
+                    Exception failure = null;
+                    foreach (string step in Guarded(Calculate(new[] { _zones[i] }, run), exception => failure = exception))
+                        yield return step;
+                    if (failure is OperationCanceledException)
+                        stopped = true;
+                    else if (failure != null)
+                    {
+                        // One broken room (no architecture, nowhere to stand) must not stop the other twenty.
+                        UvtLog.Warn($"Light probes: {_zones[i]}: {failure.Message}");
+                        rooms.Add(new ProbeRoomRun { Zone = _zones[i], Error = failure.Message });
+                    }
+                    else
+                    {
+                        last = run;
+                        rooms.Add(new ProbeRoomRun
+                        {
+                            Zone = _zones[i],
+                            Result = run.Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList(),
+                            Layout = run.Layout,
+                            Reference = run.Reference,
+                        });
+                    }
+                }
+
+                // Pass 1 put together: probes merged, reference matches summed (each room against its own points).
+                var done = rooms.Where(room => room.Error == null).ToList();
+                var result = last != null ? last.ToResult(_scene.path, _zones) : new ProbeRunResult { ScenePath = _scene.path, Zones = _zones };
+                result.Rooms = rooms;
+                result.Candidates = ProbeAssembly.Merge(done.Select(room => (room.Zone, (IReadOnlyList<ProbeCandidate>)room.Result)).ToList(),
+                    out result.RoomDuplicates, _settings.MinSpacing);
+                result.Reference = ProbeReferenceMatch.Sum(done.Select(room => room.Reference));
+                result.Edges = new List<(Vector3 a, Vector3 b)>();
+                result.Interrupted = stopped;
+
+                if (!stopped && done.Count > 0)
+                {
+                    var refined = new Refinement { Candidates = new List<ProbeCandidate>(result.Candidates) };
+                    Exception failure = null;
+                    foreach (string step in Guarded(RefineAndMeasure(done, refined), exception => failure = exception))
+                        yield return step;
+                    if (failure == null)
+                        refined.Commit(done, result);
+                    else
+                    {
+                        result.Interrupted = true;
+                        stopped = failure is OperationCanceledException;
+                        if (!stopped)
+                            UvtLog.Error("Light probes, second pass: " + failure);
+                    }
+                }
+                result.Layout = Combined(rooms, result.RoomDuplicates);
+                Result = result;
+                if (stopped)
+                    throw new OperationCanceledException();
+            }
+        }
+
+        // Passes 2 and 3 work on their own copies; the rooms get them only when every room is through.
+        private sealed class Refinement
+        {
+            public List<ProbeCandidate> Candidates;
+            public readonly List<ProbeLayoutReport> Refined = new List<ProbeLayoutReport>();
+            public readonly List<ProbeLayoutReport> Final = new List<ProbeLayoutReport>();
+
+            public void Commit(List<ProbeRoomRun> rooms, ProbeRunResult result)
+            {
+                for (int i = 0; i < rooms.Count; i++)
+                {
+                    rooms[i].Refined = Refined[i];
+                    rooms[i].Final = Final[i];
+                }
+                result.Candidates = Candidates;
+                var positions = new HashSet<Vector3>(Candidates.Select(candidate => candidate.position));
+                result.Edges = Final.SelectMany(report => report.Edges).Where(edge => positions.Contains(edge.a) && positions.Contains(edge.b)).Distinct().ToList();
+            }
+        }
+
+        private IEnumerable<string> RefineAndMeasure(List<ProbeRoomRun> rooms, Refinement refined)
+        {
+            var token = _cancel.Token;
+            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing };
+            var layoutSettings = new ProbeLayoutSettings { RedundancyError = _settings.RedundancyError };
+            var space = _settings.Space;
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                string zone = rooms[i].Zone;
+                Room = $"assembly: room {i + 1} of {rooms.Count} ({zone})";
+                yield return "reading the room's geometry";
+                token.ThrowIfCancellationRequested();
+                var scene = Capture(new[] { zone });
+                var work = Task.Run(() =>
+                {
+                    _stage = "the room's space";
+                    var triangles = scene.Snapshot.BuildTriangles(token);
+                    var analysis = ProbeSpaceAnalysis.Run(triangles, scene.Snapshot.Sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token);
+                    return (analysis, new ProbeGeometryIndex(triangles, token));
+                }, token);
+                while (!work.IsCompleted)
+                    yield return null;
+                var (roomSpace, geometry) = work.GetAwaiter().GetResult();
+                var layout = new ProbeLayoutReport();
+                foreach (string step in ProbeAssembly.RefineRoom(zone, roomSpace, geometry, scene.Snapshot.Sources, refined.Candidates, candidateSettings, layoutSettings,
+                             _tetrahedralize, layout))
+                {
+                    token.ThrowIfCancellationRequested();
+                    yield return step;
+                }
+                refined.Refined.Add(layout);
+            }
+
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                string zone = rooms[i].Zone;
+                Room = $"final check: room {i + 1} of {rooms.Count} ({zone})";
+                yield return "the room's triangles";
+                token.ThrowIfCancellationRequested();
+                var scene = Capture(new[] { zone });
+                var work = Task.Run(() => new ProbeGeometryIndex(scene.Snapshot.BuildTriangles(token), token), token);
+                while (!work.IsCompleted)
+                    yield return null;
+                var geometry = work.GetAwaiter().GetResult();
+                yield return "coverage and leaks on the final set";
+                token.ThrowIfCancellationRequested();
+                var own = refined.Refined[i];
+                refined.Final.Add(ProbeLayout.MeasureAt(own.Points, geometry, scene.Snapshot.Sources, own.DoorLeaves, refined.Candidates, layoutSettings, _tetrahedralize));
+            }
+            token.ThrowIfCancellationRequested();
+        }
+
+        // The report of a room-by-room run: the final measurement of each room where pass 3 ran, else the room's own (marked).
+        private static ProbeLayoutReport Combined(List<ProbeRoomRun> rooms, int duplicates)
+        {
+            var layout = new ProbeLayoutReport();
+            var done = rooms.Where(room => room.Error == null).ToList();
+            foreach (var room in done)
+            {
+                var part = room.Final ?? room.Refined ?? room.Layout;
+                var own = room.Refined ?? room.Layout;
+                layout.Merged += own.Merged;
+                layout.Thinned += own.Thinned;
+                layout.Optimized += own.Optimized;
+                layout.Context += own.Context;
+                layout.AddedCoverage += own.AddedCoverage;
+                layout.AddedIsolation += own.AddedIsolation;
+                layout.Iterations = Mathf.Max(layout.Iterations, own.Iterations);
+                layout.Tetrahedra = Mathf.Max(layout.Tetrahedra, part.Tetrahedra);
+                // Pass 3 measures every room on the tetrahedra of the one final set: the same count each time, not a sum.
+                layout.Stretched = room.Final != null ? Mathf.Max(layout.Stretched, part.Stretched) : layout.Stretched + part.Stretched;
+                layout.EdgesThroughWalls += part.EdgesThroughWalls;
+                layout.Outside += part.Outside;
+                layout.Leaking += part.Leaking;
+                layout.MaxLeak = Mathf.Max(layout.MaxLeak, part.MaxLeak);
+                layout.MeanLeak += part.MeanLeak * part.Points.Count;
+                // `worst` indexes the room's own candidate list, so it is left out.
+                layout.Points.AddRange(part.Points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone, inside = point.inside, leak = point.leak }));
+                layout.DoorLeaves.AddRange(own.DoorLeaves.Except(layout.DoorLeaves).ToList());
+                layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Prediction error", StringComparison.Ordinal)).Select(note => $"{room.Zone}: {note}"));
+                if (room.Final == null)
+                    layout.Notes.Add($"{room.Zone}: the final check on the assembled set was not made (stopped); the numbers are of the room's own calculation.");
+            }
+            layout.MeanLeak /= Mathf.Max(1, layout.Points.Count);
+            layout.Notes.AddRange(rooms.Where(room => room.Error != null).Select(room => $"{room.Zone}: not calculated, {room.Error}"));
+            int foreign = done.Sum(room => room.Foreign);
+            layout.Notes.Insert(0, $"Put together from {done.Count} rooms calculated one at a time; copies and too close probes of neighbouring runs removed: {duplicates}"
+                + (foreign > 0 ? $", probes outside the reachable volume of their own room: {foreign}" : "") + "; the second pass ran with the neighbours' real probes.");
+            return layout;
+        }
+
+        // The steps of another sequence, an exception of theirs handed to failed instead of thrown: the caller goes on.
+        private static IEnumerable<string> Guarded(IEnumerable<string> steps, Action<Exception> failed)
+        {
+            using (var enumerator = steps.GetEnumerator())
+            {
+                while (true)
+                {
+                    bool more;
+                    try
+                    {
+                        more = enumerator.MoveNext();
+                    }
+                    catch (Exception exception)
+                    {
+                        failed(exception);
+                        more = false;
+                    }
+                    if (!more)
+                        yield break;
+                    yield return enumerator.Current;
+                }
+            }
+        }
+    }
+}

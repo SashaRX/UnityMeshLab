@@ -1,0 +1,112 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    // How a project lays out a scene the probes are placed in: which objects are rooms, which hold the walls, what one piece
+    // of furniture is, what counts as glass. Project Settings ▸ Mesh Lab ▸ Light Probes: Scene holds one; the defaults are the
+    // layout the generator was written for. Names are compared exactly, case included; glass words ignore case.
+    [Serializable]
+    internal sealed class ProbeSceneRules
+    {
+        // An object whose name starts with this is a room (a zone); its name is the zone's. Empty: the scene has no zones.
+        public string zonePrefix = "Area_";
+        // Renderers under an object with one of these names are the shell: walls, floors, ceilings.
+        public List<string> architectureContainers = new List<string> { "StaticModules" };
+        // A direct child of an object with one of these names is one object (a chair with its parts); elsewhere the scene root is.
+        public List<string> objectContainers = new List<string> { "StaticModules", "StaticProps", "DynamicProps" };
+        // A material is glass when its name holds one of these words…
+        public List<string> glassWords = new List<string> { "glass" };
+        // …or when it is drawn after the opaque geometry (render queue above 2500).
+        public bool transparentIsGlass = true;
+        // Objects under a component from one of these namespaces are probe tooling, not scene geometry.
+        public List<string> ignoredNamespaces = new List<string> { "MagicLightProbes" };
+        // The scene root whose sphere colliders are probes placed by hand, to compare a result with. Empty: none.
+        public string referenceRoot = "Probs";
+        // The layer of the player's body: colliders that layer does not collide with do not stop the player.
+        public int playerLayer = 3;
+
+        public bool IsZone(Transform transform) =>
+            !string.IsNullOrEmpty(zonePrefix) && transform.name.StartsWith(zonePrefix, StringComparison.Ordinal);
+
+        // The zone an object is filed under: the nearest object up its parents named as a zone, itself included.
+        public string ZoneOf(Transform transform)
+        {
+            for (var current = transform; current != null; current = current.parent)
+            {
+                if (IsZone(current))
+                    return current.name;
+            }
+            return null;
+        }
+
+        // Whether an object lies under an architecture container, looking no higher than stop (null: up to the scene root).
+        public bool IsArchitecture(Transform transform, Transform stop = null)
+        {
+            for (var current = transform.parent; current != null && current != stop; current = current.parent)
+            {
+                if (Named(architectureContainers, current.name))
+                    return true;
+            }
+            return false;
+        }
+
+        // The object a renderer belongs to: the child of an object container, or the scene root.
+        public Transform ObjectOf(Transform transform)
+        {
+            var current = transform;
+            while (current.parent != null && !Named(objectContainers, current.parent.name))
+                current = current.parent;
+            return current;
+        }
+
+        public bool IsGlass(Material material)
+        {
+            if (material == null)
+                return false;
+            if (transparentIsGlass && material.renderQueue > (int)UnityEngine.Rendering.RenderQueue.GeometryLast)
+                return true;
+            if (glassWords == null)
+                return false;
+            foreach (string word in glassWords)
+            {
+                if (!string.IsNullOrWhiteSpace(word) && material.name.IndexOf(word.Trim(), StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+            return false;
+        }
+
+        public bool IsIgnored(Transform transform)
+        {
+            if (ignoredNamespaces == null || ignoredNamespaces.Count == 0)
+                return false;
+            foreach (var behaviour in transform.GetComponentsInParent<MonoBehaviour>(true))
+            {
+                // Missing scripts come back as null.
+                if (behaviour != null && IgnoresNamespace(behaviour.GetType().Namespace))
+                    return true;
+            }
+            return false;
+        }
+
+        // Whether a type's namespace is one of the ignored ones, or lies inside one.
+        public bool IgnoresNamespace(string space)
+        {
+            if (space == null || ignoredNamespaces == null)
+                return false;
+            foreach (string ignored in ignoredNamespaces)
+            {
+                if (string.IsNullOrWhiteSpace(ignored))
+                    continue;
+                string name = ignored.Trim();
+                // The namespace itself or one inside it, never a longer name that only starts the same.
+                if (space.StartsWith(name, StringComparison.Ordinal) && (space.Length == name.Length || space[name.Length] == '.'))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool Named(List<string> names, string name) => names != null && names.Contains(name);
+    }
+}

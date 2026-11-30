@@ -259,19 +259,6 @@ namespace SashaRX.UnityMeshLab
             return written;
         }
 
-        public void SaveToolMeshes(IEnumerable<MeshEntry> results)
-        {
-            // A separate context selects the supplied meshes through the same SaveAll implementation.
-            var output = new UvToolContext { PipeSettings = ctx.PipeSettings };
-            foreach (var entry in results.Where(e => e != null && e.include))
-            {
-                var copy = entry.PreviewCopy(WorkingMesh(entry));
-                if (!string.IsNullOrEmpty(copy.reverseTransferJson)) copy.repackedMesh = copy.originalMesh;
-                output.MeshEntries.Add(copy);
-            }
-            output.Assets.SaveAllPublic();
-        }
-
         internal static string ResolveModelFbx(GameObject source)
         {
             if (source == null) return null;
@@ -327,8 +314,6 @@ namespace SashaRX.UnityMeshLab
 
         public void ApplyUv2Public()
         { using var previewWrite = PreservePreviewDuringWrite(); ApplyUv2ToFbx(); }
-        public void SaveAllPublic()
-        { using var previewWrite = PreservePreviewDuringWrite(); SaveAll(); }
 
         /// <summary>
         /// Export only vertex colors (e.g. baked AO) to FBX without running the
@@ -559,8 +544,13 @@ namespace SashaRX.UnityMeshLab
             ApplySidecarSync(sidecar);
         }
 
-        static bool TryChooseNarrowExportPath(string sourceFbxPath, FbxExportIntent intent, bool overwriteSource, out string outputFbxPath)
+        bool TryChooseNarrowExportPath(string sourceFbxPath, FbxExportIntent intent, bool overwriteSource, out string outputFbxPath)
         {
+            if (ToolExportPathChooser != null)
+            {
+                outputFbxPath = ToolExportPathChooser(sourceFbxPath, intent, overwriteSource);
+                return outputFbxPath != null;
+            }
             outputFbxPath = null;
 
             if (overwriteSource)
@@ -660,11 +650,14 @@ namespace SashaRX.UnityMeshLab
             var sidecar = sidecarFbx == null ? null
                 : PrepareSidecarSync(sidecarFbx, list.Select(e => (e, WorkingMesh(e))).Where(p => p.Item2 != null).ToList());
             if (!isVariantExport && refreshContext) PrepareStandaloneRelink(sourceFbxPath);
-            // The written file's collision is what the sidecar must hold from here on.
+            // The written file's collision is what the sidecar must hold from here on. In FBX mode
+            // (Sidecar UV2 Mode off) the collision lives in the file alone: no sidecar is created
+            // for it, and one already there is kept in step so it never replays older collision.
             string collisionTarget = isVariantExport ? outputFbxPathOverride : sourceFbxPath;
             void SaveCollisionSidecar()
             {
                 if (collisionData == null || !collisionTarget.StartsWith(AssetPathPrefix, StringComparison.Ordinal)) return;
+                if (!PostprocessorDefineManager.IsEnabled() && !SidecarStore.Exists(collisionTarget)) return;
                 var saved = SidecarStore.LoadOrCreate(collisionTarget);
                 Undo.RecordObject(saved, "Save Collision Sidecar");
                 saved.collisionEntries = new List<CollisionMeshEntry>(collisionData.collisionEntries);
@@ -747,8 +740,8 @@ namespace SashaRX.UnityMeshLab
 
         // The scene edits (MeshEntry.sceneEditMesh) whose geometry a save writes into the file, with
         // the file, local id and name that find the written mesh after the import. They are marked
-        // before the write, while the imported mesh is still there to name, and unmarked when the
-        // write does not happen. Only these are released after the save: a save of channels alone
+        // before a whole-mesh write, or after confirming a Weld against the fresh import using
+        // the identity captured before writing. Only these are released: a save of channels alone
         // leaves an edit the only record of its faces, so it stays on the renderer.
         readonly List<(MeshEntry entry, string fbxPath, string meshName, long localId)> savedSceneEdits = new List<(MeshEntry, string, string, long)>();
 
@@ -790,8 +783,7 @@ namespace SashaRX.UnityMeshLab
             sceneReloadPending = false;
             if (workLeftUnsaved)
             {
-                UvtLog.Warn("[FBX Export] Not every file of this save was written; the working copies stay loaded so nothing unsaved is lost. " +
-                            "Save again to finish (the files already written keep what they got).");
+                UvtLog.Warn("[FBX Export] Some mesh edits are still unsaved. Their working copies stay loaded.");
                 standaloneRelinks.Clear();
                 lodAdoptionPending = false;
                 ReleaseSavedSceneEdits();
@@ -859,23 +851,25 @@ namespace SashaRX.UnityMeshLab
         internal void ReleaseWorkingMeshes()
         {
             if (ctx?.MeshEntries == null) return;
-            foreach (var e in ctx.MeshEntries)
-            {
-                // The import the save recreated took the entry's baseline with it: a working copy
-                // on the renderer that the registry knows still names what it is released to.
-                var baseline = e.Baseline;
-                if (baseline == null) baseline = SceneEditRegistry.BaselineBehindWorkingCopy(e);
-                var copies = new[] { e.transferredMesh, e.repackedMesh,
-                    e.originalMesh != e.fbxMesh && e.originalMesh != e.sceneEditMesh ? e.originalMesh : null };
-                foreach (var copy in copies)
-                {
-                    if (copy == null || EditorUtility.IsPersistent(copy)) continue;
-                    if (e.meshFilter != null && baseline != null && e.meshFilter.sharedMesh == copy) e.meshFilter.sharedMesh = baseline;
-                    UnityEngine.Object.DestroyImmediate(copy);
-                }
-                e.transferredMesh = e.repackedMesh = null;
-            }
+            foreach (var e in ctx.MeshEntries) ReleaseWorkingCopies(e);
             ReleaseSavedSceneEdits();
+        }
+
+        static void ReleaseWorkingCopies(MeshEntry e)
+        {
+            // The import the save recreated took the entry's baseline with it: a working copy
+            // on the renderer that the registry knows still names what it is released to.
+            var baseline = e.Baseline;
+            if (baseline == null) baseline = SceneEditRegistry.BaselineBehindWorkingCopy(e);
+            var copies = new[] { e.transferredMesh, e.repackedMesh,
+                e.originalMesh != e.fbxMesh && e.originalMesh != e.sceneEditMesh ? e.originalMesh : null };
+            foreach (var copy in copies)
+            {
+                if (copy == null || EditorUtility.IsPersistent(copy)) continue;
+                if (e.meshFilter != null && baseline != null && e.meshFilter.sharedMesh == copy) e.meshFilter.sharedMesh = baseline;
+                UnityEngine.Object.DestroyImmediate(copy);
+            }
+            e.transferredMesh = e.repackedMesh = null;
         }
 
         // The scene edits a save wrote into their file go the way of every saved working copy:
@@ -1007,6 +1001,9 @@ namespace SashaRX.UnityMeshLab
 
             // The source FBX: the entries' own, else the LODGroup's prefab source, else
             // the path cached at Refresh. Generated LODs (.asset paths) export into it.
+            if (intent == FbxExportIntent.All)
+                foreach (var entry in ctx.MeshEntries)
+                    if (entry != null) ImportOf(entry);
             string sourceFbxFile = FbxExport.ResolveSourceFbxPath(ctx.MeshEntries, ctx.LodGroup, ctx.SourceFbxPath);
             var fbxGroups = FbxExport.GroupByFbx(ctx.MeshEntries, GetResultMesh, sourceFbxFile);
             if (fbxGroups.Count == 0) { UvtLog.Error("[FBX Export] No processed meshes to export."); return; }
@@ -1042,6 +1039,13 @@ namespace SashaRX.UnityMeshLab
         }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        internal Action<string, ImportAssetOptions> DocumentImporter = AssetDatabase.ImportAsset;
+
+        // Only retry the import of an already written Weld after its import failed. The
+        // next write can legitimately join zero additional points in that file.
+        readonly Dictionary<string, HashSet<string>> weldsAwaitingImport =
+            new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+
         // The hub's full save, one FBX at a time, through the document edit.
         void ExportDocumentGroups(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups, bool overwriteSource)
         {
@@ -1071,16 +1075,24 @@ namespace SashaRX.UnityMeshLab
                     string sidecarFbx = SidecarFbxPath(sourceFbxPath, outputFbxPath, isVariant);
                     var sidecar = sidecarFbx == null ? null : PrepareSidecarSync(sidecarFbx, kv.Value);
                     if (!isVariant) PrepareStandaloneRelink(sourceFbxPath);
-                    // The structure step writes these meshes whole: their scene edits will be in the file.
-                    // Marked now, while the import that follows the write cannot have replaced the
-                    // meshes they are named after; the other scene edits take the channels the channel
-                    // step writes, after it.
+                    // Reimport may replace the Unity objects. Capture every Weld target's identity first.
+                    weldsAwaitingImport.TryGetValue(sourceFbxPath, out var retry);
                     var reshaped = new HashSet<MeshEntry>(kv.Value.Select(p => p.entry)
                         .Where(e => e.fbxMesh != null && plan.reshaped.Any(r => r.name == e.fbxMesh.name)));
+                    var welds = new Dictionary<MeshEntry, (string name, long id, Mesh result)>();
+                    foreach (var (entry, result) in kv.Value)
+                    {
+                        var source = entry.fbxMesh;
+                        if (source == null || source == result || reshaped.Contains(entry)) continue;
+                        bool planned = plan.joins.Contains(source.name) && result.vertexCount < source.vertexCount;
+                        if (!planned && !(retry?.Contains(source.name) == true && HoldsWorkingCopy(entry))) continue;
+                        AssetDatabase.TryGetGUIDAndLocalFileIdentifier(source, out string _, out long id);
+                        welds.Add(entry, (source.name, id, result));
+                    }
                     // Only an edit whose mesh the channel step writes: a name the structure step writes
                     // whole (a generated LOD may take it) keeps its channels out of the file.
                     var whole = plan.WholeMeshNames();
-                    var superseded = new HashSet<MeshEntry>(kv.Value.Where(p => !reshaped.Contains(p.entry)
+                    var superseded = new HashSet<MeshEntry>(kv.Value.Where(p => !reshaped.Contains(p.entry) && !welds.ContainsKey(p.entry)
                             && SaveSupersedesEdit(p.entry, p.resultMesh) && !whole.Contains(p.entry.fbxMesh.name))
                         .Select(p => p.entry));
                     // Read before the write: its import replaces the file meshes these compare with.
@@ -1088,13 +1100,28 @@ namespace SashaRX.UnityMeshLab
                     var editsLosingVertices = new HashSet<MeshEntry>(isVariant ? Enumerable.Empty<MeshEntry>() : superseded.Where(EditChangesFileVertices));
                     if (!isVariant) MarkSceneEditsSaved(sourceFbxPath, reshaped.Concat(superseded), _ => true);
 
+                    var report = !isVariant && welds.Count > 0 ? new FbxChannelWrite.WeldWriteReport { importAsset = DocumentImporter } : null;
+                    bool retriedImport = false;
                     bool written, writtenOnly = false;
                     try
                     {
                         var outcome = FbxChannelWrite.WriteOutcome(sourceFbxPath, entries, FbxChannelWrite.Supported, outputFbxPath,
-                            isVariant ? null : ctx?.LodGroup, plan);
+                            isVariant ? null : ctx?.LodGroup, plan, weld: report);
                         written = outcome == FbxWriteOutcome.Written;
                         writtenOnly = outcome == FbxWriteOutcome.WrittenUnconfigured;
+                        if (!isVariant && !written && !writtenOnly && retry != null && welds.Values.Any(w => retry.Contains(w.name)))
+                        {
+                            UnmarkSceneEditsSaved(sourceFbxPath);
+                            try { DocumentImporter(sourceFbxPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport); }
+                            catch (Exception ex)
+                            {
+                                UvtLog.Error($"[FBX Export] Retrying the import of '{sourceFbxPath}' failed: {ex.Message}. The scene keeps its working meshes.");
+                                MarkUnsaved(kv.Value);
+                                standaloneRelinks.Clear();
+                                continue;
+                            }
+                            retriedImport = true;
+                        }
                     }
                     catch (FbxStructureRefusalException refusal)
                     {
@@ -1123,11 +1150,34 @@ namespace SashaRX.UnityMeshLab
                     // Written without an import setting it needs: the edits stay unsaved, but the file
                     // holds them, and its sidecar follows the file as after a failure past the
                     // replacement. Outside the write's try: a sidecar that cannot be saved is its own error.
-                    if (writtenOnly) ApplySidecarSync(sidecar);
-                    if (!written) { UnmarkSceneEditsSaved(sourceFbxPath); standaloneRelinks.Clear(); MarkUnsaved(kv.Value); continue; }
-                    okCount++;
-                    ApplySidecarSync(sidecar);
+                    if (writtenOnly)
+                    {
+                        if (report?.retryImport == true && report.joined.Values.Any(n => n > 0))
+                        {
+                            retry ??= new HashSet<string>(StringComparer.Ordinal);
+                            retry.UnionWith(report.joined.Where(pair => pair.Value > 0).Select(pair => pair.Key));
+                            weldsAwaitingImport[sourceFbxPath] = retry;
+                        }
+                        ApplySidecarSync(sidecar);
+                    }
+                    if (!written && !retriedImport) { UnmarkSceneEditsSaved(sourceFbxPath); standaloneRelinks.Clear(); MarkUnsaved(kv.Value); continue; }
+                    if (written) { okCount++; ApplySidecarSync(sidecar); }
                     if (isVariant) continue;
+                    var keptEdits = new HashSet<Mesh>();
+                    foreach (var (entry, target) in welds)
+                    {
+                        if (!FinishWeld(sourceFbxPath, entry, target) && entry.sceneEditMesh != null)
+                            keptEdits.Add(entry.sceneEditMesh);
+                    }
+                    // Duplicated renderers may still share the same scene-edit object.
+                    if (keptEdits.Count > 0) savedSceneEdits.RemoveAll(saved => keptEdits.Contains(saved.entry.sceneEditMesh));
+                    weldsAwaitingImport.Remove(sourceFbxPath);
+                    if (retriedImport)
+                    {
+                        if (kv.Value.Any(p => !welds.ContainsKey(p.entry) && HoldsWorkingCopy(p.entry))) workLeftUnsaved = true;
+                        AfterSourceSave();
+                        continue;
+                    }
                     foreach (var (entry, resultMesh) in kv.Value)
                     {
                         // An edit on the file's own vertices loses nothing: the file has its faces
@@ -1138,7 +1188,7 @@ namespace SashaRX.UnityMeshLab
                             UvtLog.Warn($"[FBX Export] '{entry.sceneEditMesh.name}': the scene edit has the file's faces on other vertices " +
                                 $"({entry.sceneEditMesh.vertexCount}; the channels were written for {resultMesh.vertexCount}), so it cannot take them. " +
                                 "The renderer shows the file's mesh now; the edit's vertex changes (such as removed unused vertices) are not in the file, and Undo brings the edit back.");
-                        else if (!reshaped.Contains(entry)) SyncSceneEditChannels(entry, resultMesh, FbxChannelWrite.Supported, "FBX Export");
+                        else if (!reshaped.Contains(entry) && !welds.ContainsKey(entry)) SyncSceneEditChannels(entry, resultMesh, FbxChannelWrite.Supported, "FBX Export");
                     }
                     AfterSourceSave(plan.lods.Count > 0);
                 }
@@ -1146,6 +1196,26 @@ namespace SashaRX.UnityMeshLab
             finally { EndSourceSaves(); }
             if (rebuilds.Groups > 0) FinishHierarchyExports(rebuilds, overwriteSource, rebuilds.AllSucceeded);
             UvtLog.Info($"[FBX Export] FBX document save: {okCount}/{fbxGroups.Count} file(s) written.");
+        }
+
+        // The import decides: a file whose points were joined before, or never apart, joins none
+        // in this save and still holds the Weld.
+        bool FinishWeld(string path, MeshEntry entry, (string name, long id, Mesh result) target)
+        {
+            var fresh = SceneEditRegistry.FindImported(path, target.id, target.name);
+            if (fresh != null && fresh.name != target.name) fresh = SceneEditRegistry.FindImported(path, 0, target.name);
+            if (fresh != null) entry.fbxMesh = fresh;
+            if (!FbxStructureWrite.ImportKeepsWeld(fresh, target.result, out string why))
+            {
+                workLeftUnsaved = true;
+                UvtLog.Warn($"[FBX Export] '{target.name}': the imported mesh does not confirm the complete Weld ({why}). Its working mesh stays unsaved.");
+                return false;
+            }
+            // A sibling can still be unsaved, in which case the batch skips its global refresh.
+            ReleaseWorkingCopies(entry);
+            entry.originalMesh = entry.Baseline;
+            if (entry.sceneEditMesh != null) savedSceneEdits.Add((entry, path, target.name, target.id));
+            return true;
         }
 
         // A kept scene edit takes the written channels only while the result has its vertices. An
@@ -1651,63 +1721,5 @@ namespace SashaRX.UnityMeshLab
             }
             return AssetDatabase.IsValidFolder(parent);
         }
-
-        void SaveAll()
-        {
-            RestoreAllPreviews();
-            string p = ctx.PipeSettings.savePath;
-            if (string.IsNullOrEmpty(p)) p = "Assets/UnityMeshLab/Output";
-            p = p.Replace('\\', '/').TrimEnd('/');
-            if (!EnsureOutputFolder(p))
-            {
-                UvtLog.Error("[Save] Output folder does not exist and could not be created: " + p);
-                return;
-            }
-            int n = 0;
-            AssetDatabase.StartAssetEditing();
-            try
-            {
-                foreach (var e in ctx.MeshEntries)
-                {
-                    if (SaveMeshAsset(e, p)) n++;
-                }
-            }
-            finally { AssetDatabase.StopAssetEditing(); }
-            AssetDatabase.SaveAssets(); AssetDatabase.Refresh();
-            UvtLog.Info("[Save] " + n + " assets -> " + p);
-        }
-
-        bool SaveMeshAsset(MeshEntry entry, string folder)
-        {
-            Mesh m = GetResultMesh(entry);
-            if (m == null) return false;
-            // Mesh names can carry characters that are invalid in file names
-            // (':', '/', ...). GenerateUniqueAssetPath then returns an empty
-            // string and CreateAsset throws mid-OnGUI ("path is empty").
-            string clean = m.name;
-            foreach (char c in System.IO.Path.GetInvalidFileNameChars()) clean = clean.Replace(c, '_');
-            if (string.IsNullOrWhiteSpace(clean)) clean = "Mesh";
-            string ap = AssetDatabase.GenerateUniqueAssetPath(folder + "/" + clean + ".asset");
-            if (string.IsNullOrEmpty(ap))
-            {
-                UvtLog.Warn("[Save] Skipped '" + m.name + "': no valid asset path under " + folder);
-                return false;
-            }
-            var saved = UnityEngine.Object.Instantiate(m);
-            saved.name = m.name;
-            saved.hideFlags = HideFlags.None;
-            try
-            {
-                TangentValidator.EnforceTangentsMatchOriginal(saved, entry.fbxMesh, "SaveAll");
-                AssetDatabase.CreateAsset(saved, ap);
-            }
-            catch
-            {
-                if (!EditorUtility.IsPersistent(saved)) UnityEngine.Object.DestroyImmediate(saved);
-                throw;
-            }
-            return true;
-        }
-
     }
 }

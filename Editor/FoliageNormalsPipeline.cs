@@ -588,7 +588,7 @@ namespace SashaRX.UnityMeshLab
 
             if (InPrefabMode)
             {
-                throw new InvalidOperationException("Apply to Scene is unavailable in Prefab Mode. Save a Mesh Asset or Separate FBX and assign that persistent asset to the prefab.");
+                throw new InvalidOperationException("Apply to Scene is unavailable in Prefab Mode. Open the object in a scene to apply the result.");
             }
 
             Undo.IncrementCurrentGroup();
@@ -612,74 +612,6 @@ namespace SashaRX.UnityMeshLab
             }
             catch { Undo.RevertAllDownToGroup(group); throw; }
             finally { Undo.CollapseUndoOperations(group); }
-        }
-
-        internal string[] Save(string folder)
-        {
-            if (!CanApply)
-            {
-                throw new InvalidOperationException("Build and transfer a current result first.");
-            }
-
-            if (!MeshAssetOperations.EnsureOutputFolder(folder))
-            {
-                throw new InvalidOperationException("Choose a writable folder under Assets.");
-            }
-
-            var outputs = ReserveMeshPaths(folder);
-            var paths = new List<string>();
-            AssetDatabase.StartAssetEditing();
-            try
-            {
-                for (int i = 0; i < targets.Count; i++)
-                {
-                    var target = targets[i];
-                    string path = outputs[i];
-                    var saved = Object.Instantiate(target.working);
-                    saved.hideFlags = HideFlags.None;
-                    saved.name = target.working.name;
-                    try
-                    {
-                        AssetDatabase.CreateAsset(saved, path);
-                        paths.Add(path);
-                    }
-                    catch { if (!EditorUtility.IsPersistent(saved)) { Object.DestroyImmediate(saved); } throw; }
-                }
-            }
-            catch { foreach (string path in paths) { AssetDatabase.DeleteAsset(path); } throw; }
-            finally { AssetDatabase.StopAssetEditing(); }
-            AssetDatabase.SaveAssets();
-            return paths.ToArray();
-        }
-
-        List<string> ReserveMeshPaths(string folder)
-        {
-            var paths = new List<string>();
-            var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var target in targets)
-            {
-                string name = target.working.name;
-                foreach (char c in System.IO.Path.GetInvalidFileNameChars())
-                {
-                    name = name.Replace(c, '_');
-                }
-
-                string path;
-                int suffix = 0;
-                do
-                {
-                    string candidate = name + (suffix == 0 ? "" : "_" + suffix) + ".asset";
-                    path = AssetDatabase.GenerateUniqueAssetPath(System.IO.Path.Combine(folder, candidate).Replace('\\', '/'));
-                    suffix++;
-                } while (!string.IsNullOrEmpty(path) && !reserved.Add(path));
-                if (string.IsNullOrEmpty(path))
-                {
-                    throw new InvalidOperationException("Cannot create mesh asset path.");
-                }
-
-                paths.Add(path);
-            }
-            return paths;
         }
 
         internal string[] OverwriteFbx(Func<IReadOnlyList<string>, bool> confirm, Action<string, ImportAssetOptions> importAsset = null)

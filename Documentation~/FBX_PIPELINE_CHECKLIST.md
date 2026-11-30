@@ -577,8 +577,11 @@ imported with `keepQuads = true`:
 
 ### Shared save footer
 
-`UvToolHub` owns the Overwrite FBX / Export New FBX buttons and Save Mesh Assets.
-Tools with independent output implement `IUvToolFbxExport` and `IUvToolMeshExport`;
+`UvToolHub` owns the Overwrite FBX / Export New FBX buttons. Results are saved
+only into FBX: there is no Mesh Asset (`.asset`) save. A scene or prefab save
+keeps the imported FBX mesh references (`FbxSceneSaveGuard`), so an unexported
+edit stays in the open session only.
+Tools with independent output implement `IUvToolFbxExport`;
 unavailable results disable the buttons instead of exporting another tab's context.
 Calculation progress also disables writes. Texture Packer and Texture AO save
 texture outputs through their texture controls.

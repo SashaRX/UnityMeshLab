@@ -168,31 +168,6 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void SavedAssetsRemainValidAfterWorkingMeshIsDestroyedWithoutAnyTool()
-        {
-            const string folder = "Assets/MeshLabModuleTest";
-            var mesh = new Mesh { name = "Working" };
-            mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up };
-            mesh.triangles = new[] { 0, 1, 2 };
-            try
-            {
-                Assert.IsFalse(AssetDatabase.IsValidFolder(folder));
-                AssetDatabase.CreateFolder("Assets", "MeshLabModuleTest");
-                var context = new UvToolContext();
-                context.PipeSettings.savePath = folder;
-                context.MeshEntries.Add(new MeshEntry { originalMesh = mesh, fbxMesh = mesh, include = true });
-                context.Assets.SaveAllPublic();
-                UnityEngine.Object.DestroyImmediate(mesh);
-                var saved = AssetDatabase.LoadAssetAtPath<Mesh>(folder + "/Working.asset");
-                Assert.IsNotNull(saved);
-                Assert.AreEqual("Working", saved.name);
-                Assert.AreEqual(3, saved.vertexCount);
-                Assert.AreEqual(3, saved.triangles.Length);
-            }
-            finally { if (mesh != null) UnityEngine.Object.DestroyImmediate(mesh); AssetDatabase.DeleteAsset(folder); }
-        }
-
-        [Test]
         public void VariantFbxExportWorksWithoutAnyToolAndPreservesTheSource()
         {
             if (!AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetType("UnityEditor.Formats.Fbx.Exporter.ModelExporter") != null))

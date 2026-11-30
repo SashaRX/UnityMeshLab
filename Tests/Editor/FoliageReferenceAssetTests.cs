@@ -110,8 +110,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 FoliageNormalsToolTests.RenderPreview(pipeline.RemeshedMesh, Matrix4x4.identity, Path.Combine(output, "pine-proxy-wire.png"), false, true);
                 FoliageNormalsToolTests.RenderPreview(target.original, target.localToCapture, Path.Combine(output, "pine-before-normals.png"), true);
                 FoliageNormalsToolTests.RenderPreview(result, target.localToCapture, Path.Combine(output, "pine-after-normals.png"), true);
-                var paths = pipeline.Save(Output);
-                AssetDatabase.ExportPackage(paths, Path.Combine(output, "Forest_pine_03_Optimized_FoliageNormals.unitypackage"), ExportPackageOptions.Default);
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
                 string exportedFbx = pipeline.SaveFbx(Output)[0];
                 FoliageFbxExportTests.CheckDocuments(modelPath, exportedFbx);
@@ -159,7 +157,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     $"{pipeline.Samples.islands} foliage islands; {pipeline.Primitives.Length} primitives; {pipeline.ProxyComponents} proxy components.\n" +
                     $"Positions, UV0-UV7, colors, excluded indices/normals/tangents, material references and transforms preserved.\n" +
                     $"Spacing {pipeline.Samples.spacing:G5} (4% diagonal), radius multiplier 1.6, dedup fraction 0.01, voxel resolution 64, Taubin 3 iterations at strength 0.5.\n" +
-                    $"{pipeline.RemeshDiagnostics}\n{firstTransfer}\n{pipeline.TransferDiagnostics}\nCPU/GPU minimum normal dot {minimumDot:G9}.\nSaved {string.Join(", ", paths)}\n");
+                    $"{pipeline.RemeshDiagnostics}\n{firstTransfer}\n{pipeline.TransferDiagnostics}\nCPU/GPU minimum normal dot {minimumDot:G9}.\n");
                 yield return ValidateBoundingBoxShapes(root, settings, output);
                 pipeline.Apply(); Undo.FlushUndoRecordObjects(); applied = root.GetComponent<MeshFilter>().sharedMesh;
                 Assert.AreNotEqual(source, applied); Undo.PerformUndo(); Assert.AreEqual(source, root.GetComponent<MeshFilter>().sharedMesh);

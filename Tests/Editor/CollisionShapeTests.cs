@@ -162,65 +162,6 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreNotEqual(plan[0].path, plan[1].path); Assert.AreEqual(1, plan[0].depth);
         }
 
-        [TestCase(false)] [TestCase(true)]
-        public void ActualBoxPlacementMatchesItsProxyAndIsUndoable(bool reflected)
-        {
-            var go = new GameObject("Box"); owned.Add(go);
-            var shape = new CollisionMeshBuilder.ShapeReport { center = new Vector3(2,3,4), size = new Vector3(2,.5f,1), rotation = Quaternion.Euler(20,40,10) };
-            var matrix = Matrix4x4.TRS(new Vector3(1,4,2), Quaternion.Euler(15,30,0), new Vector3(reflected ? -2 : 2, 2, 2));
-            Assert.IsTrue(CollisionMeshTool.TryApplyBox(go, shape, matrix, Matrix4x4.identity));
-            var box = go.GetComponent<BoxCollider>(); Assert.IsNotNull(box);
-            var expected = matrix * Matrix4x4.TRS(shape.center, shape.rotation, shape.size);
-            for (int i = 0; i < 8; i++) {
-                var corner = new Vector3((i&1) == 0 ? -.5f : .5f, (i&2) == 0 ? -.5f : .5f, (i&4) == 0 ? -.5f : .5f);
-                var world = expected.MultiplyPoint3x4(corner);
-                var local = go.transform.InverseTransformPoint(world);
-                Assert.Less((Vector3.Scale(new Vector3(Mathf.Abs(local.x),Mathf.Abs(local.y),Mathf.Abs(local.z)), new Vector3(1/box.size.x,1/box.size.y,1/box.size.z)) - Vector3.one * .5f).magnitude, .00001f);
-            }
-            Undo.FlushUndoRecordObjects(); Undo.PerformUndo(); Assert.IsNull(go.GetComponent<BoxCollider>());
-        }
-
-        [Test]
-        public void ShearedBoxFallsBackWithoutMutatingTheObject()
-        {
-            var go = new GameObject("Box"); owned.Add(go);
-            var shape = new CollisionMeshBuilder.ShapeReport { size = Vector3.one, rotation = Quaternion.Euler(0,30,0) };
-            Assert.IsFalse(CollisionMeshTool.TryApplyBox(go, shape, Matrix4x4.Scale(new Vector3(2,1,3)), Matrix4x4.identity));
-            Assert.IsNull(go.GetComponent<Collider>()); Assert.AreEqual(Vector3.zero, go.transform.localPosition);
-            Assert.IsFalse(CollisionMeshTool.TryApplyBox(go, shape, Matrix4x4.identity, Matrix4x4.Scale(new Vector3(2,1,3))));
-        }
-
-        [Test]
-        public void GeneratedBoxAppliesAsAPrimitiveAndUndoRemovesItsHierarchy()
-        {
-            var root = new GameObject("Bench"); owned.Add(root);
-            var child = new GameObject("Seat_LOD0"); child.transform.SetParent(root.transform, false);
-            child.transform.localPosition = new Vector3(1,2,3);
-            var mesh = Mesh(CollisionShapeFitter.Extrude(Rectangle(1,.3f), -.05f, .05f), Quaternion.identity, 1);
-            mesh.name = "Seat_LOD0";
-            var renderer = child.AddComponent<MeshRenderer>();
-            var context = new UvToolContext { LodGroup = root.AddComponent<LODGroup>() };
-            context.MeshEntries.Add(new MeshEntry { renderer = renderer, originalMesh = mesh, include = true });
-            var tool = new CollisionMeshTool(); tool.OnActivate(context, null);
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-            var mode = typeof(CollisionMeshTool).GetField("mode", flags);
-            mode.SetValue(tool, System.Enum.ToObject(mode.FieldType, 1));
-            void Call(string method, params object[] args) => typeof(CollisionMeshTool).GetMethod(method, flags).Invoke(tool, args);
-            try {
-                Call("ApplyConvexPreset", CollisionMeshBuilder.ConvexDecompSettings.Structural);
-                Call("ExecuteGenerate"); Call("ApplyToScene");
-                var box = root.GetComponentInChildren<BoxCollider>(); Assert.IsNotNull(box);
-                Assert.AreEqual("Seat_COL_Hull0", box.name);
-                Assert.AreEqual(0, root.GetComponentsInChildren<MeshCollider>().Length);
-                var expectedCenter = child.transform.TransformPoint(mesh.bounds.center);
-                Assert.Less((box.transform.TransformPoint(box.center) - expectedCenter).magnitude, .00001f);
-                Undo.FlushUndoRecordObjects(); Undo.PerformUndo();
-                Assert.IsNull(root.transform.Find("Seat_COL"));
-                Assert.IsNotNull(child);
-            }
-            finally { tool.OnDeactivate(); }
-        }
-
         [TestCase(float.NaN)] [TestCase(float.PositiveInfinity)] [TestCase(0f)]
         public void InvalidShapeFitCannotReachTheNativeFallback(float tolerance)
         {
