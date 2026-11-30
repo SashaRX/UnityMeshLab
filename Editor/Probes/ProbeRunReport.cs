@@ -58,7 +58,10 @@ namespace SashaRX.UnityMeshLab
                 var grid = space.Grid;
                 lines.Add($"grid origin {grid.Origin} in its axes, turned {grid.Rotation.eulerAngles.y:0.00}° about the vertical");
                 if (result.Sources != null)
-                    lines.Add($"geometry: {result.Sources.Count} sources ({string.Join(", ", result.Sources.GroupBy(source => source.kind).OrderBy(byKind => byKind.Key).Select(byKind => $"{byKind.Key} {byKind.Count()}"))})");
+                {
+                    var kinds = result.Sources.GroupBy(source => source.kind).OrderBy(sources => sources.Key);
+                    lines.Add($"geometry: {result.Sources.Count} sources ({string.Join(", ", kinds.Select(sources => sources.Key + " " + sources.Count()))})");
+                }
                 var colliders = result.Colliders;
                 if (colliders != null)
                     lines.Add($"colliders that stop the player: {colliders.Meshes} mesh, {colliders.Boxes} box, {colliders.Spheres} sphere, {colliders.Capsules} capsule, "
