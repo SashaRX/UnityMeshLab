@@ -206,7 +206,9 @@ namespace SashaRX.UnityMeshLab
             // has them unwrapped again instead (WriteRegeneratedUv1).
             int splitPolygons = PrepareSeamSplits(document, donors.Where(d => !unloaded.Contains(d.name)).ToList(), tagged);
             // A Weld's merged vertices: their coincident points are joined in the file, corners kept.
+            var weldClock = System.Diagnostics.Stopwatch.StartNew();
             int joinedPoints = hasStructure ? JoinWeldedPoints(document, structure.joins, tagged, Path.GetFileName(sourceFbxPath), weld?.joined) : 0;
+            weldClock.Stop();
 
             int meshesWritten = 0, cornersWritten = 0;
             var written = new HashSet<int>();
@@ -330,7 +332,7 @@ namespace SashaRX.UnityMeshLab
                     $"({format}; {splitPolygons} polygon(s) split at new internal seams; other channels retained)");
             foreach (string line in structureLog) UvtLog.Info($"[FBX Export] {line} -> {targetFbxPath} ({format})");
             if (joinedPoints > 0)
-                UvtLog.Info($"[FBX Export] Weld: {joinedPoints} coincident control point(s) joined -> {targetFbxPath} ({format}; polygons and channels unchanged)");
+                UvtLog.Info($"[FBX Export] Weld: {joinedPoints} coincident control point(s) joined in {weldClock.Elapsed.TotalSeconds:F1} s -> {targetFbxPath} ({format}; polygons and channels unchanged)");
             // What the written file lost of its polygons: said once it is on disk.
             if (splitPolygons > 0)
                 UvtLog.Warn($"[FBX Export] '{Path.GetFileName(targetFbxPath)}': {splitPolygons} polygon(s) (quads or n-gons) were split into triangles " +
