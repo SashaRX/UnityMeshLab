@@ -122,7 +122,7 @@ namespace SashaRX.UnityMeshLab
             var lines = new List<string>();
             foreach (var visual in space.ShellPortals)
             {
-                if (space.Portals.Any(portal => portal.zoneA == visual.zoneA && portal.zoneB == visual.zoneB))
+                if (space.Portals.Any(portal => portal.MatchesOpening(visual, space.Grid.CellSize)))
                     continue;
                 var blockers = CollidersNear(colliders, visual.bounds, OpeningReach, CollidersListed);
                 lines.Add($"{ZoneName(space, visual.zoneA)} ↔ {ZoneName(space, visual.zoneB)} at {visual.bounds.center:F2}, colliders in it: "
