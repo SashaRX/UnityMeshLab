@@ -12,6 +12,9 @@ namespace SashaRX.UnityMeshLab
     {
         // An object whose name starts with this is a room (a zone); its name is the zone's. Empty: the scene has no zones.
         public string zonePrefix = "Area_";
+        // An object named as a zone under (or itself) an object with one of these names is open ground, the street, not a room:
+        // what lies under it is filed under no zone, and the open-space calculation takes it.
+        public List<string> openGroundContainers = new List<string> { "OutdoorArea" };
         // Renderers under an object with one of these names are the shell: walls, floors, ceilings.
         public List<string> architectureContainers = new List<string> { "StaticModules" };
         // A direct child of an object with one of these names is one object (a chair with its parts); elsewhere the scene root is.
@@ -28,15 +31,37 @@ namespace SashaRX.UnityMeshLab
         public int playerLayer = 3;
 
         public bool IsZone(Transform transform) =>
-            !string.IsNullOrEmpty(zonePrefix) && transform.name.StartsWith(zonePrefix, StringComparison.Ordinal);
+            !string.IsNullOrEmpty(zonePrefix) && transform.name.StartsWith(zonePrefix, StringComparison.Ordinal) && !IsOpenGround(transform);
+
+        // Whether an object is, or lies under, an open-ground container.
+        public bool IsOpenGround(Transform transform)
+        {
+            if (openGroundContainers == null || openGroundContainers.Count == 0)
+                return false;
+            for (var current = transform; current != null; current = current.parent)
+            {
+                if (Named(openGroundContainers, current.name))
+                    return true;
+            }
+            return false;
+        }
 
         // The zone an object is filed under: the nearest object up its parents named as a zone, itself included.
         public string ZoneOf(Transform transform)
         {
+            // Open ground inside a larger zone (a level filed as one) is still under no room.
+            if (IsOpenGround(transform))
+                return null;
+            var zone = ZoneRootOf(transform);
+            return zone != null ? zone.name : null;
+        }
+
+        public Transform ZoneRootOf(Transform transform)
+        {
             for (var current = transform; current != null; current = current.parent)
             {
                 if (IsZone(current))
-                    return current.name;
+                    return current;
             }
             return null;
         }

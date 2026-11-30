@@ -131,12 +131,15 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // Ground 37 m wide (a collider alone, under no room) and a hut 6 m wide filed as a room, standing on a node of the lattice.
         // Neither has an edge on a column's centre line.
+        private GameObject _ground;
+
         private Transform OpenGround(out Bounds hut)
         {
             var origin = World.MultiplyPoint3x4(Vector3.zero);
             var ground = Track(new GameObject("Ground_Test"));
             ground.transform.position = origin + new Vector3(20f, -.5f, 20f);
             ground.AddComponent<BoxCollider>().size = new Vector3(37.2f, 1f, 37.2f);
+            _ground = ground;
 
             var zone = Track(new GameObject("Area_Hut"));
             var shell = new GameObject("StaticModules");
@@ -190,6 +193,58 @@ namespace SashaRX.UnityMeshLab.Tests
                 // The report and the numbers word a result without rooms.
                 Assert.IsTrue(ProbeRunReport.Lines(result, null).Any(line => line.StartsWith("open space")));
                 Assert.IsTrue(ProbeDebugView.Stats(result).Any(line => line.StartsWith("Columns")));
+            }
+        }
+
+        // A level's street filed as a zone of its own under an open-ground container, as rooms are filed under buildings, and
+        // two buildings each with a zone of one name.
+        [Test]
+        public void OpenSpaceTakesTheStreetFiledAsAZoneAndKeepsOutOfEveryRoomOfOneName()
+        {
+            var zone = OpenGround(out var hut);
+            var street = Track(new GameObject("OutdoorArea"));
+            var area = new GameObject("Area_0_0");
+            area.transform.SetParent(street.transform, false);
+            var ground = _ground;
+            ground.transform.SetParent(area.transform, true);
+            // The street is seen as well: as a room its box would be the whole ground.
+            var road = new GameObject("Road");
+            road.transform.SetParent(ground.transform, false);
+            road.transform.localScale = new Vector3(6f, .05f, 6f);
+            road.AddComponent<MeshFilter>().sharedMesh = zone.GetComponentInChildren<MeshFilter>().sharedMesh;
+            road.AddComponent<MeshRenderer>().sharedMaterial = _material;
+            var second = Track(Object.Instantiate(zone.gameObject));
+            second.name = zone.name;
+            second.transform.position += new Vector3(16f, 0f, 0f);
+            Physics.SyncTransforms();
+            var other = new Bounds(hut.center + new Vector3(16f, 0f, 0f), hut.size);
+
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var rules = new ProbeSceneRules();
+            Assert.IsNull(rules.ZoneOf(ground.transform));
+            // The same inside a level filed as a zone of its own.
+            var level = Track(new GameObject("Area_Level"));
+            street.transform.SetParent(level.transform, true);
+            Assert.IsNull(rules.ZoneOf(ground.transform));
+            Assert.AreEqual("Area_Level", rules.ZoneOf(level.transform));
+            street.transform.SetParent(null, true);
+            Assert.IsFalse(ProbeSceneCapture.Zones(scene, rules).ContainsKey("Area_0_0"));
+            using (var run = ProbeRun.Outdoor(scene, rules, new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var scope = run.Result.Outdoor.Scope;
+                CollectionAssert.AreEqual(new[] { "Area_Hut", "Area_Hut" }, scope.InteriorNames);
+                StringAssert.Contains("under no room", scope.From);
+                var accepted = run.Result.Accepted.ToList();
+                float floor = World.MultiplyPoint3x4(Vector3.zero).y;
+                Assert.Greater(accepted.Count(candidate => candidate.position.y < floor + 3f), 60);
+                hut.Expand(.01f);
+                other.Expand(.01f);
+                Assert.IsFalse(accepted.Any(candidate => hut.Contains(candidate.position) || other.Contains(candidate.position)));
+                // No NavMesh: the huts' roofs are not ground.
+                Assert.IsFalse(accepted.Any(candidate => candidate.position.y > hut.max.y));
             }
         }
 

@@ -155,10 +155,12 @@ namespace SashaRX.UnityMeshLab
                 var size = outdoor.Scope.Region.size;
                 lines.Add($"Open space: region {size.x:0.#}×{size.y:0.#}×{size.z:0.#} m around {outdoor.Scope.From}; {outdoor.Scope.Colliders} colliders make it");
                 lines.Add($"Columns {surface.SizeX}×{surface.SizeZ} of {surface.ColumnSize * 100f:0.#} cm; places with room to stand {surface.Spans.Length:N0}, "
-                    + $"the player gets to {surface.ReachableCount:N0}; NavMesh triangles {outdoor.NavMeshTriangles:N0}{(surface.Seeded ? "" : " (none on the region: every place counts)")}");
+                    + $"the player gets to {surface.ReachableCount:N0}; NavMesh triangles {outdoor.NavMeshTriangles:N0}{(surface.Seeded ? "" : " (none on the region: the ground is found by walking)")}");
                 lines.Add($"Rooms left to the interior calculation: {outdoor.Scope.InteriorNames.Count}"
                     + (outdoor.Scope.InteriorNames.Count > 0 ? $" ({string.Join(", ", outdoor.Scope.InteriorNames.Take(12))}{(outdoor.Scope.InteriorNames.Count > 12 ? ", …" : "")})" : ""));
-                lines.Add($"Lattice: a node every {outdoor.Settings.GridStep:0.##} m, probes {outdoor.Settings.LowHeight:0.##} m and {outdoor.Settings.HighHeight:0.##} m over the ground");
+                lines.Add($"Lattice: a node every {outdoor.Settings.GridStep:0.##} m, probes {outdoor.Settings.LowHeight:0.##} m and {outdoor.Settings.HighHeight:0.##} m over the ground"
+                    + (outdoor.Settings.RefineStep > 0f ? $"; every {outdoor.Settings.RefineStep:0.##} m at the edge of what is overhead ({outdoor.Refined.CoverEdges} probes) "
+                        + $"and by the ways into rooms ({outdoor.Refined.Entrances})" : "; no refinement"));
             }
 
             var candidates = result.Candidates;

@@ -17,6 +17,10 @@ namespace SashaRX.UnityMeshLab
         public float MaxSlope = 45f;
         // A NavMesh triangle marks the floor of its column within this height of it.
         public float NavMeshReach = 1f;
+        // Without a NavMesh the ground is told from roofs by walking: the floors a player gets between by steps form pieces,
+        // and a piece smaller than this share of the largest (a roof no stairs lead to, the top of a kiosk) is not reached.
+        // 0: every place with room to stand counts.
+        public float GroundShare = .1f;
         public long MaxColumns = 4_000_000;
 
         // The base lattice: one node every GridStep, a probe low over the ground and one above it.
@@ -30,6 +34,14 @@ namespace SashaRX.UnityMeshLab
         // road, the top of a ramp): each level gets its own probes.
         public float LevelGap = 2f;
 
+        // Refinement: a finer lattice only where the light changes, at the edge of what is overhead and by the ways into the
+        // rooms. Metres between its nodes; 0 leaves the base lattice alone.
+        public float RefineStep = 2f;
+        // What is overhead within this height shades the place under it.
+        public float CoverHeight = 30f;
+        // A refinement probe closer than this to a probe already there is left out.
+        public float RefineSpacing = 1f;
+
         public ProbeOutdoorSettings Copy() => (ProbeOutdoorSettings)MemberwiseClone();
     }
 
@@ -42,6 +54,10 @@ namespace SashaRX.UnityMeshLab
         public bool reachable;
         // Inside a room the interior calculation covers: walked through, given no probes here.
         public bool interior;
+        // Outside, one step from a roofed place inside a room with nothing in the way: a doorstep.
+        public bool entrance;
+        // Something is overhead (MarkCover): a roof, a canopy, a bridge, a crown.
+        public bool covered;
     }
 
     internal sealed class ProbeOutdoorSurface
@@ -117,7 +133,73 @@ namespace SashaRX.UnityMeshLab
 
             surface.Cast(colliders, interiors, settings, cancel);
             surface.Reach(colliders, navMesh, settings, cancel);
+            surface.MarkEntrances(colliders, settings, cancel);
             return surface;
+        }
+
+        // Marks what has something overhead: the colliders' own ceiling, or anything seen (geometry; null: the colliders alone)
+        // straight up within the cover height. Only where probes can go: reachable and outside the rooms.
+        public void MarkCover(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, CancellationToken cancel)
+        {
+            for (int column = 0; column < ColumnCount; column++)
+            {
+                if (column % SizeX == 0)
+                    cancel.ThrowIfCancellationRequested();
+                var center = ColumnCenter(column);
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                {
+                    if (!Spans[i].reachable || Spans[i].interior)
+                        continue;
+                    center.y = Spans[i].floor + .2f;
+                    Spans[i].covered = Spans[i].ceiling - Spans[i].floor <= settings.CoverHeight
+                        || (geometry != null && geometry.Ray(center, Vector3.up, settings.CoverHeight, out _));
+                }
+            }
+        }
+
+        // A doorstep: a reachable place outside the rooms with a step to a reachable, roofed place inside one. The roof tells a
+        // room from open ground that merely lies in a room's box.
+        private void MarkEntrances(ProbeGeometryIndex colliders, ProbeOutdoorSettings settings, CancellationToken cancel)
+        {
+            for (int column = 0; column < ColumnCount; column++)
+            {
+                if (column % SizeX == 0)
+                    cancel.ThrowIfCancellationRequested();
+                int x = column % SizeX, z = column / SizeX;
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                {
+                    if (!Spans[i].reachable || Spans[i].interior)
+                        continue;
+                    Spans[i].entrance = (x > 0 && Enters(colliders, i, column, column - 1, settings))
+                        || (x < SizeX - 1 && Enters(colliders, i, column, column + 1, settings))
+                        || (z > 0 && Enters(colliders, i, column, column - SizeX, settings))
+                        || (z < SizeZ - 1 && Enters(colliders, i, column, column + SizeX, settings));
+                }
+            }
+        }
+
+        private bool Enters(ProbeGeometryIndex colliders, int from, int fromColumn, int column, ProbeOutdoorSettings settings)
+        {
+            Vector3 start = ColumnCenter(fromColumn), end = ColumnCenter(column);
+            start.y = Spans[from].floor;
+            for (int i = Start[column]; i < Start[column + 1]; i++)
+            {
+                var b = Spans[i];
+                if (!b.interior || !b.reachable || float.IsPositiveInfinity(b.ceiling) || !IsStep(Spans[from], b, end.x - start.x, end.z - start.z, settings))
+                    continue;
+                end.y = b.floor;
+                if (!Walled(colliders, start, end, settings))
+                    return true;
+            }
+            return false;
+        }
+
+        // The height between two neighbouring floors may differ from where the slope of either leads by the step height.
+        private static bool IsStep(ProbeOutdoorSpan a, ProbeOutdoorSpan b, float dx, float dz, ProbeOutdoorSettings settings)
+        {
+            float rise = b.floor - a.floor;
+            float bySlopeA = -(a.normal.x * dx + a.normal.z * dz) / a.normal.y, bySlopeB = -(b.normal.x * dx + b.normal.z * dz) / b.normal.y;
+            return Mathf.Min(Mathf.Abs(rise - bySlopeA), Mathf.Abs(rise - bySlopeB)) <= settings.StepHeight;
         }
 
         private void Cast(ProbeGeometryIndex colliders, IReadOnlyList<ProbeBox> interiors, ProbeOutdoorSettings settings, CancellationToken cancel)
@@ -172,7 +254,47 @@ namespace SashaRX.UnityMeshLab
             Seeded = _navMeshColumns > 0;
             if (Seeded && queue.Count == 0)
                 Notes.Add("The NavMesh of the region lies on no floor found by the colliders: nothing counts as reachable.");
+            var columnOf = new int[Spans.Length];
+            for (int column = 0; column < ColumnCount; column++)
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                    columnOf[i] = column;
+
             if (!Seeded)
+            {
+                ReachByWalking(colliders, columnOf, settings, cancel);
+                return;
+            }
+
+            ReachableCount = queue.Count;
+            Flood(colliders, columnOf, queue, null, 0, settings, cancel);
+        }
+
+        // Spreads from the floors in the queue to every floor a player steps to from them; piece (may be null) takes `id` for
+        // each floor reached. The number of floors gone through.
+        private int Flood(ProbeGeometryIndex colliders, int[] columnOf, Queue<int> queue, int[] piece, int id, ProbeOutdoorSettings settings, CancellationToken cancel)
+        {
+            int count = 0;
+            while (queue.Count > 0)
+            {
+                if ((++count & 0xFFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                int span = queue.Dequeue();
+                if (piece != null)
+                    piece[span] = id;
+                int column = columnOf[span], x = column % SizeX, z = column / SizeX;
+                if (x > 0) Spread(colliders, span, column, column - 1, settings, queue);
+                if (x < SizeX - 1) Spread(colliders, span, column, column + 1, settings, queue);
+                if (z > 0) Spread(colliders, span, column, column - SizeX, settings, queue);
+                if (z < SizeZ - 1) Spread(colliders, span, column, column + SizeX, settings, queue);
+            }
+            return count;
+        }
+
+        // No NavMesh: the floors joined by steps are pieces, and the ground is the largest of them with every piece of at least
+        // GroundShare of it. What is left out is a roof, the top of a thing, a ledge: floors no walk leads to.
+        private void ReachByWalking(ProbeGeometryIndex colliders, int[] columnOf, ProbeOutdoorSettings settings, CancellationToken cancel)
+        {
+            if (settings.GroundShare <= 0f)
             {
                 for (int i = 0; i < Spans.Length; i++)
                     Spans[i].reachable = true;
@@ -182,24 +304,39 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
-            var columnOf = new int[Spans.Length];
-            for (int column = 0; column < ColumnCount; column++)
-                for (int i = Start[column]; i < Start[column + 1]; i++)
-                    columnOf[i] = column;
-
-            ReachableCount = queue.Count;
-            int steps = 0;
-            while (queue.Count > 0)
+            // A NavMesh point past the region's rim may have marked a floor without counting as the region's NavMesh.
+            for (int i = 0; i < Spans.Length; i++)
+                Spans[i].reachable = false;
+            var piece = new int[Spans.Length];
+            var sizes = new List<int>();
+            var queue = new Queue<int>();
+            for (int first = 0; first < Spans.Length; first++)
             {
-                if ((++steps & 0xFFF) == 0)
-                    cancel.ThrowIfCancellationRequested();
-                int span = queue.Dequeue();
-                int column = columnOf[span], x = column % SizeX, z = column / SizeX;
-                if (x > 0) Spread(colliders, span, column, column - 1, settings, queue);
-                if (x < SizeX - 1) Spread(colliders, span, column, column + 1, settings, queue);
-                if (z > 0) Spread(colliders, span, column, column - SizeX, settings, queue);
-                if (z < SizeZ - 1) Spread(colliders, span, column, column + SizeX, settings, queue);
+                if (Spans[first].reachable)
+                    continue;
+                Spans[first].reachable = true;
+                queue.Enqueue(first);
+                sizes.Add(Flood(colliders, columnOf, queue, piece, sizes.Count, settings, cancel));
             }
+            if (sizes.Count == 0)
+                return;
+
+            int largest = 0;
+            foreach (int size in sizes)
+                largest = Mathf.Max(largest, size);
+            float least = largest * Mathf.Min(1f, settings.GroundShare);
+            int leftPieces = 0, leftPlaces = 0;
+            foreach (int size in sizes)
+                if (size < least) leftPieces++;
+            ReachableCount = 0;
+            for (int i = 0; i < Spans.Length; i++)
+            {
+                Spans[i].reachable = sizes[piece[i]] >= least;
+                if (Spans[i].reachable) ReachableCount++;
+                else leftPlaces++;
+            }
+            Notes.Add("No NavMesh in the region: the ground is what a player walks over without a break, the largest such piece and every piece of at least "
+                + $"{settings.GroundShare:P0} of it. Left out as roofs, tops of things and ledges: {leftPieces} pieces, {leftPlaces} places.");
         }
 
         // Marks the floors under a NavMesh triangle, by the columns whose centre it covers.
@@ -276,9 +413,7 @@ namespace SashaRX.UnityMeshLab
                 var b = Spans[i];
                 if (b.reachable)
                     continue;
-                float rise = b.floor - a.floor;
-                float bySlopeA = -(a.normal.x * dx + a.normal.z * dz) / a.normal.y, bySlopeB = -(b.normal.x * dx + b.normal.z * dz) / b.normal.y;
-                if (Mathf.Min(Mathf.Abs(rise - bySlopeA), Mathf.Abs(rise - bySlopeB)) > settings.StepHeight)
+                if (!IsStep(a, b, dx, dz, settings))
                     continue;
                 start.y = a.floor;
                 end.y = b.floor;

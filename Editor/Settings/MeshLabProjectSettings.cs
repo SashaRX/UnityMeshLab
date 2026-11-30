@@ -455,6 +455,9 @@ namespace SashaRX.UnityMeshLab
                 + "what one piece of furniture is. Object names are matched exactly, case included.", EditorStyles.wordWrappedMiniLabel);
             rules.zonePrefix = EditorGUILayout.TextField(new GUIContent("Zone Prefix",
                 "An object whose name starts with this is a room (a zone), named as the object. Empty: the scene has no zones."), rules.zonePrefix ?? "");
+            DrawNames(rules.openGroundContainers ?? (rules.openGroundContainers = new List<string>()), new GUIContent("Open Ground Container",
+                "An object named as a zone under (or itself) an object with this name is the street, not a room: "
+                + "it is not offered as a room, and Open Space takes its ground."), "+ Container");
             DrawNames(rules.architectureContainers ?? (rules.architectureContainers = new List<string>()), new GUIContent("Shell Container",
                 "Renderers under an object with this name are the room's shell: walls, floors, ceilings. The rest is furniture."), "+ Container");
             DrawNames(rules.objectContainers ?? (rules.objectContainers = new List<string>()), new GUIContent("Object Container",

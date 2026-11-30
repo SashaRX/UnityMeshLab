@@ -7,7 +7,7 @@ using UnityEngine.SceneManagement;
 namespace SashaRX.UnityMeshLab
 {
     // What an open-space calculation takes from a scene's hierarchy, by the project's scene rules: the region (the box around
-    // the colliders that stop the player and are filed under no room, or around the colliders of the objects asked for) and
+    // the colliders that stop the player and are filed under no room (open ground named as a zone is no room), or around the colliders of the objects asked for) and
     // the rooms in it, which are left to the interior calculation. Main thread; the scene is not changed.
     internal sealed class ProbeOutdoorScope
     {
@@ -64,13 +64,14 @@ namespace SashaRX.UnityMeshLab
             outside.max += Vector3.up * (settings.HighHeight + settings.PoseHeight);
             scope.Region = outside;
 
-            var open = new HashSet<string>(asked.Select(transform => rules.ZoneOf(transform)).Where(name => name != null), StringComparer.Ordinal);
-            foreach (var zone in ProbeSceneCapture.Zones(scene, rules).OrderBy(zone => zone.Key, StringComparer.Ordinal))
+            // By the zone's object, not its name: two buildings may each hold a zone of one name.
+            var open = new HashSet<Transform>(asked.Select(transform => rules.ZoneRootOf(transform)).Where(zone => zone != null));
+            foreach (var (zone, bounds) in ProbeSceneCapture.ZoneBoxes(scene, rules).OrderBy(zone => zone.zone.name, StringComparer.Ordinal))
             {
-                if (open.Contains(zone.Key) || !zone.Value.Intersects(outside))
+                if (open.Contains(zone) || !bounds.Intersects(outside))
                     continue;
-                scope.Interiors.Add(new ProbeBox(zone.Value.min, zone.Value.max));
-                scope.InteriorNames.Add(zone.Key);
+                scope.Interiors.Add(new ProbeBox(bounds.min, bounds.max));
+                scope.InteriorNames.Add(zone.name);
             }
             return scope;
         }

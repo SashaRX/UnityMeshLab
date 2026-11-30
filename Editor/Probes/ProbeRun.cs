@@ -113,6 +113,8 @@ namespace SashaRX.UnityMeshLab
         public ProbeOutdoorSurface Surface;
         public ProbeOutdoorSettings Settings;
         public int NavMeshTriangles;
+        // Probes added to the base lattice where the light changes.
+        public ProbeOutdoorLattice.Refined Refined;
     }
 
     internal sealed class ProbeRunResult
@@ -342,7 +344,10 @@ namespace SashaRX.UnityMeshLab
                 var surface = ProbeOutdoorSurface.Build(new ProbeGeometryIndex(colliders.Triangles, token), region, navMesh, scope.Interiors, settings, token);
                 _stage = "the lattice of probes";
                 var candidates = ProbeOutdoorLattice.Generate(surface, geometry, settings, token);
-                return (geometry: geometry, surface: surface, candidates: candidates);
+                _stage = "probes where the light changes";
+                surface.MarkCover(geometry, settings, token);
+                candidates.AddRange(ProbeOutdoorLattice.Refine(surface, geometry, settings, candidates, token, out var refined));
+                return (geometry: geometry, surface: surface, candidates: candidates, refined: refined);
             }, token);
             while (!work.IsCompleted)
                 yield return null;
@@ -356,6 +361,9 @@ namespace SashaRX.UnityMeshLab
             if (scope.InteriorNames.Count > 0)
                 layout.Notes.Add($"Rooms left to the interior calculation, no probes in their boxes: {scope.InteriorNames.Count}.");
             layout.Notes.AddRange(found.surface.Notes);
+            if (settings.RefineStep > 0f)
+                layout.Notes.Add($"Added to the lattice, a probe every {settings.RefineStep:0.##} m: {found.refined.CoverEdges} at the edge of what is overhead, "
+                    + $"{found.refined.Entrances} by the ways into rooms.");
             if (colliders.Skipped > 0)
                 layout.Notes.Add($"Colliders of a kind that is not read (terrain, wheel): {colliders.Skipped}. Ground made of them is missing here.");
             var accepted = found.candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToArray();
@@ -383,7 +391,7 @@ namespace SashaRX.UnityMeshLab
             {
                 ScenePath = _scene.path, Zones = _zones, Geometry = found.geometry, Sources = snapshot.Sources, Colliders = colliders,
                 Candidates = found.candidates, Layout = layout, Edges = edges,
-                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = navMesh.Count },
+                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = navMesh.Count, Refined = found.refined },
             };
         }
 
