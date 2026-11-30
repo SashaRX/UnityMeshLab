@@ -115,6 +115,27 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(mesh); }
         }
 
+        [Test]
+        public void ThinTriangleWithLongEdges_StaysWithinTheBudget()
+        {
+            // Long edges, almost no 3D area: its edges ask for a large UV, its area for a small one.
+            var mesh = new Mesh
+            {
+                name = "DensityThinTriangle",
+                vertices = new[] { Vector3.zero, Vector3.right, new Vector3(2f, .01f, 0f) },
+                uv = new[] { Vector2.zero, Vector2.right, Vector2.up },
+                triangles = new[] { 0, 1, 2 }
+            };
+            try
+            {
+                var uv = Flatten(mesh.uv);
+                var shells = UvShellExtractor.Extract(mesh.uv, mesh.triangles);
+                TexelDensityNormalizer.Normalize(uv, shells, mesh.triangles, mesh.vertices);
+                Assert.That(UvArea(uv, mesh.triangles), Is.LessThanOrEqualTo(.75 * 1.001));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
         static Mesh TwoQuads(Vector2 firstUvSize, Vector2 secondUvSize)
         {
             Vector3[] Corners(Vector3 o) => new[] { o, o + Vector3.right, o + Vector3.right + Vector3.up, o + Vector3.up };

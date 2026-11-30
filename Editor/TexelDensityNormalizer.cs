@@ -239,8 +239,10 @@ namespace SashaRX.UnityMeshLab
         /// The scale a shell may take, from its edges. Each triangle edge has a ratio of its 3D
         /// length to its UV length; times the square root of the density that ratio is the scale
         /// at which the edge is as long in UV as the density asks. No UV edge should end longer
-        /// than twice that: the scale is at most twice the low tenth of the edges' scales, and
-        /// at least half the high tenth where that is lower.
+        /// than twice that: the scale is at most twice the low tenth of the edges' scales. There
+        /// is no lower bound from the edges: the area already gives the density, and an edge
+        /// bound above it would grow the shell past the coverage budget (a triangle with long
+        /// edges and no width).
         /// A UV sliver (no width, a length) would otherwise grow until its area reaches the
         /// density and its length runs past the atlas (a strip three UV units long grown ×10 made
         /// a chart 30 atlas widths long); it now ends at most twice its 3D length. A shell with
@@ -276,14 +278,10 @@ namespace SashaRX.UnityMeshLab
             if (ratios.Count == 0) return;
             ratios.Sort();
             double root = Math.Sqrt(densityTarget);
-            double low = ratios[(ratios.Count - 1) / 10] * root;
-            double high = ratios[ratios.Count - 1 - (ratios.Count - 1) / 10] * root;
-            // Where the two disagree (edges stretched more than 4× apart) the length cap wins:
-            // a chart past the atlas costs every other chart its padding.
-            double upper = low * 2.0, lower = Math.Min(high * 0.5, upper);
-            if (!(upper > 0) || double.IsInfinity(upper) || double.IsNaN(lower)) return;
+            double upper = ratios[(ratios.Count - 1) / 10] * root * 2.0;
+            if (!(upper > 0) || double.IsInfinity(upper)) return;
             hi = (float)Math.Min(upper, float.MaxValue);
-            lo = (float)Math.Max(lower, 1e-30);
+            lo = 1e-30f;
         }
 
         static void MeasureAreas(float[] uvFlat, List<UvShell> shells, int[] tris, Vector3[] positions,
