@@ -80,12 +80,33 @@ namespace SashaRX.UnityMeshLab.Tests
             int under = open.SpanAt(new Vector3(20f, 0f, 20f), .2f);
             Assert.GreaterOrEqual(under, 0);
             Assert.AreEqual(4f, open.Spans[under].ceiling, 1e-3f);
-            Assert.IsTrue(Reachable(open, new Vector3(20f, 4.3f, 20f)));
+            Assert.IsTrue(Reachable(open, new Vector3(20f, 4.3f, 20f)), "a deck of a size with the ground is ground too");
 
             var seeded = Build(scene, NavMesh(40f));
             Assert.IsTrue(seeded.Seeded);
             Assert.IsTrue(Reachable(seeded, new Vector3(20f, 0f, 20f)));
             Assert.IsFalse(Reachable(seeded, new Vector3(20f, 4.3f, 20f)));
+        }
+
+        [Test]
+        public void WithoutANavMeshARoofNoStepsLeadToIsNotGround()
+        {
+            var scene = Ground(out int ground);
+            // A kiosk with a flat roof, and a porch of two steps up to a low deck.
+            scene.Box(new Vector3(10f, 0f, 10f), new Vector3(14f, 3f, 14f), ground);
+            scene.Box(new Vector3(20f, 0f, 20f), new Vector3(26f, .3f, 26f), ground);
+            scene.Box(new Vector3(22f, 0f, 22f), new Vector3(26f, .6f, 26f), ground);
+
+            var surface = Build(scene);
+            Assert.IsFalse(surface.Seeded);
+            Assert.IsTrue(Reachable(surface, new Vector3(5f, 0f, 5f)));
+            Assert.IsFalse(Reachable(surface, new Vector3(12f, 3f, 12f)), "the roof");
+            Assert.IsTrue(Reachable(surface, new Vector3(24f, .6f, 24f)), "the deck up the steps");
+            Assert.AreEqual(1, surface.Notes.Count);
+            StringAssert.Contains("1 pieces", surface.Notes[0]);
+
+            var every = Build(scene, settings: new ProbeOutdoorSettings { GroundShare = 0f });
+            Assert.IsTrue(Reachable(every, new Vector3(12f, 3f, 12f)));
         }
 
         [Test]
@@ -154,7 +175,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void LatticeFollowsLevelsCeilingsAndInteriors()
         {
-            var settings = new ProbeOutdoorSettings();
+            var settings = new ProbeOutdoorSettings { GroundShare = 0f };
             var scene = Ground(out int ground);
             // A canopy 2.2 m over the node at (8, 8), a bridge over the node at (24, 24), a room around the node at (32, 8).
             scene.Box(new Vector3(6f, 2.2f, 6f), new Vector3(10f, 2.4f, 10f), ground);

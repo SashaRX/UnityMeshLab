@@ -76,8 +76,15 @@ the player can stand on. It reads the scene by the same rules.
   with 1.7 m of free height over a surface no steeper than 45°. A bridge over a
   road is two floors.
 * Where the player gets to is spread from the scene's baked NavMesh over steps
-  and slopes, never through a wall or a fence. Without a NavMesh every such place
-  counts, roofs included, and a note says so.
+  and slopes, never through a wall or a fence. Without a NavMesh the ground is
+  what a player walks over without a break: the largest such piece and every
+  piece of at least a tenth of it. A roof no stairs lead to, the top of a kiosk
+  or a ledge is a small piece of its own and gets no probes; a note counts what
+  was left out.
+* A street filed like a room (an object named as a zone, `Area_0_0` under
+  `OutdoorArea`) is open ground, not a room: Project Settings ▸ Mesh Lab ▸ Light
+  Probes: Scene ▸ **Open Ground Container** names the objects whose zones are
+  streets. Such a zone is not offered as a room either.
 * A node every 8 m (the step above) on the world's grid gets a probe 0.5 m over
   the ground and one 2.5 m over it, lower under a canopy, per floor. A probe that
   would stand inside a model moves to the nearest free place of its cell.

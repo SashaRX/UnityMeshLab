@@ -17,6 +17,10 @@ namespace SashaRX.UnityMeshLab
         public float MaxSlope = 45f;
         // A NavMesh triangle marks the floor of its column within this height of it.
         public float NavMeshReach = 1f;
+        // Without a NavMesh the ground is told from roofs by walking: the floors a player gets between by steps form pieces,
+        // and a piece smaller than this share of the largest (a roof no stairs lead to, the top of a kiosk) is not reached.
+        // 0: every place with room to stand counts.
+        public float GroundShare = .1f;
         public long MaxColumns = 4_000_000;
 
         // The base lattice: one node every GridStep, a probe low over the ground and one above it.
@@ -250,7 +254,47 @@ namespace SashaRX.UnityMeshLab
             Seeded = _navMeshColumns > 0;
             if (Seeded && queue.Count == 0)
                 Notes.Add("The NavMesh of the region lies on no floor found by the colliders: nothing counts as reachable.");
+            var columnOf = new int[Spans.Length];
+            for (int column = 0; column < ColumnCount; column++)
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                    columnOf[i] = column;
+
             if (!Seeded)
+            {
+                ReachByWalking(colliders, columnOf, settings, cancel);
+                return;
+            }
+
+            ReachableCount = queue.Count;
+            Flood(colliders, columnOf, queue, null, 0, settings, cancel);
+        }
+
+        // Spreads from the floors in the queue to every floor a player steps to from them; piece (may be null) takes `id` for
+        // each floor reached. The number of floors gone through.
+        private int Flood(ProbeGeometryIndex colliders, int[] columnOf, Queue<int> queue, int[] piece, int id, ProbeOutdoorSettings settings, CancellationToken cancel)
+        {
+            int count = 0;
+            while (queue.Count > 0)
+            {
+                if ((++count & 0xFFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                int span = queue.Dequeue();
+                if (piece != null)
+                    piece[span] = id;
+                int column = columnOf[span], x = column % SizeX, z = column / SizeX;
+                if (x > 0) Spread(colliders, span, column, column - 1, settings, queue);
+                if (x < SizeX - 1) Spread(colliders, span, column, column + 1, settings, queue);
+                if (z > 0) Spread(colliders, span, column, column - SizeX, settings, queue);
+                if (z < SizeZ - 1) Spread(colliders, span, column, column + SizeX, settings, queue);
+            }
+            return count;
+        }
+
+        // No NavMesh: the floors joined by steps are pieces, and the ground is the largest of them with every piece of at least
+        // GroundShare of it. What is left out is a roof, the top of a thing, a ledge: floors no walk leads to.
+        private void ReachByWalking(ProbeGeometryIndex colliders, int[] columnOf, ProbeOutdoorSettings settings, CancellationToken cancel)
+        {
+            if (settings.GroundShare <= 0f)
             {
                 for (int i = 0; i < Spans.Length; i++)
                     Spans[i].reachable = true;
@@ -260,24 +304,36 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
-            var columnOf = new int[Spans.Length];
-            for (int column = 0; column < ColumnCount; column++)
-                for (int i = Start[column]; i < Start[column + 1]; i++)
-                    columnOf[i] = column;
-
-            ReachableCount = queue.Count;
-            int steps = 0;
-            while (queue.Count > 0)
+            var piece = new int[Spans.Length];
+            var sizes = new List<int>();
+            var queue = new Queue<int>();
+            for (int first = 0; first < Spans.Length; first++)
             {
-                if ((++steps & 0xFFF) == 0)
-                    cancel.ThrowIfCancellationRequested();
-                int span = queue.Dequeue();
-                int column = columnOf[span], x = column % SizeX, z = column / SizeX;
-                if (x > 0) Spread(colliders, span, column, column - 1, settings, queue);
-                if (x < SizeX - 1) Spread(colliders, span, column, column + 1, settings, queue);
-                if (z > 0) Spread(colliders, span, column, column - SizeX, settings, queue);
-                if (z < SizeZ - 1) Spread(colliders, span, column, column + SizeX, settings, queue);
+                if (Spans[first].reachable)
+                    continue;
+                Spans[first].reachable = true;
+                queue.Enqueue(first);
+                sizes.Add(Flood(colliders, columnOf, queue, piece, sizes.Count, settings, cancel));
             }
+            if (sizes.Count == 0)
+                return;
+
+            int largest = 0;
+            foreach (int size in sizes)
+                largest = Mathf.Max(largest, size);
+            float least = largest * Mathf.Min(1f, settings.GroundShare);
+            int leftPieces = 0, leftPlaces = 0;
+            foreach (int size in sizes)
+                if (size < least) leftPieces++;
+            ReachableCount = 0;
+            for (int i = 0; i < Spans.Length; i++)
+            {
+                Spans[i].reachable = sizes[piece[i]] >= least;
+                if (Spans[i].reachable) ReachableCount++;
+                else leftPlaces++;
+            }
+            Notes.Add("No NavMesh in the region: the ground is what a player walks over without a break, the largest such piece and every piece of at least "
+                + $"{settings.GroundShare:P0} of it. Left out as roofs, tops of things and ledges: {leftPieces} pieces, {leftPlaces} places.");
         }
 
         // Marks the floors under a NavMesh triangle, by the columns whose centre it covers.

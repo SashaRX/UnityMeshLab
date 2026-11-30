@@ -83,11 +83,21 @@ namespace SashaRX.UnityMeshLab
         public static Dictionary<string, Bounds> Zones(Scene scene, ProbeSceneRules rules)
         {
             var zones = new Dictionary<string, Bounds>();
+            foreach (var (zone, bounds) in ZoneBoxes(scene, rules))
+                if (!zones.ContainsKey(zone.name))
+                    zones[zone.name] = bounds;
+            return zones;
+        }
+
+        // The same per zone object: two buildings may each hold a zone of one name, and each has its own box.
+        public static List<(Transform zone, Bounds bounds)> ZoneBoxes(Scene scene, ProbeSceneRules rules)
+        {
+            var zones = new List<(Transform zone, Bounds bounds)>();
             foreach (var root in scene.GetRootGameObjects())
             {
                 foreach (var transform in root.GetComponentsInChildren<Transform>(false))
                 {
-                    if (!rules.IsZone(transform) || zones.ContainsKey(transform.name))
+                    if (!rules.IsZone(transform))
                         continue;
                     var all = transform.GetComponentsInChildren<MeshRenderer>(false).Where(renderer => renderer.enabled).ToArray();
                     var shell = all.Where(renderer => rules.IsArchitecture(renderer.transform, transform)).ToArray();
@@ -97,7 +107,7 @@ namespace SashaRX.UnityMeshLab
                     var bounds = renderers[0].bounds;
                     foreach (var renderer in renderers)
                         bounds.Encapsulate(renderer.bounds);
-                    zones[transform.name] = bounds;
+                    zones.Add((transform, bounds));
                 }
             }
             return zones;
