@@ -106,6 +106,15 @@ namespace SashaRX.UnityMeshLab
         public int Foreign => Refined != null ? Refined.Foreign : 0;
     }
 
+    // The open-space half of a result: the region and rooms taken from the hierarchy, the ground found, what was asked for.
+    internal sealed class ProbeOutdoorRun
+    {
+        public ProbeOutdoorScope Scope;
+        public ProbeOutdoorSurface Surface;
+        public ProbeOutdoorSettings Settings;
+        public int NavMeshTriangles;
+    }
+
     internal sealed class ProbeRunResult
     {
         public string ScenePath;
@@ -128,6 +137,8 @@ namespace SashaRX.UnityMeshLab
         // Room by room only: stopped before every room was calculated and checked on the final set.
         public bool Interrupted;
         public double Seconds;
+        // Set by a run of an open space, which has no zones, no voxel space and no layout: what it read and found instead.
+        public ProbeOutdoorRun Outdoor;
 
         public IEnumerable<ProbeCandidate> Accepted => Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted);
     }
@@ -138,6 +149,8 @@ namespace SashaRX.UnityMeshLab
     // voxel grid together are calculated one at a time, each with its neighbours' probes as context, and put together; the
     // neighbours a room saw were their candidates, not their final probes, so the assembled set is laid out once more room by
     // room (pass 2) and measured on the final set (pass 3). Script reloads are held off while it runs.
+    // A run made by Outdoor calculates the open space instead: the ground the player can stand on outside the rooms and the base
+    // lattice of probes over it, read and reported the same way.
     internal sealed class ProbeRun : IDisposable
     {
         private readonly Scene _scene;
@@ -147,6 +160,9 @@ namespace SashaRX.UnityMeshLab
         private readonly ProbeLayout.Tetrahedralizer _tetrahedralize;
         private readonly CancellationTokenSource _cancel = new CancellationTokenSource();
         private readonly System.Diagnostics.Stopwatch _watch = new System.Diagnostics.Stopwatch();
+        // An open-space run: its settings and the objects whose colliders make the region (none: the scene outside the rooms).
+        private ProbeOutdoorSettings _outdoor;
+        private Transform[] _within;
         private IEnumerator<string> _steps;
         private bool _locked;
         private bool _disposed;
@@ -161,6 +177,16 @@ namespace SashaRX.UnityMeshLab
             _zones = zones.ToArray();
             _tetrahedralize = tetrahedralize;
         }
+
+        // The open space of a scene instead of its rooms. within: the objects whose colliders make the region; none or null:
+        // every collider outside the rooms.
+        public static ProbeRun Outdoor(Scene scene, ProbeSceneRules rules, ProbeOutdoorSettings settings, IEnumerable<Transform> within,
+            ProbeLayout.Tetrahedralizer tetrahedralize) =>
+            new ProbeRun(scene, rules, new ProbeRunSettings(), Array.Empty<string>(), tetrahedralize)
+            {
+                _outdoor = settings.Copy(),
+                _within = within != null ? within.ToArray() : Array.Empty<Transform>(),
+            };
 
         // Null once the run is over, whatever the worker wrote last.
         public string Stage => Finished ? null : _stage;
@@ -262,6 +288,12 @@ namespace SashaRX.UnityMeshLab
 
         private IEnumerable<string> Steps()
         {
+            if (_outdoor != null)
+            {
+                foreach (string step in OutdoorSteps())
+                    yield return step;
+                yield break;
+            }
             var zones = ProbeSceneCapture.Zones(_scene, _rules);
             if (_zones.Length > 1 && !FitTogether(zones, _zones, _settings))
             {
@@ -284,6 +316,75 @@ namespace SashaRX.UnityMeshLab
             if (failure != null)
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
             Result = run.ToResult(_scene.path, _zones);
+        }
+
+        // The open space: the scene is read here, the ground and the lattice are worked out on a worker, the links between the
+        // probes come from Unity's tetrahedra. No coverage or leak check is made: a lattice has no rooms to keep apart.
+        private IEnumerable<string> OutdoorSteps()
+        {
+            yield return "reading the open space";
+            var settings = _outdoor;
+            var scope = ProbeOutdoorScope.Read(_scene, _rules, _within, settings);
+            var snapshot = ProbeSceneCapture.Capture(_scene, scope.Region, _rules);
+            var colliders = ProbeColliderCapture.Capture(_scene, scope.Region, _rules);
+            if (colliders.Triangles.Length == 0)
+                throw new InvalidOperationException("The colliders of the region are of a kind that is not read (terrain, wheel): there is no ground to stand on.");
+            var navMesh = ProbeNavMeshCapture.Capture(scope.Region);
+            var region = new ProbeBox(scope.Region.min, scope.Region.max);
+            var token = _cancel.Token;
+            var work = Task.Run(() =>
+            {
+                _stage = "triangles";
+                var triangles = snapshot.BuildTriangles(token);
+                // A scene of colliders alone has nothing a probe could be inside of.
+                var geometry = triangles.Length > 0 ? new ProbeGeometryIndex(triangles, token) : null;
+                _stage = "the ground the player can stand on";
+                var surface = ProbeOutdoorSurface.Build(new ProbeGeometryIndex(colliders.Triangles, token), region, navMesh, scope.Interiors, settings, token);
+                _stage = "the lattice of probes";
+                var candidates = ProbeOutdoorLattice.Generate(surface, geometry, settings, token);
+                return (geometry: geometry, surface: surface, candidates: candidates);
+            }, token);
+            while (!work.IsCompleted)
+                yield return null;
+            var found = work.GetAwaiter().GetResult();
+
+            yield return "links between the probes";
+            token.ThrowIfCancellationRequested();
+            var layout = new ProbeLayoutReport();
+            layout.Notes.Add($"Open space: the region is the box around {scope.From}, {scope.Region.size.x:0} × {scope.Region.size.z:0} m. "
+                + "The base lattice only: coverage and light from behind a wall are not checked.");
+            if (scope.InteriorNames.Count > 0)
+                layout.Notes.Add($"Rooms left to the interior calculation, no probes in their boxes: {scope.InteriorNames.Count}.");
+            layout.Notes.AddRange(found.surface.Notes);
+            if (colliders.Skipped > 0)
+                layout.Notes.Add($"Colliders of a kind that is not read (terrain, wheel): {colliders.Skipped}. Ground made of them is missing here.");
+            var accepted = found.candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToArray();
+            if (accepted.Length == 0)
+                layout.Notes.Add(found.surface.Spans.Length == 0 ? "No ground with room to stand was found under the region."
+                    : scope.Interiors.Count > 0 ? "Every place found lies in a room's box or cannot be reached. A room selected in the Hierarchy is taken as open space."
+                    : "No place of the region can be reached from the NavMesh.");
+            var edges = new List<(Vector3 a, Vector3 b)>();
+            if (accepted.Length >= 4)
+            {
+                _tetrahedralize(accepted, out var indices, out var positions);
+                var seen = new HashSet<(int, int)>();
+                for (int t = 0; t + 3 < indices.Length; t += 4)
+                    for (int i = 0; i < 4; i++)
+                        for (int j = i + 1; j < 4; j++)
+                        {
+                            int a = Math.Min(indices[t + i], indices[t + j]), b = Math.Max(indices[t + i], indices[t + j]);
+                            if (seen.Add((a, b)))
+                                edges.Add((positions[a], positions[b]));
+                        }
+                layout.Tetrahedra = indices.Length / 4;
+            }
+
+            Result = new ProbeRunResult
+            {
+                ScenePath = _scene.path, Zones = _zones, Geometry = found.geometry, Sources = snapshot.Sources, Colliders = colliders,
+                Candidates = found.candidates, Layout = layout, Edges = edges,
+                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = navMesh.Count },
+            };
         }
 
         // What a run reads from the scene: the zones' region, the geometry and the colliders in it.

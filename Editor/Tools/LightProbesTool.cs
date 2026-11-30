@@ -48,13 +48,15 @@ namespace SashaRX.UnityMeshLab
             public bool showInScene = true, showLinks = true, compareReference;
             public bool onlyReferenceZones, showSettings, showDraft;
             public string zoneFilter = "";
+            // Open space: metres between the nodes of the lattice.
+            public float outdoorStep = new ProbeOutdoorSettings().GridStep;
 
             public bool IsDefault()
             {
                 var fresh = new State();
                 return pose == fresh.pose && Mathf.Approximately(cellSize, fresh.cellSize) && Mathf.Approximately(margin, fresh.margin)
                     && Mathf.Approximately(proxyMaxSize, fresh.proxyMaxSize) && Mathf.Approximately(minSpacing, fresh.minSpacing)
-                    && Mathf.Approximately(redundancyError, fresh.redundancyError);
+                    && Mathf.Approximately(redundancyError, fresh.redundancyError) && Mathf.Approximately(outdoorStep, fresh.outdoorStep);
             }
 
             public void ResetSettings()
@@ -68,6 +70,7 @@ namespace SashaRX.UnityMeshLab
                 proxyMaxSize = fresh.proxyMaxSize;
                 minSpacing = fresh.minSpacing;
                 redundancyError = fresh.redundancyError;
+                outdoorStep = fresh.outdoorStep;
             }
 
             public ProbeRunSettings RunSettings()
@@ -227,6 +230,29 @@ namespace SashaRX.UnityMeshLab
             Updates(Tick, true);
         }
 
+        // The open space of the scene: the selected objects' colliders make the region, or every collider outside the rooms.
+        void StartOutdoorRun()
+        {
+            if (!active || run != null)
+                return;
+            string blocked = ProbeRun.Blocked();
+            if (blocked != null)
+            {
+                SetStatus(blocked, true);
+                return;
+            }
+            var scene = SceneManager.GetActiveScene();
+            SetResult(null);
+            SetStatus("", false);
+            runScene = scene;
+            sceneChanged = false;
+            // The interiors' settings do not apply: the report names the open space's own.
+            runSettings = null;
+            run = ProbeRun.Outdoor(scene, Rules, new ProbeOutdoorSettings { GridStep = Mathf.Max(1f, state.outdoorStep) },
+                Selection.transforms.Where(transform => transform.gameObject.scene == scene), Lightmapping.Tetrahedralize);
+            Updates(Tick, true);
+        }
+
         // One step of the run per editor update; the window is repainted a few times a second for the stage and the clock.
         void Tick()
         {
@@ -326,7 +352,8 @@ namespace SashaRX.UnityMeshLab
             DrawToolbar(running);
             DrawStatus(running);
             scroll = EditorGUILayout.BeginScrollView(scroll);
-            EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. The scene is changed only when the draft is written.",
+            EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. "
+                + "Open Space calculates the ground outside the rooms instead. The scene is changed only when the draft is written.",
                 EditorStyles.wordWrappedMiniLabel);
             DrawZones();
             if (result != null && !running)
@@ -345,6 +372,13 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (GUILayout.Button(new GUIContent("Calculate", "Calculate the ticked rooms. The scene is not changed."), EditorStyles.toolbarButton))
                         Later(StartRun);
+                }
+                using (new EditorGUI.DisabledScope(running))
+                {
+                    if (GUILayout.Button(new GUIContent("Open Space", "Calculate the probes of the open space: a lattice over the ground the player can stand on, outside the rooms. "
+                        + "The region is the box around the colliders of the objects selected in the Hierarchy, or around every collider outside the rooms when nothing is selected. "
+                        + "The scene is not changed."), EditorStyles.toolbarButton))
+                        Later(StartOutdoorRun);
                 }
                 using (new EditorGUI.DisabledScope(!running))
                 {
@@ -464,6 +498,8 @@ namespace SashaRX.UnityMeshLab
                 state.cellSize, .025f, .2f);
             state.margin = EditorGUILayout.Slider(new GUIContent("Margin around rooms, m",
                 "How much of the neighbouring rooms is taken in: their probes are needed to check that light does not leak through walls"), state.margin, 0f, 4f);
+            state.outdoorStep = EditorGUILayout.Slider(new GUIContent("Open space: probe step, m",
+                "Metres between the nodes of the open space's lattice; each node has a probe low over the ground and one over the player's head"), state.outdoorStep, 2f, 32f);
             EditorGUI.indentLevel--;
             EditorGUIUtility.labelWidth = labelWidth;
             using (new EditorGUI.DisabledScope(state.IsDefault()))
@@ -486,8 +522,11 @@ namespace SashaRX.UnityMeshLab
             {
                 GUILayout.Label($"Result: {MeshValidation.Plural(roleCounts.Sum(), "probe", "probes")}", EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
                 GUILayout.Space(8f);
-                for (int role = 0; role < (int)ProbeRole.Manual; role++)
+                for (int role = 0; role < roleCounts.Length; role++)
                 {
+                    // A role no calculation of rooms gives is named only when the result has it.
+                    if (role >= (int)ProbeRole.Manual && roleCounts[role] == 0)
+                        continue;
                     var rect = GUILayoutUtility.GetRect(12f, 12f, GUILayout.Width(12f), GUILayout.Height(EditorGUIUtility.singleLineHeight));
                     EditorGUI.DrawRect(new Rect(rect.x, rect.y + 3f, 12f, 12f), RoleColors[role]);
                     GUILayout.Label(new GUIContent($"{RoleShort[role]} {roleCounts[role]}", RoleNames[role]), GUILayout.ExpandWidth(false));
@@ -549,6 +588,12 @@ namespace SashaRX.UnityMeshLab
         // Problem places by room, folded by default: a line per room and one button that walks the camera through its places.
         void DrawProblems()
         {
+            string notChecked = ProbeResultSummary.Unchecked(result);
+            if (notChecked != null)
+            {
+                EditorGUILayout.LabelField(notChecked, EditorStyles.wordWrappedMiniLabel);
+                return;
+            }
             if (problems.Count == 0 && roomNotes.Count == 0)
             {
                 EditorGUILayout.LabelField("No problems: every place the player can be at is inside the probes and no light from behind a wall is mixed in.",
@@ -723,7 +768,8 @@ namespace SashaRX.UnityMeshLab
             EditorGUI.indentLevel++;
             if (!DebugHasSpace)
             {
-                EditorGUILayout.LabelField("The rooms were calculated one at a time: there is no one voxel grid to show. The numbers below are of the whole run.",
+                EditorGUILayout.LabelField(result.Outdoor != null ? "An open space is not voxelised: there is no grid to show. The numbers below are of the run."
+                    : "The rooms were calculated one at a time: there is no one voxel grid to show. The numbers below are of the whole run.",
                     EditorStyles.wordWrappedMiniLabel);
             }
             else
@@ -1174,14 +1220,15 @@ namespace SashaRX.UnityMeshLab
         bool ShowsDraft => draft != null && (draft.probes.Count > 0 ? state.showDraft || result == null : editDraft);
 
         bool CanTakeResult => run == null && result != null && draft != null && runScene == SceneManager.GetActiveScene()
-            && draft.scenePath == runScene.path && result.Accepted.Any();
+            // An open space that came out empty is taken too: it clears the lattice of a calculation before it.
+            && draft.scenePath == runScene.path && (result.Accepted.Any() || result.Outdoor != null);
 
         void TakeResultIntoDraft()
         {
             if (!CanTakeResult)
                 return;
             Undo.RecordObject(draft, "Take the result into the draft");
-            int taken = draft.TakeResult(result.Accepted);
+            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null);
             draftSelection.Clear();
             state.showDraft = true;
             SetDraftMessage($"{MeshValidation.Plural(taken, "probe", "probes")} taken from the calculation; your edits are kept.", false);

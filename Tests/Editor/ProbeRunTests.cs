@@ -129,6 +129,105 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // Ground 37 m wide (a collider alone, under no room) and a hut 6 m wide filed as a room, standing on a node of the lattice.
+        // Neither has an edge on a column's centre line.
+        private Transform OpenGround(out Bounds hut)
+        {
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            var ground = Track(new GameObject("Ground_Test"));
+            ground.transform.position = origin + new Vector3(20f, -.5f, 20f);
+            ground.AddComponent<BoxCollider>().size = new Vector3(37.2f, 1f, 37.2f);
+
+            var zone = Track(new GameObject("Area_Hut"));
+            var shell = new GameObject("StaticModules");
+            shell.transform.SetParent(zone.transform, false);
+            var walls = new GameObject("Hut");
+            walls.transform.SetParent(shell.transform, false);
+            walls.transform.position = origin + new Vector3(16.1f, 1.5f, 16.1f);
+            var size = new Vector3(6f, 3f, 6f);
+            var mesh = Track(new Mesh { name = "Hut" });
+            var corners = Enumerable.Range(0, 8).Select(i => Vector3.Scale(size * .5f, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1))).ToList();
+            mesh.SetVertices(corners);
+            mesh.SetTriangles(new[] { 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6 }, 0);
+            mesh.RecalculateBounds();
+            walls.AddComponent<MeshFilter>().sharedMesh = mesh;
+            walls.AddComponent<MeshRenderer>().sharedMaterial = _material;
+            walls.AddComponent<BoxCollider>().size = size;
+            Physics.SyncTransforms();
+            hut = new Bounds(walls.transform.position, size);
+            return zone.transform;
+        }
+
+        [Test]
+        public void OpenSpaceIsTheGroundOutsideTheRoomsWithALatticeOverIt()
+        {
+            OpenGround(out var hut);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            using (var run = ProbeRun.Outdoor(scene, new ProbeSceneRules(), new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var result = run.Result;
+                Assert.IsNotNull(result);
+                Assert.IsNull(result.Analysis);
+                Assert.IsNull(result.Rooms);
+                Assert.IsNotNull(result.Outdoor);
+                CollectionAssert.AreEqual(new[] { "Area_Hut" }, result.Outdoor.Scope.InteriorNames);
+                StringAssert.Contains("under no room", result.Outdoor.Scope.From);
+                // A node every 8 m, six by six with the ground's rim; the one under the hut moves out to the ground beside it.
+                // A low and a high probe each, and none in the room's box.
+                var accepted = result.Accepted.ToList();
+                Assert.IsTrue(accepted.All(candidate => ProbeResultSummary.RoleOf(candidate.purpose) == ProbeRole.Outdoor));
+                var inside = hut;
+                inside.Expand(.01f);
+                Assert.IsFalse(accepted.Any(candidate => inside.Contains(candidate.position)));
+                float ground = World.MultiplyPoint3x4(Vector3.zero).y;
+                Assert.AreEqual(72, accepted.Count(candidate => candidate.position.y < ground + 3f));
+                Assert.IsNotEmpty(result.Edges);
+                Assert.IsNotEmpty(result.Layout.Notes);
+                Assert.IsNotNull(ProbeResultSummary.Unchecked(result));
+                // The report and the numbers word a result without rooms.
+                Assert.IsTrue(ProbeRunReport.Lines(result, null).Any(line => line.StartsWith("open space")));
+                Assert.IsTrue(ProbeDebugView.Stats(result).Any(line => line.StartsWith("Columns")));
+            }
+        }
+
+        [Test]
+        public void OpenSpaceOfTheSelectedObjectsTakesARoomAsOpen()
+        {
+            var zone = OpenGround(out var hut);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            using (var run = ProbeRun.Outdoor(scene, new ProbeSceneRules(), new ProbeOutdoorSettings(), new[] { zone }, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var scope = run.Result.Outdoor.Scope;
+                StringAssert.Contains("selected", scope.From);
+                Assert.IsEmpty(scope.InteriorNames);
+                Assert.AreEqual(hut.size.x, scope.Region.size.x, .01f);
+                // The hut's roof is the only ground of the region: the node over it gets its probes.
+                Assert.AreEqual(2, run.Result.Accepted.Count());
+                Assert.IsTrue(run.Result.Accepted.All(candidate => candidate.position.y > hut.max.y));
+            }
+        }
+
+        [Test]
+        public void OpenSpaceWithoutACollisionToStandOnIsAnError()
+        {
+            var empty = Track(new GameObject("Nothing_Test"));
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("no collider"));
+            using (var run = ProbeRun.Outdoor(scene, new ProbeSceneRules(), new ProbeOutdoorSettings(), new[] { empty.transform }, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                StringAssert.Contains("no collider", run.Error);
+                Assert.IsNull(run.Result);
+            }
+        }
+
         [Test]
         public void AGridOverTheLimitSaysSoByItsType()
         {

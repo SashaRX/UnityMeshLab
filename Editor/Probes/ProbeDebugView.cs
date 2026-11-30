@@ -148,11 +148,24 @@ namespace SashaRX.UnityMeshLab
                         + $"{portal.localBounds.size.x:0.00}×{portal.localBounds.size.y:0.00}×{portal.localBounds.size.z:0.00} m");
             }
 
+            var outdoor = result.Outdoor;
+            if (outdoor != null)
+            {
+                var surface = outdoor.Surface;
+                var size = outdoor.Scope.Region.size;
+                lines.Add($"Open space: region {size.x:0.#}×{size.y:0.#}×{size.z:0.#} m around {outdoor.Scope.From}; {outdoor.Scope.Colliders} colliders make it");
+                lines.Add($"Columns {surface.SizeX}×{surface.SizeZ} of {surface.ColumnSize * 100f:0.#} cm; places with room to stand {surface.Spans.Length:N0}, "
+                    + $"the player gets to {surface.ReachableCount:N0}; NavMesh triangles {outdoor.NavMeshTriangles:N0}{(surface.Seeded ? "" : " (none on the region: every place counts)")}");
+                lines.Add($"Rooms left to the interior calculation: {outdoor.Scope.InteriorNames.Count}"
+                    + (outdoor.Scope.InteriorNames.Count > 0 ? $" ({string.Join(", ", outdoor.Scope.InteriorNames.Take(12))}{(outdoor.Scope.InteriorNames.Count > 12 ? ", …" : "")})" : ""));
+                lines.Add($"Lattice: a node every {outdoor.Settings.GridStep:0.##} m, probes {outdoor.Settings.LowHeight:0.##} m and {outdoor.Settings.HighHeight:0.##} m over the ground");
+            }
+
             var candidates = result.Candidates;
             lines.Add($"Candidates: {candidates.Count}; accepted {Count(candidates, ProbeCandidateStatus.Accepted)}, rejected {Count(candidates, ProbeCandidateStatus.Rejected)}, "
                 + $"ambiguous {Count(candidates, ProbeCandidateStatus.Ambiguous)}, neighbours' context {Count(candidates, ProbeCandidateStatus.Context)}");
             var layout = result.Layout;
-            if (layout != null)
+            if (layout != null && outdoor == null)
             {
                 lines.Add($"Layout: merged {layout.Merged}, added for coverage {layout.AddedCoverage}, for isolation {layout.AddedIsolation} ({layout.Iterations} iterations), "
                     + $"redundant removed {layout.Thinned}, from rows and clusters {layout.Optimized}");
