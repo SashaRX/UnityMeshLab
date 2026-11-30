@@ -970,6 +970,22 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // A draft waiting for its file or already on disk at this scene path.
+        static bool HasDraftAt(string path) =>
+            WaitingAt(path) != null || System.IO.File.Exists(ProbeDraft.PathFor(ProbeDraft.Folder, path));
+
+        // The draft that goes to a scene's new path: its own copy of one still waiting for the old path's file,
+        // the one held, or the old path's file.
+        static ProbeDraft DraftFollowing(ProbeDraft held, ProbeDraft pending, string previous)
+        {
+            if (pending == null)
+                return held != null ? held : ProbeDraft.Load(previous);
+            // A and B must retry independent snapshots, including edits made to B after this save.
+            var copy = UnityEngine.Object.Instantiate(pending);
+            copy.hideFlags = HideFlags.DontSave;
+            return copy;
+        }
+
         static void OnSceneSaved(Scene scene)
         {
             string path = scene.path;
@@ -987,8 +1003,7 @@ namespace SashaRX.UnityMeshLab
                     SaveDraft(source);
             }
             var pendingSource = WaitingAt(previous);
-            if (!string.IsNullOrEmpty(previous) &&
-                (WaitingAt(path) != null || System.IO.File.Exists(ProbeDraft.PathFor(ProbeDraft.Folder, path))))
+            if (!string.IsNullOrEmpty(previous) && HasDraftAt(path))
             {
                 // B already has a draft. Leave both files in place and select B on the next draw.
                 SetViewedDraft(views, null);
@@ -997,15 +1012,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
-            if (pendingSource != null)
-            {
-                // A and B must retry independent snapshots, including edits made to B after this save.
-                source = UnityEngine.Object.Instantiate(pendingSource);
-                source.hideFlags = HideFlags.DontSave;
-            }
-            else if (source == null)
-                source = ProbeDraft.Load(previous);
-
+            source = DraftFollowing(source, pendingSource, previous);
             source.scenePath = path;
             firstWrites.Add(source);
             SetViewedDraft(views, source);
@@ -1046,7 +1053,10 @@ namespace SashaRX.UnityMeshLab
             if (!string.IsNullOrEmpty(path))
                 return Viewing(scene).FirstOrDefault()?.draft ?? WaitingAt(path) ?? ProbeDraft.Load(path);
             if (!untitledDrafts.TryGetValue(scene, out var held))
-                untitledDrafts.Add(scene, held = ProbeDraft.Create(path));
+            {
+                held = ProbeDraft.Create(path);
+                untitledDrafts.Add(scene, held);
+            }
             return held;
         }
 
