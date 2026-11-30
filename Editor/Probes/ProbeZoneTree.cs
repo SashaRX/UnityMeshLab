@@ -10,7 +10,8 @@ namespace SashaRX.UnityMeshLab
     internal sealed class ProbeZoneNode
     {
         public string name;
-        // The names from the scene root down to this node, joined by '/': what a folded group is remembered by.
+        // The names from the scene root down to this node, joined by '/' (a '/' or a backslash in a name escaped by a backslash, so two
+        // nodes never share it): what a folded group is remembered by.
         public string path;
         // The room's name when this object is a room, else null. A room may also hold rooms.
         public string zone;
@@ -30,7 +31,8 @@ namespace SashaRX.UnityMeshLab
                 ProbeZoneNode node = null;
                 foreach (string name in ancestors.Append(zone))
                 {
-                    path = path == null ? name : path + "/" + name;
+                    string part = Escape(name);
+                    path = path == null ? part : path + "/" + part;
                     string key = path;
                     node = level.Find(candidate => candidate.path == key);
                     if (node == null)
@@ -45,6 +47,8 @@ namespace SashaRX.UnityMeshLab
             }
             return roots;
         }
+
+        static string Escape(string name) => name.Replace("\\", "\\\\").Replace("/", "\\/");
 
         // The rooms of a node and of everything under it, each once.
         public static List<string> ZonesUnder(ProbeZoneNode node)

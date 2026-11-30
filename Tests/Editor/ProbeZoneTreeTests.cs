@@ -53,6 +53,23 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ASlashInANameNeverMakesTwoGroupsOne()
+        {
+            var roots = ProbeZoneTree.Build(new (IReadOnlyList<string>, string)[]
+            {
+                (new[] { "A/B" }, "Area_1"),
+                (new[] { "A", "B" }, "Area_2"),
+            });
+            Assert.AreEqual(2, roots.Count);
+            var slashed = roots[0];
+            var nested = roots[1].children[0];
+            Assert.AreNotEqual(slashed.path, nested.path);
+            var rows = ProbeZoneTree.Rows(roots, node => node.path == slashed.path);
+            Assert.IsFalse(rows.Any(row => row.node.zone == "Area_1"));
+            Assert.IsTrue(rows.Any(row => row.node.zone == "Area_2"), "folding A/B leaves A > B open");
+        }
+
+        [Test]
         public void AFoldedGroupHidesItsRows()
         {
             var roots = Sample();
