@@ -34,7 +34,10 @@ namespace SashaRX.UnityMeshLab
         static readonly Color[] RoleColors = { new Color(.25f, .9f, .35f), new Color(1f, .6f, .1f), new Color(.35f, .75f, 1f), Color.white, new Color(1f, .35f, 1f), new Color(.95f, .9f, .3f) };
 
         const string PreferencesSection = "LightProbes";
-        const float RowHeight = 20f, ZoneListMaxHeight = 220f;
+        const float RowHeight = 20f;
+        // The room list's height, dragged by the splitter under it and kept between sessions.
+        const string ZoneListHeightPref = "SashaRX.UnityMeshLab.LightProbes.ZoneListHeight";
+        internal const float ZoneListDefaultHeight = 220f, ZoneListMinHeight = 60f, ZoneListMaxHeight = 1600f, ZoneSplitterHeight = 6f;
 
         // What the tab remembers between sessions, per project.
         [Serializable]
@@ -49,6 +52,8 @@ namespace SashaRX.UnityMeshLab
             public bool showInScene = true, showLinks = true, compareReference;
             public bool onlyReferenceZones, showSettings, showDraft;
             public string zoneFilter = "";
+            // Groups of the room list folded by hand, by their path in the Hierarchy.
+            public List<string> foldedZoneGroups = new List<string>();
             // Open space: metres between the nodes of the lattice.
             public float outdoorStep = new ProbeOutdoorSettings().GridStep;
             // Open space: more probes at the edge of what is overhead and by the ways into rooms.
@@ -97,6 +102,7 @@ namespace SashaRX.UnityMeshLab
         readonly Dictionary<string, int> cursor = new Dictionary<string, int>(StringComparer.Ordinal);
         Dictionary<string, Bounds> zones;
         Dictionary<string, int> zoneReference;
+        List<ProbeZoneNode> zoneTree;
         Scene zonesScene;
         ProbeRun run;
         ProbeRunResult result;
@@ -115,6 +121,7 @@ namespace SashaRX.UnityMeshLab
         int selected = -1;
         double lastRepaint;
         Vector2 scroll, zoneScroll;
+        float zoneListHeight = -1f, zoneDragStartY, zoneDragStartHeight;
 
         public string ToolName => "Light Probes";
         public string ToolId => "light_probes";
@@ -167,6 +174,7 @@ namespace SashaRX.UnityMeshLab
         {
             zones = null;
             zoneReference = null;
+            zoneTree = null;
             RequestRepaint?.Invoke();
         }
 
@@ -338,6 +346,7 @@ namespace SashaRX.UnityMeshLab
             var found = ProbeSceneCapture.Zones(scene, rules);
             var reference = ProbeSceneCapture.ReferencePoints(scene, rules);
             zoneReference = found.ToDictionary(pair => pair.Key, pair => reference.Count(pair.Value.Contains));
+            zoneTree = ProbeZoneTree.Build(Chains(ProbeSceneCapture.ZoneBoxes(scene, rules).Select(box => box.zone)));
             zonesScene = scene;
             zones = found;
             return zones;
@@ -441,40 +450,151 @@ namespace SashaRX.UnityMeshLab
             state.onlyReferenceZones = EditorGUILayout.ToggleLeft(new GUIContent($"Only rooms with hand-placed probes (under {rules.referenceRoot})",
                 "Rooms where probes were placed by hand: there the result can be compared with them"), state.onlyReferenceZones);
 
-            // As many columns as the width takes, each as wide as the longest name, filled top to bottom: sorted names read down.
-            var shown = Shown(all);
-            var labels = shown.Select(zone => zoneReference[zone] > 0
-                ? new GUIContent($"{zone} ({zoneReference[zone]})", $"{zone}: {zoneReference[zone]} hand-placed probes") : new GUIContent(zone, zone)).ToList();
-            float longest = labels.Count == 0 ? 100f : labels.Max(label => EditorStyles.label.CalcSize(label).x) + 28f;
-            float available = EditorGUIUtility.currentViewWidth - 26f;
-            int columns = Mathf.Clamp(Mathf.FloorToInt(available / longest), 1, Mathf.Max(1, shown.Count));
-            float columnWidth = available / columns;
-            int rows = Mathf.Max(1, Mathf.CeilToInt(shown.Count / (float)columns));
-            zoneScroll = EditorGUILayout.BeginScrollView(zoneScroll, GUILayout.Height(Mathf.Min(RowHeight * rows + 6f, ZoneListMaxHeight)));
-            using (new EditorGUILayout.HorizontalScope())
+            // Like the Hierarchy: each room under the objects that hold it; a search unfolds everything it keeps.
+            bool filtered = !string.IsNullOrEmpty(state.zoneFilter) || state.onlyReferenceZones;
+            var tree = filtered ? ProbeZoneTree.Filter(zoneTree, ShownZone) : zoneTree;
+            var rows = ProbeZoneTree.Rows(tree, node => !filtered && state.foldedZoneGroups.Contains(node.path));
+            if (rows.Count == 0)
             {
-                for (int column = 0; column < columns; column++)
+                EditorGUILayout.HelpBox("No room matches the search.", MessageType.None);
+                return;
+            }
+            float content = RowHeight * rows.Count + 4f;
+            float height = ZoneListShownHeight(ZoneListHeight, content);
+            zoneScroll = EditorGUILayout.BeginScrollView(zoneScroll, GUIStyle.none, GUI.skin.verticalScrollbar, GUILayout.Height(height));
+            foreach (var (node, depth) in rows)
+                DrawZoneRow(node, depth, filtered);
+            EditorGUILayout.EndScrollView();
+            DrawZoneSplitter(height, content);
+        }
+
+        // The objects from the scene root down to each zone, each with its name and identity: its GlobalObjectId, which stays
+        // with the object when siblings are reordered and over a restart, read for all of them in one call. An object of a
+        // scene never saved has none yet; its place among its siblings stands in until the scene is saved.
+        static List<IReadOnlyList<(string name, string identity)>> Chains(IEnumerable<Transform> zones)
+        {
+            var chains = zones.Select(zone =>
+            {
+                var chain = new List<Transform>();
+                for (var current = zone; current != null; current = current.parent)
+                    chain.Add(current);
+                chain.Reverse();
+                return chain;
+            }).ToList();
+            var objects = chains.SelectMany(chain => chain).Distinct().ToArray();
+            var ids = new GlobalObjectId[objects.Length];
+            GlobalObjectId.GetGlobalObjectIdsSlow(objects.Select(transform => (UnityEngine.Object)transform.gameObject).ToArray(), ids);
+            var identity = new Dictionary<Transform, string>();
+            for (int i = 0; i < objects.Length; i++)
+                identity[objects[i]] = ids[i].identifierType != 0 && ids[i].targetObjectId != 0
+                    ? ids[i].ToString() : "#" + objects[i].GetSiblingIndex();
+            return chains.Select(chain => (IReadOnlyList<(string name, string identity)>)chain
+                .Select(transform => (transform.name, identity[transform])).ToList()).ToList();
+        }
+
+        bool ShownZone(string name) =>
+            (string.IsNullOrEmpty(state.zoneFilter) || name.IndexOf(state.zoneFilter, StringComparison.OrdinalIgnoreCase) >= 0)
+            && (!state.onlyReferenceZones || zoneReference[name] > 0);
+
+        // One row: the fold arrow of a group, then a tick for the room, or for every room under a group.
+        void DrawZoneRow(ProbeZoneNode node, int depth, bool filtered)
+        {
+            var row = GUILayoutUtility.GetRect(0f, RowHeight, GUILayout.ExpandWidth(true));
+            float indent = 4f + depth * 14f;
+            if (node.children.Count > 0)
+            {
+                bool folded = !filtered && state.foldedZoneGroups.Contains(node.path);
+                using (new EditorGUI.DisabledScope(filtered))
                 {
-                    using (new EditorGUILayout.VerticalScope(GUILayout.Width(columnWidth)))
+                    bool open = EditorGUI.Foldout(new Rect(row.x + indent, row.y, 14f, row.height), !folded, GUIContent.none, true);
+                    if (open == folded)
                     {
-                        for (int row = 0; row < rows && column * rows + row < shown.Count; row++)
-                        {
-                            int i = column * rows + row;
-                            bool ticked = state.zones.Contains(shown[i]);
-                            if (EditorGUILayout.ToggleLeft(labels[i], ticked, GUILayout.Width(columnWidth - 4f)) == ticked)
-                                continue;
-                            if (ticked) state.zones.Remove(shown[i]);
-                            else state.zones.Add(shown[i]);
-                        }
+                        if (open) state.foldedZoneGroups.Remove(node.path);
+                        else state.foldedZoneGroups.Add(node.path);
                     }
                 }
             }
-            EditorGUILayout.EndScrollView();
+            var tick = new Rect(row.x + indent + 14f, row.y, Mathf.Max(0f, row.width - indent - 14f), row.height);
+            if (node.zone != null && node.children.Count == 0)
+            {
+                int count = zoneReference[node.zone];
+                var label = count > 0 ? new GUIContent($"{node.zone} ({count})", $"{node.zone}: {count} hand-placed probes") : new GUIContent(node.zone, node.label);
+                bool ticked = state.zones.Contains(node.zone);
+                if (EditorGUI.ToggleLeft(tick, label, ticked) == ticked)
+                    return;
+                if (ticked) state.zones.Remove(node.zone);
+                else state.zones.Add(node.zone);
+                return;
+            }
+            // A group: ticked when all its rooms are, mixed when some are. Ticking it ticks the rooms the search shows.
+            var under = ProbeZoneTree.ZonesUnder(node);
+            int tickedCount = under.Count(state.zones.Contains);
+            bool all = tickedCount == under.Count;
+            string text = node.zone != null ? $"{node.name} (room, {tickedCount}/{under.Count})" : $"{node.name} ({tickedCount}/{under.Count})";
+            EditorGUI.showMixedValue = tickedCount > 0 && !all;
+            bool now = EditorGUI.ToggleLeft(tick, new GUIContent(text, node.label), all, EditorStyles.boldLabel);
+            EditorGUI.showMixedValue = false;
+            if (now == all)
+                return;
+            foreach (string zone in under)
+            {
+                if (!now) state.zones.Remove(zone);
+                else if (!state.zones.Contains(zone)) state.zones.Add(zone);
+            }
+        }
+
+        float ZoneListHeight
+        {
+            get
+            {
+                if (zoneListHeight < 0f)
+                    zoneListHeight = ClampZoneListHeight(EditorPrefs.GetFloat(ZoneListHeightPref, ZoneListDefaultHeight));
+                return zoneListHeight;
+            }
+        }
+
+        internal static float ClampZoneListHeight(float requested) => Mathf.Clamp(requested, ZoneListMinHeight, ZoneListMaxHeight);
+
+        // A short list takes only its own height; a longer one the height the splitter was left at.
+        internal static float ZoneListShownHeight(float chosen, float content) => Mathf.Min(content, ClampZoneListHeight(chosen));
+
+        // The line under the room list: dragged up or down, it sets the list's height.
+        void DrawZoneSplitter(float shown, float content)
+        {
+            var rect = GUILayoutUtility.GetRect(0f, ZoneSplitterHeight, GUILayout.ExpandWidth(true));
+            int id = GUIUtility.GetControlID(FocusType.Passive);
+            var e = Event.current;
+            bool dragging = GUIUtility.hotControl == id;
+            if (e.type == EventType.Repaint)
+            {
+                var line = new Rect(rect.x, rect.y + rect.height * .5f - 1f, rect.width, 2f);
+                EditorGUI.DrawRect(line, dragging ? new Color(.35f, .55f, .9f) : new Color(0f, 0f, 0f, .35f));
+            }
+            EditorGUIUtility.AddCursorRect(rect, MouseCursor.ResizeVertical);
+            switch (e.GetTypeForControl(id))
+            {
+                case EventType.MouseDown when e.button == 0 && rect.Contains(e.mousePosition):
+                    GUIUtility.hotControl = id;
+                    zoneDragStartY = e.mousePosition.y;
+                    zoneDragStartHeight = shown;
+                    e.Use();
+                    break;
+                case EventType.MouseDrag when dragging:
+                    // Not past the end of the list: the splitter stays under the mouse.
+                    zoneListHeight = ClampZoneListHeight(Mathf.Min(zoneDragStartHeight + e.mousePosition.y - zoneDragStartY, Mathf.Max(content, ZoneListMinHeight)));
+                    e.Use();
+                    RequestRepaint?.Invoke();
+                    break;
+                case EventType.MouseUp when dragging:
+                    GUIUtility.hotControl = 0;
+                    EditorPrefs.SetFloat(ZoneListHeightPref, ZoneListHeight);
+                    e.Use();
+                    break;
+            }
         }
 
         List<string> Shown(Dictionary<string, Bounds> all) => all.Keys
-            .Where(name => string.IsNullOrEmpty(state.zoneFilter) || name.IndexOf(state.zoneFilter, StringComparison.OrdinalIgnoreCase) >= 0)
-            .Where(name => !state.onlyReferenceZones || zoneReference[name] > 0)
+            .Where(ShownZone)
             .OrderBy(name => name, StringComparer.Ordinal).ToList();
 
         void DrawSettings()
