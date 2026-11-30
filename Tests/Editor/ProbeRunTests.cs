@@ -238,8 +238,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 CollectionAssert.AreEqual(new[] { "Area_Hut", "Area_Hut" }, scope.InteriorNames);
                 StringAssert.Contains("under no room", scope.From);
                 var accepted = run.Result.Accepted.ToList();
-                float level = World.MultiplyPoint3x4(Vector3.zero).y;
-                Assert.Greater(accepted.Count(candidate => candidate.position.y < level + 3f), 60);
+                float floor = World.MultiplyPoint3x4(Vector3.zero).y;
+                Assert.Greater(accepted.Count(candidate => candidate.position.y < floor + 3f), 60);
                 hut.Expand(.01f);
                 other.Expand(.01f);
                 Assert.IsFalse(accepted.Any(candidate => hut.Contains(candidate.position) || other.Contains(candidate.position)));
