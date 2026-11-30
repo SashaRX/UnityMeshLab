@@ -1467,6 +1467,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     dark = BakedProbeCheck.Run(probes.positions, probes.bakedProbes, Lightmapping.Tetrahedralize);
                     BakedProbeCheck.MapToGroups(dark);
+                    // The findings are this bake's: the next one drops them.
+                    Bakes(OnBaked, true);
                     SceneView.RepaintAll();
                 }
             }
