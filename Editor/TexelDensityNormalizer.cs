@@ -239,7 +239,10 @@ namespace SashaRX.UnityMeshLab
         /// The scale a shell may take, from its edges. Each triangle edge has a ratio of its 3D
         /// length to its UV length; times the square root of the density that ratio is the scale
         /// at which the edge is as long in UV as the density asks. No UV edge should end longer
-        /// than twice that: the scale is at most twice the low tenth of the edges' scales. There
+        /// than twice that: the scale is at most twice the least of the edges' scales, so one
+        /// stretched edge (a spike out of a round shell) is held too. An edge far shorter in 3D
+        /// than the shell's others (under a thousandth of the median: a face collapsed to a
+        /// point) is not measured, or a degenerate face would shrink its whole shell. There
         /// is no lower bound from the edges: the area already gives the density, and an edge
         /// bound above it would grow the shell past the coverage budget (a triangle with long
         /// edges and no width).
@@ -257,7 +260,26 @@ namespace SashaRX.UnityMeshLab
             lo = scaleMin;
             hi = scaleMax;
             if (shell?.faceIndices == null || shell.faceIndices.Count == 0 || !(densityTarget > 0)) return;
-            var ratios = new List<double>(shell.faceIndices.Count * 3);
+            EdgeRatios(shell, uvFlat, tris, positions, out var lengths, out var ratios);
+            if (ratios.Count == 0) return;
+            var sorted = new List<double>(lengths);
+            sorted.Sort();
+            double shortest = sorted[sorted.Count / 2] * 1e-3;
+            double least = double.MaxValue;
+            for (int i = 0; i < ratios.Count; i++)
+                if (lengths[i] >= shortest && ratios[i] < least) least = ratios[i];
+            double upper = least * Math.Sqrt(densityTarget) * 2.0;
+            if (!(upper > 0) || double.IsInfinity(upper)) return;
+            hi = (float)Math.Min(upper, float.MaxValue);
+            lo = 1e-30f;
+        }
+
+        /// <summary>Each measurable edge of a shell: its 3D length and the ratio of that to its UV length.</summary>
+        static void EdgeRatios(UvShell shell, float[] uvFlat, int[] tris, Vector3[] positions,
+            out List<double> lengths, out List<double> ratios)
+        {
+            lengths = new List<double>(shell.faceIndices.Count * 3);
+            ratios = new List<double>(shell.faceIndices.Count * 3);
             foreach (int f in shell.faceIndices)
             {
                 int t = f * 3;
@@ -272,16 +294,11 @@ namespace SashaRX.UnityMeshLab
                     double lengthUv = Math.Sqrt(du * du + dv * dv);
                     if (!(length3D > 1e-12) || !(lengthUv > 0)) continue;
                     double ratio = length3D / lengthUv;
-                    if (!double.IsInfinity(ratio)) ratios.Add(ratio);
+                    if (double.IsInfinity(ratio)) continue;
+                    lengths.Add(length3D);
+                    ratios.Add(ratio);
                 }
             }
-            if (ratios.Count == 0) return;
-            ratios.Sort();
-            double root = Math.Sqrt(densityTarget);
-            double upper = ratios[(ratios.Count - 1) / 10] * root * 2.0;
-            if (!(upper > 0) || double.IsInfinity(upper)) return;
-            hi = (float)Math.Min(upper, float.MaxValue);
-            lo = 1e-30f;
         }
 
         static void MeasureAreas(float[] uvFlat, List<UvShell> shells, int[] tris, Vector3[] positions,

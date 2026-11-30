@@ -136,6 +136,39 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(mesh); }
         }
 
+        [Test]
+        public void SpikeOutOfARoundShell_IsHeldByItsLongestEdge()
+        {
+            // A fan of 20 triangles over a unit 20-gon, UV = XY, one rim UV vertex pulled out to (1000, 0).
+            const int sides = 20;
+            var vertices = new List<Vector3> { Vector3.zero };
+            for (int i = 0; i < sides; i++)
+            {
+                float angle = i * 2f * Mathf.PI / sides;
+                vertices.Add(new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f));
+            }
+            var uvs = vertices.Select(v => new Vector2(v.x, v.y)).ToArray();
+            uvs[1] = new Vector2(1000f, 0f);
+            var triangles = Enumerable.Range(0, sides).SelectMany(i => new[] { 0, 1 + i, 1 + (i + 1) % sides }).ToArray();
+            var mesh = new Mesh { name = "DensitySpike", vertices = vertices.ToArray(), uv = uvs, triangles = triangles };
+            try
+            {
+                var uv = Flatten(mesh.uv);
+                var shells = UvShellExtractor.Extract(mesh.uv, mesh.triangles);
+                TexelDensityNormalizer.Normalize(uv, shells, mesh.triangles, mesh.vertices);
+                double area3D = sides * .5 * Math.Sin(2 * Math.PI / sides);
+                double root = Math.Sqrt(.75 / area3D);
+                for (int t = 0; t < triangles.Length; t += 3)
+                    for (int e = 0; e < 3; e++)
+                    {
+                        int a = triangles[t + e], b = triangles[t + (e + 1) % 3];
+                        double lengthUv = Math.Sqrt(Math.Pow(uv[a * 2] - uv[b * 2], 2) + Math.Pow(uv[a * 2 + 1] - uv[b * 2 + 1], 2));
+                        Assert.That(lengthUv, Is.LessThanOrEqualTo(2 * root * (vertices[a] - vertices[b]).magnitude * 1.001));
+                    }
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
         static Mesh TwoQuads(Vector2 firstUvSize, Vector2 secondUvSize)
         {
             Vector3[] Corners(Vector3 o) => new[] { o, o + Vector3.right, o + Vector3.right + Vector3.up, o + Vector3.up };
