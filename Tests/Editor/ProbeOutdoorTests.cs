@@ -123,6 +123,15 @@ namespace SashaRX.UnityMeshLab.Tests
             gated.Box(new Vector3(20.15f, 0f, -4f), new Vector3(20.35f, 3f, 18f), ground);
             gated.Box(new Vector3(20.15f, 0f, 22f), new Vector3(20.35f, 3f, 44f), ground);
             Assert.IsTrue(Reachable(Build(gated, NavMesh(10f)), new Vector3(30f, 0f, 30f)));
+
+            // A bar across the gate at the height of the chest closes it; one overhead does not.
+            gated.Box(new Vector3(20.15f, .9f, 18f), new Vector3(20.35f, 1.1f, 22f), ground);
+            Assert.IsFalse(Reachable(Build(gated, NavMesh(10f)), new Vector3(30f, 0f, 30f)));
+            var arched = Ground(out ground);
+            arched.Box(new Vector3(20.15f, 0f, -4f), new Vector3(20.35f, 3f, 18f), ground);
+            arched.Box(new Vector3(20.15f, 0f, 22f), new Vector3(20.35f, 3f, 44f), ground);
+            arched.Box(new Vector3(20.15f, 2.1f, 18f), new Vector3(20.35f, 3f, 22f), ground);
+            Assert.IsTrue(Reachable(Build(arched, NavMesh(10f)), new Vector3(30f, 0f, 30f)));
         }
 
         [Test]

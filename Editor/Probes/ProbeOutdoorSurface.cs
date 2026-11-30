@@ -232,15 +232,24 @@ namespace SashaRX.UnityMeshLab
             queue.Enqueue(span);
         }
 
-        // A wall, a fence or a railing thinner than a column stands between two columns' rays: looked for along the step itself,
-        // over what the player steps on and at the height of the head.
+        // A wall, a fence or a railing thinner than a column stands between two columns' rays. It is looked for in the slab the
+        // player's body sweeps on the step, from what is stepped over up to the head: by rays along the step at several heights
+        // (what stands upright) and by rays down through the slab between the columns (a bar lying across).
+        private const int WallRays = 4, BarRays = 3;
+
         private static bool Walled(ProbeGeometryIndex colliders, Vector3 from, Vector3 to, ProbeOutdoorSettings settings)
         {
             var step = to - from;
             float length = step.magnitude;
             var direction = step / length;
-            return colliders.Ray(from + Vector3.up * (settings.StepHeight + .05f), direction, length, out _)
-                || colliders.Ray(from + Vector3.up * (settings.PoseHeight - .1f), direction, length, out _);
+            float low = settings.StepHeight + .05f, high = Mathf.Max(low, settings.PoseHeight - .1f);
+            for (int i = 0; i < WallRays; i++)
+                if (colliders.Ray(from + Vector3.up * Mathf.Lerp(low, high, i / (WallRays - 1f)), direction, length, out _))
+                    return true;
+            for (int i = 1; i <= BarRays; i++)
+                if (colliders.Ray(Vector3.Lerp(from, to, i / (BarRays + 1f)) + Vector3.up * high, Vector3.down, high - low, out _))
+                    return true;
+            return false;
         }
 
         private static float Cross(Vector3 a, Vector3 b) => a.z * b.x - a.x * b.z;
