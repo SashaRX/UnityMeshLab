@@ -70,6 +70,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARunByRoomsIsNotDescribedByItsLastRoomsGrid()
+        {
+            var (scene, space) = Analyse(Matrix4x4.identity);
+            var candidates = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None, out _);
+            var rooms = new System.Collections.Generic.List<ProbeRoomRun>
+            {
+                new ProbeRoomRun { Zone = "Area_A", Result = candidates },
+                new ProbeRoomRun { Zone = "Area_B", Error = "too large" },
+            };
+            var lines = ProbeDebugView.Stats(new ProbeRunResult { Analysis = space, Candidates = candidates, Rooms = rooms });
+
+            Assert.IsFalse(lines.Any(line => line.StartsWith("Grid ")), string.Join("\n", lines));
+            Assert.IsTrue(lines[0].StartsWith("Rooms calculated one at a time: 2"), lines[0]);
+            Assert.IsTrue(lines.Any(line => line.Contains("Area_B: not calculated, too large")));
+            Assert.IsTrue(lines.Any(line => line.Contains("Area_A: " + candidates.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted))));
+        }
+
+        [Test]
         public void ACandidateIsDescribedWithItsCheckAndItsPair()
         {
             var candidate = new ProbeCandidate

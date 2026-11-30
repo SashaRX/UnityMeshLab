@@ -113,7 +113,15 @@ namespace SashaRX.UnityMeshLab
         public static List<string> Stats(ProbeRunResult result)
         {
             var lines = new List<string>();
-            var space = result.Analysis;
+            // Rooms calculated one at a time leave the last room's space behind: its grid is not the run's.
+            var space = result.Rooms == null ? result.Analysis : null;
+            if (result.Rooms != null)
+            {
+                lines.Add($"Rooms calculated one at a time: {result.Rooms.Count}");
+                foreach (var room in result.Rooms)
+                    lines.Add(room.Error != null ? $"  {room.Zone}: not calculated, {room.Error}"
+                        : $"  {room.Zone}: {(room.Result != null ? room.Result.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted) : 0)} probes of its own");
+            }
             if (space != null)
             {
                 var grid = space.Grid;
