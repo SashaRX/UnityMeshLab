@@ -108,6 +108,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ReachStopsAtAWallThinnerThanAColumn()
+        {
+            var scene = Ground(out int ground);
+            // Between the columns at x 20 and 20.5: no column's ray touches it.
+            scene.Box(new Vector3(20.15f, 0f, -4f), new Vector3(20.35f, 3f, 44f), ground);
+            var surface = Build(scene, NavMesh(10f));
+            Assert.IsTrue(Reachable(surface, new Vector3(20f, 0f, 5f)));
+            Assert.IsFalse(Reachable(surface, new Vector3(20.5f, 0f, 5f)));
+            Assert.IsFalse(Reachable(surface, new Vector3(30f, 0f, 30f)));
+
+            // A gate in it lets the player through.
+            var gated = Ground(out ground);
+            gated.Box(new Vector3(20.15f, 0f, -4f), new Vector3(20.35f, 3f, 18f), ground);
+            gated.Box(new Vector3(20.15f, 0f, 22f), new Vector3(20.35f, 3f, 44f), ground);
+            Assert.IsTrue(Reachable(Build(gated, NavMesh(10f)), new Vector3(30f, 0f, 30f)));
+        }
+
+        [Test]
         public void LatticeHasTwoProbesAtEveryNodeOfOpenGround()
         {
             var settings = new ProbeOutdoorSettings();

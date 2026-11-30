@@ -103,14 +103,16 @@ namespace SashaRX.UnityMeshLab
             var surface = new ProbeOutdoorSurface { Region = region, ColumnSize = size };
             surface._originX = Mathf.Ceil(region.min.x / size) * size;
             surface._originZ = Mathf.Ceil(region.min.z / size) * size;
-            surface.SizeX = Mathf.Max(0, Mathf.FloorToInt((region.max.x - surface._originX) / size) + 1);
-            surface.SizeZ = Mathf.Max(0, Mathf.FloorToInt((region.max.z - surface._originZ) / size) + 1);
-            long columns = (long)surface.SizeX * surface.SizeZ;
-            if (columns > settings.MaxColumns)
-                throw new InvalidOperationException($"The region takes {columns} columns, over the limit of {settings.MaxColumns}: make it smaller or the columns larger.");
+            // Counted as doubles first: a region too large for an int of columns must be refused, not wrapped.
+            double sizeX = Math.Max(0.0, Math.Floor(((double)region.max.x - surface._originX) / size) + 1.0);
+            double sizeZ = Math.Max(0.0, Math.Floor(((double)region.max.z - surface._originZ) / size) + 1.0);
+            if (sizeX * sizeZ > settings.MaxColumns)
+                throw new InvalidOperationException($"The region takes {sizeX * sizeZ:0} columns, over the limit of {settings.MaxColumns}: make it smaller or the columns larger.");
+            surface.SizeX = (int)sizeX;
+            surface.SizeZ = (int)sizeZ;
 
             surface.Cast(colliders, interiors, settings, cancel);
-            surface.Reach(navMesh, settings, cancel);
+            surface.Reach(colliders, navMesh, settings, cancel);
             return surface;
         }
 
@@ -152,7 +154,7 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        private void Reach(IReadOnlyList<ProbeTriangle> navMesh, ProbeOutdoorSettings settings, CancellationToken cancel)
+        private void Reach(ProbeGeometryIndex colliders, IReadOnlyList<ProbeTriangle> navMesh, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
             var queue = new Queue<int>();
             if (navMesh != null)
@@ -184,10 +186,10 @@ namespace SashaRX.UnityMeshLab
                     cancel.ThrowIfCancellationRequested();
                 int span = queue.Dequeue();
                 int column = columnOf[span], x = column % SizeX, z = column / SizeX;
-                if (x > 0) Spread(span, column - 1, -ColumnSize, 0f, settings, queue);
-                if (x < SizeX - 1) Spread(span, column + 1, ColumnSize, 0f, settings, queue);
-                if (z > 0) Spread(span, column - SizeX, 0f, -ColumnSize, settings, queue);
-                if (z < SizeZ - 1) Spread(span, column + SizeX, 0f, ColumnSize, settings, queue);
+                if (x > 0) Spread(colliders, span, column, column - 1, settings, queue);
+                if (x < SizeX - 1) Spread(colliders, span, column, column + 1, settings, queue);
+                if (z > 0) Spread(colliders, span, column, column - SizeX, settings, queue);
+                if (z < SizeZ - 1) Spread(colliders, span, column, column + SizeX, settings, queue);
             }
         }
 
@@ -216,13 +218,26 @@ namespace SashaRX.UnityMeshLab
                 }
         }
 
+        // A wall, a fence or a railing thinner than a column stands between two columns' rays: looked for along the step itself,
+        // over what the player steps on and at the height of the head.
+        private static bool Walled(ProbeGeometryIndex colliders, Vector3 from, Vector3 to, ProbeOutdoorSettings settings)
+        {
+            var step = to - from;
+            float length = step.magnitude;
+            var direction = step / length;
+            return colliders.Ray(from + Vector3.up * (settings.StepHeight + .05f), direction, length, out _)
+                || colliders.Ray(from + Vector3.up * (settings.PoseHeight - .1f), direction, length, out _);
+        }
+
         private static float Cross(Vector3 a, Vector3 b) => a.z * b.x - a.x * b.z;
 
         // A step from one floor to the next column's: the height may differ from where the slope of either floor leads by the
         // step height, and the two must share room to stand.
-        private void Spread(int from, int column, float dx, float dz, ProbeOutdoorSettings settings, Queue<int> queue)
+        private void Spread(ProbeGeometryIndex colliders, int from, int fromColumn, int column, ProbeOutdoorSettings settings, Queue<int> queue)
         {
             var a = Spans[from];
+            Vector3 start = ColumnCenter(fromColumn), end = ColumnCenter(column);
+            float dx = end.x - start.x, dz = end.z - start.z;
             for (int i = Start[column]; i < Start[column + 1]; i++)
             {
                 var b = Spans[i];
@@ -233,6 +248,10 @@ namespace SashaRX.UnityMeshLab
                 if (Mathf.Min(Mathf.Abs(rise - bySlopeA), Mathf.Abs(rise - bySlopeB)) > settings.StepHeight)
                     continue;
                 if (Mathf.Min(a.ceiling, b.ceiling) - Mathf.Max(a.floor, b.floor) < settings.PoseHeight)
+                    continue;
+                start.y = a.floor;
+                end.y = b.floor;
+                if (Walled(colliders, start, end, settings))
                     continue;
                 Spans[i].reachable = true;
                 ReachableCount++;
