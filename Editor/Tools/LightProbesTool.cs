@@ -250,6 +250,9 @@ namespace SashaRX.UnityMeshLab
             draftReport = null;
             sliceDirty = true;
             sliceLayer = value?.Analysis != null ? ProbeDebugView.DefaultLayer(value.Analysis) : 0;
+            // The lines are a run's: they do not hold a replaced run's space and geometry.
+            debugStats = null;
+            debugStatsOf = null;
         }
 
         Dictionary<string, Bounds> Zones()
@@ -694,8 +697,12 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (EditorGUI.EndChangeCheck())
                 {
+                    // The Scene view shows the draft or the debug view; an empty draft is shown while it is edited.
                     if (debugScene)
+                    {
                         state.showDraft = false;
+                        editDraft = false;
+                    }
                     sliceDirty = true;
                     SceneView.RepaintAll();
                 }
@@ -703,7 +710,7 @@ namespace SashaRX.UnityMeshLab
                     DrawSliceLegend();
             }
 
-            if (debugStatsOf != result)
+            if (debugStats == null || debugStatsOf != result)
             {
                 debugStats = ProbeDebugView.Stats(result);
                 debugStatsOf = result;
