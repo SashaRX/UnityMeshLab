@@ -33,7 +33,7 @@ namespace SashaRX.UnityMeshLab.Tests
             a = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             Assert.IsTrue(EditorSceneManager.SaveScene(a, PathA));
             b = NewUntitled();
-            Assert.IsTrue(SceneManager.SetActiveScene(b));
+            Activate(b);
             tool = new LightProbesTool();
             tool.OnActivate(null, null);
             active = true;
@@ -60,9 +60,17 @@ namespace SashaRX.UnityMeshLab.Tests
 
         static Scene NewUntitled() => EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
 
+        // SetActiveScene answers false for the scene that is active already, as a scene just added is.
+        static void Activate(Scene scene)
+        {
+            if (SceneManager.GetActiveScene() != scene)
+                Assert.IsTrue(SceneManager.SetActiveScene(scene));
+            Assert.AreEqual(scene, SceneManager.GetActiveScene());
+        }
+
         ProbeDraft Select(Scene scene)
         {
-            Assert.IsTrue(SceneManager.SetActiveScene(scene));
+            Activate(scene);
             // The same synchronization the tab performs at the start of its window draw.
             return tool.ReplaceDraft(SceneManager.GetActiveScene());
         }
@@ -140,7 +148,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(File.Exists(JsonB));
 
             b = NewUntitled();
-            Assert.IsTrue(SceneManager.SetActiveScene(b));
+            Activate(b);
             tool.OnActivate(null, null);
             active = true;
             var fresh = Select(b);
