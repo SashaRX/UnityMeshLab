@@ -53,10 +53,13 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // A shell whose UV0 is collapsed to a speck (a trim-sheet texel) is as far off in its
         // bounds as in its area: it reaches the density of the others, not a tenth of it.
-        [Test]
-        public void CollapsedShell_ReachesTheDensityPastTheFixedClamp()
+        // 1e-7: a UV area of 1e-14, under the old absolute 1e-12 floor. The speck sits near the
+        // origin, where a float resolves it, and the normal quad away from it.
+        [TestCase(1e-5f)]
+        [TestCase(1e-7f)]
+        public void CollapsedShell_ReachesTheDensityPastTheFixedClamp(float speck)
         {
-            var mesh = TwoQuads(new Vector2(.4f, .4f), new Vector2(1e-5f, 1e-5f));
+            var mesh = TwoQuads(new Vector2(.4f, .4f), new Vector2(speck, speck));
             try
             {
                 var uv = Flatten(mesh.uv);
@@ -95,7 +98,7 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 name = "DensityTwoQuads",
                 vertices = Corners(Vector3.zero).Concat(Corners(Vector3.right * 2)).ToArray(),
-                uv = Uv(Vector2.zero, firstUvSize).Concat(Uv(new Vector2(.6f, .6f), secondUvSize)).ToArray(),
+                uv = Uv(new Vector2(.5f, .5f), firstUvSize).Concat(Uv(new Vector2(1e-5f, 1e-5f), secondUvSize)).ToArray(),
                 triangles = QuadTriangles.Concat(QuadTriangles.Select(i => i + 4)).ToArray()
             };
         }

@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab
                 totalArea3D += area3D;
                 totalAreaUV += areaUV;
             }
-            if (totalArea3D < 1e-12 || totalAreaUV < 1e-12) return 0;
+            if (totalArea3D < 1e-12 || !(totalAreaUV > 0)) return 0;
             double density = (targetCoverage > 0f && targetCoverage < 1f
                 ? targetCoverage : totalAreaUV) / totalArea3D;
             int modified = 0;
@@ -93,7 +93,9 @@ namespace SashaRX.UnityMeshLab
             MeasureAreas(uvFlat, shells, tris, positions, out var area3DPerShell,
                 out var areaUVPerShell, out double sumArea3D, out double sumAreaUV);
 
-            if (sumArea3D < 1e-12 || sumAreaUV < 1e-12) return 0;
+            // Any UV area is kept: a shell collapsed to a speck has a UV area far under 1e-12
+            // and is the shell that needs the density most (ShellScaleRange).
+            if (sumArea3D < 1e-12 || !(sumAreaUV > 0)) return 0;
 
             double densityTarget;
             bool hasSharedDensity = sharedDensity > 0d && !double.IsInfinity(sharedDensity);
@@ -108,7 +110,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     double a3 = area3DPerShell[si];
                     double au = areaUVPerShell[si];
-                    if (a3 > 1e-12 && au > 1e-12)
+                    if (a3 > 1e-12 && au > 0)
                         densities.Add(au / a3);
                 }
                 if (densities.Count == 0) return 0;
@@ -138,7 +140,7 @@ namespace SashaRX.UnityMeshLab
             {
                 double a3 = area3DPerShell[si];
                 double au = areaUVPerShell[si];
-                if (a3 < 1e-12 || au < 1e-12) continue;
+                if (a3 < 1e-12 || !(au > 0)) continue;
                 double d = au / a3;
                 if (d < preMin) preMin = d;
                 if (d > preMax) preMax = d;
@@ -160,7 +162,7 @@ namespace SashaRX.UnityMeshLab
             {
                 double a3 = area3DPerShell[si];
                 double au = areaUVPerShell[si];
-                if (a3 < 1e-12 || au < 1e-12) continue;
+                if (a3 < 1e-12 || !(au > 0)) continue;
 
                 double desired = a3 * densityTarget;
                 double scaleSq = desired / au;
