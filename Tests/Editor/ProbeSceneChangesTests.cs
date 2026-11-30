@@ -54,6 +54,17 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AProbeGroupOnGeometryDoesNotHideIt()
+        {
+            var group = Child("Room", typeof(LightProbeGroup));
+            var wall = new GameObject("Wall", typeof(MeshFilter), typeof(MeshRenderer));
+            wall.transform.SetParent(group.transform);
+            Assert.IsTrue(ProbeSceneChanges.Matters(group.transform));
+            Assert.IsTrue(ProbeSceneChanges.Matters(group));
+            Assert.IsFalse(ProbeSceneChanges.Matters(group.GetComponent<LightProbeGroup>()));
+        }
+
+        [Test]
         public void AnObjectThatIsGoneMatters()
         {
             Assert.IsTrue(ProbeSceneChanges.Matters(null));

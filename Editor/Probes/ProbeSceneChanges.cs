@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 namespace SashaRX.UnityMeshLab
 {
     // Whether what the editor reports as changed touches what a calculation read from a scene: its geometry, its colliders and
-    // the objects its zones are found by. A light probe group does not (writing one is what a result is for), nor does a
+    // the objects its zones are found by. A light probe group does not (writing one is what a result is for; its object does when it also carries geometry), nor does a
     // component that is neither a transform nor geometry. Reads Unity objects: main thread.
     internal static class ProbeSceneChanges
     {
@@ -61,12 +61,16 @@ namespace SashaRX.UnityMeshLab
             var gameObject = component != null ? component.gameObject : changed as GameObject;
             if (gameObject == null)
                 return true;
-            if (gameObject.TryGetComponent<LightProbeGroup>(out _))
+            if (component is LightProbeGroup)
+                return false;
+            bool geometry = gameObject.GetComponentInChildren<Renderer>(true) != null || gameObject.GetComponentInChildren<Collider>(true) != null;
+            // A probe group's own object, written or moved, with nothing seen and nothing stopping the player on it or under it.
+            if (!geometry && gameObject.TryGetComponent<LightProbeGroup>(out _))
                 return false;
             if (component == null || component is Renderer || component is Collider || component is MeshFilter || component is LODGroup)
                 return true;
             // A move matters when something under it is seen or stops the player.
-            return component is Transform && (gameObject.GetComponentInChildren<Renderer>(true) != null || gameObject.GetComponentInChildren<Collider>(true) != null);
+            return component is Transform && geometry;
         }
     }
 }
