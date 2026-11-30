@@ -58,9 +58,11 @@ namespace SashaRX.UnityMeshLab
         public int Count(ProbeDraftOrigin origin) => probes.Count(probe => probe.origin == origin);
 
         // Returns how many generated probes came in.
-        public int TakeResult(IEnumerable<ProbeCandidate> result)
+        // The rooms' result and the open space's are two calculations over one draft: each replaces its own probes only.
+        public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false)
         {
-            var kept = probes.Where(probe => probe.origin != ProbeDraftOrigin.Generated || probe.pinned).ToList();
+            var kept = probes.Where(probe => probe.origin != ProbeDraftOrigin.Generated || probe.pinned
+                || (ProbeResultSummary.RoleOf(probe.purpose) == ProbeRole.Outdoor) != openSpace).ToList();
             var fresh = new List<ProbeDraftEntry>();
             foreach (var candidate in result)
             {

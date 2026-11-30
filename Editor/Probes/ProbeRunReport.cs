@@ -40,7 +40,8 @@ namespace SashaRX.UnityMeshLab
             var lines = new List<string>
             {
                 $"{DateTime.Now:O} {(string.IsNullOrEmpty(result.ScenePath) ? "(unsaved scene)" : result.ScenePath)}",
-                $"rooms: {(result.Zones != null ? string.Join(", ", result.Zones) : "")}",
+                result.Outdoor != null ? "open space (the base lattice; coverage and light from behind a wall are not checked)"
+                    : $"rooms: {(result.Zones != null ? string.Join(", ", result.Zones) : "")}",
             };
             if (stale)
                 lines.Add("the scene was changed during or after this run: the report is of the geometry as it was");
@@ -84,6 +85,18 @@ namespace SashaRX.UnityMeshLab
                 lines.AddRange(space.Glazed.Select(window => $"glazed {(window.window ? "window" : "door")} {window.width:0.00}×{window.top - window.bottom:0.00} m at {window.center:F2}, "
                     + $"room {ZoneName(space, window.roomZone)}"));
                 lines.AddRange(BlockedOpenings(space, colliders).Select(line => "opening closed to the player: " + line));
+            }
+
+            if (result.Outdoor != null)
+            {
+                var region = result.Outdoor.Scope.Region;
+                lines.Add($"region {region.min:F2} .. {region.max:F2}");
+                if (result.Sources != null)
+                    lines.Add($"geometry: {result.Sources.Count} sources");
+                var colliders = result.Colliders;
+                if (colliders != null)
+                    lines.Add($"colliders that stop the player: {colliders.Meshes} mesh, {colliders.Boxes} box, {colliders.Spheres} sphere, {colliders.Capsules} capsule, "
+                        + $"{colliders.Skipped} skipped, {colliders.Triangles.Length} triangles");
             }
 
             var layout = result.Layout;

@@ -29,6 +29,8 @@ namespace SashaRX.UnityMeshLab
         // Floors of one lattice cell more than this over the lowest of their level start the next level (a bridge over a
         // road, the top of a ramp): each level gets its own probes.
         public float LevelGap = 2f;
+
+        public ProbeOutdoorSettings Copy() => (ProbeOutdoorSettings)MemberwiseClone();
     }
 
     internal struct ProbeOutdoorSpan

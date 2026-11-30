@@ -30,8 +30,9 @@ colliders that stop the player layer, so a room needs colliders on what the
 player cannot walk through: without them the whole room counts as reachable,
 furniture included.
 
-The calculation is for enclosed rooms. A room open to the outside is reported as
-not enclosed (see below) and gets fewer useful probes: there is no outdoor mode.
+**Calculate** is for enclosed rooms. A room open to the outside is reported as
+not enclosed (see below) and gets fewer useful probes. The ground outside the
+rooms has its own calculation, **Open Space** (below).
 
 ## Calculate
 
@@ -53,8 +54,36 @@ Settings:
 * **Voxel size, m**: precision of the space calculation. Half the size is about
   eight times slower.
 * **Margin around rooms, m**: how far past a room's box the space is looked at.
+* **Open space: probe step, m**: metres between the nodes of the open space's
+  lattice.
 
 **Defaults** restores them.
+
+### Open Space
+
+**Open Space** calculates the probes outside the rooms: a lattice over the ground
+the player can stand on. It reads the scene by the same rules.
+
+* The region is the box around the colliders that stop the player and are filed
+  under no room. With objects selected in the Hierarchy it is the box around
+  their colliders instead, so a part of a large scene can be calculated alone.
+* The rooms in the region are left to **Calculate**: no probe of the open space
+  is put inside a room's box. A room that is selected (or holds a selected
+  object) is taken as open space, for a yard filed as a room.
+* The ground is found by rays down through the colliders, every 0.5 m: a place
+  with 1.7 m of free height over a surface no steeper than 45°. A bridge over a
+  road is two floors.
+* Where the player gets to is spread from the scene's baked NavMesh over steps
+  and slopes, never through a wall or a fence. Without a NavMesh every such place
+  counts, roofs included, and a note says so.
+* A node every 8 m (the step above) on the world's grid gets a probe 0.5 m over
+  the ground and one 2.5 m over it, lower under a canopy, per floor. A probe that
+  would stand inside a model moves to the nearest free place of its cell.
+
+The result is drawn like the rooms' one and goes into the draft with **Take
+Result**. The draft keeps the two apart: a new lattice replaces the lattice, a
+new calculation of the rooms replaces the rooms' probes. Coverage and light from
+behind a wall are not measured for an open space.
 
 ### The result
 
@@ -153,7 +182,13 @@ the problem places. A run made room by room has no one grid to show.
 
 ## Limits
 
-* Interiors only. Open spaces are reported as not enclosed.
+* An open space gets the base lattice only: no extra probes where the light
+  changes (a shadow's edge, under a canopy, at a facade) and no check against
+  the rooms' probes next to it yet.
+* A room's box is the box around its walls in world axes: next to a room turned
+  to the axes the lattice keeps a little further away than the walls are.
+* Terrain colliders are not read: ground made of a Terrain is missing, and a
+  note counts the colliders left out.
 * The player's reach depends on colliders; a room without them is reachable
   everywhere.
 * A result is of the scene at the moment of Calculate; the checks of the draft
