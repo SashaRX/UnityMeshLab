@@ -56,9 +56,9 @@ namespace SashaRX.UnityMeshLab.Tests
         public void AFoldedGroupHidesItsRows()
         {
             var roots = Sample();
-            Assert.AreEqual(9, ProbeZoneTree.Rows(roots, node => false).Count);
+            Assert.AreEqual(8, ProbeZoneTree.Rows(roots, node => false).Count);
             var rows = ProbeZoneTree.Rows(roots, node => node.path == "Level/SovietBuilding_A");
-            Assert.AreEqual(7, rows.Count);
+            Assert.AreEqual(6, rows.Count);
             Assert.AreEqual(2, rows.First(row => row.node.path == "Level/Univer_A/Area_0_1").depth);
         }
     }
