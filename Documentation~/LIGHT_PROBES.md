@@ -114,11 +114,14 @@ selection, the arrows move it, Ctrl+click on a surface puts a new probe 15 cm of
 it, Delete removes, P pins (a pinned probe survives a recalculation), Esc clears
 the selection. Undo works.
 
-The draft's probes are checked as you edit: a duplicate, a probe inside a model,
-too close to a surface, or where the player cannot be. **Measure the Draft's
-Coverage** runs the calculation's own check on the draft: is every place the
-player can be at inside the probes, and is light from behind a wall mixed in. It
-goes by the geometry of the last Calculate and adds or removes nothing.
+The draft's probes are checked as you edit. Duplicates are always looked for.
+A probe inside a model, too close to a surface, or where the player cannot be
+is found only after a Calculate of these rooms in this scene, made on one grid:
+with no calculation, one from another scene, or one made room by room, the
+panel says that only duplicates are looked for. **Measure the Draft's Coverage**
+needs the same calculation and runs its own check on the draft: is every place
+the player can be at inside the probes, and is light from behind a wall mixed
+in. It goes by the geometry of that Calculate and adds or removes nothing.
 
 ### Write
 
@@ -136,7 +139,9 @@ wall. **Show** frames one, **To Draft** loads its group into the draft with the
 probe selected, to move or delete it and write the group back.
 
 After a group is written, the tab warns that the baked probes are the ones from
-before the write, until the next bake.
+before the write, until the next bake. The mark is kept only while the editor
+runs: after a restart or a script reload there is no warning, though the bake
+is still the old one.
 
 ## Debug view
 
