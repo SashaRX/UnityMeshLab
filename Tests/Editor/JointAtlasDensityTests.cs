@@ -51,6 +51,137 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(mesh); }
         }
 
+        // A shell whose UV0 is collapsed to a speck (a trim-sheet texel) is as far off in its
+        // bounds as in its area: it reaches the density of the others, not a tenth of it.
+        // 1e-7: a UV area of 1e-14, under the old absolute 1e-12 floor. The speck sits near the
+        // origin, where a float resolves it, and the normal quad away from it.
+        [TestCase(1e-5f)]
+        [TestCase(1e-7f)]
+        public void CollapsedShell_ReachesTheDensityPastTheFixedClamp(float speck)
+        {
+            var mesh = TwoQuads(new Vector2(.4f, .4f), new Vector2(speck, speck));
+            try
+            {
+                var uv = Flatten(mesh.uv);
+                var shells = UvShellExtractor.Extract(mesh.uv, mesh.triangles);
+                Assert.AreEqual(2, shells.Count);
+                TexelDensityNormalizer.Normalize(uv, shells, mesh.triangles, mesh.vertices);
+                double first = UvArea(uv, mesh.triangles.Take(6).ToArray());
+                double second = UvArea(uv, mesh.triangles.Skip(6).ToArray());
+                Assert.That(second / first, Is.EqualTo(1d).Within(1e-3));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        // Every shell of the mesh collapsed: its own density is ~1e-14, the coverage budget
+        // gives it its size.
+        [Test]
+        public void AllCollapsedMesh_TakesTheCoverageBudget()
+        {
+            var mesh = new Mesh
+            {
+                name = "DensityCollapsedQuad",
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.right + Vector3.up, Vector3.up },
+                uv = new[] { new Vector2(1e-5f, 1e-5f), new Vector2(1.01e-5f, 1e-5f), new Vector2(1.01e-5f, 1.01e-5f), new Vector2(1e-5f, 1.01e-5f) },
+                triangles = QuadTriangles
+            };
+            try
+            {
+                var uv = Flatten(mesh.uv);
+                var shells = UvShellExtractor.Extract(mesh.uv, mesh.triangles);
+                TexelDensityNormalizer.Normalize(uv, shells, mesh.triangles, mesh.vertices);
+                Assert.That(UvArea(uv, mesh.triangles), Is.EqualTo(.75).Within(1e-3));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        // A UV sliver: almost no UV area, a UV length. Reaching the density by area would grow
+        // it far past its 3D length (×10 under the old clamp: a strip three UV units long became
+        // a chart 30 atlas widths long). It ends at most twice its 3D length at the density.
+        [TestCase(.4f)]
+        [TestCase(3f)]
+        public void SliverShell_EndsAtMostTwiceItsLength(float uvLength)
+        {
+            var mesh = TwoQuads(new Vector2(.4f, .4f), new Vector2(uvLength, 1e-6f));
+            try
+            {
+                var uv = Flatten(mesh.uv);
+                var shells = UvShellExtractor.Extract(mesh.uv, mesh.triangles);
+                TexelDensityNormalizer.Normalize(uv, shells, mesh.triangles, mesh.vertices);
+                var xs = uv.Skip(8).Where((_, i) => i % 2 == 0).ToArray();
+                // Coverage budget 0.75 over two 1 m² quads: density 0.375, a 1 m edge is sqrt(0.375) long.
+                Assert.That(xs.Max() - xs.Min(), Is.LessThanOrEqualTo(2 * Math.Sqrt(.375) * 1.001));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void ThinTriangleWithLongEdges_StaysWithinTheBudget()
+        {
+            // Long edges, almost no 3D area: its edges ask for a large UV, its area for a small one.
+            var mesh = new Mesh
+            {
+                name = "DensityThinTriangle",
+                vertices = new[] { Vector3.zero, Vector3.right, new Vector3(2f, .01f, 0f) },
+                uv = new[] { Vector2.zero, Vector2.right, Vector2.up },
+                triangles = new[] { 0, 1, 2 }
+            };
+            try
+            {
+                var uv = Flatten(mesh.uv);
+                var shells = UvShellExtractor.Extract(mesh.uv, mesh.triangles);
+                TexelDensityNormalizer.Normalize(uv, shells, mesh.triangles, mesh.vertices);
+                Assert.That(UvArea(uv, mesh.triangles), Is.LessThanOrEqualTo(.75 * 1.001));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void SpikeOutOfARoundShell_IsHeldByItsLongestEdge()
+        {
+            // A fan of 20 triangles over a unit 20-gon, UV = XY, one rim UV vertex pulled out to (1000, 0).
+            const int sides = 20;
+            var vertices = new List<Vector3> { Vector3.zero };
+            for (int i = 0; i < sides; i++)
+            {
+                float angle = i * 2f * Mathf.PI / sides;
+                vertices.Add(new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f));
+            }
+            var uvs = vertices.Select(v => new Vector2(v.x, v.y)).ToArray();
+            uvs[1] = new Vector2(1000f, 0f);
+            var triangles = Enumerable.Range(0, sides).SelectMany(i => new[] { 0, 1 + i, 1 + (i + 1) % sides }).ToArray();
+            var mesh = new Mesh { name = "DensitySpike", vertices = vertices.ToArray(), uv = uvs, triangles = triangles };
+            try
+            {
+                var uv = Flatten(mesh.uv);
+                var shells = UvShellExtractor.Extract(mesh.uv, mesh.triangles);
+                TexelDensityNormalizer.Normalize(uv, shells, mesh.triangles, mesh.vertices);
+                double area3D = sides * .5 * Math.Sin(2 * Math.PI / sides);
+                double root = Math.Sqrt(.75 / area3D);
+                for (int t = 0; t < triangles.Length; t += 3)
+                    for (int e = 0; e < 3; e++)
+                    {
+                        int a = triangles[t + e], b = triangles[t + (e + 1) % 3];
+                        double lengthUv = Math.Sqrt(Math.Pow(uv[a * 2] - uv[b * 2], 2) + Math.Pow(uv[a * 2 + 1] - uv[b * 2 + 1], 2));
+                        Assert.That(lengthUv, Is.LessThanOrEqualTo(2 * root * (vertices[a] - vertices[b]).magnitude * 1.001));
+                    }
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        static Mesh TwoQuads(Vector2 firstUvSize, Vector2 secondUvSize)
+        {
+            Vector3[] Corners(Vector3 o) => new[] { o, o + Vector3.right, o + Vector3.right + Vector3.up, o + Vector3.up };
+            Vector2[] Uv(Vector2 o, Vector2 s) => new[] { o, o + new Vector2(s.x, 0), o + s, o + new Vector2(0, s.y) };
+            return new Mesh
+            {
+                name = "DensityTwoQuads",
+                vertices = Corners(Vector3.zero).Concat(Corners(Vector3.right * 2)).ToArray(),
+                uv = Uv(new Vector2(.5f, .5f), firstUvSize).Concat(Uv(new Vector2(1e-5f, 1e-5f), secondUvSize)).ToArray(),
+                triangles = QuadTriangles.Concat(QuadTriangles.Select(i => i + 4)).ToArray()
+            };
+        }
+
         [TestCase(true)]
         [TestCase(false)]
         public void NativeJointAtlas_RespectsDensityOptionAndPreservesUv0(bool normalize)
