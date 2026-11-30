@@ -10,9 +10,9 @@ namespace SashaRX.UnityMeshLab
     internal sealed class ProbeZoneNode
     {
         public string name;
-        // The objects from the scene root down to this node, each as its sibling index and name, joined by '/' (a '/' or a
-        // backslash in a name escaped by a backslash): what a folded group is remembered by. Two nodes never share it, not
-        // even two siblings of one name.
+        // The objects from the scene root down to this node, each by its identity, joined by '/' (a '/' or a backslash in an
+        // identity escaped by a backslash): what a folded group is remembered by. Two nodes never share it, not even two
+        // siblings of one name, and reordering siblings does not move it from one to the other.
         public string path;
         // The names from the scene root down to this node, joined by '/', as the Hierarchy would read them.
         public string label;
@@ -23,9 +23,10 @@ namespace SashaRX.UnityMeshLab
 
     internal static class ProbeZoneTree
     {
-        // Each room as the chain of objects from the scene root down to it, each object with its sibling index; the last is the
-        // room itself.
-        public static List<ProbeZoneNode> Build(IEnumerable<IReadOnlyList<(string name, int sibling)>> chains)
+        // Each room as the chain of objects from the scene root down to it, the last being the room itself, in the Hierarchy's
+        // order. Each object comes with its name and its identity: a string no other object under the same parent has and that
+        // stays with the object when its siblings move (the tab passes the object's GlobalObjectId).
+        public static List<ProbeZoneNode> Build(IEnumerable<IReadOnlyList<(string name, string identity)>> chains)
         {
             var roots = new List<ProbeZoneNode>();
             foreach (var chain in chains)
@@ -33,10 +34,9 @@ namespace SashaRX.UnityMeshLab
                 var level = roots;
                 string path = null, label = null;
                 ProbeZoneNode node = null;
-                foreach (var (name, sibling) in chain)
+                foreach (var (name, identity) in chain)
                 {
-                    // The index first, digits up to the ':', so no name can be read as another index.
-                    string part = sibling + ":" + Escape(name);
+                    string part = Escape(identity);
                     path = path == null ? part : path + "/" + part;
                     label = label == null ? name : label + "/" + name;
                     string key = path;

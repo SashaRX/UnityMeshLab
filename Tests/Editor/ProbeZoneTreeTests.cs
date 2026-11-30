@@ -6,7 +6,11 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     public sealed class ProbeZoneTreeTests
     {
-        static IReadOnlyList<(string name, int sibling)> Chain(params (string name, int sibling)[] objects) => objects;
+        // Each object as (name, sibling index); the identity the tab would pass is made unique per sibling here.
+        static IReadOnlyList<(string name, string identity)> Chain(params (string name, int sibling)[] objects) =>
+            objects.Select(o => (o.name, "id" + o.sibling + ":" + o.name)).ToList();
+
+        static IReadOnlyList<(string name, string identity)> Ids(params (string name, string identity)[] objects) => objects;
 
         static List<ProbeZoneNode> Sample() => ProbeZoneTree.Build(new[]
         {
@@ -62,8 +66,8 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var roots = ProbeZoneTree.Build(new[]
             {
-                Chain(("A/B", 0), ("Area_1", 0)),
-                Chain(("A", 0), ("B", 0), ("Area_2", 0)),
+                Ids(("A/B", "A/B"), ("Area_1", "Area_1")),
+                Ids(("A", "A"), ("B", "B"), ("Area_2", "Area_2")),
             });
             Assert.AreEqual(2, roots.Count);
             var slashed = roots[0];
@@ -72,6 +76,26 @@ namespace SashaRX.UnityMeshLab.Tests
             var rows = ProbeZoneTree.Rows(roots, node => node.path == slashed.path);
             Assert.IsFalse(rows.Any(row => row.node.zone == "Area_1"));
             Assert.IsTrue(rows.Any(row => row.node.zone == "Area_2"), "folding A/B leaves A > B open");
+        }
+
+        [Test]
+        public void AFoldStaysWithItsObjectWhenSiblingsAreReordered()
+        {
+            var before = ProbeZoneTree.Build(new[]
+            {
+                Ids(("Building", "GID-A"), ("Area_1", "GID-1")),
+                Ids(("Building", "GID-B"), ("Area_2", "GID-2")),
+            });
+            string folded = before[0].path;
+            // The same two objects after the second was moved above the first.
+            var after = ProbeZoneTree.Build(new[]
+            {
+                Ids(("Building", "GID-B"), ("Area_2", "GID-2")),
+                Ids(("Building", "GID-A"), ("Area_1", "GID-1")),
+            });
+            var rows = ProbeZoneTree.Rows(after, node => node.path == folded);
+            Assert.IsFalse(rows.Any(row => row.node.zone == "Area_1"), "the Building folded before is still folded");
+            Assert.IsTrue(rows.Any(row => row.node.zone == "Area_2"), "the other Building stays open");
         }
 
         [Test]

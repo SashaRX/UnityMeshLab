@@ -346,7 +346,7 @@ namespace SashaRX.UnityMeshLab
             var found = ProbeSceneCapture.Zones(scene, rules);
             var reference = ProbeSceneCapture.ReferencePoints(scene, rules);
             zoneReference = found.ToDictionary(pair => pair.Key, pair => reference.Count(pair.Value.Contains));
-            zoneTree = ProbeZoneTree.Build(ProbeSceneCapture.ZoneBoxes(scene, rules).Select(box => Chain(box.zone)));
+            zoneTree = ProbeZoneTree.Build(Chains(ProbeSceneCapture.ZoneBoxes(scene, rules).Select(box => box.zone)));
             zonesScene = scene;
             zones = found;
             return zones;
@@ -468,14 +468,28 @@ namespace SashaRX.UnityMeshLab
             DrawZoneSplitter(height, content);
         }
 
-        // The objects from the scene root down to the zone, each with its place among its siblings.
-        static IReadOnlyList<(string name, int sibling)> Chain(Transform zone)
+        // The objects from the scene root down to each zone, each with its name and identity: its GlobalObjectId, which stays
+        // with the object when siblings are reordered and over a restart, read for all of them in one call. An object of a
+        // scene never saved has none yet; its place among its siblings stands in until the scene is saved.
+        static List<IReadOnlyList<(string name, string identity)>> Chains(IEnumerable<Transform> zones)
         {
-            var chain = new List<(string name, int sibling)>();
-            for (var current = zone; current != null; current = current.parent)
-                chain.Add((current.name, current.GetSiblingIndex()));
-            chain.Reverse();
-            return chain;
+            var chains = zones.Select(zone =>
+            {
+                var chain = new List<Transform>();
+                for (var current = zone; current != null; current = current.parent)
+                    chain.Add(current);
+                chain.Reverse();
+                return chain;
+            }).ToList();
+            var objects = chains.SelectMany(chain => chain).Distinct().ToArray();
+            var ids = new GlobalObjectId[objects.Length];
+            GlobalObjectId.GetGlobalObjectIdsSlow(objects.Select(transform => (UnityEngine.Object)transform.gameObject).ToArray(), ids);
+            var identity = new Dictionary<Transform, string>();
+            for (int i = 0; i < objects.Length; i++)
+                identity[objects[i]] = ids[i].identifierType != 0 && ids[i].targetObjectId != 0
+                    ? ids[i].ToString() : "#" + objects[i].GetSiblingIndex();
+            return chains.Select(chain => (IReadOnlyList<(string name, string identity)>)chain
+                .Select(transform => (transform.name, identity[transform])).ToList()).ToList();
         }
 
         bool ShownZone(string name) =>
