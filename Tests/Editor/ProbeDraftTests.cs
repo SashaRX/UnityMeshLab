@@ -33,19 +33,19 @@ namespace SashaRX.UnityMeshLab.Tests
         public void TheDraftRemembersTheCalculationItTookUntilItIsClearedOrLoadedFromAGroup()
         {
             var draft = Draft();
-            Assert.AreEqual(0, draft.takenResult);
-            draft.TakeResult(new[] { At(0f), At(1f) }, stamp: 42);
-            Assert.AreEqual(42, draft.takenResult);
+            Assert.IsTrue(string.IsNullOrEmpty(draft.takenResultId));
+            draft.TakeResult(new[] { At(0f), At(1f) }, resultId: "result A");
+            Assert.AreEqual("result A", draft.takenResultId);
 
             var group = new GameObject("Group_TakenTest").AddComponent<LightProbeGroup>();
             _created.Add(group.gameObject);
             group.probePositions = new[] { Vector3.zero, Vector3.one };
             draft.Import(group);
-            Assert.AreEqual(0, draft.takenResult, "Loaded from a group: no calculation's probes");
+            Assert.IsTrue(string.IsNullOrEmpty(draft.takenResultId), "Loaded from a group: no calculation's probes");
 
-            draft.TakeResult(new[] { At(0f) }, stamp: 7);
+            draft.TakeResult(new[] { At(0f) }, resultId: "result B");
             draft.Clear();
-            Assert.AreEqual(0, draft.takenResult);
+            Assert.IsTrue(string.IsNullOrEmpty(draft.takenResultId));
         }
 
         [Test]
@@ -219,6 +219,23 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("door", loaded.probes[0].reason);
             CollectionAssert.AreEqual(draft.deleted, loaded.deleted);
             Assert.AreEqual(1, Directory.GetFiles(_folder).Length);
+        }
+
+        [TestCase("")]
+        [TestCase("\"takenResult\":638900000000000000,")]
+        public void OlderDraftsKeepTheirProbesWithoutClaimingTheNextRun(string oldMarker)
+        {
+            const string scene = "Assets/Scenes/Legacy.unity";
+            Directory.CreateDirectory(_folder);
+            File.WriteAllText(ProbeDraft.PathFor(_folder, scene), "{" + oldMarker
+                + "\"probes\":[{\"position\":{\"x\":3,\"y\":0,\"z\":0},\"origin\":2,\"pinned\":true}],\"deleted\":[{\"x\":0,\"y\":1,\"z\":0}]}");
+            var draft = Track(ProbeDraft.Load(_folder, scene));
+            Assert.IsTrue(string.IsNullOrEmpty(draft.takenResultId));
+            var probe = draft.probes.Single();
+            Assert.AreEqual(ProbeDraftOrigin.Moved, probe.origin);
+            Assert.AreEqual(Vector3.right * 3, probe.position);
+            Assert.IsTrue(probe.pinned);
+            CollectionAssert.AreEqual(new[] { Vector3.up }, draft.deleted);
         }
 
         [Test]

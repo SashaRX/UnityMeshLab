@@ -17,7 +17,7 @@ namespace SashaRX.UnityMeshLab.Tests
         LightProbesTool tool;
         bool active;
         string previousPreferences;
-        string PreferencesKey => MeshLabWindowPreferences.Key("LightProbes");
+        static string PreferencesKey => MeshLabWindowPreferences.Key("LightProbes");
 
         string PathA => folder + "/A.unity";
         string PathB => folder + "/B.unity";
@@ -257,6 +257,178 @@ namespace SashaRX.UnityMeshLab.Tests
             var after = tool.Groups(2);
             CollectionAssert.AreEqual(new[] { (room.name, 1) }, after.Single().rooms);
             Assert.AreSame(after, tool.Groups(3));
+
+        static ProbeRunResult Calculation(params Vector3[] positions)
+        {
+            var result = new ProbeRunResult();
+            foreach (var position in positions)
+                result.Candidates.Add(new ProbeCandidate { position = position, status = ProbeCandidateStatus.Accepted });
+            return result;
+        }
+
+        void CheckWarning(bool expected)
+        {
+            Assert.AreEqual(expected, tool.ResultNotTaken, "Draft warning");
+            Assert.AreEqual(expected, tool.StatusText.Contains("Take Result"), tool.StatusText);
+        }
+
+        [Test]
+        public void UndoAndRedoTakingBAfterAChangeTheWarningAndKeepManualEdits()
+        {
+            var draft = Select(b);
+            var first = Calculation(Vector3.zero, Vector3.right, Vector3.forward);
+            tool.SetRunOutcome(b, first, 1, false, null);
+            tool.TakeResultIntoDraft();
+            Undo.FlushUndoRecordObjects();
+            draft.Move(new[] { 0 }, Vector3.up);
+            draft.TogglePin(new[] { 1 });
+            CheckWarning(false);
+
+            var second = Calculation(Vector3.zero, Vector3.right, Vector3.left);
+            tool.SetRunOutcome(b, second, 1, false, null);
+            CheckWarning(true);
+            Undo.IncrementCurrentGroup();
+            tool.TakeResultIntoDraft();
+            Undo.FlushUndoRecordObjects();
+
+            void CheckDraft(string id, Vector3 generated, bool warning)
+            {
+                Assert.AreEqual(id, draft.takenResultId);
+                CollectionAssert.AreEqual(new[] { Vector3.up, Vector3.right, generated }, draft.probes.Select(p => p.position));
+                Assert.AreEqual(ProbeDraftOrigin.Moved, draft.probes[0].origin);
+                Assert.AreEqual(Vector3.zero, draft.probes[0].generatedAt);
+                Assert.IsTrue(draft.probes[1].pinned);
+                CheckWarning(warning);
+            }
+
+            CheckDraft(second.Id, Vector3.left, false);
+            Undo.PerformUndo();
+            CheckDraft(first.Id, Vector3.forward, true);
+            Undo.PerformRedo();
+            CheckDraft(second.Id, Vector3.left, false);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void GroupReplacementAndUndoRestoreTheRightWarning(bool fromFinding)
+        {
+            var draft = Select(b);
+            var result = Calculation(Vector3.right);
+            tool.SetRunOutcome(b, result, 1, false, null);
+            tool.TakeResultIntoDraft();
+            Undo.FlushUndoRecordObjects();
+
+            var group = new GameObject("Source").AddComponent<LightProbeGroup>();
+            try
+            {
+                group.probePositions = new[] { Vector3.forward };
+                Undo.IncrementCurrentGroup();
+                if (fromFinding)
+                    tool.TakeFinding(new BakedProbeCheck.Finding { group = group, position = Vector3.forward });
+                else
+                    tool.LoadGroup(group);
+                Undo.FlushUndoRecordObjects();
+                Assert.AreEqual(ProbeDraftOrigin.Imported, draft.probes.Single().origin);
+                CheckWarning(true);
+                Undo.PerformUndo();
+                Assert.AreEqual(result.Id, draft.takenResultId);
+                Assert.AreEqual(Vector3.right, draft.probes.Single().position);
+                CheckWarning(false);
+                Undo.PerformRedo();
+                Assert.AreEqual(Vector3.forward, draft.probes.Single().position);
+                CheckWarning(true);
+            }
+            finally { Object.DestroyImmediate(group.gameObject); }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        System.WeakReference[] TakeCalculation()
+        {
+            var value = Calculation(Vector3.right);
+            var rooms = ProbeTestGeometry.Rooms(Matrix4x4.identity);
+            var triangles = rooms.Triangles;
+            var cancel = System.Threading.CancellationToken.None;
+            var settings = ProbeSpaceSettings.Prone();
+            settings.CellSize = .2f;
+            value.Analysis = ProbeSpaceAnalysis.Run(triangles, rooms.Sources, triangles, new[] { "Area_A" }, rooms.WorldBounds(.3f), settings, cancel);
+            value.Geometry = new ProbeGeometryIndex(triangles, cancel);
+            value.Colliders = new ProbeColliderCapture.Result { Triangles = triangles };
+            tool.SetRunOutcome(b, value, 1, false, null);
+            tool.TakeResultIntoDraft();
+            Undo.FlushUndoRecordObjects();
+            return new[] { new System.WeakReference(value), new System.WeakReference(value.Analysis),
+                new System.WeakReference(value.Geometry), new System.WeakReference(value.Colliders) };
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DroppingATakenCalculationReleasesIt(bool changeScene)
+        {
+            var draft = Select(b);
+            var previous = TakeCalculation();
+            if (changeScene)
+                Select(a);
+            else
+                tool.SetRunOutcome(b, null, 1, true, null);
+            System.GC.Collect();
+            System.GC.WaitForPendingFinalizers();
+            System.GC.Collect();
+            Assert.IsFalse(previous.Any(reference => reference.IsAlive), "The live tool or draft still owns data from the discarded result.");
+            Assert.AreEqual(Vector3.right, draft.probes.Single().position);
+            CheckWarning(false);
+            System.GC.KeepAlive(tool);
+        }
+
+        [Test]
+        public void ReloadedDraftKeepsEditsAndCannotMatchANewCalculationWithIdenticalProbes()
+        {
+            var draft = Select(a);
+            var result = Calculation(Vector3.right);
+            tool.SetRunOutcome(a, result, 1, false, null);
+            tool.TakeResultIntoDraft();
+            draft.Move(new[] { 0 }, Vector3.up);
+            draft.TogglePin(new[] { 0 });
+            tool.DraftChanged();
+            tool.OnDeactivate();
+            active = false;
+            tool = new LightProbesTool();
+            tool.OnActivate(null, null);
+            active = true;
+            draft = Select(a);
+            Assert.AreEqual(result.Id, draft.takenResultId);
+            Assert.AreEqual(Vector3.right + Vector3.up, draft.probes.Single().position);
+            Assert.IsTrue(draft.probes[0].pinned);
+            CheckWarning(false);
+            tool.SetRunOutcome(a, Calculation(Vector3.right), 1, false, null);
+            CheckWarning(true);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CalculationStatusOnlyOffersAvailableActions(bool showInScene)
+        {
+            tool.OnDeactivate();
+            active = false;
+            EditorPrefs.SetString(PreferencesKey, showInScene ? "{\"showInScene\":true}" : "{\"showInScene\":false}");
+            tool = new LightProbesTool();
+            tool.OnActivate(null, null);
+            active = true;
+            Select(b).Add(Vector3.right, "Room");
+
+            var partial = Calculation(Vector3.up);
+            partial.Interrupted = true;
+            tool.SetRunOutcome(b, partial, 1, true, null);
+            StringAssert.Contains("Cancelled part-way", tool.StatusText);
+            StringAssert.DoesNotContain("shown", tool.StatusText);
+            StringAssert.DoesNotContain("shows", tool.StatusText);
+            CheckWarning(true);
+
+            tool.SetRunOutcome(a, partial, 1, false, null);
+            CheckWarning(false);
+            tool.SetRunOutcome(b, Calculation(), 1, false, null);
+            CheckWarning(false);
+            tool.SetRunOutcome(b, new ProbeRunResult { Outdoor = new ProbeOutdoorRun() }, 1, false, null);
+            CheckWarning(true); // An empty outdoor result can clear the previous lattice.
         }
 
         void Edit(ProbeDraft draft)
