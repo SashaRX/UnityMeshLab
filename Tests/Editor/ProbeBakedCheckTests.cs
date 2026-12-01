@@ -68,5 +68,40 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.That(BakedProbeCheck.Run(Positions, baked, TwoTetrahedra), Is.Empty);
         }
+
+        [Test]
+        public void MeasuredOnceJudgedAtAnotherThreshold()
+        {
+            var baked = Positions.Select(_ => Lit(1f)).ToArray();
+            baked[0] = Lit(.5f);
+            var measured = BakedProbeCheck.Measure(Positions, baked, TwoTetrahedra);
+
+            Assert.That(measured.Count, Is.EqualTo(Positions.Length));
+            Assert.That(measured.All(probe => probe.reason == null));
+            Assert.That(BakedProbeCheck.Judge(measured), Is.Empty);
+            var twice = BakedProbeCheck.Judge(measured, darkRatio: .6f);
+            Assert.That(twice.Select(finding => finding.index), Is.EqualTo(new[] { 0 }));
+            Assert.That(twice[0].reason, Does.Contain("2 times darker"));
+            Assert.That(measured[0].reason, Is.Null, "judging leaves the measured probes alone");
+        }
+
+        [Test]
+        public void FindingIsFiledUnderTheSmallestRoomAroundIt()
+        {
+            var baked = Positions.Select(_ => Lit(0f)).ToArray();
+            var findings = BakedProbeCheck.Run(Positions, baked, TwoTetrahedra);
+            var zones = new[]
+            {
+                ("Area_Hall", new Bounds(new Vector3(.5f, .5f, .5f), new Vector3(3f, 3f, 3f))),
+                ("Area_Closet", new Bounds(Vector3.zero, new Vector3(.4f, .4f, .4f))),
+            };
+
+            BakedProbeCheck.MapToZones(findings, zones);
+
+            Assert.That(findings.Single(finding => finding.index == 0).zone, Is.EqualTo("Area_Closet"));
+            Assert.That(findings.Single(finding => finding.index == 4).zone, Is.EqualTo("Area_Hall"));
+            BakedProbeCheck.MapToZones(findings, new (string, Bounds)[0]);
+            Assert.That(findings.All(finding => finding.zone == null));
+        }
     }
 }

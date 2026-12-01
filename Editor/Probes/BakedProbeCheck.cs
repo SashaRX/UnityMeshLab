@@ -17,10 +17,14 @@ namespace SashaRX.UnityMeshLab
             public float luminance;
             public float neighbours;
             public string reason;
+            // The room whose box holds the probe, the smallest when boxes nest; null: outside every room.
+            public string zone;
             public LightProbeGroup group;
             public int groupIndex = -1;
             // Distance from the baked position to the group's probe now.
             public float shift;
+
+            public Finding MemberwiseCopy() => (Finding)MemberwiseClone();
         }
 
         // Darker than this share of the median of its neighbours (the probes it shares a tetrahedron edge with) is suspicious;
@@ -29,24 +33,67 @@ namespace SashaRX.UnityMeshLab
         public const float Black = 1e-3f;
 
         public static List<Finding> Run(Vector3[] positions, SphericalHarmonicsL2[] baked, ProbeLayout.Tetrahedralizer tetrahedralize,
-            float darkRatio = DarkRatio, float black = Black)
+            float darkRatio = DarkRatio, float black = Black) => Judge(Measure(positions, baked, tetrahedralize), darkRatio, black);
+
+        // Every baked probe with its light and the median of its neighbours' (0: none), no reason yet: measured once, judged
+        // again at another threshold without a new tetrahedralization.
+        public static List<Finding> Measure(Vector3[] positions, SphericalHarmonicsL2[] baked, ProbeLayout.Tetrahedralizer tetrahedralize)
         {
-            var findings = new List<Finding>();
+            var measured = new List<Finding>();
             if (positions.Length == 0)
-                return findings;
+                return measured;
             var luminance = baked.Select(Luminance).ToArray();
             var neighbours = Neighbours(positions, tetrahedralize);
             for (int i = 0; i < positions.Length; i++)
             {
                 var around = neighbours[i].Select(n => luminance[n]).OrderBy(value => value).ToList();
                 float median = around.Count == 0 ? 0f : around.Count % 2 == 1 ? around[around.Count / 2] : (around[around.Count / 2 - 1] + around[around.Count / 2]) * .5f;
-                string reason = luminance[i] <= black ? "black: almost no light from any side"
-                    : around.Count > 0 && luminance[i] < darkRatio * median ? $"{median / Mathf.Max(luminance[i], 1e-6f):0} times darker than its neighbours"
+                measured.Add(new Finding { index = i, position = positions[i], luminance = luminance[i], neighbours = median });
+            }
+            return measured;
+        }
+
+        // The dark ones of the measured probes, new findings with their reason: black at or below `black`, or darker than
+        // `darkRatio` of the median of their neighbours. The measured list is not changed.
+        public static List<Finding> Judge(IEnumerable<Finding> measured, float darkRatio = DarkRatio, float black = Black)
+        {
+            var findings = new List<Finding>();
+            foreach (var probe in measured)
+            {
+                string reason = probe.luminance <= black ? "black: almost no light from any side"
+                    : probe.neighbours > 0f && probe.luminance < darkRatio * probe.neighbours ? $"{probe.neighbours / Mathf.Max(probe.luminance, 1e-6f):0} times darker than its neighbours"
                     : null;
-                if (reason != null)
-                    findings.Add(new Finding { index = i, position = positions[i], luminance = luminance[i], neighbours = median, reason = reason });
+                if (reason == null)
+                    continue;
+                var finding = probe.MemberwiseCopy();
+                finding.reason = reason;
+                findings.Add(finding);
             }
             return findings;
+        }
+
+        // The rooms with findings, the one with most first, with their counts; findings outside every room under `outside`.
+        public static List<(string zone, int count)> ByZone(IEnumerable<Finding> findings, string outside) =>
+            findings.GroupBy(finding => finding.zone ?? outside).Select(group => (group.Key, group.Count()))
+                .OrderByDescending(pair => pair.Item2).ThenBy(pair => pair.Item1, System.StringComparer.Ordinal).ToList();
+
+        // Files each finding under the room whose box holds it, the smallest of those that do (a room inside a hall); none: null.
+        public static void MapToZones(IEnumerable<Finding> findings, IReadOnlyList<(string name, Bounds bounds)> zones)
+        {
+            foreach (var finding in findings)
+            {
+                finding.zone = null;
+                float smallest = float.PositiveInfinity;
+                foreach (var (name, bounds) in zones)
+                {
+                    float volume = bounds.size.x * bounds.size.y * bounds.size.z;
+                    if (bounds.Contains(finding.position) && volume < smallest)
+                    {
+                        smallest = volume;
+                        finding.zone = name;
+                    }
+                }
+            }
         }
 
         // Average light of the probe over all directions: the constant (L0) term, as luminance.

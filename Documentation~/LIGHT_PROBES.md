@@ -178,8 +178,17 @@ no longer needed yourself.
 
 **Find Dark Probes** reads the baked probes and lists the ones that are black or
 much darker than their neighbours, usually a probe inside a model or behind a
-wall. **Show** frames one, **To Draft** loads its group into the draft with the
-probe selected, to move or delete it and write the group back.
+wall. A dark probe is one whose average light (the constant term of its
+spherical harmonics, as luminance) is at most 0.001, or is lower than the median
+of its neighbours (the probes it shares a tetrahedron edge with, the ones Unity
+blends it with) divided by **Darker than neighbours, times** (5 by default; the
+slider changes the list at once, without reading the bake again).
+
+**Room** narrows the list and the marks to the dark probes inside one room's box
+(the smallest box when rooms nest), or to those outside every room. **Mark**
+turns the black spheres in the Scene view off and on; **Clear** forgets the
+findings. **Show** frames one, **To Draft** loads its group into the draft with
+the probe selected, to move or delete it and write the group back.
 
 After a group is written, the tab warns that the baked probes are the ones from
 before the write, until the next bake. The mark is kept only while the editor
