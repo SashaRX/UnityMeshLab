@@ -1,8 +1,49 @@
 using System.Collections.Generic;
 using System.Linq;
+using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
+    // One room of the room list: its object, its box and whether another room has its name. Probes carry only a room's name, so
+    // a probe of a room whose name another room shares is told by the room's box.
+    internal sealed class ProbeRoomEntry
+    {
+        // A probe at an opening stands a little past its room's box (the far side of a door).
+        public const float BoxMargin = .5f;
+
+        public string Path;
+        public string Name;
+        public Transform Room;
+        public Bounds Box;
+        public bool Unique;
+
+        public bool Holds(string zone, Vector3 position)
+        {
+            if (zone != Name)
+                return false;
+            if (Unique)
+                return true;
+            var box = Box;
+            box.Expand(BoxMargin * 2f);
+            return box.Contains(position);
+        }
+
+        // The rooms by path; Unique where no other room has the name.
+        public static Dictionary<string, ProbeRoomEntry> Index(IEnumerable<(string path, Transform room, Bounds box)> rooms)
+        {
+            var list = rooms.ToList();
+            var names = list.GroupBy(room => room.room != null ? room.room.name : "").ToDictionary(group => group.Key, group => group.Count());
+            var index = new Dictionary<string, ProbeRoomEntry>();
+            foreach (var (path, room, box) in list)
+            {
+                string name = room != null ? room.name : "";
+                if (!index.ContainsKey(path))
+                    index[path] = new ProbeRoomEntry { Path = path, Name = name, Room = room, Box = box, Unique = names[name] == 1 };
+            }
+            return index;
+        }
+    }
+
     // What the room list says of one room: its probes in what the Scene view shows (the draft or the result), its problem
     // places, and whether the last calculation took it.
     internal sealed class ProbeRoomStat
@@ -16,21 +57,22 @@ namespace SashaRX.UnityMeshLab
 
     internal static class ProbeRoomStats
     {
-        public static Dictionary<string, ProbeRoomStat> Of(IEnumerable<string> probeZones, IEnumerable<ProbeRoomProblems> problems, IEnumerable<string> calculated)
+        // By room path. A probe or a problem place counts in each room that holds it.
+        public static Dictionary<string, ProbeRoomStat> Of(IEnumerable<ProbeRoomEntry> rooms, IReadOnlyList<(string zone, Vector3 position)> probes,
+            IEnumerable<ProbeRoomProblems> problems, IEnumerable<string> calculated)
         {
+            var taken = new HashSet<string>(calculated ?? Enumerable.Empty<string>());
+            var places = (problems ?? Enumerable.Empty<ProbeRoomProblems>()).Where(room => !string.IsNullOrEmpty(room.Room)).ToList();
             var stats = new Dictionary<string, ProbeRoomStat>();
-            ProbeRoomStat Of(string room)
+            foreach (var room in rooms)
             {
-                if (!stats.TryGetValue(room, out var stat))
-                    stats[room] = stat = new ProbeRoomStat();
-                return stat;
+                stats[room.Path] = new ProbeRoomStat
+                {
+                    Probes = probes.Count(probe => room.Holds(probe.zone, probe.position)),
+                    Problems = places.Where(problem => problem.Room == room.Name).Sum(problem => problem.Places.Count(place => room.Holds(room.Name, place))),
+                    Calculated = taken.Contains(room.Name),
+                };
             }
-            foreach (string zone in probeZones.Where(zone => !string.IsNullOrEmpty(zone)))
-                Of(zone).Probes++;
-            foreach (var room in (problems ?? Enumerable.Empty<ProbeRoomProblems>()).Where(room => !string.IsNullOrEmpty(room.Room)))
-                Of(room.Room).Problems += room.Places.Count;
-            foreach (string room in calculated ?? Enumerable.Empty<string>())
-                Of(room).Calculated = true;
             return stats;
         }
 

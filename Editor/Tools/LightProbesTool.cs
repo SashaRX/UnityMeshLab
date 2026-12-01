@@ -406,7 +406,7 @@ namespace SashaRX.UnityMeshLab
         void SetResult(ProbeRunResult value)
         {
             result = value;
-            markedZones.Clear();
+            markedRooms.Clear();
             selected = -1;
             cursor.Clear();
             problems = value != null ? ProbeResultSummary.Problems(value.Layout.Points, new ProbeLayoutSettings().LeakThreshold) : null;
@@ -444,13 +444,11 @@ namespace SashaRX.UnityMeshLab
                     found[zone.name] = bounds;
             var reference = ProbeSceneCapture.ReferencePoints(scene, rules);
             zoneReference = found.ToDictionary(pair => pair.Key, pair => reference.Count(pair.Value.Contains));
-            zoneTree = ProbeZoneTree.Build(Chains(boxes.Select(box => box.zone)));
+            var chains = Chains(boxes.Select(box => box.zone));
+            zoneTree = ProbeZoneTree.Build(chains);
             zonesScene = scene;
             zones = found;
-            zoneObjects = new Dictionary<string, Transform>();
-            foreach (var (zone, _) in boxes)
-                if (!zoneObjects.ContainsKey(zone.name))
-                    zoneObjects[zone.name] = zone;
+            ReadRooms(boxes, chains);
             return zones;
         }
 
@@ -670,16 +668,29 @@ namespace SashaRX.UnityMeshLab
             var tick = new Rect(row.x + indent + 14f, row.y, Mathf.Max(0f, row.width - indent - 14f), row.height);
             if (node.zone != null && node.children.Count == 0)
             {
-                DrawRoomRow(new Rect(row.x + indent, row.y, Mathf.Max(0f, row.width - indent), row.height), node.zone, node.label);
+                DrawRoomRow(new Rect(row.x + indent, row.y, Mathf.Max(0f, row.width - indent), row.height), node, null);
                 return;
             }
-            // A group: ticked when all its rooms are, mixed when some are. Ticking it ticks the rooms the search shows.
+            // A room that also holds rooms: the room's own controls, with the tick of the group.
+            if (node.zone != null)
+            {
+                DrawRoomRow(tick, node, box => DrawGroupTick(box, node, false));
+                return;
+            }
+            DrawGroupTick(tick, node, true);
+        }
+
+        // A group: ticked when all its rooms are, mixed when some are. Ticking it ticks the rooms the search shows.
+        void DrawGroupTick(Rect tick, ProbeZoneNode node, bool withName)
+        {
             var under = ProbeZoneTree.ZonesUnder(node);
             int tickedCount = under.Count(state.zones.Contains);
             bool all = tickedCount == under.Count;
             string text = node.zone != null ? $"{node.name} (room, {tickedCount}/{under.Count})" : $"{node.name} ({tickedCount}/{under.Count})";
             EditorGUI.showMixedValue = tickedCount > 0 && !all;
-            bool now = EditorGUI.ToggleLeft(tick, new GUIContent(text, node.label), all, EditorStyles.boldLabel);
+            bool now = withName
+                ? EditorGUI.ToggleLeft(tick, new GUIContent(text, node.label), all, EditorStyles.boldLabel)
+                : EditorGUI.Toggle(tick, new GUIContent("", $"{tickedCount} of {under.Count} rooms ticked"), all);
             EditorGUI.showMixedValue = false;
             if (now == all)
                 return;
@@ -988,11 +999,11 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < candidates.Count; i++)
             {
                 var candidate = candidates[i];
-                if (candidate.status != ProbeCandidateStatus.Accepted || ZoneHidden(candidate.zone))
+                if (candidate.status != ProbeCandidateStatus.Accepted || ProbeHidden(candidate.zone, candidate.position))
                     continue;
                 Handles.color = RoleColors[(int)ProbeResultSummary.RoleOf(candidate.purpose)];
                 float size = HandleUtility.GetHandleSize(candidate.position) * .12f;
-                if (repaint && markedZones.Contains(candidate.zone))
+                if (repaint && ProbeMarked(candidate.zone, candidate.position))
                 {
                     var color = Handles.color;
                     Handles.color = Color.white;
@@ -1645,7 +1656,7 @@ namespace SashaRX.UnityMeshLab
             if (!CanTakeResult)
                 return;
             Undo.RecordObject(draft, "Take the result into the draft");
-            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id);
+            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, result.Outdoor == null ? result.Zones : null);
             draftSelection.Clear();
             state.showDraft = true;
             SetDraftMessage($"{MeshValidation.Plural(taken, Probe, Probes)} taken from the calculation; your edits are kept.", false);
@@ -2251,7 +2262,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < draft.probes.Count; i++)
             {
                 var probe = draft.probes[i];
-                if (ZoneHidden(probe.zone))
+                if (ProbeHidden(probe.zone, probe.position))
                     continue;
                 float size = HandleUtility.GetHandleSize(probe.position) * .12f;
                 Handles.color = RoleColors[(int)ProbeResultSummary.RoleOf(probe.purpose)];

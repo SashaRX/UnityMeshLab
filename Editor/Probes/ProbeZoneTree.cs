@@ -54,7 +54,7 @@ namespace SashaRX.UnityMeshLab
             return roots;
         }
 
-        static string Escape(string name) => name.Replace("\\", "\\\\").Replace("/", "\\/");
+        internal static string Escape(string name) => name.Replace("\\", "\\\\").Replace("/", "\\/");
 
         // The rooms of a node and of everything under it, each once.
         public static List<string> ZonesUnder(ProbeZoneNode node)

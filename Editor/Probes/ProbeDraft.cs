@@ -63,14 +63,25 @@ namespace SashaRX.UnityMeshLab
 
         // Returns how many generated probes came in.
         // The rooms' result and the open space's are two calculations over one draft: each replaces its own probes only.
-        public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false, string resultId = null)
+        // rooms: the rooms the calculation took; the generated probes of the other rooms stay (a room calculated alone replaces only
+        // its own). Null: every room's generated probes are replaced.
+        public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false, string resultId = null, IEnumerable<string> rooms = null)
         {
+            var taken = rooms != null && !openSpace ? new HashSet<string>(rooms) : null;
             var kept = probes.Where(probe => probe.origin != ProbeDraftOrigin.Generated || probe.pinned
-                || (ProbeResultSummary.RoleOf(probe.purpose) == ProbeRole.Outdoor) != openSpace).ToList();
+                || (ProbeResultSummary.RoleOf(probe.purpose) == ProbeRole.Outdoor) != openSpace
+                || taken != null && !taken.Contains(probe.zone ?? "")).ToList();
+            // A room calculated alone also gives the far side of its openings, in the neighbours: taken only where the neighbour has no
+            // calculated probes of its own yet, else they would crowd its probes.
+            var keptRooms = taken != null
+                ? new HashSet<string>(kept.Where(probe => probe.origin != ProbeDraftOrigin.Added).Select(probe => probe.zone ?? ""))
+                : null;
             var fresh = new List<ProbeDraftEntry>();
             foreach (var candidate in result)
             {
                 var at = candidate.position;
+                if (taken != null && !taken.Contains(candidate.zone ?? "") && keptRooms.Contains(candidate.zone ?? ""))
+                    continue;
                 if (kept.Any(probe => Near(probe.position, at) || probe.origin == ProbeDraftOrigin.Moved && Near(probe.generatedAt, at)) || deleted.Any(spot => Near(spot, at)))
                     continue;
                 fresh.Add(new ProbeDraftEntry
@@ -133,13 +144,13 @@ namespace SashaRX.UnityMeshLab
             return probes.Count - 1;
         }
 
-        // Takes a room's probes out without keeping their places empty (unlike Delete): a recalculation of the room fills it again.
-        public int RemoveZone(string zone)
+        // Takes probes out without keeping their places empty (unlike Delete): a recalculation of their room fills it again.
+        public int Remove(IEnumerable<int> indices)
         {
-            int before = probes.Count;
-            probes.RemoveAll(probe => probe.zone == zone);
+            var gone = new HashSet<int>(indices.Where(index => index >= 0 && index < probes.Count));
+            probes = probes.Where((_, index) => !gone.Contains(index)).ToList();
             version++;
-            return before - probes.Count;
+            return gone.Count;
         }
 
         public void Clear()

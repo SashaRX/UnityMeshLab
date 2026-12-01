@@ -1,6 +1,7 @@
 // LightProbesRooms.cs — the room list of the Light Probes tab as a working view: each room says how many probes it has in what
 // the Scene view shows and how many problem places, a click selects its probes, the eye hides them in the Scene view, filters
-// keep the rooms that need a look, and a right click calculates, selects or clears one room.
+// keep the rooms that need a look, and a right click calculates, selects or clears one room. A room is the object in the
+// Hierarchy, not its name: two buildings may each hold a room of one name.
 
 using System;
 using System.Collections.Generic;
@@ -12,12 +13,12 @@ namespace SashaRX.UnityMeshLab
 {
     public sealed partial class LightProbesTool
     {
-        // The rooms' objects by name, from the last reading of the room list.
-        Dictionary<string, Transform> zoneObjects = new Dictionary<string, Transform>();
+        // The rooms by their path in the room tree (ProbeZoneNode.path), from the last reading of the room list.
+        Dictionary<string, ProbeRoomEntry> roomsByPath = new Dictionary<string, ProbeRoomEntry>();
         // Rooms whose result probes are marked in the Scene view after a click (the result has no multi-selection of its own).
-        readonly HashSet<string> markedZones = new HashSet<string>();
+        readonly HashSet<string> markedRooms = new HashSet<string>();
         Dictionary<string, ProbeRoomStat> roomStats;
-        (bool draft, int draftVersion, long result, object problems, object draftProblems) roomStatsKey;
+        (object draft, int draftVersion, object result, object problems, object draftProblems) roomStatsKey;
 
         static readonly Color[] HealthColors =
         {
@@ -27,34 +28,53 @@ namespace SashaRX.UnityMeshLab
             new Color(.35f, .85f, .45f), // fine
         };
 
+        void ReadRooms(List<(Transform zone, Bounds bounds)> boxes, List<IReadOnlyList<(string name, string identity)>> chains)
+        {
+            var entries = new List<(string path, Transform room, Bounds box)>();
+            for (int i = 0; i < boxes.Count; i++)
+                entries.Add((string.Join("/", chains[i].Select(part => ProbeZoneTree.Escape(part.identity))), boxes[i].zone, boxes[i].bounds));
+            roomsByPath = ProbeRoomEntry.Index(entries);
+            roomStats = null;
+        }
+
+        // The draft's measured problems only while they are of the draft as it is (UpdateIssues drops them later otherwise).
+        List<ProbeRoomProblems> CurrentDraftProblems => draftReport != null && draft != null && issuesVersion == draft.version ? draftProblems : null;
+
         // The rooms' numbers for what the Scene view shows, counted again only when that changes.
         Dictionary<string, ProbeRoomStat> RoomStats()
         {
             bool showsDraft = ShowsDraft;
-            var key = (showsDraft, draft != null ? draft.version : -1, resultStamp, (object)problems, (object)draftProblems);
+            var currentDraftProblems = CurrentDraftProblems;
+            var key = ((object)(showsDraft ? draft : null), showsDraft ? draft.version : -1, (object)result?.Id, (object)problems, (object)currentDraftProblems);
             if (roomStats != null && roomStatsKey.Equals(key))
                 return roomStats;
             roomStatsKey = key;
             var calculated = result?.Zones ?? (IEnumerable<string>)Array.Empty<string>();
-            roomStats = showsDraft
-                ? ProbeRoomStats.Of(draft.probes.Select(probe => probe.zone), draftProblems, calculated)
-                : ProbeRoomStats.Of(result != null ? result.Accepted.Select(candidate => candidate.zone) : Enumerable.Empty<string>(), problems, calculated);
+            var probes = showsDraft
+                ? draft.probes.Select(probe => (probe.zone, probe.position))
+                : result != null ? result.Accepted.Select(candidate => (candidate.zone, candidate.position)) : Enumerable.Empty<(string, Vector3)>();
+            roomStats = ProbeRoomStats.Of(roomsByPath.Values, probes.ToList(), showsDraft ? currentDraftProblems : problems, calculated);
             return roomStats;
         }
 
-        ProbeRoomHealth HealthOf(string zone) => ProbeRoomStats.HealthOf(RoomStats().TryGetValue(zone, out var stat) ? stat : null);
+        ProbeRoomHealth HealthOf(string path) => ProbeRoomStats.HealthOf(RoomStats().TryGetValue(path, out var stat) ? stat : null);
 
-        bool ZoneHidden(string zone) => !string.IsNullOrEmpty(zone) && state.hiddenZones.Contains(zone);
+        // A probe is hidden when it stands in a room whose eye is shut.
+        bool ProbeHidden(string zone, Vector3 position) =>
+            state.hiddenZones.Count > 0 && state.hiddenZones.Any(path => roomsByPath.TryGetValue(path, out var room) && room.Holds(zone, position));
 
-        // The filters over the list: each keeps only the rooms in its state; with none on, every room.
+        bool ProbeMarked(string zone, Vector3 position) =>
+            markedRooms.Count > 0 && markedRooms.Any(path => roomsByPath.TryGetValue(path, out var room) && room.Holds(zone, position));
+
+        // The filters over the list, by room name for the tree: a name passes when one of its rooms does.
         bool PassesRoomFilters(string zone)
         {
-            if (!state.filterEmpty && !state.filterProblems && !state.filterNotCalculated)
+            if (!AnyRoomFilter)
                 return true;
-            var health = HealthOf(zone);
-            return state.filterEmpty && health == ProbeRoomHealth.Empty
+            return roomsByPath.Where(pair => pair.Value.Name == zone).Select(pair => HealthOf(pair.Key)).Any(health =>
+                state.filterEmpty && health == ProbeRoomHealth.Empty
                 || state.filterProblems && health == ProbeRoomHealth.Problems
-                || state.filterNotCalculated && health == ProbeRoomHealth.NotCalculated;
+                || state.filterNotCalculated && health == ProbeRoomHealth.NotCalculated);
         }
 
         bool AnyRoomFilter => state.filterEmpty || state.filterProblems || state.filterNotCalculated;
@@ -72,48 +92,57 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // A room's row: the eye, the tick, the name (a click selects its probes, Shift adds) and its numbers; a right click opens
-        // the room's menu.
-        void DrawRoomRow(Rect row, string zone, string tooltip)
+        // A room's row: the eye, the tick (the room's own, or drawTick for a room that holds rooms), the name (a click selects its
+        // probes, Shift adds) and its numbers; a right click opens the room's menu.
+        void DrawRoomRow(Rect row, ProbeZoneNode node, Action<Rect> drawTick)
         {
-            var e = Event.current;
+            string zone = node.zone;
+            roomsByPath.TryGetValue(node.path, out var room);
             var eye = new Rect(row.x, row.y, 18f, row.height);
             var tick = new Rect(eye.xMax, row.y, 18f, row.height);
             var badge = new Rect(row.xMax - 92f, row.y, 92f, row.height);
             var name = new Rect(tick.xMax, row.y, Mathf.Max(0f, badge.x - tick.xMax - 4f), row.height);
 
-            bool hidden = ZoneHidden(zone);
+            bool hidden = state.hiddenZones.Contains(node.path);
             if (GUI.Button(eye, new GUIContent(EditorGUIUtility.IconContent(hidden ? "scenevis_hidden" : "scenevis_visible").image,
                     hidden ? "Show the room's probes in the Scene view" : "Hide the room's probes in the Scene view"), GUIStyle.none))
-                ToggleHidden(zone);
+                ToggleHidden(node.path);
 
-            bool ticked = state.zones.Contains(zone);
-            if (EditorGUI.Toggle(tick, ticked) != ticked)
+            if (drawTick != null)
             {
-                if (ticked) state.zones.Remove(zone);
-                else state.zones.Add(zone);
+                drawTick(tick);
+            }
+            else
+            {
+                bool ticked = state.zones.Contains(zone);
+                if (EditorGUI.Toggle(tick, ticked) != ticked)
+                {
+                    if (ticked) state.zones.Remove(zone);
+                    else state.zones.Add(zone);
+                }
             }
 
             int reference = zoneReference != null && zoneReference.TryGetValue(zone, out int count) ? count : 0;
-            string label = reference > 0 ? $"{zone} ({reference} by hand)" : zone;
-            bool marked = markedZones.Contains(zone) || ShowsDraft && RoomSelected(zone);
-            if (GUI.Button(name, new GUIContent(label, tooltip + "\nClick: select its probes; Shift+click: add them; right click: more"),
-                    marked ? EditorStyles.boldLabel : EditorStyles.label))
-                SelectRoom(zone, e.shift);
+            string label = reference > 0 ? $"{node.name} ({reference} by hand)" : node.name;
+            bool marked = markedRooms.Contains(node.path) || room != null && ShowsDraft && RoomSelected(room);
+            var e = Event.current;
+            if (GUI.Button(name, new GUIContent(label, node.label + "\nClick: select its probes; Shift+click: add them; right click: more"),
+                    marked ? EditorStyles.boldLabel : EditorStyles.label) && room != null)
+                SelectRoom(node.path, room, e.shift);
 
-            DrawRoomBadge(badge, zone);
+            DrawRoomBadge(badge, node.path);
 
-            if (e.type == EventType.ContextClick && row.Contains(e.mousePosition))
+            if (e.type == EventType.ContextClick && row.Contains(e.mousePosition) && room != null)
             {
-                RoomMenu(zone).ShowAsContext();
+                RoomMenu(node.path, room).ShowAsContext();
                 e.Use();
             }
         }
 
-        void DrawRoomBadge(Rect badge, string zone)
+        void DrawRoomBadge(Rect badge, string path)
         {
-            var health = HealthOf(zone);
-            var stat = RoomStats().TryGetValue(zone, out var found) ? found : null;
+            var health = HealthOf(path);
+            var stat = RoomStats().TryGetValue(path, out var found) ? found : null;
             string text;
             switch (health)
             {
@@ -144,18 +173,22 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        bool RoomSelected(string zone) => draftSelection.Count > 0 && draftSelection.Any(index => index < draft.probes.Count && draft.probes[index].zone == zone);
+        List<int> DraftProbesOf(ProbeRoomEntry room) =>
+            Enumerable.Range(0, draft.probes.Count).Where(i => room.Holds(draft.probes[i].zone, draft.probes[i].position)).ToList();
+
+        bool RoomSelected(ProbeRoomEntry room) => draftSelection.Count > 0 && draftSelection.Any(index => index < draft.probes.Count
+            && room.Holds(draft.probes[index].zone, draft.probes[index].position));
 
         // The room's probes in what the Scene view shows: the draft's are selected (to delete, pin or move them), the result's
         // marked; both framed.
-        void SelectRoom(string zone, bool add)
+        void SelectRoom(string path, ProbeRoomEntry room, bool add)
         {
             List<Vector3> points;
             if (ShowsDraft)
             {
                 if (!add)
                     draftSelection.Clear();
-                var indices = Enumerable.Range(0, draft.probes.Count).Where(i => draft.probes[i].zone == zone).ToList();
+                var indices = DraftProbesOf(room);
                 foreach (int index in indices.Where(index => !draftSelection.Contains(index)))
                     draftSelection.Add(index);
                 points = indices.Select(index => draft.probes[index].position).ToList();
@@ -163,59 +196,59 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 if (!add)
-                    markedZones.Clear();
-                markedZones.Add(zone);
-                points = result != null ? result.Accepted.Where(candidate => candidate.zone == zone).Select(candidate => candidate.position).ToList() : new List<Vector3>();
+                    markedRooms.Clear();
+                markedRooms.Add(path);
+                points = result != null
+                    ? result.Accepted.Where(candidate => room.Holds(candidate.zone, candidate.position)).Select(candidate => candidate.position).ToList()
+                    : new List<Vector3>();
             }
-            if (ZoneHidden(zone))
-                state.hiddenZones.Remove(zone);
-            if (points.Count > 0)
-                FrameAll(points);
-            else if (zoneObjects.TryGetValue(zone, out var room) && room != null && zones != null && zones.TryGetValue(zone, out var box))
-                FrameAll(new[] { box.min, box.max });
+            state.hiddenZones.Remove(path);
+            FrameAll(points.Count > 0 ? points : new List<Vector3> { room.Box.min, room.Box.max });
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
         }
 
-        void ToggleHidden(string zone)
+        void ToggleHidden(string path)
         {
-            if (!state.hiddenZones.Remove(zone))
-                state.hiddenZones.Add(zone);
+            if (!state.hiddenZones.Remove(path))
+                state.hiddenZones.Add(path);
             SceneView.RepaintAll();
         }
 
-        GenericMenu RoomMenu(string zone)
+        GenericMenu RoomMenu(string path, ProbeRoomEntry room)
         {
             var menu = new GenericMenu();
+            string zone = room.Name;
             bool canRun = run == null && ProbeRun.Blocked() == null;
+            string calculate = room.Unique ? "Calculate Only This Room" : $"Calculate Only Rooms Named {zone}";
             if (canRun)
-                menu.AddItem(new GUIContent("Calculate Only This Room"), false, () => Later(() => StartRun(new[] { zone })));
+                menu.AddItem(new GUIContent(calculate), false, () => Later(() => StartRun(new[] { zone })));
             else
-                menu.AddDisabledItem(new GUIContent("Calculate Only This Room"));
-            if (zoneObjects.TryGetValue(zone, out var room) && room != null)
+                menu.AddDisabledItem(new GUIContent(calculate));
+            if (room.Room != null)
                 menu.AddItem(new GUIContent("Select in Hierarchy"), false, () =>
                 {
-                    Selection.activeGameObject = room.gameObject;
-                    EditorGUIUtility.PingObject(room.gameObject);
+                    Selection.activeGameObject = room.Room.gameObject;
+                    EditorGUIUtility.PingObject(room.Room.gameObject);
                 });
             else
                 menu.AddDisabledItem(new GUIContent("Select in Hierarchy"));
-            menu.AddItem(new GUIContent(ZoneHidden(zone) ? "Show Its Probes" : "Hide Its Probes"), false, () => ToggleHidden(zone));
-            int inDraft = draft != null ? draft.probes.Count(probe => probe.zone == zone) : 0;
+            menu.AddItem(new GUIContent(state.hiddenZones.Contains(path) ? "Show Its Probes" : "Hide Its Probes"), false, () => ToggleHidden(path));
+            int inDraft = draft != null ? DraftProbesOf(room).Count : 0;
             if (inDraft > 0)
-                menu.AddItem(new GUIContent($"Remove Its {inDraft} Probes from the Draft"), false, () => RemoveRoomFromDraft(zone));
+                menu.AddItem(new GUIContent($"Remove Its {inDraft} Probes from the Draft"), false, () => RemoveRoomFromDraft(room));
             else
                 menu.AddDisabledItem(new GUIContent("Remove Its Probes from the Draft"));
             return menu;
         }
 
         // Removed, not deleted: a recalculation puts the room's probes back (Delete would keep their places empty).
-        void RemoveRoomFromDraft(string zone)
+        void RemoveRoomFromDraft(ProbeRoomEntry room)
         {
             Undo.RecordObject(draft, "Remove a room's probes from the draft");
-            int removed = draft.RemoveZone(zone);
+            int removed = draft.Remove(DraftProbesOf(room));
             draftSelection.Clear();
-            SetDraftMessage($"{MeshValidation.Plural(removed, Probe, Probes)} of {zone} removed from the draft (Undo brings them back; a recalculation of the room adds "
+            SetDraftMessage($"{MeshValidation.Plural(removed, Probe, Probes)} of {room.Name} removed from the draft (Undo brings them back; a recalculation of the room adds "
                 + "new ones).", false);
             DraftChanged();
             SceneView.RepaintAll();
