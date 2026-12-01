@@ -522,6 +522,20 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(before, uv);
         }
 
+        [TestCase(1e-4f)]
+        [TestCase(1e-7f)]
+        public void CollapsedChartOfATinyModel_IsProjected(float scale)
+        {
+            // 3D area down to 1e-14: whether a shell has area is judged against its size.
+            var corners = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up };
+            var positions = corners.Select(c => new Vector3(c.x * scale, c.y * scale, 0)).ToArray();
+            var source = Enumerable.Repeat(new Vector2(.5f, .5f), positions.Length).ToArray();
+            var shell = UvShellExtractor.Extract(source, QuadTriangles).Single();
+            var uv = Flatten(source);
+            Assert.IsTrue(XatlasRepack.ProjectCollapsedShell(shell, QuadTriangles, positions, uv));
+            Assert.That(UvArea(uv, QuadTriangles), Is.EqualTo((double)scale * scale).Within(1e-3).Percent);
+        }
+
         static Vector2 ReadUv(float[] uv, int i) => new Vector2(uv[i * 2], uv[i * 2 + 1]);
 
         static void AssertProjectedDistances(float[] uv, int[] indices, Vector2[] expected, float tolerance)

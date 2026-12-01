@@ -1602,8 +1602,9 @@ namespace SashaRX.UnityMeshLab
         {
             if (shell?.faceIndices == null || shell.vertexIndices == null || shell.vertexIndices.Count < 3) return false;
             ShellAreas(shell, tris, positions, uvFlat, out double area3D, out double areaUv);
-            if (!(area3D > 1e-12)) return false;
             ShellExtents(shell, positions, uvFlat, out double extent3D, out double extentUv);
+            // No 3D area for its size: nothing to project. Relative, so a tiny model's shell counts.
+            if (!(extent3D > 0) || !(area3D > extent3D * extent3D * 1e-12)) return false;
             if (!(extentUv > 0)) return true;
             return areaUv / (extentUv * extentUv) <= area3D / (extent3D * extent3D) * 1e-6;
         }
