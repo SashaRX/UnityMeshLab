@@ -12,13 +12,15 @@ namespace SashaRX.UnityMeshLab
     {
         public LightProbeGroup group;
         public string path;
+        // Baked: the component on and its GameObject active in the Hierarchy.
         public bool active;
         public Vector3[] positions = Array.Empty<Vector3>();
         public Bounds bounds;
         // Rooms by the number of the group's probes in their boxes, most first; a probe in two overlapping boxes counts in both.
         public List<(string room, int count)> rooms = new List<(string room, int count)>();
         public int outsideRooms;
-        // Probes closer than ProbeGroupsOverview.DuplicateDistance to a probe of another active group, and to another of its own.
+        // Only for an active group, against the other active groups: probes closer than ProbeGroupsOverview.DuplicateDistance to a
+        // probe of another group, and to another of its own.
         public int sharedWithOthers;
         public int duplicatesInside;
         public List<string> overlapsWith = new List<string>();
@@ -56,35 +58,44 @@ namespace SashaRX.UnityMeshLab
             return groups;
         }
 
-        // The rooms each group's probes stand in and the probes two groups share; only active groups are compared, as only
-        // they are baked.
+        // The rooms each group's probes stand in, and the probes active groups share: only they are baked.
         public static void Describe(IReadOnlyList<ProbeGroupInfo> groups, IReadOnlyList<(string room, Bounds box)> rooms)
         {
             foreach (var info in groups)
+                CountRooms(info, rooms);
+            var hash = Hash(groups);
+            for (int g = 0; g < groups.Count; g++)
             {
-                var counts = new Dictionary<string, int>();
-                int outside = 0;
-                foreach (var position in info.positions)
-                {
-                    bool inside = false;
-                    foreach (var (room, box) in rooms)
-                    {
-                        if (!box.Contains(position))
-                            continue;
-                        counts[room] = counts.TryGetValue(room, out int count) ? count + 1 : 1;
-                        inside = true;
-                    }
-                    if (!inside)
-                        outside++;
-                }
-                info.rooms = counts.OrderByDescending(pair => pair.Value).ThenBy(pair => pair.Key, StringComparer.Ordinal)
-                    .Select(pair => (pair.Key, pair.Value)).ToList();
-                info.outsideRooms = outside;
-                info.sharedWithOthers = 0;
-                info.duplicatesInside = 0;
-                info.overlapsWith.Clear();
+                if (groups[g].active)
+                    CompareWithOthers(groups, hash, g);
             }
+        }
 
+        private static void CountRooms(ProbeGroupInfo info, IReadOnlyList<(string room, Bounds box)> rooms)
+        {
+            var counts = new Dictionary<string, int>();
+            int outside = 0;
+            foreach (var position in info.positions)
+            {
+                bool inside = false;
+                foreach (var (room, _) in rooms.Where(pair => pair.box.Contains(position)))
+                {
+                    counts[room] = counts.TryGetValue(room, out int count) ? count + 1 : 1;
+                    inside = true;
+                }
+                if (!inside)
+                    outside++;
+            }
+            info.rooms = counts.OrderByDescending(pair => pair.Value).ThenBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => (pair.Key, pair.Value)).ToList();
+            info.outsideRooms = outside;
+            info.sharedWithOthers = 0;
+            info.duplicatesInside = 0;
+            info.overlapsWith = new List<string>();
+        }
+
+        // The active groups' probes by cell of DuplicateDistance: two probes that close share a cell or touch neighbouring ones.
+        private static Dictionary<Vector3Int, List<(int group, int probe)>> Hash(IReadOnlyList<ProbeGroupInfo> groups)
+        {
             var hash = new Dictionary<Vector3Int, List<(int group, int probe)>>();
             for (int g = 0; g < groups.Count; g++)
             {
@@ -99,42 +110,40 @@ namespace SashaRX.UnityMeshLab
                     list.Add((g, p));
                 }
             }
-            float limit = DuplicateDistance * DuplicateDistance;
-            for (int g = 0; g < groups.Count; g++)
+            return hash;
+        }
+
+        private static void CompareWithOthers(IReadOnlyList<ProbeGroupInfo> groups, Dictionary<Vector3Int, List<(int group, int probe)>> hash, int g)
+        {
+            var info = groups[g];
+            var others = new HashSet<int>();
+            for (int p = 0; p < info.positions.Length; p++)
             {
-                if (!groups[g].active)
+                var near = Near(hash, info.positions[p])
+                    .Where(entry => (entry.group != g || entry.probe != p)
+                        && (groups[entry.group].positions[entry.probe] - info.positions[p]).sqrMagnitude <= DuplicateDistance * DuplicateDistance)
+                    .ToList();
+                if (near.Any(entry => entry.group == g))
+                    info.duplicatesInside++;
+                var foreign = near.Where(entry => entry.group != g).Select(entry => entry.group).ToList();
+                if (foreign.Count > 0)
+                    info.sharedWithOthers++;
+                others.UnionWith(foreign);
+            }
+            info.overlapsWith = others.OrderBy(other => other).Select(other => groups[other].group != null ? groups[other].group.name : groups[other].path).ToList();
+        }
+
+        // The probes in the cell of a position and in the 26 around it.
+        private static IEnumerable<(int group, int probe)> Near(Dictionary<Vector3Int, List<(int group, int probe)>> hash, Vector3 position)
+        {
+            var cell = Cell(position);
+            for (int i = 0; i < 27; i++)
+            {
+                var offset = new Vector3Int(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1);
+                if (!hash.TryGetValue(cell + offset, out var list))
                     continue;
-                var others = new HashSet<int>();
-                var positions = groups[g].positions;
-                for (int p = 0; p < positions.Length; p++)
-                {
-                    bool shared = false, twin = false;
-                    var cell = Cell(positions[p]);
-                    for (int x = -1; x <= 1; x++)
-                    for (int y = -1; y <= 1; y++)
-                    for (int z = -1; z <= 1; z++)
-                    {
-                        if (!hash.TryGetValue(cell + new Vector3Int(x, y, z), out var list))
-                            continue;
-                        foreach (var (other, probe) in list)
-                        {
-                            if (other == g && probe == p || (groups[other].positions[probe] - positions[p]).sqrMagnitude > limit)
-                                continue;
-                            if (other == g)
-                                twin = true;
-                            else
-                            {
-                                shared = true;
-                                others.Add(other);
-                            }
-                        }
-                    }
-                    if (shared)
-                        groups[g].sharedWithOthers++;
-                    if (twin)
-                        groups[g].duplicatesInside++;
-                }
-                groups[g].overlapsWith = others.OrderBy(other => other).Select(other => groups[other].group != null ? groups[other].group.name : groups[other].path).ToList();
+                foreach (var entry in list)
+                    yield return entry;
             }
         }
 
