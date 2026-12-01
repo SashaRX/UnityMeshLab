@@ -2043,14 +2043,14 @@ namespace SashaRX.UnityMeshLab
         List<(string name, Bounds bounds)> DarkZoneBoxes()
         {
             var boxes = new List<(Transform zone, Bounds bounds)>();
-            var active = SceneManager.GetActiveScene();
+            var activeScene = SceneManager.GetActiveScene();
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 var scene = SceneManager.GetSceneAt(i);
                 if (!scene.isLoaded)
                     continue;
                 // Each scene by its own areas.
-                var rules = scene == active ? Rules : ProjectRules.WithAreas(ProbeAreaSet.Load(scene.path).Resolve(scene));
+                var rules = scene == activeScene ? Rules : ProjectRules.WithAreas(ProbeAreaSet.Load(scene.path).Resolve(scene));
                 boxes.AddRange(ProbeSceneCapture.ZoneBoxes(scene, rules));
             }
             // A name shared by two rooms takes the object above it, and the scene when that is shared too.
