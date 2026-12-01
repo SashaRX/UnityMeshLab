@@ -136,7 +136,9 @@ namespace SashaRX.UnityMeshLab
             var gameObject = group.gameObject;
             Undo.RecordObjects(new UnityEngine.Object[] { group, gameObject }, on ? "Switch a probe group on" : "Switch a probe group off");
             group.enabled = on;
-            gameObject.SetActive(on);
+            // Off is the component only: the GameObject may hold other components and children. On also wakes a GameObject left off.
+            if (on)
+                gameObject.SetActive(true);
             if (PrefabUtility.IsPartOfPrefabInstance(gameObject))
                 PrefabUtility.RecordPrefabInstancePropertyModifications(gameObject);
             if (PrefabUtility.IsPartOfPrefabInstance(group))

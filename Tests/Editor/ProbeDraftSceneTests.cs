@@ -223,21 +223,21 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.SetGroupActive(group, false);
             EndClick();
             Assert.IsFalse(group.enabled);
-            Assert.IsFalse(instance.activeSelf);
+            Assert.IsTrue(instance.activeSelf, "Off switches the component only: the GameObject may hold other things");
             Undo.PerformUndo();
             Assert.IsTrue(group.isActiveAndEnabled);
             Undo.PerformRedo();
             Assert.IsFalse(group.enabled);
-            Assert.IsFalse(instance.activeSelf);
+            Assert.IsTrue(instance.activeSelf);
             Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
             Select(a);
             Assert.IsTrue(EditorSceneManager.CloseScene(b, true));
             b = EditorSceneManager.OpenScene(PathB, OpenSceneMode.Additive);
             var reopened = b.GetRootGameObjects().Single().GetComponent<LightProbeGroup>();
             Assert.IsFalse(reopened.enabled);
-            Assert.IsFalse(reopened.gameObject.activeSelf);
+            Assert.IsTrue(reopened.gameObject.activeSelf);
             Assert.IsTrue(new SerializedObject(reopened).FindProperty("m_Enabled").prefabOverride);
-            Assert.IsTrue(new SerializedObject(reopened.gameObject).FindProperty("m_IsActive").prefabOverride);
+            Assert.IsFalse(new SerializedObject(reopened.gameObject).FindProperty("m_IsActive").prefabOverride);
             Assert.IsTrue(asset.activeSelf);
             Assert.IsTrue(asset.GetComponent<LightProbeGroup>().enabled);
         }
