@@ -1615,7 +1615,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        /// <summary>The centroid of some vertices and the two longest axes of their spread (power iteration on the covariance).</summary>
+        /// <summary>The centroid of some vertices and the two longest axes of their spread (eigenvectors of the covariance).</summary>
         static void PrincipalPlane(List<int> vertices, Vector3[] positions, out Vector3 centre, out Vector3 axisU, out Vector3 axisV)
         {
             var sum = Vector3.zero;
@@ -1629,33 +1629,62 @@ namespace SashaRX.UnityMeshLab
                     for (int j = 0; j < 3; j++)
                         cov[i, j] += (double)d[i] * d[j];
             }
-            axisU = DominantAxis(cov, Vector3.zero);
-            axisV = DominantAxis(cov, axisU);
+            var axes = JacobiEigenvectors(cov, out double[] values);
+            int[] order = { 0, 1, 2 };
+            Array.Sort(order, (x, y) => values[y].CompareTo(values[x]));
+            axisU = values[order[0]] > 0 ? axes[order[0]] : Vector3.zero;
+            axisV = values[order[1]] > 0 ? axes[order[1]] : Vector3.zero;
         }
 
-        /// <summary>The covariance's dominant direction, orthogonal to <paramref name="excluded"/> when that is set; zero when there is none.</summary>
-        static Vector3 DominantAxis(double[,] cov, Vector3 excluded)
+        /// <summary>
+        /// The eigenvectors of a symmetric 3×3 matrix by cyclic Jacobi rotations, in double and
+        /// independent of the matrix's scale; equal eigenvalues (a cube) give any orthonormal pair.
+        /// </summary>
+        static Vector3[] JacobiEigenvectors(double[,] m, out double[] values)
         {
-            // Start off the excluded axis: the coordinate axis least along it (any start is
-            // the answer when the spread is the same every way, as a cube's is).
-            var x = new Vector3(.62f, .55f, .56f);
-            if (excluded != Vector3.zero)
+            var a = (double[,])m.Clone();
+            var v = new double[3, 3] { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+            for (int sweep = 0; sweep < 32; sweep++)
             {
-                float ax = Mathf.Abs(excluded.x), ay = Mathf.Abs(excluded.y), az = Mathf.Abs(excluded.z);
-                x = ax <= ay && ax <= az ? Vector3.right : ay <= az ? Vector3.up : Vector3.forward;
+                double off = Math.Abs(a[0, 1]) + Math.Abs(a[0, 2]) + Math.Abs(a[1, 2]);
+                double diag = Math.Abs(a[0, 0]) + Math.Abs(a[1, 1]) + Math.Abs(a[2, 2]);
+                if (!(off > diag * 1e-15)) break;
+                for (int p = 0; p < 2; p++)
+                    for (int q = p + 1; q < 3; q++)
+                        JacobiRotate(a, v, p, q);
             }
-            for (int iteration = 0; iteration < 64; iteration++)
+            values = new[] { a[0, 0], a[1, 1], a[2, 2] };
+            var axes = new Vector3[3];
+            for (int k = 0; k < 3; k++)
+                axes[k] = new Vector3((float)v[0, k], (float)v[1, k], (float)v[2, k]);
+            return axes;
+        }
+
+        /// <summary>One Jacobi rotation zeroing a[p,q], accumulated into the eigenvector columns of v.</summary>
+        static void JacobiRotate(double[,] a, double[,] v, int p, int q)
+        {
+            if (a[p, q] == 0) return;
+            double theta = (a[q, q] - a[p, p]) / (2 * a[p, q]);
+            double t = Math.Sign(theta == 0 ? 1 : theta) / (Math.Abs(theta) + Math.Sqrt(theta * theta + 1));
+            double c = 1 / Math.Sqrt(t * t + 1), sn = t * c;
+            for (int k = 0; k < 3; k++)
             {
-                if (excluded != Vector3.zero) x -= Vector3.Dot(x, excluded) * excluded;
-                var y = new Vector3(
-                    (float)(cov[0, 0] * x.x + cov[0, 1] * x.y + cov[0, 2] * x.z),
-                    (float)(cov[1, 0] * x.x + cov[1, 1] * x.y + cov[1, 2] * x.z),
-                    (float)(cov[2, 0] * x.x + cov[2, 1] * x.y + cov[2, 2] * x.z));
-                if (excluded != Vector3.zero) y -= Vector3.Dot(y, excluded) * excluded;
-                if (!(y.sqrMagnitude > 1e-30f)) return Vector3.zero;
-                x = y.normalized;
+                double akp = a[k, p], akq = a[k, q];
+                a[k, p] = c * akp - sn * akq;
+                a[k, q] = sn * akp + c * akq;
             }
-            return x;
+            for (int k = 0; k < 3; k++)
+            {
+                double apk = a[p, k], aqk = a[q, k];
+                a[p, k] = c * apk - sn * aqk;
+                a[q, k] = sn * apk + c * aqk;
+            }
+            for (int k = 0; k < 3; k++)
+            {
+                double vkp = v[k, p], vkq = v[k, q];
+                v[k, p] = c * vkp - sn * vkq;
+                v[k, q] = sn * vkp + c * vkq;
+            }
         }
 
         /// <summary>Publishes a complete bevel candidate only after chart metric/contact checks and the final cancellation check.</summary>
