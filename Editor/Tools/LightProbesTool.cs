@@ -416,9 +416,7 @@ namespace SashaRX.UnityMeshLab
             double now = EditorApplication.timeSinceStartup;
             if (!ZonesNeedReading(zones != null && zonesScene == scene, zonesStale, now, zonesReadAt))
                 return zones;
-            // Rules by name, tag or layer may pick other objects now.
-            if (zonesStale)
-                areaScope = null;
+            // The areas keep their own staleness (AreaScope): a scope read again a moment ago for this repaint is not read twice.
             zonesStale = false;
             zonesReadAt = now;
             // Another scene's list is not kept when this one's cannot be read.
