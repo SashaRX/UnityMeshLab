@@ -511,10 +511,7 @@ namespace SashaRX.UnityMeshLab
                 var bar = GUILayoutUtility.GetRect(0f, 30f, GUILayout.ExpandWidth(true));
                 float cancel = 80f;
                 var barRect = new Rect(bar.x + 4f, bar.y + 2f, bar.width - cancel - 12f, bar.height - 4f);
-                float progress = run.Progress;
-                // Rooms in one grid and the open space count no rooms: the bar sweeps to show the run is alive.
-                float shown = progress >= 0f ? progress : (float)(EditorApplication.timeSinceStartup * .5 % 1.0);
-                EditorGUI.ProgressBar(barRect, shown, RunLine());
+                EditorGUI.ProgressBar(barRect, run.Progress, RunLine());
                 if (GUI.Button(new Rect(barRect.xMax + 4f, barRect.y, cancel, barRect.height), new GUIContent("Cancel", "Stop the calculation")))
                     run.Cancel();
                 return;
@@ -544,8 +541,7 @@ namespace SashaRX.UnityMeshLab
             int name = where.IndexOf(" (", StringComparison.Ordinal);
             if (name > 0)
                 where = where.Substring(0, name);
-            string percent = run.Progress >= 0f ? $"{run.Progress * 100f:0}%, " : "";
-            return $"{where} ({percent}{run.Seconds:0} s)";
+            return $"{where}: {run.Progress * 100f:0}% of the whole run ({run.Seconds:0} s)";
         }
 
         // The last result or error; while a run goes on, the room and the stage it is at (the bar above counts).

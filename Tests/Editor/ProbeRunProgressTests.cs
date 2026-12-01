@@ -24,5 +24,29 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1f, ProbeRun.PassProgress(2, rooms, rooms), 1e-6f);
             Assert.AreEqual(0f, ProbeRun.PassProgress(0, 0, 0), "No rooms: no division by zero");
         }
+
+        [Test]
+        public void TheStagesOfOneCalculationGoUpInTheOrderTheyRun()
+        {
+            string[] rooms = { "reading the scene's geometry", "triangles", "space: Grid done", "candidates: corners, openings, furniture", "Use points",
+                "Coverage and isolation, pass 1: problem points 30", "Coverage and isolation, pass 3: problem points 4", "Optimisation", "Final check" };
+            string[] open = { "reading the open space", "a NavMesh for the player from the colliders", "triangles", "the ground the player can stand on",
+                "the lattice of probes", "probes where the light changes", "links between the probes" };
+            AssertRising(rooms, false);
+            AssertRising(open, true);
+            Assert.AreEqual(0f, ProbeRun.StageShare(null, false));
+        }
+
+        private static void AssertRising(string[] stages, bool openSpace)
+        {
+            float last = 0f;
+            foreach (string stage in stages)
+            {
+                float share = ProbeRun.StageShare(stage, openSpace);
+                Assert.Greater(share, last, stage);
+                Assert.Less(share, 1f, stage);
+                last = share;
+            }
+        }
     }
 }
