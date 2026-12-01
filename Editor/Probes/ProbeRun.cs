@@ -207,9 +207,64 @@ namespace SashaRX.UnityMeshLab
         public string Stage => Finished ? null : _stage;
         // Which room of how many, while the rooms go one at a time.
         public string Room { get; private set; }
-        // How far a room-by-room run has got, 0 to 1 (the first pass is most of it: each room alone, then each again against the
-        // assembled set, then a quick final check); -1 while the run has no rooms to count (rooms in one grid, the open space).
-        public float Progress { get; private set; } = -1f;
+        // How far the whole run has got, 0 to 1: the share of the rooms done (a room-by-room run: each room alone, then each again
+        // against the assembled set, then a quick final check) plus the share of the stage the current room is at. Never goes back.
+        public float Progress
+        {
+            get
+            {
+                float now = Mathf.Clamp01(_passBase + _passSpan * StageShare(_stage, _outdoor != null));
+                if (now > _shown)
+                    _shown = now;
+                return _shown;
+            }
+        }
+        private float _passBase, _passSpan = 1f, _shown;
+
+        // A room-by-room run starts room `room` of `rooms` in pass `pass`.
+        private void SetPass(int pass, int room, int rooms)
+        {
+            _passBase = PassProgress(pass, room, rooms);
+            _passSpan = PassProgress(pass, room + 1, rooms) - _passBase;
+        }
+
+        // How far into one calculation a stage is: the stages run in this order, the space analysis and the layout's passes
+        // taking most of the time. Each table: the stage's first words and its share.
+        private const string TrianglesStage = "triangles", ReadingStage = "reading";
+        private static readonly (string stage, float share)[] RoomStages =
+        {
+            (ReadingStage, .02f), (TrianglesStage, .05f), ("the room's triangles", .05f), ("space", .15f), ("the room's space", .15f),
+            ("candidates", .45f), ("Use points", .5f), ("coverage and leaks", .6f), ("Final check", .95f),
+        };
+        private static readonly (string stage, float share)[] OpenSpaceStages =
+        {
+            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("the lattice", .6f), ("probes where", .7f), ("links", .9f),
+        };
+
+        internal static float StageShare(string stage, bool openSpace)
+        {
+            if (string.IsNullOrEmpty(stage))
+                return 0f;
+            foreach (var (start, share) in openSpace ? OpenSpaceStages : RoomStages)
+                if (stage.StartsWith(start, StringComparison.Ordinal))
+                    return share;
+            if (openSpace)
+                return 0f;
+            // "Coverage and isolation, pass N: …": the layout's passes, a few at most.
+            if (stage.StartsWith("Coverage", StringComparison.Ordinal))
+                return .55f + .05f * Mathf.Min(PassNumber(stage), 6);
+            return .88f;
+        }
+
+        private static int PassNumber(string stage)
+        {
+            int at = stage.IndexOf("pass ", StringComparison.Ordinal);
+            int number = 0;
+            for (int i = at < 0 ? stage.Length : at + 5; i < stage.Length && char.IsDigit(stage[i]); i++)
+                number = number * 10 + (stage[i] - '0');
+            return number;
+        }
+
         internal const float FirstPassShare = .7f, AssemblyShare = .2f;
         internal static float PassProgress(int pass, int room, int rooms)
         {
@@ -375,7 +430,7 @@ namespace SashaRX.UnityMeshLab
             var token = _cancel.Token;
             var work = Task.Run(() =>
             {
-                _stage = "triangles";
+                _stage = TrianglesStage;
                 var triangles = snapshot.BuildTriangles(token);
                 // A scene of colliders alone has nothing a probe could be inside of.
                 var geometry = triangles.Length > 0 ? new ProbeGeometryIndex(triangles, token) : null;
@@ -506,7 +561,7 @@ namespace SashaRX.UnityMeshLab
             var space = _settings.Space;
             var work = Task.Run(() =>
             {
-                _stage = "triangles";
+                _stage = TrianglesStage;
                 var triangles = scene.Snapshot.BuildTriangles(token);
                 var analysis = ProbeSpaceAnalysis.Run(triangles, sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token,
                     done => _stage = $"space: {done} done");
@@ -583,7 +638,7 @@ namespace SashaRX.UnityMeshLab
                 for (int i = 0; i < _zones.Length && !stopped; i++)
                 {
                     Room = $"room {i + 1} of {_zones.Length} ({_zones[i]})";
-                    Progress = PassProgress(0, i, _zones.Length);
+                    SetPass(0, i, _zones.Length);
                     var run = new ZoneRun();
                     Exception failure = null;
                     foreach (string step in Guarded(Calculate(new[] { _zones[i] }, run), exception => failure = exception))
@@ -672,7 +727,7 @@ namespace SashaRX.UnityMeshLab
             {
                 string zone = rooms[i].Zone;
                 Room = $"assembly: room {i + 1} of {rooms.Count} ({zone})";
-                Progress = PassProgress(1, i, rooms.Count);
+                SetPass(1, i, rooms.Count);
                 yield return "reading the room's geometry";
                 token.ThrowIfCancellationRequested();
                 var scene = Capture(new[] { zone });
@@ -700,7 +755,7 @@ namespace SashaRX.UnityMeshLab
             {
                 string zone = rooms[i].Zone;
                 Room = $"final check: room {i + 1} of {rooms.Count} ({zone})";
-                Progress = PassProgress(2, i, rooms.Count);
+                SetPass(2, i, rooms.Count);
                 yield return "the room's triangles";
                 token.ThrowIfCancellationRequested();
                 var scene = Capture(new[] { zone });
@@ -714,7 +769,8 @@ namespace SashaRX.UnityMeshLab
                 refined.Final.Add(ProbeLayout.MeasureAt(own.Points, geometry, scene.Snapshot.Sources, own.DoorLeaves, refined.Candidates, layoutSettings, _tetrahedralize));
             }
             token.ThrowIfCancellationRequested();
-            Progress = PassProgress(2, rooms.Count, rooms.Count);
+            _passBase = 1f;
+            _passSpan = 0f;
         }
 
         // The report of a room-by-room run: the final measurement of each room where pass 3 ran, else the room's own (marked).
