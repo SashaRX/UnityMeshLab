@@ -77,7 +77,11 @@ def scan(root):
         for path, code in sources.items():
             if path == owner or is_tool_part(name, owner, path, sources):
                 continue
+            # A partial declaration of the tool beside other types names the tool without depending on it.
+            declared = [m.span(1) for m in re.finditer(r'\bpartial\s+class\s+(' + re.escape(name) + r')\b', code)]
             for match in reference.finditer(code):
+                if match.span() in declared:
+                    continue
                 findings.append((path, code.count('\n', 0, match.start()) + 1,
                                  f'direct dependency on {name}; use a shared library or contract'))
     findings.extend(tool_folder_findings(root, sources, owners))
@@ -156,6 +160,10 @@ def main():
             assert not scan(root)[1], 'Another part of a partial tool is no dependency'
             library.write_text('public partial class Tab { }\nclass Library { Tab tool; }', encoding='utf-8')
             assert scan(root)[1], 'A file with another top-level type is checked even beside a partial part'
+            library.write_text('public partial class Tab { }\nclass Library { }', encoding='utf-8')
+            assert not scan(root)[1], 'A partial declaration beside another type is no dependency by itself'
+            library.write_text('public partial class Tab { }\nclass Library {\n Tab tool; }', encoding='utf-8')
+            assert [item[1] for item in scan(root)[1]] == [3], 'The finding points at the reference in Library'
             tool.write_text('namespace A { [MeshLabTool("tab")] public partial class Tab : IUvTool {} }', encoding='utf-8')
             library.write_text('namespace B { public partial class Tab { } class Library { A.Tab tool; } }', encoding='utf-8')
             assert scan(root)[1], 'A partial class of the same name in another namespace is not the tool'
