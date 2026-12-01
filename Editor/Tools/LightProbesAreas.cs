@@ -40,7 +40,7 @@ namespace SashaRX.UnityMeshLab
         int problemCursor;
 
         // The open scene's areas, loaded when the scene changes.
-        ProbeAreaSet Areas()
+        internal ProbeAreaSet Areas()
         {
             var scene = SceneManager.GetActiveScene();
             if (areas != null && areas.scenePath != scene.path && scene == areasScene)

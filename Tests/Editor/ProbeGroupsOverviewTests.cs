@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
-using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -9,15 +9,13 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     public sealed class ProbeGroupsOverviewTests
     {
-        private readonly List<GameObject> _created = new List<GameObject>();
+        private Scene scene;
+
+        [SetUp]
+        public void SetUp() => scene = EditorSceneManager.NewPreviewScene();
 
         [TearDown]
-        public void TearDown()
-        {
-            foreach (var created in _created.Where(created => created != null))
-                Object.DestroyImmediate(created);
-            _created.Clear();
-        }
+        public void TearDown() => EditorSceneManager.ClosePreviewScene(scene);
 
         [Test]
         public void EveryGroupIsListedWithItsRoomsAndTheProbesItSharesWithAnother()
@@ -29,14 +27,14 @@ namespace SashaRX.UnityMeshLab.Tests
                 new[] { new Vector3(10.05f, 1f, 0f), new Vector3(11f, 1.1f, 0f), new Vector3(50f, 1f, 0f), new Vector3(50.05f, 1f, 0f) });
             var off = Group("Probes_Off_GroupsTest", Vector3.zero, new[] { new Vector3(10f, 1f, 0f) });
             off.gameObject.SetActive(false);
-            var rooms = new List<(string room, Bounds box)> { ("Area_Lobby", new Bounds(Far + new Vector3(10.5f, 1f, 0f), new Vector3(4f, 4f, 4f))) };
+            var rooms = new List<(string room, Bounds box)> { ("Area_Lobby", new Bounds(new Vector3(10.5f, 1f, 0f), new Vector3(4f, 4f, 4f))) };
 
-            var groups = ProbeGroupsOverview.Read(SceneManager.GetActiveScene(), rooms)
-                .Where(info => info.path.EndsWith("_GroupsTest")).ToList();
+            var groups = ProbeGroupsOverview.Read(scene, rooms);
+            Assert.AreEqual(3, groups.Count);
 
             var lobbyInfo = groups.Single(info => info.group == lobby);
             Assert.AreEqual(3, lobbyInfo.Count);
-            Assert.Less((Far + new Vector3(10f, 1f, 0f) - lobbyInfo.positions[0]).magnitude, 1e-2f, "World positions");
+            Assert.Less((new Vector3(10f, 1f, 0f) - lobbyInfo.positions[0]).magnitude, 1e-2f, "World positions");
             CollectionAssert.AreEqual(new[] { ("Area_Lobby", 2) }, lobbyInfo.rooms);
             Assert.AreEqual(1, lobbyInfo.outsideRooms);
             Assert.AreEqual(2, lobbyInfo.sharedWithOthers);
@@ -53,47 +51,51 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AGroupWithItsComponentOffIsOffAndADraftRemembersTheGroupItWasOpenedFrom()
+        public void AGroupWithItsComponentOffCanBeEnabledOnAnActiveObject()
         {
             var group = Group("Probes_ComponentOff_GroupsTest", Vector3.zero, new[] { Vector3.zero });
             group.enabled = false;
-            var info = ProbeGroupsOverview.Read(SceneManager.GetActiveScene(), new List<(string room, Bounds box)>()).Single(item => item.group == group);
+            var info = ProbeGroupsOverview.Read(scene, new List<(string room, Bounds box)>()).Single(item => item.group == group);
             Assert.IsFalse(info.active, "The component is off: not baked");
 
-            var draft = ProbeDraft.Create(SceneManager.GetActiveScene().path);
-            try
-            {
-                draft.Import(group);
-                // The id is the group's; resolving it back needs a saved scene, which the test runner's untitled one is not.
-                Assert.AreEqual(GlobalObjectId.GetGlobalObjectIdSlow(group).ToString(), draft.importedFrom);
-                draft.Clear();
-                Assert.IsEmpty(draft.importedFrom);
-                Assert.IsNull(ProbeDraft.GroupOf(draft.importedFrom));
-            }
-            finally
-            {
-                Object.DestroyImmediate(draft);
-            }
+            var tool = new LightProbesTool();
+            tool.SetGroupActive(group, true);
+            Assert.IsTrue(group.isActiveAndEnabled);
         }
 
         [Test]
         public void AGroupWithoutProbesIsListedAtItsPlace()
         {
             var empty = Group("Probes_Empty_GroupsTest", new Vector3(3f, 4f, 5f), new Vector3[0]);
-            var info = ProbeGroupsOverview.Read(SceneManager.GetActiveScene(), new List<(string room, Bounds box)>()).Single(item => item.group == empty);
+            var info = ProbeGroupsOverview.Read(scene, new List<(string room, Bounds box)>()).Single(item => item.group == empty);
             Assert.AreEqual(0, info.Count);
-            Assert.Less((Far + new Vector3(3f, 4f, 5f) - info.bounds.center).magnitude, 1e-2f);
+            Assert.Less((new Vector3(3f, 4f, 5f) - info.bounds.center).magnitude, 1e-2f);
             Assert.IsEmpty(info.rooms);
         }
 
-        // Far from anything an open scene may hold, so another group of the scene never comes within the duplicate distance.
-        private static readonly Vector3 Far = new Vector3(97531.25f, 4321.5f, -86420.75f);
+        [TestCase(false)]
+        [TestCase(true)]
+        public void InactiveParentPreventsChangingTheGroup(bool childActive)
+        {
+            var parent = new GameObject("Parent");
+            SceneManager.MoveGameObjectToScene(parent, scene);
+            var group = Group("Child", Vector3.zero, new[] { Vector3.zero });
+            group.transform.SetParent(parent.transform);
+            group.gameObject.SetActive(childActive);
+            group.enabled = false;
+            parent.SetActive(false);
+
+            new LightProbesTool().SetGroupActive(group, true);
+
+            Assert.AreEqual(childActive, group.gameObject.activeSelf);
+            Assert.IsFalse(group.enabled);
+        }
 
         private LightProbeGroup Group(string name, Vector3 position, Vector3[] local)
         {
             var gameObject = new GameObject(name);
-            _created.Add(gameObject);
-            gameObject.transform.position = Far + position;
+            SceneManager.MoveGameObjectToScene(gameObject, scene);
+            gameObject.transform.position = position;
             var group = gameObject.AddComponent<LightProbeGroup>();
             group.probePositions = local;
             return group;

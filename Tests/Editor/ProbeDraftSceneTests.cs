@@ -16,6 +16,8 @@ namespace SashaRX.UnityMeshLab.Tests
         string folder;
         LightProbesTool tool;
         bool active;
+        string previousPreferences;
+        string PreferencesKey => MeshLabWindowPreferences.Key("LightProbes");
 
         string PathA => folder + "/A.unity";
         string PathB => folder + "/B.unity";
@@ -25,6 +27,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [SetUp]
         public void SetUp()
         {
+            previousPreferences = EditorPrefs.HasKey(PreferencesKey) ? EditorPrefs.GetString(PreferencesKey) : null;
             string name = "MeshLabProbeScenes_" + System.Guid.NewGuid().ToString("N");
             folder = "Assets/" + name;
             AssetDatabase.CreateFolder("Assets", name);
@@ -45,6 +48,8 @@ namespace SashaRX.UnityMeshLab.Tests
             if (active)
                 tool.OnDeactivate();
             active = false;
+            if (previousPreferences == null) EditorPrefs.DeleteKey(PreferencesKey);
+            else EditorPrefs.SetString(PreferencesKey, previousPreferences);
             // Closes A and B, whichever are still open: the last open scene cannot be closed, only replaced.
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             string jsonA = ProbeDraft.PathFor(ProbeDraft.Folder, PathA);
@@ -74,6 +79,184 @@ namespace SashaRX.UnityMeshLab.Tests
             Activate(scene);
             // The same synchronization the tab performs at the start of its window draw.
             return tool.ReplaceDraft(SceneManager.GetActiveScene());
+        }
+
+        static LightProbeGroup Group(string name, Vector3 local)
+        {
+            var group = new GameObject(name).AddComponent<LightProbeGroup>();
+            group.probePositions = new[] { local };
+            return group;
+        }
+
+        static ProbeGroupInfo Info(LightProbeGroup group) =>
+            new ProbeGroupInfo { group = group, positions = group.probePositions.Select(group.transform.TransformPoint).ToArray() };
+
+        // Each simulated click is a separate editor undo group.
+        static void EndClick()
+        {
+            Undo.FlushUndoRecordObjects();
+            Undo.IncrementCurrentGroup();
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void EditGroupUndoRedoRestoresBothProbesAndWriteDestination(bool saved, bool writeAfterRedo)
+        {
+            var draft = Select(b);
+            var first = Group("A", Vector3.right);
+            var second = Group("B", Vector3.left);
+            if (saved)
+                Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+
+            Undo.IncrementCurrentGroup();
+            tool.EditGroup(Info(first), (title, message, ok, cancel) => true);
+            EndClick();
+            Undo.RecordObject(draft, "Move A's probe");
+            draft.Move(new[] { 0 }, Vector3.up);
+            EndClick();
+            var moved = Vector3.right + Vector3.up;
+            bool prompted = false;
+            tool.EditGroup(Info(second), (title, message, ok, cancel) => { prompted = true; return false; });
+            Assert.IsTrue(prompted);
+            Assert.AreSame(first, draft.writeTarget);
+            Assert.AreEqual(moved, draft.probes.Single().position);
+
+            tool.EditGroup(Info(second), (title, message, ok, cancel) => true);
+            EndClick();
+            Undo.PerformUndo();
+            Assert.AreSame(first, draft.writeTarget);
+            Assert.AreEqual(moved, draft.probes.Single().position);
+            Undo.PerformRedo();
+            Assert.AreSame(second, draft.writeTarget);
+            Assert.AreEqual(Vector3.left, draft.probes.Single().position);
+            if (writeAfterRedo)
+                draft.Move(new[] { 0 }, Vector3.up);
+            else
+                Undo.PerformUndo();
+
+            draft.Write(null, out var written);
+            Assert.AreSame(writeAfterRedo ? second : first, written);
+            CollectionAssert.AreEqual(new[] { writeAfterRedo ? Vector3.right : moved }, first.probePositions);
+            CollectionAssert.AreEqual(new[] { writeAfterRedo ? Vector3.left + Vector3.up : Vector3.left }, second.probePositions);
+            Assert.AreEqual(2, b.GetRootGameObjects().Length);
+        }
+
+        [Test]
+        public void ClearThenTakeResultWritesANewGroupAndLeavesTheSourceAlone()
+        {
+            var draft = Select(b);
+            var source = Group("Source", Vector3.left);
+            draft.Import(source);
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(draft, "Clear the probe draft");
+            draft.Clear();
+            EndClick();
+            Undo.PerformUndo();
+            Assert.AreSame(source, draft.writeTarget);
+            Undo.PerformRedo();
+            draft.TakeResult(new[] { new ProbeCandidate { position = Vector3.up } });
+            Assert.IsNull(draft.writeTarget);
+            draft.Write("New group", out var written);
+            Assert.AreSame(written, draft.writeTarget);
+            Assert.AreNotSame(source, written);
+            CollectionAssert.AreEqual(new[] { Vector3.left }, source.probePositions);
+            CollectionAssert.AreEqual(new[] { Vector3.up }, written.probePositions);
+        }
+
+        [Test]
+        public void DraftFileRestoresTheChosenGroupOnlyInItsOwnScene()
+        {
+            var draft = Select(b);
+            var source = Group("Imported", Vector3.left);
+            var choice = Group("Write here", Vector3.right);
+            draft.Import(source);
+            draft.writeTarget = choice;
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+            draft.Save();
+            var loaded = ProbeDraft.Load(PathB);
+            try { Assert.AreSame(choice, loaded.writeTarget); }
+            finally { Object.DestroyImmediate(loaded); }
+
+            File.Copy(JsonB, ProbeDraft.PathFor(ProbeDraft.Folder, PathA), true);
+            var copied = ProbeDraft.Load(PathA);
+            try
+            {
+                Assert.IsNull(copied.writeTarget);
+                Assert.AreEqual(Vector3.left, copied.probes.Single().position);
+            }
+            finally { Object.DestroyImmediate(copied); }
+        }
+
+        [Test]
+        public void ALegacyDraftWithAnImportSourceRequiresChoosingWhereToWrite()
+        {
+            var source = Group("Old source", Vector3.left);
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+            var draft = Select(b);
+            draft.Import(source);
+            draft.Save();
+            string json = File.ReadAllText(JsonB).Replace("\"writeTargetId\"", "\"importedFrom\"");
+            File.WriteAllText(JsonB, json);
+
+            var loaded = ProbeDraft.Load(PathB);
+            try
+            {
+                Assert.IsNull(loaded.writeTarget);
+                Assert.AreEqual(Vector3.left, loaded.probes.Single().position);
+            }
+            finally { Object.DestroyImmediate(loaded); }
+        }
+
+        [Test]
+        public void PrefabGroupSwitchSurvivesUndoRedoAndReopeningTheScene()
+        {
+            var template = Group("Probe prefab", Vector3.zero);
+            string path = folder + "/Group.prefab";
+            var asset = PrefabUtility.SaveAsPrefabAsset(template.gameObject, path);
+            Assert.IsNotNull(asset);
+            Object.DestroyImmediate(template.gameObject);
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(asset, b);
+            var group = instance.GetComponent<LightProbeGroup>();
+            Undo.IncrementCurrentGroup();
+            tool.SetGroupActive(group, false);
+            EndClick();
+            Assert.IsFalse(group.enabled);
+            Assert.IsTrue(instance.activeSelf, "Off switches the component only: the GameObject may hold other things");
+            Undo.PerformUndo();
+            Assert.IsTrue(group.isActiveAndEnabled);
+            Undo.PerformRedo();
+            Assert.IsFalse(group.enabled);
+            Assert.IsTrue(instance.activeSelf);
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+            Select(a);
+            Assert.IsTrue(EditorSceneManager.CloseScene(b, true));
+            b = EditorSceneManager.OpenScene(PathB, OpenSceneMode.Additive);
+            var reopened = b.GetRootGameObjects().Single().GetComponent<LightProbeGroup>();
+            Assert.IsFalse(reopened.enabled);
+            Assert.IsTrue(reopened.gameObject.activeSelf);
+            Assert.IsTrue(new SerializedObject(reopened).FindProperty("m_Enabled").prefabOverride);
+            Assert.IsFalse(new SerializedObject(reopened.gameObject).FindProperty("m_IsActive").prefabOverride);
+            Assert.IsTrue(asset.activeSelf);
+            Assert.IsTrue(asset.GetComponent<LightProbeGroup>().enabled);
+        }
+
+        [Test]
+        public void GroupRoomMembershipUsesFreshAreaRulesWhenOnlyTheGroupsTimerHasElapsed()
+        {
+            var room = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            room.name = "Before rename";
+            Group("Group", Vector3.zero);
+            tool.Areas().areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, namePrefix = "ProbeRoom_" });
+            var before = tool.Groups(0);
+            Assert.IsEmpty(before.Single().rooms);
+            room.name = "ProbeRoom_One";
+            tool.OnHierarchyChanged();
+            Assert.AreSame(before, tool.Groups(1));
+            var after = tool.Groups(2);
+            CollectionAssert.AreEqual(new[] { (room.name, 1) }, after.Single().rooms);
+            Assert.AreSame(after, tool.Groups(3));
         }
 
         void Edit(ProbeDraft draft)
