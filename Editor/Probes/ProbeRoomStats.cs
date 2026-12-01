@@ -58,8 +58,10 @@ namespace SashaRX.UnityMeshLab
     internal static class ProbeRoomStats
     {
         // By room path. A probe or a problem place counts in each room that holds it.
+        // calculatedBoxes: the rooms the calculation took in their boxes, which tells two rooms of one name apart; without them a
+        // room counts as calculated by its name.
         public static Dictionary<string, ProbeRoomStat> Of(IEnumerable<ProbeRoomEntry> rooms, IReadOnlyList<(string zone, Vector3 position)> probes,
-            IEnumerable<ProbeRoomProblems> problems, IEnumerable<string> calculated)
+            IEnumerable<ProbeRoomProblems> problems, IEnumerable<string> calculated, IReadOnlyList<(string room, Bounds box)> calculatedBoxes = null)
         {
             var taken = new HashSet<string>(calculated ?? Enumerable.Empty<string>());
             var places = (problems ?? Enumerable.Empty<ProbeRoomProblems>()).Where(room => !string.IsNullOrEmpty(room.Room)).ToList();
@@ -70,7 +72,9 @@ namespace SashaRX.UnityMeshLab
                 {
                     Probes = probes.Count(probe => room.Holds(probe.zone, probe.position)),
                     Problems = places.Where(problem => problem.Room == room.Name).Sum(problem => problem.Places.Count(place => room.Holds(room.Name, place))),
-                    Calculated = taken.Contains(room.Name),
+                    Calculated = calculatedBoxes != null
+                        ? calculatedBoxes.Any(box => box.room == room.Name && box.box.Contains(room.Box.center))
+                        : taken.Contains(room.Name),
                 };
             }
             return stats;

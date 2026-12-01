@@ -292,6 +292,8 @@ namespace SashaRX.UnityMeshLab
             runScene = scene;
             sceneChanged = false;
             runSettings = state.RunSettings();
+            var boxes = Zones();
+            runRoomBoxes = names.Select(name => (name, boxes[name])).ToList();
             run = new ProbeRun(scene, Rules, runSettings, names, Lightmapping.Tetrahedralize);
             Updates(Tick, true);
         }
@@ -333,6 +335,7 @@ namespace SashaRX.UnityMeshLab
             var outdoor = new ProbeOutdoorSettings { GridStep = Mathf.Max(1f, state.outdoorStep) };
             if (!state.outdoorRefine)
                 outdoor.RefineStep = 0f;
+            runRoomBoxes = null;
             var streetScope = street < 0 ? null : AreaScopeFor(street);
             if (streetScope != null && !streetScope.HasStreets)
             {
@@ -375,9 +378,15 @@ namespace SashaRX.UnityMeshLab
             SetRunOutcome(runScene, ended.Result, ended.Seconds, ended.Cancelled, ended.Error);
         }
 
+        // The rooms and boxes the rooms run now going read, handed to its result when it ends.
+        List<(string room, Bounds box)> runRoomBoxes;
+
         internal void SetRunOutcome(Scene scene, ProbeRunResult value, double seconds, bool cancelled, string error)
         {
             runScene = scene;
+            if (value != null && value.Outdoor == null && value.RoomBoxes == null && runRoomBoxes != null)
+                value.RoomBoxes = runRoomBoxes;
+            runRoomBoxes = null;
             SetResult(value);
             if (error != null)
                 SetStatus("Error: " + error, true);
@@ -1656,6 +1665,8 @@ namespace SashaRX.UnityMeshLab
         // Null when the result does not say its rooms: then, as before, every room's generated probes are replaced.
         List<(string room, Bounds box)> CalculatedRooms(ProbeRunResult calculated)
         {
+            if (calculated.RoomBoxes != null)
+                return calculated.RoomBoxes;
             if (calculated.Zones == null)
                 return null;
             var boxes = Zones();

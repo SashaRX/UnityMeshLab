@@ -100,6 +100,28 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { 0.5f, 300f, 301f }, draft.probes.Select(probe => probe.position.x));
         }
 
+        [Test]
+        public void ANeighboursTwinElsewhereDoesNotKeepTheFarSideOfADoorOut()
+        {
+            var draft = Draft();
+            // The neighbour Area_C has probes only in another building, 300 m away.
+            draft.TakeResult(new[] { At(0f, "Area_A"), At(300f, "Area_C") });
+            draft.TakeResult(new[] { At(0.5f, "Area_A"), At(3f, "Area_C") }, rooms: new[] { ("Area_A", Box(0.5f)) });
+            CollectionAssert.AreEquivalent(new[] { 0.5f, 3f, 300f }, draft.probes.Select(probe => probe.position.x));
+        }
+
+        [Test]
+        public void OnlyTheRoomTheCalculationReadIsCalculated()
+        {
+            var west = Room("Area_Hall", "BuildingA/Area_Hall", new Vector3(0f, 1f, 0f));
+            var east = Room("Area_Hall", "BuildingB/Area_Hall", new Vector3(50f, 1f, 0f));
+            var rooms = ProbeRoomEntry.Index(new[] { west, east });
+            var stats = ProbeRoomStats.Of(rooms.Values, new List<(string zone, Vector3 position)>(), null, new[] { "Area_Hall" },
+                new List<(string room, Bounds box)> { ("Area_Hall", west.box) });
+            Assert.AreEqual(ProbeRoomHealth.Empty, ProbeRoomStats.HealthOf(stats["BuildingA/Area_Hall"]));
+            Assert.AreEqual(ProbeRoomHealth.NotCalculated, ProbeRoomStats.HealthOf(stats["BuildingB/Area_Hall"]), "Its twin was calculated, not it");
+        }
+
         private static Bounds Box(float x) => new Bounds(new Vector3(x, 0f, 0f), new Vector3(4f, 3f, 4f));
 
         private (string path, Transform room, Bounds box) Room(string name, string path, Vector3 center)

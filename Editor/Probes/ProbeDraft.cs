@@ -40,6 +40,8 @@ namespace SashaRX.UnityMeshLab
         public const float SameSpot = .1f;
         // A probe at a room's opening stands a little past the room's box (the far side of a door is the neighbour's).
         public const float RoomBoxMargin = .5f;
+        // A neighbour's own probe this close to the far side of an opening means the neighbour was calculated there.
+        public const float NeighbourReach = 4f;
 
         public string scenePath;
         public List<ProbeDraftEntry> probes = new List<ProbeDraftEntry>();
@@ -81,15 +83,15 @@ namespace SashaRX.UnityMeshLab
                 || (ProbeResultSummary.RoleOf(probe.purpose) == ProbeRole.Outdoor) != openSpace
                 || taken != null && !taken.Any(room => room.room == probe.zone && room.box.Contains(probe.position))).ToList();
             // A room calculated alone also gives the far side of its openings, in the neighbours: taken only where the neighbour has no
-            // calculated probes of its own yet, else they would crowd its probes.
-            var keptRooms = taken != null
-                ? new HashSet<string>(kept.Where(probe => probe.origin != ProbeDraftOrigin.Added).Select(probe => probe.zone ?? ""))
-                : null;
+            // calculated probes of its own nearby, else they would crowd its probes (near, not by name: another room of the
+            // neighbour's name elsewhere does not count).
+            var keptCalculated = taken != null ? kept.Where(probe => probe.origin != ProbeDraftOrigin.Added).ToList() : null;
             var fresh = new List<ProbeDraftEntry>();
             foreach (var candidate in result)
             {
                 var at = candidate.position;
-                if (taken != null && !takenNames.Contains(candidate.zone ?? "") && keptRooms.Contains(candidate.zone ?? ""))
+                if (taken != null && !takenNames.Contains(candidate.zone ?? "")
+                    && keptCalculated.Any(probe => probe.zone == candidate.zone && (probe.position - at).sqrMagnitude < NeighbourReach * NeighbourReach))
                     continue;
                 if (kept.Any(probe => Near(probe.position, at) || probe.origin == ProbeDraftOrigin.Moved && Near(probe.generatedAt, at)) || deleted.Any(spot => Near(spot, at)))
                     continue;

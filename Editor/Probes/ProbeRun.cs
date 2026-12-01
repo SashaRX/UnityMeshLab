@@ -129,6 +129,9 @@ namespace SashaRX.UnityMeshLab
         public string Id { get; } = Guid.NewGuid().ToString("N");
         public string ScenePath;
         public IReadOnlyList<string> Zones;
+        // The rooms a rooms run took, each in the box it was read in when the run started (a run finds a room by its name, the
+        // first of that name): what Take Result replaces. Null for an open space, or when the tab did not record them.
+        public List<(string room, Bounds box)> RoomBoxes;
         // The space, geometry and colliders of the run; of the last room calculated when the rooms went one at a time.
         public ProbeSpaceAnalysis Analysis;
         public ProbeGeometryIndex Geometry;

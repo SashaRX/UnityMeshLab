@@ -50,10 +50,11 @@ namespace SashaRX.UnityMeshLab
                 return roomStats;
             roomStatsKey = key;
             var calculated = result?.Zones ?? (IEnumerable<string>)Array.Empty<string>();
+            var calculatedBoxes = result?.RoomBoxes;
             var probes = showsDraft
                 ? draft.probes.Select(probe => (probe.zone, probe.position))
                 : result != null ? result.Accepted.Select(candidate => (candidate.zone, candidate.position)) : Enumerable.Empty<(string, Vector3)>();
-            roomStats = ProbeRoomStats.Of(roomsByPath.Values, probes.ToList(), showsDraft ? currentDraftProblems : problems, calculated);
+            roomStats = ProbeRoomStats.Of(roomsByPath.Values, probes.ToList(), showsDraft ? currentDraftProblems : problems, calculated, calculatedBoxes);
             return roomStats;
         }
 
