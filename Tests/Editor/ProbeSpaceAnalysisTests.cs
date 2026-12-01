@@ -165,6 +165,35 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(State(analysis, scene, new Vector3(2f, 3.9f, 1.5f), ProbeCellStates.Free), "Not the attic over it");
         }
 
+        // The same room under a slab wide enough that the standing cells on it outnumber the room's floor many times over: the
+        // walk still starts on the floor under the room's free air, not on the slab.
+        [TestCaseSource(nameof(Worlds))]
+        public void RoomUnderAWideSlabIsWalkedFromItsOwnFloor(Matrix4x4 world)
+        {
+            var scene = new ProbeTestGeometry(world);
+            int low = scene.Source("Area_Low", true, "ShellLow", 12.4f, 3f);
+            int attic = scene.Source("Area_Attic", true, "ShellAttic", 8.4f, 3f);
+            scene.Box(new Vector3(-.2f, -.2f, -.2f), new Vector3(4.2f, 0f, 3.2f), low);
+            scene.Box(new Vector3(-.2f, 0f, -.2f), new Vector3(0f, 2.7f, 3.2f), low);
+            scene.Box(new Vector3(4f, 0f, -.2f), new Vector3(4.2f, 2.7f, 3.2f), low);
+            scene.Box(new Vector3(0f, 0f, -.2f), new Vector3(4f, 2.7f, 0f), low);
+            scene.Box(new Vector3(0f, 0f, 3f), new Vector3(4f, 2.7f, 3.2f), low);
+            // The slab reaches 4 m past the walls; the attic on it and its roof only 2 m.
+            scene.Box(new Vector3(-4.2f, 2.7f, -4.2f), new Vector3(8.2f, 2.9f, 7.2f), low);
+            scene.Box(new Vector3(-2.2f, 2.9f, -2.2f), new Vector3(-2f, 5.5f, 5.2f), attic);
+            scene.Box(new Vector3(6f, 2.9f, -2.2f), new Vector3(6.2f, 5.5f, 5.2f), attic);
+            scene.Box(new Vector3(-2f, 2.9f, -2.2f), new Vector3(6f, 5.5f, -2f), attic);
+            scene.Box(new Vector3(-2f, 2.9f, 5f), new Vector3(6f, 5.5f, 5.2f), attic);
+            scene.Box(new Vector3(-2.2f, 5.5f, -2.2f), new Vector3(6.2f, 5.7f, 5.2f), low);
+
+            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Low" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 1.5f), ProbeCellStates.Free), "The room's own air");
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, .3f, 1.5f), ProbeCellStates.Reachable), "The room's own floor");
+            Assert.Greater(analysis.Zones.First(zone => zone.name == "Area_Low").reachableCells, 0, "The room is walked");
+        }
+
         // Three rooms meet at one opening (A and B side by side, C along both): each pair of them gets its own portal, not only
         // the two with the most cells in it.
         [TestCaseSource(nameof(Worlds))]

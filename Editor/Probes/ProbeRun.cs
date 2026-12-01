@@ -524,6 +524,26 @@ namespace SashaRX.UnityMeshLab
                     + "under another room, or the player may have no collider to stand on there.");
             }
 
+            // A room that could start but still has no probes says why: its air opens to the outside, the player stands
+            // nowhere under it, or what its candidates were turned down for.
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && zone.hasFreeSeed && zone.hasReachSeed))
+            {
+                var own = candidates.Where(candidate => candidate.zone == zone.name).ToList();
+                if (own.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted))
+                    continue;
+                var why = new List<string>();
+                if (zone.leakCells * 4 >= zone.freeCells)
+                    why.Add($"{zone.leakCells} of its {zone.freeCells} free cells open to the outside, a landing or a terrace is open space for a "
+                        + "Street area and Open Space");
+                if (zone.reachableCells == 0)
+                    why.Add($"the player stands nowhere under its free air ({zone.standingCells} standing cells elsewhere)");
+                var reason = own.Where(candidate => !string.IsNullOrEmpty(candidate.reason)).GroupBy(candidate => candidate.reason)
+                    .OrderByDescending(group => group.Count()).FirstOrDefault();
+                if (reason != null)
+                    why.Add($"{reason.Count()} of {own.Count} candidates turned down: {reason.Key}");
+                layout.Notes.Add($"{zone.name}: no probes" + (why.Count > 0 ? ": " + string.Join("; ", why) + "." : ", no candidates."));
+            }
+
             run.Scene = scene;
             run.Analysis = spaceAnalysis;
             run.Geometry = geometry;

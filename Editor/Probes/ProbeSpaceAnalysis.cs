@@ -786,7 +786,11 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!Zones[zone].selected)
                     continue;
-                int seed = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing));
+                // A place to stand under the room's free air first: a roof over the room inside its box can hold more standing
+                // cells than the room's own floor, and a walk started there never reaches the room.
+                int seed = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing) && UnderFreeAir(index));
+                if (seed < 0)
+                    seed = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing));
                 Zones[zone].hasReachSeed = seed >= 0;
                 if (seed >= 0 && !Has(seed, ProbeCellStates.ReachableStanding))
                 {
@@ -1154,6 +1158,22 @@ namespace SashaRX.UnityMeshLab
                     return height;
             }
             return -1;
+        }
+
+        // A standing cell with free (inside) air at it or within a metre above it.
+        private bool UnderFreeAir(int index)
+        {
+            var grid = Grid;
+            int layers = Mathf.CeilToInt(1f / grid.CellSize);
+            for (int k = 0; k <= layers; k++)
+            {
+                int above = index + k * grid.LayerStride;
+                if (above >= grid.Count)
+                    return false;
+                if (Has(above, ProbeCellStates.Free))
+                    return true;
+            }
+            return false;
         }
 
         // The candidate cell nearest to `near` in plan (ties broken by index, so the result is deterministic), within the lowest
