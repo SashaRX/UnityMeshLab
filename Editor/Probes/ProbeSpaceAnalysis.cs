@@ -786,11 +786,16 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!Zones[zone].selected)
                     continue;
-                // A place to stand under the room's free air first: a roof over the room inside its box can hold more standing
-                // cells than the room's own floor, and a walk started there never reaches the room.
-                int seed = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing) && UnderFreeAir(index));
-                if (seed < 0)
-                    seed = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing));
+                int seed = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing));
+                // A roof over the room inside its box can hold more standing cells than the room's own floor, and a walk
+                // started on it never reaches the room: when the seed has no free air over it, a place to stand lower down
+                // under the room's free air is taken instead.
+                if (seed >= 0 && !UnderFreeAir(seed))
+                {
+                    int under = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing) && UnderFreeAir(index));
+                    if (under >= 0 && under / grid.LayerStride < seed / grid.LayerStride)
+                        seed = under;
+                }
                 Zones[zone].hasReachSeed = seed >= 0;
                 if (seed >= 0 && !Has(seed, ProbeCellStates.ReachableStanding))
                 {
