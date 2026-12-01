@@ -508,6 +508,20 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(originalPositions, positions);
         }
 
+        [TestCase(1e-5f)]
+        [TestCase(1e-7f)]
+        public void ScaledDownChart_IsNotTakenForCollapsed(float scale)
+        {
+            // A chart only shrunk (a trim-sheet texel) keeps its shape: the density pass sizes it.
+            var positions = new[] { Vector3.zero, Vector3.right, new Vector3(1, 1, 0), Vector3.up };
+            var source = positions.Select(p => new Vector2(.5f + p.x * scale, .5f + p.y * scale)).ToArray();
+            var shell = UvShellExtractor.Extract(source, QuadTriangles).Single();
+            var uv = Flatten(source);
+            var before = (float[])uv.Clone();
+            Assert.IsFalse(XatlasRepack.ProjectCollapsedShell(shell, QuadTriangles, positions, uv));
+            CollectionAssert.AreEqual(before, uv);
+        }
+
         static Vector2 ReadUv(float[] uv, int i) => new Vector2(uv[i * 2], uv[i * 2 + 1]);
 
         static void AssertProjectedDistances(float[] uv, int[] indices, Vector2[] expected, float tolerance)

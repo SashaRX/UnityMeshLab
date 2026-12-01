@@ -1587,14 +1587,37 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Whether a shell's UV0 is collapsed: under a millionth of the UV area a shell of its 3D
-        /// area would take at its own size (a point or a line), while its faces have 3D area.
+        /// Whether a shell's UV0 is collapsed to a point or a line while its faces have 3D area.
+        /// Measured by shape, not size: its UV area against the square of its UV extent is under a
+        /// millionth of the same ratio in 3D. A chart only scaled down (a trim-sheet texel) keeps
+        /// its shape and is left to the density pass.
         /// </summary>
         static bool IsCollapsed(UvShell shell, int[] tris, Vector3[] positions, float[] uvFlat)
         {
             if (shell?.faceIndices == null || shell.vertexIndices == null || shell.vertexIndices.Count < 3) return false;
             ShellAreas(shell, tris, positions, uvFlat, out double area3D, out double areaUv);
-            return area3D > 1e-12 && areaUv <= area3D * 1e-6;
+            if (!(area3D > 1e-12)) return false;
+            ShellExtents(shell, positions, uvFlat, out double extent3D, out double extentUv);
+            if (!(extentUv > 0)) return true;
+            return areaUv / (extentUv * extentUv) <= area3D / (extent3D * extent3D) * 1e-6;
+        }
+
+        /// <summary>The diagonal of a shell's bounding box in 3D and in <paramref name="uvFlat"/>.</summary>
+        static void ShellExtents(UvShell shell, Vector3[] positions, float[] uvFlat, out double extent3D, out double extentUv)
+        {
+            var min3 = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+            var max3 = -min3;
+            double minU = double.MaxValue, minV = double.MaxValue, maxU = double.MinValue, maxV = double.MinValue;
+            foreach (int v in shell.vertexIndices)
+            {
+                if ((uint)v >= (uint)positions.Length || (uint)(v * 2 + 1) >= (uint)uvFlat.Length) continue;
+                min3 = Vector3.Min(min3, positions[v]);
+                max3 = Vector3.Max(max3, positions[v]);
+                minU = Math.Min(minU, uvFlat[v * 2]); maxU = Math.Max(maxU, uvFlat[v * 2]);
+                minV = Math.Min(minV, uvFlat[v * 2 + 1]); maxV = Math.Max(maxV, uvFlat[v * 2 + 1]);
+            }
+            extent3D = maxU >= minU ? (max3 - min3).magnitude : 0;
+            extentUv = maxU >= minU ? Math.Sqrt((maxU - minU) * (maxU - minU) + (maxV - minV) * (maxV - minV)) : 0;
         }
 
         /// <summary>A shell's 3D area and its area in <paramref name="uvFlat"/>.</summary>
