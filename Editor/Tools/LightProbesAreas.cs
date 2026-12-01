@@ -49,7 +49,8 @@ namespace SashaRX.UnityMeshLab
                 areas.scenePath = scene.path;
                 areas.Save();
             }
-            else if (areas == null || areas.scenePath != scene.path)
+            // Another scene, even one with the same (empty) path as the last: its own areas.
+            else if (areas == null || scene != areasScene || areas.scenePath != scene.path)
             {
                 areasScene = scene;
                 areas = ProbeAreaSet.Load(scene.path);
