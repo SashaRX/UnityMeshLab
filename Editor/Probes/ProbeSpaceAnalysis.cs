@@ -1071,36 +1071,50 @@ namespace SashaRX.UnityMeshLab
                 cancel.ThrowIfCancellationRequested();
                 if (!visited.Add(start))
                     continue;
-                // Every pair of zones that meet in the cluster gets its own portal: where three rooms meet, each
-                // pair of them shares an opening, not only the two with the most cells.
+                // The two zones with the most cells in the cluster share its opening, over the whole cluster (a thin strip
+                // of a third zone between them, over a guard rail, must not split it). Where three rooms meet, each other
+                // pair that touches in the cluster and is not a sliver of it gets its own portal over its own cells.
                 var clusterCells = new List<int>();
-                var pairs = new HashSet<(int, int)>();
+                var counts = new Dictionary<int, int>();
+                var touching = new HashSet<(int, int)>();
                 queue.Enqueue(start);
                 while (queue.Count > 0)
                 {
                     int index = queue.Dequeue();
                     clusterCells.Add(index);
+                    counts[zoneOf[index]] = counts.TryGetValue(zoneOf[index], out int count) ? count + 1 : 1;
                     grid.Coordinates(index, out int x, out int y, out int z);
-                    Pair(x + 1, y, z); Pair(x - 1, y, z); Pair(x, y, z + 1); Pair(x, y, z - 1);
+                    Touch(x + 1, y, z); Touch(x - 1, y, z); Touch(x, y, z + 1); Touch(x, y, z - 1);
                     Step(x + 1, y, z); Step(x - 1, y, z); Step(x, y + 1, z); Step(x, y - 1, z); Step(x, y, z + 1); Step(x, y, z - 1);
 
-                    void Pair(int nx, int ny, int nz)
+                    void Touch(int nx, int ny, int nz)
                     {
                         if (nx < 0 || nz < 0 || nx >= grid.SizeX || nz >= grid.SizeZ)
                             return;
                         int next = grid.Index(nx, ny, nz);
                         if (portalSet.Contains(next) && zoneOf[next] != zoneOf[index])
-                            pairs.Add((Math.Min(zoneOf[index], zoneOf[next]), Math.Max(zoneOf[index], zoneOf[next])));
+                            touching.Add((Math.Min(zoneOf[index], zoneOf[next]), Math.Max(zoneOf[index], zoneOf[next])));
                     }
                 }
 
-                foreach (var (zoneA, zoneB) in pairs.OrderBy(pair => pair.Item1).ThenBy(pair => pair.Item2))
+                var top = counts.OrderByDescending(item => item.Value).ThenBy(item => item.Key).Select(item => item.Key).Take(2).ToList();
+                if (top.Count < 2)
+                    continue;
+                var main = (Math.Min(top[0], top[1]), Math.Max(top[0], top[1]));
+                output.Add(PortalOver(main.Item1, main.Item2, -1, -1));
+                int sliver = Math.Max(1, counts[top[1]] / SliverShare);
+                foreach (var (zoneA, zoneB) in touching.Where(pair => pair != main && counts[pair.Item1] >= sliver && counts[pair.Item2] >= sliver)
+                             .OrderBy(pair => pair.Item1).ThenBy(pair => pair.Item2))
+                    output.Add(PortalOver(zoneA, zoneB, zoneA, zoneB));
+
+                // A portal between two zones over the cluster's cells, all of them or only those of `onlyA` and `onlyB`.
+                ProbeSpacePortal PortalOver(int zoneA, int zoneB, int onlyA, int onlyB)
                 {
                     Bounds bounds = default, localBounds = default;
                     int cells = 0;
                     foreach (int index in clusterCells)
                     {
-                        if (zoneOf[index] != zoneA && zoneOf[index] != zoneB)
+                        if (onlyA >= 0 && zoneOf[index] != onlyA && zoneOf[index] != onlyB)
                             continue;
                         var center = grid.Center(index);
                         if (cells++ == 0)
@@ -1114,7 +1128,7 @@ namespace SashaRX.UnityMeshLab
                             localBounds.Encapsulate(grid.ToLocal(center));
                         }
                     }
-                    output.Add(new ProbeSpacePortal { zoneA = zoneA, zoneB = zoneB, bounds = bounds, localBounds = localBounds, cells = cells });
+                    return new ProbeSpacePortal { zoneA = zoneA, zoneB = zoneB, bounds = bounds, localBounds = localBounds, cells = cells };
                 }
 
                 void Step(int x, int y, int z)
@@ -1128,6 +1142,9 @@ namespace SashaRX.UnityMeshLab
             }
             return portalCells;
         }
+
+        // A zone with fewer cells in a portal cluster than the second largest by more than this many times is a sliver of it.
+        private const int SliverShare = 4;
 
         private void CountZones()
         {
