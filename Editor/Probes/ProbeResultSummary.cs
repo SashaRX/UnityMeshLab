@@ -74,9 +74,9 @@ namespace SashaRX.UnityMeshLab
             return counts;
         }
 
-        // What a result leaves unchecked, in a line, or null: an open space is a lattice with nothing measured on it.
+        // What a result leaves unchecked, in a line, or null: an open space has nothing measured on it.
         public static string Unchecked(ProbeRunResult result) => result.Outdoor == null ? null
-            : "Open space: the base lattice over the ground the player can stand on. Whether every place is inside the probes and whether light "
+            : "Open space: probes where the light changes, along the rim and sparse between over the ground the player can stand on. Whether every place is inside the probes and whether light "
               + "from behind a wall is mixed in is not checked here.";
 
         public static bool IsProblem(ProbeUsePoint point, float leakThreshold) => !point.inside || point.leak > leakThreshold;

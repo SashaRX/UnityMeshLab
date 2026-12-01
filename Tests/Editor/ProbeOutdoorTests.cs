@@ -164,103 +164,239 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(Reachable(Build(arched, NavMesh(10f)), new Vector3(30f, 0f, 30f)));
         }
 
+        private static List<ProbeCandidate> Place(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
+            out ProbeOutdoorPlacement.Counts counts)
+        {
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            return ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out counts);
+        }
+
+        private static float Flat(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;
+
         [Test]
-        public void LatticeHasTwoProbesAtEveryNodeOfOpenGround()
+        public void OpenGroundGetsSparseProbesInNoRowsAndNoPlaceFarFromOne()
         {
             var settings = new ProbeOutdoorSettings();
             var surface = Build(Ground(out _), settings: settings);
-            var probes = ProbeOutdoorLattice.Generate(surface, null, settings, CancellationToken.None);
-            Assert.AreEqual(6 * 6 * 2, probes.Count);
-            Assert.AreEqual(36, probes.Count(probe => probe.purpose == ProbeCandidatePurpose.OutdoorLow));
+            var probes = Place(surface, null, settings, out var counts);
+            var low = probes.Where(probe => probe.purpose == ProbeCandidatePurpose.OutdoorLow).ToList();
+
             Assert.IsTrue(probes.All(probe => probe.status == ProbeCandidateStatus.Accepted));
-            foreach (var probe in probes)
-            {
-                Assert.AreEqual(0f, Mathf.Repeat(probe.position.x + .01f, settings.GridStep), .02f);
-                Assert.AreEqual(0f, Mathf.Repeat(probe.position.z + .01f, settings.GridStep), .02f);
-                Assert.AreEqual(probe.purpose == ProbeCandidatePurpose.OutdoorLow ? settings.LowHeight : settings.HighHeight, probe.position.y, 1e-3f);
-            }
+            Assert.AreEqual(low.Count * 2, probes.Count, "a pair at every place");
+            Assert.AreEqual(probes.Count, counts.Rims + counts.Fill);
+            Assert.AreEqual(0, counts.CoverEdges + counts.Entrances, "nothing overhead, no rooms");
+            Assert.IsTrue(low.All(probe => Mathf.Abs(probe.position.y - settings.LowHeight) < 1e-3f));
+            // Sparse: no two places nearer than the largest spacing; covered: no place of the ground further than it from one.
+            for (int i = 0; i < low.Count; i++)
+                for (int j = i + 1; j < low.Count; j++)
+                    Assert.GreaterOrEqual(Flat(low[i].position, low[j].position), settings.MaxSpacing - 1e-3f);
+            for (int column = 0; column < surface.ColumnCount; column++)
+                Assert.Less(low.Min(probe => Flat(probe.position, surface.ColumnCenter(column))), settings.MaxSpacing);
+            // A 40 m square has about a dozen places, most along its rim. Those on the open ground stand in no rows.
+            Assert.That(low.Count, Is.InRange(6, 30));
+            var open = low.Where(probe => probe.reason.StartsWith("Open ground")).ToList();
+            Assert.IsNotEmpty(open);
+            Assert.AreEqual(open.Count, open.Select(probe => Mathf.RoundToInt(probe.position.x)).Distinct().Count());
+            Assert.AreEqual(open.Count, open.Select(probe => Mathf.RoundToInt(probe.position.z)).Distinct().Count());
+            // The rim of the region is held, so the probes' tetrahedra reach the ground's edges.
+            Assert.IsTrue(low.Any(probe => probe.position.x < 1f) && low.Any(probe => probe.position.x > 39f));
+
+            // The same scene gives the same probes.
+            var again = Place(Build(Ground(out _), settings: settings), null, settings, out _);
+            CollectionAssert.AreEqual(probes.Select(probe => probe.position).ToList(), again.Select(probe => probe.position).ToList());
         }
 
         [Test]
-        public void LatticeFollowsLevelsCeilingsAndInteriors()
+        public void ProbesFollowLevelsCeilingsAndInteriors()
         {
             var settings = new ProbeOutdoorSettings { GroundShare = 0f };
             var scene = Ground(out int ground);
-            // A canopy 2.2 m over the node at (8, 8), a bridge over the node at (24, 24), a room around the node at (32, 8).
+            // A canopy 2.2 m up over x, z 6..10, a bridge 4 m up over 20..28, a room over x 29..35, z 5..11.
             scene.Box(new Vector3(6f, 2.2f, 6f), new Vector3(10f, 2.4f, 10f), ground);
             scene.Box(new Vector3(20f, 4f, 20f), new Vector3(28f, 4.3f, 28f), ground);
             var room = new ProbeBox(new Vector3(29f, -.5f, 5f), new Vector3(35f, 3f, 11f));
             var surface = Build(scene, interiors: new[] { room }, settings: settings);
-            var probes = ProbeOutdoorLattice.Generate(surface, scene.Build(), settings, CancellationToken.None)
-                .Where(probe => probe.status == ProbeCandidateStatus.Accepted).ToList();
+            var probes = Place(surface, scene.Build(), settings, out _).Where(probe => probe.status == ProbeCandidateStatus.Accepted).ToList();
 
-            List<ProbeCandidate> At(float x, float z) => probes.Where(probe => Mathf.Abs(probe.position.x - x) < .1f && Mathf.Abs(probe.position.z - z) < .1f)
-                .OrderBy(probe => probe.position.y).ToList();
-
-            // Under the canopy and on it: the upper probe under the canopy is lowered to stay clear of it.
-            var canopy = At(8f, 8f);
-            Assert.AreEqual(4, canopy.Count);
-            Assert.AreEqual(2.2f - settings.MinClearance, canopy[1].position.y, 1e-3f);
-            Assert.AreEqual(2.4f + settings.LowHeight, canopy[2].position.y, 1e-3f);
-
-            var bridge = At(24f, 24f);
-            Assert.AreEqual(4, bridge.Count);
-            Assert.AreEqual(settings.HighHeight, bridge[1].position.y, 1e-3f);
-            Assert.AreEqual(4.3f + settings.LowHeight, bridge[2].position.y, 1e-3f);
-
-            // The room's own node moves to the nearest place outside the room; nothing stands inside.
-            Assert.IsFalse(probes.Any(probe => room.ContainsXZ(probe.position) && probe.position.y < room.max.y));
-            int inside = surface.SpanAt(new Vector3(32f, 0f, 8f), .2f);
-            Assert.IsTrue(surface.Spans[inside].interior && surface.Spans[inside].reachable);
-            Assert.AreEqual(2, At(0f, 0f).Count);
+            // The columns on a box's own edge count as under it.
+            bool Over(ProbeCandidate probe, float from, float to) =>
+                probe.position.x > from - .01f && probe.position.x < to + .01f && probe.position.z > from - .01f && probe.position.z < to + .01f;
+            // Under the canopy: the upper probe is lowered to stay clear of it. On it: a pair of its own.
+            Assert.IsTrue(probes.Any(probe => Over(probe, 6f, 10f) && probe.purpose == ProbeCandidatePurpose.OutdoorHigh
+                && Mathf.Abs(probe.position.y - (2.2f - settings.MinClearance)) < 1e-3f), "under the canopy");
+            Assert.IsTrue(probes.Any(probe => Over(probe, 6f, 10f) && Mathf.Abs(probe.position.y - (2.4f + settings.LowHeight)) < 1e-3f), "on the canopy");
+            Assert.IsTrue(probes.Any(probe => Over(probe, 20f, 28f) && Mathf.Abs(probe.position.y - (4.3f + settings.LowHeight)) < 1e-3f), "on the bridge");
+            Assert.IsTrue(probes.Any(probe => Over(probe, 20f, 28f) && Mathf.Abs(probe.position.y - settings.LowHeight) < 1e-3f), "under the bridge");
+            Assert.IsFalse(probes.Any(probe => room.ContainsXZ(probe.position) && probe.position.y < room.max.y), "nothing in the room");
         }
 
         [Test]
-        public void ProbeInsideAModelIsMovedToTheNextFreePlace()
+        public void ProbesStayClearOfModelsTheCollidersDoNotKnow()
         {
             var settings = new ProbeOutdoorSettings();
             var scene = Ground(out _);
             var surface = Build(scene, settings: settings);
-            // A crate the colliders do not know of stands on the node at (16, 16).
+            // Crates on the ground and signs at the upper probes' height, every few metres: whatever the places, some are hit.
             int crate = scene.Source("", false, "Crate", 1f, 1f);
-            scene.Box(new Vector3(15.6f, 0f, 15.6f), new Vector3(16.4f, 1f, 16.4f), crate);
-            var probes = ProbeOutdoorLattice.Generate(surface, scene.Build(), settings, CancellationToken.None);
-            Assert.IsTrue(probes.All(probe => probe.status == ProbeCandidateStatus.Accepted));
-            var moved = probes.Where(probe => Mathf.Abs(probe.position.x - 16f) < 1.1f && Mathf.Abs(probe.position.z - 16f) < 1.1f).ToList();
-            Assert.AreEqual(2, moved.Count);
-            Assert.IsTrue(moved.All(probe => Mathf.Max(Mathf.Abs(probe.position.x - 16f), Mathf.Abs(probe.position.z - 16f)) > .4f + settings.MinClearance - 1e-3f));
+            var boxes = new List<Bounds>();
+            for (float x = 1.5f; x < 40f; x += 3f)
+                for (float z = 1.5f; z < 40f; z += 6f)
+                {
+                    var box = new Bounds(new Vector3(x, (x + z) % 2f < 1f ? .5f : 2.5f, z), new Vector3(.8f, .8f, .8f));
+                    scene.Box(box.min, box.max, crate);
+                    boxes.Add(box);
+                }
+            var probes = Place(surface, scene.Build(), settings, out _);
+            var accepted = probes.Where(probe => probe.status == ProbeCandidateStatus.Accepted).ToList();
+            Assert.IsNotEmpty(accepted);
+            foreach (var probe in accepted)
+                Assert.IsFalse(boxes.Any(box => box.SqrDistance(probe.position) < settings.MinClearance * settings.MinClearance), probe.position.ToString());
         }
 
         [Test]
-        public void RampBetweenTwoLevelsInOneCellDoesNotJoinThem()
+        public void RampBetweenTwoLevelsDoesNotJoinThem()
         {
             var settings = new ProbeOutdoorSettings { MaxSlope = 60f };
             var scene = Ground(out int ground);
-            // A deck over the western half of the cell of the node at (24, 24) and a ramp from the ground up to it in the eastern.
+            // A deck over x 20..24, z 20..28 and a ramp from the ground up to it over x 24..28.
             scene.Box(new Vector3(20f, 4f, 20f), new Vector3(24f, 4.3f, 28f), ground);
             scene.Quad(new Vector3(28f, 0f, 20f), new Vector3(24f, 4.3f, 20f), new Vector3(24f, 4.3f, 28f), new Vector3(28f, 0f, 28f), ground);
-            var surface = Build(scene, settings: settings);
-            var inCell = ProbeOutdoorLattice.Generate(surface, null, settings, CancellationToken.None)
-                .Where(probe => Mathf.Abs(probe.position.x - 24f) < 4f && Mathf.Abs(probe.position.z - 24f) < 4f).ToList();
-            Assert.IsTrue(inCell.Any(probe => Mathf.Abs(probe.position.y - settings.LowHeight) < .05f), "over the ground");
-            Assert.IsTrue(inCell.Any(probe => Mathf.Abs(probe.position.y - (4.3f + settings.LowHeight)) < .05f), "over the deck");
+            var probes = Place(Build(scene, settings: settings), null, settings, out _);
+            Assert.IsTrue(probes.Any(probe => Mathf.Abs(probe.position.y - settings.LowHeight) < .05f), "over the ground");
+            Assert.IsTrue(probes.Any(probe => Mathf.Abs(probe.position.y - (4.3f + settings.LowHeight)) < .05f), "over the deck");
         }
 
         [Test]
-        public void HighProbeUnderAHangingModelMovesThePairToAFreePlace()
+        public void ProbesGoAlongBothSidesOfTheEdgeOfACanopyAndSparselyElsewhere()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            // A canopy 4 m up over x, z 10.2..19.8: no column stands on its edge.
+            scene.Box(new Vector3(10.2f, 4f, 10.2f), new Vector3(19.8f, 4.2f, 19.8f), ground);
+            var probes = Place(Build(scene, settings: settings), scene.Build(), settings, out var counts);
+            var edge = probes.Where(probe => probe.reason.StartsWith("Edge of a cover")).ToList();
+
+            Assert.IsTrue(probes.All(probe => probe.status == ProbeCandidateStatus.Accepted));
+            Assert.AreEqual(edge.Count, counts.CoverEdges);
+            Assert.AreEqual(0, counts.Entrances);
+            Assert.IsTrue(edge.Any(probe => probe.reason.Contains("under it")));
+            Assert.IsTrue(edge.Any(probe => probe.reason.Contains("under the sky")));
+            // Right by the edge, 4.8 m from the canopy's middle, and spaced along it on each side.
+            foreach (var probe in edge)
+            {
+                float fromMiddle = Mathf.Max(Mathf.Abs(probe.position.x - 15f), Mathf.Abs(probe.position.z - 15f));
+                Assert.That(fromMiddle, Is.InRange(4.8f - settings.ColumnSize - .1f, 4.8f + settings.ColumnSize + .1f), probe.position.ToString());
+                Assert.Less(probe.position.y, 4f);
+            }
+            foreach (var side in edge.Where(probe => probe.purpose == ProbeCandidatePurpose.OutdoorLow).GroupBy(probe => probe.reason))
+            {
+                var list = side.ToList();
+                for (int i = 0; i < list.Count; i++)
+                    for (int j = i + 1; j < list.Count; j++)
+                        Assert.GreaterOrEqual(Flat(list[i].position, list[j].position), settings.EdgeSpacing - 1e-3f);
+            }
+            // The 38 m edge of a 9.6 m square, about 6 m apart on each side: a few dozen probes, not one every column.
+            Assert.That(counts.CoverEdges, Is.InRange(12, 80));
+
+            settings.EdgeSpacing = 0f;
+            Place(Build(scene, settings: settings), scene.Build(), settings, out var plain);
+            Assert.AreEqual(0, plain.CoverEdges + plain.Entrances);
+        }
+
+        [Test]
+        public void CoverInSpecksIsNoEdgeOfLight()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            // A lamp's head 3 m up and a wire 5 m up across the ground, each one column wide, and a canopy 4 m up over x, z
+            // 10.2..19.8 with a hole of a column in its middle: none of these is a change of the light.
+            int lamp = scene.Source("", false, "Lamp", 1f, 1f);
+            scene.Box(new Vector3(30.2f, 3f, 30.2f), new Vector3(30.8f, 3.2f, 30.8f), lamp);
+            scene.Box(new Vector3(0f, 5f, 35.1f), new Vector3(40f, 5.05f, 35.9f), lamp);
+            scene.Box(new Vector3(10.2f, 4f, 10.2f), new Vector3(14.6f, 4.2f, 19.8f), ground);
+            scene.Box(new Vector3(15.4f, 4f, 10.2f), new Vector3(19.8f, 4.2f, 19.8f), ground);
+            scene.Box(new Vector3(14.6f, 4f, 10.2f), new Vector3(15.4f, 4.2f, 14.6f), ground);
+            scene.Box(new Vector3(14.6f, 4f, 15.4f), new Vector3(15.4f, 4.2f, 19.8f), ground);
+            var surface = Build(scene, settings: settings);
+            var probes = Place(surface, scene.Build(), settings, out var counts);
+
+            bool Covered(float x, float z) => surface.Spans[surface.SpanAt(new Vector3(x, 0f, z), .2f)].covered;
+            Assert.IsFalse(Covered(30.5f, 30.5f), "the lamp");
+            Assert.IsFalse(Covered(20f, 35.5f), "the wire");
+            Assert.IsTrue(Covered(15f, 15f), "the hole in the canopy");
+            Assert.IsTrue(Covered(12f, 12f), "the canopy");
+            Assert.IsFalse(probes.Any(probe => probe.reason.StartsWith("Edge of a cover") && probe.position.z > 25f), "no edge by the lamp or the wire");
+            Assert.IsFalse(probes.Any(probe => Flat(probe.position, new Vector3(15f, 0f, 15f)) < 2f), "no edge round the hole");
+            Assert.Greater(counts.CoverEdges, 0, "the canopy's own edge");
+            Assert.IsTrue(surface.Notes.Any(note => note.StartsWith("Cover in specks")));
+        }
+
+        [Test]
+        public void SkyInSpecksStaysSkyWhereItRunsOutToTheRegionsRim()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            // A canopy 4 m up over x 1.2..39.8, z 30.2..33.8, with two arms past the region's rim at x 0 that leave a strip of sky
+            // 1.5 × 2.5 m between them: smaller than a speck, but open to the rim, not a hole in the cover.
+            scene.Box(new Vector3(1.2f, 4f, 30.2f), new Vector3(39.8f, 4.2f, 33.8f), ground);
+            scene.Box(new Vector3(-1f, 4f, 30.2f), new Vector3(1.2f, 4.2f, 30.8f), ground);
+            scene.Box(new Vector3(-1f, 4f, 33.2f), new Vector3(1.2f, 4.2f, 33.8f), ground);
+            var surface = Build(scene, settings: settings);
+            surface.MarkCover(scene.Build(), settings, CancellationToken.None);
+            Assert.IsFalse(surface.Spans[surface.SpanAt(new Vector3(.5f, 0f, 32f), .2f)].covered);
+            Assert.IsTrue(surface.Spans[surface.SpanAt(new Vector3(20f, 0f, 32f), .2f)].covered);
+        }
+
+        [Test]
+        public void APlaceAModelTakesWhollyKeepsOneRejectedProbeToSayWhy()
         {
             var settings = new ProbeOutdoorSettings();
             var scene = Ground(out _);
+            // A long low bench the colliders do not know of, 0.2..0.9 m up over z 0..6: no low probe has room over it (the
+            // columns on its edge at z 6 included), and the cover it makes reaches only that far.
             var surface = Build(scene, settings: settings);
-            // A sign the colliders do not know of hangs over the node at (16, 16), where the upper probe would stand.
-            int sign = scene.Source("", false, "Sign", 1f, 1f);
-            scene.Box(new Vector3(15.6f, 2.1f, 15.6f), new Vector3(16.4f, 2.9f, 16.4f), sign);
-            var probes = ProbeOutdoorLattice.Generate(surface, scene.Build(), settings, CancellationToken.None);
-            Assert.IsTrue(probes.All(probe => probe.status == ProbeCandidateStatus.Accepted));
-            Assert.AreEqual(6 * 6 * 2, probes.Count);
-            Assert.IsFalse(probes.Any(probe => Mathf.Abs(probe.position.x - 16f) < .4f && Mathf.Abs(probe.position.z - 16f) < .4f));
+            int bench = scene.Source("", false, "Bench", 1f, 1f);
+            scene.Box(new Vector3(-4f, .2f, -4f), new Vector3(44f, .9f, 6f), bench);
+            var probes = Place(surface, scene.Build(), settings, out _);
+            var marks = probes.Where(probe => probe.status == ProbeCandidateStatus.Rejected && probe.position.z < 6.1f).ToList();
+            Assert.IsNotEmpty(marks);
+            Assert.IsTrue(marks.All(probe => probe.purpose == ProbeCandidatePurpose.OutdoorLow));
+            Assert.IsFalse(probes.Any(probe => probe.status == ProbeCandidateStatus.Accepted && probe.position.z < 5.9f && probe.position.y < 1f));
+            // One mark per place, not one per column tried: they keep the spacing of their kind.
+            for (int i = 0; i < marks.Count; i++)
+                for (int j = i + 1; j < marks.Count; j++)
+                    Assert.GreaterOrEqual(Flat(marks[i].position, marks[j].position), settings.EdgeSpacing - settings.PlaceReach - 1e-3f);
         }
 
+        [Test]
+        public void ProbesGoAtTheDoorOfARoomAndNotAlongItsWalls()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            // A room over x, z 20.1..26.1 with walls 0.3 m thick, a roof and a door 1.6 m wide in the wall at x 20.1.
+            scene.Box(new Vector3(20.1f, 0f, 20.1f), new Vector3(20.4f, 3f, 22.2f), ground);
+            scene.Box(new Vector3(20.1f, 0f, 23.8f), new Vector3(20.4f, 3f, 26.1f), ground);
+            scene.Box(new Vector3(25.8f, 0f, 20.1f), new Vector3(26.1f, 3f, 26.1f), ground);
+            scene.Box(new Vector3(20.1f, 0f, 20.1f), new Vector3(26.1f, 3f, 20.4f), ground);
+            scene.Box(new Vector3(20.1f, 0f, 25.8f), new Vector3(26.1f, 3f, 26.1f), ground);
+            scene.Box(new Vector3(20.1f, 3f, 20.1f), new Vector3(26.1f, 3.2f, 26.1f), ground);
+            var room = new ProbeBox(new Vector3(20.1f, -.5f, 20.1f), new Vector3(26.1f, 3.5f, 26.1f));
+            var surface = Build(scene, interiors: new[] { room }, settings: settings);
+            var probes = Place(surface, scene.Build(), settings, out var counts);
+
+            int doorstep = surface.SpanAt(new Vector3(20f, 0f, 23f), .2f), byTheWall = surface.SpanAt(new Vector3(20f, 0f, 21f), .2f);
+            Assert.IsTrue(surface.Spans[doorstep].entrance);
+            Assert.IsFalse(surface.Spans[byTheWall].entrance);
+            var door = probes.Where(probe => probe.reason.StartsWith("By the way into a room")).ToList();
+            Assert.GreaterOrEqual(counts.Entrances, 2);
+            Assert.AreEqual(door.Count, counts.Entrances);
+            Assert.AreEqual(0, counts.CoverEdges);
+            foreach (var probe in door)
+            {
+                Assert.IsFalse(room.ContainsXZ(probe.position));
+                Assert.Less(new Vector2(probe.position.x - 20.1f, probe.position.z - 23f).magnitude, 2.5f, probe.position.ToString());
+            }
+        }
         [Test]
         public void NavMeshNarrowerThanAColumnStillSeedsAndOneOffTheFloorsSeedsNothing()
         {
@@ -286,70 +422,6 @@ namespace SashaRX.UnityMeshLab.Tests
             // Nor is one just past the rim, in the reach of the rim's columns.
             var past = new ProbeTriangle(new Vector3(39.9f, 2f, 40.3f), new Vector3(40.3f, 2f, 39.9f), new Vector3(40.3f, 2f, 40.3f), Vector3.up, 0, false);
             Assert.IsFalse(Build(scene, new List<ProbeTriangle> { past }).Seeded);
-        }
-
-        [Test]
-        public void RefinementPutsProbesOnBothSidesOfTheEdgeOfACanopy()
-        {
-            var settings = new ProbeOutdoorSettings();
-            var scene = Ground(out int ground);
-            // A canopy 4 m up over x, z 10.2..19.8: no column stands on its edge.
-            scene.Box(new Vector3(10.2f, 4f, 10.2f), new Vector3(19.8f, 4.2f, 19.8f), ground);
-            var surface = Build(scene, settings: settings);
-            surface.MarkCover(null, settings, CancellationToken.None);
-            var lattice = ProbeOutdoorLattice.Generate(surface, scene.Build(), settings, CancellationToken.None);
-            var added = ProbeOutdoorLattice.Refine(surface, scene.Build(), settings, lattice, CancellationToken.None, out var counts);
-
-            Assert.IsNotEmpty(added);
-            Assert.AreEqual(added.Count, counts.CoverEdges);
-            Assert.AreEqual(0, counts.Entrances);
-            Assert.IsTrue(added.All(probe => probe.status == ProbeCandidateStatus.Accepted));
-            // Only by the edge, 4.8 m from the canopy's middle: the refinement node inside it and the one outside, a step at most away.
-            foreach (var probe in added)
-            {
-                float fromMiddle = Mathf.Max(Mathf.Abs(probe.position.x - 15f), Mathf.Abs(probe.position.z - 15f));
-                Assert.That(fromMiddle, Is.InRange(4.8f - settings.RefineStep - .1f, 4.8f + settings.RefineStep + .1f), probe.position.ToString());
-                Assert.Less(probe.position.y, 4f);
-                Assert.IsTrue(lattice.All(other => (other.position - probe.position).magnitude >= settings.RefineSpacing));
-            }
-            Assert.IsTrue(added.Any(probe => probe.reason.Contains("under it")));
-            Assert.IsTrue(added.Any(probe => probe.reason.Contains("under the sky")));
-
-            settings.RefineStep = 0f;
-            Assert.IsEmpty(ProbeOutdoorLattice.Refine(surface, scene.Build(), settings, lattice, CancellationToken.None, out _));
-        }
-
-        [Test]
-        public void RefinementPutsProbesAtTheDoorOfARoomAndNotAlongItsWalls()
-        {
-            var settings = new ProbeOutdoorSettings();
-            var scene = Ground(out int ground);
-            // A room over x, z 20.1..26.1 with walls 0.3 m thick, a roof and a door 1.6 m wide in the wall at x 20.1.
-            scene.Box(new Vector3(20.1f, 0f, 20.1f), new Vector3(20.4f, 3f, 22.2f), ground);
-            scene.Box(new Vector3(20.1f, 0f, 23.8f), new Vector3(20.4f, 3f, 26.1f), ground);
-            scene.Box(new Vector3(25.8f, 0f, 20.1f), new Vector3(26.1f, 3f, 26.1f), ground);
-            scene.Box(new Vector3(20.1f, 0f, 20.1f), new Vector3(26.1f, 3f, 20.4f), ground);
-            scene.Box(new Vector3(20.1f, 0f, 25.8f), new Vector3(26.1f, 3f, 26.1f), ground);
-            scene.Box(new Vector3(20.1f, 3f, 20.1f), new Vector3(26.1f, 3.2f, 26.1f), ground);
-            var room = new ProbeBox(new Vector3(20.1f, -.5f, 20.1f), new Vector3(26.1f, 3.5f, 26.1f));
-            var surface = Build(scene, interiors: new[] { room }, settings: settings);
-            surface.MarkCover(scene.Build(), settings, CancellationToken.None);
-
-            int doorstep = surface.SpanAt(new Vector3(20f, 0f, 23f), .2f), byTheWall = surface.SpanAt(new Vector3(20f, 0f, 21f), .2f);
-            Assert.IsTrue(surface.Spans[doorstep].entrance);
-            Assert.IsFalse(surface.Spans[byTheWall].entrance);
-
-            var lattice = ProbeOutdoorLattice.Generate(surface, scene.Build(), settings, CancellationToken.None);
-            var added = ProbeOutdoorLattice.Refine(surface, scene.Build(), settings, lattice, CancellationToken.None, out var counts);
-            Assert.GreaterOrEqual(counts.Entrances, 2);
-            Assert.AreEqual(added.Count, counts.Entrances);
-            Assert.AreEqual(0, counts.CoverEdges);
-            foreach (var probe in added)
-            {
-                StringAssert.StartsWith("By the way into a room", probe.reason);
-                Assert.IsFalse(room.ContainsXZ(probe.position));
-                Assert.Less(new Vector2(probe.position.x - 20.1f, probe.position.z - 23f).magnitude, 2.5f, probe.position.ToString());
-            }
         }
 
         [Test]

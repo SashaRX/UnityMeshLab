@@ -160,9 +160,8 @@ namespace SashaRX.UnityMeshLab
                     + $"the player gets to {surface.ReachableCount:N0}; NavMesh triangles {outdoor.NavMeshTriangles:N0}{(surface.Seeded ? "" : " (none on the region: the ground is found by walking)")}");
                 lines.Add($"Rooms left to the interior calculation: {outdoor.Scope.InteriorNames.Count}"
                     + (outdoor.Scope.InteriorNames.Count > 0 ? $" ({string.Join(", ", outdoor.Scope.InteriorNames.Take(12))}{(outdoor.Scope.InteriorNames.Count > 12 ? ", …" : "")})" : ""));
-                lines.Add($"Lattice: a node every {outdoor.Settings.GridStep:0.##} m, probes {outdoor.Settings.LowHeight:0.##} m and {outdoor.Settings.HighHeight:0.##} m over the ground"
-                    + (outdoor.Settings.RefineStep > 0f ? $"; every {outdoor.Settings.RefineStep:0.##} m at the edge of what is overhead ({outdoor.Refined.CoverEdges} probes) "
-                        + $"and by the ways into rooms ({outdoor.Refined.Entrances})" : "; no refinement"));
+                lines.Add($"Probes {outdoor.Settings.LowHeight:0.##} m and {outdoor.Settings.HighHeight:0.##} m over the ground. "
+                    + ProbeRun.PlacedNote(outdoor.Placed, outdoor.Settings));
             }
 
             var candidates = result.Candidates;

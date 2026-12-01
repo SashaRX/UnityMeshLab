@@ -40,7 +40,7 @@ namespace SashaRX.UnityMeshLab
             var lines = new List<string>
             {
                 $"{DateTime.Now:O} {(string.IsNullOrEmpty(result.ScenePath) ? "(unsaved scene)" : result.ScenePath)}",
-                result.Outdoor != null ? "open space (the base lattice; coverage and light from behind a wall are not checked)"
+                result.Outdoor != null ? "open space (no lattice; coverage and light from behind a wall are not checked)"
                     : $"rooms: {(result.Zones != null ? string.Join(", ", result.Zones) : "")}",
             };
             if (stale)

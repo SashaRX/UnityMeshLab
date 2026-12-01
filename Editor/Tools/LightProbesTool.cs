@@ -31,7 +31,7 @@ namespace SashaRX.UnityMeshLab
         static readonly string[] RoleNames =
         {
             "At openings (both sides of a door)", "Wall corners and protrusions", "Over and by furniture", "Added by the checks (coverage, isolation)", "Placed by hand",
-            "Lattice of an open space",
+            "Open space (where the light changes, the rim, sparse between)",
         };
         static readonly string[] RoleShort = { "openings", "corners", "furniture", "added", "by hand", "open space" };
         static readonly Color[] RoleColors = { new Color(.25f, .9f, .35f), new Color(1f, .6f, .1f), new Color(.35f, .75f, 1f), Color.white, new Color(1f, .35f, 1f), new Color(.95f, .9f, .3f) };
@@ -63,9 +63,10 @@ namespace SashaRX.UnityMeshLab
             public string zoneFilter = "";
             // Groups of the room list folded by hand, by their path in the Hierarchy.
             public List<string> foldedZoneGroups = new List<string>();
-            // Open space: metres between the nodes of the lattice.
-            public float outdoorStep = new ProbeOutdoorSettings().GridStep;
-            // Open space: more probes at the edge of what is overhead and by the ways into rooms.
+            // Open space: the most metres between two probes of the open ground. A new name: the lattice step it replaces
+            // meant another thing, and its saved value is not taken over.
+            public float outdoorSpacing = new ProbeOutdoorSettings().MaxSpacing;
+            // Open space: probes at the edge of what is overhead and by the ways into rooms.
             public bool outdoorRefine = true;
             // After a bake: a probe this many times darker than its neighbours is dark; the dark ones are marked in the Scene view.
             public float darkTimes = 1f / BakedProbeCheck.DarkRatio;
@@ -80,7 +81,7 @@ namespace SashaRX.UnityMeshLab
                 var fresh = new State();
                 return pose == fresh.pose && Mathf.Approximately(cellSize, fresh.cellSize) && Mathf.Approximately(margin, fresh.margin)
                     && Mathf.Approximately(proxyMaxSize, fresh.proxyMaxSize) && Mathf.Approximately(minSpacing, fresh.minSpacing)
-                    && Mathf.Approximately(redundancyError, fresh.redundancyError) && Mathf.Approximately(outdoorStep, fresh.outdoorStep)
+                    && Mathf.Approximately(redundancyError, fresh.redundancyError) && Mathf.Approximately(outdoorSpacing, fresh.outdoorSpacing)
                     && outdoorRefine == fresh.outdoorRefine && glassIsolates == fresh.glassIsolates;
             }
 
@@ -96,7 +97,7 @@ namespace SashaRX.UnityMeshLab
                 minSpacing = fresh.minSpacing;
                 redundancyError = fresh.redundancyError;
                 glassIsolates = fresh.glassIsolates;
-                outdoorStep = fresh.outdoorStep;
+                outdoorSpacing = fresh.outdoorSpacing;
                 outdoorRefine = fresh.outdoorRefine;
             }
 
@@ -334,9 +335,9 @@ namespace SashaRX.UnityMeshLab
             sceneChanged = false;
             // The interiors' settings do not apply: the report names the open space's own.
             runSettings = null;
-            var outdoor = new ProbeOutdoorSettings { GridStep = Mathf.Max(1f, state.outdoorStep) };
+            var outdoor = new ProbeOutdoorSettings { MaxSpacing = Mathf.Max(2f, state.outdoorSpacing) };
             if (!state.outdoorRefine)
-                outdoor.RefineStep = 0f;
+                outdoor.EdgeSpacing = 0f;
             runRoomBoxes = null;
             var streetScope = street < 0 ? null : AreaScopeFor(street);
             if (streetScope != null && !streetScope.HasStreets)
@@ -795,10 +796,11 @@ namespace SashaRX.UnityMeshLab
                 state.cellSize, .025f, .2f);
             state.margin = EditorGUILayout.Slider(new GUIContent("Margin around rooms, m",
                 "How much of the neighbouring rooms is taken in: their probes are needed to check that light does not leak through walls"), state.margin, 0f, 4f);
-            state.outdoorStep = EditorGUILayout.Slider(new GUIContent("Open space: probe step, m",
-                "Metres between the nodes of the open space's lattice; each node has a probe low over the ground and one over the player's head"), state.outdoorStep, 2f, 32f);
+            state.outdoorSpacing = EditorGUILayout.Slider(new GUIContent("Open space: largest gap, m",
+                "No lattice: the open ground between the places where the light changes, and the rim of the ground, get a probe at most this far "
+                + "from the next. Each place has a probe low over the ground and one over the player's head"), state.outdoorSpacing, 4f, 32f);
             state.outdoorRefine = EditorGUILayout.Toggle(new GUIContent("Open space: where light changes",
-                "More probes, every 2 m, at the edge of what is overhead (a canopy, a roof, a bridge, a crown) and by the ways into rooms"), state.outdoorRefine);
+                "Probes about 6 m apart on both sides of the edge of what is overhead (a canopy, an arcade, a bridge, a crown) and by the ways into rooms"), state.outdoorRefine);
             EditorGUI.indentLevel--;
             EditorGUIUtility.labelWidth = labelWidth;
             using (new EditorGUI.DisabledScope(state.IsDefault()))

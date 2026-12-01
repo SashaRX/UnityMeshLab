@@ -27,7 +27,7 @@ namespace SashaRX.UnityMeshLab
         WindowHigh,
         // Put by hand in the draft (ProbeDraft).
         Manual,
-        // Base lattice of an open space (ProbeOutdoorLattice): low over the ground and above it.
+        // A place of an open space (ProbeOutdoorPlacement): low over the ground and above it.
         OutdoorLow,
         OutdoorHigh,
         // The outer face of a window or an opening to the outside: the light the room gets through it, which is not the
