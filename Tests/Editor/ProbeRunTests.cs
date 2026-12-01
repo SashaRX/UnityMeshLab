@@ -269,6 +269,32 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // The sun's shadow is looked at for a sun whose light is baked into the probes, not for a realtime one.
+        [Test]
+        public void TheSunsShadowIsLookedAtOnlyForASunInTheProbes()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var light = Track(new GameObject("Sun_Test")).AddComponent<Light>();
+            light.type = LightType.Directional;
+            light.intensity = 50f;
+            light.shadowAngle = 2f;
+            light.transform.rotation = Quaternion.Euler(45f, 90f, 0f);
+            var settings = new ProbeOutdoorSettings();
+
+            light.lightmapBakeType = LightmapBakeType.Realtime;
+            StringAssert.Contains("realtime", ProbeRun.Sun(scene, settings));
+            Assert.AreEqual(Vector3.zero, settings.SunDirection);
+
+            light.lightmapBakeType = LightmapBakeType.Baked;
+            StringAssert.Contains("Sun_Test", ProbeRun.Sun(scene, settings));
+            Assert.Less(Vector3.Angle(-light.transform.forward, settings.SunDirection), .01f);
+            Assert.AreEqual(2f, settings.SunAngle);
+
+            settings.EdgeSpacing = 0f;
+            ProbeRun.Sun(scene, settings);
+            Assert.AreEqual(Vector3.zero, settings.SunDirection, "the light's changes are off");
+        }
+
         // The ground filed as a room (a yard under a zone): a street area makes it open ground, wherever it lies.
         [Test]
         public void StreetAreaIsTheOpenSpaceWhereverItIsFiled()

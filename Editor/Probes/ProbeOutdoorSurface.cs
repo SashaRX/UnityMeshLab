@@ -53,6 +53,15 @@ namespace SashaRX.UnityMeshLab
         // than this, in square metres, or narrower than three columns counts as under the sky, and a piece of sky that small
         // within cover as covered. 0: every speck counts.
         public float MinCoverArea = 6f;
+        // The sun: the direction towards it (zero: no sun is looked at) and its size in degrees (a light's Baked Shadow Angle).
+        // Where its shadow begins is a change of the light like the edge of what is overhead; the edge goes through the middle
+        // of the penumbra, read by rays over the sun's disc. ProbeRun sets them from the scene's main directional light when its
+        // light is baked into the probes.
+        public Vector3 SunDirection;
+        public float SunAngle;
+        // Rays to the sun start this high over the ground (between the two probes of a place) and look this far.
+        public float SunHeight = 1.5f;
+        public float SunReach = 300f;
         // A place a model stands on gives its probes to the nearest free place within this.
         public float PlaceReach = 1f;
 
@@ -72,6 +81,8 @@ namespace SashaRX.UnityMeshLab
         public bool entrance;
         // Something is overhead (MarkCover): a roof, a canopy, a bridge, a crown.
         public bool covered;
+        // Out from under cover, in the sun's shadow (MarkSun); false where the sun is not looked at.
+        public bool shaded;
     }
 
     internal sealed class ProbeOutdoorSurface
@@ -154,6 +165,24 @@ namespace SashaRX.UnityMeshLab
         // Whether probes can go on a place: reachable and outside the rooms.
         public static bool Open(ProbeOutdoorSpan span) => span.reachable && !span.interior;
 
+        // The light a place is in: under cover, in the sun's shadow, or in the open sun (or under an open sky the sun is not
+        // looked at for). Two places of different sides have different light.
+        public static int Side(ProbeOutdoorSpan span) => span.covered ? 1 : span.shaded ? 2 : 0;
+
+        // Which mark a speck filter works on.
+        private enum Mark { Cover, Shadow }
+
+        private bool Get(int span, Mark mark) => mark == Mark.Cover ? Spans[span].covered : Spans[span].shaded;
+
+        private void Set(int span, Mark mark, bool value)
+        {
+            if (mark == Mark.Cover) Spans[span].covered = value;
+            else Spans[span].shaded = value;
+        }
+
+        // A place the speck filter of a mark takes in: open, and for the sun's shadow not under cover.
+        private bool Counted(int span, Mark mark) => Open(Spans[span]) && (mark == Mark.Cover || !Spans[span].covered);
+
         // The open place of a column nearest in height to `floor`, within `gap`; -1 when there is none.
         public int OpenAtLevel(int column, float floor, float gap)
         {
@@ -221,16 +250,62 @@ namespace SashaRX.UnityMeshLab
             if (least <= 1)
                 return;
             var columnOf = ColumnOfSpans();
-            int specks = FlipSpecks(columnOf, true, least, settings.LevelGap, cancel);
-            int holes = FlipSpecks(columnOf, false, least, settings.LevelGap, cancel);
+            int specks = FlipSpecks(columnOf, Mark.Cover, true, least, settings.LevelGap, cancel);
+            int holes = FlipSpecks(columnOf, Mark.Cover, false, least, settings.LevelGap, cancel);
             if (specks + holes > 0)
                 Notes.Add($"Cover in specks (a lamp, a wire, the gaps of a crown) smaller than {settings.MinCoverArea:0.#} m² or narrower than "
                     + $"{ColumnSize * 3f:0.#} m: {specks} pieces taken as sky, {holes} pieces of sky within cover taken as covered.");
         }
 
-        // The pieces of open places on one side (`covered`), joined over neighbours of a level, that are smaller than `least`
-        // places, or (for cover) have no place all of whose neighbours are in the piece, change sides. The pieces changed.
-        private int FlipSpecks(int[] columnOf, bool covered, int least, float gap, CancellationToken cancel)
+        // Marks the places out from under cover that the sun does not reach: from SunHeight over the ground, rays over the sun's
+        // disc (one when it has no size); in the shadow when most are stopped. The scene's geometry stops them (null: nothing
+        // is marked). A shadow in specks (a pole's, a wire's) is taken as sun, and sun in specks within a shadow (through a
+        // crown) as shadow, like cover. False when there is no sun to look at.
+        public bool MarkSun(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, CancellationToken cancel)
+        {
+            if (geometry == null || settings.SunDirection.sqrMagnitude < 1e-6f)
+                return false;
+            var rays = SunRays(settings.SunDirection.normalized, settings.SunAngle);
+            for (int column = 0; column < ColumnCount; column++)
+            {
+                if (column % SizeX == 0)
+                    cancel.ThrowIfCancellationRequested();
+                var center = ColumnCenter(column);
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                {
+                    if (!Open(Spans[i]) || Spans[i].covered)
+                        continue;
+                    center.y = Spans[i].floor + Mathf.Min(settings.SunHeight, Mathf.Max(.1f, Spans[i].ceiling - Spans[i].floor - .1f));
+                    int stopped = rays.Count(ray => geometry.Ray(center, ray, settings.SunReach, out _));
+                    Spans[i].shaded = stopped * 2 > rays.Length;
+                }
+            }
+            int least = Mathf.CeilToInt(settings.MinCoverArea / (ColumnSize * ColumnSize));
+            if (least > 1)
+            {
+                var columnOf = ColumnOfSpans();
+                int specks = FlipSpecks(columnOf, Mark.Shadow, true, least, settings.LevelGap, cancel);
+                int flecks = FlipSpecks(columnOf, Mark.Shadow, false, least, settings.LevelGap, cancel);
+                if (specks + flecks > 0)
+                    Notes.Add($"The sun's shadow in specks (a pole, a wire): {specks} pieces taken as sun, {flecks} flecks of sun within a shadow taken as shadow.");
+            }
+            return true;
+        }
+
+        // The rays to the sun: its middle and, for a sun with a size, four points on the rim of its disc.
+        internal static Vector3[] SunRays(Vector3 toSun, float angle)
+        {
+            if (angle <= .01f)
+                return new[] { toSun };
+            var side = Vector3.Cross(toSun, Mathf.Abs(toSun.y) < .99f ? Vector3.up : Vector3.right).normalized;
+            var up = Vector3.Cross(side, toSun);
+            float radius = Mathf.Tan(angle * .5f * Mathf.Deg2Rad);
+            return new[] { toSun, (toSun + side * radius).normalized, (toSun - side * radius).normalized, (toSun + up * radius).normalized, (toSun - up * radius).normalized };
+        }
+
+        // The pieces of counted places with a mark as given, joined over neighbours of a level, that are smaller than `least`
+        // places, or (for the mark set) have no place all of whose neighbours are in the piece, change sides. The pieces changed.
+        private int FlipSpecks(int[] columnOf, Mark mark, bool covered, int least, float gap, CancellationToken cancel)
         {
             var seen = new bool[Spans.Length];
             var piece = new List<int>();
@@ -239,16 +314,16 @@ namespace SashaRX.UnityMeshLab
             {
                 if ((first & 0xFFF) == 0)
                     cancel.ThrowIfCancellationRequested();
-                if (seen[first] || !Open(Spans[first]) || Spans[first].covered != covered)
+                if (seen[first] || !Counted(first, mark) || Get(first, mark) != covered)
                     continue;
-                bool core = Piece(columnOf, first, covered, gap, seen, piece, out bool reachesRim);
+                bool core = Piece(columnOf, first, mark, covered, gap, seen, piece, out bool reachesRim);
                 // Cover keeps a piece wide and large enough; sky changes only in a small piece the cover holds all round, not
                 // one that runs out to the region's rim.
                 bool keep = covered ? piece.Count >= least && core : piece.Count >= least || reachesRim;
                 if (keep)
                     continue;
                 foreach (int span in piece)
-                    Spans[span].covered = !covered;
+                    Set(span, mark, !covered);
                 flipped++;
             }
             return flipped;
@@ -256,7 +331,7 @@ namespace SashaRX.UnityMeshLab
 
         // The piece `first` is in, into `piece`; whether one of its places has all four neighbours in it, and whether it has a
         // place in a column on the region's rim.
-        private bool Piece(int[] columnOf, int first, bool covered, float gap, bool[] seen, List<int> piece, out bool reachesRim)
+        private bool Piece(int[] columnOf, int first, Mark mark, bool covered, float gap, bool[] seen, List<int> piece, out bool reachesRim)
         {
             reachesRim = false;
             var queue = new Queue<int>();
@@ -272,7 +347,7 @@ namespace SashaRX.UnityMeshLab
                 reachesRim |= OnRim(columnOf[span]);
                 Neighbours(span, columnOf[span], gap, next);
                 int inside = 0;
-                foreach (int other in next.Where(other => other >= 0 && Spans[other].covered == covered))
+                foreach (int other in next.Where(other => other >= 0 && Counted(other, mark) && Get(other, mark) == covered))
                 {
                     inside++;
                     if (seen[other])

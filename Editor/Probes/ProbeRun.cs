@@ -238,7 +238,7 @@ namespace SashaRX.UnityMeshLab
         };
         private static readonly (string stage, float share)[] OpenSpaceStages =
         {
-            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .6f), ("probes where", .7f), ("links", .9f),
+            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("probes where", .7f), ("links", .9f),
         };
 
         internal static float StageShare(string stage, bool openSpace)
@@ -410,7 +410,8 @@ namespace SashaRX.UnityMeshLab
         private IEnumerable<string> OutdoorSteps()
         {
             yield return "reading the open space";
-            var settings = _outdoor;
+            var settings = _outdoor.Copy();
+            string sun = Sun(_scene, settings);
             var scope = ProbeOutdoorScope.Read(_scene, _rules, _within, settings);
             var snapshot = ProbeSceneCapture.Capture(_scene, scope.Region, _rules);
             var colliders = ProbeColliderCapture.Capture(_scene, scope.Region, _rules);
@@ -438,6 +439,8 @@ namespace SashaRX.UnityMeshLab
                 var surface = ProbeOutdoorSurface.Build(new ProbeGeometryIndex(colliders.Triangles, token), region, navMesh, scope.Interiors, settings, token);
                 _stage = "what is overhead";
                 surface.MarkCover(geometry, settings, token);
+                _stage = "the sun's shadow";
+                surface.MarkSun(geometry, settings, token);
                 _stage = "probes where the light changes";
                 var candidates = ProbeOutdoorPlacement.Place(surface, geometry, settings, token, out var placed);
                 return (geometry: geometry, surface: surface, candidates: candidates, placed: placed);
@@ -458,6 +461,7 @@ namespace SashaRX.UnityMeshLab
                     + $"{settings.AgentRadius:0.##} m wide by radius, {settings.PoseHeight:0.##} m tall, steps up to {settings.StepHeight:0.##} m) and dropped again"
                     + (droppedPieces > 0 ? $"; {droppedPieces} pieces of it left out: smaller than {settings.GroundShare:P0} of the largest or more than {settings.MaxRaisedFloor:0.#} m over the ground around them (roofs, ledges, wall tops, invisible bounds)." : "."));
             layout.Notes.AddRange(found.surface.Notes);
+            layout.Notes.Add(sun);
             layout.Notes.Add(PlacedNote(found.placed, settings));
             if (colliders.Skipped > 0)
                 layout.Notes.Add($"Colliders of a kind that is not read (terrain, wheel): {colliders.Skipped}. Ground made of them is missing here.");
@@ -493,10 +497,32 @@ namespace SashaRX.UnityMeshLab
             };
         }
 
+        // The scene's sun: RenderSettings.sun, else its brightest directional light that is on. Its shadow is looked at only
+        // when its light goes into the probes (baked or mixed); settings get its direction and size. A line for the notes.
+        internal static string Sun(Scene scene, ProbeOutdoorSettings settings)
+        {
+            settings.SunDirection = Vector3.zero;
+            if (settings.EdgeSpacing <= 0f)
+                return "The sun's shadow is not looked at: the light's changes are off.";
+            var light = RenderSettings.sun;
+            if (light == null || light.type != LightType.Directional || !light.isActiveAndEnabled || light.gameObject.scene != scene)
+                light = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None)
+                    .Where(candidate => candidate.type == LightType.Directional && candidate.isActiveAndEnabled && candidate.gameObject.scene == scene)
+                    .OrderByDescending(candidate => candidate.intensity).ThenBy(candidate => candidate.name, StringComparer.Ordinal).FirstOrDefault();
+            if (light == null)
+                return "No directional light that is on: the sun's shadow is not looked at.";
+            if (light.lightmapBakeType == LightmapBakeType.Realtime)
+                return $"The sun ({light.name}) is realtime: its direct light is not in the probes, its shadow is not looked at.";
+            settings.SunDirection = -light.transform.forward;
+            settings.SunAngle = light.shadowAngle;
+            return $"The sun's shadow from {light.name} ({light.lightmapBakeType}, {light.shadowAngle:0.##}° wide): probes on both sides of its edge, "
+                + (light.shadowAngle > .01f ? "through the middle of the penumbra." : "a hard edge (Baked Shadow Angle 0).");
+        }
+
         internal static string PlacedNote(ProbeOutdoorPlacement.Counts placed, ProbeOutdoorSettings settings) =>
             (settings.EdgeSpacing > 0f
                 ? $"Probes where the light changes, about {settings.EdgeSpacing:0.#} m apart on each side: {placed.CoverEdges} at the edge of what is overhead, "
-                    + $"{placed.Entrances} by the ways into rooms. "
+                    + $"{placed.SunEdges} at the edge of the sun's shadow, {placed.Entrances} by the ways into rooms. "
                 : "The light's changes not looked for. ")
             + $"At most {settings.MaxSpacing:0.#} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between.";
 

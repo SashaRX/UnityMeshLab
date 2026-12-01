@@ -332,6 +332,55 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ProbesGoAlongBothSidesOfTheEdgeOfTheSunsShadowButNotAPolesLine()
+        {
+            // The sun 45° up in the east; a tower 10 m tall over x, z 18..22 throws its shadow west over x 9.5..18; a pole 6 m
+            // tall at (30, 30) throws a line a column wide.
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized };
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
+            scene.Box(new Vector3(29.85f, 0f, 29.85f), new Vector3(30.15f, 6f, 30.15f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            Assert.IsTrue(surface.MarkSun(geometry, settings, CancellationToken.None));
+            var probes = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out var counts);
+
+            bool Shaded(float x, float z) => surface.Spans[surface.SpanAt(new Vector3(x, 0f, z), .2f)].shaded;
+            Assert.IsTrue(Shaded(14f, 20f), "in the tower's shadow");
+            Assert.IsFalse(Shaded(14f, 10f), "in the sun beside it");
+            Assert.IsFalse(Shaded(28f, 30f), "the pole's line is no shadow of its own");
+            var edge = probes.Where(probe => probe.status == ProbeCandidateStatus.Accepted && probe.reason.StartsWith("Edge of the sun's shadow")).ToList();
+            Assert.AreEqual(edge.Count, counts.SunEdges);
+            Assert.IsTrue(edge.Any(probe => probe.reason.Contains("in the sun")) && edge.Any(probe => probe.reason.Contains("in the shadow")));
+            // By the outline of the shadow and the tower it falls from (a column on the tower's own face grazes it): x 9.5..22,
+            // z 18..22, a column either way.
+            var shadow = new Bounds(new Vector3(15.75f, 0f, 20f), new Vector3(12.5f, 1f, 4f));
+            foreach (var probe in edge)
+            {
+                var flat = new Vector3(probe.position.x, 0f, probe.position.z);
+                Assert.Less(Mathf.Sqrt(shadow.SqrDistance(flat)), 1.1f, probe.position.ToString());
+                Assert.IsFalse(shadow.Contains(flat) && Mathf.Abs(flat.x - 13.75f) < 3f && Mathf.Abs(flat.z - 20f) < 1f, "not in the middle of the shadow");
+            }
+
+            // No sun: nothing is marked and no probe goes by a shadow.
+            var plain = new ProbeOutdoorSettings();
+            var unlit = Build(scene, settings: plain);
+            Assert.IsFalse(unlit.MarkSun(geometry, plain, CancellationToken.None));
+            Assert.IsFalse(unlit.Spans.Any(span => span.shaded));
+        }
+
+        [Test]
+        public void SunRaysSpreadOverItsDisc()
+        {
+            var toSun = new Vector3(0f, 1f, 1f).normalized;
+            Assert.AreEqual(1, ProbeOutdoorSurface.SunRays(toSun, 0f).Length);
+            var rays = ProbeOutdoorSurface.SunRays(toSun, 10f);
+            Assert.AreEqual(5, rays.Length);
+            Assert.IsTrue(rays.Skip(1).All(ray => Mathf.Abs(Vector3.Angle(ray, toSun) - 5f) < .01f));
+        }
+
+        [Test]
         public void SkyInSpecksStaysSkyWhereItRunsOutToTheRegionsRim()
         {
             var settings = new ProbeOutdoorSettings();
