@@ -202,6 +202,7 @@ namespace SashaRX.UnityMeshLab
         {
             zonesStale = true;
             areaScopeStale = true;
+            groupsStale = true;
             RequestRepaint?.Invoke();
         }
 
@@ -463,6 +464,9 @@ namespace SashaRX.UnityMeshLab
                     break;
                 case Step.Bake:
                     DrawBakedPanel();
+                    break;
+                case Step.Groups:
+                    DrawGroupsPanel(running);
                     break;
                 default:
                     EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. "
@@ -908,6 +912,10 @@ namespace SashaRX.UnityMeshLab
             DrawOverlay(sv);
             DrawAreasScene();
             DrawBakedScene(sv);
+            DrawGroupsScene(sv);
+            // The Groups step shows the scene's groups only: the draft or a result on top would hide which set a probe is of.
+            if ((Step)state.step == Step.Groups)
+                return;
             if (ShowsDraft)
             {
                 DrawDraftScene(sv);
