@@ -550,7 +550,8 @@ namespace SashaRX.UnityMeshLab
 
         // The last result or error; while a run goes on, the room and the stage it is at (the bar above counts).
         // Availability can change after Calculate (Take Result, Undo, scene or draft replacement).
-        internal string StatusText => !statusIsError && ResultNotTaken
+        // The hint also for an empty draft (the warning in the draft panel is for one holding older probes).
+        internal string StatusText => !statusIsError && CanTakeResult && draft.takenResultId != result.Id
             ? status + " Take Result applies this calculation to the draft."
             : status;
 
