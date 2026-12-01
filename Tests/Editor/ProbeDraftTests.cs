@@ -30,6 +30,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheDraftRemembersTheCalculationItTookUntilItIsClearedOrLoadedFromAGroup()
+        {
+            var draft = Draft();
+            Assert.AreEqual(0, draft.takenResult);
+            draft.TakeResult(new[] { At(0f), At(1f) }, stamp: 42);
+            Assert.AreEqual(42, draft.takenResult);
+
+            var group = new GameObject("Group_TakenTest").AddComponent<LightProbeGroup>();
+            _created.Add(group.gameObject);
+            group.probePositions = new[] { Vector3.zero, Vector3.one };
+            draft.Import(group);
+            Assert.AreEqual(0, draft.takenResult, "Loaded from a group: no calculation's probes");
+
+            draft.TakeResult(new[] { At(0f) }, stamp: 7);
+            draft.Clear();
+            Assert.AreEqual(0, draft.takenResult);
+        }
+
+        [Test]
         public void ARecalculationReplacesOnlyUntouchedGeneratedProbes()
         {
             var draft = Draft();

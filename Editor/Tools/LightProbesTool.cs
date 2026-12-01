@@ -362,7 +362,7 @@ namespace SashaRX.UnityMeshLab
             {
                 string cut = result.Interrupted ? (ended.Cancelled ? " Cancelled part-way: " : " Stopped part-way: ") + "what was put together so far is shown." : "";
                 SetStatus($"{MeshValidation.Plural(result.Accepted.Count(), Probe, Probes)} in {ended.Seconds:0.0} s.{cut}"
-                    + (draft != null && draft.probes.Count > 0 ? " The Scene view shows the result; Take Result puts it into the draft." : ""), false);
+                    + (CanTakeResult && draft.probes.Count > 0 && state.showInScene ? " The Scene view shows the result; Take Result puts it into the draft." : ""), false);
                 // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
                 // would look ignored by the calculation.
                 state.step = (int)Step.Calculate;
@@ -382,6 +382,7 @@ namespace SashaRX.UnityMeshLab
         void SetResult(ProbeRunResult value)
         {
             result = value;
+            resultStamp = value != null ? Math.Max(DateTime.UtcNow.Ticks, resultStamp + 1) : 0;
             selected = -1;
             cursor.Clear();
             problems = value != null ? ProbeResultSummary.Problems(value.Layout.Points, new ProbeLayoutSettings().LeakThreshold) : null;
@@ -1552,8 +1553,10 @@ namespace SashaRX.UnityMeshLab
         bool ShowsDraft => draft != null && (draft.probes.Count > 0 ? state.showDraft || result == null : editDraft);
 
         // A calculation came out after the draft last took one: what the draft shows is not what was just calculated.
-        bool ResultNotTaken => CanTakeResult && draft.probes.Count > 0 && takenResult != result;
-        ProbeRunResult takenResult;
+        bool ResultNotTaken => CanTakeResult && draft.probes.Count > 0 && draft.takenResult != resultStamp;
+        // Which calculation the shown result is, for the draft to remember the one it took without holding the result itself
+        // (it owns the voxel space and the geometry). Ticks: a draft read back after a restart never matches a new result by chance.
+        long resultStamp;
 
         bool CanTakeResult => run == null && result != null && draft != null && runScene == SceneManager.GetActiveScene()
             // An open space that came out empty is taken too: it clears the lattice of a calculation before it.
@@ -1564,8 +1567,7 @@ namespace SashaRX.UnityMeshLab
             if (!CanTakeResult)
                 return;
             Undo.RecordObject(draft, "Take the result into the draft");
-            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null);
-            takenResult = result;
+            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null, resultStamp);
             draftSelection.Clear();
             state.showDraft = true;
             SetDraftMessage($"{MeshValidation.Plural(taken, Probe, Probes)} taken from the calculation; your edits are kept.", false);

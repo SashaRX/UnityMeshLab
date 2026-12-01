@@ -42,6 +42,9 @@ namespace SashaRX.UnityMeshLab
         public string scenePath;
         public List<ProbeDraftEntry> probes = new List<ProbeDraftEntry>();
         public List<Vector3> deleted = new List<Vector3>();
+        // The calculation last taken in (its stamp; 0: none since the draft was cleared or loaded from a group). Recorded with the
+        // draft, so Undo of a Take Result brings the earlier stamp back with the earlier probes.
+        public long takenResult;
         // Bumped on every change, so cached checks know when to run again.
         [NonSerialized] public int version;
         // The scene's file was there and could not be read (held by another program): the first save keeps it aside.
@@ -59,8 +62,9 @@ namespace SashaRX.UnityMeshLab
 
         // Returns how many generated probes came in.
         // The rooms' result and the open space's are two calculations over one draft: each replaces its own probes only.
-        public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false)
+        public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false, long stamp = 0)
         {
+            takenResult = stamp;
             var kept = probes.Where(probe => probe.origin != ProbeDraftOrigin.Generated || probe.pinned
                 || (ProbeResultSummary.RoleOf(probe.purpose) == ProbeRole.Outdoor) != openSpace).ToList();
             var fresh = new List<ProbeDraftEntry>();
@@ -130,6 +134,7 @@ namespace SashaRX.UnityMeshLab
 
         public void Clear()
         {
+            takenResult = 0;
             probes.Clear();
             deleted.Clear();
             version++;
@@ -138,6 +143,7 @@ namespace SashaRX.UnityMeshLab
         // Replaces the draft with the probes of an existing group (another tool's, or one written before), to edit and write back.
         public void Import(LightProbeGroup group)
         {
+            takenResult = 0;
             probes = group.probePositions.Select(local => group.transform.TransformPoint(local)).Select((position, i) => new ProbeDraftEntry
             {
                 position = position,
