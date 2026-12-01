@@ -329,9 +329,13 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 string cut = result.Interrupted ? (ended.Cancelled ? " Cancelled part-way: " : " Stopped part-way: ") + "what was put together so far is shown." : "";
-                SetStatus($"{MeshValidation.Plural(result.Accepted.Count(), "probe", "probes")} in {ended.Seconds:0.0} s.{cut}", false);
-                // The result is read where it is drawn.
+                SetStatus($"{MeshValidation.Plural(result.Accepted.Count(), "probe", "probes")} in {ended.Seconds:0.0} s.{cut}"
+                    + (draft != null && draft.probes.Count > 0 ? " The Scene view shows the result; Take Result puts it into the draft." : ""), false);
+                // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
+                // would look ignored by the calculation.
                 state.step = (int)Step.Calculate;
+                state.showDraft = false;
+                editDraft = false;
             }
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
@@ -1505,6 +1509,10 @@ namespace SashaRX.UnityMeshLab
         // An emptied draft still being edited stays in the Scene view: the next Ctrl+click puts its first probe.
         bool ShowsDraft => draft != null && (draft.probes.Count > 0 ? state.showDraft || result == null : editDraft);
 
+        // A calculation came out after the draft last took one: what the draft shows is not what was just calculated.
+        bool ResultNotTaken => CanTakeResult && draft.probes.Count > 0 && takenResult != result;
+        ProbeRunResult takenResult;
+
         bool CanTakeResult => run == null && result != null && draft != null && runScene == SceneManager.GetActiveScene()
             // An open space that came out empty is taken too: it clears the lattice of a calculation before it.
             && draft.scenePath == runScene.path && (result.Accepted.Any() || result.Outdoor != null);
@@ -1515,6 +1523,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             Undo.RecordObject(draft, "Take the result into the draft");
             int taken = draft.TakeResult(result.Accepted, result.Outdoor != null);
+            takenResult = result;
             draftSelection.Clear();
             state.showDraft = true;
             SetDraftMessage($"{MeshValidation.Plural(taken, "probe", "probes")} taken from the calculation; your edits are kept.", false);
@@ -1541,6 +1550,9 @@ namespace SashaRX.UnityMeshLab
                         : "Kept in Library/, it survives a restart."),
                     EditorStyles.wordWrappedMiniLabel);
 
+            if (ResultNotTaken)
+                EditorGUILayout.HelpBox("The draft is older than the last calculation: its probes are not the result's. Take Result brings the result in "
+                    + "(probes you added, moved or pinned stay).", MessageType.Warning);
             DrawDraftSources(running);
             if (draft.probes.Count > 0 || editDraft)
                 DrawDraftEditing();
