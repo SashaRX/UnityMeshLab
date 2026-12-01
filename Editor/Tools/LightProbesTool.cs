@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -33,7 +34,10 @@ namespace SashaRX.UnityMeshLab
         static readonly Color[] RoleColors = { new Color(.25f, .9f, .35f), new Color(1f, .6f, .1f), new Color(.35f, .75f, 1f), Color.white, new Color(1f, .35f, 1f), new Color(.95f, .9f, .3f) };
 
         const string PreferencesSection = "LightProbes";
-        const float RowHeight = 20f, ZoneListMaxHeight = 220f;
+        const float RowHeight = 20f;
+        // The room list's height, dragged by the splitter under it and kept between sessions.
+        const string ZoneListHeightPref = "SashaRX.UnityMeshLab.LightProbes.ZoneListHeight";
+        internal const float ZoneListDefaultHeight = 220f, ZoneListMinHeight = 60f, ZoneListMaxHeight = 1600f, ZoneSplitterHeight = 6f;
 
         // What the tab remembers between sessions, per project.
         [Serializable]
@@ -48,6 +52,8 @@ namespace SashaRX.UnityMeshLab
             public bool showInScene = true, showLinks = true, compareReference;
             public bool onlyReferenceZones, showSettings, showDraft;
             public string zoneFilter = "";
+            // Groups of the room list folded by hand, by their path in the Hierarchy.
+            public List<string> foldedZoneGroups = new List<string>();
             // Open space: metres between the nodes of the lattice.
             public float outdoorStep = new ProbeOutdoorSettings().GridStep;
             // Open space: more probes at the edge of what is overhead and by the ways into rooms.
@@ -99,6 +105,7 @@ namespace SashaRX.UnityMeshLab
         readonly Dictionary<string, int> cursor = new Dictionary<string, int>(StringComparer.Ordinal);
         Dictionary<string, Bounds> zones;
         Dictionary<string, int> zoneReference;
+        List<ProbeZoneNode> zoneTree;
         Scene zonesScene;
         ProbeRun run;
         ProbeRunResult result;
@@ -117,6 +124,7 @@ namespace SashaRX.UnityMeshLab
         int selected = -1;
         double lastRepaint;
         Vector2 scroll, zoneScroll;
+        float zoneListHeight = -1f, zoneDragStartY, zoneDragStartHeight;
 
         public string ToolName => "Light Probes";
         public string ToolId => "light_probes";
@@ -169,6 +177,7 @@ namespace SashaRX.UnityMeshLab
         {
             zones = null;
             zoneReference = null;
+            zoneTree = null;
             RequestRepaint?.Invoke();
         }
 
@@ -340,6 +349,7 @@ namespace SashaRX.UnityMeshLab
             var found = ProbeSceneCapture.Zones(scene, rules);
             var reference = ProbeSceneCapture.ReferencePoints(scene, rules);
             zoneReference = found.ToDictionary(pair => pair.Key, pair => reference.Count(pair.Value.Contains));
+            zoneTree = ProbeZoneTree.Build(Chains(ProbeSceneCapture.ZoneBoxes(scene, rules).Select(box => box.zone)));
             zonesScene = scene;
             zones = found;
             return zones;
@@ -443,40 +453,151 @@ namespace SashaRX.UnityMeshLab
             state.onlyReferenceZones = EditorGUILayout.ToggleLeft(new GUIContent($"Only rooms with hand-placed probes (under {rules.referenceRoot})",
                 "Rooms where probes were placed by hand: there the result can be compared with them"), state.onlyReferenceZones);
 
-            // As many columns as the width takes, each as wide as the longest name, filled top to bottom: sorted names read down.
-            var shown = Shown(all);
-            var labels = shown.Select(zone => zoneReference[zone] > 0
-                ? new GUIContent($"{zone} ({zoneReference[zone]})", $"{zone}: {zoneReference[zone]} hand-placed probes") : new GUIContent(zone, zone)).ToList();
-            float longest = labels.Count == 0 ? 100f : labels.Max(label => EditorStyles.label.CalcSize(label).x) + 28f;
-            float available = EditorGUIUtility.currentViewWidth - 26f;
-            int columns = Mathf.Clamp(Mathf.FloorToInt(available / longest), 1, Mathf.Max(1, shown.Count));
-            float columnWidth = available / columns;
-            int rows = Mathf.Max(1, Mathf.CeilToInt(shown.Count / (float)columns));
-            zoneScroll = EditorGUILayout.BeginScrollView(zoneScroll, GUILayout.Height(Mathf.Min(RowHeight * rows + 6f, ZoneListMaxHeight)));
-            using (new EditorGUILayout.HorizontalScope())
+            // Like the Hierarchy: each room under the objects that hold it; a search unfolds everything it keeps.
+            bool filtered = !string.IsNullOrEmpty(state.zoneFilter) || state.onlyReferenceZones;
+            var tree = filtered ? ProbeZoneTree.Filter(zoneTree, ShownZone) : zoneTree;
+            var rows = ProbeZoneTree.Rows(tree, node => !filtered && state.foldedZoneGroups.Contains(node.path));
+            if (rows.Count == 0)
             {
-                for (int column = 0; column < columns; column++)
+                EditorGUILayout.HelpBox("No room matches the search.", MessageType.None);
+                return;
+            }
+            float content = RowHeight * rows.Count + 4f;
+            float height = ZoneListShownHeight(ZoneListHeight, content);
+            zoneScroll = EditorGUILayout.BeginScrollView(zoneScroll, GUIStyle.none, GUI.skin.verticalScrollbar, GUILayout.Height(height));
+            foreach (var (node, depth) in rows)
+                DrawZoneRow(node, depth, filtered);
+            EditorGUILayout.EndScrollView();
+            DrawZoneSplitter(height, content);
+        }
+
+        // The objects from the scene root down to each zone, each with its name and identity: its GlobalObjectId, which stays
+        // with the object when siblings are reordered and over a restart, read for all of them in one call. An object of a
+        // scene never saved has none yet; its place among its siblings stands in until the scene is saved.
+        static List<IReadOnlyList<(string name, string identity)>> Chains(IEnumerable<Transform> zones)
+        {
+            var chains = zones.Select(zone =>
+            {
+                var chain = new List<Transform>();
+                for (var current = zone; current != null; current = current.parent)
+                    chain.Add(current);
+                chain.Reverse();
+                return chain;
+            }).ToList();
+            var objects = chains.SelectMany(chain => chain).Distinct().ToArray();
+            var ids = new GlobalObjectId[objects.Length];
+            GlobalObjectId.GetGlobalObjectIdsSlow(objects.Select(transform => (UnityEngine.Object)transform.gameObject).ToArray(), ids);
+            var identity = new Dictionary<Transform, string>();
+            for (int i = 0; i < objects.Length; i++)
+                identity[objects[i]] = ids[i].identifierType != 0 && ids[i].targetObjectId != 0
+                    ? ids[i].ToString() : "#" + objects[i].GetSiblingIndex();
+            return chains.Select(chain => (IReadOnlyList<(string name, string identity)>)chain
+                .Select(transform => (transform.name, identity[transform])).ToList()).ToList();
+        }
+
+        bool ShownZone(string name) =>
+            (string.IsNullOrEmpty(state.zoneFilter) || name.IndexOf(state.zoneFilter, StringComparison.OrdinalIgnoreCase) >= 0)
+            && (!state.onlyReferenceZones || zoneReference[name] > 0);
+
+        // One row: the fold arrow of a group, then a tick for the room, or for every room under a group.
+        void DrawZoneRow(ProbeZoneNode node, int depth, bool filtered)
+        {
+            var row = GUILayoutUtility.GetRect(0f, RowHeight, GUILayout.ExpandWidth(true));
+            float indent = 4f + depth * 14f;
+            if (node.children.Count > 0)
+            {
+                bool folded = !filtered && state.foldedZoneGroups.Contains(node.path);
+                using (new EditorGUI.DisabledScope(filtered))
                 {
-                    using (new EditorGUILayout.VerticalScope(GUILayout.Width(columnWidth)))
+                    bool open = EditorGUI.Foldout(new Rect(row.x + indent, row.y, 14f, row.height), !folded, GUIContent.none, true);
+                    if (open == folded)
                     {
-                        for (int row = 0; row < rows && column * rows + row < shown.Count; row++)
-                        {
-                            int i = column * rows + row;
-                            bool ticked = state.zones.Contains(shown[i]);
-                            if (EditorGUILayout.ToggleLeft(labels[i], ticked, GUILayout.Width(columnWidth - 4f)) == ticked)
-                                continue;
-                            if (ticked) state.zones.Remove(shown[i]);
-                            else state.zones.Add(shown[i]);
-                        }
+                        if (open) state.foldedZoneGroups.Remove(node.path);
+                        else state.foldedZoneGroups.Add(node.path);
                     }
                 }
             }
-            EditorGUILayout.EndScrollView();
+            var tick = new Rect(row.x + indent + 14f, row.y, Mathf.Max(0f, row.width - indent - 14f), row.height);
+            if (node.zone != null && node.children.Count == 0)
+            {
+                int count = zoneReference[node.zone];
+                var label = count > 0 ? new GUIContent($"{node.zone} ({count})", $"{node.zone}: {count} hand-placed probes") : new GUIContent(node.zone, node.label);
+                bool ticked = state.zones.Contains(node.zone);
+                if (EditorGUI.ToggleLeft(tick, label, ticked) == ticked)
+                    return;
+                if (ticked) state.zones.Remove(node.zone);
+                else state.zones.Add(node.zone);
+                return;
+            }
+            // A group: ticked when all its rooms are, mixed when some are. Ticking it ticks the rooms the search shows.
+            var under = ProbeZoneTree.ZonesUnder(node);
+            int tickedCount = under.Count(state.zones.Contains);
+            bool all = tickedCount == under.Count;
+            string text = node.zone != null ? $"{node.name} (room, {tickedCount}/{under.Count})" : $"{node.name} ({tickedCount}/{under.Count})";
+            EditorGUI.showMixedValue = tickedCount > 0 && !all;
+            bool now = EditorGUI.ToggleLeft(tick, new GUIContent(text, node.label), all, EditorStyles.boldLabel);
+            EditorGUI.showMixedValue = false;
+            if (now == all)
+                return;
+            foreach (string zone in under)
+            {
+                if (!now) state.zones.Remove(zone);
+                else if (!state.zones.Contains(zone)) state.zones.Add(zone);
+            }
+        }
+
+        float ZoneListHeight
+        {
+            get
+            {
+                if (zoneListHeight < 0f)
+                    zoneListHeight = ClampZoneListHeight(EditorPrefs.GetFloat(ZoneListHeightPref, ZoneListDefaultHeight));
+                return zoneListHeight;
+            }
+        }
+
+        internal static float ClampZoneListHeight(float requested) => Mathf.Clamp(requested, ZoneListMinHeight, ZoneListMaxHeight);
+
+        // A short list takes only its own height; a longer one the height the splitter was left at.
+        internal static float ZoneListShownHeight(float chosen, float content) => Mathf.Min(content, ClampZoneListHeight(chosen));
+
+        // The line under the room list: dragged up or down, it sets the list's height.
+        void DrawZoneSplitter(float shown, float content)
+        {
+            var rect = GUILayoutUtility.GetRect(0f, ZoneSplitterHeight, GUILayout.ExpandWidth(true));
+            int id = GUIUtility.GetControlID(FocusType.Passive);
+            var e = Event.current;
+            bool dragging = GUIUtility.hotControl == id;
+            if (e.type == EventType.Repaint)
+            {
+                var line = new Rect(rect.x, rect.y + rect.height * .5f - 1f, rect.width, 2f);
+                EditorGUI.DrawRect(line, dragging ? new Color(.35f, .55f, .9f) : new Color(0f, 0f, 0f, .35f));
+            }
+            EditorGUIUtility.AddCursorRect(rect, MouseCursor.ResizeVertical);
+            switch (e.GetTypeForControl(id))
+            {
+                case EventType.MouseDown when e.button == 0 && rect.Contains(e.mousePosition):
+                    GUIUtility.hotControl = id;
+                    zoneDragStartY = e.mousePosition.y;
+                    zoneDragStartHeight = shown;
+                    e.Use();
+                    break;
+                case EventType.MouseDrag when dragging:
+                    // Not past the end of the list: the splitter stays under the mouse.
+                    zoneListHeight = ClampZoneListHeight(Mathf.Min(zoneDragStartHeight + e.mousePosition.y - zoneDragStartY, Mathf.Max(content, ZoneListMinHeight)));
+                    e.Use();
+                    RequestRepaint?.Invoke();
+                    break;
+                case EventType.MouseUp when dragging:
+                    GUIUtility.hotControl = 0;
+                    EditorPrefs.SetFloat(ZoneListHeightPref, ZoneListHeight);
+                    e.Use();
+                    break;
+            }
         }
 
         List<string> Shown(Dictionary<string, Bounds> all) => all.Keys
-            .Where(name => string.IsNullOrEmpty(state.zoneFilter) || name.IndexOf(state.zoneFilter, StringComparison.OrdinalIgnoreCase) >= 0)
-            .Where(name => !state.onlyReferenceZones || zoneReference[name] > 0)
+            .Where(ShownZone)
             .OrderBy(name => name, StringComparer.Ordinal).ToList();
 
         void DrawSettings()
@@ -1031,13 +1152,19 @@ namespace SashaRX.UnityMeshLab
         int overlapVersion = -1;
         LightProbeGroup overlapTarget;
         string draftMessage = "";
-        bool draftMessageIsError, editDraft, saveScheduled, saveFailed;
+        bool draftMessageIsError, editDraft, saveScheduled;
+        double overlapAt;
+
+        // The saved path and retry belong to the editor session. Only visible tabs are held by the event handlers.
+        static readonly HashSet<LightProbesTool> activeDraftTabs = new HashSet<LightProbesTool>();
         // Drafts whose file could not be written, the current one or one of a scene already left: kept until a retry writes them.
-        readonly List<ProbeDraft> unsaved = new List<ProbeDraft>();
-        double retryAt, overlapAt;
-        // The draft of an unsaved scene that is open but not the active one.
-        ProbeDraft pathless;
-        Scene pathlessScene;
+        static readonly List<ProbeDraft> unsaved = new List<ProbeDraft>();
+        static double retryAt;
+        // Keep the last path until sceneClosed. Saved, inactive drafts can still be released to disk.
+        static readonly Dictionary<Scene, string> scenePaths = new Dictionary<Scene, string>();
+        // The first write at a new scene path must never replace a draft another writer already owns.
+        static readonly HashSet<ProbeDraft> firstWrites = new HashSet<ProbeDraft>();
+        static readonly Dictionary<Scene, ProbeDraft> untitledDrafts = new Dictionary<Scene, ProbeDraft>();
 
         // Undo's callback is a static delegate: the tab joins and leaves it here.
         static void UndoRedo(Undo.UndoRedoCallback callback, bool on)
@@ -1048,89 +1175,163 @@ namespace SashaRX.UnityMeshLab
 
         void ActivateDraft()
         {
+            activeDraftTabs.Add(this);
             UndoRedo(OnUndoRedo, true);
             ReplaceDraft(SceneManager.GetActiveScene());
         }
 
         void DeactivateDraft()
         {
+            activeDraftTabs.Remove(this);
             UndoRedo(OnUndoRedo, false);
             editDraft = false;
-            // An unsaved scene's draft has no file: it stays here for the tab's return to the same scene.
-            if (draft != null && string.IsNullOrEmpty(draft.scenePath))
-                return;
             var held = draft;
             draft = null;
-            LetGo(held);
+            saveScheduled = false;
+            SaveAndReleaseIfHidden(held); // A pathless draft stays in untitledDrafts until its scene is saved or closed.
         }
 
         // A draft the tab no longer shows: written and destroyed, or, when its file cannot be written now, kept for the retry.
-        void LetGo(ProbeDraft old)
+        static void SaveAndReleaseIfHidden(ProbeDraft old)
         {
-            if (old != null && SaveDraft(old))
+            if (SaveDraft(old) && old != null && !activeDraftTabs.Any(tab => tab.draft == old))
                 UnityEngine.Object.DestroyImmediate(old);
         }
 
-        // The draft of the scene at this path; the one held is saved and let go when it is another scene's.
-        void ReplaceDraft(Scene scene)
+        static ProbeDraft WaitingAt(string path) => unsaved.Find(waiting => waiting != null && waiting.scenePath == path);
+
+        static IEnumerable<LightProbesTool> Viewing(Scene scene) =>
+            activeDraftTabs.Where(tab => tab.draft != null && tab.draftScene == scene);
+
+        static void SetViewedDraft(IEnumerable<LightProbesTool> tabs, ProbeDraft replacement)
+        {
+            foreach (var tab in tabs)
+            {
+                tab.draft = replacement;
+                tab.saveScheduled = false;
+            }
+        }
+
+        // A draft waiting for its file or already on disk at this scene path.
+        static bool HasDraftAt(string path) =>
+            WaitingAt(path) != null || System.IO.File.Exists(ProbeDraft.PathFor(ProbeDraft.Folder, path));
+
+        // The draft that goes to a scene's new path: its own copy of one still waiting for the old path's file,
+        // the one held, or the old path's file.
+        static ProbeDraft DraftFollowing(ProbeDraft held, ProbeDraft pending, string previous)
+        {
+            if (pending == null)
+                return held != null ? held : ProbeDraft.Load(previous);
+            // A and B must retry independent snapshots, including edits made to B after this save.
+            return Snapshot(pending);
+        }
+
+        static ProbeDraft Snapshot(ProbeDraft source)
+        {
+            var copy = UnityEngine.Object.Instantiate(source);
+            copy.hideFlags = HideFlags.DontSave;
+            return copy;
+        }
+
+        // Writes the edits still waiting for their delayed write to the old path before the draft follows the new one.
+        // A first write that finds another draft at the old path puts the edits aside there and destroys the source:
+        // the new path still takes them, from a snapshot made before the write.
+        static ProbeDraft FlushBeforeMove(ProbeDraft source)
+        {
+            var snapshot = Snapshot(source);
+            SaveDraft(source);
+            if (source == null)
+                return snapshot;
+            UnityEngine.Object.DestroyImmediate(snapshot);
+            return source;
+        }
+
+        static void OnSceneSaved(Scene scene)
         {
             string path = scene.path;
-            if (draft != null && draft.scenePath == path && draftScene == scene)
+            if (string.IsNullOrEmpty(path) || !scenePaths.TryGetValue(scene, out var previous) || path == previous)
                 return;
-            // The unsaved scene was saved: its draft goes with it to the file of the new path.
-            if (draft != null && draftScene == scene && string.IsNullOrEmpty(draft.scenePath))
+
+            scenePaths[scene] = path;
+            untitledDrafts.Remove(scene, out var source);
+            var views = Viewing(scene).ToArray();
+            if (views.Length > 0)
             {
-                draft.scenePath = path;
-                SaveDraft(draft);
+                source = views[0].draft;
+                // Flush the source before following the new path if a UI edit hasn't reached its delayed write yet.
+                if (!string.IsNullOrEmpty(previous) && views.Any(tab => tab.saveScheduled))
+                    source = FlushBeforeMove(source);
+            }
+            var pendingSource = WaitingAt(previous);
+            if (!string.IsNullOrEmpty(previous) && HasDraftAt(path))
+            {
+                // B already has a draft. Leave both files in place and select B on the next draw.
+                SetViewedDraft(views, null);
+                if (source != null && source != pendingSource)
+                    UnityEngine.Object.DestroyImmediate(source);
                 return;
             }
+
+            source = DraftFollowing(source, pendingSource, previous);
+            source.scenePath = path;
+            firstWrites.Add(source);
+            SetViewedDraft(views, source);
+            SaveAndReleaseIfHidden(source);
+        }
+
+        static void OnSceneClosed(Scene scene)
+        {
+            if (!scenePaths.Remove(scene))
+                return;
+            if (scenePaths.Count == 0)
+            {
+                EditorSceneManager.sceneSaved -= OnSceneSaved;
+                EditorSceneManager.sceneClosed -= OnSceneClosed;
+            }
+            untitledDrafts.Remove(scene, out var untitled);
+            var views = Viewing(scene).ToArray();
+            var closing = views.FirstOrDefault()?.draft;
+            SetViewedDraft(views, null);
+            if (untitled != null)
+                UnityEngine.Object.DestroyImmediate(untitled);
+            else
+                SaveAndReleaseIfHidden(closing);
+        }
+
+        static ProbeDraft GetSceneDraft(Scene scene)
+        {
+            string path = scene.path;
+            if (!scenePaths.ContainsKey(scene))
+            {
+                if (scenePaths.Count == 0)
+                {
+                    EditorSceneManager.sceneSaved += OnSceneSaved;
+                    EditorSceneManager.sceneClosed += OnSceneClosed;
+                }
+                scenePaths.Add(scene, path);
+            }
+            if (!string.IsNullOrEmpty(path))
+                return Viewing(scene).FirstOrDefault()?.draft ?? WaitingAt(path) ?? ProbeDraft.Load(path);
+            if (!untitledDrafts.TryGetValue(scene, out var held))
+            {
+                held = ProbeDraft.Create(path);
+                untitledDrafts.Add(scene, held);
+            }
+            return held;
+        }
+
+        internal ProbeDraft ReplaceDraft(Scene scene)
+        {
+            OnSceneSaved(scene); // A draw can also observe a changed path before the save callback.
+            if (draft != null && draftScene == scene && draft.scenePath == scene.path)
+                return draft;
             var old = draft;
-            var oldScene = draftScene;
             draft = null;
             draftScene = scene;
             SetDraftMessage("", false);
-            // A draft set aside for an unsaved scene that is gone has nowhere to go back to.
-            if (pathless != null && !pathlessScene.isLoaded)
-            {
-                UnityEngine.Object.DestroyImmediate(pathless);
-                pathless = null;
-            }
-            // The scene of the draft set aside was saved meanwhile: the draft has a file now and frees the place.
-            if (pathless != null && pathlessScene != scene && !string.IsNullOrEmpty(pathlessScene.path))
-            {
-                pathless.scenePath = pathlessScene.path;
-                LetGo(pathless);
-                pathless = null;
-            }
-            // An unsaved scene still open (another scene became the active one) keeps its draft here: it has no file to wait in.
-            if (old != null && string.IsNullOrEmpty(old.scenePath) && oldScene.isLoaded && pathless == null)
-            {
-                pathless = old;
-                pathlessScene = oldScene;
-            }
-            else
-            {
-                // A change waiting for its delayed save belongs to the old scene's draft: written now, before it is gone.
-                LetGo(old);
-            }
-            // The delayed save still waiting was the old draft's: a change to the new one asks for its own.
+            SaveAndReleaseIfHidden(old);
             saveScheduled = false;
-            if (pathless != null && pathlessScene == scene)
-            {
-                // Back to the unsaved scene, or to the scene it became when it was saved meanwhile.
-                draft = pathless;
-                pathless = null;
-                if (draft.scenePath != path)
-                {
-                    draft.scenePath = path;
-                    SaveDraft(draft);
-                }
-            }
-            // The scene's draft may be one still waiting for its file: the edits are there, not on disk.
-            if (draft == null)
-                draft = unsaved.Find(waiting => waiting != null && !string.IsNullOrEmpty(path) && waiting.scenePath == path);
-            if (draft == null)
-                draft = ProbeDraft.Load(path);
+            draft = GetSceneDraft(scene);
             draftSelection.Clear();
             draftIssues.Clear();
             issuesVersion = -1;
@@ -1140,6 +1341,7 @@ namespace SashaRX.UnityMeshLab
             // The findings are of the scene that was open.
             dark = null;
             measured = null;
+            return draft;
         }
 
         void OnUndoRedo()
@@ -1150,7 +1352,7 @@ namespace SashaRX.UnityMeshLab
             DraftChanged();
         }
 
-        void DraftChanged()
+        internal void DraftChanged()
         {
             draftSelection.RemoveAll(index => index < 0 || index >= draft.probes.Count);
             // One write per editor tick, not one per drag frame.
@@ -1161,6 +1363,9 @@ namespace SashaRX.UnityMeshLab
                 var changed = draft;
                 Later(() =>
                 {
+                    // Switching drafts already parked the edit, wrote it, or handed it to RetrySave.
+                    if (!saveScheduled || changed == null || changed != draft)
+                        return;
                     saveScheduled = false;
                     SaveDraft(changed);
                 });
@@ -1171,49 +1376,67 @@ namespace SashaRX.UnityMeshLab
 
         // A file held by another program (an antivirus, a sync client) must not lose the edit or throw out of the editor
         // loop: the draft stays in memory, the tab says so, and the write is tried again every few seconds.
-        // False when the file could not be written: the draft is then on the retry list and must stay alive.
-        bool SaveDraft(ProbeDraft changed)
+        // A pathless draft stays with its scene; a failed file write stays on the retry list.
+        static bool SaveDraft(ProbeDraft changed)
         {
             if (changed == null)
                 return true;
+            if (string.IsNullOrEmpty(changed.scenePath))
+                return false;
             bool saved = false;
             try
             {
-                changed.Save();
+                bool adopted = WriteDraftFile(changed);
                 saved = true;
-                unsaved.Remove(changed);
-                if (saveFailed && unsaved.Count == 0)
+                bool retried = unsaved.Remove(changed);
+                if (!adopted)
                 {
-                    saveFailed = false;
-                    SetDraftMessage("Draft saved.", false);
+                    SetViewedDraft(activeDraftTabs.Where(tab => tab.draft == changed), null);
+                    UnityEngine.Object.DestroyImmediate(changed);
                 }
+                if (retried && unsaved.Count == 0)
+                    foreach (var tab in activeDraftTabs)
+                        tab.SetDraftMessage("Draft saved.", false);
             }
             catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException)
             {
-                if (!saveFailed)
+                if (unsaved.Count == 0)
                     UvtLog.Warn($"Light probes: the draft was not saved to {changed.FilePath}: {error.Message}. Trying again every {SaveRetrySeconds:0} s.");
-                saveFailed = true;
-                SetDraftMessage($"Draft not saved: {changed.FilePath} is in use ({error.Message}). The edits are in memory; the write is tried again every {SaveRetrySeconds:0} s.", true);
+                foreach (var tab in activeDraftTabs)
+                    tab.SetDraftMessage($"Draft not saved: {changed.FilePath} is in use ({error.Message}). The edits are in memory; the write is tried again every {SaveRetrySeconds:0} s.", true);
                 if (!unsaved.Contains(changed))
                     unsaved.Add(changed);
                 retryAt = EditorApplication.timeSinceStartup + SaveRetrySeconds;
                 Updates(RetrySave, true);
             }
-            RequestRepaint?.Invoke();
+            foreach (var tab in activeDraftTabs)
+                tab.RequestRepaint?.Invoke();
             return saved;
         }
 
-        void RetrySave()
+        // False means the destination already has its own draft and the incoming edit has been put aside.
+        static bool WriteDraftFile(ProbeDraft changed)
+        {
+            if (!firstWrites.Contains(changed))
+            {
+                changed.Save();
+                return true;
+            }
+            var owner = WaitingAt(changed.scenePath);
+            bool adopted = (owner == null || owner == changed) && changed.TrySaveNew();
+            if (!adopted)
+                changed.SaveIncoming();
+            firstWrites.Remove(changed);
+            return adopted;
+        }
+
+        static void RetrySave()
         {
             if (EditorApplication.timeSinceStartup < retryAt)
                 return;
             Updates(RetrySave, false);
             foreach (var waiting in unsaved.ToArray())
-            {
-                // Saved at last: a draft the tab no longer shows has nothing left to wait for.
-                if (SaveDraft(waiting) && waiting != draft && waiting != null)
-                    UnityEngine.Object.DestroyImmediate(waiting);
-            }
+                SaveAndReleaseIfHidden(waiting);
             unsaved.RemoveAll(waiting => waiting == null);
         }
 

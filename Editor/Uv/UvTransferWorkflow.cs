@@ -1821,6 +1821,7 @@ namespace SashaRX.UnityMeshLab
             string version = UnityEditor.PackageManager.PackageInfo
                 .FindForAssembly(typeof(UvTransferWorkflow).Assembly)?.version ?? "0.0.0";
             UvtLog.Info($"[Pipeline] Starting full pipeline... (v{version})");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
 
             // Reset per-stage outcome state — fresh run, fresh icons.
             for (int i = 0; i < stageOutcome.Length; i++) stageOutcome[i] = StageStatus.Idle;
@@ -1879,7 +1880,7 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Info($"[Pipeline] Auto-tune: selected config #{best.ConfigIndex} " +
                     $"(sep={separationConfigs[best.ConfigIndex]:P0})");
 
-            UvtLog.Info("[Pipeline] Complete.");
+            UvtLog.Info($"[Pipeline] Complete in {clock.Elapsed.TotalSeconds:F1} s.");
             RequestRepaint?.Invoke();
             return true;
         }

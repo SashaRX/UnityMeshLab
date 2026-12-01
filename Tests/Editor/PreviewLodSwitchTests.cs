@@ -1162,7 +1162,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var activeScene = SceneManager.GetActiveScene();
             string folder = "Assets/__LightmapRollback_" + System.Guid.NewGuid().ToString("N");
             AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            // The test runner's own scene is untitled and usually changed, and the editor refuses a second untitled
+            // scene beside it: the scene starts as an empty file and opens additively.
+            string path = folder + "/rollback.unity";
+            System.IO.File.WriteAllText(path, "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
+            AssetDatabase.ImportAsset(path);
+            var scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
             UvToolHub otherHub = null;
             try {
                 SceneManager.MoveGameObjectToScene(group.gameObject, scene);
@@ -1175,6 +1180,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
                 var ctx = Open(group);
                 var canvas = Get<UvCanvasView>(hub, "canvas");
+                Assume.That(Get<List<IUvTool>>(hub, "tools").Any(t => t is CleanupTool), Is.True, "the Cleanup tab must be enabled");
                 otherHub = ScriptableObject.CreateInstance<UvToolHub>();
                 otherHub.DiagnosticContext.RefreshStandalone(other);
                 AssignLightmap(first, second, other);
@@ -1223,7 +1229,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreSame(otherMaterial, other.sharedMaterial);
                 Assert.IsTrue(PreviewSafetyGuard.HasLightmapPreviewLayers);
 
-                string path = folder + "/rollback.unity";
                 Assert.IsTrue(EditorSceneManager.SaveScene(scene, path));
                 Assert.IsFalse(PreviewSafetyGuard.HasLightmapPreviewLayers, "Saving releases the other window's remaining layer.");
                 Assert.AreSame(otherAuthoredMesh, other.GetComponent<MeshFilter>().sharedMesh);
@@ -1739,6 +1744,24 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.AreEqual(UvCanvasView.PreviewMode.Lightmap, canvas.CurrentPreviewMode);
             Assert.AreSame(authoredMaterial, renderer.sharedMaterial);
+        }
+
+        [Test]
+        public void TabSwitchDuringAnAssetWriteKeepsThePickedPreviewMode()
+        {
+            Open(Group(true, out var renderer, out _));
+            var canvas = Get<UvCanvasView>(hub, "canvas");
+            int nextTab = AddPreviewTab((_, __) => { });
+            Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Checker);
+            Assert.That(ShowsChecker(renderer), Is.True);
+
+            Call(hub, "BeforeAssetWrite");
+            Call(hub, "SwitchTool", nextTab);
+            Call(hub, "FinishAssetWrite");
+
+            Assert.AreEqual(UvCanvasView.PreviewMode.Checker, canvas.CurrentPreviewMode, "the write must give back the mode picked before it");
+            Call(hub, "CollectCanvasEntries");
+            Assert.That(ShowsChecker(renderer), Is.True);
         }
 
         [Test]

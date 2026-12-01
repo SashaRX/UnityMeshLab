@@ -1050,6 +1050,7 @@ namespace SashaRX.UnityMeshLab
         void ExportDocumentGroups(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups, bool overwriteSource)
         {
             int okCount = 0;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             // A rebuild picked for a refused file finishes after the loop, like the document saves.
             var rebuilds = new HierarchyExportBatch();
             BeginSourceSaves();
@@ -1195,7 +1196,7 @@ namespace SashaRX.UnityMeshLab
             }
             finally { EndSourceSaves(); }
             if (rebuilds.Groups > 0) FinishHierarchyExports(rebuilds, overwriteSource, rebuilds.AllSucceeded);
-            UvtLog.Info($"[FBX Export] FBX document save: {okCount}/{fbxGroups.Count} file(s) written.");
+            UvtLog.Info($"[FBX Export] FBX document save: {okCount}/{fbxGroups.Count} file(s) written in {clock.Elapsed.TotalSeconds:F1} s.");
         }
 
         // The import decides: a file whose points were joined before, or never apart, joins none
