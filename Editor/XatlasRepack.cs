@@ -1636,7 +1636,14 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The covariance's dominant direction, orthogonal to <paramref name="excluded"/> when that is set; zero when there is none.</summary>
         static Vector3 DominantAxis(double[,] cov, Vector3 excluded)
         {
-            var x = new Vector3(.577f, .577f, .577f) + new Vector3(.1f, .2f, .3f);
+            // Start off the excluded axis: the coordinate axis least along it (any start is
+            // the answer when the spread is the same every way, as a cube's is).
+            var x = new Vector3(.62f, .55f, .56f);
+            if (excluded != Vector3.zero)
+            {
+                float ax = Mathf.Abs(excluded.x), ay = Mathf.Abs(excluded.y), az = Mathf.Abs(excluded.z);
+                x = ax <= ay && ax <= az ? Vector3.right : ay <= az ? Vector3.up : Vector3.forward;
+            }
             for (int iteration = 0; iteration < 64; iteration++)
             {
                 if (excluded != Vector3.zero) x -= Vector3.Dot(x, excluded) * excluded;
