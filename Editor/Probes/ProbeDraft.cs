@@ -133,6 +133,15 @@ namespace SashaRX.UnityMeshLab
             return probes.Count - 1;
         }
 
+        // Takes a room's probes out without keeping their places empty (unlike Delete): a recalculation of the room fills it again.
+        public int RemoveZone(string zone)
+        {
+            int before = probes.Count;
+            probes.RemoveAll(probe => probe.zone == zone);
+            version++;
+            return before - probes.Count;
+        }
+
         public void Clear()
         {
             takenResultId = null;

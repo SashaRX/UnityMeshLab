@@ -47,6 +47,9 @@ namespace SashaRX.UnityMeshLab
         sealed class State
         {
             public List<string> zones = new List<string>();
+            // Rooms whose probes the Scene view leaves out, and the room list's filters (Groups step aside).
+            public List<string> hiddenZones = new List<string>();
+            public bool filterEmpty, filterProblems, filterNotCalculated;
             public int pose;
             public float radius = .25f, height = .5f;
             public float cellSize = .05f, margin = 1.5f, proxyMaxSize = .5f;
@@ -262,7 +265,10 @@ namespace SashaRX.UnityMeshLab
 
         // ── The run ──
 
-        void StartRun()
+        void StartRun() => StartRun(state.zones);
+
+        // The rooms named, those of them in the open scene; the right click of a room calculates it alone.
+        void StartRun(IEnumerable<string> asked)
         {
             // Asked for a moment ago: the tab may have been left since, or a run started.
             if (!active || run != null)
@@ -275,7 +281,7 @@ namespace SashaRX.UnityMeshLab
             }
             RefreshBeforeRun();
             var scene = SceneManager.GetActiveScene();
-            var names = state.zones.Where(Zones().ContainsKey).OrderBy(name => name, StringComparer.Ordinal).ToList();
+            var names = asked.Where(Zones().ContainsKey).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToList();
             if (names.Count == 0)
             {
                 SetStatus("None of the ticked rooms is in the open scene.", true);
@@ -400,6 +406,7 @@ namespace SashaRX.UnityMeshLab
         void SetResult(ProbeRunResult value)
         {
             result = value;
+            markedZones.Clear();
             selected = -1;
             cursor.Clear();
             problems = value != null ? ProbeResultSummary.Problems(value.Layout.Points, new ProbeLayoutSettings().LeakThreshold) : null;
@@ -440,6 +447,10 @@ namespace SashaRX.UnityMeshLab
             zoneTree = ProbeZoneTree.Build(Chains(boxes.Select(box => box.zone)));
             zonesScene = scene;
             zones = found;
+            zoneObjects = new Dictionary<string, Transform>();
+            foreach (var (zone, _) in boxes)
+                if (!zoneObjects.ContainsKey(zone.name))
+                    zoneObjects[zone.name] = zone;
             return zones;
         }
 
@@ -589,9 +600,10 @@ namespace SashaRX.UnityMeshLab
             }
             state.onlyReferenceZones = EditorGUILayout.ToggleLeft(new GUIContent($"Only rooms with hand-placed probes (under {rules.referenceRoot})",
                 "Rooms where probes were placed by hand: there the result can be compared with them"), state.onlyReferenceZones);
+            DrawRoomFilters();
 
             // Like the Hierarchy: each room under the objects that hold it; a search unfolds everything it keeps.
-            bool filtered = !string.IsNullOrEmpty(state.zoneFilter) || state.onlyReferenceZones;
+            bool filtered = !string.IsNullOrEmpty(state.zoneFilter) || state.onlyReferenceZones || AnyRoomFilter;
             var tree = filtered ? ProbeZoneTree.Filter(zoneTree, ShownZone) : zoneTree;
             var rows = ProbeZoneTree.Rows(tree, node => !filtered && state.foldedZoneGroups.Contains(node.path));
             if (rows.Count == 0)
@@ -634,7 +646,8 @@ namespace SashaRX.UnityMeshLab
 
         bool ShownZone(string name) =>
             (string.IsNullOrEmpty(state.zoneFilter) || name.IndexOf(state.zoneFilter, StringComparison.OrdinalIgnoreCase) >= 0)
-            && (!state.onlyReferenceZones || zoneReference[name] > 0);
+            && (!state.onlyReferenceZones || zoneReference[name] > 0)
+            && PassesRoomFilters(name);
 
         // One row: the fold arrow of a group, then a tick for the room, or for every room under a group.
         void DrawZoneRow(ProbeZoneNode node, int depth, bool filtered)
@@ -657,13 +670,7 @@ namespace SashaRX.UnityMeshLab
             var tick = new Rect(row.x + indent + 14f, row.y, Mathf.Max(0f, row.width - indent - 14f), row.height);
             if (node.zone != null && node.children.Count == 0)
             {
-                int count = zoneReference[node.zone];
-                var label = count > 0 ? new GUIContent($"{node.zone} ({count})", $"{node.zone}: {count} hand-placed probes") : new GUIContent(node.zone, node.label);
-                bool ticked = state.zones.Contains(node.zone);
-                if (EditorGUI.ToggleLeft(tick, label, ticked) == ticked)
-                    return;
-                if (ticked) state.zones.Remove(node.zone);
-                else state.zones.Add(node.zone);
+                DrawRoomRow(new Rect(row.x + indent, row.y, Mathf.Max(0f, row.width - indent), row.height), node.zone, node.label);
                 return;
             }
             // A group: ticked when all its rooms are, mixed when some are. Ticking it ticks the rooms the search shows.
@@ -981,10 +988,18 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < candidates.Count; i++)
             {
                 var candidate = candidates[i];
-                if (candidate.status != ProbeCandidateStatus.Accepted)
+                if (candidate.status != ProbeCandidateStatus.Accepted || ZoneHidden(candidate.zone))
                     continue;
                 Handles.color = RoleColors[(int)ProbeResultSummary.RoleOf(candidate.purpose)];
                 float size = HandleUtility.GetHandleSize(candidate.position) * .12f;
+                if (repaint && markedZones.Contains(candidate.zone))
+                {
+                    var color = Handles.color;
+                    Handles.color = Color.white;
+                    Handles.DrawWireDisc(candidate.position, SceneView.currentDrawingSceneView != null
+                        ? SceneView.currentDrawingSceneView.camera.transform.forward : Vector3.up, size * 1.5f, 2f);
+                    Handles.color = color;
+                }
                 if (Handles.Button(candidate.position, Quaternion.identity, size, size, Handles.SphereHandleCap))
                 {
                     selected = i;
@@ -2236,6 +2251,8 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < draft.probes.Count; i++)
             {
                 var probe = draft.probes[i];
+                if (ZoneHidden(probe.zone))
+                    continue;
                 float size = HandleUtility.GetHandleSize(probe.position) * .12f;
                 Handles.color = RoleColors[(int)ProbeResultSummary.RoleOf(probe.purpose)];
                 bool shift = e.shift;
