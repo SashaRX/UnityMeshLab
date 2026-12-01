@@ -304,11 +304,11 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(added.Count, counts.CoverEdges);
             Assert.AreEqual(0, counts.Entrances);
             Assert.IsTrue(added.All(probe => probe.status == ProbeCandidateStatus.Accepted));
-            // Only by the edge, 5 m from the canopy's middle: the node inside it and the node outside.
+            // Only by the edge, 4.8 m from the canopy's middle: the refinement node inside it and the one outside, a step at most away.
             foreach (var probe in added)
             {
                 float fromMiddle = Mathf.Max(Mathf.Abs(probe.position.x - 15f), Mathf.Abs(probe.position.z - 15f));
-                Assert.That(fromMiddle, Is.InRange(2.9f, 5.1f), probe.position.ToString());
+                Assert.That(fromMiddle, Is.InRange(4.8f - settings.RefineStep - .1f, 4.8f + settings.RefineStep + .1f), probe.position.ToString());
                 Assert.Less(probe.position.y, 4f);
                 Assert.IsTrue(lattice.All(other => (other.position - probe.position).magnitude >= settings.RefineSpacing));
             }

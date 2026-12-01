@@ -127,6 +127,18 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(6, ProbeNavMeshCapture.KeepGround(triangles, 0f, out _).Count);
         }
 
+        [Test]
+        public void NavMeshPiecesHighOverTheGroundAroundThemAreDropped()
+        {
+            // The ground, a large flat top 40 m up (a level's invisible bound) and a terrace 2 m up beside the ground.
+            var triangles = Square(Vector3.zero, 40f).Concat(Square(new Vector3(-5f, 40f, 0f), 30f)).Concat(Square(new Vector3(42f, 2f, 0f), 15f)).ToList();
+            var kept = ProbeNavMeshCapture.KeepGround(triangles, .1f, out int dropped, 6f);
+            Assert.AreEqual(1, dropped, "The top 40 m up is dropped although it is large");
+            Assert.AreEqual(4, kept.Count, "The ground and the terrace stay");
+            Assert.IsTrue(kept.All(triangle => triangle.Bounds.max.y < 10f));
+            Assert.AreEqual(6, ProbeNavMeshCapture.KeepGround(triangles, .1f, out _, 0f).Count, "No height limit: the top stays");
+        }
+
         private static IEnumerable<ProbeTriangle> Square(Vector3 corner, float size)
         {
             Vector3 a = corner, b = corner + new Vector3(0f, 0f, size), c = corner + new Vector3(size, 0f, size), d = corner + new Vector3(size, 0f, 0f);
