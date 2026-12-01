@@ -1536,11 +1536,10 @@ namespace SashaRX.UnityMeshLab
                         UvtLog.Verbose(UvtLog.Category.Repack,
                             $"[Repack] ARAP: shell {si} L²={l2:F2}, worst stretch {before.worstAnisotropy:G5} → {after.worstAnisotropy:G5}");
                     }
-                    else if (RecoverBoundaryBevel(shell, tris, positions, uvFlat, token)) converged++;
+                    else if (RecoverWithoutArap(shell, tris, positions, uvFlat, token)) converged++;
                     else skipped++;
                 }
-                else if (RecoverBoundaryBevel(shell, tris, positions, uvFlat, token)) converged++;
-                else if (ProjectCollapsedShell(shell, tris, positions, uvFlat)) converged++;
+                else if (RecoverWithoutArap(shell, tris, positions, uvFlat, token)) converged++;
                 else
                     skipped++;
             }
@@ -1558,6 +1557,13 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Info(UvtLog.Category.Repack,
                     $"[Repack] ARAP: reparameterized {converged}/{stretchedFound} stretched shells (L²>{opts.stretchThreshold:F2} or local metric failure, skipped {skipped})");
         }
+
+        // When ARAP gives no better chart: the boundary bevel first, then, for a
+        // shell whose UV0 is collapsed, the projection onto its principal plane.
+        static bool RecoverWithoutArap(UvShell shell, int[] tris, Vector3[] positions, float[] uvFlat,
+            System.Threading.CancellationToken token)
+            => RecoverBoundaryBevel(shell, tris, positions, uvFlat, token)
+               || ProjectCollapsedShell(shell, tris, positions, uvFlat);
 
         /// <summary>
         /// Gives a shell whose UV0 is collapsed (to a point or a line: no UV area while its faces
