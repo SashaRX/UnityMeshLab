@@ -10,17 +10,43 @@ namespace SashaRX.UnityMeshLab
     // data only; nothing in the scene changes.
     internal static class BakedProbeCheck
     {
+        // How dark a found probe is: exactly 0 0 0 (every coefficient zero: nothing reached it, or it was never baked), black
+        // (almost no light), or only much darker than its neighbours.
+        internal enum Darkness
+        {
+            Zero,
+            Black,
+            Darker,
+        }
+
+        internal readonly struct Room
+        {
+            // A live Transform has a nonzero instance ID. Zero is the bucket outside all room boxes.
+            public static readonly Room Outside = new Room(0, ProbeResultSummary.NoZone);
+            public readonly int id;
+            public readonly string label;
+
+            public Room(int id, string label) => (this.id, this.label) = (id, label);
+        }
+
         internal sealed class Finding
         {
+            public Darkness kind;
+            // Every coefficient of the baked probe is exactly zero.
+            public bool zero;
             public int index;
             public Vector3 position;
             public float luminance;
             public float neighbours;
             public string reason;
+            // The room whose box holds the probe, the smallest when boxes nest.
+            public Room room = Room.Outside;
             public LightProbeGroup group;
             public int groupIndex = -1;
             // Distance from the baked position to the group's probe now.
             public float shift;
+
+            public Finding MemberwiseCopy() => (Finding)MemberwiseClone();
         }
 
         // Darker than this share of the median of its neighbours (the probes it shares a tetrahedron edge with) is suspicious;
@@ -29,24 +55,105 @@ namespace SashaRX.UnityMeshLab
         public const float Black = 1e-3f;
 
         public static List<Finding> Run(Vector3[] positions, SphericalHarmonicsL2[] baked, ProbeLayout.Tetrahedralizer tetrahedralize,
-            float darkRatio = DarkRatio, float black = Black)
+            float darkRatio = DarkRatio, float black = Black) => Judge(Measure(positions, baked, tetrahedralize), darkRatio, black);
+
+        // Every baked probe with its light and the median of its neighbours' (0: none), no reason yet: measured once, judged
+        // again at another threshold without a new tetrahedralization.
+        public static List<Finding> Measure(Vector3[] positions, SphericalHarmonicsL2[] baked, ProbeLayout.Tetrahedralizer tetrahedralize)
         {
-            var findings = new List<Finding>();
+            var measured = new List<Finding>();
             if (positions.Length == 0)
-                return findings;
+                return measured;
             var luminance = baked.Select(Luminance).ToArray();
             var neighbours = Neighbours(positions, tetrahedralize);
             for (int i = 0; i < positions.Length; i++)
             {
                 var around = neighbours[i].Select(n => luminance[n]).OrderBy(value => value).ToList();
                 float median = around.Count == 0 ? 0f : around.Count % 2 == 1 ? around[around.Count / 2] : (around[around.Count / 2 - 1] + around[around.Count / 2]) * .5f;
-                string reason = luminance[i] <= black ? "black: almost no light from any side"
-                    : around.Count > 0 && luminance[i] < darkRatio * median ? $"{median / Mathf.Max(luminance[i], 1e-6f):0} times darker than its neighbours"
-                    : null;
-                if (reason != null)
-                    findings.Add(new Finding { index = i, position = positions[i], luminance = luminance[i], neighbours = median, reason = reason });
+                measured.Add(new Finding { index = i, position = positions[i], luminance = luminance[i], neighbours = median, zero = IsZero(baked[i]) });
+            }
+            return measured;
+        }
+
+        // The dark ones of the measured probes, new findings with their reason: black at or below `black`, or darker than
+        // `darkRatio` of the median of their neighbours. The measured list is not changed.
+        public static List<Finding> Judge(IEnumerable<Finding> measured, float darkRatio = DarkRatio, float black = Black)
+        {
+            var findings = new List<Finding>();
+            foreach (var probe in measured)
+            {
+                Darkness kind;
+                string reason;
+                if (probe.zero)
+                    (kind, reason) = (Darkness.Zero, "exactly 0 0 0: no light at all, or not baked");
+                else if (probe.luminance <= black)
+                    (kind, reason) = (Darkness.Black, "black: almost no light from any side");
+                else if (probe.neighbours > 0f && probe.luminance < darkRatio * probe.neighbours)
+                    (kind, reason) = (Darkness.Darker, $"{probe.neighbours / Mathf.Max(probe.luminance, 1e-6f):0} times darker than its neighbours");
+                else
+                    continue;
+                var finding = probe.MemberwiseCopy();
+                finding.kind = kind;
+                finding.reason = reason;
+                findings.Add(finding);
             }
             return findings;
+        }
+
+        // Snapshot Unity identities and readable labels together when the baked probes are measured.
+        public static List<(Room room, Bounds bounds)> IdentifyRooms(IReadOnlyList<(Transform zone, Bounds bounds)> boxes)
+        {
+            var shared = new HashSet<string>(boxes.GroupBy(box => box.zone.name)
+                .Where(group => group.Count() > 1).Select(group => group.Key)) { Room.Outside.label };
+            var used = new HashSet<string> { Room.Outside.label };
+            var rooms = new List<(Room, Bounds)>(boxes.Count);
+            foreach (var box in boxes)
+            {
+                string label = shared.Contains(box.zone.name)
+                    ? $"{box.zone.gameObject.scene.name}: {ProbeSceneCapture.PathOf(box.zone)}" : box.zone.name;
+                string unique = label;
+                int number = 1;
+                while (!used.Add(unique))
+                    unique = $"{label} ({++number})";
+                rooms.Add((new Room(box.zone.GetInstanceID(), unique), box.bounds));
+            }
+            return rooms;
+        }
+
+        public static List<(Room room, int count)> ByZone(IEnumerable<Finding> findings) =>
+            findings.GroupBy(finding => finding.room.id).Select(group => (room: group.First().room, count: group.Count()))
+                .OrderByDescending(pair => pair.count).ThenBy(pair => pair.room.label, System.StringComparer.Ordinal)
+                .ThenBy(pair => pair.room.id).ToList();
+
+        // The panel rows and Scene view marks use the same selection. A null ID selects every room.
+        public static IEnumerable<Finding> ShownDark(IEnumerable<Finding> findings, int? roomId, Darkness? kind) =>
+            findings.Where(finding => (!roomId.HasValue || finding.room.id == roomId) && (!kind.HasValue || finding.kind == kind));
+
+        public static void MapToZones(IEnumerable<Finding> findings, IReadOnlyList<(Room room, Bounds bounds)> zones)
+        {
+            foreach (var finding in findings)
+            {
+                finding.room = Room.Outside;
+                float smallest = float.PositiveInfinity;
+                foreach (var (room, bounds) in zones)
+                {
+                    float volume = bounds.size.x * bounds.size.y * bounds.size.z;
+                    if (bounds.Contains(finding.position) && volume < smallest)
+                    {
+                        smallest = volume;
+                        finding.room = room;
+                    }
+                }
+            }
+        }
+
+        public static bool IsZero(SphericalHarmonicsL2 sh)
+        {
+            for (int channel = 0; channel < 3; channel++)
+                for (int coefficient = 0; coefficient < 9; coefficient++)
+                    if (sh[channel, coefficient] != 0f)
+                        return false;
+            return true;
         }
 
         // Average light of the probe over all directions: the constant (L0) term, as luminance.

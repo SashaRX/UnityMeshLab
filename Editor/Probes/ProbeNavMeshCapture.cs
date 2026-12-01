@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 #if MESHLAB_AI_MODULE
 using UnityEngine.AI;
 #endif
@@ -7,8 +9,9 @@ using UnityEngine.AI;
 namespace SashaRX.UnityMeshLab
 {
     // The baked NavMesh of the open scenes as triangles: where the level's author let agents walk, the seed of the open space's
-    // reachability. Main thread; the triangles are plain data. Unity's AI module is built in but can be switched off in a
-    // project: without it there is no NavMesh, and Available says so.
+    // reachability. Without a baked one in the region, one is built from the colliders that stop the player, for the player's
+    // size, used and dropped again: the scene and its NavMesh are as they were. Main thread; the triangles are plain data.
+    // Unity's AI module is built in but can be switched off in a project: without it there is no NavMesh, and Available says so.
     internal static class ProbeNavMeshCapture
     {
 #if MESHLAB_AI_MODULE
@@ -16,6 +19,12 @@ namespace SashaRX.UnityMeshLab
 #else
         public const bool Available = false;
 #endif
+
+        // The player as a NavMesh agent: the one the walking is built for when the scene has no NavMesh of its own.
+        internal struct Agent
+        {
+            public float Radius, Height, Climb, Slope;
+        }
 
         // Triangles touching the region; source is the NavMesh area.
         public static List<ProbeTriangle> Capture(Bounds region)
@@ -36,5 +45,145 @@ namespace SashaRX.UnityMeshLab
 #endif
             return result;
         }
+
+        // A NavMesh of the region built from the scene's colliders that stop the player (not the hand-placed probes' root, not
+        // an excluded area's), for the agent; its triangles, the built data dropped before this returns. Empty without the
+        // AI module or when nothing is walkable.
+        public static List<ProbeTriangle> Build(Scene scene, Bounds region, ProbeSceneRules rules, Agent agent)
+        {
+#if MESHLAB_AI_MODULE
+            var colliders = new List<NavMeshBuildSource>();
+            var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                foreach (var collider in root.GetComponentsInChildren<Collider>(false))
+                {
+                    if (!ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) || !region.Intersects(collider.bounds)
+                        || rules.Areas != null && rules.Areas.IsExcluded(collider.transform))
+                        continue;
+                    if (Source(collider) is NavMeshBuildSource source)
+                        colliders.Add(source);
+                }
+            }
+            if (colliders.Count == 0)
+                return new List<ProbeTriangle>();
+
+            // A copy of the project's first agent's settings: the project's own list is not touched.
+            var settings = NavMesh.GetSettingsByIndex(0);
+            settings.agentRadius = agent.Radius;
+            settings.agentHeight = agent.Height;
+            settings.agentClimb = agent.Climb;
+            settings.agentSlope = agent.Slope;
+            var data = NavMeshBuilder.BuildNavMeshData(settings, colliders, region, Vector3.zero, Quaternion.identity);
+            if (data == null)
+                return new List<ProbeTriangle>();
+            var instance = NavMesh.AddNavMeshData(data);
+            try
+            {
+                return Capture(region);
+            }
+            finally
+            {
+                instance.Remove();
+                Object.DestroyImmediate(data);
+            }
+#else
+            return new List<ProbeTriangle>();
+#endif
+        }
+
+#if MESHLAB_AI_MODULE
+        // A collider as the NavMesh builder takes it; null for a kind it does not (a wheel, a terrain is read as its own).
+        private static NavMeshBuildSource? Source(Collider collider)
+        {
+            var transform = collider.transform;
+            var source = new NavMeshBuildSource { area = 0, component = collider };
+            switch (collider)
+            {
+                case BoxCollider box:
+                    source.shape = NavMeshBuildSourceShape.Box;
+                    source.size = box.size;
+                    source.transform = transform.localToWorldMatrix * Matrix4x4.Translate(box.center);
+                    return source;
+                case SphereCollider sphere:
+                    source.shape = NavMeshBuildSourceShape.Sphere;
+                    source.size = Vector3.one * sphere.radius * 2f;
+                    source.transform = transform.localToWorldMatrix * Matrix4x4.Translate(sphere.center);
+                    return source;
+                case CapsuleCollider capsule:
+                    source.shape = NavMeshBuildSourceShape.Capsule;
+                    source.size = new Vector3(capsule.radius * 2f, capsule.height, capsule.radius * 2f);
+                    // The builder's capsule stands along y.
+                    var turn = capsule.direction == 0 ? Quaternion.Euler(0f, 0f, 90f) : capsule.direction == 2 ? Quaternion.Euler(90f, 0f, 0f) : Quaternion.identity;
+                    source.transform = transform.localToWorldMatrix * Matrix4x4.TRS(capsule.center, turn, Vector3.one);
+                    return source;
+                case MeshCollider mesh when mesh.sharedMesh != null && mesh.convex:
+                    // As ProbeColliderCapture reads it: the box of its mesh.
+                    var bounds = mesh.sharedMesh.bounds;
+                    source.shape = NavMeshBuildSourceShape.Box;
+                    source.size = bounds.size;
+                    source.transform = transform.localToWorldMatrix * Matrix4x4.Translate(bounds.center);
+                    return source;
+                case MeshCollider mesh when mesh.sharedMesh != null:
+                    source.shape = NavMeshBuildSourceShape.Mesh;
+                    source.sourceObject = mesh.sharedMesh;
+                    source.transform = transform.localToWorldMatrix;
+                    return source;
+                case TerrainCollider terrain when terrain.terrainData != null:
+                    source.shape = NavMeshBuildSourceShape.Terrain;
+                    source.sourceObject = terrain.terrainData;
+                    source.transform = Matrix4x4.TRS(transform.position, Quaternion.identity, Vector3.one);
+                    return source;
+                default:
+                    return null;
+            }
+        }
+#endif
+
+        // The pieces of a NavMesh joined by shared corners, each with its area; a piece smaller than this share of the largest is
+        // dropped: a NavMesh built from every collider also covers the roof of a kiosk, the top of a wall, a ledge no one gets
+        // to. 0 keeps every piece. Pure data.
+        public static List<ProbeTriangle> KeepGround(List<ProbeTriangle> triangles, float share, out int dropped)
+        {
+            dropped = 0;
+            if (share <= 0f || triangles.Count == 0)
+                return triangles;
+            var corners = new Dictionary<Vector3Int, int>();
+            var pieces = new DisjointSet(triangles.Count);
+            for (int i = 0; i < triangles.Count; i++)
+            {
+                foreach (var corner in new[] { triangles[i].a, triangles[i].b, triangles[i].c })
+                {
+                    // Corners closer than a centimetre are one: the builder's tiles meet at the same points.
+                    var key = Vector3Int.RoundToInt(corner * 100f);
+                    if (corners.TryGetValue(key, out int other))
+                        pieces.Union(i, other);
+                    else
+                        corners.Add(key, i);
+                }
+            }
+            var labels = pieces.Labels(out int count);
+            var area = new float[count];
+            for (int i = 0; i < triangles.Count; i++)
+                area[labels[i]] += triangles[i].Area;
+            float least = area.Max() * share;
+            var kept = new List<ProbeTriangle>();
+            for (int i = 0; i < triangles.Count; i++)
+            {
+                if (area[labels[i]] >= least)
+                    kept.Add(triangles[i]);
+            }
+            dropped = area.Count(piece => piece < least);
+            return kept;
+        }
+
+        // The agent for an open space's settings: the player's height, step and slope, a thin body so the ground by a wall is in.
+        public static Agent AgentFor(ProbeOutdoorSettings settings) => new Agent
+        {
+            Radius = settings.AgentRadius,
+            Height = settings.PoseHeight,
+            Climb = settings.StepHeight,
+            Slope = Mathf.Min(settings.MaxSlope, 60f),
+        };
     }
 }

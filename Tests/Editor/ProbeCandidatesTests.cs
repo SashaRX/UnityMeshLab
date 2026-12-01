@@ -110,6 +110,16 @@ namespace SashaRX.UnityMeshLab.Tests
                 "Room B is not reachable when only A is selected");
         }
 
+        // A thing not baked into the lighting (a door that opens, a prop that moves) shapes no baked light: no probes of its own.
+        [TestCaseSource(nameof(Worlds))]
+        public void WardrobeThatMovesGetsNoProbesOfItsOwn(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            scene.Sources.First(source => source.group == "Wardrobe").moves = true;
+            var candidates = ProbeCandidateGenerator.Run(Space(scene, false), scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            Assert.IsFalse(candidates.Any(candidate => candidate.reason.Contains("Wardrobe")));
+        }
+
         [TestCaseSource(nameof(Worlds))]
         public void WardrobeGetsProbesTableOnLegsDoesNot(Matrix4x4 world)
         {
@@ -135,6 +145,69 @@ namespace SashaRX.UnityMeshLab.Tests
             AssertNear(scene, candidates, new Vector3(2f, 1.15f, .15f), ProbeCandidatePurpose.WindowLow, .15f);
             AssertNear(scene, candidates, new Vector3(1f, 1.85f, .15f), ProbeCandidatePurpose.WindowHigh, .15f);
             AssertNear(scene, candidates, new Vector3(2f, 1.85f, .15f), ProbeCandidatePurpose.WindowHigh, .15f);
+        }
+
+        // A through window: the light on its outer face is the street's, so the room's jamb probes get partners outside the wall.
+        [TestCaseSource(nameof(Worlds))]
+        public void WindowWithoutGlassGetsProbesOnItsOuterFaceToo(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world, window: true);
+            var candidates = ProbeCandidateGenerator.Run(Space(scene, false), scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            AssertNear(scene, candidates, new Vector3(1.15f, 1.15f, -.35f), ProbeCandidatePurpose.WindowOutsideLow, .15f);
+            AssertNear(scene, candidates, new Vector3(1.85f, 1.15f, -.35f), ProbeCandidatePurpose.WindowOutsideLow, .15f);
+            AssertNear(scene, candidates, new Vector3(1.15f, 1.85f, -.35f), ProbeCandidatePurpose.WindowOutsideHigh, .15f);
+            foreach (var outside in Accepted(candidates).Where(candidate => ProbeCandidateGenerator.IsOutside(candidate.purpose)))
+            {
+                Assert.IsNull(outside.zone, "Outside the rooms");
+                Assert.That(candidates[outside.pair].purpose, Is.EqualTo(ProbeCandidatePurpose.WindowLow).Or.EqualTo(ProbeCandidatePurpose.WindowHigh));
+                Assert.AreEqual(candidates.IndexOf(outside), candidates[outside.pair].pair);
+            }
+        }
+
+        // A leaf that is not baked into the lighting moves in play (a door that opens): the opening stays an opening for the light.
+        [TestCaseSource(nameof(Worlds))]
+        public void MovingDoorLeafLeavesPairsOnBothSides(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world, closedDoor: true);
+            scene.Sources.First(source => source.group == "DoorLeaf").moves = true;
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A", "Area_B" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var portal = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None)
+                .Where(candidate => candidate.portal >= 0).ToList();
+            var accepted = portal.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
+            Assert.IsTrue(accepted.Any(candidate => candidate.zone == "Area_A") && accepted.Any(candidate => candidate.zone == "Area_B"),
+                string.Join("\n", portal.Select(candidate => $"{candidate.zone} {candidate.purpose} {candidate.status} {candidate.reason} | {candidate.check}")));
+            Assert.IsFalse(portal.Any(candidate => candidate.reason.Contains("closed by the leaf")));
+        }
+
+        // A doorway into covered floor filed under no room (a wing without zones): probes on the room's side, and the exit is reported.
+        [TestCaseSource(nameof(Worlds))]
+        public void DoorIntoAPartWithoutRoomsGetsTheRoomSideAndIsReported(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            scene.Sources.First(source => source.group == "ShellB").area = null;
+            var space = Space(scene, false);
+            Assert.AreEqual(1, space.Exits.Count, "One doorway into the part without a zone");
+            Assert.AreEqual("Area_A", space.Zones[space.Exits[0].zoneA].name);
+
+            var portal = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None)
+                .Where(candidate => candidate.portal >= 0).ToList();
+            Assert.IsNotEmpty(portal);
+            Assert.IsTrue(portal.All(candidate => candidate.zone == "Area_A" && candidate.pair < 0 && candidate.reason.Contains("no room")),
+                string.Join("\n", portal.Select(candidate => $"{candidate.zone} {candidate.status} {candidate.reason}")));
+            Assert.IsTrue(portal.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted));
+        }
+
+        // The reachable volume of a stairwell runs on up under the next flight; a probe of the room stays inside its walls' box.
+        [TestCaseSource(nameof(Worlds))]
+        public void ProbeOutsideTheBoxOfItsRoomIsOutOfIt(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            var space = Space(scene, false);
+            var settings = new ProbeCandidateSettings();
+            Assert.IsNull(ProbeCandidateGenerator.OutsideRoomBox(space, new ProbeCandidate { zone = "Area_A", position = scene.At(new Vector3(2f, 2.55f, 1.5f)) }, settings));
+            Assert.IsNotNull(ProbeCandidateGenerator.OutsideRoomBox(space, new ProbeCandidate { zone = "Area_A", position = scene.At(new Vector3(2f, 5f, 1.5f)) }, settings));
+            Assert.IsNull(ProbeCandidateGenerator.OutsideRoomBox(space, new ProbeCandidate { zone = null, position = scene.At(new Vector3(2f, 5f, 1.5f)) }, settings));
         }
 
         [TestCaseSource(nameof(Worlds))]

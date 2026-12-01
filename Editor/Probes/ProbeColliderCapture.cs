@@ -26,9 +26,10 @@ namespace SashaRX.UnityMeshLab
 
         // By the project's scene rules: the hand-placed reference probes stay out, the player's layer is the rules'.
         public static Result Capture(Scene scene, Bounds region, ProbeSceneRules rules) =>
-            Capture(scene, region, ProbeSceneCapture.ReferenceRoot(scene, rules), rules.playerLayer);
+            Capture(scene, region, ProbeSceneCapture.ReferenceRoot(scene, rules), rules.playerLayer, rules.Areas);
 
-        public static Result Capture(Scene scene, Bounds region, Transform excluded, int playerLayer)
+        // areas: the objects of an excluded area are not read either.
+        public static Result Capture(Scene scene, Bounds region, Transform excluded, int playerLayer, ProbeAreaScope areas = null)
         {
             var triangles = new List<ProbeTriangle>();
             var result = new Result();
@@ -37,7 +38,7 @@ namespace SashaRX.UnityMeshLab
             {
                 foreach (var collider in root.GetComponentsInChildren<Collider>(false))
                 {
-                    if (!StopsPlayer(collider, excluded, playerLayer) || !region.Intersects(collider.bounds))
+                    if (!StopsPlayer(collider, excluded, playerLayer) || !region.Intersects(collider.bounds) || areas != null && areas.IsExcluded(collider.transform))
                         continue;
 
                     var matrix = collider.transform.localToWorldMatrix;

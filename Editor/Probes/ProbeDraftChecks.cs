@@ -34,7 +34,9 @@ namespace SashaRX.UnityMeshLab
 
         // The index of a probe to its first problem. Without a run (space and geometry null) only duplicates are found; a probe
         // outside the analysed region is checked for duplicates alone.
-        public static Dictionary<int, ProbeDraftIssue> Issues(IReadOnlyList<Vector3> positions, ProbeSpaceAnalysis space, ProbeGeometryIndex geometry)
+        // purposes, when given, side by side with the positions: the outer face of a window stands in air the player never is in.
+        public static Dictionary<int, ProbeDraftIssue> Issues(IReadOnlyList<Vector3> positions, ProbeSpaceAnalysis space, ProbeGeometryIndex geometry,
+            IReadOnlyList<ProbeCandidatePurpose> purposes = null)
         {
             var issues = new Dictionary<int, ProbeDraftIssue>();
             foreach (var (_, b, distance) in ProbeAssembly.Duplicates(positions))
@@ -56,7 +58,7 @@ namespace SashaRX.UnityMeshLab
                 else if (geometry.Nearest(position, clearance, out var hit))
                     issues.Add(i, Issue(ProbeDraftIssueKind.TooClose, $"too close to a surface ({hit.distance * 100f:0.#} cm)"));
                 // The calculation's own rule: the cell or a face neighbour seen from the point, so a probe on the volume's edge is in.
-                else if (!ProbeCandidateGenerator.ReachableNear(space, geometry, position, out _))
+                else if ((purposes == null || !ProbeCandidateGenerator.IsOutside(purposes[i])) && !ProbeCandidateGenerator.ReachableNear(space, geometry, position, out _))
                     issues.Add(i, Issue(ProbeDraftIssueKind.Unreachable, "outside the volume the player can be in"));
             }
             return issues;

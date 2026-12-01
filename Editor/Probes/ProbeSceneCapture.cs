@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -23,6 +24,7 @@ namespace SashaRX.UnityMeshLab
             var meshIndices = new Dictionary<Mesh, int>();
             var objects = new Dictionary<Transform, SceneObject>();
             var entries = new List<(int mesh, Matrix4x4 matrix, ProbeGeometrySource[] sources, SceneObject owner)>();
+            var extents = new Dictionary<Transform, float>();
 
             foreach (var root in roots)
             {
@@ -47,7 +49,7 @@ namespace SashaRX.UnityMeshLab
                         meshIndices.Add(mesh, meshIndex);
                     }
 
-                    var group = rules.ObjectOf(transform);
+                    var group = ObjectOf(transform, rules, extents);
                     if (!objects.TryGetValue(group, out var owner))
                     {
                         owner = new SceneObject { Bounds = renderer.bounds };
@@ -76,6 +78,42 @@ namespace SashaRX.UnityMeshLab
             foreach (var pair in objects)
                 pair.Value.Describe(pair.Key);
             return snapshot;
+        }
+
+        // An object by the rules larger than this on some axis is a group of objects, not one: a level's doors, counters and
+        // stairs gathered under one root, props filed under no object container (the scene root is then the object).
+        public const float MaxObjectSize = 6f;
+
+        // The object a renderer belongs to (ProbeSceneRules.ObjectOf); when that is larger than MaxObjectSize, its child on the
+        // way down to the renderer, and so on until one fits or the renderer itself is reached.
+        public static Transform ObjectOf(Transform transform, ProbeSceneRules rules, Dictionary<Transform, float> extents)
+        {
+            var group = rules.ObjectOf(transform);
+            while (group != transform && Extent(group, extents) > MaxObjectSize)
+            {
+                var child = transform;
+                while (child.parent != group)
+                    child = child.parent;
+                group = child;
+            }
+            return group;
+        }
+
+        // The longest side of the box around an object's enabled renderers.
+        private static float Extent(Transform group, Dictionary<Transform, float> extents)
+        {
+            if (extents.TryGetValue(group, out float extent))
+                return extent;
+            var renderers = group.GetComponentsInChildren<MeshRenderer>(false).Where(renderer => renderer.enabled).ToArray();
+            if (renderers.Length > 0)
+            {
+                var bounds = renderers[0].bounds;
+                foreach (var renderer in renderers)
+                    bounds.Encapsulate(renderer.bounds);
+                extent = Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z));
+            }
+            extents[group] = extent;
+            return extent;
         }
 
         // Zones of the scene with the bounds of their enabled architecture renderers: props filed under a zone can sit far
@@ -163,6 +201,7 @@ namespace SashaRX.UnityMeshLab
             string path = PathOf(transform);
             string area = rules.ZoneOf(transform);
             bool architecture = rules.IsArchitecture(transform);
+            bool moves = !GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
             var materials = renderer.sharedMaterials;
             var sources = new ProbeGeometrySource[mesh.subMeshCount];
             for (int submesh = 0; submesh < sources.Length; submesh++)
@@ -176,6 +215,7 @@ namespace SashaRX.UnityMeshLab
                     group = group,
                     architecture = architecture,
                     transparent = transparent,
+                    moves = moves,
                 };
             }
             return sources;

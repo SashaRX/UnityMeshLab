@@ -24,7 +24,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(space.Portals, Has.Count.EqualTo(1));
             Assert.That(space.ShellPortals, Has.Count.EqualTo(2));
             var report = new ProbeLayoutReport();
-            var barrier = (Func<int, bool>)Call(typeof(ProbeLayout), "Barrier", space, model.Sources, report);
+            var barrier = (Func<int, bool>)Call(typeof(ProbeLayout), "Barrier", space, model.Sources, report, new ProbeLayoutSettings());
             Assert.That(barrier(leaf), Is.True, "The other doorway does not open this leaf.");
             CollectionAssert.Contains(report.DoorLeaves, "ClosedLeaf");
         }

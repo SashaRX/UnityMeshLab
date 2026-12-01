@@ -45,6 +45,8 @@ namespace SashaRX.UnityMeshLab
                 case ProbeCandidatePurpose.PortalHigh:
                 case ProbeCandidatePurpose.WindowLow:
                 case ProbeCandidatePurpose.WindowHigh:
+                case ProbeCandidatePurpose.WindowOutsideLow:
+                case ProbeCandidatePurpose.WindowOutsideHigh:
                     return ProbeRole.Opening;
                 case ProbeCandidatePurpose.FurnitureTop:
                 case ProbeCandidatePurpose.FurnitureLow:
@@ -99,10 +101,25 @@ namespace SashaRX.UnityMeshLab
             return rooms.OrderByDescending(room => room.Places.Count).ThenBy(room => room.Room, System.StringComparer.Ordinal).ToList();
         }
 
-        // Rooms of a room-by-room run with a remark and maybe no problem point: not calculated, or nearly empty.
+        // Rooms with a remark and maybe no problem point: an opening into floor filed under no room; of a room-by-room run,
+        // not calculated or nearly empty.
         public static List<(string room, string note)> RoomNotes(ProbeRunResult result)
         {
             var notes = new List<(string room, string note)>();
+            var space = result.Analysis;
+            if (space != null && result.Rooms == null)
+            {
+                foreach (var exit in space.Exits)
+                    notes.Add((space.Zones[exit.zoneA].name, $"an opening at {exit.bounds.center:F1} into floor filed under no room: probes on this side only; "
+                        + "give the part behind it a zone (or an area) to calculate it"));
+                foreach (var zone in space.Zones.Where(zone => zone.selected))
+                {
+                    if (result.Accepted.Count(candidate => candidate.zone == zone.name) >= FewProbes)
+                        continue;
+                    string start = zone.hasFreeSeed && zone.hasReachSeed ? "" : " (no place to start from inside its box: no floor with room over it)";
+                    notes.Add((zone.name, "fewer than four probes: the room cannot be entered or its probes fall outside its box" + start));
+                }
+            }
             if (result.Rooms == null)
                 return notes;
             foreach (var room in result.Rooms)

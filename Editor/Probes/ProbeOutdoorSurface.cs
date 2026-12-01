@@ -21,6 +21,10 @@ namespace SashaRX.UnityMeshLab
         // and a piece smaller than this share of the largest (a roof no stairs lead to, the top of a kiosk) is not reached.
         // 0: every place with room to stand counts.
         public float GroundShare = .1f;
+        // Without a baked NavMesh one is built for the player (ProbeNavMeshCapture.Build): its body's radius. Thin, so the
+        // ground along a wall is in; off: the ground is told from roofs by walking alone (GroundShare).
+        public float AgentRadius = .2f;
+        public bool BuildNavMesh = true;
         public long MaxColumns = 4_000_000;
 
         // The base lattice: one node every GridStep, a probe low over the ground and one above it.

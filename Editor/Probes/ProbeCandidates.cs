@@ -30,6 +30,10 @@ namespace SashaRX.UnityMeshLab
         // Base lattice of an open space (ProbeOutdoorLattice): low over the ground and above it.
         OutdoorLow,
         OutdoorHigh,
+        // The outer face of a window or an opening to the outside: the light the room gets through it, which is not the
+        // room's. Pairs with the room's jamb probe; in free air, not where the player is.
+        WindowOutsideLow,
+        WindowOutsideHigh,
     }
 
     internal enum ProbeCandidateStatus
@@ -72,6 +76,9 @@ namespace SashaRX.UnityMeshLab
         // Where the side wall runs on past the opening (two corridor modules joined, a door frame's trim) the jamb line is against
         // it: the probe moves into the opening by up to this, never past its middle.
         public float PortalInset = .4f;
+        // As ProbeLayoutSettings.GlassIsolates: a glazed window's outer face gets probes only when the glass lets the light
+        // through; behind an isolating pane they would be light from behind a wall.
+        public bool GlassIsolates = true;
         // Compatible candidates (same zone, seeing each other) closer than this are redundant (spec §10, local radius).
         public float MinSpacing = .35f;
         // Stage 4. Furniture smaller than this gets no probes of its own (it is still an obstacle); long top edges get a middle probe.
@@ -143,7 +150,7 @@ namespace SashaRX.UnityMeshLab
             geometry = new ProbeGeometryIndex(triangles, cancel);
             var candidates = new List<ProbeCandidate>();
             AddPortalPairs(space, geometry, sources, settings, candidates, cancel);
-            AddOutsideOpenings(space, geometry, settings, candidates);
+            AddOutsideOpenings(space, geometry, sources, settings, candidates);
             // Before the corners: a corner of the floor at a large piece of furniture is a support, at a chair it is not.
             MeasureFurniture(triangles, sources, settings, cancel);
             AddCorners(space, geometry, sources, distance, nearest, threshold, settings, candidates, cancel);
@@ -463,8 +470,9 @@ namespace SashaRX.UnityMeshLab
             var tops = new List<ProbeCandidate>();
             var lows = new List<ProbeCandidate>();
             float o = settings.Offset;
-            // Flat things (a rug, a poster) cover a surface rather than stand in the room.
-            var pieces = sources.Where(source => source.kind == ProbeGeometryClass.Furniture && source.groupSize >= settings.FurnitureMinSize
+            // Flat things (a rug, a poster) cover a surface rather than stand in the room. A thing not baked into the lighting (a door
+            // that opens, a prop that moves) shapes no baked light: it gets no probes of its own.
+            var pieces = sources.Where(source => source.kind == ProbeGeometryClass.Furniture && !source.moves && source.groupSize >= settings.FurnitureMinSize
                     && source.groupThickness >= settings.FurnitureMinThickness && IsLarge(source, settings))
                 .GroupBy(source => (source.group, source.groupCenter)).Select(group => group.First()).ToList();
             // A corner meets only a body that fills its box: beside a door frame or an open rack (tall, mostly air) light still goes round.
@@ -740,15 +748,20 @@ namespace SashaRX.UnityMeshLab
             var grid = space.Grid;
             // Walkable portals, then openings in the walls closed for the player by a collider only (spec §6.1): seen open, light
             // goes through. One filled by a leaf (a static door, which never opens; furniture in its bounds, as in the layout's
-            // barrier) is a wall for the light and gets no pairs (the user's decision).
+            // barrier) is a wall for the light and gets no pairs (the user's decision); a leaf that moves (not baked: a door
+            // that opens in play) leaves the opening open.
+            // Last, the exits into floor of no zone: the room's side only, nothing behind them is calculated.
             var openings = space.Portals.Select(portal => (portal, closed: false))
                 .Concat(space.ShellPortals.Where(shell => !space.Portals.Any(portal => portal.MatchesOpening(shell, space.Grid.CellSize)))
                     .Select(portal => (portal, closed: true)))
+                .Concat(space.Exits.Select(portal => (portal, closed: true)))
                 .ToList();
             for (int portalIndex = 0; portalIndex < openings.Count; portalIndex++)
             {
                 cancel.ThrowIfCancellationRequested();
                 var (portal, closed) = openings[portalIndex];
+                bool exit = portal.zoneB < 0;
+                string names = $"{space.Zones[portal.zoneA].name} ↔ {(exit ? "floor of no room" : space.Zones[portal.zoneB].name)}";
                 var zoneOf = closed ? space.ZoneBelow : space.ReachZone;
                 var cells = PortalCells(space, portal, closed);
                 if (cells.Count == 0)
@@ -766,7 +779,7 @@ namespace SashaRX.UnityMeshLab
                     candidates.Add(new ProbeCandidate
                     {
                         position = center, found = center, purpose = ProbeCandidatePurpose.PortalLow, status = ProbeCandidateStatus.Rejected, portal = portalIndex,
-                        reason = $"Opening {space.Zones[portal.zoneA].name} ↔ {space.Zones[portal.zoneB].name} closed by the leaf {leaf}",
+                        reason = $"Opening {names} closed by the leaf {leaf}",
                         check = "A static door does not open: for light it is a wall, no paired probes are needed",
                     });
                     continue;
@@ -787,17 +800,21 @@ namespace SashaRX.UnityMeshLab
                         var basePoint = center + width * jamb;
                         basePoint.y = height;
                         var sideA = PlaceOnSide(space, geometry, settings, basePoint, -normal, portal.zoneA, purpose, inward, inset);
-                        var sideB = PlaceOnSide(space, geometry, settings, basePoint, normal, portal.zoneB, purpose, inward, inset);
-                        foreach (var candidate in new[] { sideA, sideB })
+                        var sideB = exit ? null : PlaceOnSide(space, geometry, settings, basePoint, normal, portal.zoneB, purpose, inward, inset);
+                        foreach (var candidate in new[] { sideA, sideB }.Where(candidate => candidate != null))
                         {
                             candidate.portal = portalIndex;
-                            candidate.reason = $"Opening {space.Zones[portal.zoneA].name} ↔ {space.Zones[portal.zoneB].name}{(closed ? " (closed to the player: a leaf or a collider)" : "")}: jamb, {(purpose == ProbeCandidatePurpose.PortalLow ? "bottom" : "top")}" +
+                            candidate.reason = $"Opening {names}{(exit ? " (into a part of the scene filed under no room: give it a zone to calculate it)" : closed ? " (closed to the player: a leaf or a collider)" : "")}: jamb, {(purpose == ProbeCandidatePurpose.PortalLow ? "bottom" : "top")}" +
                                 (candidate.status == ProbeCandidateStatus.Rejected ? "" : $", the side of {candidate.zone}");
                         }
-                        sideA.pair = candidates.Count + 1;
-                        sideB.pair = candidates.Count;
+                        if (sideB != null)
+                        {
+                            sideA.pair = candidates.Count + 1;
+                            sideB.pair = candidates.Count;
+                        }
                         candidates.Add(sideA);
-                        candidates.Add(sideB);
+                        if (sideB != null)
+                            candidates.Add(sideB);
                     }
                 }
             }
@@ -807,23 +824,26 @@ namespace SashaRX.UnityMeshLab
             string Leaf(Vector3 center, Vector3 normal, float bottom, float top)
             {
                 var middle = new Vector3(center.x, (bottom + top) * .5f, center.z);
-                var framed = sources.FirstOrDefault(source => source.kind == ProbeGeometryClass.Furniture && source.groupBounds.Contains(middle));
+                var framed = sources.FirstOrDefault(source => source.kind == ProbeGeometryClass.Furniture && !source.moves && source.groupBounds.Contains(middle));
                 if (framed != null)
                     return framed.group;
                 var leaves = new List<string>();
                 foreach (float t in new[] { .25f, .5f, .75f })
                 {
                     var from = new Vector3(center.x, Mathf.Lerp(bottom, top, t), center.z) - normal * settings.PortalSearch * .5f;
-                    if (geometry.Ray(from, normal, settings.PortalSearch, out var hit, source => sources[source].kind == ProbeGeometryClass.Furniture))
+                    if (geometry.Ray(from, normal, settings.PortalSearch, out var hit, source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].moves))
                         leaves.Add(sources[hit.source].group);
                 }
                 return leaves.Count >= 2 ? leaves[0] : null;
             }
         }
 
-        // Openings to the outside (ProbeSpaceLeak.opening): on each jamb line, low (sill or floor) and high (lintel), in the room in front
-        // of the wall at the offset, like the room side of a portal pair.
-        private static void AddOutsideOpenings(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeCandidateSettings settings, List<ProbeCandidate> candidates)
+        // Openings to the outside (ProbeSpaceLeak.opening) and glazed windows: on each jamb line, low (sill or floor) and high
+        // (lintel), in the room in front of the wall at the offset, like the room side of a portal pair; and the same on the
+        // outer face, through the wall, so the room's probes blend with the light outside the window and not with whatever
+        // probe stands far off in the street.
+        private static void AddOutsideOpenings(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
+            List<ProbeCandidate> candidates)
         {
             foreach (var leak in space.Leaks.Where(leak => leak.opening).Concat(space.Glazed))
             {
@@ -839,14 +859,59 @@ namespace SashaRX.UnityMeshLab
                         var basePoint = leak.center + leak.along * jamb;
                         basePoint.y = height;
                         var candidate = PlaceOnSide(space, geometry, settings, basePoint, leak.inward, leak.roomZone, purpose);
-                        candidate.reason = (leak.glazed ? $"Glazed {(leak.window ? "window" : "door")} ({space.Zones[leak.roomZone].name}), "
+                        string what = (leak.glazed ? $"Glazed {(leak.window ? "window" : "door")} ({space.Zones[leak.roomZone].name}), "
                             : $"{(leak.window ? "Window" : "Opening")} to the outside or into a part of the scene that is switched off ({space.Zones[leak.roomZone].name}), ") +
                             $"{leak.width:0.00}×{leak.top - leak.bottom:0.00} m: jamb, {(purpose == ProbeCandidatePurpose.WindowLow ? leak.window ? "sill" : "bottom" : "lintel")}";
+                        candidate.reason = what;
                         candidates.Add(candidate);
+                        if (candidate.status == ProbeCandidateStatus.Rejected || leak.glazed && settings.GlassIsolates)
+                            continue;
+                        // Off the jamb line by the offset, so the line from the room's probe passes the jamb and does not graze it.
+                        var outer = basePoint - leak.along * (Mathf.Sign(jamb) * Mathf.Min(settings.Offset, leak.width * .25f));
+                        var outside = PlaceOutside(space, geometry, sources, settings, candidate.position, outer, -leak.inward,
+                            purpose == ProbeCandidatePurpose.WindowLow ? ProbeCandidatePurpose.WindowOutsideLow : ProbeCandidatePurpose.WindowOutsideHigh);
+                        if (outside == null)
+                            continue;
+                        outside.reason = what + ", the outer face";
+                        outside.pair = candidates.Count - 1;
+                        candidate.pair = candidates.Count;
+                        candidates.Add(outside);
                     }
                 }
             }
         }
+
+        // The outer face of an opening: from its plane outwards (through a reveal as deep as OutsideReach) to the first point
+        // past the room's enclosed space that is free of geometry by the offset and seen from the room's probe through the
+        // opening. Null when there is none: the outside is a wall of the next building, a balcony's rail.
+        private static ProbeCandidate PlaceOutside(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
+            Vector3 room, Vector3 start, Vector3 outward, ProbeCandidatePurpose purpose)
+        {
+            var grid = space.Grid;
+            float clearance = settings.Offset - settings.ClearanceTolerance;
+            for (float along = settings.Offset; along <= OutsideReach + 1e-4f; along += grid.CellSize)
+            {
+                var point = start + outward * along;
+                if (!grid.TryCell(point, out int cell))
+                    return null;
+                // The room's own enclosed air, or something solid: not yet out.
+                if (space.Blocked(cell) || space.Has(cell, ProbeCellStates.Free) && !space.Has(cell, ProbeCellStates.Leak))
+                    continue;
+                // Seen through the pane of a glazed window; a pane that separates light hides it.
+                var towards = point - room;
+                if (geometry.Nearest(point, clearance, out _)
+                    || geometry.Ray(room, towards.normalized, towards.magnitude - .002f, out _, source => sources[source].kind != ProbeGeometryClass.Glass || settings.GlassIsolates))
+                    continue;
+                return new ProbeCandidate { position = point, found = point, purpose = purpose };
+            }
+            return null;
+        }
+
+        // How deep a wall an opening's outer face is looked for through: a thick masonry wall with its reveal and sill.
+        private const float OutsideReach = 1.2f;
+
+        internal static bool IsOutside(ProbeCandidatePurpose purpose) =>
+            purpose == ProbeCandidatePurpose.WindowOutsideLow || purpose == ProbeCandidatePurpose.WindowOutsideHigh;
 
         // Walks away from the portal plane, and up by at most the lift for a raised floor, to a point of the zone's reachable volume
         // at the offset from the real triangles; then the same a little further into the opening (along `inward`, at most `inset`)
@@ -984,6 +1049,11 @@ namespace SashaRX.UnityMeshLab
             if (candidate.status == ProbeCandidateStatus.Rejected)
                 return;
             var grid = space.Grid;
+            if (IsOutside(candidate.purpose))
+            {
+                PlaceInAir(geometry, candidate, settings, grid.Rotation);
+                return;
+            }
             if (!ReachableNear(space, geometry, candidate.position, out int cell))
             {
                 Reject(candidate, "Outside the reachable volume");
@@ -991,6 +1061,11 @@ namespace SashaRX.UnityMeshLab
             }
             int zone = space.ReachZone[cell];
             candidate.zone ??= zone >= 0 ? space.Zones[zone].name : null;
+            if (OutsideRoomBox(space, candidate, settings) is string box)
+            {
+                Reject(candidate, $"Outside the box of its room {candidate.zone} ({box}): the space above a stairwell or past an opening is another room's");
+                return;
+            }
             if (InsideSolid(geometry, candidate.position, grid.Rotation))
             {
                 Reject(candidate, "Inside a closed body: most rays from the point end on the back of surfaces");
@@ -1039,6 +1114,38 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             Reject(candidate, $"Clearance {hit.distance:0.000} m is less than {settings.MinClearance:0.00} m, cannot be moved");
+        }
+
+        // A probe in free air outside the rooms (the outer face of a window): out of every body and off the surfaces by the
+        // minimum clearance; it is not moved, PlaceOutside chose the place.
+        private static void PlaceInAir(ProbeGeometryIndex geometry, ProbeCandidate candidate, ProbeCandidateSettings settings, Quaternion axes)
+        {
+            if (InsideSolid(geometry, candidate.position, axes))
+            {
+                Reject(candidate, "Inside a closed body: most rays from the point end on the back of surfaces");
+                return;
+            }
+            bool near = geometry.Nearest(candidate.position, 2f, out var hit);
+            candidate.clearance = near ? hit.distance : -1f;
+            if (near && hit.distance < settings.MinClearance)
+            {
+                Reject(candidate, $"Clearance {hit.distance:0.000} m is less than {settings.MinClearance:0.00} m");
+                return;
+            }
+            candidate.status = ProbeCandidateStatus.Accepted;
+            candidate.check = near ? $"In the air outside, clearance {hit.distance:0.000} m" : "In the air outside, no surface within 2 m";
+        }
+
+        // A probe belongs inside the box of its room's walls (by a cell and the offset): the reachable volume of a stairwell
+        // runs on up under the next flight, and a corner's other end found there is the room above's. Null when inside.
+        internal static string OutsideRoomBox(ProbeSpaceAnalysis space, ProbeCandidate candidate, ProbeCandidateSettings settings)
+        {
+            var room = space.Zones.Find(zone => zone.name == candidate.zone);
+            if (room == null || room.bounds.size == Vector3.zero)
+                return null;
+            var box = room.bounds;
+            box.Expand(2f * (settings.Offset + space.Grid.CellSize));
+            return box.Contains(candidate.position) ? null : $"{room.bounds.min:F2} – {room.bounds.max:F2}";
         }
 
         private static readonly Vector3[] InsideRays = Enumerable.Range(0, 14).Select(i => i < 6

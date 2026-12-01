@@ -30,12 +30,48 @@ namespace SashaRX.UnityMeshLab
         // The layer of the player's body: colliders that layer does not collide with do not stop the player.
         public int playerLayer = 3;
 
-        public bool IsZone(Transform transform) =>
-            !string.IsNullOrEmpty(zonePrefix) && transform.name.StartsWith(zonePrefix, StringComparison.Ordinal) && !IsOpenGround(transform);
+        // A scene's areas over the rules (ProbeAreaSet): never saved with them, set on a copy by WithAreas.
+        [NonSerialized] private ProbeAreaScope _areas;
 
-        // Whether an object is, or lies under, an open-ground container.
+        public ProbeAreaScope Areas => _areas;
+
+        // These rules with a scene's areas: a street is open ground, a room area's object holding no zone is a room, an
+        // excluded object is not read.
+        public ProbeSceneRules WithAreas(ProbeAreaScope areas)
+        {
+            var copy = (ProbeSceneRules)MemberwiseClone();
+            copy._areas = areas != null && !areas.IsEmpty ? areas : null;
+            return copy;
+        }
+
+        public bool IsZone(Transform transform)
+        {
+            if (IsOpenGround(transform))
+                return false;
+            if (!string.IsNullOrEmpty(zonePrefix) && transform.name.StartsWith(zonePrefix, StringComparison.Ordinal))
+                return true;
+            return _areas != null && _areas.Rooms.Contains(transform) && !HoldsZone(transform);
+        }
+
+        // Whether a named zone lies under an object: a room area's object holding zones names a group of rooms, not a room.
+        private bool HoldsZone(Transform transform)
+        {
+            if (string.IsNullOrEmpty(zonePrefix))
+                return false;
+            // Active ones only, as the zones are listed.
+            foreach (var child in transform.GetComponentsInChildren<Transform>(false))
+            {
+                if (child != transform && child.name.StartsWith(zonePrefix, StringComparison.Ordinal))
+                    return true;
+            }
+            return false;
+        }
+
+        // Whether an object is, or lies under, an open-ground container or a street area.
         public bool IsOpenGround(Transform transform)
         {
+            if (_areas != null && _areas.InStreet(transform))
+                return true;
             if (openGroundContainers == null || openGroundContainers.Count == 0)
                 return false;
             for (var current = transform; current != null; current = current.parent)
@@ -104,6 +140,8 @@ namespace SashaRX.UnityMeshLab
 
         public bool IsIgnored(Transform transform)
         {
+            if (_areas != null && _areas.IsExcluded(transform))
+                return true;
             if (ignoredNamespaces == null || ignoredNamespaces.Count == 0)
                 return false;
             foreach (var behaviour in transform.GetComponentsInParent<MonoBehaviour>(true))

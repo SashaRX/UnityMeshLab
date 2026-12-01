@@ -100,5 +100,19 @@ namespace SashaRX.UnityMeshLab.Tests
             var candidates = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None, out var geometry);
             return (scene, space, candidates, geometry);
         }
+
+        [Test]
+        public void ClearGlassSeparatesNoLight()
+        {
+            var glass = new ProbeGeometrySource { kind = ProbeGeometryClass.Glass };
+            var wall = new ProbeGeometrySource { kind = ProbeGeometryClass.Architecture };
+            var sofa = new ProbeGeometrySource { kind = ProbeGeometryClass.Furniture };
+            var isolating = new ProbeLayoutSettings();
+            var clear = new ProbeLayoutSettings { GlassIsolates = false };
+            Assert.IsTrue(ProbeLayout.Separates(glass, isolating));
+            Assert.IsFalse(ProbeLayout.Separates(glass, clear));
+            Assert.IsTrue(ProbeLayout.Separates(wall, clear));
+            Assert.IsFalse(ProbeLayout.Separates(sofa, isolating));
+        }
     }
 }
