@@ -166,7 +166,9 @@ the probes or get light from behind a wall; **Show ›** walks the camera throug
 room's places. Room remarks follow: a room that is not enclosed, glazed openings,
 door leaves taken as walls, and the ways out into a part of the scene filed under
 no room (a stairwell, a corridor without a zone). A probe is never put outside
-its own room's box: a corner found further out is turned down.
+its own room's box: a corner found further out is turned down. A room the calculation could not
+start in (no floor of its own with room over it inside its box) gets no probes and a
+note saying so: its floor is usually filed under another room, or has no collider.
 
 If the scene's geometry, colliders or hierarchy change during or after the
 calculation, a warning says the result is out of date. Editing a light probe
