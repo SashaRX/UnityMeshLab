@@ -366,16 +366,21 @@ namespace SashaRX.UnityMeshLab
             var ended = run;
             run = null;
             ended.Dispose();
-            SetResult(ended.Result);
-            if (ended.Error != null)
-                SetStatus("Error: " + ended.Error, true);
+            SetRunOutcome(runScene, ended.Result, ended.Seconds, ended.Cancelled, ended.Error);
+        }
+
+        internal void SetRunOutcome(Scene scene, ProbeRunResult value, double seconds, bool cancelled, string error)
+        {
+            runScene = scene;
+            SetResult(value);
+            if (error != null)
+                SetStatus("Error: " + error, true);
             else if (result == null)
-                SetStatus(ended.Cancelled ? "Cancelled." : "The run gave no result.", false);
+                SetStatus(cancelled ? "Cancelled." : "The run gave no result.", false);
             else
             {
-                string cut = result.Interrupted ? (ended.Cancelled ? " Cancelled part-way: " : " Stopped part-way: ") + "what was put together so far is shown." : "";
-                SetStatus($"{MeshValidation.Plural(result.Accepted.Count(), Probe, Probes)} in {ended.Seconds:0.0} s.{cut}"
-                    + (CanTakeResult && draft.probes.Count > 0 && state.showInScene ? " The Scene view shows the result; Take Result puts it into the draft." : ""), false);
+                string cut = result.Interrupted ? (cancelled ? " Cancelled part-way." : " Stopped part-way.") : "";
+                SetStatus($"{MeshValidation.Plural(roleCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{cut}", false);
                 // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
                 // would look ignored by the calculation.
                 state.step = (int)Step.Calculate;
@@ -395,7 +400,6 @@ namespace SashaRX.UnityMeshLab
         void SetResult(ProbeRunResult value)
         {
             result = value;
-            resultStamp = value != null ? Math.Max(DateTime.UtcNow.Ticks, resultStamp + 1) : 0;
             selected = -1;
             cursor.Clear();
             problems = value != null ? ProbeResultSummary.Problems(value.Layout.Points, new ProbeLayoutSettings().LeakThreshold) : null;
@@ -443,13 +447,7 @@ namespace SashaRX.UnityMeshLab
 
         public void OnDrawWindowContent()
         {
-            // A result belongs to the scene it was calculated in.
-            if (result != null && runScene != SceneManager.GetActiveScene())
-            {
-                SetResult(null);
-                SetStatus("The scene changed: the result was dropped.", false);
-            }
-            // So does the draft: the one of the scene that is open now.
+            // Synchronize the result and draft before drawing either of them.
             if (active)
                 ReplaceDraft(SceneManager.GetActiveScene());
             bool running = run != null;
@@ -551,6 +549,12 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The last result or error; while a run goes on, the room and the stage it is at (the bar above counts).
+        // Availability can change after Calculate (Take Result, Undo, scene or draft replacement).
+        // The hint also for an empty draft (the warning in the draft panel is for one holding older probes).
+        internal string StatusText => !statusIsError && CanTakeResult && draft.takenResultId != result.Id
+            ? status + " Take Result applies this calculation to the draft."
+            : status;
+
         void DrawStatus(bool running)
         {
             if (running)
@@ -560,7 +564,7 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.LabelField($"{room}{stage}. The editor is not blocked; Cancel stops it.", EditorStyles.wordWrappedMiniLabel);
             }
             else if (!string.IsNullOrEmpty(status))
-                EditorGUILayout.HelpBox(status, statusIsError ? MessageType.Error : MessageType.None);
+                EditorGUILayout.HelpBox(StatusText, statusIsError ? MessageType.Error : MessageType.None);
         }
 
         void DrawZones()
@@ -1473,6 +1477,11 @@ namespace SashaRX.UnityMeshLab
 
         internal ProbeDraft ReplaceDraft(Scene scene)
         {
+            if (result != null && runScene != scene)
+            {
+                SetResult(null);
+                SetStatus("The scene changed: the result was dropped.", false);
+            }
             OnSceneSaved(scene); // A draw can also observe a changed path before the save callback.
             if (draft != null && draftScene == scene && draft.scenePath == scene.path)
                 return draft;
@@ -1501,6 +1510,8 @@ namespace SashaRX.UnityMeshLab
             OnHierarchyChanged();
             SetDraftMessage("", false);
             draft.version++;
+            if (!draftMessageIsError)
+                SetDraftMessage("", false);
             DraftChanged();
         }
 
@@ -1608,21 +1619,18 @@ namespace SashaRX.UnityMeshLab
         bool ShowsDraft => draft != null && (draft.probes.Count > 0 ? state.showDraft || result == null : editDraft);
 
         // A calculation came out after the draft last took one: what the draft shows is not what was just calculated.
-        bool ResultNotTaken => CanTakeResult && draft.probes.Count > 0 && draft.takenResult != resultStamp;
-        // Which calculation the shown result is, for the draft to remember the one it took without holding the result itself
-        // (it owns the voxel space and the geometry). Ticks: a draft read back after a restart never matches a new result by chance.
-        long resultStamp;
+        internal bool ResultNotTaken => CanTakeResult && draft.probes.Count > 0 && draft.takenResultId != result.Id;
 
         bool CanTakeResult => run == null && result != null && draft != null && runScene == SceneManager.GetActiveScene()
             // An open space that came out empty is taken too: it clears the lattice of a calculation before it.
-            && draft.scenePath == runScene.path && (result.Accepted.Any() || result.Outdoor != null);
+            && draftScene == runScene && draft.scenePath == runScene.path && (result.Outdoor != null || roleCounts.Any(count => count > 0));
 
-        void TakeResultIntoDraft()
+        internal void TakeResultIntoDraft()
         {
             if (!CanTakeResult)
                 return;
             Undo.RecordObject(draft, "Take the result into the draft");
-            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null, resultStamp);
+            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id);
             draftSelection.Clear();
             state.showDraft = true;
             SetDraftMessage($"{MeshValidation.Plural(taken, Probe, Probes)} taken from the calculation; your edits are kept.", false);
@@ -1650,7 +1658,7 @@ namespace SashaRX.UnityMeshLab
                     EditorStyles.wordWrappedMiniLabel);
 
             if (ResultNotTaken)
-                EditorGUILayout.HelpBox("The draft is older than the last calculation: its probes are not the result's. Take Result brings the result in "
+                EditorGUILayout.HelpBox("The draft does not include the latest calculation. Take Result applies it "
                     + "(probes you added, moved or pinned stay).", MessageType.Warning);
             DrawDraftSources(running);
             if (draft.probes.Count > 0 || editDraft)
@@ -1680,14 +1688,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (GUILayout.Button(new GUIContent(selectedGroup != null ? $"Load {selectedGroup.name}" : "Load Group",
                             "Replace the draft with the probes of the LightProbeGroup selected in the Hierarchy, to edit them here and write them back to it.")))
-                    {
-                        Undo.RecordObject(draft, "Load a probe group into the draft");
-                        draft.Import(selectedGroup);
-                        draftSelection.Clear();
-                        state.showDraft = true;
-                        SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)} loaded from {selectedGroup.name}; Write puts them back into it.", false);
-                        DraftChanged();
-                    }
+                        LoadGroup(selectedGroup);
                 }
                 using (new EditorGUI.DisabledScope(draft.probes.Count == 0 && draft.deleted.Count == 0))
                 {
@@ -2095,21 +2096,30 @@ namespace SashaRX.UnityMeshLab
             return found;
         }
 
-        void TakeFinding(BakedProbeCheck.Finding finding)
+        internal void TakeFinding(BakedProbeCheck.Finding finding)
         {
             int index = CurrentIndex(finding);
             if (index < 0)
                 return;
-            Undo.RecordObject(draft, "Load a probe group into the draft");
-            draft.Import(finding.group);
-            draftSelection.Clear();
-            draftSelection.Add(index);
-            state.showDraft = true;
-            editDraft = true;
-            state.step = (int)Step.Draft;
-            SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)} loaded from {finding.group.name}, the dark one selected; Write puts them back into it.", false);
-            DraftChanged();
+            LoadGroup(finding.group, index);
             Frame(finding.position);
+        }
+
+        internal void LoadGroup(LightProbeGroup group, int findingIndex = -1)
+        {
+            Undo.RecordObject(draft, "Load a probe group into the draft");
+            draft.Import(group);
+            draftSelection.Clear();
+            state.showDraft = true;
+            if (findingIndex >= 0)
+            {
+                draftSelection.Add(findingIndex);
+                editDraft = true;
+                state.step = (int)Step.Draft;
+            }
+            string selection = findingIndex >= 0 ? ", the dark one selected" : "";
+            SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)} loaded from {group.name}{selection}; Write puts them back into it.", false);
+            DraftChanged();
         }
 
         void DrawBakedScene(SceneView sv)

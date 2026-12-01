@@ -42,9 +42,8 @@ namespace SashaRX.UnityMeshLab
         public string scenePath;
         public List<ProbeDraftEntry> probes = new List<ProbeDraftEntry>();
         public List<Vector3> deleted = new List<Vector3>();
-        // The calculation last taken in (its stamp; 0: none since the draft was cleared or loaded from a group). Recorded with the
-        // draft, so Undo of a Take Result brings the earlier stamp back with the earlier probes.
-        public long takenResult;
+        // Serialized with the probes so Undo, Redo and a saved draft restore their calculation together.
+        public string takenResultId;
         // Unity records this reference in the same Undo snapshot as the probes, including in untitled scenes.
         public LightProbeGroup writeTarget;
         // Bumped on every change, so cached checks know when to run again.
@@ -64,9 +63,8 @@ namespace SashaRX.UnityMeshLab
 
         // Returns how many generated probes came in.
         // The rooms' result and the open space's are two calculations over one draft: each replaces its own probes only.
-        public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false, long stamp = 0)
+        public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false, string resultId = null)
         {
-            takenResult = stamp;
             var kept = probes.Where(probe => probe.origin != ProbeDraftOrigin.Generated || probe.pinned
                 || (ProbeResultSummary.RoleOf(probe.purpose) == ProbeRole.Outdoor) != openSpace).ToList();
             var fresh = new List<ProbeDraftEntry>();
@@ -81,6 +79,7 @@ namespace SashaRX.UnityMeshLab
                 });
             }
             probes = kept.Concat(fresh).ToList();
+            takenResultId = resultId;
             version++;
             return fresh.Count;
         }
@@ -136,7 +135,7 @@ namespace SashaRX.UnityMeshLab
 
         public void Clear()
         {
-            takenResult = 0;
+            takenResultId = null;
             writeTarget = null;
             probes.Clear();
             deleted.Clear();
@@ -146,7 +145,6 @@ namespace SashaRX.UnityMeshLab
         // Replaces the draft with the probes of an existing group (another tool's, or one written before), to edit and write back.
         public void Import(LightProbeGroup group)
         {
-            takenResult = 0;
             writeTarget = group;
             probes = group.probePositions.Select(local => group.transform.TransformPoint(local)).Select((position, i) => new ProbeDraftEntry
             {
@@ -156,6 +154,7 @@ namespace SashaRX.UnityMeshLab
                 origin = ProbeDraftOrigin.Imported,
                 reason = $"From the group {group.name}, probe {i}",
             }).ToList();
+            takenResultId = null;
             deleted.Clear();
             version++;
         }
@@ -255,13 +254,13 @@ namespace SashaRX.UnityMeshLab
             public string scenePath;
             public List<ProbeDraftEntry> probes;
             public List<Vector3> deleted;
-            public long takenResult;
+            public string takenResultId;
             public string writeTargetId;
         }
 
         string ToFileJson() => JsonUtility.ToJson(new SavedDraft
         {
-            scenePath = scenePath, probes = probes, deleted = deleted, takenResult = takenResult,
+            scenePath = scenePath, probes = probes, deleted = deleted, takenResultId = takenResultId,
             writeTargetId = writeTarget != null && writeTarget.gameObject.scene.path == scenePath
                 ? GlobalObjectId.GetGlobalObjectIdSlow(writeTarget).ToString() : "",
         }, true);
@@ -315,7 +314,7 @@ namespace SashaRX.UnityMeshLab
                     throw new InvalidDataException("Invalid draft probes.");
                 draft.probes = saved.probes;
                 draft.deleted = saved.deleted;
-                draft.takenResult = saved.takenResult;
+                draft.takenResultId = string.IsNullOrEmpty(saved.takenResultId) ? null : saved.takenResultId;
                 // Older files tracked only the import source, which can differ from the chosen write target.
                 if (!string.IsNullOrEmpty(saved.writeTargetId) && GlobalObjectId.TryParse(saved.writeTargetId, out var id))
                 {
@@ -327,6 +326,7 @@ namespace SashaRX.UnityMeshLab
             draft._keepOldFile = read == ProbeJsonRead.Unreadable;
             if (read != ProbeJsonRead.Read)
             {
+                draft.takenResultId = null;
                 draft.probes = new List<ProbeDraftEntry>();
                 draft.deleted = new List<Vector3>();
             }

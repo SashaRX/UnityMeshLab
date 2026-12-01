@@ -125,6 +125,8 @@ namespace SashaRX.UnityMeshLab
 
     internal sealed class ProbeRunResult
     {
+        // A draft can outlive the editor session that created its calculation.
+        public string Id { get; } = Guid.NewGuid().ToString("N");
         public string ScenePath;
         public IReadOnlyList<string> Zones;
         // The space, geometry and colliders of the run; of the last room calculated when the rooms went one at a time.
