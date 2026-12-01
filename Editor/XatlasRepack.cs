@@ -1512,7 +1512,7 @@ namespace SashaRX.UnityMeshLab
                     v => new Vector2(values[v * 2], values[v * 2 + 1]));
                 var before = TransferCandidateQuality.Measure(shell, tris, positions, Coordinates(uvFlat), false);
                 if ((float.IsNaN(l2) || l2 < opts.stretchThreshold) && !before.NeedsRecovery
-                    && before.worstAnisotropy <= 1.25) continue;
+                    && before.worstAnisotropy <= 1.25 && !IsCollapsed(shell, tris, positions, uvFlat)) continue;
                 stretchedFound++;
                 var shellTriIndices = shell.faceIndices?.ToArray() ?? new int[0];
                 if (shellTriIndices.Length == 0) { skipped++; continue; }
@@ -1569,11 +1569,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static bool ProjectCollapsedShell(UvShell shell, int[] tris, Vector3[] positions, float[] uvFlat)
         {
-            if (shell?.faceIndices == null || shell.vertexIndices == null || shell.vertexIndices.Count < 3) return false;
-            ShellAreas(shell, tris, positions, uvFlat, out double area3D, out double areaUv);
-            // Collapsed: under a millionth of the UV area a shell of this 3D area would take at
-            // its own size. Any other shell keeps the layout ARAP declined to change.
-            if (!(area3D > 1e-12) || areaUv > area3D * 1e-6) return false;
+            if (!IsCollapsed(shell, tris, positions, uvFlat)) return false;
             var vertices = shell.vertexIndices.Where(v => (uint)v < (uint)positions.Length && (uint)(v * 2 + 1) < (uint)uvFlat.Length).ToList();
             if (vertices.Count < 3) return false;
             PrincipalPlane(vertices, positions, out Vector3 centre, out Vector3 axisU, out Vector3 axisV);
@@ -1585,8 +1581,19 @@ namespace SashaRX.UnityMeshLab
                 uvFlat[v * 2 + 1] = Vector3.Dot(d, axisV);
             }
             UvtLog.Verbose(UvtLog.Category.Repack,
-                $"[Repack] Collapsed shell ({shell.faceIndices.Count} faces, 3D area {area3D:G3}) projected onto its principal plane");
+                $"[Repack] Collapsed shell ({shell.faceIndices.Count} faces) projected onto its principal plane");
             return true;
+        }
+
+        /// <summary>
+        /// Whether a shell's UV0 is collapsed: under a millionth of the UV area a shell of its 3D
+        /// area would take at its own size (a point or a line), while its faces have 3D area.
+        /// </summary>
+        static bool IsCollapsed(UvShell shell, int[] tris, Vector3[] positions, float[] uvFlat)
+        {
+            if (shell?.faceIndices == null || shell.vertexIndices == null || shell.vertexIndices.Count < 3) return false;
+            ShellAreas(shell, tris, positions, uvFlat, out double area3D, out double areaUv);
+            return area3D > 1e-12 && areaUv <= area3D * 1e-6;
         }
 
         /// <summary>A shell's 3D area and its area in <paramref name="uvFlat"/>.</summary>
