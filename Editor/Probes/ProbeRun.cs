@@ -119,8 +119,8 @@ namespace SashaRX.UnityMeshLab
         public int NavMeshTriangles;
         // The NavMesh was built for the run, the scene had none baked in the region.
         public bool NavMeshBuilt;
-        // Probes added to the base lattice where the light changes.
-        public ProbeOutdoorLattice.Refined Refined;
+        // The probes placed, by why.
+        public ProbeOutdoorPlacement.Counts Placed;
     }
 
     internal sealed class ProbeRunResult
@@ -164,8 +164,8 @@ namespace SashaRX.UnityMeshLab
     // voxel grid together are calculated one at a time, each with its neighbours' probes as context, and put together; the
     // neighbours a room saw were their candidates, not their final probes, so the assembled set is laid out once more room by
     // room (pass 2) and measured on the final set (pass 3). Script reloads are held off while it runs.
-    // A run made by Outdoor calculates the open space instead: the ground the player can stand on outside the rooms and the base
-    // lattice of probes over it, read and reported the same way.
+    // A run made by Outdoor calculates the open space instead: the ground the player can stand on outside the rooms and the probes
+    // over it where the light changes, read and reported the same way.
     internal sealed class ProbeRun : IDisposable
     {
         private readonly Scene _scene;
@@ -238,7 +238,7 @@ namespace SashaRX.UnityMeshLab
         };
         private static readonly (string stage, float share)[] OpenSpaceStages =
         {
-            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("the lattice", .6f), ("probes where", .7f), ("links", .9f),
+            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .6f), ("probes where", .7f), ("links", .9f),
         };
 
         internal static float StageShare(string stage, bool openSpace)
@@ -405,8 +405,8 @@ namespace SashaRX.UnityMeshLab
             Result = run.ToResult(_scene.path, _zones);
         }
 
-        // The open space: the scene is read here, the ground and the lattice are worked out on a worker, the links between the
-        // probes come from Unity's tetrahedra. No coverage or leak check is made: a lattice has no rooms to keep apart.
+        // The open space: the scene is read here, the ground and the probes are worked out on a worker, the links between the
+        // probes come from Unity's tetrahedra. No coverage or leak check is made: the open space has no rooms to keep apart.
         private IEnumerable<string> OutdoorSteps()
         {
             yield return "reading the open space";
@@ -436,12 +436,11 @@ namespace SashaRX.UnityMeshLab
                 var geometry = triangles.Length > 0 ? new ProbeGeometryIndex(triangles, token) : null;
                 _stage = "the ground the player can stand on";
                 var surface = ProbeOutdoorSurface.Build(new ProbeGeometryIndex(colliders.Triangles, token), region, navMesh, scope.Interiors, settings, token);
-                _stage = "the lattice of probes";
-                var candidates = ProbeOutdoorLattice.Generate(surface, geometry, settings, token);
-                _stage = "probes where the light changes";
+                _stage = "what is overhead";
                 surface.MarkCover(geometry, settings, token);
-                candidates.AddRange(ProbeOutdoorLattice.Refine(surface, geometry, settings, candidates, token, out var refined));
-                return (geometry: geometry, surface: surface, candidates: candidates, refined: refined);
+                _stage = "probes where the light changes";
+                var candidates = ProbeOutdoorPlacement.Place(surface, geometry, settings, token, out var placed);
+                return (geometry: geometry, surface: surface, candidates: candidates, placed: placed);
             }, token);
             while (!work.IsCompleted)
                 yield return null;
@@ -451,7 +450,7 @@ namespace SashaRX.UnityMeshLab
             token.ThrowIfCancellationRequested();
             var layout = new ProbeLayoutReport();
             layout.Notes.Add($"Open space: the region is the box around {scope.From}, {scope.Region.size.x:0} × {scope.Region.size.z:0} m. "
-                + "The base lattice only: coverage and light from behind a wall are not checked.");
+                + "No lattice: probes where the light changes, along the rim of the ground and sparse between; coverage and light from behind a wall are not checked.");
             if (scope.InteriorNames.Count > 0)
                 layout.Notes.Add($"Rooms left to the interior calculation, no probes in their boxes: {scope.InteriorNames.Count}.");
             if (built)
@@ -459,9 +458,7 @@ namespace SashaRX.UnityMeshLab
                     + $"{settings.AgentRadius:0.##} m wide by radius, {settings.PoseHeight:0.##} m tall, steps up to {settings.StepHeight:0.##} m) and dropped again"
                     + (droppedPieces > 0 ? $"; {droppedPieces} pieces of it left out: smaller than {settings.GroundShare:P0} of the largest or more than {settings.MaxRaisedFloor:0.#} m over the ground around them (roofs, ledges, wall tops, invisible bounds)." : "."));
             layout.Notes.AddRange(found.surface.Notes);
-            if (settings.RefineStep > 0f)
-                layout.Notes.Add($"Added to the lattice, a probe every {settings.RefineStep:0.##} m: {found.refined.CoverEdges} at the edge of what is overhead, "
-                    + $"{found.refined.Entrances} by the ways into rooms.");
+            layout.Notes.Add(PlacedNote(found.placed, settings));
             if (colliders.Skipped > 0)
                 layout.Notes.Add($"Colliders of a kind that is not read (terrain, wheel): {colliders.Skipped}. Ground made of them is missing here.");
             var accepted = found.candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToArray();
@@ -489,9 +486,16 @@ namespace SashaRX.UnityMeshLab
             {
                 ScenePath = _scene.path, Zones = _zones, Geometry = found.geometry, Sources = snapshot.Sources, Colliders = colliders,
                 Candidates = found.candidates, Layout = layout, Edges = edges,
-                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = navMesh.Count, NavMeshBuilt = built, Refined = found.refined },
+                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = navMesh.Count, NavMeshBuilt = built, Placed = found.placed },
             };
         }
+
+        internal static string PlacedNote(ProbeOutdoorPlacement.Counts placed, ProbeOutdoorSettings settings) =>
+            (settings.EdgeSpacing > 0f
+                ? $"Probes where the light changes, about {settings.EdgeSpacing:0.#} m apart on each side: {placed.CoverEdges} at the edge of what is overhead, "
+                    + $"{placed.Entrances} by the ways into rooms. "
+                : "The light's changes not looked for. ")
+            + $"At most {settings.MaxSpacing:0.#} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between.";
 
         // What a run reads from the scene: the zones' region, the geometry and the colliders in it.
         private sealed class Captured

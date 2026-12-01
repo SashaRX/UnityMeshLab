@@ -129,7 +129,7 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
-        // Ground 37 m wide (a collider alone, under no room) and a hut 6 m wide filed as a room, standing on a node of the lattice.
+        // Ground 37 m wide (a collider alone, under no room) and a hut 6 m wide filed as a room, in the middle of it.
         // Neither has an edge on a column's centre line.
         private GameObject _ground;
 
@@ -178,15 +178,15 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsNotNull(result.Outdoor);
                 CollectionAssert.AreEqual(new[] { "Area_Hut" }, result.Outdoor.Scope.InteriorNames);
                 StringAssert.Contains("under no room", result.Outdoor.Scope.From);
-                // A node every 8 m, six by six with the ground's rim; the one under the hut moves out to the ground beside it.
-                // A low and a high probe each, and none in the room's box.
+                // No lattice: the rim of the ground, the hut's walls and the open ground between get a pair at most 12 m apart, a
+                // low and a high probe each, and none in the room's box.
                 var accepted = result.Accepted.ToList();
                 Assert.IsTrue(accepted.All(candidate => ProbeResultSummary.RoleOf(candidate.purpose) == ProbeRole.Outdoor));
                 var inside = hut;
                 inside.Expand(.01f);
                 Assert.IsFalse(accepted.Any(candidate => inside.Contains(candidate.position)));
                 float ground = World.MultiplyPoint3x4(Vector3.zero).y;
-                Assert.AreEqual(72, accepted.Count(candidate => candidate.position.y < ground + 3f));
+                Assert.That(accepted.Count(candidate => candidate.position.y < ground + 3f), Is.InRange(12, 70));
                 Assert.IsNotEmpty(result.Edges);
                 Assert.IsNotEmpty(result.Layout.Notes);
                 Assert.IsNotNull(ProbeResultSummary.Unchecked(result));
@@ -239,7 +239,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 StringAssert.Contains("under no room", scope.From);
                 var accepted = run.Result.Accepted.ToList();
                 float floor = World.MultiplyPoint3x4(Vector3.zero).y;
-                Assert.Greater(accepted.Count(candidate => candidate.position.y < floor + 3f), 60);
+                Assert.Greater(accepted.Count(candidate => candidate.position.y < floor + 3f), 10);
                 hut.Expand(.01f);
                 other.Expand(.01f);
                 Assert.IsFalse(accepted.Any(candidate => hut.Contains(candidate.position) || other.Contains(candidate.position)));
@@ -262,7 +262,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 StringAssert.Contains("selected", scope.From);
                 Assert.IsEmpty(scope.InteriorNames);
                 Assert.AreEqual(hut.size.x, scope.Region.size.x, .01f);
-                // The hut's roof is the only ground of the region: the node over it gets its probes.
+                // The hut's roof is the only ground of the region, 6 m wide: one place on it gets its probes.
                 Assert.AreEqual(2, run.Result.Accepted.Count());
                 Assert.IsTrue(run.Result.Accepted.All(candidate => candidate.position.y > hut.max.y));
             }
@@ -289,7 +289,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 var scope = run.Result.Outdoor.Scope;
                 StringAssert.Contains("street areas", scope.From);
                 CollectionAssert.AreEqual(new[] { "Area_Hut" }, scope.InteriorNames);
-                Assert.Greater(run.Result.Accepted.Count(), 60);
+                Assert.Greater(run.Result.Accepted.Count(), 10);
                 hut.Expand(.01f);
                 Assert.IsFalse(run.Result.Accepted.Any(candidate => hut.Contains(candidate.position)));
             }

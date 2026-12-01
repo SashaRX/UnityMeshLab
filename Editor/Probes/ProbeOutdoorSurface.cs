@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using UnityEngine;
 
@@ -30,25 +31,30 @@ namespace SashaRX.UnityMeshLab
         public bool BuildNavMesh = true;
         public long MaxColumns = 4_000_000;
 
-        // The base lattice: one node every GridStep, a probe low over the ground and one above it.
-        public float GridStep = 8f;
+        // Every place gets a probe low over the ground and one above it (ProbeOutdoorPlacement). No probe of the open ground
+        // is further than this from the next one of its level; the open ground between the places where the light changes
+        // gets no more.
+        public float MaxSpacing = 12f;
         public float LowHeight = .5f;
         public float HighHeight = 2.5f;
         public float MinClearance = .15f;
         // The two probes of a node closer than this (under a low ceiling) are one probe.
         public float MinLayerGap = .5f;
-        // Floors of one lattice cell more than this over the lowest of their level start the next level (a bridge over a
-        // road, the top of a ramp): each level gets its own probes.
+        // Neighbouring floors further apart in height than this are two levels (a bridge over a road, the top of a wall by
+        // a ramp): each level gets its own probes.
         public float LevelGap = 2f;
-
-        // Refinement: a finer lattice only where the light changes, at the edge of what is overhead and by the ways into the
-        // rooms. Metres between its nodes; 0 leaves the base lattice alone.
-        public float RefineStep = 4f;
+        // Where the light changes (the edge of what is overhead, the ways into the rooms): metres between the probes along
+        // it, on each side. 0: the light's changes are not looked for, the open ground gets MaxSpacing alone.
+        public float EdgeSpacing = 6f;
         // What is overhead within this height shades the place under it: a canopy, an arcade, a balcony, a bridge. Higher
-        // things (a tall facade's cornice, a crane) shade softly and are left to the base lattice.
+        // things (a tall facade's cornice, a crane) shade softly and are left to the open ground's probes.
         public float CoverHeight = 8f;
-        // A refinement probe closer than this to a probe already there is left out.
-        public float RefineSpacing = 2f;
+        // Cover in specks is no shade of its own (a lamp's head, the gaps of a tree's crown, a wire): a covered piece smaller
+        // than this, in square metres, or narrower than three columns counts as under the sky, and a piece of sky that small
+        // within cover as covered. 0: every speck counts.
+        public float MinCoverArea = 6f;
+        // A place a model stands on gives its probes to the nearest free place within this.
+        public float PlaceReach = 1f;
 
         public ProbeOutdoorSettings Copy() => (ProbeOutdoorSettings)MemberwiseClone();
     }
@@ -145,8 +151,50 @@ namespace SashaRX.UnityMeshLab
             return surface;
         }
 
+        // Whether probes can go on a place: reachable and outside the rooms.
+        public static bool Open(ProbeOutdoorSpan span) => span.reachable && !span.interior;
+
+        // The open place of a column nearest in height to `floor`, within `gap`; -1 when there is none.
+        public int OpenAtLevel(int column, float floor, float gap)
+        {
+            int best = -1;
+            float bestRise = gap;
+            for (int i = Start[column]; i < Start[column + 1]; i++)
+            {
+                float rise = Mathf.Abs(Spans[i].floor - floor);
+                if (Open(Spans[i]) && rise <= bestRise)
+                {
+                    bestRise = rise;
+                    best = i;
+                }
+            }
+            return best;
+        }
+
+        // The open places of the four neighbouring columns at the level of `span`, -1 where a column has none (or the region
+        // ends there).
+        public void Neighbours(int span, int column, float gap, int[] next)
+        {
+            int x = column % SizeX, z = column / SizeX;
+            float floor = Spans[span].floor;
+            next[0] = x > 0 ? OpenAtLevel(column - 1, floor, gap) : -1;
+            next[1] = x < SizeX - 1 ? OpenAtLevel(column + 1, floor, gap) : -1;
+            next[2] = z > 0 ? OpenAtLevel(column - SizeX, floor, gap) : -1;
+            next[3] = z < SizeZ - 1 ? OpenAtLevel(column + SizeX, floor, gap) : -1;
+        }
+
+        public int[] ColumnOfSpans()
+        {
+            var columnOf = new int[Spans.Length];
+            for (int column = 0; column < ColumnCount; column++)
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                    columnOf[i] = column;
+            return columnOf;
+        }
+
         // Marks what has something overhead: the colliders' own ceiling, or anything seen (geometry; null: the colliders alone)
-        // straight up within the cover height. Only where probes can go: reachable and outside the rooms.
+        // straight up within the cover height. Only where probes can go: reachable and outside the rooms. Cover in specks is
+        // then taken as sky, and sky in specks within cover as covered (MinCoverArea).
         public void MarkCover(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
             for (int column = 0; column < ColumnCount; column++)
@@ -163,6 +211,66 @@ namespace SashaRX.UnityMeshLab
                         || (geometry != null && geometry.Ray(center, Vector3.up, settings.CoverHeight, out _));
                 }
             }
+            int least = Mathf.CeilToInt(settings.MinCoverArea / (ColumnSize * ColumnSize));
+            if (least <= 1)
+                return;
+            var columnOf = ColumnOfSpans();
+            int specks = FlipSpecks(columnOf, true, least, settings.LevelGap, cancel);
+            int holes = FlipSpecks(columnOf, false, least, settings.LevelGap, cancel);
+            if (specks + holes > 0)
+                Notes.Add($"Cover in specks (a lamp, a wire, the gaps of a crown) smaller than {settings.MinCoverArea:0.#} m² or narrower than "
+                    + $"{ColumnSize * 3f:0.#} m: {specks} pieces taken as sky, {holes} pieces of sky within cover taken as covered.");
+        }
+
+        // The pieces of open places on one side (`covered`), joined over neighbours of a level, that are smaller than `least`
+        // places, or (for cover) have no place all of whose neighbours are in the piece, change sides. The pieces changed.
+        private int FlipSpecks(int[] columnOf, bool covered, int least, float gap, CancellationToken cancel)
+        {
+            var seen = new bool[Spans.Length];
+            var piece = new List<int>();
+            int flipped = 0;
+            for (int first = 0; first < Spans.Length; first++)
+            {
+                if ((first & 0xFFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                if (seen[first] || !Open(Spans[first]) || Spans[first].covered != covered)
+                    continue;
+                bool core = Piece(columnOf, first, covered, gap, seen, piece);
+                if (piece.Count >= least && (core || !covered))
+                    continue;
+                foreach (int span in piece)
+                    Spans[span].covered = !covered;
+                flipped++;
+            }
+            return flipped;
+        }
+
+        // The piece `first` is in, into `piece`; whether one of its places has all four neighbours in it.
+        private bool Piece(int[] columnOf, int first, bool covered, float gap, bool[] seen, List<int> piece)
+        {
+            var queue = new Queue<int>();
+            var next = new int[4];
+            piece.Clear();
+            seen[first] = true;
+            queue.Enqueue(first);
+            bool core = false;
+            while (queue.Count > 0)
+            {
+                int span = queue.Dequeue();
+                piece.Add(span);
+                Neighbours(span, columnOf[span], gap, next);
+                int inside = 0;
+                foreach (int other in next.Where(other => other >= 0 && Spans[other].covered == covered))
+                {
+                    inside++;
+                    if (seen[other])
+                        continue;
+                    seen[other] = true;
+                    queue.Enqueue(other);
+                }
+                core |= inside == 4;
+            }
+            return core;
         }
 
         // A doorstep: a reachable place outside the rooms with a step to a reachable, roofed place inside one. The roof tells a
