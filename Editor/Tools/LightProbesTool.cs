@@ -485,23 +485,6 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                using (new EditorGUI.DisabledScope(running || state.zones.Count == 0))
-                {
-                    if (GUILayout.Button(new GUIContent("Calculate", "Calculate the ticked rooms. The scene is not changed."), EditorStyles.toolbarButton))
-                        Later(StartRun);
-                }
-                using (new EditorGUI.DisabledScope(running))
-                {
-                    if (GUILayout.Button(new GUIContent(OpenSpaceLabel(), "Calculate the probes of the open space: a lattice over the ground the player can stand on, outside the "
-                        + "rooms. Its ground is taken from, in this order: the objects selected in the Hierarchy; else the Street areas (step 1); else every collider "
-                        + "outside the rooms. The button says which. The scene is not changed."), EditorStyles.toolbarButton))
-                        Later(StartOutdoorRun);
-                }
-                using (new EditorGUI.DisabledScope(!running))
-                {
-                    if (GUILayout.Button(new GUIContent("Cancel", "Stop the calculation."), EditorStyles.toolbarButton))
-                        run.Cancel();
-                }
                 GUILayout.FlexibleSpace();
                 EditorGUI.BeginChangeCheck();
                 state.showInScene = GUILayout.Toggle(state.showInScene, new GUIContent("Show in Scene", "Draw the result or the draft in the Scene view. Click a probe there to see why it is where it is."),
@@ -512,16 +495,66 @@ namespace SashaRX.UnityMeshLab
                         EditorStyles.toolbarButton))
                     SettingsService.OpenProjectSettings("Project/Mesh Lab");
             }
+            DrawActions(running);
         }
 
-        // One line: the run's progress, else the last result or error.
+        static GUIStyle bigButton;
+        static GUIStyle BigButton => bigButton ??= new GUIStyle(GUI.skin.button) { fontSize = 13, fontStyle = FontStyle.Bold, fixedHeight = 30f };
+        static readonly Color CalculateColor = new Color(.35f, .75f, 1f);
+
+        // The two calculations as large buttons; while one runs, its progress bar and Cancel in their place.
+        void DrawActions(bool running)
+        {
+            if (running)
+            {
+                var bar = GUILayoutUtility.GetRect(0f, 30f, GUILayout.ExpandWidth(true));
+                float cancel = 80f;
+                var barRect = new Rect(bar.x + 4f, bar.y + 2f, bar.width - cancel - 12f, bar.height - 4f);
+                float progress = run.Progress;
+                // Rooms in one grid and the open space count no rooms: the bar sweeps to show the run is alive.
+                float shown = progress >= 0f ? progress : (float)(EditorApplication.timeSinceStartup * .5 % 1.0);
+                EditorGUI.ProgressBar(barRect, shown, RunLine());
+                if (GUI.Button(new Rect(barRect.xMax + 4f, barRect.y, cancel, barRect.height), new GUIContent("Cancel", "Stop the calculation")))
+                    run.Cancel();
+                return;
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                var background = GUI.backgroundColor;
+                using (new EditorGUI.DisabledScope(state.zones.Count == 0))
+                {
+                    GUI.backgroundColor = CalculateColor;
+                    string rooms = state.zones.Count == 0 ? "tick rooms below" : MeshValidation.Plural(state.zones.Count, "room", "rooms");
+                    if (GUILayout.Button(new GUIContent($"Calculate ({rooms})", "Calculate the probes of the ticked rooms. The scene is not changed."), BigButton))
+                        Later(StartRun);
+                    GUI.backgroundColor = background;
+                }
+                if (GUILayout.Button(new GUIContent(OpenSpaceLabel(), "Calculate the probes of the open space: a lattice over the ground the player can stand on, outside the "
+                    + "rooms. Its ground is taken from, in this order: the objects selected in the Hierarchy; else the Street areas (step 1); else every collider "
+                    + "outside the rooms. The button says which. The scene is not changed."), BigButton, GUILayout.MaxWidth(260f)))
+                    Later(StartOutdoorRun);
+            }
+        }
+
+        // What the bar of a running calculation says: short, so a narrow tab does not cut it; the stage is on its own line below.
+        string RunLine()
+        {
+            string where = string.IsNullOrEmpty(run.Room) ? "Calculating" : char.ToUpperInvariant(run.Room[0]) + run.Room.Substring(1);
+            int name = where.IndexOf(" (", StringComparison.Ordinal);
+            if (name > 0)
+                where = where.Substring(0, name);
+            string percent = run.Progress >= 0f ? $"{run.Progress * 100f:0}%, " : "";
+            return $"{where} ({percent}{run.Seconds:0} s)";
+        }
+
+        // The last result or error; while a run goes on, the room and the stage it is at (the bar above counts).
         void DrawStatus(bool running)
         {
             if (running)
             {
-                string room = string.IsNullOrEmpty(run.Room) ? "" : " " + run.Room;
+                string room = string.IsNullOrEmpty(run.Room) ? "" : run.Room + ": ";
                 string stage = string.IsNullOrEmpty(run.Stage) ? "preparing" : run.Stage;
-                EditorGUILayout.HelpBox($"Calculating{room}: {stage}, {run.Seconds:0} s. The editor is not blocked; Cancel stops it.", MessageType.None);
+                EditorGUILayout.LabelField($"{room}{stage}. The editor is not blocked; Cancel stops it.", EditorStyles.wordWrappedMiniLabel);
             }
             else if (!string.IsNullOrEmpty(status))
                 EditorGUILayout.HelpBox(status, statusIsError ? MessageType.Error : MessageType.None);
