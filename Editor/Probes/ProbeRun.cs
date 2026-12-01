@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
@@ -227,31 +226,39 @@ namespace SashaRX.UnityMeshLab
         }
 
         // How far into one calculation a stage is: the stages run in this order, the space analysis and the layout's passes
-        // taking most of the time.
+        // taking most of the time. Each table: the stage's first words and its share.
+        private static readonly (string stage, float share)[] RoomStages =
+        {
+            ("reading", .02f), ("triangles", .05f), ("the room's triangles", .05f), ("space", .15f), ("the room's space", .15f),
+            ("candidates", .45f), ("Use points", .5f), ("coverage and leaks", .6f), ("Final check", .95f),
+        };
+        private static readonly (string stage, float share)[] OpenSpaceStages =
+        {
+            ("reading", .02f), ("a NavMesh", .1f), ("triangles", .25f), ("the ground", .35f), ("the lattice", .6f), ("probes where", .7f), ("links", .9f),
+        };
+
         internal static float StageShare(string stage, bool openSpace)
         {
             if (string.IsNullOrEmpty(stage))
                 return 0f;
+            foreach (var (start, share) in openSpace ? OpenSpaceStages : RoomStages)
+                if (stage.StartsWith(start, StringComparison.Ordinal))
+                    return share;
             if (openSpace)
-            {
-                if (stage.StartsWith("reading", StringComparison.Ordinal)) return .02f;
-                if (stage.StartsWith("a NavMesh", StringComparison.Ordinal)) return .1f;
-                if (stage.StartsWith("triangles", StringComparison.Ordinal)) return .25f;
-                if (stage.StartsWith("the ground", StringComparison.Ordinal)) return .35f;
-                if (stage.StartsWith("the lattice", StringComparison.Ordinal)) return .6f;
-                if (stage.StartsWith("probes where", StringComparison.Ordinal)) return .7f;
-                return stage.StartsWith("links", StringComparison.Ordinal) ? .9f : 0f;
-            }
-            if (stage.StartsWith("reading", StringComparison.Ordinal)) return .02f;
-            if (stage.StartsWith("triangles", StringComparison.Ordinal) || stage.StartsWith("the room's triangles", StringComparison.Ordinal)) return .05f;
-            if (stage.StartsWith("space", StringComparison.Ordinal) || stage.StartsWith("the room's space", StringComparison.Ordinal)) return .15f;
-            if (stage.StartsWith("candidates", StringComparison.Ordinal)) return .45f;
-            if (stage.StartsWith("Use points", StringComparison.Ordinal)) return .5f;
-            var pass = Regex.Match(stage, @"pass (\d+)");
-            if (stage.StartsWith("Coverage", StringComparison.Ordinal) && pass.Success)
-                return .55f + .05f * Mathf.Min(int.Parse(pass.Groups[1].Value), 6);
-            if (stage.StartsWith("coverage and leaks", StringComparison.Ordinal)) return .6f;
-            return stage.StartsWith("Final check", StringComparison.Ordinal) ? .95f : .88f;
+                return 0f;
+            // "Coverage and isolation, pass N: …": the layout's passes, a few at most.
+            if (stage.StartsWith("Coverage", StringComparison.Ordinal))
+                return .55f + .05f * Mathf.Min(PassNumber(stage), 6);
+            return .88f;
+        }
+
+        private static int PassNumber(string stage)
+        {
+            int at = stage.IndexOf("pass ", StringComparison.Ordinal);
+            int number = 0;
+            for (int i = at < 0 ? stage.Length : at + 5; i < stage.Length && char.IsDigit(stage[i]); i++)
+                number = number * 10 + (stage[i] - '0');
+            return number;
         }
 
         internal const float FirstPassShare = .7f, AssemblyShare = .2f;
