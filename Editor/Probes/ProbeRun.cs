@@ -202,6 +202,20 @@ namespace SashaRX.UnityMeshLab
         public string Stage => Finished ? null : _stage;
         // Which room of how many, while the rooms go one at a time.
         public string Room { get; private set; }
+        // How far a room-by-room run has got, 0 to 1 (the first pass is most of it: each room alone, then each again against the
+        // assembled set, then a quick final check); -1 while the run has no rooms to count (rooms in one grid, the open space).
+        public float Progress { get; private set; } = -1f;
+        internal const float FirstPassShare = .7f, AssemblyShare = .2f;
+        internal static float PassProgress(int pass, int room, int rooms)
+        {
+            float within = rooms > 0 ? Mathf.Clamp01((float)room / rooms) : 0f;
+            switch (pass)
+            {
+                case 0: return within * FirstPassShare;
+                case 1: return FirstPassShare + within * AssemblyShare;
+                default: return FirstPassShare + AssemblyShare + within * (1f - FirstPassShare - AssemblyShare);
+            }
+        }
         public double Seconds => _watch.Elapsed.TotalSeconds;
         public bool Finished { get; private set; }
         public bool Cancelled { get; private set; }
@@ -564,6 +578,7 @@ namespace SashaRX.UnityMeshLab
                 for (int i = 0; i < _zones.Length && !stopped; i++)
                 {
                     Room = $"room {i + 1} of {_zones.Length} ({_zones[i]})";
+                    Progress = PassProgress(0, i, _zones.Length);
                     var run = new ZoneRun();
                     Exception failure = null;
                     foreach (string step in Guarded(Calculate(new[] { _zones[i] }, run), exception => failure = exception))
@@ -652,6 +667,7 @@ namespace SashaRX.UnityMeshLab
             {
                 string zone = rooms[i].Zone;
                 Room = $"assembly: room {i + 1} of {rooms.Count} ({zone})";
+                Progress = PassProgress(1, i, rooms.Count);
                 yield return "reading the room's geometry";
                 token.ThrowIfCancellationRequested();
                 var scene = Capture(new[] { zone });
@@ -679,6 +695,7 @@ namespace SashaRX.UnityMeshLab
             {
                 string zone = rooms[i].Zone;
                 Room = $"final check: room {i + 1} of {rooms.Count} ({zone})";
+                Progress = PassProgress(2, i, rooms.Count);
                 yield return "the room's triangles";
                 token.ThrowIfCancellationRequested();
                 var scene = Capture(new[] { zone });
