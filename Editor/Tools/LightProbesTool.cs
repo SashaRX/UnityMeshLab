@@ -281,6 +281,18 @@ namespace SashaRX.UnityMeshLab
         // The open space of the scene: the selected objects' colliders make the region, or every collider outside the rooms.
         void StartOutdoorRun() => StartOutdoorRun(-1);
 
+        // What the toolbar's Open Space takes its ground from right now: a selection wins over the street areas, and nothing
+        // selected and no street means the whole scene outside the rooms.
+        string OpenSpaceLabel()
+        {
+            var scene = SceneManager.GetActiveScene();
+            int selected = Selection.transforms.Count(transform => transform.gameObject.scene == scene);
+            if (selected > 0)
+                return $"Open Space: selection ({selected})";
+            var scope = AreaScope();
+            return scope.HasStreets ? "Open Space: streets" : "Open Space: outside rooms";
+        }
+
         // street: the index of the one street area to calculate, -1 for every street (or the selection).
         void StartOutdoorRun(int street)
         {
@@ -466,9 +478,9 @@ namespace SashaRX.UnityMeshLab
                 }
                 using (new EditorGUI.DisabledScope(running))
                 {
-                    if (GUILayout.Button(new GUIContent("Open Space", "Calculate the probes of the open space: a lattice over the ground the player can stand on, outside the rooms. "
-                        + "The region is the box around the colliders of the objects selected in the Hierarchy, or around every collider outside the rooms when nothing is selected. "
-                        + "The scene is not changed."), EditorStyles.toolbarButton))
+                    if (GUILayout.Button(new GUIContent(OpenSpaceLabel(), "Calculate the probes of the open space: a lattice over the ground the player can stand on, outside the "
+                        + "rooms. Its ground is taken from, in this order: the objects selected in the Hierarchy; else the Street areas (step 1); else every collider "
+                        + "outside the rooms. The button says which. The scene is not changed."), EditorStyles.toolbarButton))
                         Later(StartOutdoorRun);
                 }
                 using (new EditorGUI.DisabledScope(!running))

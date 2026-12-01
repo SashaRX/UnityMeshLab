@@ -248,7 +248,8 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < area.objects.Count; i++)
             {
                 var item = area.objects[i];
-                bool found = ProbeAreaSet.Find(scene, item) != null;
+                var picked = ProbeAreaSet.Find(scene, item);
+                bool found = picked != null;
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     EditorGUILayout.LabelField(new GUIContent((found ? "" : "missing: ") + item.path, item.path), found ? EditorStyles.miniLabel : EditorStyles.boldLabel);
@@ -258,6 +259,11 @@ namespace SashaRX.UnityMeshLab
                         return true;
                     }
                 }
+                // A street is the ground outside: an object filed under a room is most likely picked by mistake.
+                var room = found && area.kind == ProbeAreaKind.Street ? ProjectRules.ZoneRootOf(picked) : null;
+                if (room != null)
+                    EditorGUILayout.HelpBox($"It lies in the room {room.name}: a street is the ground outside (roads, yards, terrain, roofs one walks on). "
+                        + "Its room's box still keeps the open space's probes out.", MessageType.Warning);
             }
             return changed;
         }
