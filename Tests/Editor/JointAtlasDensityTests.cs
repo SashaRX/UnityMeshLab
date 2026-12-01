@@ -433,6 +433,28 @@ namespace SashaRX.UnityMeshLab.Tests
             return gap;
         }
 
+        [Test]
+        public void ClosedShellCollapsedToAPoint_GetsAnArea()
+        {
+            // A closed cube whose UV0 is one point: ARAP has no boundary to start from.
+            var positions = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(1, 1, 0), new Vector3(0, 1, 0),
+                new Vector3(0, 0, 1), new Vector3(1, 0, 1), new Vector3(1, 1, 1), new Vector3(0, 1, 1)
+            };
+            var triangles = new[]
+            {
+                0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+                2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 0, 4, 7, 0, 7, 3
+            };
+            var point = Enumerable.Repeat(new Vector2(.3f, .3f), positions.Length).ToArray();
+            var shells = UvShellExtractor.Extract(point, triangles);
+            Assert.That(shells.Count, Is.EqualTo(1));
+            var uv = Flatten(point);
+            XatlasRepack.ReparameterizeStretchedShells(RepackOptions.Default, shells, triangles, positions, uv);
+            Assert.That(UvArea(uv, triangles), Is.GreaterThan(.5));
+        }
+
         static float[] Flatten(Vector2[] uv) => uv.SelectMany(p => new[] { p.x, p.y }).ToArray();
 
         static double UvArea(float[] uv, int[] tris)

@@ -1540,6 +1540,7 @@ namespace SashaRX.UnityMeshLab
                     else skipped++;
                 }
                 else if (RecoverBoundaryBevel(shell, tris, positions, uvFlat, token)) converged++;
+                else if (ProjectCollapsedShell(shell, tris, positions, uvFlat)) converged++;
                 else
                     skipped++;
             }
@@ -1556,6 +1557,91 @@ namespace SashaRX.UnityMeshLab
             if (stretchedFound > 0)
                 UvtLog.Info(UvtLog.Category.Repack,
                     $"[Repack] ARAP: reparameterized {converged}/{stretchedFound} stretched shells (L²>{opts.stretchThreshold:F2} or local metric failure, skipped {skipped})");
+        }
+
+        /// <summary>
+        /// Gives a shell whose UV0 is collapsed (to a point or a line: no UV area while its faces
+        /// have 3D area) the projection of its vertices onto the plane of its two longest
+        /// principal axes, when ARAP and the bevel recovery could not unwrap it (a closed shell
+        /// has no boundary for ARAP's fallback). Folded faces overlap within the shell, which a
+        /// lightmap survives; a shell at one point gets no texel at all, and the LODs that take
+        /// their UV2 from it collapse with it.
+        /// </summary>
+        internal static bool ProjectCollapsedShell(UvShell shell, int[] tris, Vector3[] positions, float[] uvFlat)
+        {
+            if (shell?.faceIndices == null || shell.vertexIndices == null || shell.vertexIndices.Count < 3) return false;
+            ShellAreas(shell, tris, positions, uvFlat, out double area3D, out double areaUv);
+            // Collapsed: under a millionth of the UV area a shell of this 3D area would take at
+            // its own size. Any other shell keeps the layout ARAP declined to change.
+            if (!(area3D > 1e-12) || areaUv > area3D * 1e-6) return false;
+            var vertices = shell.vertexIndices.Where(v => (uint)v < (uint)positions.Length && (uint)(v * 2 + 1) < (uint)uvFlat.Length).ToList();
+            if (vertices.Count < 3) return false;
+            PrincipalPlane(vertices, positions, out Vector3 centre, out Vector3 axisU, out Vector3 axisV);
+            if (axisU == Vector3.zero || axisV == Vector3.zero) return false;
+            foreach (int v in vertices)
+            {
+                Vector3 d = positions[v] - centre;
+                uvFlat[v * 2] = Vector3.Dot(d, axisU);
+                uvFlat[v * 2 + 1] = Vector3.Dot(d, axisV);
+            }
+            UvtLog.Verbose(UvtLog.Category.Repack,
+                $"[Repack] Collapsed shell ({shell.faceIndices.Count} faces, 3D area {area3D:G3}) projected onto its principal plane");
+            return true;
+        }
+
+        /// <summary>A shell's 3D area and its area in <paramref name="uvFlat"/>.</summary>
+        static void ShellAreas(UvShell shell, int[] tris, Vector3[] positions, float[] uvFlat, out double area3D, out double areaUv)
+        {
+            area3D = 0;
+            areaUv = 0;
+            foreach (int f in shell.faceIndices)
+            {
+                int t = f * 3;
+                if ((uint)(t + 2) >= (uint)tris.Length) continue;
+                int a = tris[t], b = tris[t + 1], c = tris[t + 2];
+                if ((uint)a >= (uint)positions.Length || (uint)b >= (uint)positions.Length || (uint)c >= (uint)positions.Length ||
+                    (uint)(a * 2 + 1) >= (uint)uvFlat.Length || (uint)(b * 2 + 1) >= (uint)uvFlat.Length ||
+                    (uint)(c * 2 + 1) >= (uint)uvFlat.Length) continue;
+                area3D += Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]).magnitude * .5;
+                areaUv += Math.Abs(((double)uvFlat[b * 2] - uvFlat[a * 2]) * ((double)uvFlat[c * 2 + 1] - uvFlat[a * 2 + 1]) -
+                    ((double)uvFlat[c * 2] - uvFlat[a * 2]) * ((double)uvFlat[b * 2 + 1] - uvFlat[a * 2 + 1])) * .5;
+            }
+        }
+
+        /// <summary>The centroid of some vertices and the two longest axes of their spread (power iteration on the covariance).</summary>
+        static void PrincipalPlane(List<int> vertices, Vector3[] positions, out Vector3 centre, out Vector3 axisU, out Vector3 axisV)
+        {
+            var sum = Vector3.zero;
+            foreach (int v in vertices) sum += positions[v];
+            centre = sum / vertices.Count;
+            var cov = new double[3, 3];
+            foreach (int v in vertices)
+            {
+                Vector3 d = positions[v] - centre;
+                for (int i = 0; i < 3; i++)
+                    for (int j = 0; j < 3; j++)
+                        cov[i, j] += (double)d[i] * d[j];
+            }
+            axisU = DominantAxis(cov, Vector3.zero);
+            axisV = DominantAxis(cov, axisU);
+        }
+
+        /// <summary>The covariance's dominant direction, orthogonal to <paramref name="excluded"/> when that is set; zero when there is none.</summary>
+        static Vector3 DominantAxis(double[,] cov, Vector3 excluded)
+        {
+            var x = new Vector3(.577f, .577f, .577f) + new Vector3(.1f, .2f, .3f);
+            for (int iteration = 0; iteration < 64; iteration++)
+            {
+                if (excluded != Vector3.zero) x -= Vector3.Dot(x, excluded) * excluded;
+                var y = new Vector3(
+                    (float)(cov[0, 0] * x.x + cov[0, 1] * x.y + cov[0, 2] * x.z),
+                    (float)(cov[1, 0] * x.x + cov[1, 1] * x.y + cov[1, 2] * x.z),
+                    (float)(cov[2, 0] * x.x + cov[2, 1] * x.y + cov[2, 2] * x.z));
+                if (excluded != Vector3.zero) y -= Vector3.Dot(y, excluded) * excluded;
+                if (!(y.sqrMagnitude > 1e-30f)) return Vector3.zero;
+                x = y.normalized;
+            }
+            return x;
         }
 
         /// <summary>Publishes a complete bevel candidate only after chart metric/contact checks and the final cancellation check.</summary>
