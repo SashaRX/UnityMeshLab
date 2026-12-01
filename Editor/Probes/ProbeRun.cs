@@ -709,6 +709,7 @@ namespace SashaRX.UnityMeshLab
                 refined.Final.Add(ProbeLayout.MeasureAt(own.Points, geometry, scene.Snapshot.Sources, own.DoorLeaves, refined.Candidates, layoutSettings, _tetrahedralize));
             }
             token.ThrowIfCancellationRequested();
+            Progress = PassProgress(2, rooms.Count, rooms.Count);
         }
 
         // The report of a room-by-room run: the final measurement of each room where pass 3 ran, else the room's own (marked).

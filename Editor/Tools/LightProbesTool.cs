@@ -532,20 +532,26 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // What the bar of a running calculation says.
+        // What the bar of a running calculation says: short, so a narrow tab does not cut it; the stage is on its own line below.
         string RunLine()
         {
             string where = string.IsNullOrEmpty(run.Room) ? "Calculating" : char.ToUpperInvariant(run.Room[0]) + run.Room.Substring(1);
-            string stage = string.IsNullOrEmpty(run.Stage) ? "preparing" : run.Stage;
+            int name = where.IndexOf(" (", StringComparison.Ordinal);
+            if (name > 0)
+                where = where.Substring(0, name);
             string percent = run.Progress >= 0f ? $"{run.Progress * 100f:0}%, " : "";
-            return $"{where}: {stage} ({percent}{run.Seconds:0} s)";
+            return $"{where} ({percent}{run.Seconds:0} s)";
         }
 
-        // The last result or error; while a run goes on the bar above says it all.
+        // The last result or error; while a run goes on, the room and the stage it is at (the bar above counts).
         void DrawStatus(bool running)
         {
             if (running)
-                EditorGUILayout.LabelField("The editor is not blocked while it calculates; Cancel stops it.", EditorStyles.centeredGreyMiniLabel);
+            {
+                string room = string.IsNullOrEmpty(run.Room) ? "" : run.Room + ": ";
+                string stage = string.IsNullOrEmpty(run.Stage) ? "preparing" : run.Stage;
+                EditorGUILayout.LabelField($"{room}{stage}. The editor is not blocked; Cancel stops it.", EditorStyles.wordWrappedMiniLabel);
+            }
             else if (!string.IsNullOrEmpty(status))
                 EditorGUILayout.HelpBox(status, statusIsError ? MessageType.Error : MessageType.None);
         }
