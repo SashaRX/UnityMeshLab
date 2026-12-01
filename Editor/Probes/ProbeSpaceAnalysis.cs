@@ -1131,15 +1131,31 @@ namespace SashaRX.UnityMeshLab
         // The candidate of the zone closest to a point in plan; ties broken by index, so the result is deterministic.
         // The candidate cell nearest to `near` in plan, within the largest connected group of the zone's candidate cells. The
         // inside of a closed solid (a column, a closed wardrobe) is hollow on a surface-rasterized grid and passes the same cell
-        // tests, but it is far smaller than the room around it.
+        // tests, but it is far smaller than the room around it. Only cells inside the room's box count: the air over the room's
+        // own ceiling has that ceiling below it, and is often larger than the floor. Inside the box, a floor of the room comes
+        // first, then a floor filed under no room (a landing whose slab is no room's), then any floor; a room whose box holds
+        // none of those falls back to its floor anywhere, as before.
         private int FindSeed(int zone, Vector3 near, Func<int, bool> candidate)
         {
             var grid = Grid;
+            var box = Zones[zone].bounds;
+            box.Expand(grid.CellSize * 4f);
             var cells = new HashSet<int>();
-            for (int index = 0; index < grid.Count; index++)
+            foreach (var pass in new Func<int, bool>[]
             {
-                if (ZoneBelow[index] == zone && candidate(index))
-                    cells.Add(index);
+                index => ZoneBelow[index] == zone && box.Contains(grid.Center(index)),
+                index => ZoneBelow[index] == FloorWithoutZone && box.Contains(grid.Center(index)),
+                index => ZoneBelow[index] >= 0 && box.Contains(grid.Center(index)),
+                index => ZoneBelow[index] == zone,
+            })
+            {
+                for (int index = 0; index < grid.Count; index++)
+                {
+                    if (pass(index) && candidate(index))
+                        cells.Add(index);
+                }
+                if (cells.Count > 0)
+                    break;
             }
 
             int best = -1, bestSize = 0;

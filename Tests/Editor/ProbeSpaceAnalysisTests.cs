@@ -135,6 +135,35 @@ namespace SashaRX.UnityMeshLab.Tests
                 ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Missing" }, scene.WorldBounds(.3f), new ProbeSpaceSettings(), CancellationToken.None));
         }
 
+        // A room under a wider slab with an attic over it: the air on the slab has the room's own ceiling below it and is larger
+        // than the room's floor, but the room starts from its floor, inside its box.
+        [TestCaseSource(nameof(Worlds))]
+        public void RoomUnderALargerSpaceStartsFromItsOwnFloor(Matrix4x4 world)
+        {
+            var scene = new ProbeTestGeometry(world);
+            int low = scene.Source("Area_Low", true, "ShellLow", 8.4f, 3f);
+            int attic = scene.Source("Area_Attic", true, "ShellAttic", 8.4f, 3f);
+            scene.Box(new Vector3(-.2f, -.2f, -.2f), new Vector3(4.2f, 0f, 3.2f), low);
+            scene.Box(new Vector3(-.2f, 0f, -.2f), new Vector3(0f, 2.7f, 3.2f), low);
+            scene.Box(new Vector3(4f, 0f, -.2f), new Vector3(4.2f, 2.7f, 3.2f), low);
+            scene.Box(new Vector3(0f, 0f, -.2f), new Vector3(4f, 2.7f, 0f), low);
+            scene.Box(new Vector3(0f, 0f, 3f), new Vector3(4f, 2.7f, 3.2f), low);
+            // The slab over the room reaches 2 m past its walls on every side.
+            scene.Box(new Vector3(-2.2f, 2.7f, -2.2f), new Vector3(6.2f, 2.9f, 5.2f), low);
+            scene.Box(new Vector3(-2.2f, 2.9f, -2.2f), new Vector3(-2f, 5.5f, 5.2f), attic);
+            scene.Box(new Vector3(6f, 2.9f, -2.2f), new Vector3(6.2f, 5.5f, 5.2f), attic);
+            scene.Box(new Vector3(-2f, 2.9f, -2.2f), new Vector3(6f, 5.5f, -2f), attic);
+            scene.Box(new Vector3(-2f, 2.9f, 5f), new Vector3(6f, 5.5f, 5.2f), attic);
+            scene.Box(new Vector3(-2.2f, 5.5f, -2.2f), new Vector3(6.2f, 5.7f, 5.2f), attic);
+
+            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Low" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 1.5f), ProbeCellStates.Free), "The room's own air");
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, .3f, 1.5f), ProbeCellStates.Reachable), "The room's own floor");
+            Assert.IsFalse(State(analysis, scene, new Vector3(2f, 3.9f, 1.5f), ProbeCellStates.Free), "Not the attic over it");
+        }
+
         // Colliders default to the visible geometry; a test passes a different scene to model invisible walls or pass-through props.
         private static (ProbeTestGeometry scene, ProbeSpaceAnalysis analysis) Analyze(Matrix4x4 world, bool ceilingHole = false, bool closedDoor = false,
             bool partition = false, ProbeSpaceSettings settings = null, bool thresholdGap = false, ProbeTestGeometry colliders = null)

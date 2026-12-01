@@ -112,6 +112,13 @@ namespace SashaRX.UnityMeshLab
                 foreach (var exit in space.Exits)
                     notes.Add((space.Zones[exit.zoneA].name, $"an opening at {exit.bounds.center:F1} into floor filed under no room: probes on this side only; "
                         + "give the part behind it a zone (or an area) to calculate it"));
+                foreach (var zone in space.Zones.Where(zone => zone.selected))
+                {
+                    if (result.Accepted.Count(candidate => candidate.zone == zone.name) >= FewProbes)
+                        continue;
+                    string start = zone.hasFreeSeed && zone.hasReachSeed ? "" : " (no place to start from inside its box: no floor with room over it)";
+                    notes.Add((zone.name, "fewer than four probes: the room cannot be entered or its probes fall outside its box" + start));
+                }
             }
             if (result.Rooms == null)
                 return notes;
