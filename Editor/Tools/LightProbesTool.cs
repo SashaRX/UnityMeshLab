@@ -2058,7 +2058,16 @@ namespace SashaRX.UnityMeshLab
             var shared = new HashSet<string>(names.GroupBy(name => name).Where(group => group.Count() > 1).Select(group => group.Key));
             names = boxes.Select(box => shared.Contains(box.zone.name) && box.zone.parent != null ? $"{box.zone.parent.name}/{box.zone.name}" : box.zone.name).ToList();
             var still = new HashSet<string>(names.GroupBy(name => name).Where(group => group.Count() > 1).Select(group => group.Key));
-            return boxes.Select((box, i) => (still.Contains(names[i]) ? $"{box.zone.gameObject.scene.name}: {names[i]}" : names[i], box.bounds)).ToList();
+            names = boxes.Select((box, i) => still.Contains(names[i]) ? $"{box.zone.gameObject.scene.name}: {names[i]}" : names[i]).ToList();
+            // Two rooms alike in scene, parent and name are still two rooms: the later ones are numbered.
+            var seen = new Dictionary<string, int>();
+            for (int i = 0; i < names.Count; i++)
+            {
+                seen[names[i]] = seen.TryGetValue(names[i], out int count) ? count + 1 : 1;
+                if (seen[names[i]] > 1)
+                    names[i] = $"{names[i]} ({seen[names[i]]})";
+            }
+            return boxes.Select((box, i) => (names[i], box.bounds)).ToList();
         }
 
         void DeleteSelection()
