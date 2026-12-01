@@ -1512,7 +1512,7 @@ namespace SashaRX.UnityMeshLab
                     v => new Vector2(values[v * 2], values[v * 2 + 1]));
                 var before = TransferCandidateQuality.Measure(shell, tris, positions, Coordinates(uvFlat), false);
                 if ((float.IsNaN(l2) || l2 < opts.stretchThreshold) && !before.NeedsRecovery
-                    && before.worstAnisotropy <= 1.25) continue;
+                    && before.worstAnisotropy <= 1.25 && !IsCollapsed(shell, tris, positions, uvFlat)) continue;
                 stretchedFound++;
                 var shellTriIndices = shell.faceIndices?.ToArray() ?? new int[0];
                 if (shellTriIndices.Length == 0) { skipped++; continue; }
@@ -1536,10 +1536,10 @@ namespace SashaRX.UnityMeshLab
                         UvtLog.Verbose(UvtLog.Category.Repack,
                             $"[Repack] ARAP: shell {si} L²={l2:F2}, worst stretch {before.worstAnisotropy:G5} → {after.worstAnisotropy:G5}");
                     }
-                    else if (RecoverBoundaryBevel(shell, tris, positions, uvFlat, token)) converged++;
+                    else if (RecoverWithoutArap(shell, tris, positions, uvFlat, token)) converged++;
                     else skipped++;
                 }
-                else if (RecoverBoundaryBevel(shell, tris, positions, uvFlat, token)) converged++;
+                else if (RecoverWithoutArap(shell, tris, positions, uvFlat, token)) converged++;
                 else
                     skipped++;
             }
@@ -1556,6 +1556,181 @@ namespace SashaRX.UnityMeshLab
             if (stretchedFound > 0)
                 UvtLog.Info(UvtLog.Category.Repack,
                     $"[Repack] ARAP: reparameterized {converged}/{stretchedFound} stretched shells (L²>{opts.stretchThreshold:F2} or local metric failure, skipped {skipped})");
+        }
+
+        // When ARAP gives no better chart: the boundary bevel first, then, for a
+        // shell whose UV0 is collapsed, the projection onto its principal plane.
+        static bool RecoverWithoutArap(UvShell shell, int[] tris, Vector3[] positions, float[] uvFlat,
+            System.Threading.CancellationToken token)
+            => RecoverBoundaryBevel(shell, tris, positions, uvFlat, token)
+               || ProjectCollapsedShell(shell, tris, positions, uvFlat);
+
+        /// <summary>
+        /// Gives a shell whose UV0 is collapsed (to a point or a line: no UV area while its faces
+        /// have 3D area) the projection of its vertices onto the plane of its two longest
+        /// principal axes, when ARAP and the bevel recovery could not unwrap it (a closed shell
+        /// has no boundary for ARAP's fallback). Folded faces overlap within the shell, which a
+        /// lightmap survives; a shell at one point gets no texel at all, and the LODs that take
+        /// their UV2 from it collapse with it.
+        /// </summary>
+        internal static bool ProjectCollapsedShell(UvShell shell, int[] tris, Vector3[] positions, float[] uvFlat)
+        {
+            if (!IsCollapsed(shell, tris, positions, uvFlat)) return false;
+            var vertices = shell.vertexIndices.Where(v => (uint)v < (uint)positions.Length && (uint)(v * 2 + 1) < (uint)uvFlat.Length).ToList();
+            if (vertices.Count < 3) return false;
+            PrincipalPlane(vertices, positions, out double[] centre, out Vector3 axisU, out Vector3 axisV);
+            if (axisU == Vector3.zero || axisV == Vector3.zero) return false;
+            foreach (int v in vertices)
+            {
+                var p = positions[v];
+                double dx = p.x - centre[0], dy = p.y - centre[1], dz = p.z - centre[2];
+                uvFlat[v * 2] = (float)(dx * axisU.x + dy * axisU.y + dz * axisU.z);
+                uvFlat[v * 2 + 1] = (float)(dx * axisV.x + dy * axisV.y + dz * axisV.z);
+            }
+            UvtLog.Verbose(UvtLog.Category.Repack,
+                $"[Repack] Collapsed shell ({shell.faceIndices.Count} faces) projected onto its principal plane");
+            return true;
+        }
+
+        /// <summary>
+        /// Whether a shell's UV0 is collapsed to a point or a line while its faces have 3D area.
+        /// Measured by shape, not size: its UV area against the square of its UV extent is under a
+        /// millionth of the same ratio in 3D. A chart only scaled down (a trim-sheet texel) keeps
+        /// its shape and is left to the density pass.
+        /// </summary>
+        static bool IsCollapsed(UvShell shell, int[] tris, Vector3[] positions, float[] uvFlat)
+        {
+            if (shell?.faceIndices == null || shell.vertexIndices == null || shell.vertexIndices.Count < 3) return false;
+            ShellAreas(shell, tris, positions, uvFlat, out double area3D, out double areaUv);
+            ShellExtents(shell, positions, uvFlat, out double extent3D, out double extentUv);
+            // No 3D area for its size: nothing to project. Relative, so a tiny model's shell counts.
+            if (!(extent3D > 0) || !(area3D > extent3D * extent3D * 1e-12)) return false;
+            if (!(extentUv > 0)) return true;
+            return areaUv / (extentUv * extentUv) <= area3D / (extent3D * extent3D) * 1e-6;
+        }
+
+        /// <summary>The diagonal of a shell's bounding box in 3D and in <paramref name="uvFlat"/>.</summary>
+        static void ShellExtents(UvShell shell, Vector3[] positions, float[] uvFlat, out double extent3D, out double extentUv)
+        {
+            var min3 = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+            var max3 = -min3;
+            double minU = double.MaxValue, minV = double.MaxValue, maxU = double.MinValue, maxV = double.MinValue;
+            foreach (int v in shell.vertexIndices)
+            {
+                if ((uint)v >= (uint)positions.Length || (uint)(v * 2 + 1) >= (uint)uvFlat.Length) continue;
+                min3 = Vector3.Min(min3, positions[v]);
+                max3 = Vector3.Max(max3, positions[v]);
+                minU = Math.Min(minU, uvFlat[v * 2]); maxU = Math.Max(maxU, uvFlat[v * 2]);
+                minV = Math.Min(minV, uvFlat[v * 2 + 1]); maxV = Math.Max(maxV, uvFlat[v * 2 + 1]);
+            }
+            extent3D = maxU >= minU ? (max3 - min3).magnitude : 0;
+            extentUv = maxU >= minU ? Math.Sqrt((maxU - minU) * (maxU - minU) + (maxV - minV) * (maxV - minV)) : 0;
+        }
+
+        /// <summary>A shell's 3D area and its area in <paramref name="uvFlat"/>.</summary>
+        static void ShellAreas(UvShell shell, int[] tris, Vector3[] positions, float[] uvFlat, out double area3D, out double areaUv)
+        {
+            area3D = 0;
+            areaUv = 0;
+            foreach (int f in shell.faceIndices)
+            {
+                int t = f * 3;
+                if ((uint)(t + 2) >= (uint)tris.Length) continue;
+                int a = tris[t], b = tris[t + 1], c = tris[t + 2];
+                if ((uint)a >= (uint)positions.Length || (uint)b >= (uint)positions.Length || (uint)c >= (uint)positions.Length ||
+                    (uint)(a * 2 + 1) >= (uint)uvFlat.Length || (uint)(b * 2 + 1) >= (uint)uvFlat.Length ||
+                    (uint)(c * 2 + 1) >= (uint)uvFlat.Length) continue;
+                area3D += Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]).magnitude * .5;
+                areaUv += Math.Abs(((double)uvFlat[b * 2] - uvFlat[a * 2]) * ((double)uvFlat[c * 2 + 1] - uvFlat[a * 2 + 1]) -
+                    ((double)uvFlat[c * 2] - uvFlat[a * 2]) * ((double)uvFlat[b * 2 + 1] - uvFlat[a * 2 + 1])) * .5;
+            }
+        }
+
+        /// <summary>The centroid of some vertices and the two longest axes of their spread (eigenvectors of the covariance).</summary>
+        static void PrincipalPlane(List<int> vertices, Vector3[] positions, out double[] centre, out Vector3 axisU, out Vector3 axisV)
+        {
+            // A small shell far from the mesh origin can have its centroid between two floats.
+            centre = new double[3];
+            foreach (int v in vertices)
+                for (int i = 0; i < 3; i++)
+                    centre[i] += positions[v][i];
+            for (int i = 0; i < 3; i++) centre[i] /= vertices.Count;
+
+            var cov = new double[3, 3];
+            foreach (int v in vertices)
+            {
+                var p = positions[v];
+                for (int i = 0; i < 3; i++)
+                    for (int j = i; j < 3; j++)
+                        cov[i, j] += (p[i] - centre[i]) * (p[j] - centre[j]);
+            }
+            double trace = cov[0, 0] + cov[1, 1] + cov[2, 2];
+            if (!(trace > 0))
+            {
+                axisU = axisV = Vector3.zero;
+                return;
+            }
+            for (int i = 0; i < 3; i++)
+                for (int j = i; j < 3; j++)
+                {
+                    cov[i, j] /= trace;
+                    cov[j, i] = cov[i, j];
+                }
+
+            var axes = JacobiEigenvectors(cov, out double[] values);
+            int[] order = { 0, 1, 2 };
+            Array.Sort(order, (x, y) => values[y].CompareTo(values[x]));
+            axisU = values[order[0]] > 0 ? axes[order[0]] : Vector3.zero;
+            axisV = values[order[1]] > 0 ? axes[order[1]] : Vector3.zero;
+        }
+
+        /// <summary>
+        /// Diagonalizes a symmetric, unit-trace covariance in place. Equal eigenvalues
+        /// (a cube) admit any orthonormal pair of principal axes.
+        /// </summary>
+        static Vector3[] JacobiEigenvectors(double[,] a, out double[] values)
+        {
+            var v = new double[3, 3] { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+            for (int sweep = 0; sweep < 32; sweep++)
+            {
+                double off = Math.Abs(a[0, 1]) + Math.Abs(a[0, 2]) + Math.Abs(a[1, 2]);
+                if (off <= 1e-15) break;
+                for (int p = 0; p < 2; p++)
+                    for (int q = p + 1; q < 3; q++)
+                        JacobiRotate(a, v, p, q);
+            }
+            values = new[] { a[0, 0], a[1, 1], a[2, 2] };
+            var axes = new Vector3[3];
+            for (int k = 0; k < 3; k++)
+                axes[k] = new Vector3((float)v[0, k], (float)v[1, k], (float)v[2, k]);
+            return axes;
+        }
+
+        /// <summary>One Jacobi rotation zeroing a[p,q], accumulated into the eigenvector columns of v.</summary>
+        static void JacobiRotate(double[,] a, double[,] v, int p, int q)
+        {
+            if (a[p, q] == 0) return;
+            double theta = (a[q, q] - a[p, p]) / (2 * a[p, q]);
+            double t = Math.Sign(theta == 0 ? 1 : theta) / (Math.Abs(theta) + Math.Sqrt(theta * theta + 1));
+            double c = 1 / Math.Sqrt(t * t + 1), sn = t * c;
+            for (int k = 0; k < 3; k++)
+            {
+                double akp = a[k, p], akq = a[k, q];
+                a[k, p] = c * akp - sn * akq;
+                a[k, q] = sn * akp + c * akq;
+            }
+            for (int k = 0; k < 3; k++)
+            {
+                double apk = a[p, k], aqk = a[q, k];
+                a[p, k] = c * apk - sn * aqk;
+                a[q, k] = sn * apk + c * aqk;
+            }
+            for (int k = 0; k < 3; k++)
+            {
+                double vkp = v[k, p], vkq = v[k, q];
+                v[k, p] = c * vkp - sn * vkq;
+                v[k, q] = sn * vkp + c * vkq;
+            }
         }
 
         /// <summary>Publishes a complete bevel candidate only after chart metric/contact checks and the final cancellation check.</summary>

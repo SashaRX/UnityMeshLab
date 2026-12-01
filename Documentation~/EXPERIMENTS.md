@@ -1,5 +1,18 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Repack: principal plane of a collapsed shell — 2026-12-01
+
+The 1×2×4 closed box projects onto its 2×4 face. The absolute UV triangle
+areas sum to 16 because both sides cover the same rectangle. The fallback
+restores area but can leave faces overlapping within the chart.
+
+At a mesh-local offset of 8192 m, a box with sides (1, 3, 5)/1024 m has
+exact float corners and a centroid between floats on every axis. On
+`48e9e36` its short edge retained 0.00011985 m in the projection. Centering
+in double and normalizing the covariance to unit trace gives 0 for that edge
+and preserves the other two lengths (3/1024 and 5/1024). The regression
+checks pairwise UV distances by source vertex index, allowing either axis sign.
+
 ## Lightmap UV2 always inside [0,1] — 2026-11-02
 
 Requirement: a lightmap UV outside [0,1] samples another chart's texels, so
