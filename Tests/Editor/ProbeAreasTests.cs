@@ -116,6 +116,25 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(rules.Areas, "The project's rules are not changed");
         }
 
+        // A street box over ground that an Exclude area also takes: the error says that the exclusion took it.
+        [Test]
+        public void StreetGroundAnExcludeAreaTakesNamesTheExclusion()
+        {
+            var ground = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            ground.name = "Ground_AreaTest";
+            ground.transform.position = new Vector3(5000f, 0f, 5000f);
+            ground.transform.localScale = new Vector3(20f, 1f, 20f);
+            Physics.SyncTransforms();
+            var areas = new ProbeAreaScope();
+            areas.StreetBoxes.Add(new Bounds(ground.transform.position, new Vector3(30f, 10f, 30f)));
+            areas.Excluded.Add(ground.transform);
+            var rules = new ProbeSceneRules().WithAreas(areas);
+
+            var error = Assert.Throws<System.InvalidOperationException>(() =>
+                ProbeOutdoorScope.Read(ground.scene, rules, null, new ProbeOutdoorSettings()));
+            StringAssert.Contains("Exclude wins", error.Message);
+        }
+
         // A NavMesh built from every collider covers roofs and ledges too: the pieces much smaller than the ground go.
         [Test]
         public void NavMeshPiecesMuchSmallerThanTheGroundAreDropped()

@@ -39,7 +39,8 @@ namespace SashaRX.UnityMeshLab
                         continue;
                     if (areas != null && areas.IsExcluded(collider.transform))
                     {
-                        if (streets && areas.InStreet(collider.transform))
+                        // A street takes a collider by its objects or by its boxes: either way the exclusion took it.
+                        if (streets && (areas.InStreet(collider.transform) || areas.InStreetBox(collider.bounds)))
                             streetsExcluded++;
                         continue;
                     }
