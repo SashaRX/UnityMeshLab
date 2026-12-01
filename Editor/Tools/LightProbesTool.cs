@@ -202,6 +202,7 @@ namespace SashaRX.UnityMeshLab
         {
             zonesStale = true;
             areaScopeStale = true;
+            groupsStale = true;
             RequestRepaint?.Invoke();
         }
 
@@ -463,6 +464,9 @@ namespace SashaRX.UnityMeshLab
                     break;
                 case Step.Bake:
                     DrawBakedPanel();
+                    break;
+                case Step.Groups:
+                    DrawGroupsPanel(running);
                     break;
                 default:
                     EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. "
@@ -907,6 +911,12 @@ namespace SashaRX.UnityMeshLab
                 return;
             DrawOverlay(sv);
             DrawAreasScene();
+            // The Groups step shows the scene's groups only: dark probes, the draft or a result on top would hide which set a probe is of.
+            if ((Step)state.step == Step.Groups)
+            {
+                DrawGroupsScene();
+                return;
+            }
             DrawBakedScene(sv);
             if (ShowsDraft)
             {
@@ -1444,6 +1454,7 @@ namespace SashaRX.UnityMeshLab
             draftReport = null;
             overlapVersion = -1;
             writeTarget = null;
+            writeTargetFrom = draft != null ? draft.importedFrom : "";
             // The findings are of the scene that was open.
             dark = null;
             measured = null;
@@ -1454,6 +1465,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (draft == null)
                 return;
+            SyncWriteTarget();
             draft.version++;
             DraftChanged();
         }
@@ -1637,7 +1649,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         Undo.RecordObject(draft, "Load a probe group into the draft");
                         draft.Import(selectedGroup);
-                        writeTarget = selectedGroup;
+                        WriteTo(selectedGroup);
                         draftSelection.Clear();
                         state.showDraft = true;
                         SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)} loaded from {selectedGroup.name}; Write puts them back into it.", false);
@@ -2051,7 +2063,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             Undo.RecordObject(draft, "Load a probe group into the draft");
             draft.Import(finding.group);
-            writeTarget = finding.group;
+            WriteTo(finding.group);
             draftSelection.Clear();
             draftSelection.Add(index);
             state.showDraft = true;

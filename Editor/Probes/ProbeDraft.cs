@@ -45,6 +45,9 @@ namespace SashaRX.UnityMeshLab
         // The calculation last taken in (its stamp; 0: none since the draft was cleared or loaded from a group). Recorded with the
         // draft, so Undo of a Take Result brings the earlier stamp back with the earlier probes.
         public long takenResult;
+        // The group the probes were loaded from (its GlobalObjectId), empty when they came from a calculation or were cleared:
+        // recorded with the draft, so after Undo the tab writes the probes back where they came from.
+        public string importedFrom = "";
         // Bumped on every change, so cached checks know when to run again.
         [NonSerialized] public int version;
         // The scene's file was there and could not be read (held by another program): the first save keeps it aside.
@@ -135,6 +138,7 @@ namespace SashaRX.UnityMeshLab
         public void Clear()
         {
             takenResult = 0;
+            importedFrom = "";
             probes.Clear();
             deleted.Clear();
             version++;
@@ -144,6 +148,7 @@ namespace SashaRX.UnityMeshLab
         public void Import(LightProbeGroup group)
         {
             takenResult = 0;
+            importedFrom = GlobalObjectId.GetGlobalObjectIdSlow(group).ToString();
             probes = group.probePositions.Select(local => group.transform.TransformPoint(local)).Select((position, i) => new ProbeDraftEntry
             {
                 position = position,
@@ -155,6 +160,12 @@ namespace SashaRX.UnityMeshLab
             deleted.Clear();
             version++;
         }
+
+        // The group a draft's importedFrom names, or null (none, or the group is gone).
+        public static LightProbeGroup GroupOf(string importedFrom) =>
+            !string.IsNullOrEmpty(importedFrom) && GlobalObjectId.TryParse(importedFrom, out var id)
+                ? GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id) as LightProbeGroup
+                : null;
 
         // One Undo operation, only the chosen group changes, the written coordinates are read back and compared. A missing
         // target creates a new group at the root of the draft's scene. Returns the result line for the tab.

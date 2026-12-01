@@ -14,7 +14,7 @@ namespace SashaRX.UnityMeshLab
 {
     public sealed partial class LightProbesTool
     {
-        enum Step { Areas, Calculate, Draft, Bake }
+        enum Step { Areas, Calculate, Draft, Bake, Groups }
 
         static readonly string[] KindNames = { "Street", "Rooms", "Exclude" };
         static readonly string[] KindHelp =
@@ -103,6 +103,8 @@ namespace SashaRX.UnityMeshLab
                 new GUIContent(result != null ? $"2 Calculate ({result.Accepted.Count()})" : "2 Calculate", "Rooms, Open Space, the result and its problems, settings"),
                 new GUIContent(draftCount > 0 ? $"3 Draft ({draftCount})" : "3 Draft", "Edit the probes in the Scene view and write them to a LightProbeGroup"),
                 new GUIContent(dark != null ? $"4 After a Bake ({dark.Count})" : "4 After a Bake", "Find the probes that came out black after a bake"),
+                new GUIContent(groupInfos != null && groupsScene == SceneManager.GetActiveScene() ? $"Groups ({groupInfos.Count})" : "Groups",
+                    "Every LightProbeGroup of the scene: see them all, find two sets in one place, open one in the draft to edit it"),
             };
             int step = GUILayout.Toolbar(state.step, labels);
             if (step != state.step)
