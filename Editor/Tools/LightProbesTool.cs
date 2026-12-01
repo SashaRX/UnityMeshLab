@@ -286,9 +286,9 @@ namespace SashaRX.UnityMeshLab
         string OpenSpaceLabel()
         {
             var scene = SceneManager.GetActiveScene();
-            int selected = Selection.transforms.Count(transform => transform.gameObject.scene == scene);
-            if (selected > 0)
-                return $"Open Space: selection ({selected})";
+            int inSelection = Selection.transforms.Count(transform => transform.gameObject.scene == scene);
+            if (inSelection > 0)
+                return $"Open Space: selection ({inSelection})";
             var scope = AreaScope();
             return scope.HasStreets ? "Open Space: streets" : "Open Space: outside rooms";
         }
