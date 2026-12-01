@@ -2060,12 +2060,13 @@ namespace SashaRX.UnityMeshLab
             var still = new HashSet<string>(names.GroupBy(name => name).Where(group => group.Count() > 1).Select(group => group.Key));
             names = boxes.Select((box, i) => still.Contains(names[i]) ? $"{box.zone.gameObject.scene.name}: {names[i]}" : names[i]).ToList();
             // Two rooms alike in scene, parent and name are still two rooms: the later ones are numbered.
-            var seen = new Dictionary<string, int>();
+            var used = new HashSet<string>();
             for (int i = 0; i < names.Count; i++)
             {
-                seen[names[i]] = seen.TryGetValue(names[i], out int count) ? count + 1 : 1;
-                if (seen[names[i]] > 1)
-                    names[i] = $"{names[i]} ({seen[names[i]]})";
+                string name = names[i];
+                for (int number = 2; !used.Add(name); number++)
+                    name = $"{names[i]} ({number})";
+                names[i] = name;
             }
             return boxes.Select((box, i) => (names[i], box.bounds)).ToList();
         }
