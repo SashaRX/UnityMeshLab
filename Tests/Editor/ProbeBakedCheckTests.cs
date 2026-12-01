@@ -44,7 +44,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var findings = BakedProbeCheck.Run(Positions, baked, TwoTetrahedra);
 
             Assert.That(findings.Select(finding => finding.index), Is.EqualTo(new[] { 4 }));
-            Assert.That(findings[0].reason, Does.StartWith("black"));
+            Assert.That(findings[0].kind, Is.EqualTo(BakedProbeCheck.Darkness.Zero));
+            Assert.That(findings[0].reason, Does.StartWith("exactly 0 0 0"));
         }
 
         [Test]
@@ -102,6 +103,26 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(findings.Single(finding => finding.index == 4).zone, Is.EqualTo("Area_Hall"));
             BakedProbeCheck.MapToZones(findings, new (string, Bounds)[0]);
             Assert.That(findings.All(finding => finding.zone == null));
+        }
+
+        [Test]
+        public void ExactlyZeroIsToldFromBlackAndFromDarker()
+        {
+            var baked = Positions.Select(_ => Lit(1f)).ToArray();
+            baked[0] = Lit(.05f);
+            baked[3] = Lit(1e-4f);
+            baked[4] = new SphericalHarmonicsL2();
+
+            var findings = BakedProbeCheck.Run(Positions, baked, TwoTetrahedra).ToDictionary(finding => finding.index);
+
+            Assert.That(findings.Keys, Is.EquivalentTo(new[] { 0, 3, 4 }));
+            Assert.That(findings[4].kind, Is.EqualTo(BakedProbeCheck.Darkness.Zero));
+            Assert.That(findings[3].kind, Is.EqualTo(BakedProbeCheck.Darkness.Black));
+            Assert.That(findings[0].kind, Is.EqualTo(BakedProbeCheck.Darkness.Darker));
+            // A probe lit from one side only is not zero, however dark on average.
+            var oneSide = new SphericalHarmonicsL2();
+            oneSide[0, 1] = .5f;
+            Assert.That(BakedProbeCheck.IsZero(oneSide), Is.False);
         }
     }
 }

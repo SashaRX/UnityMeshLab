@@ -184,6 +184,12 @@ of its neighbours (the probes it shares a tetrahedron edge with, the ones Unity
 blends it with) divided by **Darker than neighbours, times** (5 by default; the
 slider changes the list at once, without reading the bake again).
 
+Three kinds are told apart, each with its own ring colour in the Scene view and
+picked by **Kind**: **exactly 0 0 0** (magenta: every coefficient is zero,
+nothing reached the probe or it was never baked), **black** (red: almost no
+light, but not nothing) and **darker than neighbours** (orange: lit, but many
+times darker than the probes around it).
+
 **Room** narrows the list and the marks to the dark probes inside one room's box
 (the smallest box when rooms nest), or to those outside every room. **Mark**
 turns the black spheres in the Scene view off and on; **Clear** forgets the

@@ -10,8 +10,20 @@ namespace SashaRX.UnityMeshLab
     // data only; nothing in the scene changes.
     internal static class BakedProbeCheck
     {
+        // How dark a found probe is: exactly 0 0 0 (every coefficient zero: nothing reached it, or it was never baked), black
+        // (almost no light), or only much darker than its neighbours.
+        internal enum Darkness
+        {
+            Zero,
+            Black,
+            Darker,
+        }
+
         internal sealed class Finding
         {
+            public Darkness kind;
+            // Every coefficient of the baked probe is exactly zero.
+            public bool zero;
             public int index;
             public Vector3 position;
             public float luminance;
@@ -48,7 +60,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var around = neighbours[i].Select(n => luminance[n]).OrderBy(value => value).ToList();
                 float median = around.Count == 0 ? 0f : around.Count % 2 == 1 ? around[around.Count / 2] : (around[around.Count / 2 - 1] + around[around.Count / 2]) * .5f;
-                measured.Add(new Finding { index = i, position = positions[i], luminance = luminance[i], neighbours = median });
+                measured.Add(new Finding { index = i, position = positions[i], luminance = luminance[i], neighbours = median, zero = IsZero(baked[i]) });
             }
             return measured;
         }
@@ -60,12 +72,18 @@ namespace SashaRX.UnityMeshLab
             var findings = new List<Finding>();
             foreach (var probe in measured)
             {
-                string reason = probe.luminance <= black ? "black: almost no light from any side"
-                    : probe.neighbours > 0f && probe.luminance < darkRatio * probe.neighbours ? $"{probe.neighbours / Mathf.Max(probe.luminance, 1e-6f):0} times darker than its neighbours"
-                    : null;
-                if (reason == null)
+                Darkness kind;
+                string reason;
+                if (probe.zero)
+                    (kind, reason) = (Darkness.Zero, "exactly 0 0 0: no light at all, or not baked");
+                else if (probe.luminance <= black)
+                    (kind, reason) = (Darkness.Black, "black: almost no light from any side");
+                else if (probe.neighbours > 0f && probe.luminance < darkRatio * probe.neighbours)
+                    (kind, reason) = (Darkness.Darker, $"{probe.neighbours / Mathf.Max(probe.luminance, 1e-6f):0} times darker than its neighbours");
+                else
                     continue;
                 var finding = probe.MemberwiseCopy();
+                finding.kind = kind;
                 finding.reason = reason;
                 findings.Add(finding);
             }
@@ -94,6 +112,15 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
             }
+        }
+
+        public static bool IsZero(SphericalHarmonicsL2 sh)
+        {
+            for (int channel = 0; channel < 3; channel++)
+                for (int coefficient = 0; coefficient < 9; coefficient++)
+                    if (sh[channel, coefficient] != 0f)
+                        return false;
+            return true;
         }
 
         // Average light of the probe over all directions: the constant (L0) term, as luminance.
