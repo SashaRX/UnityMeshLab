@@ -259,13 +259,17 @@ namespace SashaRX.UnityMeshLab
 
         // Marks the places out from under cover that the sun does not reach: from SunHeight over the ground, rays over the sun's
         // disc (one when it has no size); in the shadow when most are stopped. The scene's geometry stops them (null: nothing
-        // is marked). A shadow in specks (a pole's, a wire's) is taken as sun, and sun in specks within a shadow (through a
-        // crown) as shadow, like cover. False when there is no sun to look at.
-        public bool MarkSun(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, CancellationToken cancel)
+        // is marked); of them only what the baked sun's shadow holds: what casts shadows and is baked into the lighting (sources
+        // as the geometry's triangles name them; null: every triangle). A shadow in specks (a pole's, a wire's) is taken as sun,
+        // and sun in specks within a shadow (through a crown) as shadow, like cover. False when there is no sun to look at.
+        public bool MarkSun(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
             if (geometry == null || settings.SunDirection.sqrMagnitude < 1e-6f)
                 return false;
             var rays = SunRays(settings.SunDirection.normalized, settings.SunAngle);
+            Func<int, bool> casts = null;
+            if (sources != null)
+                casts = source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves;
             for (int column = 0; column < ColumnCount; column++)
             {
                 if (column % SizeX == 0)
@@ -276,7 +280,7 @@ namespace SashaRX.UnityMeshLab
                     if (!Open(Spans[i]) || Spans[i].covered)
                         continue;
                     center.y = Spans[i].floor + Mathf.Min(settings.SunHeight, Mathf.Max(.1f, Spans[i].ceiling - Spans[i].floor - .1f));
-                    int stopped = rays.Count(ray => geometry.Ray(center, ray, settings.SunReach, out _));
+                    int stopped = rays.Count(ray => geometry.Ray(center, ray, settings.SunReach, out _, casts));
                     Spans[i].shaded = stopped * 2 > rays.Length;
                 }
             }

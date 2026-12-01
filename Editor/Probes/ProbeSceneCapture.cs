@@ -202,6 +202,7 @@ namespace SashaRX.UnityMeshLab
             string area = rules.ZoneOf(transform);
             bool architecture = rules.IsArchitecture(transform);
             bool moves = !GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
+            bool castsShadows = renderer.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off;
             var materials = renderer.sharedMaterials;
             var sources = new ProbeGeometrySource[mesh.subMeshCount];
             for (int submesh = 0; submesh < sources.Length; submesh++)
@@ -216,6 +217,7 @@ namespace SashaRX.UnityMeshLab
                     architecture = architecture,
                     transparent = transparent,
                     moves = moves,
+                    castsShadows = castsShadows,
                 };
             }
             return sources;

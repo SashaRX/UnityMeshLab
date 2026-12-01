@@ -440,7 +440,7 @@ namespace SashaRX.UnityMeshLab
                 _stage = "what is overhead";
                 surface.MarkCover(geometry, settings, token);
                 _stage = "the sun's shadow";
-                surface.MarkSun(geometry, settings, token);
+                surface.MarkSun(geometry, snapshot.Sources, settings, token);
                 _stage = "probes where the light changes";
                 var candidates = ProbeOutdoorPlacement.Place(surface, geometry, settings, token, out var placed);
                 return (geometry: geometry, surface: surface, candidates: candidates, placed: placed);

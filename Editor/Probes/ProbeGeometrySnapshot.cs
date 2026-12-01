@@ -37,6 +37,8 @@ namespace SashaRX.UnityMeshLab
         // Not baked into the lighting (no Contribute GI static flag): it moves in play, a door that opens. A leaf that moves
         // leaves its opening open for the light; a static one is a wall.
         public bool moves;
+        // Its renderer casts shadows (Cast Shadows not Off). With `moves`, whether it is in a baked sun's shadow.
+        public bool castsShadows = true;
     }
 
     // Copy of scene geometry taken on the main thread. Building triangles from it is safe on a worker.

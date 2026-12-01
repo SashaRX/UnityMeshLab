@@ -343,7 +343,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var surface = Build(scene, settings: settings);
             var geometry = scene.Build();
             surface.MarkCover(geometry, settings, CancellationToken.None);
-            Assert.IsTrue(surface.MarkSun(geometry, settings, CancellationToken.None));
+            Assert.IsTrue(surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None));
             var probes = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out var counts);
 
             bool Shaded(float x, float z) => surface.Spans[surface.SpanAt(new Vector3(x, 0f, z), .2f)].shaded;
@@ -366,8 +366,30 @@ namespace SashaRX.UnityMeshLab.Tests
             // No sun: nothing is marked and no probe goes by a shadow.
             var plain = new ProbeOutdoorSettings();
             var unlit = Build(scene, settings: plain);
-            Assert.IsFalse(unlit.MarkSun(geometry, plain, CancellationToken.None));
+            Assert.IsFalse(unlit.MarkSun(geometry, scene.Sources, plain, CancellationToken.None));
             Assert.IsFalse(unlit.Spans.Any(span => span.shaded));
+        }
+
+        [Test]
+        public void WhatCastsNoBakedShadowMakesNoEdgeOfTheSunsShadow()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized };
+            var scene = Ground(out _);
+            var surface = Build(scene, settings: settings);
+            // A tower the colliders do not know of, 10 m tall over x, z 18..22: its renderer casts no shadow; then it moves.
+            int tower = scene.Source("", false, "Tower", 4f, 4f);
+            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), tower);
+            var geometry = scene.Build();
+            scene.Sources[tower].castsShadows = false;
+            Assert.IsTrue(surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None));
+            Assert.IsFalse(surface.Spans.Any(span => span.shaded), "casts no shadow");
+            scene.Sources[tower].castsShadows = true;
+            scene.Sources[tower].moves = true;
+            surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+            Assert.IsFalse(surface.Spans.Any(span => span.shaded), "not in the baked lighting");
+            scene.Sources[tower].moves = false;
+            surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+            Assert.IsTrue(surface.Spans[surface.SpanAt(new Vector3(14f, 0f, 20f), .2f)].shaded, "a static tower that casts shadows");
         }
 
         [Test]
