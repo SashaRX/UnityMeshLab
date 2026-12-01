@@ -187,6 +187,7 @@ namespace SashaRX.UnityMeshLab
         void ForgetZones()
         {
             areaScope = null;
+            areaScopeStale = false;
             zones = null;
             zoneReference = null;
             zoneTree = null;
@@ -200,12 +201,20 @@ namespace SashaRX.UnityMeshLab
         void OnHierarchyChanged()
         {
             zonesStale = true;
+            areaScopeStale = true;
             RequestRepaint?.Invoke();
         }
 
         const double ZonesRereadSeconds = 1.5;
-        bool zonesStale;
-        double zonesReadAt;
+        bool zonesStale, areaScopeStale;
+        double zonesReadAt, areaScopeReadAt;
+
+        // A calculation is read from the scene as it is when it starts: whatever changed since the last read, throttled or not.
+        void RefreshBeforeRun()
+        {
+            if (zonesStale || areaScopeStale)
+                ForgetZones();
+        }
 
         internal static bool ZonesNeedReading(bool cached, bool stale, double now, double readAt) =>
             !cached || stale && now - readAt >= ZonesRereadSeconds;
@@ -262,6 +271,7 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
+            RefreshBeforeRun();
             var scene = SceneManager.GetActiveScene();
             var names = state.zones.Where(Zones().ContainsKey).OrderBy(name => name, StringComparer.Ordinal).ToList();
             if (names.Count == 0)
@@ -304,6 +314,7 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
+            RefreshBeforeRun();
             var scene = SceneManager.GetActiveScene();
             SetResult(null);
             SetStatus("", false);

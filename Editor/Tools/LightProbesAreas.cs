@@ -63,10 +63,15 @@ namespace SashaRX.UnityMeshLab
         ProbeAreaScope AreaScope()
         {
             var set = Areas();
-            if (areaScope == null || areaScopeVersion != set.version)
+            double now = EditorApplication.timeSinceStartup;
+            // Rules by name, tag or layer may pick other objects after hierarchy changes: read again like the room list, at most once
+            // per ZonesRereadSeconds while drawn; a run reads it again before it starts (RefreshBeforeRun).
+            if (areaScope == null || areaScopeVersion != set.version || ZonesNeedReading(true, areaScopeStale, now, areaScopeReadAt))
             {
                 areaScope = set.Resolve(SceneManager.GetActiveScene());
                 areaScopeVersion = set.version;
+                areaScopeStale = false;
+                areaScopeReadAt = now;
             }
             return areaScope;
         }
@@ -214,7 +219,7 @@ namespace SashaRX.UnityMeshLab
             if (unfoldedAreas.Contains(index))
             {
                 EditorGUI.indentLevel += 2;
-                changed |= DrawAreaObjects(area);
+                changed |= DrawAreaObjects(area, Rules);
                 changed |= DrawAreaRule(area);
                 changed |= DrawAreaBoxes(area, index);
                 EditorGUI.indentLevel -= 2;
@@ -224,7 +229,7 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        static bool DrawAreaObjects(ProbeArea area)
+        static bool DrawAreaObjects(ProbeArea area, ProbeSceneRules rules)
         {
             var scene = SceneManager.GetActiveScene();
             bool changed = false;
@@ -260,7 +265,8 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
                 // A street is the ground outside: an object filed under a room is most likely picked by mistake.
-                var room = found && area.kind == ProbeAreaKind.Street ? ProjectRules.ZoneRootOf(picked) : null;
+                // The rules the calculation uses: a Rooms area makes rooms the zone prefix does not name.
+                var room = found && area.kind == ProbeAreaKind.Street ? rules.ZoneRootOf(picked) : null;
                 if (room != null)
                     EditorGUILayout.HelpBox($"It lies in the room {room.name}: a street is the ground outside (roads, yards, terrain, roofs one walks on). "
                         + "Its room's box still keeps the open space's probes out.", MessageType.Warning);
