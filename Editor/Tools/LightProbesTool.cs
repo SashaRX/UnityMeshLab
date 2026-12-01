@@ -50,6 +50,8 @@ namespace SashaRX.UnityMeshLab
             // Rooms whose probes the Scene view leaves out, and the room list's filters (Groups step aside).
             public List<string> hiddenZones = new List<string>();
             public bool filterEmpty, filterProblems, filterNotCalculated;
+            // A click on a room's name: false ticks it for the calculation (as the tick does), true selects its probes.
+            public bool clickSelectsProbes;
             public int pose;
             public float radius = .25f, height = .5f;
             public float cellSize = .05f, margin = 1.5f, proxyMaxSize = .5f;

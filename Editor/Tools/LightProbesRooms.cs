@@ -84,6 +84,16 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUILayout.HorizontalScope())
             {
+                EditorGUILayout.LabelField("Click a name", GUILayout.Width(74f));
+                if (GUILayout.Toggle(!state.clickSelectsProbes, new GUIContent("Ticks the room", "A click on a room's name ticks it for Calculate, like its tick"),
+                        EditorStyles.miniButtonLeft))
+                    state.clickSelectsProbes = false;
+                if (GUILayout.Toggle(state.clickSelectsProbes, new GUIContent("Selects its probes", "A click on a room's name selects its probes in the draft (or marks "
+                        + "them in the result) and frames them; Shift+click adds the room. The tick still ticks it for Calculate."), EditorStyles.miniButtonRight))
+                    state.clickSelectsProbes = true;
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
                 EditorGUILayout.LabelField("Show only", GUILayout.Width(64f));
                 state.filterEmpty = GUILayout.Toggle(state.filterEmpty, new GUIContent("Without probes", "Rooms the calculation took that have no probe"), EditorStyles.miniButtonLeft);
                 state.filterProblems = GUILayout.Toggle(state.filterProblems, new GUIContent("With problems", "Rooms with places outside the probes or with light from behind a wall"),
@@ -127,9 +137,15 @@ namespace SashaRX.UnityMeshLab
             string label = reference > 0 ? $"{node.name} ({reference} by hand)" : node.name;
             bool marked = markedRooms.Contains(node.path) || room != null && ShowsDraft && RoomSelected(room);
             var e = Event.current;
-            if (GUI.Button(name, new GUIContent(label, node.label + "\nClick: select its probes; Shift+click: add them; right click: more"),
-                    marked ? EditorStyles.boldLabel : EditorStyles.label) && room != null)
-                SelectRoom(node.path, room, e.shift);
+            string click = state.clickSelectsProbes ? "Click: select its probes; Shift+click: add them" : "Click: tick it for Calculate";
+            if (GUI.Button(name, new GUIContent(label, node.label + "\n" + click + "; right click: more"),
+                    marked ? EditorStyles.boldLabel : EditorStyles.label))
+            {
+                if (!state.clickSelectsProbes)
+                    ToggleTick(node, drawTick != null);
+                else if (room != null)
+                    SelectRoom(node.path, room, e.shift);
+            }
 
             DrawRoomBadge(badge, node.path);
 
@@ -209,6 +225,18 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
+        // The name's click in "Ticks the room" mode: the room's tick, or for a room that holds rooms the group's (every room under it).
+        void ToggleTick(ProbeZoneNode node, bool group)
+        {
+            var ticked = group ? ProbeZoneTree.ZonesUnder(node) : new List<string> { node.zone };
+            bool all = ticked.All(state.zones.Contains);
+            foreach (string zone in ticked)
+            {
+                if (all) state.zones.Remove(zone);
+                else if (!state.zones.Contains(zone)) state.zones.Add(zone);
+            }
+        }
+
         void ToggleHidden(string path)
         {
             if (!state.hiddenZones.Remove(path))
@@ -236,6 +264,7 @@ namespace SashaRX.UnityMeshLab
                 });
             else
                 menu.AddDisabledItem(new GUIContent("Select in Hierarchy"));
+            menu.AddItem(new GUIContent("Select Its Probes"), false, () => SelectRoom(path, room, false));
             menu.AddItem(new GUIContent(state.hiddenZones.Contains(path) ? "Show Its Probes" : "Hide Its Probes"), false, () => ToggleHidden(path));
             int inDraft = draft != null ? DraftProbesOf(room).Count : 0;
             if (inDraft > 0)
