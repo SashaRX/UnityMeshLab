@@ -1572,13 +1572,14 @@ namespace SashaRX.UnityMeshLab
             if (!IsCollapsed(shell, tris, positions, uvFlat)) return false;
             var vertices = shell.vertexIndices.Where(v => (uint)v < (uint)positions.Length && (uint)(v * 2 + 1) < (uint)uvFlat.Length).ToList();
             if (vertices.Count < 3) return false;
-            PrincipalPlane(vertices, positions, out Vector3 centre, out Vector3 axisU, out Vector3 axisV);
+            PrincipalPlane(vertices, positions, out double[] centre, out Vector3 axisU, out Vector3 axisV);
             if (axisU == Vector3.zero || axisV == Vector3.zero) return false;
             foreach (int v in vertices)
             {
-                Vector3 d = positions[v] - centre;
-                uvFlat[v * 2] = Vector3.Dot(d, axisU);
-                uvFlat[v * 2 + 1] = Vector3.Dot(d, axisV);
+                var p = positions[v];
+                double dx = p.x - centre[0], dy = p.y - centre[1], dz = p.z - centre[2];
+                uvFlat[v * 2] = (float)(dx * axisU.x + dy * axisU.y + dz * axisU.z);
+                uvFlat[v * 2 + 1] = (float)(dx * axisV.x + dy * axisV.y + dz * axisV.z);
             }
             UvtLog.Verbose(UvtLog.Category.Repack,
                 $"[Repack] Collapsed shell ({shell.faceIndices.Count} faces) projected onto its principal plane");
@@ -1616,19 +1617,36 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>The centroid of some vertices and the two longest axes of their spread (eigenvectors of the covariance).</summary>
-        static void PrincipalPlane(List<int> vertices, Vector3[] positions, out Vector3 centre, out Vector3 axisU, out Vector3 axisV)
+        static void PrincipalPlane(List<int> vertices, Vector3[] positions, out double[] centre, out Vector3 axisU, out Vector3 axisV)
         {
-            var sum = Vector3.zero;
-            foreach (int v in vertices) sum += positions[v];
-            centre = sum / vertices.Count;
+            // A small shell far from the mesh origin can have its centroid between two floats.
+            centre = new double[3];
+            foreach (int v in vertices)
+                for (int i = 0; i < 3; i++)
+                    centre[i] += positions[v][i];
+            for (int i = 0; i < 3; i++) centre[i] /= vertices.Count;
+
             var cov = new double[3, 3];
             foreach (int v in vertices)
             {
-                Vector3 d = positions[v] - centre;
+                var p = positions[v];
                 for (int i = 0; i < 3; i++)
-                    for (int j = 0; j < 3; j++)
-                        cov[i, j] += (double)d[i] * d[j];
+                    for (int j = i; j < 3; j++)
+                        cov[i, j] += (p[i] - centre[i]) * (p[j] - centre[j]);
             }
+            double trace = cov[0, 0] + cov[1, 1] + cov[2, 2];
+            if (!(trace > 0))
+            {
+                axisU = axisV = Vector3.zero;
+                return;
+            }
+            for (int i = 0; i < 3; i++)
+                for (int j = i; j < 3; j++)
+                {
+                    cov[i, j] /= trace;
+                    cov[j, i] = cov[i, j];
+                }
+
             var axes = JacobiEigenvectors(cov, out double[] values);
             int[] order = { 0, 1, 2 };
             Array.Sort(order, (x, y) => values[y].CompareTo(values[x]));
@@ -1637,18 +1655,16 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The eigenvectors of a symmetric 3×3 matrix by cyclic Jacobi rotations, in double and
-        /// independent of the matrix's scale; equal eigenvalues (a cube) give any orthonormal pair.
+        /// Diagonalizes a symmetric, unit-trace covariance in place. Equal eigenvalues
+        /// (a cube) admit any orthonormal pair of principal axes.
         /// </summary>
-        static Vector3[] JacobiEigenvectors(double[,] m, out double[] values)
+        static Vector3[] JacobiEigenvectors(double[,] a, out double[] values)
         {
-            var a = (double[,])m.Clone();
             var v = new double[3, 3] { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
             for (int sweep = 0; sweep < 32; sweep++)
             {
                 double off = Math.Abs(a[0, 1]) + Math.Abs(a[0, 2]) + Math.Abs(a[1, 2]);
-                double diag = Math.Abs(a[0, 0]) + Math.Abs(a[1, 1]) + Math.Abs(a[2, 2]);
-                if (!(off > diag * 1e-15)) break;
+                if (off <= 1e-15) break;
                 for (int p = 0; p < 2; p++)
                     for (int q = p + 1; q < 3; q++)
                         JacobiRotate(a, v, p, q);

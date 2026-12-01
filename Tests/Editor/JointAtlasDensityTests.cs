@@ -433,18 +433,24 @@ namespace SashaRX.UnityMeshLab.Tests
             return gap;
         }
 
-        [TestCase(1f, 1f, 1f)]
-        [TestCase(.001f, .001f, .001f)]
-        [TestCase(1f, 2f, 4f)]
-        public void ClosedShellCollapsedToAPoint_GetsAnArea(float x, float y, float z)
+        [TestCase(1f, 1f, 1f, false, 0f)]
+        [TestCase(.001f, .001f, .001f, false, 0f)]
+        [TestCase(1f, 2f, 4f, false, 0f)]
+        [TestCase(1f, 2f, 4f, true, 0f)]
+        // At 8192 m each corner is representable, but the centroid lies between floats on all axes.
+        [TestCase(1f / 1024, 3f / 1024, 5f / 1024, false, 8192f)]
+        public void ClosedShellCollapsedToAPoint_ProjectsOntoPrincipalPlane(float x, float y, float z,
+            bool rotated, float offset)
         {
             // A closed box whose UV0 is one point: ARAP has no boundary to start from.
             var size = new Vector3(x, y, z);
-            var positions = new[]
+            var corners = new[]
             {
                 new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(1, 1, 0), new Vector3(0, 1, 0),
                 new Vector3(0, 0, 1), new Vector3(1, 0, 1), new Vector3(1, 1, 1), new Vector3(0, 1, 1)
             }.Select(p => Vector3.Scale(p, size)).ToArray();
+            var rotation = rotated ? new Quaternion(1f / 3f, 2f / 3f, 0, 2f / 3f) : Quaternion.identity;
+            var positions = corners.Select(p => rotation * p + Vector3.one * offset).ToArray();
             var triangles = new[]
             {
                 0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
@@ -455,9 +461,62 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(shells.Count, Is.EqualTo(1));
             var uv = Flatten(point);
             XatlasRepack.ReparameterizeStretchedShells(RepackOptions.Default, shells, triangles, positions, uv);
-            // On the plane of its two longest sides the box covers twice its largest face.
-            var sides = new[] { x, y, z }.OrderByDescending(v => v).ToArray();
-            Assert.That(UvArea(uv, triangles), Is.GreaterThanOrEqualTo(2.0 * sides[0] * sides[1] * .999));
+            if (x == y && y == z)
+            {
+                // A cube admits any principal plane. Its three unit edges project to
+                // the columns of a 2x3 matrix whose rows must be orthonormal.
+                Vector2 origin = ReadUv(uv, 0);
+                var edges = new[] { 1, 3, 4 }.Select(i => (ReadUv(uv, i) - origin) / x).ToArray();
+                Assert.That(edges.Sum(e => e.x * e.x), Is.EqualTo(1).Within(1e-5));
+                Assert.That(edges.Sum(e => e.y * e.y), Is.EqualTo(1).Within(1e-5));
+                Assert.That(edges.Sum(e => e.x * e.y), Is.EqualTo(0).Within(1e-5));
+                Assert.That(UvArea(uv, triangles), Is.GreaterThanOrEqualTo(2.0 * x * x * .999));
+                return;
+            }
+
+            // Each vertex must project to its local YZ corner, up to a rigid 2D transform.
+            var projected = corners.Select(p => new Vector2(p.y, p.z)).ToArray();
+            AssertProjectedDistances(uv, Enumerable.Range(0, corners.Length).ToArray(), projected, 1e-5f * z);
+            Assert.That(UvArea(uv, triangles), Is.EqualTo(2.0 * y * z).Within(1e-5 * y * z));
+        }
+
+        [Test]
+        public void CollapsedYzQuad_PreservesDistancesAtOriginalVertexIndices()
+        {
+            // The quad's vertex indices are sparse and out of order in the mesh.
+            int[] indices = { 5, 1, 4, 2 };
+            var corners = new[] { Vector2.zero, new Vector2(2, 0), new Vector2(2, 4), new Vector2(0, 4) };
+            var positions = new Vector3[6];
+            var sourceUv = Enumerable.Repeat(new Vector2(7, -3), positions.Length).ToArray();
+            for (int i = 0; i < indices.Length; i++)
+            {
+                positions[indices[i]] = new Vector3(3, corners[i].x, corners[i].y);
+                sourceUv[indices[i]] = new Vector2(i, 0); // A line in UV space.
+            }
+            var triangles = QuadTriangles.Select(i => indices[i]).ToArray();
+            var originalTriangles = (int[])triangles.Clone();
+            var originalPositions = (Vector3[])positions.Clone();
+            var shell = UvShellExtractor.Extract(sourceUv, triangles).Single();
+            var uv = Flatten(sourceUv);
+
+            Assert.IsTrue(XatlasRepack.ProjectCollapsedShell(shell, triangles, positions, uv));
+            AssertProjectedDistances(uv, indices, corners, 1e-5f);
+            Assert.That(UvArea(uv, triangles), Is.EqualTo(8).Within(1e-5));
+            Assert.AreEqual(sourceUv[0], ReadUv(uv, 0));
+            Assert.AreEqual(sourceUv[3], ReadUv(uv, 3));
+            CollectionAssert.AreEqual(originalTriangles, triangles);
+            CollectionAssert.AreEqual(originalPositions, positions);
+        }
+
+        static Vector2 ReadUv(float[] uv, int i) => new Vector2(uv[i * 2], uv[i * 2 + 1]);
+
+        static void AssertProjectedDistances(float[] uv, int[] indices, Vector2[] expected, float tolerance)
+        {
+            for (int i = 0; i < indices.Length; i++)
+                for (int j = 0; j < i; j++)
+                    Assert.That(Vector2.Distance(ReadUv(uv, indices[i]), ReadUv(uv, indices[j])),
+                        Is.EqualTo(Vector2.Distance(expected[i], expected[j])).Within(tolerance),
+                        $"Projected distance between vertices {indices[i]} and {indices[j]}");
         }
 
         static float[] Flatten(Vector2[] uv) => uv.SelectMany(p => new[] { p.x, p.y }).ToArray();
