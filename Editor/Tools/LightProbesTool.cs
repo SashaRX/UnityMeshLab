@@ -144,7 +144,7 @@ namespace SashaRX.UnityMeshLab
         public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
         {
             active = true;
-            EditorApplication.hierarchyChanged += ForgetZones;
+            EditorApplication.hierarchyChanged += OnHierarchyChanged;
             MeshLabProjectSettings.Changed += ForgetZones;
             SceneChanges(OnSceneChanged, true);
             ForgetZones();
@@ -155,7 +155,7 @@ namespace SashaRX.UnityMeshLab
         public void OnDeactivate()
         {
             active = false;
-            EditorApplication.hierarchyChanged -= ForgetZones;
+            EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             MeshLabProjectSettings.Changed -= ForgetZones;
             if (run != null)
             {
@@ -190,8 +190,25 @@ namespace SashaRX.UnityMeshLab
             zones = null;
             zoneReference = null;
             zoneTree = null;
+            zonesStale = false;
             RequestRepaint?.Invoke();
         }
+
+        // A level fires hierarchy changes in bursts (and some scenes all the time, from scripts that run in the editor): reading
+        // the rooms and the areas again takes a pass over every object, so the list is only marked stale and read again at most
+        // once per ZonesRereadSeconds while the tab is drawn.
+        void OnHierarchyChanged()
+        {
+            zonesStale = true;
+            RequestRepaint?.Invoke();
+        }
+
+        const double ZonesRereadSeconds = 1.5;
+        bool zonesStale;
+        double zonesReadAt;
+
+        internal static bool ZonesNeedReading(bool cached, bool stale, double now, double readAt) =>
+            !cached || stale && now - readAt >= ZonesRereadSeconds;
 
         static ProbeSceneRules ProjectRules => MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules();
 
@@ -372,15 +389,25 @@ namespace SashaRX.UnityMeshLab
         {
             var scene = SceneManager.GetActiveScene();
             // The list belongs to the scene it was read from, like a result.
-            if (zones != null && zonesScene == scene)
+            double now = EditorApplication.timeSinceStartup;
+            if (!ZonesNeedReading(zones != null && zonesScene == scene, zonesStale, now, zonesReadAt))
                 return zones;
+            // Rules by name, tag or layer may pick other objects now.
+            if (zonesStale)
+                areaScope = null;
+            zonesStale = false;
+            zonesReadAt = now;
             // Another scene's list is not kept when this one's cannot be read.
             zones = null;
             var rules = Rules;
-            var found = ProbeSceneCapture.Zones(scene, rules);
+            var boxes = ProbeSceneCapture.ZoneBoxes(scene, rules);
+            var found = new Dictionary<string, Bounds>();
+            foreach (var (zone, bounds) in boxes)
+                if (!found.ContainsKey(zone.name))
+                    found[zone.name] = bounds;
             var reference = ProbeSceneCapture.ReferencePoints(scene, rules);
             zoneReference = found.ToDictionary(pair => pair.Key, pair => reference.Count(pair.Value.Contains));
-            zoneTree = ProbeZoneTree.Build(Chains(ProbeSceneCapture.ZoneBoxes(scene, rules).Select(box => box.zone)));
+            zoneTree = ProbeZoneTree.Build(Chains(boxes.Select(box => box.zone)));
             zonesScene = scene;
             zones = found;
             return zones;

@@ -36,6 +36,9 @@ namespace SashaRX.UnityMeshLab
     {
         public string id;
         public string path;
+        // The object last found for it: looking an id up is slow (Unity searches the scene), and the tab resolves the areas
+        // again after hierarchy changes. Not saved; a destroyed object compares equal to null and is looked up again.
+        [NonSerialized] public Transform found;
     }
 
     // One area: objects picked in the Hierarchy, a rule that picks objects by name, tag or layer, and boxes. What it picks is
@@ -134,6 +137,14 @@ namespace SashaRX.UnityMeshLab
 
         // The object an entry names in the scene, by its id, else by its path; null when neither finds it.
         public static Transform Find(Scene scene, ProbeAreaObject item)
+        {
+            if (item.found != null && item.found.gameObject.scene == scene)
+                return item.found;
+            item.found = Look(scene, item);
+            return item.found;
+        }
+
+        private static Transform Look(Scene scene, ProbeAreaObject item)
         {
             if (!string.IsNullOrEmpty(item.id) && GlobalObjectId.TryParse(item.id, out var id)
                 && GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id) is GameObject found && found.scene == scene)
