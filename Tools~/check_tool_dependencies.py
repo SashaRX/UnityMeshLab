@@ -74,8 +74,10 @@ def scan(root):
                                  f'{name} needs a MeshLabTool library dependency declaration'))
     for name, owner in owners.items():
         reference = re.compile(r'\b' + re.escape(name) + r'\b')
+        # Another part of a partial tool is the tool itself, not a dependency on it.
+        part = re.compile(r'\bpartial\s+class\s+' + re.escape(name) + r'\b')
         for path, code in sources.items():
-            if path == owner:
+            if path == owner or part.search(code):
                 continue
             for match in reference.finditer(code):
                 findings.append((path, code.count('\n', 0, match.start()) + 1,
@@ -140,6 +142,10 @@ def main():
                 assert 'Tab' in scan(root)[0] and not scan(root)[1], modifiers
                 library.write_text('class Library { Tab tool; }', encoding='utf-8')
                 assert scan(root)[1], f'Multi-line {modifiers} tool dependencies must fail'
+            tool.write_text('[MeshLabTool("tab")] public partial class Tab : IUvTool {}', encoding='utf-8')
+            library.write_text('public partial class Tab { Tab self; }', encoding='utf-8')
+            assert not scan(root)[1], 'Another part of a partial tool is no dependency'
+            library.write_text('class Library {}', encoding='utf-8')
             tools = root / TOOLS_DIR
             tools.mkdir()
 

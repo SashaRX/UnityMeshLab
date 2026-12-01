@@ -117,6 +117,8 @@ namespace SashaRX.UnityMeshLab
         public ProbeOutdoorSurface Surface;
         public ProbeOutdoorSettings Settings;
         public int NavMeshTriangles;
+        // The NavMesh was built for the run, the scene had none baked in the region.
+        public bool NavMeshBuilt;
         // Probes added to the base lattice where the light changes.
         public ProbeOutdoorLattice.Refined Refined;
     }
@@ -341,6 +343,15 @@ namespace SashaRX.UnityMeshLab
             if (colliders.Triangles.Length == 0)
                 throw new InvalidOperationException("The colliders of the region are of a kind that is not read (terrain, wheel): there is no ground to stand on.");
             var navMesh = ProbeNavMeshCapture.Capture(scope.Region);
+            bool built = false;
+            int droppedPieces = 0;
+            if (navMesh.Count == 0 && settings.BuildNavMesh && ProbeNavMeshCapture.Available)
+            {
+                yield return "a NavMesh for the player from the colliders";
+                navMesh = ProbeNavMeshCapture.KeepGround(ProbeNavMeshCapture.Build(_scene, scope.Region, _rules, ProbeNavMeshCapture.AgentFor(settings)),
+                    settings.GroundShare, out droppedPieces);
+                built = navMesh.Count > 0;
+            }
             var region = new ProbeBox(scope.Region.min, scope.Region.max);
             var token = _cancel.Token;
             var work = Task.Run(() =>
@@ -369,6 +380,10 @@ namespace SashaRX.UnityMeshLab
                 + "The base lattice only: coverage and light from behind a wall are not checked.");
             if (scope.InteriorNames.Count > 0)
                 layout.Notes.Add($"Rooms left to the interior calculation, no probes in their boxes: {scope.InteriorNames.Count}.");
+            if (built)
+                layout.Notes.Add($"No baked NavMesh in the region: one was built from the colliders that stop the player ({navMesh.Count} triangles, the player "
+                    + $"{settings.AgentRadius:0.##} m wide by radius, {settings.PoseHeight:0.##} m tall, steps up to {settings.StepHeight:0.##} m) and dropped again"
+                    + (droppedPieces > 0 ? $"; {droppedPieces} pieces of it smaller than {settings.GroundShare:P0} of the largest (roofs, ledges) left out." : "."));
             layout.Notes.AddRange(found.surface.Notes);
             if (settings.RefineStep > 0f)
                 layout.Notes.Add($"Added to the lattice, a probe every {settings.RefineStep:0.##} m: {found.refined.CoverEdges} at the edge of what is overhead, "
@@ -400,7 +415,7 @@ namespace SashaRX.UnityMeshLab
             {
                 ScenePath = _scene.path, Zones = _zones, Geometry = found.geometry, Sources = snapshot.Sources, Colliders = colliders,
                 Candidates = found.candidates, Layout = layout, Edges = edges,
-                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = navMesh.Count, Refined = found.refined },
+                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = navMesh.Count, NavMeshBuilt = built, Refined = found.refined },
             };
         }
 

@@ -16,7 +16,7 @@ using UnityEngine.SceneManagement;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("light_probes", MeshLabLibraries.Geometry)]
-    public sealed class LightProbesTool : IUvTool, IUvToolFullWindow, IUvToolWindowPreferences
+    public sealed partial class LightProbesTool : IUvTool, IUvToolFullWindow, IUvToolWindowPreferences
     {
         enum Pose { Prone, Crouch, Stand, Custom }
 
@@ -62,6 +62,10 @@ namespace SashaRX.UnityMeshLab
             // After a bake: a probe this many times darker than its neighbours is dark; the dark ones are marked in the Scene view.
             public float darkTimes = 1f / BakedProbeCheck.DarkRatio;
             public bool showDark = true;
+            // The step the tab shows: areas, calculation, draft, after a bake.
+            public int step = (int)Step.Calculate;
+            // The Scene view's panel: the legend, what is drawn, the next problem place.
+            public bool showOverlay = true, showProblemPoints = true, showAreas = true;
 
             public bool IsDefault()
             {
@@ -179,13 +183,17 @@ namespace SashaRX.UnityMeshLab
 
         void ForgetZones()
         {
+            areaScope = null;
             zones = null;
             zoneReference = null;
             zoneTree = null;
             RequestRepaint?.Invoke();
         }
 
-        static ProbeSceneRules Rules => MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules();
+        static ProbeSceneRules ProjectRules => MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules();
+
+        // The project's rules with the open scene's areas over them.
+        ProbeSceneRules Rules => ProjectRules.WithAreas(AreaScope());
 
         // The editor's update and delayed calls are static: the tab joins and leaves them here.
         static void Updates(EditorApplication.CallbackFunction step, bool on)
@@ -251,7 +259,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The open space of the scene: the selected objects' colliders make the region, or every collider outside the rooms.
-        void StartOutdoorRun()
+        void StartOutdoorRun() => StartOutdoorRun(-1);
+
+        // street: the index of the one street area to calculate, -1 for every street (or the selection).
+        void StartOutdoorRun(int street)
         {
             if (!active || run != null)
                 return;
@@ -271,8 +282,9 @@ namespace SashaRX.UnityMeshLab
             var outdoor = new ProbeOutdoorSettings { GridStep = Mathf.Max(1f, state.outdoorStep) };
             if (!state.outdoorRefine)
                 outdoor.RefineStep = 0f;
-            run = ProbeRun.Outdoor(scene, Rules, outdoor,
-                Selection.transforms.Where(transform => transform.gameObject.scene == scene), Lightmapping.Tetrahedralize);
+            var rules = street < 0 ? Rules : ProjectRules.WithAreas(AreaScopeFor(street));
+            var within = street < 0 ? Selection.transforms.Where(transform => transform.gameObject.scene == scene) : Enumerable.Empty<Transform>();
+            run = ProbeRun.Outdoor(scene, rules, outdoor, within, Lightmapping.Tetrahedralize);
             Updates(Tick, true);
         }
 
@@ -312,6 +324,8 @@ namespace SashaRX.UnityMeshLab
             {
                 string cut = result.Interrupted ? (ended.Cancelled ? " Cancelled part-way: " : " Stopped part-way: ") + "what was put together so far is shown." : "";
                 SetStatus($"{MeshValidation.Plural(result.Accepted.Count(), "probe", "probes")} in {ended.Seconds:0.0} s.{cut}", false);
+                // The result is read where it is drawn.
+                state.step = (int)Step.Calculate;
             }
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
@@ -375,16 +389,29 @@ namespace SashaRX.UnityMeshLab
             bool running = run != null;
             DrawToolbar(running);
             DrawStatus(running);
+            DrawSteps();
             scroll = EditorGUILayout.BeginScrollView(scroll);
-            EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. "
-                + "Open Space calculates the ground outside the rooms instead. The scene is changed only when the draft is written.",
-                EditorStyles.wordWrappedMiniLabel);
-            DrawZones();
-            if (result != null && !running)
-                DrawResultPanel();
-            DrawDraftPanel(running);
-            DrawBakedPanel();
-            DrawSettings();
+            switch ((Step)state.step)
+            {
+                case Step.Areas:
+                    DrawAreas(running);
+                    break;
+                case Step.Draft:
+                    DrawDraftPanel(running);
+                    break;
+                case Step.Bake:
+                    DrawBakedPanel();
+                    break;
+                default:
+                    EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. "
+                        + "Open Space calculates the ground outside the rooms instead. The scene is changed only when the draft is written.",
+                        EditorStyles.wordWrappedMiniLabel);
+                    DrawZones();
+                    if (result != null && !running)
+                        DrawResultPanel();
+                    DrawSettings();
+                    break;
+            }
             EditorGUILayout.EndScrollView();
         }
 
@@ -690,6 +717,12 @@ namespace SashaRX.UnityMeshLab
                 SceneView.RepaintAll();
             using (new EditorGUILayout.HorizontalScope())
             {
+                using (new EditorGUI.DisabledScope(!CanTakeResult))
+                {
+                    if (GUILayout.Button(new GUIContent("Take Result into the Draft ›", "The calculated probes go into the draft, where they are edited and written to a "
+                        + "LightProbeGroup. Your edits in the draft are kept."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                        TakeResultIntoDraft();
+                }
                 GUILayout.FlexibleSpace();
                 if (GUILayout.Button(new GUIContent("Save Report", "Write the calculation as a text file under Library/: what was asked for, the numbers, "
                     + "the places a room is not enclosed with the objects next to them, the openings the player cannot pass, every probe with its reason"),
@@ -809,6 +842,8 @@ namespace SashaRX.UnityMeshLab
             // The Scene view's own Gizmos switch hides it too, like any gizmo.
             if (run != null || !state.showInScene || !sv.drawGizmos)
                 return;
+            DrawOverlay(sv);
+            DrawAreasScene(sv);
             DrawBakedScene(sv);
             if (ShowsDraft)
             {
@@ -847,7 +882,8 @@ namespace SashaRX.UnityMeshLab
                 return;
             if (state.compareReference)
                 DrawReference();
-            DrawProblemPoints(result.Layout);
+            if (state.showProblemPoints)
+                DrawProblemPoints(result.Layout);
             if (selected >= 0 && selected < candidates.Count)
             {
                 var probe = candidates[selected];
@@ -1475,6 +1511,7 @@ namespace SashaRX.UnityMeshLab
             draftSelection.Clear();
             state.showDraft = true;
             SetDraftMessage($"{MeshValidation.Plural(taken, "probe", "probes")} taken from the calculation; your edits are kept.", false);
+            state.step = (int)Step.Draft;
             DraftChanged();
         }
 

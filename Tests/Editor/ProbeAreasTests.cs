@@ -1,0 +1,119 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    public sealed class ProbeAreasTests
+    {
+        private readonly List<Object> _created = new List<Object>();
+        private string _folder;
+
+        [SetUp]
+        public void SetUp() => _folder = Path.Combine(Path.GetTempPath(), "MeshLabProbeAreas_" + System.Guid.NewGuid().ToString("N"));
+
+        [TearDown]
+        public void TearDown()
+        {
+            foreach (var created in _created.Where(created => created != null))
+                Object.DestroyImmediate(created);
+            _created.Clear();
+            if (Directory.Exists(_folder))
+                Directory.Delete(_folder, true);
+        }
+
+        [Test]
+        public void AreasAreKeptPerSceneAndReadBack()
+        {
+            var set = new ProbeAreaSet { scenePath = "Assets/Scenes/Level.unity" };
+            set.areas.Add(new ProbeArea
+            {
+                name = "Market", kind = ProbeAreaKind.Street, namePrefix = "SM_Road", layer = 4,
+                objects = new List<ProbeAreaObject> { new ProbeAreaObject { id = "", path = "Streets/Market" } },
+                boxes = new List<ProbeAreaBox> { new ProbeAreaBox { center = new Vector3(1f, 2f, 3f), size = new Vector3(4f, 5f, 6f) } },
+            });
+            set.Save(_folder);
+
+            var read = ProbeAreaSet.Load(_folder, "Assets/Scenes/Level.unity");
+            Assert.AreEqual(1, read.areas.Count);
+            var area = read.areas[0];
+            Assert.AreEqual("Market", area.name);
+            Assert.AreEqual(ProbeAreaKind.Street, area.kind);
+            Assert.AreEqual("SM_Road", area.namePrefix);
+            Assert.AreEqual(4, area.layer);
+            Assert.AreEqual("Streets/Market", area.objects.Single().path);
+            Assert.AreEqual(new Bounds(new Vector3(1f, 2f, 3f), new Vector3(4f, 5f, 6f)), area.boxes.Single().Bounds);
+            Assert.IsEmpty(ProbeAreaSet.Load(_folder, "Assets/Scenes/Other.unity").areas, "Another scene has its own areas");
+        }
+
+        [Test]
+        public void AreaPicksItsObjectsTheHighestRuleMatchAndSaysWhatIsMissing()
+        {
+            var streets = Track(new GameObject("Streets_AreaTest"));
+            var road = new GameObject("SM_Road_A");
+            road.transform.SetParent(streets.transform, false);
+            var inner = new GameObject("SM_Road_Kerb");
+            inner.transform.SetParent(road.transform, false);
+            var yard = Track(new GameObject("Yard_AreaTest"));
+            var scene = SceneManager.GetActiveScene();
+
+            var set = new ProbeAreaSet { scenePath = scene.path };
+            set.areas.Add(new ProbeArea { name = "Roads", kind = ProbeAreaKind.Street, namePrefix = "SM_Road" });
+            set.areas.Add(new ProbeArea
+            {
+                name = "Yard", kind = ProbeAreaKind.Street,
+                objects = new List<ProbeAreaObject> { ProbeAreaSet.Reference(yard.transform), new ProbeAreaObject { path = "Gone_AreaTest/Thing" } },
+            });
+            set.areas.Add(new ProbeArea { name = "Off", kind = ProbeAreaKind.Exclude, enabled = false, namePrefix = "Yard" });
+            var scope = set.Resolve(scene);
+
+            Assert.IsTrue(scope.Streets.Contains(road.transform));
+            Assert.IsFalse(scope.Streets.Contains(inner.transform), "Under a match, picked with it");
+            Assert.IsTrue(scope.InStreet(inner.transform));
+            Assert.IsTrue(scope.Streets.Contains(yard.transform));
+            Assert.IsFalse(scope.IsExcluded(yard.transform), "A switched-off area picks nothing");
+            CollectionAssert.AreEqual(new[] { "Yard: Gone_AreaTest/Thing" }, scope.Missing);
+            // Found by its path when the id does not find it.
+            Assert.AreEqual(yard.transform, ProbeAreaSet.Find(scene, new ProbeAreaObject { id = "nonsense", path = "Yard_AreaTest" }));
+        }
+
+        [Test]
+        public void RulesWithoutAreasAreTheProjectRules()
+        {
+            var rules = new ProbeSceneRules();
+            Assert.IsNull(rules.WithAreas(null).Areas);
+            Assert.IsNull(rules.WithAreas(new ProbeAreaScope()).Areas, "Empty areas change nothing");
+            var areas = new ProbeAreaScope();
+            areas.ExcludedBoxes.Add(new Bounds(Vector3.zero, Vector3.one));
+            Assert.AreSame(areas, rules.WithAreas(areas).Areas);
+            Assert.IsNull(rules.Areas, "The project's rules are not changed");
+        }
+
+        // A NavMesh built from every collider covers roofs and ledges too: the pieces much smaller than the ground go.
+        [Test]
+        public void NavMeshPiecesMuchSmallerThanTheGroundAreDropped()
+        {
+            var triangles = Square(Vector3.zero, 20f).Concat(Square(new Vector3(30f, 4f, 0f), 3f)).Concat(Square(new Vector3(0f, 0f, 30f), 8f)).ToList();
+            var kept = ProbeNavMeshCapture.KeepGround(triangles, .1f, out int dropped);
+            Assert.AreEqual(1, dropped, "The 3 m roof is under a tenth of the 20 m ground; the 8 m one is not");
+            Assert.AreEqual(4, kept.Count);
+            Assert.AreEqual(6, ProbeNavMeshCapture.KeepGround(triangles, 0f, out _).Count);
+        }
+
+        private static IEnumerable<ProbeTriangle> Square(Vector3 corner, float size)
+        {
+            Vector3 a = corner, b = corner + new Vector3(0f, 0f, size), c = corner + new Vector3(size, 0f, size), d = corner + new Vector3(size, 0f, 0f);
+            yield return new ProbeTriangle(a, b, c, Vector3.up, 0, false);
+            yield return new ProbeTriangle(a, c, d, Vector3.up, 0, false);
+        }
+
+        private T Track<T>(T created) where T : Object
+        {
+            _created.Add(created);
+            return created;
+        }
+    }
+}
