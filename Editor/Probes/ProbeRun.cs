@@ -512,6 +512,17 @@ namespace SashaRX.UnityMeshLab
             }
             token.ThrowIfCancellationRequested();
             spaceAnalysis.Timings["Thinning and tetrahedra"] = watchLayout.Elapsed.TotalSeconds;
+            // A room the floods could not start in has no probes; say why instead of leaving it empty.
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && !(zone.hasFreeSeed && zone.hasReachSeed)))
+            {
+                var missing = new List<string>();
+                if (!zone.hasFreeSeed)
+                    missing.Add("no floor with free air over it");
+                if (!zone.hasReachSeed)
+                    missing.Add("nowhere to stand");
+                layout.Notes.Add($"{zone.name}: no place to start from inside its box ({string.Join(", ", missing)}): no probes. Its floor may be filed "
+                    + "under another room, or the player may have no collider to stand on there.");
+            }
 
             run.Scene = scene;
             run.Analysis = spaceAnalysis;
