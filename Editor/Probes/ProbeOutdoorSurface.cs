@@ -21,6 +21,9 @@ namespace SashaRX.UnityMeshLab
         // and a piece smaller than this share of the largest (a roof no stairs lead to, the top of a kiosk) is not reached.
         // 0: every place with room to stand counts.
         public float GroundShare = .1f;
+        // A walkable piece other than the ground whose lowest point stands more than this over the ground around it is a roof,
+        // the top of a wall or of an invisible level bound: no probes there. 0: any height.
+        public float MaxRaisedFloor = 6f;
         // Without a baked NavMesh one is built for the player (ProbeNavMeshCapture.Build): its body's radius. Thin, so the
         // ground along a wall is in; off: the ground is told from roofs by walking alone (GroundShare).
         public float AgentRadius = .2f;
@@ -40,11 +43,12 @@ namespace SashaRX.UnityMeshLab
 
         // Refinement: a finer lattice only where the light changes, at the edge of what is overhead and by the ways into the
         // rooms. Metres between its nodes; 0 leaves the base lattice alone.
-        public float RefineStep = 2f;
-        // What is overhead within this height shades the place under it.
-        public float CoverHeight = 30f;
+        public float RefineStep = 4f;
+        // What is overhead within this height shades the place under it: a canopy, an arcade, a balcony, a bridge. Higher
+        // things (a tall facade's cornice, a crane) shade softly and are left to the base lattice.
+        public float CoverHeight = 8f;
         // A refinement probe closer than this to a probe already there is left out.
-        public float RefineSpacing = 1f;
+        public float RefineSpacing = 2f;
 
         public ProbeOutdoorSettings Copy() => (ProbeOutdoorSettings)MemberwiseClone();
     }

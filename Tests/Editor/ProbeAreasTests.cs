@@ -116,6 +116,25 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(rules.Areas, "The project's rules are not changed");
         }
 
+        // A street box over ground that an Exclude area also takes: the error says that the exclusion took it.
+        [Test]
+        public void StreetGroundAnExcludeAreaTakesNamesTheExclusion()
+        {
+            var ground = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            ground.name = "Ground_AreaTest";
+            ground.transform.position = new Vector3(5000f, 0f, 5000f);
+            ground.transform.localScale = new Vector3(20f, 1f, 20f);
+            Physics.SyncTransforms();
+            var areas = new ProbeAreaScope();
+            areas.StreetBoxes.Add(new Bounds(ground.transform.position, new Vector3(30f, 10f, 30f)));
+            areas.Excluded.Add(ground.transform);
+            var rules = new ProbeSceneRules().WithAreas(areas);
+
+            var error = Assert.Throws<System.InvalidOperationException>(() =>
+                ProbeOutdoorScope.Read(ground.scene, rules, null, new ProbeOutdoorSettings()));
+            StringAssert.Contains("Exclude wins", error.Message);
+        }
+
         // A NavMesh built from every collider covers roofs and ledges too: the pieces much smaller than the ground go.
         [Test]
         public void NavMeshPiecesMuchSmallerThanTheGroundAreDropped()
@@ -125,6 +144,18 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, dropped, "The 3 m roof is under a tenth of the 20 m ground; the 8 m one is not");
             Assert.AreEqual(4, kept.Count);
             Assert.AreEqual(6, ProbeNavMeshCapture.KeepGround(triangles, 0f, out _).Count);
+        }
+
+        [Test]
+        public void NavMeshPiecesHighOverTheGroundAroundThemAreDropped()
+        {
+            // The ground, a large flat top 40 m up (a level's invisible bound) and a terrace 2 m up beside the ground.
+            var triangles = Square(Vector3.zero, 40f).Concat(Square(new Vector3(-5f, 40f, 0f), 30f)).Concat(Square(new Vector3(42f, 2f, 0f), 15f)).ToList();
+            var kept = ProbeNavMeshCapture.KeepGround(triangles, .1f, out int dropped, 6f);
+            Assert.AreEqual(1, dropped, "The top 40 m up is dropped although it is large");
+            Assert.AreEqual(4, kept.Count, "The ground and the terrace stay");
+            Assert.IsTrue(kept.All(triangle => triangle.Bounds.max.y < 10f));
+            Assert.AreEqual(6, ProbeNavMeshCapture.KeepGround(triangles, .1f, out _, 0f).Count, "No height limit: the top stays");
         }
 
         private static IEnumerable<ProbeTriangle> Square(Vector3 corner, float size)

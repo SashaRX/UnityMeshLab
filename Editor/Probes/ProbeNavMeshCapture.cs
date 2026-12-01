@@ -143,10 +143,16 @@ namespace SashaRX.UnityMeshLab
         // The pieces of a NavMesh joined by shared corners, each with its area; a piece smaller than this share of the largest is
         // dropped: a NavMesh built from every collider also covers the roof of a kiosk, the top of a wall, a ledge no one gets
         // to. 0 keeps every piece. Pure data.
-        public static List<ProbeTriangle> KeepGround(List<ProbeTriangle> triangles, float share, out int dropped)
+        // maxRaise: a piece other than the largest whose lowest point is more than this over the largest piece's highest point
+        // near it (or anywhere, when none of it is near) is dropped too, whatever its size: a roof, a wall top, the top of an
+        // invisible bound of the level. 0: no height limit.
+        // How far around a piece the ground's height is looked at, metres.
+        private const float NearGround = 20f;
+
+        public static List<ProbeTriangle> KeepGround(List<ProbeTriangle> triangles, float share, out int dropped, float maxRaise = 0f)
         {
             dropped = 0;
-            if (share <= 0f || triangles.Count == 0)
+            if (share <= 0f && maxRaise <= 0f || triangles.Count == 0)
                 return triangles;
             var corners = new Dictionary<Vector3Int, int>();
             var pieces = new DisjointSet(triangles.Count);
@@ -164,16 +170,49 @@ namespace SashaRX.UnityMeshLab
             }
             var labels = pieces.Labels(out int count);
             var area = new float[count];
+            var low = Enumerable.Repeat(float.PositiveInfinity, count).ToArray();
+            var box = new ProbeBox[count];
+            var boxed = new bool[count];
             for (int i = 0; i < triangles.Count; i++)
-                area[labels[i]] += triangles[i].Area;
-            float least = area.Max() * share;
+            {
+                int label = labels[i];
+                area[label] += triangles[i].Area;
+                var bounds = triangles[i].Bounds;
+                low[label] = Mathf.Min(low[label], bounds.min.y);
+                if (boxed[label]) box[label].Add(bounds);
+                else { box[label] = bounds; boxed[label] = true; }
+            }
+            int ground = System.Array.IndexOf(area, area.Max());
+            float least = area[ground] * Mathf.Max(0f, share);
+            var raised = new bool[count];
+            if (maxRaise > 0f)
+            {
+                var groundTriangles = triangles.Where((_, i) => labels[i] == ground).ToList();
+                float groundTop = groundTriangles.Max(triangle => triangle.Bounds.max.y);
+                for (int piece = 0; piece < count; piece++)
+                {
+                    if (piece == ground)
+                        continue;
+                    // The ground's highest point under and around the piece: a hillside street rises, a roof stands over it.
+                    var around = box[piece];
+                    float near = float.NegativeInfinity;
+                    foreach (var triangle in groundTriangles)
+                    {
+                        var bounds = triangle.Bounds;
+                        if (bounds.max.x >= around.min.x - NearGround && bounds.min.x <= around.max.x + NearGround
+                            && bounds.max.z >= around.min.z - NearGround && bounds.min.z <= around.max.z + NearGround)
+                            near = Mathf.Max(near, bounds.max.y);
+                    }
+                    raised[piece] = low[piece] - (float.IsNegativeInfinity(near) ? groundTop : near) > maxRaise;
+                }
+            }
             var kept = new List<ProbeTriangle>();
             for (int i = 0; i < triangles.Count; i++)
             {
-                if (area[labels[i]] >= least)
+                if (area[labels[i]] >= least && !raised[labels[i]])
                     kept.Add(triangles[i]);
             }
-            dropped = area.Count(piece => piece < least);
+            dropped = Enumerable.Range(0, count).Count(piece => area[piece] < least || raised[piece]);
             return kept;
         }
 

@@ -30,13 +30,20 @@ namespace SashaRX.UnityMeshLab
             var areas = rules.Areas;
             bool streets = asked.Count == 0 && areas != null && areas.HasStreets;
             Bounds outside = default, everywhere = default;
-            int outsideCount = 0, everywhereCount = 0;
+            int outsideCount = 0, everywhereCount = 0, streetsExcluded = 0;
             foreach (var root in scene.GetRootGameObjects())
             {
                 foreach (var collider in root.GetComponentsInChildren<Collider>(false))
                 {
-                    if (!ProbeColliderCapture.StopsPlayer(collider, excluded, rules.playerLayer) || areas != null && areas.IsExcluded(collider.transform))
+                    if (!ProbeColliderCapture.StopsPlayer(collider, excluded, rules.playerLayer))
                         continue;
+                    if (areas != null && areas.IsExcluded(collider.transform))
+                    {
+                        // A street takes a collider by its objects or by its boxes: either way the exclusion took it.
+                        if (streets && (areas.InStreet(collider.transform) || areas.InStreetBox(collider.bounds)))
+                            streetsExcluded++;
+                        continue;
+                    }
                     var transform = collider.transform;
                     Add(ref everywhere, ref everywhereCount, collider.bounds);
                     bool taken = asked.Count > 0 ? asked.Any(parent => transform.IsChildOf(parent))
@@ -57,7 +64,9 @@ namespace SashaRX.UnityMeshLab
             else if (streets)
             {
                 if (outsideCount == 0)
-                    throw new InvalidOperationException("The street areas have no collider that stops the player: there is no ground to stand on.");
+                    throw new InvalidOperationException(streetsExcluded > 0
+                        ? $"The street areas have no collider left: an Exclude area also takes their objects ({streetsExcluded} colliders), and Exclude wins. Take the street's objects out of the Exclude area."
+                        : "The street areas have no collider that stops the player: there is no ground to stand on.");
                 scope.From = "the colliders of the street areas";
             }
             else if (outsideCount > 0)

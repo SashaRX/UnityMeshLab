@@ -272,6 +272,10 @@ namespace SashaRX.UnityMeshLab
                 if (room != null)
                     EditorGUILayout.HelpBox($"It lies in the room {room.name}: a street is the ground outside (roads, yards, terrain, roofs one walks on). "
                         + "Its room's box still keeps the open space's probes out.", MessageType.Warning);
+                // Exclude wins over Street: a street object an Exclude area also takes gives the open space no ground.
+                if (found && area.kind == ProbeAreaKind.Street && rules.Areas != null && rules.Areas.IsExcluded(picked))
+                    EditorGUILayout.HelpBox("An Exclude area also takes this object (or what holds it), and Exclude wins: Open Space reads none of its colliders. "
+                        + "Take it out of the Exclude area.", MessageType.Error);
             }
             return changed;
         }

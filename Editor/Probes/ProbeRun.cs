@@ -423,7 +423,7 @@ namespace SashaRX.UnityMeshLab
             {
                 yield return "a NavMesh for the player from the colliders";
                 navMesh = ProbeNavMeshCapture.KeepGround(ProbeNavMeshCapture.Build(_scene, scope.Region, _rules, ProbeNavMeshCapture.AgentFor(settings)),
-                    settings.GroundShare, out droppedPieces);
+                    settings.GroundShare, out droppedPieces, settings.MaxRaisedFloor);
                 built = navMesh.Count > 0;
             }
             var region = new ProbeBox(scope.Region.min, scope.Region.max);
@@ -457,7 +457,7 @@ namespace SashaRX.UnityMeshLab
             if (built)
                 layout.Notes.Add($"No baked NavMesh in the region: one was built from the colliders that stop the player ({navMesh.Count} triangles, the player "
                     + $"{settings.AgentRadius:0.##} m wide by radius, {settings.PoseHeight:0.##} m tall, steps up to {settings.StepHeight:0.##} m) and dropped again"
-                    + (droppedPieces > 0 ? $"; {droppedPieces} pieces of it smaller than {settings.GroundShare:P0} of the largest (roofs, ledges) left out." : "."));
+                    + (droppedPieces > 0 ? $"; {droppedPieces} pieces of it left out: smaller than {settings.GroundShare:P0} of the largest or more than {settings.MaxRaisedFloor:0.#} m over the ground around them (roofs, ledges, wall tops, invisible bounds)." : "."));
             layout.Notes.AddRange(found.surface.Notes);
             if (settings.RefineStep > 0f)
                 layout.Notes.Add($"Added to the lattice, a probe every {settings.RefineStep:0.##} m: {found.refined.CoverEdges} at the edge of what is overhead, "
