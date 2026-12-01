@@ -110,6 +110,16 @@ namespace SashaRX.UnityMeshLab.Tests
                 "Room B is not reachable when only A is selected");
         }
 
+        // A thing not baked into the lighting (a door that opens, a prop that moves) shapes no baked light: no probes of its own.
+        [TestCaseSource(nameof(Worlds))]
+        public void WardrobeThatMovesGetsNoProbesOfItsOwn(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            scene.Sources.First(source => source.group == "Wardrobe").moves = true;
+            var candidates = ProbeCandidateGenerator.Run(Space(scene, false), scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            Assert.IsFalse(candidates.Any(candidate => candidate.reason.Contains("Wardrobe")));
+        }
+
         [TestCaseSource(nameof(Worlds))]
         public void WardrobeGetsProbesTableOnLegsDoesNot(Matrix4x4 world)
         {

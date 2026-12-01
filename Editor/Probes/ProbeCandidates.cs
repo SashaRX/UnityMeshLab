@@ -470,8 +470,9 @@ namespace SashaRX.UnityMeshLab
             var tops = new List<ProbeCandidate>();
             var lows = new List<ProbeCandidate>();
             float o = settings.Offset;
-            // Flat things (a rug, a poster) cover a surface rather than stand in the room.
-            var pieces = sources.Where(source => source.kind == ProbeGeometryClass.Furniture && source.groupSize >= settings.FurnitureMinSize
+            // Flat things (a rug, a poster) cover a surface rather than stand in the room. A thing not baked into the lighting (a door
+            // that opens, a prop that moves) shapes no baked light: it gets no probes of its own.
+            var pieces = sources.Where(source => source.kind == ProbeGeometryClass.Furniture && !source.moves && source.groupSize >= settings.FurnitureMinSize
                     && source.groupThickness >= settings.FurnitureMinThickness && IsLarge(source, settings))
                 .GroupBy(source => (source.group, source.groupCenter)).Select(group => group.First()).ToList();
             // A corner meets only a body that fills its box: beside a door frame or an open rack (tall, mostly air) light still goes round.
