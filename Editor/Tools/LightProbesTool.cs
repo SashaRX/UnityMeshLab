@@ -18,6 +18,9 @@ namespace SashaRX.UnityMeshLab
     [MeshLabTool("light_probes", MeshLabLibraries.Geometry)]
     public sealed partial class LightProbesTool : IUvTool, IUvToolFullWindow, IUvToolWindowPreferences
     {
+        // The noun every count of probes in the tab is written with.
+        const string Probe = "probe", Probes = "probes";
+
         enum Pose { Prone, Crouch, Stand, Custom }
 
         static readonly GUIContent[] PoseNames =
@@ -141,7 +144,7 @@ namespace SashaRX.UnityMeshLab
         public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
         {
             active = true;
-            EditorApplication.hierarchyChanged += ForgetZones;
+            EditorApplication.hierarchyChanged += OnHierarchyChanged;
             MeshLabProjectSettings.Changed += ForgetZones;
             SceneChanges(OnSceneChanged, true);
             ForgetZones();
@@ -152,7 +155,7 @@ namespace SashaRX.UnityMeshLab
         public void OnDeactivate()
         {
             active = false;
-            EditorApplication.hierarchyChanged -= ForgetZones;
+            EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             MeshLabProjectSettings.Changed -= ForgetZones;
             if (run != null)
             {
@@ -184,11 +187,37 @@ namespace SashaRX.UnityMeshLab
         void ForgetZones()
         {
             areaScope = null;
+            areaScopeStale = false;
             zones = null;
             zoneReference = null;
             zoneTree = null;
+            zonesStale = false;
             RequestRepaint?.Invoke();
         }
+
+        // A level fires hierarchy changes in bursts (and some scenes all the time, from scripts that run in the editor): reading
+        // the rooms and the areas again takes a pass over every object, so the list is only marked stale and read again at most
+        // once per ZonesRereadSeconds while the tab is drawn.
+        void OnHierarchyChanged()
+        {
+            zonesStale = true;
+            areaScopeStale = true;
+            RequestRepaint?.Invoke();
+        }
+
+        const double ZonesRereadSeconds = 1.5;
+        bool zonesStale, areaScopeStale;
+        double zonesReadAt, areaScopeReadAt;
+
+        // A calculation is read from the scene as it is when it starts: whatever changed since the last read, throttled or not.
+        void RefreshBeforeRun()
+        {
+            if (zonesStale || areaScopeStale)
+                ForgetZones();
+        }
+
+        internal static bool ZonesNeedReading(bool cached, bool stale, double now, double readAt) =>
+            !cached || stale && now - readAt >= ZonesRereadSeconds;
 
         static ProbeSceneRules ProjectRules => MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules();
 
@@ -242,6 +271,7 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
+            RefreshBeforeRun();
             var scene = SceneManager.GetActiveScene();
             var names = state.zones.Where(Zones().ContainsKey).OrderBy(name => name, StringComparer.Ordinal).ToList();
             if (names.Count == 0)
@@ -261,6 +291,18 @@ namespace SashaRX.UnityMeshLab
         // The open space of the scene: the selected objects' colliders make the region, or every collider outside the rooms.
         void StartOutdoorRun() => StartOutdoorRun(-1);
 
+        // What the toolbar's Open Space takes its ground from right now: a selection wins over the street areas, and nothing
+        // selected and no street means the whole scene outside the rooms.
+        string OpenSpaceLabel()
+        {
+            var scene = SceneManager.GetActiveScene();
+            int inSelection = Selection.transforms.Count(transform => transform.gameObject.scene == scene);
+            if (inSelection > 0)
+                return $"Open Space: selection ({inSelection})";
+            var scope = AreaScope();
+            return scope.HasStreets ? "Open Space: streets" : "Open Space: outside rooms";
+        }
+
         // street: the index of the one street area to calculate, -1 for every street (or the selection).
         void StartOutdoorRun(int street)
         {
@@ -272,6 +314,7 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
+            RefreshBeforeRun();
             var scene = SceneManager.GetActiveScene();
             SetResult(null);
             SetStatus("", false);
@@ -329,9 +372,13 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 string cut = result.Interrupted ? (ended.Cancelled ? " Cancelled part-way: " : " Stopped part-way: ") + "what was put together so far is shown." : "";
-                SetStatus($"{MeshValidation.Plural(result.Accepted.Count(), "probe", "probes")} in {ended.Seconds:0.0} s.{cut}", false);
-                // The result is read where it is drawn.
+                SetStatus($"{MeshValidation.Plural(result.Accepted.Count(), Probe, Probes)} in {ended.Seconds:0.0} s.{cut}"
+                    + (CanTakeResult && draft.probes.Count > 0 && state.showInScene ? " The Scene view shows the result; Take Result puts it into the draft." : ""), false);
+                // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
+                // would look ignored by the calculation.
                 state.step = (int)Step.Calculate;
+                state.showDraft = false;
+                editDraft = false;
             }
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
@@ -346,6 +393,7 @@ namespace SashaRX.UnityMeshLab
         void SetResult(ProbeRunResult value)
         {
             result = value;
+            resultStamp = value != null ? Math.Max(DateTime.UtcNow.Ticks, resultStamp + 1) : 0;
             selected = -1;
             cursor.Clear();
             problems = value != null ? ProbeResultSummary.Problems(value.Layout.Points, new ProbeLayoutSettings().LeakThreshold) : null;
@@ -365,15 +413,23 @@ namespace SashaRX.UnityMeshLab
         {
             var scene = SceneManager.GetActiveScene();
             // The list belongs to the scene it was read from, like a result.
-            if (zones != null && zonesScene == scene)
+            double now = EditorApplication.timeSinceStartup;
+            if (!ZonesNeedReading(zones != null && zonesScene == scene, zonesStale, now, zonesReadAt))
                 return zones;
+            // The areas keep their own staleness (AreaScope): a scope read again a moment ago for this repaint is not read twice.
+            zonesStale = false;
+            zonesReadAt = now;
             // Another scene's list is not kept when this one's cannot be read.
             zones = null;
             var rules = Rules;
-            var found = ProbeSceneCapture.Zones(scene, rules);
+            var boxes = ProbeSceneCapture.ZoneBoxes(scene, rules);
+            var found = new Dictionary<string, Bounds>();
+            foreach (var (zone, bounds) in boxes)
+                if (!found.ContainsKey(zone.name))
+                    found[zone.name] = bounds;
             var reference = ProbeSceneCapture.ReferencePoints(scene, rules);
             zoneReference = found.ToDictionary(pair => pair.Key, pair => reference.Count(pair.Value.Contains));
-            zoneTree = ProbeZoneTree.Build(Chains(ProbeSceneCapture.ZoneBoxes(scene, rules).Select(box => box.zone)));
+            zoneTree = ProbeZoneTree.Build(Chains(boxes.Select(box => box.zone)));
             zonesScene = scene;
             zones = found;
             return zones;
@@ -432,9 +488,9 @@ namespace SashaRX.UnityMeshLab
                 }
                 using (new EditorGUI.DisabledScope(running))
                 {
-                    if (GUILayout.Button(new GUIContent("Open Space", "Calculate the probes of the open space: a lattice over the ground the player can stand on, outside the rooms. "
-                        + "The region is the box around the colliders of the objects selected in the Hierarchy, or around every collider outside the rooms when nothing is selected. "
-                        + "The scene is not changed."), EditorStyles.toolbarButton))
+                    if (GUILayout.Button(new GUIContent(OpenSpaceLabel(), "Calculate the probes of the open space: a lattice over the ground the player can stand on, outside the "
+                        + "rooms. Its ground is taken from, in this order: the objects selected in the Hierarchy; else the Street areas (step 1); else every collider "
+                        + "outside the rooms. The button says which. The scene is not changed."), EditorStyles.toolbarButton))
                         Later(StartOutdoorRun);
                 }
                 using (new EditorGUI.DisabledScope(!running))
@@ -694,7 +750,7 @@ namespace SashaRX.UnityMeshLab
             // Count and colours in one line; a role's full name is its tooltip.
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label($"Result: {MeshValidation.Plural(roleCounts.Sum(), "probe", "probes")}", EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
+                GUILayout.Label($"Result: {MeshValidation.Plural(roleCounts.Sum(), Probe, Probes)}", EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
                 GUILayout.Space(8f);
                 for (int role = 0; role < roleCounts.Length; role++)
                 {
@@ -1505,6 +1561,12 @@ namespace SashaRX.UnityMeshLab
         // An emptied draft still being edited stays in the Scene view: the next Ctrl+click puts its first probe.
         bool ShowsDraft => draft != null && (draft.probes.Count > 0 ? state.showDraft || result == null : editDraft);
 
+        // A calculation came out after the draft last took one: what the draft shows is not what was just calculated.
+        bool ResultNotTaken => CanTakeResult && draft.probes.Count > 0 && draft.takenResult != resultStamp;
+        // Which calculation the shown result is, for the draft to remember the one it took without holding the result itself
+        // (it owns the voxel space and the geometry). Ticks: a draft read back after a restart never matches a new result by chance.
+        long resultStamp;
+
         bool CanTakeResult => run == null && result != null && draft != null && runScene == SceneManager.GetActiveScene()
             // An open space that came out empty is taken too: it clears the lattice of a calculation before it.
             && draft.scenePath == runScene.path && (result.Accepted.Any() || result.Outdoor != null);
@@ -1514,10 +1576,10 @@ namespace SashaRX.UnityMeshLab
             if (!CanTakeResult)
                 return;
             Undo.RecordObject(draft, "Take the result into the draft");
-            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null);
+            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null, resultStamp);
             draftSelection.Clear();
             state.showDraft = true;
-            SetDraftMessage($"{MeshValidation.Plural(taken, "probe", "probes")} taken from the calculation; your edits are kept.", false);
+            SetDraftMessage($"{MeshValidation.Plural(taken, Probe, Probes)} taken from the calculation; your edits are kept.", false);
             state.step = (int)Step.Draft;
             DraftChanged();
         }
@@ -1534,13 +1596,16 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.LabelField("The draft is empty. Take Result brings the calculated probes here; Load brings the probes of the LightProbeGroup selected in the "
                     + "Hierarchy, to edit them here and write them back.", EditorStyles.wordWrappedMiniLabel);
             else
-                EditorGUILayout.LabelField($"{MeshValidation.Plural(draft.probes.Count, "probe", "probes")}: from the calculation {draft.Count(ProbeDraftOrigin.Generated)}, "
+                EditorGUILayout.LabelField($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)}: from the calculation {draft.Count(ProbeDraftOrigin.Generated)}, "
                     + $"moved {draft.Count(ProbeDraftOrigin.Moved)}, added {draft.Count(ProbeDraftOrigin.Added)}, from a group {draft.Count(ProbeDraftOrigin.Imported)}; "
                     + $"pinned {draft.probes.Count(probe => probe.pinned)}; places kept empty {draft.deleted.Count}. "
                     + (string.IsNullOrEmpty(draft.scenePath) ? "The scene is not saved yet: the draft is in memory only, save the scene to keep it."
                         : "Kept in Library/, it survives a restart."),
                     EditorStyles.wordWrappedMiniLabel);
 
+            if (ResultNotTaken)
+                EditorGUILayout.HelpBox("The draft is older than the last calculation: its probes are not the result's. Take Result brings the result in "
+                    + "(probes you added, moved or pinned stay).", MessageType.Warning);
             DrawDraftSources(running);
             if (draft.probes.Count > 0 || editDraft)
                 DrawDraftEditing();
@@ -1575,7 +1640,7 @@ namespace SashaRX.UnityMeshLab
                         writeTarget = selectedGroup;
                         draftSelection.Clear();
                         state.showDraft = true;
-                        SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, "probe", "probes")} loaded from {selectedGroup.name}; Write puts them back into it.", false);
+                        SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)} loaded from {selectedGroup.name}; Write puts them back into it.", false);
                         DraftChanged();
                     }
                 }
@@ -1764,7 +1829,7 @@ namespace SashaRX.UnityMeshLab
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    EditorGUILayout.LabelField($"{group.name}: {MeshValidation.Plural(group.probePositions.Length, "probe", "probes")}", EditorStyles.miniLabel);
+                    EditorGUILayout.LabelField($"{group.name}: {MeshValidation.Plural(group.probePositions.Length, Probe, Probes)}", EditorStyles.miniLabel);
                     if (GUILayout.Button("Select", EditorStyles.miniButton, GUILayout.Width(64)))
                         Selection.activeGameObject = group.gameObject;
                 }
@@ -1992,7 +2057,7 @@ namespace SashaRX.UnityMeshLab
             state.showDraft = true;
             editDraft = true;
             state.step = (int)Step.Draft;
-            SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, "probe", "probes")} loaded from {finding.group.name}, the dark one selected; Write puts them back into it.", false);
+            SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)} loaded from {finding.group.name}, the dark one selected; Write puts them back into it.", false);
             DraftChanged();
             Frame(finding.position);
         }

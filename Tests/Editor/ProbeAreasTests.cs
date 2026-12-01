@@ -81,6 +81,30 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnAreaObjectFoundOnceIsNotLookedUpAgainUntilItIsDestroyed()
+        {
+            var kiosk = Track(new GameObject("Kiosk_AreaTest"));
+            var scene = SceneManager.GetActiveScene();
+            var item = new ProbeAreaObject { id = "", path = "Kiosk_AreaTest" };
+
+            Assert.AreEqual(kiosk.transform, ProbeAreaSet.Find(scene, item));
+            // Renamed: its path no longer leads to it, the object found before is still it.
+            kiosk.name = "Kiosk_AreaTest_Renamed";
+            Assert.AreEqual(kiosk.transform, ProbeAreaSet.Find(scene, item));
+            Object.DestroyImmediate(kiosk);
+            Assert.IsNull(ProbeAreaSet.Find(scene, item), "A destroyed object is looked up again, and its path finds nothing");
+        }
+
+        [Test]
+        public void TheRoomListIsReadAgainAfterHierarchyChangesAtMostOncePerInterval()
+        {
+            Assert.IsTrue(LightProbesTool.ZonesNeedReading(cached: false, stale: false, now: 10, readAt: 9.9), "Nothing read yet");
+            Assert.IsFalse(LightProbesTool.ZonesNeedReading(cached: true, stale: false, now: 100, readAt: 0), "Nothing changed");
+            Assert.IsFalse(LightProbesTool.ZonesNeedReading(cached: true, stale: true, now: 10.5, readAt: 10), "Changed just after a read");
+            Assert.IsTrue(LightProbesTool.ZonesNeedReading(cached: true, stale: true, now: 12, readAt: 10), "Changed, and the interval is over");
+        }
+
+        [Test]
         public void RulesWithoutAreasAreTheProjectRules()
         {
             var rules = new ProbeSceneRules();
