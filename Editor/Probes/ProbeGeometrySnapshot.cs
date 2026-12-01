@@ -34,6 +34,9 @@ namespace SashaRX.UnityMeshLab
         public float groupSeatCover;
         public bool architecture;
         public bool transparent;
+        // Not baked into the lighting (no Contribute GI static flag): it moves in play, a door that opens. A leaf that moves
+        // leaves its opening open for the light; a static one is a wall.
+        public bool moves;
     }
 
     // Copy of scene geometry taken on the main thread. Building triangles from it is safe on a worker.

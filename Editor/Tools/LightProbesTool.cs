@@ -49,6 +49,7 @@ namespace SashaRX.UnityMeshLab
             public float cellSize = .05f, margin = 1.5f, proxyMaxSize = .5f;
             public float minSpacing = new ProbeCandidateSettings().MinSpacing;
             public float redundancyError = new ProbeLayoutSettings().RedundancyError;
+            public bool glassIsolates = new ProbeLayoutSettings().GlassIsolates;
             public bool showInScene = true, showLinks = true, compareReference;
             public bool onlyReferenceZones, showSettings, showDraft;
             public string zoneFilter = "";
@@ -68,7 +69,7 @@ namespace SashaRX.UnityMeshLab
                 return pose == fresh.pose && Mathf.Approximately(cellSize, fresh.cellSize) && Mathf.Approximately(margin, fresh.margin)
                     && Mathf.Approximately(proxyMaxSize, fresh.proxyMaxSize) && Mathf.Approximately(minSpacing, fresh.minSpacing)
                     && Mathf.Approximately(redundancyError, fresh.redundancyError) && Mathf.Approximately(outdoorStep, fresh.outdoorStep)
-                    && outdoorRefine == fresh.outdoorRefine;
+                    && outdoorRefine == fresh.outdoorRefine && glassIsolates == fresh.glassIsolates;
             }
 
             public void ResetSettings()
@@ -82,6 +83,7 @@ namespace SashaRX.UnityMeshLab
                 proxyMaxSize = fresh.proxyMaxSize;
                 minSpacing = fresh.minSpacing;
                 redundancyError = fresh.redundancyError;
+                glassIsolates = fresh.glassIsolates;
                 outdoorStep = fresh.outdoorStep;
                 outdoorRefine = fresh.outdoorRefine;
             }
@@ -97,7 +99,8 @@ namespace SashaRX.UnityMeshLab
                     default: space = ProbeSpaceSettings.Prone(); break;
                 }
                 space.CellSize = cellSize;
-                return new ProbeRunSettings { Space = space, Margin = margin, ProxyMaxSize = proxyMaxSize, MinSpacing = minSpacing, RedundancyError = redundancyError };
+                return new ProbeRunSettings { Space = space, Margin = margin, ProxyMaxSize = proxyMaxSize, MinSpacing = minSpacing, RedundancyError = redundancyError,
+                    GlassIsolates = glassIsolates };
             }
         }
 
@@ -626,6 +629,9 @@ namespace SashaRX.UnityMeshLab
             state.redundancyError = EditorGUILayout.Slider(new GUIContent("Redundancy threshold",
                 "A probe is removed when the others predict its openness with this RMS error and neither coverage nor isolation gets worse. 0 removes none."),
                 state.redundancyError, 0f, .5f);
+            state.glassIsolates = EditorGUILayout.Toggle(new GUIContent("Glass separates light",
+                "On: glass is a wall for light, so a probe behind a pane counts as light from behind a wall and both sides get probes (tinted, "
+                + "frosted glass). Off: the glass is clear, the light on both sides is one (a reception window, a glazed partition)."), state.glassIsolates);
             state.cellSize = EditorGUILayout.Slider(new GUIContent("Voxel size, m", "Precision of the space calculation. Half the size is about eight times slower."),
                 state.cellSize, .025f, .2f);
             state.margin = EditorGUILayout.Slider(new GUIContent("Margin around rooms, m",
@@ -1648,7 +1654,7 @@ namespace SashaRX.UnityMeshLab
         void MeasureDraft()
         {
             draftReport = ProbeLayout.Measure(result.Analysis, result.Geometry, result.Sources, ProbeDraftChecks.AsCandidates(draft.probes, result.Candidates),
-                new ProbeLayoutSettings(), Lightmapping.Tetrahedralize);
+                new ProbeLayoutSettings { GlassIsolates = result.GlassIsolates }, Lightmapping.Tetrahedralize);
             draftProblems = ProbeResultSummary.Problems(draftReport.Points, new ProbeLayoutSettings().LeakThreshold);
             showDraftProblems = true;
             state.showDraft = true;
@@ -1663,7 +1669,8 @@ namespace SashaRX.UnityMeshLab
             // Measured for the probes as they were.
             draftReport = null;
             var positions = draft.probes.Select(probe => probe.position).ToList();
-            draftIssues = ChecksHaveRun ? ProbeDraftChecks.Issues(positions, result.Analysis, result.Geometry) : ProbeDraftChecks.Issues(positions, null, null);
+            draftIssues = ChecksHaveRun ? ProbeDraftChecks.Issues(positions, result.Analysis, result.Geometry, draft.probes.Select(probe => probe.purpose).ToList())
+                : ProbeDraftChecks.Issues(positions, null, null);
         }
 
         void DrawWrite(bool running)

@@ -20,6 +20,9 @@ namespace SashaRX.UnityMeshLab
         public float ProxyMaxSize = .5f;
         public float MinSpacing = new ProbeCandidateSettings().MinSpacing;
         public float RedundancyError = new ProbeLayoutSettings().RedundancyError;
+        public bool GlassIsolates = new ProbeLayoutSettings().GlassIsolates;
+
+        public ProbeLayoutSettings Layout() => new ProbeLayoutSettings { RedundancyError = RedundancyError, GlassIsolates = GlassIsolates };
 
         public ProbeRunSettings Copy() => new ProbeRunSettings
         {
@@ -29,6 +32,7 @@ namespace SashaRX.UnityMeshLab
                 SeedHeight = Space.SeedHeight, SealGap = Space.SealGap, MaxCells = Space.MaxCells, LeakSamples = Space.LeakSamples,
             },
             Margin = Margin, ProxyMaxSize = ProxyMaxSize, MinSpacing = MinSpacing, RedundancyError = RedundancyError,
+            GlassIsolates = GlassIsolates,
         };
     }
 
@@ -141,6 +145,8 @@ namespace SashaRX.UnityMeshLab
         public double Seconds;
         // Set by a run of an open space, which has no zones, no voxel space and no layout: what it read and found instead.
         public ProbeOutdoorRun Outdoor;
+        // Whether glass separated light in this run's checks; a draft measured against it goes by the same.
+        public bool GlassIsolates = true;
 
         public IEnumerable<ProbeCandidate> Accepted => Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted);
     }
@@ -285,7 +291,10 @@ namespace SashaRX.UnityMeshLab
                 EditorApplication.UnlockReloadAssemblies();
             _locked = false;
             if (Result != null)
+            {
                 Result.Seconds = _watch.Elapsed.TotalSeconds;
+                Result.GlassIsolates = _settings.GlassIsolates;
+            }
         }
 
         private IEnumerable<string> Steps()
@@ -459,7 +468,7 @@ namespace SashaRX.UnityMeshLab
             var scene = Capture(names);
             var sources = scene.Snapshot.Sources;
             var token = _cancel.Token;
-            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing };
+            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing, GlassIsolates = _settings.GlassIsolates };
             var space = _settings.Space;
             var work = Task.Run(() =>
             {
@@ -481,7 +490,7 @@ namespace SashaRX.UnityMeshLab
             var watchLayout = System.Diagnostics.Stopwatch.StartNew();
             var layout = new ProbeLayoutReport();
             foreach (string step in ProbeLayout.Steps(spaceAnalysis, geometry, sources, candidates, candidateSettings,
-                         new ProbeLayoutSettings { RedundancyError = _settings.RedundancyError }, _tetrahedralize, layout))
+                         _settings.Layout(), _tetrahedralize, layout))
             {
                 token.ThrowIfCancellationRequested();
                 yield return step;
@@ -590,8 +599,8 @@ namespace SashaRX.UnityMeshLab
         private IEnumerable<string> RefineAndMeasure(List<ProbeRoomRun> rooms, Refinement refined)
         {
             var token = _cancel.Token;
-            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing };
-            var layoutSettings = new ProbeLayoutSettings { RedundancyError = _settings.RedundancyError };
+            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing, GlassIsolates = _settings.GlassIsolates };
+            var layoutSettings = _settings.Layout();
             var space = _settings.Space;
             for (int i = 0; i < rooms.Count; i++)
             {

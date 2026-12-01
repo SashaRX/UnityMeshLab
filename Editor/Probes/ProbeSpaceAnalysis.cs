@@ -134,6 +134,11 @@ namespace SashaRX.UnityMeshLab
         // Openings in the architecture between zones, regardless of door leaves, furniture and colliders. One without a matching
         // portal in Portals is an opening closed for the player (a door leaf or a collider).
         public List<ProbeSpacePortal> ShellPortals { get; } = new List<ProbeSpacePortal>();
+        // Openings in the architecture from a selected zone into covered floor filed under no zone (a wing without rooms, a
+        // stairwell left out): the light comes from there, but nothing there is calculated. zoneB is FloorWithoutZone. A strip
+        // of such floor between two rooms (a threshold of its own) is not one: the space behind has to be MinUnzonedArea in plan.
+        public List<ProbeSpacePortal> Exits { get; } = new List<ProbeSpacePortal>();
+        public const float MinUnzonedArea = 2f;
         // Space enclosed by the architecture alone, flooded from the same seeds; it passes door leaves and furniture.
         public bool[] Shell { get; private set; }
         public List<Vector3> LeakSamples { get; } = new List<Vector3>();
@@ -929,6 +934,60 @@ namespace SashaRX.UnityMeshLab
                 State[index] |= (byte)ProbeCellStates.Portal;
             FloodShell(cancel);
             GroupPortals(index => Shell[index], ZoneBelow, ShellPortals, cancel);
+            FindExits(cancel);
+        }
+
+        // Enclosed floor of no zone, in pieces; a piece of at least MinUnzonedArea in plan stands as one more zone (index
+        // Zones.Count) for the portal search, and the openings between it and a selected zone are the exits.
+        private void FindExits(CancellationToken cancel)
+        {
+            var grid = Grid;
+            int unzoned = Zones.Count;
+            var zoneOf = (short[])ZoneBelow.Clone();
+            var visited = new bool[grid.Count];
+            var queue = new Queue<int>();
+            var piece = new List<int>();
+            var columns = new HashSet<int>();
+            for (int start = 0; start < grid.Count; start++)
+            {
+                if (visited[start] || !Shell[start] || ZoneBelow[start] != FloorWithoutZone)
+                    continue;
+                cancel.ThrowIfCancellationRequested();
+                piece.Clear();
+                columns.Clear();
+                visited[start] = true;
+                queue.Enqueue(start);
+                while (queue.Count > 0)
+                {
+                    int index = queue.Dequeue();
+                    piece.Add(index);
+                    columns.Add(index % grid.LayerStride);
+                    grid.Coordinates(index, out int x, out int y, out int z);
+                    Visit(x + 1, y, z); Visit(x - 1, y, z);
+                    Visit(x, y + 1, z); Visit(x, y - 1, z);
+                    Visit(x, y, z + 1); Visit(x, y, z - 1);
+                }
+                if (columns.Count * grid.CellSize * grid.CellSize < MinUnzonedArea)
+                    continue;
+                foreach (int index in piece)
+                    zoneOf[index] = (short)unzoned;
+            }
+
+            var found = new List<ProbeSpacePortal>();
+            GroupPortals(index => Shell[index], zoneOf, found, cancel);
+            Exits.AddRange(found.Where(portal => portal.zoneB == unzoned && Zones[portal.zoneA].selected)
+                .Select(portal => { portal.zoneB = FloorWithoutZone; return portal; }));
+
+            void Visit(int x, int y, int z)
+            {
+                if (x < 0 || y < 0 || z < 0 || x >= grid.SizeX || y >= grid.SizeY || z >= grid.SizeZ)
+                    return;
+                int index = grid.Index(x, y, z);
+                if (visited[index] || !Shell[index] || ZoneBelow[index] != FloorWithoutZone)
+                    return;
+                visited[index] = true;
+                queue.Enqueue(index);
+            }
         }
 
         // Like the free-space flood, but only Architecture and sealed plugs block, and it stops at unenclosed cells without
