@@ -227,14 +227,15 @@ namespace SashaRX.UnityMeshLab
 
         // How far into one calculation a stage is: the stages run in this order, the space analysis and the layout's passes
         // taking most of the time. Each table: the stage's first words and its share.
+        private const string TrianglesStage = "triangles", ReadingStage = "reading";
         private static readonly (string stage, float share)[] RoomStages =
         {
-            ("reading", .02f), ("triangles", .05f), ("the room's triangles", .05f), ("space", .15f), ("the room's space", .15f),
+            (ReadingStage, .02f), (TrianglesStage, .05f), ("the room's triangles", .05f), ("space", .15f), ("the room's space", .15f),
             ("candidates", .45f), ("Use points", .5f), ("coverage and leaks", .6f), ("Final check", .95f),
         };
         private static readonly (string stage, float share)[] OpenSpaceStages =
         {
-            ("reading", .02f), ("a NavMesh", .1f), ("triangles", .25f), ("the ground", .35f), ("the lattice", .6f), ("probes where", .7f), ("links", .9f),
+            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("the lattice", .6f), ("probes where", .7f), ("links", .9f),
         };
 
         internal static float StageShare(string stage, bool openSpace)
@@ -426,7 +427,7 @@ namespace SashaRX.UnityMeshLab
             var token = _cancel.Token;
             var work = Task.Run(() =>
             {
-                _stage = "triangles";
+                _stage = TrianglesStage;
                 var triangles = snapshot.BuildTriangles(token);
                 // A scene of colliders alone has nothing a probe could be inside of.
                 var geometry = triangles.Length > 0 ? new ProbeGeometryIndex(triangles, token) : null;
@@ -557,7 +558,7 @@ namespace SashaRX.UnityMeshLab
             var space = _settings.Space;
             var work = Task.Run(() =>
             {
-                _stage = "triangles";
+                _stage = TrianglesStage;
                 var triangles = scene.Snapshot.BuildTriangles(token);
                 var analysis = ProbeSpaceAnalysis.Run(triangles, sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token,
                     done => _stage = $"space: {done} done");
