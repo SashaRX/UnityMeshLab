@@ -194,42 +194,6 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Greater(analysis.Zones.First(zone => zone.name == "Area_Low").reachableCells, 0, "The room is walked");
         }
 
-        // Three rooms meet at one opening (A and B side by side, C along both): each pair of them gets its own portal, not only
-        // the two with the most cells in it.
-        [TestCaseSource(nameof(Worlds))]
-        public void ThreeRoomsMeetingAtOneOpeningGiveAPortalPerPair(Matrix4x4 world)
-        {
-            var scene = new ProbeTestGeometry(world);
-            int a = scene.Source("Area_A", true, "ShellA", 4.4f, 3f);
-            int b = scene.Source("Area_B", true, "ShellB", 4.4f, 3f);
-            int c = scene.Source("Area_C", true, "ShellC", 6.6f, 3f);
-            scene.Box(new Vector3(-.2f, -.2f, -.2f), new Vector3(3.1f, 0f, 3.1f), a);
-            scene.Box(new Vector3(3.1f, -.2f, -.2f), new Vector3(6.4f, 0f, 3.1f), b);
-            scene.Box(new Vector3(-.2f, -.2f, 3.1f), new Vector3(6.4f, 0f, 6.4f), c);
-            scene.Box(new Vector3(-.2f, 2.7f, -.2f), new Vector3(3.1f, 2.9f, 3.1f), a);
-            scene.Box(new Vector3(3.1f, 2.7f, -.2f), new Vector3(6.4f, 2.9f, 3.1f), b);
-            scene.Box(new Vector3(-.2f, 2.7f, 3.1f), new Vector3(6.4f, 2.9f, 6.4f), c);
-            // The outer walls.
-            scene.Box(new Vector3(-.2f, 0f, -.2f), new Vector3(0f, 2.7f, 3.1f), a);
-            scene.Box(new Vector3(0f, 0f, -.2f), new Vector3(3.1f, 2.7f, 0f), a);
-            scene.Box(new Vector3(3.1f, 0f, -.2f), new Vector3(6.2f, 2.7f, 0f), b);
-            scene.Box(new Vector3(6.2f, 0f, -.2f), new Vector3(6.4f, 2.7f, 3.1f), b);
-            scene.Box(new Vector3(-.2f, 0f, 3.1f), new Vector3(0f, 2.7f, 6.4f), c);
-            scene.Box(new Vector3(6.2f, 0f, 3.1f), new Vector3(6.4f, 2.7f, 6.4f), c);
-            scene.Box(new Vector3(0f, 0f, 6.2f), new Vector3(6.2f, 2.7f, 6.4f), c);
-            // Between A and B up to 1 m short of C; between A, B and C with a 2.2 m gap around the corner they share.
-            scene.Box(new Vector3(3f, 0f, 0f), new Vector3(3.2f, 2.7f, 2f), a);
-            scene.Box(new Vector3(0f, 0f, 3f), new Vector3(2f, 2.7f, 3.2f), c);
-            scene.Box(new Vector3(4.2f, 0f, 3f), new Vector3(6.2f, 2.7f, 3.2f), c);
-
-            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A", "Area_B", "Area_C" },
-                scene.WorldBounds(.3f), ProbeSpaceSettings.Prone(), CancellationToken.None);
-
-            var pairs = analysis.Portals.Select(portal => string.Join("-", new[] { analysis.Zones[portal.zoneA].name, analysis.Zones[portal.zoneB].name }.OrderBy(name => name)))
-                .Distinct().OrderBy(pair => pair).ToList();
-            CollectionAssert.AreEqual(new[] { "Area_A-Area_B", "Area_A-Area_C", "Area_B-Area_C" }, pairs, string.Join(", ", pairs));
-        }
-
         // Colliders default to the visible geometry; a test passes a different scene to model invisible walls or pass-through props.
         private static (ProbeTestGeometry scene, ProbeSpaceAnalysis analysis) Analyze(Matrix4x4 world, bool ceilingHole = false, bool closedDoor = false,
             bool partition = false, ProbeSpaceSettings settings = null, bool thresholdGap = false, ProbeTestGeometry colliders = null)
