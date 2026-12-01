@@ -127,7 +127,8 @@ namespace SashaRX.UnityMeshLab
                 Points = points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone }).ToList(),
                 DoorLeaves = doorLeaves.ToList(),
             };
-            Func<int, bool> barrier = source => Separates(sources[source], settings) || doorLeaves.Contains(sources[source].group);
+            // A leaf that moves stays out, as in the layout's own barrier: only the fixed part of a door group stands.
+            Func<int, bool> barrier = source => Separates(sources[source], settings) || (doorLeaves.Contains(sources[source].group) && !sources[source].moves);
             Evaluate(geometry, barrier, probes, report, settings, tetrahedralize, out var tetrahedra);
             Diagnose(geometry, barrier, tetrahedra, report, settings);
             return report;

@@ -896,10 +896,10 @@ namespace SashaRX.UnityMeshLab
                 // The room's own enclosed air, or something solid: not yet out.
                 if (space.Blocked(cell) || space.Has(cell, ProbeCellStates.Free) && !space.Has(cell, ProbeCellStates.Leak))
                     continue;
-                // Seen through the pane of a glazed window.
+                // Seen through the pane of a glazed window; a pane that separates light hides it.
                 var towards = point - room;
                 if (geometry.Nearest(point, clearance, out _)
-                    || geometry.Ray(room, towards.normalized, towards.magnitude - .002f, out _, source => sources[source].kind != ProbeGeometryClass.Glass))
+                    || geometry.Ray(room, towards.normalized, towards.magnitude - .002f, out _, source => sources[source].kind != ProbeGeometryClass.Glass || settings.GlassIsolates))
                     continue;
                 return new ProbeCandidate { position = point, found = point, purpose = purpose };
             }

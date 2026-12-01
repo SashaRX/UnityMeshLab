@@ -135,8 +135,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Missing" }, scene.WorldBounds(.3f), new ProbeSpaceSettings(), CancellationToken.None));
         }
 
-        // A room under a wider slab with an attic over it: the air on the slab has the room's own ceiling below it and is larger
-        // than the room's floor, but the room starts from its floor, inside its box.
+        // A room under a wider slab with an attic over it, the roof filed under the room: the air on the slab has the room's own
+        // ceiling below it, lies inside the room's box and is larger than the floor, but the room starts from its floor.
         [TestCaseSource(nameof(Worlds))]
         public void RoomUnderALargerSpaceStartsFromItsOwnFloor(Matrix4x4 world)
         {
@@ -154,7 +154,8 @@ namespace SashaRX.UnityMeshLab.Tests
             scene.Box(new Vector3(6f, 2.9f, -2.2f), new Vector3(6.2f, 5.5f, 5.2f), attic);
             scene.Box(new Vector3(-2f, 2.9f, -2.2f), new Vector3(6f, 5.5f, -2f), attic);
             scene.Box(new Vector3(-2f, 2.9f, 5f), new Vector3(6f, 5.5f, 5.2f), attic);
-            scene.Box(new Vector3(-2.2f, 5.5f, -2.2f), new Vector3(6.2f, 5.7f, 5.2f), attic);
+            // The roof is filed under the room too, so the room's box takes in the attic.
+            scene.Box(new Vector3(-2.2f, 5.5f, -2.2f), new Vector3(6.2f, 5.7f, 5.2f), low);
 
             var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Low" }, scene.WorldBounds(.3f),
                 ProbeSpaceSettings.Prone(), CancellationToken.None);

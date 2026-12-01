@@ -961,7 +961,9 @@ namespace SashaRX.UnityMeshLab
                 {
                     int index = queue.Dequeue();
                     piece.Add(index);
-                    columns.Add(index % grid.LayerStride);
+                    // The first row past the cover joins the piece but is not floor under a roof: not counted.
+                    if (Has(index, ProbeCellStates.Covered))
+                        columns.Add(index % grid.LayerStride);
                     grid.Coordinates(index, out int x, out int y, out int z);
                     Visit(x + 1, y, z); Visit(x - 1, y, z);
                     Visit(x, y + 1, z); Visit(x, y - 1, z);
@@ -1128,13 +1130,16 @@ namespace SashaRX.UnityMeshLab
             return -1;
         }
 
-        // The candidate of the zone closest to a point in plan; ties broken by index, so the result is deterministic.
-        // The candidate cell nearest to `near` in plan, within the largest connected group of the zone's candidate cells. The
-        // inside of a closed solid (a column, a closed wardrobe) is hollow on a surface-rasterized grid and passes the same cell
-        // tests, but it is far smaller than the room around it. Only cells inside the room's box count: the air over the room's
+        // The candidate cell nearest to `near` in plan (ties broken by index, so the result is deterministic), within the lowest
+        // connected group of the zone's candidate cells that is not much smaller than the largest. The inside of a closed solid
+        // (a column, a closed wardrobe) is hollow on a surface-rasterized grid and passes the same cell tests, but it is far
+        // smaller than the room around it. Only cells inside the room's box count: the air over the room's
         // own ceiling has that ceiling below it, and is often larger than the floor. Inside the box, a floor of the room comes
         // first, then a floor filed under no room (a landing whose slab is no room's), then any floor; a room whose box holds
         // none of those falls back to its floor anywhere, as before.
+        // A group of seed cells smaller than the largest by more than this many times is a hollow (a column, a closed wardrobe).
+        private const int SeedGroupShare = 8;
+
         private int FindSeed(int zone, Vector3 near, Func<int, bool> candidate)
         {
             var grid = Grid;
@@ -1158,15 +1163,14 @@ namespace SashaRX.UnityMeshLab
                     break;
             }
 
-            int best = -1, bestSize = 0;
-            float bestDistance = float.PositiveInfinity;
+            var groups = new List<(int size, int nearest, float distance, int lowest)>();
             var visited = new HashSet<int>();
             var queue = new Queue<int>();
             foreach (int start in cells.OrderBy(index => index))
             {
                 if (!visited.Add(start))
                     continue;
-                int size = 0, nearest = -1;
+                int size = 0, nearest = -1, lowest = int.MaxValue;
                 float nearestDistance = float.PositiveInfinity;
                 queue.Enqueue(start);
                 while (queue.Count > 0)
@@ -1182,15 +1186,31 @@ namespace SashaRX.UnityMeshLab
                         nearestDistance = distance;
                     }
                     grid.Coordinates(index, out int x, out int y, out int z);
+                    lowest = Math.Min(lowest, y);
                     Visit(x + 1, y, z); Visit(x - 1, y, z);
                     Visit(x, y + 1, z); Visit(x, y - 1, z);
                     Visit(x, y, z + 1); Visit(x, y, z - 1);
                 }
-                if (size > bestSize || size == bestSize && nearestDistance < bestDistance)
+                groups.Add((size, nearest, nearestDistance, lowest));
+            }
+            if (groups.Count == 0)
+                return -1;
+            // The lowest group that is not a hollow: the air over the room's own ceiling slab (an attic, a roof inside the
+            // room's box) can be larger than the floor, but it is above it.
+            int largest = groups.Max(group => group.size);
+            int best = -1, bestSize = 0, bestLowest = int.MaxValue;
+            float bestDistance = float.PositiveInfinity;
+            foreach (var group in groups)
+            {
+                if (group.size * SeedGroupShare < largest)
+                    continue;
+                if (group.lowest < bestLowest || group.lowest == bestLowest
+                    && (group.size > bestSize || group.size == bestSize && group.distance < bestDistance))
                 {
-                    best = nearest;
-                    bestSize = size;
-                    bestDistance = nearestDistance;
+                    best = group.nearest;
+                    bestSize = group.size;
+                    bestLowest = group.lowest;
+                    bestDistance = group.distance;
                 }
             }
             return best;
