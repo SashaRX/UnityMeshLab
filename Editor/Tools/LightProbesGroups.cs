@@ -20,16 +20,11 @@ namespace SashaRX.UnityMeshLab
         int groupsVersion = -1;
         string groupFilter = "";
         LightProbeGroup focusedGroup;
-        // The group the draft was opened from, as the draft remembers it (ProbeDraft.importedFrom): Undo of an Edit or a Load brings
-        // the draft's earlier probes back, and the group they are written to goes back with them.
-        string writeTargetFrom = "";
-
         // Read again like the room list: after hierarchy changes or a new Undo step, at most once per ZonesRereadSeconds while the
         // step is drawn.
-        List<ProbeGroupInfo> Groups()
+        internal List<ProbeGroupInfo> Groups(double now)
         {
             var scene = SceneManager.GetActiveScene();
-            double now = EditorApplication.timeSinceStartup;
             bool cached = groupInfos != null && groupsScene == scene;
             // A group's probes are edited with Undo (its own inspector, a Write): a new Undo step may have moved them.
             bool stale = groupsStale || groupsVersion != Undo.GetCurrentGroup();
@@ -52,7 +47,7 @@ namespace SashaRX.UnityMeshLab
 
         void DrawGroupsPanel(bool running)
         {
-            var groups = Groups();
+            var groups = Groups(EditorApplication.timeSinceStartup);
             EditorGUILayout.LabelField("Every LightProbeGroup of the open scene. Show frames it, Select picks it in the Hierarchy, Edit opens it in the draft: "
                 + "edit it in the Scene view and Write puts the probes back into this group. While this step is shown the Scene view draws every active group "
                 + "in its own colour.", EditorStyles.wordWrappedMiniLabel);
@@ -120,28 +115,34 @@ namespace SashaRX.UnityMeshLab
         void DrawGroupSwitch(ProbeGroupInfo info)
         {
             var group = info.group;
-            var gameObject = group.gameObject;
-            bool parentOff = gameObject.activeSelf && !gameObject.activeInHierarchy;
+            bool parentOff = ParentInactive(group);
             using (new EditorGUI.DisabledScope(parentOff))
             {
-                EditorGUI.BeginChangeCheck();
-                bool on = EditorGUILayout.Toggle(new GUIContent("", parentOff ? "A parent of the group is off: switch it on in the Hierarchy" : "Baked with the scene"),
-                    group.enabled && gameObject.activeSelf, GUILayout.Width(16f));
-                if (!EditorGUI.EndChangeCheck())
-                    return;
-                Undo.RecordObjects(new UnityEngine.Object[] { group, gameObject }, on ? "Switch a probe group on" : "Switch a probe group off");
-                group.enabled = on;
-                if (on)
-                    gameObject.SetActive(true);
-                // A group inside a prefab instance keeps the switch as an override only when told so.
-                if (PrefabUtility.IsPartOfPrefabInstance(group))
-                {
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(group);
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(gameObject);
-                }
-                groupsStale = true;
-                SceneView.RepaintAll();
+                bool on = ProbeGroupsOverview.IsActive(group);
+                bool chosen = EditorGUILayout.Toggle(new GUIContent("", parentOff ? "A parent of the group is off: switch it on in the Hierarchy" : "Baked with the scene"),
+                    on, GUILayout.Width(16f));
+                if (chosen != on)
+                    SetGroupActive(group, chosen);
             }
+        }
+
+        static bool ParentInactive(LightProbeGroup group) =>
+            group.transform.parent != null && !group.transform.parent.gameObject.activeInHierarchy;
+
+        internal void SetGroupActive(LightProbeGroup group, bool on)
+        {
+            if (ParentInactive(group) || ProbeGroupsOverview.IsActive(group) == on)
+                return;
+            var gameObject = group.gameObject;
+            Undo.RecordObjects(new UnityEngine.Object[] { group, gameObject }, on ? "Switch a probe group on" : "Switch a probe group off");
+            group.enabled = on;
+            gameObject.SetActive(on);
+            if (PrefabUtility.IsPartOfPrefabInstance(gameObject))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(gameObject);
+            if (PrefabUtility.IsPartOfPrefabInstance(group))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(group);
+            groupsStale = true;
+            SceneView.RepaintAll();
         }
 
         void DrawGroupButtons(ProbeGroupInfo info, bool running)
@@ -163,7 +164,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (GUILayout.Button(new GUIContent("Edit", "Open the group in the draft (it replaces the draft's probes) and edit it in the Scene view; "
                         + "Write puts the probes back into this group"), EditorStyles.miniButtonRight, GUILayout.Width(40f)))
-                    EditGroup(info);
+                    EditGroup(info, EditorUtility.DisplayDialog);
             }
         }
 
@@ -185,15 +186,14 @@ namespace SashaRX.UnityMeshLab
                     EditorStyles.miniLabel);
         }
 
-        void EditGroup(ProbeGroupInfo info)
+        internal void EditGroup(ProbeGroupInfo info, Func<string, string, string, string, bool> confirm)
         {
-            if (draft.probes.Count > 0 && !EditorUtility.DisplayDialog("Open the group in the draft",
+            if (draft.probes.Count > 0 && !confirm("Open the group in the draft",
                     $"The draft's {MeshValidation.Plural(draft.probes.Count, Probe, Probes)} are replaced by the {info.Count} of {info.group.name}. Undo brings them back.",
                     "Open", "Cancel"))
                 return;
             Undo.RecordObject(draft, "Open a probe group in the draft");
             draft.Import(info.group);
-            WriteTo(info.group);
             draftSelection.Clear();
             state.showDraft = true;
             editDraft = true;
@@ -203,22 +203,6 @@ namespace SashaRX.UnityMeshLab
             DraftChanged();
             if (info.Count > 0)
                 FrameAll(info.positions);
-        }
-
-        // The group the draft writes to after it took a group's probes, kept in step with the draft for Undo.
-        void WriteTo(LightProbeGroup group)
-        {
-            writeTarget = group;
-            writeTargetFrom = draft != null ? draft.importedFrom : "";
-        }
-
-        // After Undo or Redo: the draft may hold another group's probes now, or a calculation's; the write target follows it.
-        void SyncWriteTarget()
-        {
-            if (draft == null || draft.importedFrom == writeTargetFrom)
-                return;
-            writeTargetFrom = draft.importedFrom;
-            writeTarget = ProbeDraft.GroupOf(draft.importedFrom);
         }
 
         // Every active group's probes in its colour, the focused one larger with its box and name; while the Groups step is shown.

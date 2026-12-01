@@ -191,6 +191,7 @@ namespace SashaRX.UnityMeshLab
             zones = null;
             zoneReference = null;
             zoneTree = null;
+            groupInfos = null;
             zonesStale = false;
             RequestRepaint?.Invoke();
         }
@@ -198,7 +199,7 @@ namespace SashaRX.UnityMeshLab
         // A level fires hierarchy changes in bursts (and some scenes all the time, from scripts that run in the editor): reading
         // the rooms and the areas again takes a pass over every object, so the list is only marked stale and read again at most
         // once per ZonesRereadSeconds while the tab is drawn.
-        void OnHierarchyChanged()
+        internal void OnHierarchyChanged()
         {
             zonesStale = true;
             areaScopeStale = true;
@@ -417,7 +418,9 @@ namespace SashaRX.UnityMeshLab
             double now = EditorApplication.timeSinceStartup;
             if (!ZonesNeedReading(zones != null && zonesScene == scene, zonesStale, now, zonesReadAt))
                 return zones;
-            // The areas keep their own staleness (AreaScope): a scope read again a moment ago for this repaint is not read twice.
+            // A rebuilt room list must see the latest area rules even if their own timer has not elapsed.
+            if (areaScopeStale)
+                areaScope = null;
             zonesStale = false;
             zonesReadAt = now;
             // Another scene's list is not kept when this one's cannot be read.
@@ -470,7 +473,7 @@ namespace SashaRX.UnityMeshLab
                     break;
                 default:
                     EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. "
-                        + "Open Space calculates the ground outside the rooms instead. The scene is changed only when the draft is written.",
+                        + "Open Space calculates the ground outside the rooms instead. Write updates probe positions. The switch in Groups changes group activity.",
                         EditorStyles.wordWrappedMiniLabel);
                     DrawZones();
                     if (result != null && !running)
@@ -1277,7 +1280,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // ── The draft: the probes of a result taken into a ProbeDraft, edited in the Scene view and written to a LightProbeGroup.
-        // The draft is the scene's own, saved under Library/ after every change. Only Write changes the scene. ──
+        // The draft is the scene's own, saved under Library/ after every change. ──
 
         static readonly string[] OriginNames = { "from the calculation", "added by hand", "from the calculation, moved", "from a group" };
 
@@ -1295,7 +1298,6 @@ namespace SashaRX.UnityMeshLab
         List<ProbeRoomProblems> draftProblems;
         bool showDraftProblems;
         int issuesVersion = -1;
-        LightProbeGroup writeTarget;
         string newGroupName = "";
         List<LightProbeGroup> overlapping;
         int overlapVersion = -1;
@@ -1486,8 +1488,6 @@ namespace SashaRX.UnityMeshLab
             issuesVersion = -1;
             draftReport = null;
             overlapVersion = -1;
-            writeTarget = null;
-            writeTargetFrom = draft != null ? draft.importedFrom : "";
             // The findings are of the scene that was open.
             dark = null;
             measured = null;
@@ -1498,7 +1498,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (draft == null)
                 return;
-            SyncWriteTarget();
+            OnHierarchyChanged();
+            SetDraftMessage("", false);
             draft.version++;
             DraftChanged();
         }
@@ -1682,7 +1683,6 @@ namespace SashaRX.UnityMeshLab
                     {
                         Undo.RecordObject(draft, "Load a probe group into the draft");
                         draft.Import(selectedGroup);
-                        WriteTo(selectedGroup);
                         draftSelection.Clear();
                         state.showDraft = true;
                         SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)} loaded from {selectedGroup.name}; Write puts them back into it.", false);
@@ -1831,8 +1831,14 @@ namespace SashaRX.UnityMeshLab
         void DrawWrite(bool running)
         {
             EditorGUILayout.Space(4f);
-            writeTarget = (LightProbeGroup)EditorGUILayout.ObjectField(new GUIContent("Write to", "The LightProbeGroup whose probes the draft replaces (one Undo step). "
-                + "Empty: a new group at the root of the scene."), writeTarget, typeof(LightProbeGroup), true);
+            var writeTarget = (LightProbeGroup)EditorGUILayout.ObjectField(new GUIContent("Write to", "The LightProbeGroup whose probes the draft replaces (one Undo step). "
+                + "Empty: a new group at the root of the scene."), draft.writeTarget, typeof(LightProbeGroup), true);
+            if (writeTarget != draft.writeTarget)
+            {
+                Undo.RecordObject(draft, "Choose a probe group to write to");
+                draft.writeTarget = writeTarget;
+                DraftChanged();
+            }
             if (writeTarget == null)
             {
                 if (string.IsNullOrEmpty(newGroupName))
@@ -1885,8 +1891,8 @@ namespace SashaRX.UnityMeshLab
         {
             try
             {
-                SetDraftMessage(draft.Write(writeTarget, newGroupName, out var written), false);
-                writeTarget = written;
+                SetDraftMessage(draft.Write(newGroupName, out var written), false);
+                DraftChanged();
                 overlapVersion = -1;
                 // The group is not the one that was baked any more: its dark probes cannot be told from their neighbours.
                 measured?.RemoveAll(finding => finding.group == written);
@@ -2096,7 +2102,6 @@ namespace SashaRX.UnityMeshLab
                 return;
             Undo.RecordObject(draft, "Load a probe group into the draft");
             draft.Import(finding.group);
-            WriteTo(finding.group);
             draftSelection.Clear();
             draftSelection.Add(index);
             state.showDraft = true;

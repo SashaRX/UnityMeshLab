@@ -128,7 +128,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var draft = Draft();
             draft.TakeResult(new[] { At(0f), At(1f), At(2f) });
 
-            string line = draft.Write(null, "Probes_Test", out var written);
+            string line = draft.Write("Probes_Test", out var written);
             _created.Add(written.gameObject);
 
             Assert.AreEqual("Probes_Test", written.name);
@@ -137,6 +137,11 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Undo.PerformUndo();
             Assert.IsTrue(written == null);
+            Assert.IsTrue(draft.writeTarget == null);
+            Undo.PerformRedo();
+            Assert.IsTrue(draft.writeTarget != null);
+            _created.Add(draft.writeTarget.gameObject);
+            CollectionAssert.AreEqual(draft.probes.Select(probe => probe.position), World(draft.writeTarget));
         }
 
         [Test]
@@ -149,7 +154,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(new Vector3(100f, 1f, 0f), draft.probes[1].position);
 
             draft.Add(new Vector3(100f, 2f, 0f), null);
-            draft.Write(group, null, out var written);
+            draft.Write(null, out var written);
 
             Assert.AreSame(group, written);
             Assert.AreEqual(3, group.probePositions.Length);
@@ -163,13 +168,16 @@ namespace SashaRX.UnityMeshLab.Tests
         public void AnEmptyDraftOrAnotherScenesDraftIsNotWritten()
         {
             var group = Group("Probes_Old", Vector3.zero, new[] { Vector3.zero });
-            Assert.Throws<System.InvalidOperationException>(() => Draft().Write(group, null, out _));
+            var empty = Draft();
+            empty.writeTarget = group;
+            Assert.Throws<System.InvalidOperationException>(() => empty.Write(null, out _));
 
             var other = Track(ProbeDraft.Create("Assets/Somewhere/Else.unity"));
             other.Add(Vector3.zero, null);
             Assert.IsNotNull(other.WriteTargetError(group));
             Assert.IsNotNull(other.WriteTargetError(null));
-            Assert.Throws<System.InvalidOperationException>(() => other.Write(group, null, out _));
+            other.writeTarget = group;
+            Assert.Throws<System.InvalidOperationException>(() => other.Write(null, out _));
             Assert.AreEqual(1, group.probePositions.Length);
         }
 

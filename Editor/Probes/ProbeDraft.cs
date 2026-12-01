@@ -45,9 +45,8 @@ namespace SashaRX.UnityMeshLab
         // The calculation last taken in (its stamp; 0: none since the draft was cleared or loaded from a group). Recorded with the
         // draft, so Undo of a Take Result brings the earlier stamp back with the earlier probes.
         public long takenResult;
-        // The group the probes were loaded from (its GlobalObjectId), empty when they came from a calculation or were cleared:
-        // recorded with the draft, so after Undo the tab writes the probes back where they came from.
-        public string importedFrom = "";
+        // Unity records this reference in the same Undo snapshot as the probes, including in untitled scenes.
+        public LightProbeGroup writeTarget;
         // Bumped on every change, so cached checks know when to run again.
         [NonSerialized] public int version;
         // The scene's file was there and could not be read (held by another program): the first save keeps it aside.
@@ -138,7 +137,7 @@ namespace SashaRX.UnityMeshLab
         public void Clear()
         {
             takenResult = 0;
-            importedFrom = "";
+            writeTarget = null;
             probes.Clear();
             deleted.Clear();
             version++;
@@ -148,7 +147,7 @@ namespace SashaRX.UnityMeshLab
         public void Import(LightProbeGroup group)
         {
             takenResult = 0;
-            importedFrom = GlobalObjectId.GetGlobalObjectIdSlow(group).ToString();
+            writeTarget = group;
             probes = group.probePositions.Select(local => group.transform.TransformPoint(local)).Select((position, i) => new ProbeDraftEntry
             {
                 position = position,
@@ -161,16 +160,11 @@ namespace SashaRX.UnityMeshLab
             version++;
         }
 
-        // The group a draft's importedFrom names, or null (none, or the group is gone).
-        public static LightProbeGroup GroupOf(string importedFrom) =>
-            !string.IsNullOrEmpty(importedFrom) && GlobalObjectId.TryParse(importedFrom, out var id)
-                ? GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id) as LightProbeGroup
-                : null;
-
         // One Undo operation, only the chosen group changes, the written coordinates are read back and compared. A missing
         // target creates a new group at the root of the draft's scene. Returns the result line for the tab.
-        public string Write(LightProbeGroup target, string newName, out LightProbeGroup written)
+        public string Write(string newName, out LightProbeGroup written)
         {
+            var target = writeTarget;
             string error = WriteTargetError(target);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -190,14 +184,19 @@ namespace SashaRX.UnityMeshLab
             // A group inside a prefab instance keeps the probes as an override only when told so.
             if (PrefabUtility.IsPartOfPrefabInstance(target))
                 PrefabUtility.RecordPrefabInstancePropertyModifications(target);
-            Undo.FlushUndoRecordObjects();
-            Undo.CollapseUndoOperations(undo);
             EditorSceneManager.MarkSceneDirty(target.gameObject.scene);
 
             var back = target.probePositions.Select(local => target.transform.TransformPoint(local)).ToArray();
             if (back.Length != probes.Count)
                 throw new InvalidOperationException($"The group {target.name} holds {back.Length} probes after the write instead of {probes.Count}.");
             float worst = probes.Select((probe, i) => (probe.position - back[i]).magnitude).Max();
+            if (writeTarget != target)
+            {
+                Undo.RecordObject(this, "Set the draft's write target");
+                writeTarget = target;
+            }
+            Undo.FlushUndoRecordObjects();
+            Undo.CollapseUndoOperations(undo);
             written = target;
             return $"{MeshValidation.Plural(probes.Count, "probe", "probes")} written to {target.name} (one Undo step). "
                 + $"Largest difference of a coordinate read back: {(worst * 1000f).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} mm. "
@@ -209,8 +208,9 @@ namespace SashaRX.UnityMeshLab
         {
             if (target != null && EditorUtility.IsPersistent(target))
                 return "Probes cannot be written to an asset: choose a group in the scene.";
-            string targetScene = target != null ? target.gameObject.scene.path : SceneManager.GetActiveScene().path;
-            return targetScene != scenePath ? "The group and the draft belong to different scenes." : null;
+            var scene = SceneManager.GetActiveScene();
+            return scene.path != scenePath || (target != null && target.gameObject.scene != scene)
+                ? "The group and the draft belong to different scenes." : null;
         }
 
         // Other active groups of the scene with probes inside the area: an old set left on top of the new one. Never removed
@@ -248,12 +248,30 @@ namespace SashaRX.UnityMeshLab
             return Path.Combine(folder, $"{name}-{hash:x8}.json");
         }
 
+        // Disk files can outlive the editor session. Store a scene object ID here and keep the live reference for Undo.
+        [Serializable]
+        private sealed class SavedDraft
+        {
+            public string scenePath;
+            public List<ProbeDraftEntry> probes;
+            public List<Vector3> deleted;
+            public long takenResult;
+            public string writeTargetId;
+        }
+
+        string ToFileJson() => JsonUtility.ToJson(new SavedDraft
+        {
+            scenePath = scenePath, probes = probes, deleted = deleted, takenResult = takenResult,
+            writeTargetId = writeTarget != null && writeTarget.gameObject.scene.path == scenePath
+                ? GlobalObjectId.GetGlobalObjectIdSlow(writeTarget).ToString() : "",
+        }, true);
+
         public void Save() => Save(Folder);
 
         internal bool TrySaveNew()
         {
             _keepOldFile = false; // Any unreadable file belonged to the previous path.
-            return ProbeJsonFile.Write(FilePath, JsonUtility.ToJson(this, true), overwrite: false);
+            return ProbeJsonFile.Write(FilePath, ToFileJson(), overwrite: false);
         }
 
         internal void SaveIncoming()
@@ -261,7 +279,7 @@ namespace SashaRX.UnityMeshLab
             if (probes.Count == 0 && deleted.Count == 0)
                 return;
             string recovery = FilePath + "." + Guid.NewGuid().ToString("N") + ".incoming.json";
-            ProbeJsonFile.Write(recovery, JsonUtility.ToJson(this, true));
+            ProbeJsonFile.Write(recovery, ToFileJson());
             UvtLog.Warn($"Light probes: {FilePath} already has a draft. The incoming probes were saved to {recovery}.");
         }
 
@@ -278,7 +296,7 @@ namespace SashaRX.UnityMeshLab
                 ProbeJsonFile.KeepAside(path);
                 _keepOldFile = false;
             }
-            ProbeJsonFile.Write(path, JsonUtility.ToJson(this, true));
+            ProbeJsonFile.Write(path, ToFileJson());
         }
 
         // The scene's saved draft, or an empty one when there is none, the file is damaged (it is set aside, not deleted) or
@@ -292,9 +310,19 @@ namespace SashaRX.UnityMeshLab
             {
                 ProbeJsonFile.RequireArray(json, "probes");
                 ProbeJsonFile.RequireArray(json, "deleted");
-                JsonUtility.FromJsonOverwrite(json, draft);
-                if (draft.probes == null || draft.deleted == null || draft.probes.Contains(null))
+                var saved = JsonUtility.FromJson<SavedDraft>(json);
+                if (saved == null || saved.probes == null || saved.deleted == null || saved.probes.Contains(null))
                     throw new InvalidDataException("Invalid draft probes.");
+                draft.probes = saved.probes;
+                draft.deleted = saved.deleted;
+                draft.takenResult = saved.takenResult;
+                // Older files tracked only the import source, which can differ from the chosen write target.
+                if (!string.IsNullOrEmpty(saved.writeTargetId) && GlobalObjectId.TryParse(saved.writeTargetId, out var id))
+                {
+                    var group = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id) as LightProbeGroup;
+                    if (group != null && group.gameObject.scene.path == scenePath)
+                        draft.writeTarget = group;
+                }
             });
             draft._keepOldFile = read == ProbeJsonRead.Unreadable;
             if (read != ProbeJsonRead.Read)

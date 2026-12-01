@@ -32,6 +32,8 @@ namespace SashaRX.UnityMeshLab
     {
         public const float DuplicateDistance = ProbeAssembly.DuplicateDistance;
 
+        public static bool IsActive(LightProbeGroup group) => group.enabled && group.gameObject.activeInHierarchy;
+
         // Every LightProbeGroup of the scene, inactive ones too, in Hierarchy order, with its probes in world space.
         public static List<ProbeGroupInfo> Read(Scene scene, IReadOnlyList<(string room, Bounds box)> rooms)
         {
@@ -48,7 +50,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         group = group,
                         path = ProbeSceneCapture.PathOf(transform),
-                        active = group.enabled && group.gameObject.activeInHierarchy,
+                        active = IsActive(group),
                         positions = positions,
                         bounds = BoundsOf(positions, transform.position),
                     });
