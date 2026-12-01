@@ -2064,8 +2064,9 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < names.Count; i++)
             {
                 string name = names[i];
-                for (int number = 2; !used.Add(name); number++)
-                    name = $"{names[i]} ({number})";
+                int number = 1;
+                while (!used.Add(name))
+                    name = $"{names[i]} ({++number})";
                 names[i] = name;
             }
             return boxes.Select((box, i) => (names[i], box.bounds)).ToList();
