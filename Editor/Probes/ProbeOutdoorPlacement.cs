@@ -6,7 +6,7 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     // The probes of an open space, with no lattice: they go where the light changes over the ground the player reaches (the
-    // edge of what is overhead, the ways into the rooms), along the rim of that ground so the probes' tetrahedra hold all of
+    // edge of what is overhead, the edge of the sun's shadow, the ways into the rooms), along the rim of that ground so the probes' tetrahedra hold all of
     // it, and sparsely over the open ground between. Every place is a probe low over the ground and one above it.
     //
     // The places are taken by kind, the light's changes first, each kind in an order fixed by where its places stand in the
@@ -20,20 +20,23 @@ namespace SashaRX.UnityMeshLab
         private const string EntranceReason = "By the way into a room";
         private const string RimReason = "Rim of the ground the player reaches";
         private const string FillReason = "Open ground between the places where the light changes";
+        private const string SunReason = "Edge of the sun's shadow, the side in the sun";
+        private const string ShadowReason = "Edge of the sun's shadow, the side in the shadow";
 
         // The kinds of places, in the order they are taken.
-        internal enum Kind { Entrance, CoverEdge, Rim, Fill }
+        internal enum Kind { Entrance, CoverEdge, SunEdge, Rim, Fill }
 
         // Probes placed, by kind.
         internal struct Counts
         {
-            public int Entrances, CoverEdges, Rims, Fill;
+            public int Entrances, CoverEdges, SunEdges, Rims, Fill;
         }
 
         private struct Site
         {
             public Vector3 position;
-            public bool covered;
+            // ProbeOutdoorSurface.Side: a probe stands for the light of its side alone.
+            public int side;
         }
 
         // The surface must have its cover marked (MarkCover). geometry: what a probe must stay clear of (the scene's
@@ -56,22 +59,22 @@ namespace SashaRX.UnityMeshLab
                     cancel.ThrowIfCancellationRequested();
                 var (span, kind) = order[n];
                 var at = Position(surface, columnOf, span);
-                bool covered = surface.Spans[span].covered;
-                if (Taken(sites, bucket, at, covered, Spacing(kind, settings), settings.LevelGap))
+                int side = ProbeOutdoorSurface.Side(surface.Spans[span]);
+                if (Taken(sites, bucket, at, side, Spacing(kind, settings), settings.LevelGap))
                     continue;
                 placed.Clear();
-                PlacePair(surface, geometry, settings, columnOf, span, Reason(kind, covered), placed);
+                PlacePair(surface, geometry, settings, columnOf, span, Reason(kind, side), placed);
                 int accepted = placed.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted);
                 if (accepted == 0)
                 {
-                    if (placed.Count > 0 && !Taken(blocked, bucket, at, covered, Spacing(kind, settings), settings.LevelGap))
+                    if (placed.Count > 0 && !Taken(blocked, bucket, at, side, Spacing(kind, settings), settings.LevelGap))
                     {
-                        Take(blocked, bucket, new Site { position = at, covered = covered });
+                        Take(blocked, bucket, new Site { position = at, side = side });
                         candidates.AddRange(placed);
                     }
                     continue;
                 }
-                Take(sites, bucket, new Site { position = at, covered = covered });
+                Take(sites, bucket, new Site { position = at, side = side });
                 candidates.AddRange(placed);
                 Add(ref counts, kind, accepted);
             }
@@ -79,14 +82,15 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal static float Spacing(Kind kind, ProbeOutdoorSettings settings) =>
-            kind == Kind.Entrance || kind == Kind.CoverEdge ? settings.EdgeSpacing : settings.MaxSpacing;
+            kind == Kind.Rim || kind == Kind.Fill ? settings.MaxSpacing : settings.EdgeSpacing;
 
-        private static string Reason(Kind kind, bool covered)
+        private static string Reason(Kind kind, int side)
         {
             switch (kind)
             {
                 case Kind.Entrance: return EntranceReason;
-                case Kind.CoverEdge: return covered ? UnderCoverReason : UnderSkyReason;
+                case Kind.CoverEdge: return side == 1 ? UnderCoverReason : UnderSkyReason;
+                case Kind.SunEdge: return side == 2 ? ShadowReason : SunReason;
                 case Kind.Rim: return RimReason;
                 default: return FillReason;
             }
@@ -98,6 +102,7 @@ namespace SashaRX.UnityMeshLab
             {
                 case Kind.Entrance: counts.Entrances += probes; break;
                 case Kind.CoverEdge: counts.CoverEdges += probes; break;
+                case Kind.SunEdge: counts.SunEdges += probes; break;
                 case Kind.Rim: counts.Rims += probes; break;
                 default: counts.Fill += probes; break;
             }
@@ -128,16 +133,21 @@ namespace SashaRX.UnityMeshLab
                 return Kind.Entrance;
             var next = new int[4];
             surface.Neighbours(span, columnOf[span], settings.LevelGap, next);
-            bool rim = false, edge = false;
+            bool rim = false, edge = false, sun = false;
             foreach (int other in next)
             {
                 if (other < 0)
                     rim = true;
                 else
+                {
                     edge |= surface.Spans[other].covered != here.covered;
+                    sun |= ProbeOutdoorSurface.Side(surface.Spans[other]) != ProbeOutdoorSurface.Side(here);
+                }
             }
             if (edge && lightChanges)
                 return Kind.CoverEdge;
+            if (sun && lightChanges)
+                return Kind.SunEdge;
             return rim ? Kind.Rim : Kind.Fill;
         }
 
@@ -177,24 +187,24 @@ namespace SashaRX.UnityMeshLab
             list.Add(site);
         }
 
-        // Whether a probe of the place's level and side of the edge of what is overhead stands within `spacing` of it.
-        private static bool Taken(Dictionary<Vector2Int, List<Site>> sites, float size, Vector3 at, bool covered, float spacing, float gap)
+        // Whether a probe of the place's level and side (cover, the sun's shadow) stands within `spacing` of it.
+        private static bool Taken(Dictionary<Vector2Int, List<Site>> sites, float size, Vector3 at, int side, float spacing, float gap)
         {
             var key = Bucket(at, size);
             float limit = spacing * spacing;
             for (int x = -1; x <= 1; x++)
                 for (int z = -1; z <= 1; z++)
                 {
-                    if (sites.TryGetValue(key + new Vector2Int(x, z), out var list) && list.Any(site => Near(site, at, covered, limit, gap)))
+                    if (sites.TryGetValue(key + new Vector2Int(x, z), out var list) && list.Any(site => Near(site, at, side, limit, gap)))
                         return true;
                 }
             return false;
         }
 
-        private static bool Near(Site site, Vector3 at, bool covered, float limit, float gap)
+        private static bool Near(Site site, Vector3 at, int side, float limit, float gap)
         {
             float dx = site.position.x - at.x, dz = site.position.z - at.z;
-            return site.covered == covered && Mathf.Abs(site.position.y - at.y) <= gap && dx * dx + dz * dz < limit;
+            return site.side == side && Mathf.Abs(site.position.y - at.y) <= gap && dx * dx + dz * dz < limit;
         }
 
         // The open places of the place's level and side within PlaceReach of it (measured, not a square), nearest first: where
@@ -214,7 +224,7 @@ namespace SashaRX.UnityMeshLab
                     if (distance > limit)
                         continue;
                     int next = surface.OpenAtLevel(z * surface.SizeX + x, here.floor, settings.LevelGap);
-                    if (next >= 0 && surface.Spans[next].covered == here.covered)
+                    if (next >= 0 && ProbeOutdoorSurface.Side(surface.Spans[next]) == ProbeOutdoorSurface.Side(here))
                         around.Add((next, distance));
                 }
             return around.OrderBy(entry => entry.distance).ThenBy(entry => surface.Spans[entry.span].floor).Select(entry => entry.span).ToList();
