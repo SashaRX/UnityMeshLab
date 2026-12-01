@@ -1067,25 +1067,51 @@ namespace SashaRX.UnityMeshLab
                 cancel.ThrowIfCancellationRequested();
                 if (!visited.Add(start))
                     continue;
-                var counts = new Dictionary<int, int>();
-                var bounds = new Bounds(grid.Center(start), Vector3.one * grid.CellSize);
-                var localBounds = new Bounds(grid.ToLocal(grid.Center(start)), Vector3.one * grid.CellSize);
-                int cells = 0;
+                // Every pair of zones that meet in the cluster gets its own portal: where three rooms meet, each
+                // pair of them shares an opening, not only the two with the most cells.
+                var clusterCells = new List<int>();
+                var pairs = new HashSet<(int, int)>();
                 queue.Enqueue(start);
                 while (queue.Count > 0)
                 {
                     int index = queue.Dequeue();
-                    cells++;
-                    counts[zoneOf[index]] = counts.TryGetValue(zoneOf[index], out int count) ? count + 1 : 1;
-                    bounds.Encapsulate(grid.Center(index));
-                    localBounds.Encapsulate(grid.ToLocal(grid.Center(index)));
+                    clusterCells.Add(index);
                     grid.Coordinates(index, out int x, out int y, out int z);
+                    Pair(x + 1, y, z); Pair(x - 1, y, z); Pair(x, y, z + 1); Pair(x, y, z - 1);
                     Step(x + 1, y, z); Step(x - 1, y, z); Step(x, y + 1, z); Step(x, y - 1, z); Step(x, y, z + 1); Step(x, y, z - 1);
+
+                    void Pair(int nx, int ny, int nz)
+                    {
+                        if (nx < 0 || nz < 0 || nx >= grid.SizeX || nz >= grid.SizeZ)
+                            return;
+                        int next = grid.Index(nx, ny, nz);
+                        if (portalSet.Contains(next) && zoneOf[next] != zoneOf[index])
+                            pairs.Add((Math.Min(zoneOf[index], zoneOf[next]), Math.Max(zoneOf[index], zoneOf[next])));
+                    }
                 }
 
-                var pair = counts.OrderByDescending(item => item.Value).Select(item => item.Key).Take(2).ToList();
-                if (pair.Count == 2)
-                    output.Add(new ProbeSpacePortal { zoneA = Math.Min(pair[0], pair[1]), zoneB = Math.Max(pair[0], pair[1]), bounds = bounds, localBounds = localBounds, cells = cells });
+                foreach (var (zoneA, zoneB) in pairs.OrderBy(pair => pair.Item1).ThenBy(pair => pair.Item2))
+                {
+                    Bounds bounds = default, localBounds = default;
+                    int cells = 0;
+                    foreach (int index in clusterCells)
+                    {
+                        if (zoneOf[index] != zoneA && zoneOf[index] != zoneB)
+                            continue;
+                        var center = grid.Center(index);
+                        if (cells++ == 0)
+                        {
+                            bounds = new Bounds(center, Vector3.one * grid.CellSize);
+                            localBounds = new Bounds(grid.ToLocal(center), Vector3.one * grid.CellSize);
+                        }
+                        else
+                        {
+                            bounds.Encapsulate(center);
+                            localBounds.Encapsulate(grid.ToLocal(center));
+                        }
+                    }
+                    output.Add(new ProbeSpacePortal { zoneA = zoneA, zoneB = zoneB, bounds = bounds, localBounds = localBounds, cells = cells });
+                }
 
                 void Step(int x, int y, int z)
                 {

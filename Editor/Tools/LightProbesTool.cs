@@ -282,7 +282,13 @@ namespace SashaRX.UnityMeshLab
             var outdoor = new ProbeOutdoorSettings { GridStep = Mathf.Max(1f, state.outdoorStep) };
             if (!state.outdoorRefine)
                 outdoor.RefineStep = 0f;
-            var rules = street < 0 ? Rules : ProjectRules.WithAreas(AreaScopeFor(street));
+            var streetScope = street < 0 ? null : AreaScopeFor(street);
+            if (streetScope != null && !streetScope.HasStreets)
+            {
+                SetStatus($"The street area \"{Areas().areas[street].name}\" picks no object and has no box: nothing to calculate.", true);
+                return;
+            }
+            var rules = street < 0 ? Rules : ProjectRules.WithAreas(streetScope);
             var within = street < 0 ? Selection.transforms.Where(transform => transform.gameObject.scene == scene) : Enumerable.Empty<Transform>();
             run = ProbeRun.Outdoor(scene, rules, outdoor, within, Lightmapping.Tetrahedralize);
             Updates(Tick, true);
@@ -657,8 +663,9 @@ namespace SashaRX.UnityMeshLab
                 "A probe is removed when the others predict its openness with this RMS error and neither coverage nor isolation gets worse. 0 removes none."),
                 state.redundancyError, 0f, .5f);
             state.glassIsolates = EditorGUILayout.Toggle(new GUIContent("Glass separates light",
-                "On: glass is a wall for light, so a probe behind a pane counts as light from behind a wall and both sides get probes (tinted, "
-                + "frosted glass). Off: the glass is clear, the light on both sides is one (a reception window, a glazed partition)."), state.glassIsolates);
+                "On: glass is a wall for light (tinted, frosted glass): the layout keeps the two sides apart, and a glazed window gets no probes on its "
+                + "outer face. Off: the glass is clear, the light on both sides is one (a reception window, a glazed partition), and a glazed window "
+                + "gets probes on its outer face like an open one."), state.glassIsolates);
             state.cellSize = EditorGUILayout.Slider(new GUIContent("Voxel size, m", "Precision of the space calculation. Half the size is about eight times slower."),
                 state.cellSize, .025f, .2f);
             state.margin = EditorGUILayout.Slider(new GUIContent("Margin around rooms, m",
@@ -843,7 +850,7 @@ namespace SashaRX.UnityMeshLab
             if (run != null || !state.showInScene || !sv.drawGizmos)
                 return;
             DrawOverlay(sv);
-            DrawAreasScene(sv);
+            DrawAreasScene();
             DrawBakedScene(sv);
             if (ShowsDraft)
             {
@@ -1705,6 +1712,7 @@ namespace SashaRX.UnityMeshLab
             issuesVersion = draft.version;
             // Measured for the probes as they were.
             draftReport = null;
+            draftProblems = null;
             var positions = draft.probes.Select(probe => probe.position).ToList();
             draftIssues = ChecksHaveRun ? ProbeDraftChecks.Issues(positions, result.Analysis, result.Geometry, draft.probes.Select(probe => probe.purpose).ToList())
                 : ProbeDraftChecks.Issues(positions, null, null);
@@ -1985,6 +1993,7 @@ namespace SashaRX.UnityMeshLab
             draftSelection.Add(index);
             state.showDraft = true;
             editDraft = true;
+            state.step = (int)Step.Draft;
             SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, "probe", "probes")} loaded from {finding.group.name}, the dark one selected; Write puts them back into it.", false);
             DraftChanged();
             Frame(finding.position);
@@ -2034,14 +2043,22 @@ namespace SashaRX.UnityMeshLab
         List<(string name, Bounds bounds)> DarkZoneBoxes()
         {
             var boxes = new List<(Transform zone, Bounds bounds)>();
+            var active = SceneManager.GetActiveScene();
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 var scene = SceneManager.GetSceneAt(i);
-                if (scene.isLoaded)
-                    boxes.AddRange(ProbeSceneCapture.ZoneBoxes(scene, Rules));
+                if (!scene.isLoaded)
+                    continue;
+                // Each scene by its own areas.
+                var rules = scene == active ? Rules : ProjectRules.WithAreas(ProbeAreaSet.Load(scene.path).Resolve(scene));
+                boxes.AddRange(ProbeSceneCapture.ZoneBoxes(scene, rules));
             }
-            var shared = new HashSet<string>(boxes.GroupBy(box => box.zone.name).Where(group => group.Count() > 1).Select(group => group.Key));
-            return boxes.Select(box => (shared.Contains(box.zone.name) && box.zone.parent != null ? $"{box.zone.parent.name}/{box.zone.name}" : box.zone.name, box.bounds)).ToList();
+            // A name shared by two rooms takes the object above it, and the scene when that is shared too.
+            var names = boxes.Select(box => box.zone.name).ToList();
+            var shared = new HashSet<string>(names.GroupBy(name => name).Where(group => group.Count() > 1).Select(group => group.Key));
+            names = boxes.Select(box => shared.Contains(box.zone.name) && box.zone.parent != null ? $"{box.zone.parent.name}/{box.zone.name}" : box.zone.name).ToList();
+            var still = new HashSet<string>(names.GroupBy(name => name).Where(group => group.Count() > 1).Select(group => group.Key));
+            return boxes.Select((box, i) => (still.Contains(names[i]) ? $"{box.zone.gameObject.scene.name}: {names[i]}" : names[i], box.bounds)).ToList();
         }
 
         void DeleteSelection()
@@ -2094,7 +2111,8 @@ namespace SashaRX.UnityMeshLab
                     foreach (var (a, b) in draftReport.Edges)
                         Handles.DrawLine(a, b);
                 }
-                DrawProblemPoints(draftReport);
+                if (state.showProblemPoints)
+                    DrawProblemPoints(draftReport);
             }
 
             var forward = sv.camera.transform.forward;

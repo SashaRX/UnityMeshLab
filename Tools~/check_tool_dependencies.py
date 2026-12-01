@@ -74,16 +74,25 @@ def scan(root):
                                  f'{name} needs a MeshLabTool library dependency declaration'))
     for name, owner in owners.items():
         reference = re.compile(r'\b' + re.escape(name) + r'\b')
-        # Another part of a partial tool is the tool itself, not a dependency on it.
-        part = re.compile(r'\bpartial\s+class\s+' + re.escape(name) + r'\b')
         for path, code in sources.items():
-            if path == owner or part.search(code):
+            if path == owner or is_tool_part(name, owner, path, sources):
                 continue
             for match in reference.finditer(code):
                 findings.append((path, code.count('\n', 0, match.start()) + 1,
                                  f'direct dependency on {name}; use a shared library or contract'))
     findings.extend(tool_folder_findings(root, sources, owners))
     return owners, findings
+
+
+def is_tool_part(name, owner, path, sources):
+    """Another part of a partial tool is the tool itself, not a dependency on it: the file declares
+    `partial class <name>` in the tool's namespace and no other top-level type."""
+    code = sources[path]
+    if not re.search(r'\bpartial\s+class\s+' + re.escape(name) + r'\b', code):
+        return False
+    owner_namespaces = {ns for n, ns, top in declarations(sources[owner])[0] if n == name and top}
+    top_level = [(n, ns) for n, ns, top in declarations(code)[0] if top]
+    return bool(top_level) and all(n == name and ns in owner_namespaces for n, ns in top_level)
 
 
 def tool_folder_findings(root, sources, owners):
@@ -145,6 +154,14 @@ def main():
             tool.write_text('[MeshLabTool("tab")] public partial class Tab : IUvTool {}', encoding='utf-8')
             library.write_text('public partial class Tab { Tab self; }', encoding='utf-8')
             assert not scan(root)[1], 'Another part of a partial tool is no dependency'
+            library.write_text('public partial class Tab { }\nclass Library { Tab tool; }', encoding='utf-8')
+            assert scan(root)[1], 'A file with another top-level type is checked even beside a partial part'
+            tool.write_text('namespace A { [MeshLabTool("tab")] public partial class Tab : IUvTool {} }', encoding='utf-8')
+            library.write_text('namespace B { public partial class Tab { } class Library { A.Tab tool; } }', encoding='utf-8')
+            assert scan(root)[1], 'A partial class of the same name in another namespace is not the tool'
+            library.write_text('namespace A { public partial class Tab { Tab self; } }', encoding='utf-8')
+            assert not scan(root)[1], 'A part in the tool namespace is the tool'
+            tool.write_text('[MeshLabTool("tab")] public partial class Tab : IUvTool {}', encoding='utf-8')
             library.write_text('class Library {}', encoding='utf-8')
             tools = root / TOOLS_DIR
             tools.mkdir()

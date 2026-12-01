@@ -76,6 +76,8 @@ namespace SashaRX.UnityMeshLab
         public List<ProbeArea> areas = new List<ProbeArea>();
         // Changed on every edit, for whoever caches what the areas resolve to.
         [NonSerialized] public int version;
+        // The file could not be read (held by another program): the first save sets it aside instead of overwriting it.
+        [NonSerialized] private bool _keepOldFile;
 
         public static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/ProbeAreas"));
 
@@ -95,6 +97,7 @@ namespace SashaRX.UnityMeshLab
             });
             if (read != ProbeJsonRead.Read)
                 set.areas = new List<ProbeArea>();
+            set._keepOldFile = read == ProbeJsonRead.Unreadable;
             foreach (var area in set.areas)
             {
                 area.objects ??= new List<ProbeAreaObject>();
@@ -112,8 +115,15 @@ namespace SashaRX.UnityMeshLab
         internal void Save(string folder)
         {
             version++;
-            if (!string.IsNullOrEmpty(scenePath))
-                ProbeJsonFile.Write(ProbeDraft.PathFor(folder, scenePath), JsonUtility.ToJson(this, true));
+            if (string.IsNullOrEmpty(scenePath))
+                return;
+            string path = ProbeDraft.PathFor(folder, scenePath);
+            if (_keepOldFile)
+            {
+                ProbeJsonFile.KeepAside(path);
+                _keepOldFile = false;
+            }
+            ProbeJsonFile.Write(path, JsonUtility.ToJson(this, true));
         }
 
         public static ProbeAreaObject Reference(Transform transform) => new ProbeAreaObject

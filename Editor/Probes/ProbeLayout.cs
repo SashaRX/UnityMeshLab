@@ -128,7 +128,8 @@ namespace SashaRX.UnityMeshLab
                 DoorLeaves = doorLeaves.ToList(),
             };
             // A leaf that moves stays out, as in the layout's own barrier: only the fixed part of a door group stands.
-            Func<int, bool> barrier = source => Separates(sources[source], settings) || (doorLeaves.Contains(sources[source].group) && !sources[source].moves);
+            Func<int, bool> barrier = source => Separates(sources[source], settings) || (sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].moves
+                && doorLeaves.Contains(sources[source].group));
             Evaluate(geometry, barrier, probes, report, settings, tetrahedralize, out var tetrahedra);
             Diagnose(geometry, barrier, tetrahedra, report, settings);
             return report;

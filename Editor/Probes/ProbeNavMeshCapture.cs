@@ -117,6 +117,13 @@ namespace SashaRX.UnityMeshLab
                     var turn = capsule.direction == 0 ? Quaternion.Euler(0f, 0f, 90f) : capsule.direction == 2 ? Quaternion.Euler(90f, 0f, 0f) : Quaternion.identity;
                     source.transform = transform.localToWorldMatrix * Matrix4x4.TRS(capsule.center, turn, Vector3.one);
                     return source;
+                case MeshCollider mesh when mesh.sharedMesh != null && mesh.convex:
+                    // As ProbeColliderCapture reads it: the box of its mesh.
+                    var bounds = mesh.sharedMesh.bounds;
+                    source.shape = NavMeshBuildSourceShape.Box;
+                    source.size = bounds.size;
+                    source.transform = transform.localToWorldMatrix * Matrix4x4.Translate(bounds.center);
+                    return source;
                 case MeshCollider mesh when mesh.sharedMesh != null:
                     source.shape = NavMeshBuildSourceShape.Mesh;
                     source.sourceObject = mesh.sharedMesh;

@@ -58,7 +58,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (string.IsNullOrEmpty(zonePrefix))
                 return false;
-            foreach (var child in transform.GetComponentsInChildren<Transform>(true))
+            // Active ones only, as the zones are listed.
+            foreach (var child in transform.GetComponentsInChildren<Transform>(false))
             {
                 if (child != transform && child.name.StartsWith(zonePrefix, StringComparison.Ordinal))
                     return true;

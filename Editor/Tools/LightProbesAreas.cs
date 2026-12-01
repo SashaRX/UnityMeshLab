@@ -26,6 +26,10 @@ namespace SashaRX.UnityMeshLab
         static readonly Color[] KindColors = { new Color(.95f, .85f, .25f), new Color(.35f, .75f, 1f), new Color(1f, .35f, .35f) };
 
         ProbeAreaSet areas;
+        // The scene the areas belong to: an untitled scene keeps its areas when it is first saved under a path.
+        Scene areasScene;
+        // A box moved or sized by its handles since the mouse went down: written when the drag ends.
+        bool boxDragged;
         ProbeAreaScope areaScope;
         int areaScopeVersion = -1;
         // The box being edited in the Scene view: its area and its index there, -1 for none.
@@ -39,8 +43,15 @@ namespace SashaRX.UnityMeshLab
         ProbeAreaSet Areas()
         {
             var scene = SceneManager.GetActiveScene();
-            if (areas == null || areas.scenePath != scene.path)
+            if (areas != null && areas.scenePath != scene.path && scene == areasScene)
             {
+                // The same scene under a new path (saved for the first time, or saved as): its areas go with it.
+                areas.scenePath = scene.path;
+                areas.Save();
+            }
+            else if (areas == null || areas.scenePath != scene.path)
+            {
+                areasScene = scene;
                 areas = ProbeAreaSet.Load(scene.path);
                 areaScope = null;
                 editArea = editBox = -1;
@@ -212,7 +223,7 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        bool DrawAreaObjects(ProbeArea area)
+        static bool DrawAreaObjects(ProbeArea area)
         {
             var scene = SceneManager.GetActiveScene();
             bool changed = false;
@@ -250,7 +261,7 @@ namespace SashaRX.UnityMeshLab
             return changed;
         }
 
-        bool DrawAreaRule(ProbeArea area)
+        static bool DrawAreaRule(ProbeArea area)
         {
             EditorGUI.BeginChangeCheck();
             EditorGUILayout.LabelField(new GUIContent("Rule: objects that match every field set", "The highest match is taken, with what lies under it"), EditorStyles.miniBoldLabel);
@@ -319,7 +330,7 @@ namespace SashaRX.UnityMeshLab
             return changed;
         }
 
-        void SelectArea(ProbeArea area)
+        static void SelectArea(ProbeArea area)
         {
             var scene = SceneManager.GetActiveScene();
             var objects = area.objects.Select(item => ProbeAreaSet.Find(scene, item)).Where(found => found != null).Select(found => (UnityEngine.Object)found.gameObject).ToArray();
@@ -330,7 +341,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The areas' boxes, and the one being edited with handles; while the Areas step is shown.
-        void DrawAreasScene(SceneView sv)
+        void DrawAreasScene()
         {
             if (!state.showAreas || (Step)state.step != Step.Areas || areas == null)
                 return;
@@ -347,6 +358,8 @@ namespace SashaRX.UnityMeshLab
                         boxHandle.size = box.size;
                         boxHandle.handleColor = color;
                         boxHandle.wireframeColor = color;
+                        // The handles use the mouse up, so its type is read before them.
+                        var eventType = Event.current.type;
                         EditorGUI.BeginChangeCheck();
                         boxHandle.DrawHandle();
                         var moved = Handles.PositionHandle(boxHandle.center, Quaternion.identity);
@@ -354,11 +367,15 @@ namespace SashaRX.UnityMeshLab
                         {
                             box.center = moved != box.center ? moved : boxHandle.center;
                             box.size = boxHandle.size;
+                            boxDragged = true;
                             RequestRepaint?.Invoke();
                         }
                         // Written when the drag ends, not on every frame of it.
-                        if (Event.current.type == EventType.MouseUp)
+                        if (boxDragged && (eventType == EventType.MouseUp || Event.current.type == EventType.MouseUp))
+                        {
+                            boxDragged = false;
                             AreasChanged();
+                        }
                         continue;
                     }
                     if (Event.current.type != EventType.Repaint)
