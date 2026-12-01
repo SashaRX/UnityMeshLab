@@ -514,7 +514,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             // A chart only shrunk (a trim-sheet texel) keeps its shape: the density pass sizes it.
             var positions = new[] { Vector3.zero, Vector3.right, new Vector3(1, 1, 0), Vector3.up };
-            var source = positions.Select(p => new Vector2(.5f + p.x * scale, .5f + p.y * scale)).ToArray();
+            var source = positions.Select(p => new Vector2(.001f + p.x * scale, .001f + p.y * scale)).ToArray();
             var shell = UvShellExtractor.Extract(source, QuadTriangles).Single();
             var uv = Flatten(source);
             var before = (float[])uv.Clone();
