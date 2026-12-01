@@ -279,7 +279,23 @@ namespace SashaRX.UnityMeshLab.Tests
             light.intensity = 50f;
             light.shadowAngle = 2f;
             light.transform.rotation = Quaternion.Euler(45f, 90f, 0f);
+            light.shadows = LightShadows.Soft;
             var settings = new ProbeOutdoorSettings();
+            // The open scene's own sun would be taken first.
+            var previousSun = RenderSettings.sun;
+            RenderSettings.sun = light;
+            try
+            {
+                CheckSun(scene, light, settings);
+            }
+            finally
+            {
+                RenderSettings.sun = previousSun;
+            }
+        }
+
+        private static void CheckSun(UnityEngine.SceneManagement.Scene scene, Light light, ProbeOutdoorSettings settings)
+        {
 
             light.lightmapBakeType = LightmapBakeType.Realtime;
             StringAssert.Contains("realtime", ProbeRun.Sun(scene, settings));
@@ -290,6 +306,20 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Less(Vector3.Angle(-light.transform.forward, settings.SunDirection), .01f);
             Assert.AreEqual(2f, settings.SunAngle);
 
+            light.shadows = LightShadows.Hard;
+            ProbeRun.Sun(scene, settings);
+            Assert.AreEqual(0f, settings.SunAngle, "hard shadows bake no penumbra");
+            var region = new Bounds(Vector3.zero, new Vector3(10f, 10f, 10f));
+            var wider = ProbeRun.SunRegion(region, settings);
+            Assert.IsTrue(wider.Contains(region.center + settings.SunDirection.normalized * (settings.SunFetch - 1f)), "read towards the sun");
+            Assert.AreEqual(region.max.x, wider.max.x, 1e-3f, "not away from it");
+
+            light.shadows = LightShadows.None;
+            StringAssert.Contains("casts no shadows", ProbeRun.Sun(scene, settings));
+            Assert.AreEqual(Vector3.zero, settings.SunDirection);
+            Assert.AreEqual(region, ProbeRun.SunRegion(region, settings), "no sun: the region as it is");
+
+            light.shadows = LightShadows.Soft;
             settings.EdgeSpacing = 0f;
             ProbeRun.Sun(scene, settings);
             Assert.AreEqual(Vector3.zero, settings.SunDirection, "the light's changes are off");

@@ -413,7 +413,8 @@ namespace SashaRX.UnityMeshLab
             var settings = _outdoor.Copy();
             string sun = Sun(_scene, settings);
             var scope = ProbeOutdoorScope.Read(_scene, _rules, _within, settings);
-            var snapshot = ProbeSceneCapture.Capture(_scene, scope.Region, _rules);
+            // What stands towards the sun past the region throws its shadow in: the geometry is read that far further.
+            var snapshot = ProbeSceneCapture.Capture(_scene, SunRegion(scope.Region, settings), _rules);
             var colliders = ProbeColliderCapture.Capture(_scene, scope.Region, _rules);
             if (colliders.Triangles.Length == 0)
                 throw new InvalidOperationException("The colliders of the region are of a kind that is not read (terrain, wheel): there is no ground to stand on.");
@@ -513,10 +514,26 @@ namespace SashaRX.UnityMeshLab
                 return "No directional light that is on: the sun's shadow is not looked at.";
             if (light.lightmapBakeType == LightmapBakeType.Realtime)
                 return $"The sun ({light.name}) is realtime: its direct light is not in the probes, its shadow is not looked at.";
+            if (light.shadows == LightShadows.None)
+                return $"The sun ({light.name}) casts no shadows: its shadow is not looked at.";
             settings.SunDirection = -light.transform.forward;
-            settings.SunAngle = light.shadowAngle;
-            return $"The sun's shadow from {light.name} ({light.lightmapBakeType}, {light.shadowAngle:0.##}° wide): probes on both sides of its edge, "
-                + (light.shadowAngle > .01f ? "through the middle of the penumbra." : "a hard edge (Baked Shadow Angle 0).");
+            // Hard shadows keep the angle the light had for soft ones, but bake none of it.
+            settings.SunAngle = light.shadows == LightShadows.Soft ? light.shadowAngle : 0f;
+            return $"The sun's shadow from {light.name} ({light.lightmapBakeType}, {settings.SunAngle:0.##}° wide): probes on both sides of its edge, "
+                + (settings.SunAngle > .01f ? "through the middle of the penumbra." : "a hard edge (hard shadows or Baked Shadow Angle 0).");
+        }
+
+        // The region the scene's geometry is read in: the open space's, and with a sun, as far towards it as its rays look (up to
+        // SunFetch), so what stands past the region's rim on the sun's side throws its shadow in.
+        internal static Bounds SunRegion(Bounds region, ProbeOutdoorSettings settings)
+        {
+            if (settings.SunDirection.sqrMagnitude < 1e-6f)
+                return region;
+            var reach = settings.SunDirection.normalized * Mathf.Min(settings.SunReach, settings.SunFetch);
+            var wider = region;
+            wider.Encapsulate(region.min + reach);
+            wider.Encapsulate(region.max + reach);
+            return wider;
         }
 
         internal static string PlacedNote(ProbeOutdoorPlacement.Counts placed, ProbeOutdoorSettings settings) =>

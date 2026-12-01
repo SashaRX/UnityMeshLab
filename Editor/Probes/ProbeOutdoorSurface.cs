@@ -62,6 +62,8 @@ namespace SashaRX.UnityMeshLab
         // Rays to the sun start this high over the ground (between the two probes of a place) and look this far.
         public float SunHeight = 1.5f;
         public float SunReach = 300f;
+        // The scene's geometry is read this far past the region towards the sun, for what throws its shadow in.
+        public float SunFetch = 120f;
         // A place a model stands on gives its probes to the nearest free place within this.
         public float PlaceReach = 1f;
 
