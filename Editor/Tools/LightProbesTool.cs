@@ -1651,12 +1651,23 @@ namespace SashaRX.UnityMeshLab
             // An open space that came out empty is taken too: it clears the lattice of a calculation before it.
             && draftScene == runScene && draft.scenePath == runScene.path && (result.Outdoor != null || roleCounts.Any(count => count > 0));
 
+        // The rooms a calculation took, in the boxes it read them in: a run finds a room by name, the first of that name (as
+        // ProbeSceneCapture.Zones does), so another room of the name elsewhere keeps its probes.
+        // Null when the result does not say its rooms: then, as before, every room's generated probes are replaced.
+        List<(string room, Bounds box)> CalculatedRooms(ProbeRunResult calculated)
+        {
+            if (calculated.Zones == null)
+                return null;
+            var boxes = Zones();
+            return calculated.Zones.Where(boxes.ContainsKey).Select(name => (name, boxes[name])).ToList();
+        }
+
         internal void TakeResultIntoDraft()
         {
             if (!CanTakeResult)
                 return;
             Undo.RecordObject(draft, "Take the result into the draft");
-            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, result.Outdoor == null ? result.Zones : null);
+            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, result.Outdoor == null ? CalculatedRooms(result) : null);
             draftSelection.Clear();
             state.showDraft = true;
             SetDraftMessage($"{MeshValidation.Plural(taken, Probe, Probes)} taken from the calculation; your edits are kept.", false);

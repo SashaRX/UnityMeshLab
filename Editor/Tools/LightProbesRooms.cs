@@ -220,11 +220,13 @@ namespace SashaRX.UnityMeshLab
             var menu = new GenericMenu();
             string zone = room.Name;
             bool canRun = run == null && ProbeRun.Blocked() == null;
-            string calculate = room.Unique ? "Calculate Only This Room" : $"Calculate Only Rooms Named {zone}";
-            if (canRun)
-                menu.AddItem(new GUIContent(calculate), false, () => Later(() => StartRun(new[] { zone })));
+            // A run finds a room by its name: with two rooms of one name it would calculate the first, whichever was clicked.
+            if (!room.Unique)
+                menu.AddDisabledItem(new GUIContent("Calculate Only This Room (another room has its name: rename one)"));
+            else if (canRun)
+                menu.AddItem(new GUIContent("Calculate Only This Room"), false, () => Later(() => StartRun(new[] { zone })));
             else
-                menu.AddDisabledItem(new GUIContent(calculate));
+                menu.AddDisabledItem(new GUIContent("Calculate Only This Room"));
             if (room.Room != null)
                 menu.AddItem(new GUIContent("Select in Hierarchy"), false, () =>
                 {

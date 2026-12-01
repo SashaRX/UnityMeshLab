@@ -38,6 +38,8 @@ namespace SashaRX.UnityMeshLab
     {
         // A recalculated probe this close to a kept one, to the original place of a moved one or to a deleted one is not added.
         public const float SameSpot = .1f;
+        // A probe at a room's opening stands a little past the room's box (the far side of a door is the neighbour's).
+        public const float RoomBoxMargin = .5f;
 
         public string scenePath;
         public List<ProbeDraftEntry> probes = new List<ProbeDraftEntry>();
@@ -65,12 +67,19 @@ namespace SashaRX.UnityMeshLab
         // The rooms' result and the open space's are two calculations over one draft: each replaces its own probes only.
         // rooms: the rooms the calculation took; the generated probes of the other rooms stay (a room calculated alone replaces only
         // its own). Null: every room's generated probes are replaced.
-        public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false, string resultId = null, IEnumerable<string> rooms = null)
+        // rooms: the rooms the calculation took, each with the box it was calculated in. Only their generated probes are replaced: a
+        // room calculated alone leaves the others, and so does another room of the same name elsewhere (outside the box). Null:
+        // every room's generated probes are replaced.
+        public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false, string resultId = null,
+            IEnumerable<(string room, Bounds box)> rooms = null)
         {
-            var taken = rooms != null && !openSpace ? new HashSet<string>(rooms) : null;
+            var taken = rooms != null && !openSpace
+                ? rooms.Select(room => { var box = room.box; box.Expand(RoomBoxMargin * 2f); return (room.room, box); }).ToList()
+                : null;
+            var takenNames = taken != null ? new HashSet<string>(taken.Select(room => room.room)) : null;
             var kept = probes.Where(probe => probe.origin != ProbeDraftOrigin.Generated || probe.pinned
                 || (ProbeResultSummary.RoleOf(probe.purpose) == ProbeRole.Outdoor) != openSpace
-                || taken != null && !taken.Contains(probe.zone ?? "")).ToList();
+                || taken != null && !taken.Any(room => room.room == probe.zone && room.box.Contains(probe.position))).ToList();
             // A room calculated alone also gives the far side of its openings, in the neighbours: taken only where the neighbour has no
             // calculated probes of its own yet, else they would crowd its probes.
             var keptRooms = taken != null
@@ -80,7 +89,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var candidate in result)
             {
                 var at = candidate.position;
-                if (taken != null && !taken.Contains(candidate.zone ?? "") && keptRooms.Contains(candidate.zone ?? ""))
+                if (taken != null && !takenNames.Contains(candidate.zone ?? "") && keptRooms.Contains(candidate.zone ?? ""))
                     continue;
                 if (kept.Any(probe => Near(probe.position, at) || probe.origin == ProbeDraftOrigin.Moved && Near(probe.generatedAt, at)) || deleted.Any(spot => Near(spot, at)))
                     continue;

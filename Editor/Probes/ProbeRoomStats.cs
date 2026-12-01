@@ -9,7 +9,7 @@ namespace SashaRX.UnityMeshLab
     internal sealed class ProbeRoomEntry
     {
         // A probe at an opening stands a little past its room's box (the far side of a door).
-        public const float BoxMargin = .5f;
+        public const float BoxMargin = ProbeDraft.RoomBoxMargin;
 
         public string Path;
         public string Name;
