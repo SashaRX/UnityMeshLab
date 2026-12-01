@@ -316,8 +316,13 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             areas.Excluded.Add(_ground.transform);
             Assert.IsTrue(rules.WithAreas(areas).IsIgnored(_ground.transform));
+            // A place on the ground away from the hut, whose walls would otherwise be counted.
+            var away = origin + new Vector3(32f, 0f, 32f);
+            var spot = new ProbeBox(away - Vector3.one, away + Vector3.one);
+            Assert.Greater(ProbeColliderCapture.Capture(scene, new Bounds(_ground.transform.position, Vector3.one * 50f), new ProbeSceneRules()).Triangles
+                .Count(triangle => triangle.Bounds.Intersects(spot)), 0);
             Assert.AreEqual(0, ProbeColliderCapture.Capture(scene, new Bounds(_ground.transform.position, Vector3.one * 50f), rules.WithAreas(areas)).Triangles
-                .Count(triangle => triangle.Bounds.Intersects(new ProbeBox(_ground.transform.position - Vector3.one, _ground.transform.position + Vector3.one))));
+                .Count(triangle => triangle.Bounds.Intersects(spot)));
         }
 
         // A room area: an object holding no zone is a room of its own; one holding zones names a group of rooms.
