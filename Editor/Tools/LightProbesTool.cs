@@ -157,6 +157,7 @@ namespace SashaRX.UnityMeshLab
             // The dark probes found are not kept over the tab's absence: a bake meanwhile would go unnoticed.
             Bakes(OnBaked, false);
             dark = null;
+            measured = null;
             // A result outlives the tab's absence, and so does the watch over its scene.
             if (result == null || sceneChanged)
                 SceneChanges(OnSceneChanged, false);
@@ -1815,9 +1816,8 @@ namespace SashaRX.UnityMeshLab
                         + "under the floor or behind a wall, and darkens characters near it. Reads the baked data; the scene is not changed.")))
                 {
                     measured = BakedProbeCheck.Measure(probes.positions, probes.bakedProbes, Lightmapping.Tetrahedralize);
-                    var scene = SceneManager.GetActiveScene();
                     BakedProbeCheck.MapToGroups(measured);
-                    BakedProbeCheck.MapToZones(measured, ProbeSceneCapture.ZoneBoxes(scene, Rules).Select(zone => (zone.zone.name, zone.bounds)).ToList());
+                    BakedProbeCheck.MapToZones(measured, DarkZoneBoxes());
                     dark = null;
                     darkZone = null;
                     darkKind = null;
@@ -1874,19 +1874,7 @@ namespace SashaRX.UnityMeshLab
                     SceneView.RepaintAll();
                 }
             }
-            {
-                int zero = dark.Count(finding => finding.kind == BakedProbeCheck.Darkness.Zero), black = dark.Count(finding => finding.kind == BakedProbeCheck.Darkness.Black);
-                var kinds = new BakedProbeCheck.Darkness?[] { null, BakedProbeCheck.Darkness.Zero, BakedProbeCheck.Darkness.Black, BakedProbeCheck.Darkness.Darker };
-                var kindLabels = new[] { "Every kind", $"Exactly 0 0 0 ({zero}, magenta ring)", $"Black ({black}, red ring)", $"Darker than neighbours ({dark.Count - zero - black}, orange ring)" };
-                int kindPicked = Array.IndexOf(kinds, darkKind);
-                int kindChosen = EditorGUILayout.Popup(new GUIContent("Kind", "Exactly 0 0 0: every coefficient is zero, nothing reached the probe or it was never baked. "
-                    + "Black: almost no light. Darker: lit, but many times darker than the probes around it."), kindPicked, kindLabels);
-                if (kindChosen != kindPicked)
-                {
-                    darkKind = kinds[kindChosen];
-                    SceneView.RepaintAll();
-                }
-            }
+            DrawDarkKind();
             var shown = ShownDark().ToList();
             EditorGUILayout.HelpBox($"{MeshValidation.Plural(shown.Count, "dark probe", "dark probes")}{(darkZone != null ? " in " + darkZone : "")} of {measured.Count} baked"
                 + (state.showDark ? " (black spheres in the Scene view: a magenta ring is exactly 0 0 0, red black, orange darker than its neighbours). " : ". ") + "After moving or deleting one, bake the probes again.", MessageType.Warning);
@@ -1968,10 +1956,48 @@ namespace SashaRX.UnityMeshLab
                 float size = HandleUtility.GetHandleSize(finding.position) * .14f;
                 Handles.color = Color.black;
                 Handles.SphereHandleCap(0, finding.position, Quaternion.identity, size, EventType.Repaint);
-                Handles.color = finding.kind == BakedProbeCheck.Darkness.Zero ? Color.magenta
-                    : finding.kind == BakedProbeCheck.Darkness.Black ? Color.red : new Color(1f, .55f, 0f);
+                Handles.color = DarkRing(finding.kind);
                 Handles.DrawWireDisc(finding.position, forward, size * .9f, 3f);
             }
+        }
+
+        void DrawDarkKind()
+        {
+            int zero = dark.Count(finding => finding.kind == BakedProbeCheck.Darkness.Zero), black = dark.Count(finding => finding.kind == BakedProbeCheck.Darkness.Black);
+            var kinds = new BakedProbeCheck.Darkness?[] { null, BakedProbeCheck.Darkness.Zero, BakedProbeCheck.Darkness.Black, BakedProbeCheck.Darkness.Darker };
+            var kindLabels = new[] { "Every kind", $"Exactly 0 0 0 ({zero}, magenta ring)", $"Black ({black}, red ring)", $"Darker than neighbours ({dark.Count - zero - black}, orange ring)" };
+            int kindPicked = Array.IndexOf(kinds, darkKind);
+            int kindChosen = EditorGUILayout.Popup(new GUIContent("Kind", "Exactly 0 0 0: every coefficient is zero, nothing reached the probe or it was never baked. "
+                + "Black: almost no light. Darker: lit, but many times darker than the probes around it."), kindPicked, kindLabels);
+            if (kindChosen == kindPicked)
+                return;
+            darkKind = kinds[kindChosen];
+            SceneView.RepaintAll();
+        }
+
+        static Color DarkRing(BakedProbeCheck.Darkness kind)
+        {
+            switch (kind)
+            {
+                case BakedProbeCheck.Darkness.Zero: return Color.magenta;
+                case BakedProbeCheck.Darkness.Black: return Color.red;
+                default: return new Color(1f, .55f, 0f);
+            }
+        }
+
+        // The rooms of every loaded scene (the baked probes are all of theirs), each named apart: a room whose name another
+        // room shares carries the name of the object above it.
+        List<(string name, Bounds bounds)> DarkZoneBoxes()
+        {
+            var boxes = new List<(Transform zone, Bounds bounds)>();
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (scene.isLoaded)
+                    boxes.AddRange(ProbeSceneCapture.ZoneBoxes(scene, Rules));
+            }
+            var shared = new HashSet<string>(boxes.GroupBy(box => box.zone.name).Where(group => group.Count() > 1).Select(group => group.Key));
+            return boxes.Select(box => (shared.Contains(box.zone.name) && box.zone.parent != null ? $"{box.zone.parent.name}/{box.zone.name}" : box.zone.name, box.bounds)).ToList();
         }
 
         void DeleteSelection()
