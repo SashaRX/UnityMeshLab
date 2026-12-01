@@ -13,6 +13,9 @@ namespace SashaRX.UnityMeshLab
         public float MergeHeightBand = .35f;
         // Isolation: weight of probes behind a wall allowed at a use point (§9.1).
         public float LeakThreshold = .1f;
+        // Glass separates light like a wall (a tinted or frosted pane); off: clear glass, the light on both sides is one, so
+        // a probe behind it is no light from behind a wall and needs no column of its own.
+        public bool GlassIsolates = true;
         public float[] UseHeights = { .5f, 1f, 1.5f };
         public float UseSpacing = .5f;
         // The prone pose radius: closer to a surface a capsule centre cannot be.
@@ -107,7 +110,7 @@ namespace SashaRX.UnityMeshLab
             ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
         {
             var report = new ProbeLayoutReport();
-            var barrier = Barrier(space, sources, report);
+            var barrier = Barrier(space, sources, report, settings);
             report.Points = UsePoints(space, geometry, settings);
             Evaluate(geometry, barrier, probes, report, settings, tetrahedralize, out var tetrahedra);
             Diagnose(geometry, barrier, tetrahedra, report, settings);
@@ -124,7 +127,9 @@ namespace SashaRX.UnityMeshLab
                 Points = points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone }).ToList(),
                 DoorLeaves = doorLeaves.ToList(),
             };
-            Func<int, bool> barrier = source => sources[source].kind != ProbeGeometryClass.Furniture || doorLeaves.Contains(sources[source].group);
+            // A leaf that moves stays out, as in the layout's own barrier: only the fixed part of a door group stands.
+            Func<int, bool> barrier = source => Separates(sources[source], settings) || (sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].moves
+                && doorLeaves.Contains(sources[source].group));
             Evaluate(geometry, barrier, probes, report, settings, tetrahedralize, out var tetrahedra);
             Diagnose(geometry, barrier, tetrahedra, report, settings);
             return report;
@@ -132,15 +137,19 @@ namespace SashaRX.UnityMeshLab
 
         // §9.1: the shell and glass, and whatever fills an opening closed for the player (a door leaf that is furniture is
         // furniture by class, but it separates the rooms like a wall).
-        private static Func<int, bool> Barrier(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeLayoutReport report)
+        private static Func<int, bool> Barrier(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeLayoutReport report, ProbeLayoutSettings settings)
         {
             var closed = space.ShellPortals.Where(shell => !space.Portals.Any(portal => portal.MatchesOpening(shell, space.Grid.CellSize)))
                 .Select(shell => { var bounds = shell.bounds; bounds.Expand(.1f); return bounds; }).ToList();
             var leaves = new HashSet<int>(Enumerable.Range(0, sources.Count)
-                .Where(source => sources[source].kind == ProbeGeometryClass.Furniture && closed.Any(bounds => bounds.Intersects(sources[source].groupBounds))));
+                .Where(source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].moves && closed.Any(bounds => bounds.Intersects(sources[source].groupBounds))));
             report.DoorLeaves = leaves.Select(source => sources[source].group).Distinct().ToList();
-            return source => sources[source].kind != ProbeGeometryClass.Furniture || leaves.Contains(source);
+            return source => Separates(sources[source], settings) || leaves.Contains(source);
         }
+
+        // The shell separates light, and glass unless the settings take it as clear.
+        internal static bool Separates(ProbeGeometrySource source, ProbeLayoutSettings settings) =>
+            source.kind == ProbeGeometryClass.Architecture || source.kind == ProbeGeometryClass.Glass && settings.GlassIsolates;
 
         // The same work as short steps on the main thread (each about one tetrahedralization and its checks), named for progress.
         // The window yields to the editor between them, so the editor stays responsive and the run can be cancelled; the
@@ -148,7 +157,7 @@ namespace SashaRX.UnityMeshLab
         public static IEnumerable<string> Steps(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, List<ProbeCandidate> candidates,
             ProbeCandidateSettings candidateSettings, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize, ProbeLayoutReport report)
         {
-            var barrier = Barrier(space, sources, report);
+            var barrier = Barrier(space, sources, report, settings);
             var selected = new HashSet<string>(space.Zones.Where(zone => zone.selected).Select(zone => zone.name));
             // The far side of an opening of a selected zone belongs to the result (§6.1); everything else outside them is context.
             bool Outside(ProbeCandidate candidate) => !selected.Contains(candidate.zone) && (candidate.pair < 0 || !selected.Contains(candidates[candidate.pair].zone));

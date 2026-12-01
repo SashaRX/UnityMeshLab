@@ -20,6 +20,9 @@ namespace SashaRX.UnityMeshLab
         public float ProxyMaxSize = .5f;
         public float MinSpacing = new ProbeCandidateSettings().MinSpacing;
         public float RedundancyError = new ProbeLayoutSettings().RedundancyError;
+        public bool GlassIsolates = new ProbeLayoutSettings().GlassIsolates;
+
+        public ProbeLayoutSettings Layout() => new ProbeLayoutSettings { RedundancyError = RedundancyError, GlassIsolates = GlassIsolates };
 
         public ProbeRunSettings Copy() => new ProbeRunSettings
         {
@@ -29,6 +32,7 @@ namespace SashaRX.UnityMeshLab
                 SeedHeight = Space.SeedHeight, SealGap = Space.SealGap, MaxCells = Space.MaxCells, LeakSamples = Space.LeakSamples,
             },
             Margin = Margin, ProxyMaxSize = ProxyMaxSize, MinSpacing = MinSpacing, RedundancyError = RedundancyError,
+            GlassIsolates = GlassIsolates,
         };
     }
 
@@ -113,6 +117,8 @@ namespace SashaRX.UnityMeshLab
         public ProbeOutdoorSurface Surface;
         public ProbeOutdoorSettings Settings;
         public int NavMeshTriangles;
+        // The NavMesh was built for the run, the scene had none baked in the region.
+        public bool NavMeshBuilt;
         // Probes added to the base lattice where the light changes.
         public ProbeOutdoorLattice.Refined Refined;
     }
@@ -141,6 +147,8 @@ namespace SashaRX.UnityMeshLab
         public double Seconds;
         // Set by a run of an open space, which has no zones, no voxel space and no layout: what it read and found instead.
         public ProbeOutdoorRun Outdoor;
+        // Whether glass separated light in this run's checks; a draft measured against it goes by the same.
+        public bool GlassIsolates = true;
 
         public IEnumerable<ProbeCandidate> Accepted => Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted);
     }
@@ -285,7 +293,10 @@ namespace SashaRX.UnityMeshLab
                 EditorApplication.UnlockReloadAssemblies();
             _locked = false;
             if (Result != null)
+            {
                 Result.Seconds = _watch.Elapsed.TotalSeconds;
+                Result.GlassIsolates = _settings.GlassIsolates;
+            }
         }
 
         private IEnumerable<string> Steps()
@@ -332,6 +343,15 @@ namespace SashaRX.UnityMeshLab
             if (colliders.Triangles.Length == 0)
                 throw new InvalidOperationException("The colliders of the region are of a kind that is not read (terrain, wheel): there is no ground to stand on.");
             var navMesh = ProbeNavMeshCapture.Capture(scope.Region);
+            bool built = false;
+            int droppedPieces = 0;
+            if (navMesh.Count == 0 && settings.BuildNavMesh && ProbeNavMeshCapture.Available)
+            {
+                yield return "a NavMesh for the player from the colliders";
+                navMesh = ProbeNavMeshCapture.KeepGround(ProbeNavMeshCapture.Build(_scene, scope.Region, _rules, ProbeNavMeshCapture.AgentFor(settings)),
+                    settings.GroundShare, out droppedPieces);
+                built = navMesh.Count > 0;
+            }
             var region = new ProbeBox(scope.Region.min, scope.Region.max);
             var token = _cancel.Token;
             var work = Task.Run(() =>
@@ -360,6 +380,10 @@ namespace SashaRX.UnityMeshLab
                 + "The base lattice only: coverage and light from behind a wall are not checked.");
             if (scope.InteriorNames.Count > 0)
                 layout.Notes.Add($"Rooms left to the interior calculation, no probes in their boxes: {scope.InteriorNames.Count}.");
+            if (built)
+                layout.Notes.Add($"No baked NavMesh in the region: one was built from the colliders that stop the player ({navMesh.Count} triangles, the player "
+                    + $"{settings.AgentRadius:0.##} m wide by radius, {settings.PoseHeight:0.##} m tall, steps up to {settings.StepHeight:0.##} m) and dropped again"
+                    + (droppedPieces > 0 ? $"; {droppedPieces} pieces of it smaller than {settings.GroundShare:P0} of the largest (roofs, ledges) left out." : "."));
             layout.Notes.AddRange(found.surface.Notes);
             if (settings.RefineStep > 0f)
                 layout.Notes.Add($"Added to the lattice, a probe every {settings.RefineStep:0.##} m: {found.refined.CoverEdges} at the edge of what is overhead, "
@@ -391,7 +415,7 @@ namespace SashaRX.UnityMeshLab
             {
                 ScenePath = _scene.path, Zones = _zones, Geometry = found.geometry, Sources = snapshot.Sources, Colliders = colliders,
                 Candidates = found.candidates, Layout = layout, Edges = edges,
-                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = navMesh.Count, Refined = found.refined },
+                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = navMesh.Count, NavMeshBuilt = built, Refined = found.refined },
             };
         }
 
@@ -459,7 +483,7 @@ namespace SashaRX.UnityMeshLab
             var scene = Capture(names);
             var sources = scene.Snapshot.Sources;
             var token = _cancel.Token;
-            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing };
+            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing, GlassIsolates = _settings.GlassIsolates };
             var space = _settings.Space;
             var work = Task.Run(() =>
             {
@@ -481,13 +505,44 @@ namespace SashaRX.UnityMeshLab
             var watchLayout = System.Diagnostics.Stopwatch.StartNew();
             var layout = new ProbeLayoutReport();
             foreach (string step in ProbeLayout.Steps(spaceAnalysis, geometry, sources, candidates, candidateSettings,
-                         new ProbeLayoutSettings { RedundancyError = _settings.RedundancyError }, _tetrahedralize, layout))
+                         _settings.Layout(), _tetrahedralize, layout))
             {
                 token.ThrowIfCancellationRequested();
                 yield return step;
             }
             token.ThrowIfCancellationRequested();
             spaceAnalysis.Timings["Thinning and tetrahedra"] = watchLayout.Elapsed.TotalSeconds;
+            // A room the floods could not start in has no probes; say why instead of leaving it empty.
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && !(zone.hasFreeSeed && zone.hasReachSeed)))
+            {
+                var missing = new List<string>();
+                if (!zone.hasFreeSeed)
+                    missing.Add("no floor with free air over it");
+                if (!zone.hasReachSeed)
+                    missing.Add("nowhere to stand");
+                layout.Notes.Add($"{zone.name}: no place to start from inside its box ({string.Join(", ", missing)}): no probes. Its floor may be filed "
+                    + "under another room, or the player may have no collider to stand on there.");
+            }
+
+            // A room that could start but still has no probes says why: its air opens to the outside, the player stands
+            // nowhere under it, or what its candidates were turned down for.
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && zone.hasFreeSeed && zone.hasReachSeed))
+            {
+                var own = candidates.Where(candidate => candidate.zone == zone.name).ToList();
+                if (own.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted))
+                    continue;
+                var why = new List<string>();
+                if (zone.leakCells * 4 >= zone.freeCells)
+                    why.Add($"{zone.leakCells} of its {zone.freeCells} free cells open to the outside, a landing or a terrace is open space for a "
+                        + "Street area and Open Space");
+                if (zone.reachableCells == 0)
+                    why.Add($"the player stands nowhere under its free air ({zone.standingCells} standing cells elsewhere)");
+                var reason = own.Where(candidate => !string.IsNullOrEmpty(candidate.reason)).GroupBy(candidate => candidate.reason)
+                    .OrderByDescending(group => group.Count()).FirstOrDefault();
+                if (reason != null)
+                    why.Add($"{reason.Count()} of {own.Count} candidates turned down: {reason.Key}");
+                layout.Notes.Add($"{zone.name}: no probes" + (why.Count > 0 ? ": " + string.Join("; ", why) + "." : ", no candidates."));
+            }
 
             run.Scene = scene;
             run.Analysis = spaceAnalysis;
@@ -590,8 +645,8 @@ namespace SashaRX.UnityMeshLab
         private IEnumerable<string> RefineAndMeasure(List<ProbeRoomRun> rooms, Refinement refined)
         {
             var token = _cancel.Token;
-            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing };
-            var layoutSettings = new ProbeLayoutSettings { RedundancyError = _settings.RedundancyError };
+            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing, GlassIsolates = _settings.GlassIsolates };
+            var layoutSettings = _settings.Layout();
             var space = _settings.Space;
             for (int i = 0; i < rooms.Count; i++)
             {

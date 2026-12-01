@@ -268,6 +268,107 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // The ground filed as a room (a yard under a zone): a street area makes it open ground, wherever it lies.
+        [Test]
+        public void StreetAreaIsTheOpenSpaceWhereverItIsFiled()
+        {
+            OpenGround(out var hut);
+            var yard = Track(new GameObject("Area_Yard"));
+            _ground.transform.SetParent(yard.transform, true);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var areas = new ProbeAreaScope();
+            areas.Streets.Add(yard.transform);
+            var rules = new ProbeSceneRules().WithAreas(areas);
+            Assert.IsNull(rules.ZoneOf(_ground.transform), "A street is no room");
+            Assert.AreEqual("Area_Yard", new ProbeSceneRules().ZoneOf(_ground.transform));
+            using (var run = ProbeRun.Outdoor(scene, rules, new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var scope = run.Result.Outdoor.Scope;
+                StringAssert.Contains("street areas", scope.From);
+                CollectionAssert.AreEqual(new[] { "Area_Hut" }, scope.InteriorNames);
+                Assert.Greater(run.Result.Accepted.Count(), 60);
+                hut.Expand(.01f);
+                Assert.IsFalse(run.Result.Accepted.Any(candidate => hut.Contains(candidate.position)));
+            }
+        }
+
+        // An excluded box keeps the open space's probes out like a room; an excluded object is not read at all.
+        [Test]
+        public void ExcludedAreaKeepsProbesOutAndIsNotRead()
+        {
+            OpenGround(out _);
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var areas = new ProbeAreaScope();
+            var box = new Bounds(origin + new Vector3(30f, 1f, 30f), new Vector3(8f, 6f, 8f));
+            areas.ExcludedBoxes.Add(box);
+            var rules = new ProbeSceneRules().WithAreas(areas);
+            using (var run = ProbeRun.Outdoor(scene, rules, new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                Assert.Contains("an excluded box", run.Result.Outdoor.Scope.InteriorNames);
+                Assert.IsFalse(run.Result.Accepted.Any(candidate => box.Contains(candidate.position)));
+            }
+            areas.Excluded.Add(_ground.transform);
+            Assert.IsTrue(rules.WithAreas(areas).IsIgnored(_ground.transform));
+            // A place on the ground away from the hut, whose walls would otherwise be counted.
+            var away = origin + new Vector3(32f, 0f, 32f);
+            var spot = new ProbeBox(away - Vector3.one, away + Vector3.one);
+            Assert.Greater(ProbeColliderCapture.Capture(scene, new Bounds(_ground.transform.position, Vector3.one * 50f), new ProbeSceneRules()).Triangles
+                .Count(triangle => triangle.Bounds.Intersects(spot)), 0);
+            Assert.AreEqual(0, ProbeColliderCapture.Capture(scene, new Bounds(_ground.transform.position, Vector3.one * 50f), rules.WithAreas(areas)).Triangles
+                .Count(triangle => triangle.Bounds.Intersects(spot)));
+        }
+
+        // A room area: an object holding no zone is a room of its own; one holding zones names a group of rooms.
+        [Test]
+        public void RoomAreaMakesAnObjectARoomUnlessItHoldsRooms()
+        {
+            var shop = Track(new GameObject("Shop_Test"));
+            var counter = new GameObject("Counter");
+            counter.transform.SetParent(shop.transform, false);
+            var block = Track(new GameObject("Block_Test"));
+            var flat = new GameObject("Area_Flat");
+            flat.transform.SetParent(block.transform, false);
+            var areas = new ProbeAreaScope();
+            areas.Rooms.Add(shop.transform);
+            areas.Rooms.Add(block.transform);
+            var rules = new ProbeSceneRules().WithAreas(areas);
+            Assert.AreEqual("Shop_Test", rules.ZoneOf(counter.transform));
+            Assert.IsFalse(rules.IsZone(block.transform));
+            Assert.AreEqual("Area_Flat", rules.ZoneOf(flat.transform));
+            Assert.IsNull(new ProbeSceneRules().ZoneOf(counter.transform), "Without the area the shop is no room");
+        }
+
+        // Without a baked NavMesh one is built from the colliders, for the player, and its pieces on roofs are left out.
+        [Test]
+        public void OpenSpaceWithoutABakedNavMeshBuildsOne()
+        {
+            if (!ProbeNavMeshCapture.Available)
+                Assert.Ignore("No AI module in this project.");
+            OpenGround(out var hut);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            using (var run = ProbeRun.Outdoor(scene, new ProbeSceneRules(), new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var outdoor = run.Result.Outdoor;
+                Assert.IsTrue(outdoor.NavMeshBuilt);
+                Assert.Greater(outdoor.NavMeshTriangles, 0);
+                Assert.IsTrue(run.Result.Layout.Notes.Any(note => note.Contains("built from the colliders")), string.Join("\n", run.Result.Layout.Notes));
+                Assert.IsTrue(outdoor.Surface.Seeded);
+                Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.position.y > hut.max.y), "The hut's roof is a piece of its own");
+            }
+            // Dropped again: the scene keeps no NavMesh of the run.
+            Assert.AreEqual(0, ProbeNavMeshCapture.Capture(new Bounds(_ground.transform.position, Vector3.one * 40f)).Count);
+        }
+
         [Test]
         public void OpenSpaceWithoutACollisionToStandOnIsAnError()
         {

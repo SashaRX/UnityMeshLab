@@ -98,6 +98,48 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(ProbeSceneCapture.Zones(zone.gameObject.scene, rules).ContainsKey("Room-Hall"));
         }
 
+        // A level's network objects gathered under one root with no object container (doors, a reception, far apart): the root
+        // is no one object, each child is.
+        [Test]
+        public void ObjectLargerThanAPieceOfFurnitureIsSplitIntoItsChildren()
+        {
+            var networks = Node("Networks_Test", null);
+            var building = Node("Building", networks);
+            var door = Node("Door_06", building);
+            Box("Leaf", door, new Vector3(0f, 1f, 0f), new Vector3(1f, 2f, .1f), _opaque);
+            Box("Frame", door, new Vector3(0f, 2.1f, 0f), new Vector3(1.2f, .1f, .2f), _opaque);
+            var reception = Node("Reception", building);
+            Box("Desk", reception, new Vector3(12f, .5f, 0f), new Vector3(2f, 1f, .6f), _opaque);
+
+            var sources = Capture(networks, new ProbeSceneRules());
+
+            var leaf = sources["Networks_Test/Building/Door_06/Leaf"];
+            Assert.AreEqual("Door_06", leaf.group);
+            Assert.AreEqual("Door_06", sources["Networks_Test/Building/Door_06/Frame"].group);
+            Assert.AreEqual("Reception", sources["Networks_Test/Building/Reception/Desk"].group);
+            Assert.Less(leaf.groupBounds.size.x, 2f, "The door's box is its own, not the level's");
+
+            // Close together the root is still one object, as before.
+            var shelf = Node("Shelf_Test", null);
+            Box("Board", shelf, new Vector3(0f, 1f, 30f), new Vector3(1f, .05f, .4f), _opaque);
+            Box("Side", shelf, new Vector3(.5f, .5f, 30f), new Vector3(.05f, 1f, .4f), _opaque);
+            Assert.AreEqual("Shelf_Test", Capture(shelf, new ProbeSceneRules())["Shelf_Test/Side"].group);
+        }
+
+        [Test]
+        public void RendererNotBakedIntoTheLightingMoves()
+        {
+            var root = Node("Doors_Test", null);
+            Box("Opens", root, new Vector3(0f, 1f, 0f), new Vector3(1f, 2f, .1f), _opaque);
+            var still = Box("Static", root, new Vector3(3f, 1f, 0f), new Vector3(1f, 2f, .1f), _opaque);
+            UnityEditor.GameObjectUtility.SetStaticEditorFlags(still.gameObject, UnityEditor.StaticEditorFlags.ContributeGI);
+
+            var sources = Capture(root, new ProbeSceneRules());
+
+            Assert.IsTrue(sources["Doors_Test/Opens"].moves);
+            Assert.IsFalse(sources["Doors_Test/Static"].moves);
+        }
+
         [Test]
         public void GlassIsNamedByWordOrDrawnTransparent()
         {

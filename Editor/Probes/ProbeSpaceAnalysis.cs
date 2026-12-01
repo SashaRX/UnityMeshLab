@@ -134,6 +134,11 @@ namespace SashaRX.UnityMeshLab
         // Openings in the architecture between zones, regardless of door leaves, furniture and colliders. One without a matching
         // portal in Portals is an opening closed for the player (a door leaf or a collider).
         public List<ProbeSpacePortal> ShellPortals { get; } = new List<ProbeSpacePortal>();
+        // Openings in the architecture from a selected zone into covered floor filed under no zone (a wing without rooms, a
+        // stairwell left out): the light comes from there, but nothing there is calculated. zoneB is FloorWithoutZone. A strip
+        // of such floor between two rooms (a threshold of its own) is not one: the space behind has to be MinUnzonedArea in plan.
+        public List<ProbeSpacePortal> Exits { get; } = new List<ProbeSpacePortal>();
+        public const float MinUnzonedArea = 2f;
         // Space enclosed by the architecture alone, flooded from the same seeds; it passes door leaves and furniture.
         public bool[] Shell { get; private set; }
         public List<Vector3> LeakSamples { get; } = new List<Vector3>();
@@ -782,6 +787,15 @@ namespace SashaRX.UnityMeshLab
                 if (!Zones[zone].selected)
                     continue;
                 int seed = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing));
+                // A roof over the room inside its box can hold more standing cells than the room's own floor, and a walk
+                // started on it never reaches the room: when the seed has no free air over it, a place to stand lower down
+                // under the room's free air is taken instead.
+                if (seed >= 0 && !UnderFreeAir(seed))
+                {
+                    int under = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing) && UnderFreeAir(index));
+                    if (under >= 0 && under / grid.LayerStride < seed / grid.LayerStride)
+                        seed = under;
+                }
                 Zones[zone].hasReachSeed = seed >= 0;
                 if (seed >= 0 && !Has(seed, ProbeCellStates.ReachableStanding))
                 {
@@ -929,6 +943,62 @@ namespace SashaRX.UnityMeshLab
                 State[index] |= (byte)ProbeCellStates.Portal;
             FloodShell(cancel);
             GroupPortals(index => Shell[index], ZoneBelow, ShellPortals, cancel);
+            FindExits(cancel);
+        }
+
+        // Enclosed floor of no zone, in pieces; a piece of at least MinUnzonedArea in plan stands as one more zone (index
+        // Zones.Count) for the portal search, and the openings between it and a selected zone are the exits.
+        private void FindExits(CancellationToken cancel)
+        {
+            var grid = Grid;
+            int unzoned = Zones.Count;
+            var zoneOf = (short[])ZoneBelow.Clone();
+            var visited = new bool[grid.Count];
+            var queue = new Queue<int>();
+            var piece = new List<int>();
+            var columns = new HashSet<int>();
+            for (int start = 0; start < grid.Count; start++)
+            {
+                if (visited[start] || !Shell[start] || ZoneBelow[start] != FloorWithoutZone)
+                    continue;
+                cancel.ThrowIfCancellationRequested();
+                piece.Clear();
+                columns.Clear();
+                visited[start] = true;
+                queue.Enqueue(start);
+                while (queue.Count > 0)
+                {
+                    int index = queue.Dequeue();
+                    piece.Add(index);
+                    // The first row past the cover joins the piece but is not floor under a roof: not counted.
+                    if (Has(index, ProbeCellStates.Covered))
+                        columns.Add(index % grid.LayerStride);
+                    grid.Coordinates(index, out int x, out int y, out int z);
+                    Visit(x + 1, y, z); Visit(x - 1, y, z);
+                    Visit(x, y + 1, z); Visit(x, y - 1, z);
+                    Visit(x, y, z + 1); Visit(x, y, z - 1);
+                }
+                if (columns.Count * grid.CellSize * grid.CellSize < MinUnzonedArea)
+                    continue;
+                foreach (int index in piece)
+                    zoneOf[index] = (short)unzoned;
+            }
+
+            var found = new List<ProbeSpacePortal>();
+            GroupPortals(index => Shell[index], zoneOf, found, cancel);
+            Exits.AddRange(found.Where(portal => portal.zoneB == unzoned && Zones[portal.zoneA].selected)
+                .Select(portal => { portal.zoneB = FloorWithoutZone; return portal; }));
+
+            void Visit(int x, int y, int z)
+            {
+                if (x < 0 || y < 0 || z < 0 || x >= grid.SizeX || y >= grid.SizeY || z >= grid.SizeZ)
+                    return;
+                int index = grid.Index(x, y, z);
+                if (visited[index] || !Shell[index] || ZoneBelow[index] != FloorWithoutZone)
+                    return;
+                visited[index] = true;
+                queue.Enqueue(index);
+            }
         }
 
         // Like the free-space flood, but only Architecture and sealed plugs block, and it stops at unenclosed cells without
@@ -1006,6 +1076,9 @@ namespace SashaRX.UnityMeshLab
                 cancel.ThrowIfCancellationRequested();
                 if (!visited.Add(start))
                     continue;
+                // One portal per cluster, between the two zones with the most cells in it. A portal for each touching pair
+                // where three rooms meet was tried and dropped: on a real level it cost a room its probes in an opening over
+                // a guard rail.
                 var counts = new Dictionary<int, int>();
                 var bounds = new Bounds(grid.Center(start), Vector3.one * grid.CellSize);
                 var localBounds = new Bounds(grid.ToLocal(grid.Center(start)), Vector3.one * grid.CellSize);
@@ -1069,29 +1142,63 @@ namespace SashaRX.UnityMeshLab
             return -1;
         }
 
-        // The candidate of the zone closest to a point in plan; ties broken by index, so the result is deterministic.
-        // The candidate cell nearest to `near` in plan, within the largest connected group of the zone's candidate cells. The
-        // inside of a closed solid (a column, a closed wardrobe) is hollow on a surface-rasterized grid and passes the same cell
-        // tests, but it is far smaller than the room around it.
+        // A standing cell with free (inside) air at it or within a metre above it.
+        private bool UnderFreeAir(int index)
+        {
+            var grid = Grid;
+            int layers = Mathf.CeilToInt(1f / grid.CellSize);
+            for (int k = 0; k <= layers; k++)
+            {
+                int above = index + k * grid.LayerStride;
+                if (above >= grid.Count)
+                    return false;
+                if (Has(above, ProbeCellStates.Free))
+                    return true;
+            }
+            return false;
+        }
+
+        // The candidate cell nearest to `near` in plan (ties broken by index, so the result is deterministic), within the lowest
+        // connected group of the zone's candidate cells that is not much smaller than the largest. The inside of a closed solid
+        // (a column, a closed wardrobe) is hollow on a surface-rasterized grid and passes the same cell tests, but it is far
+        // smaller than the room around it. Only cells inside the room's box count: the air over the room's
+        // own ceiling has that ceiling below it, and is often larger than the floor. Inside the box, a floor of the room comes
+        // first, then a floor filed under no room (a landing whose slab is no room's), then any floor; a room whose box holds
+        // none of those falls back to its floor anywhere, as before.
+        // A group of seed cells smaller than the largest by more than this many times is a hollow (a column, a closed wardrobe).
+        private const int SeedGroupShare = 8;
+
         private int FindSeed(int zone, Vector3 near, Func<int, bool> candidate)
         {
             var grid = Grid;
+            var box = Zones[zone].bounds;
+            box.Expand(grid.CellSize * 4f);
             var cells = new HashSet<int>();
-            for (int index = 0; index < grid.Count; index++)
+            foreach (var pass in new Func<int, bool>[]
             {
-                if (ZoneBelow[index] == zone && candidate(index))
-                    cells.Add(index);
+                index => ZoneBelow[index] == zone && box.Contains(grid.Center(index)),
+                index => ZoneBelow[index] == FloorWithoutZone && box.Contains(grid.Center(index)),
+                index => ZoneBelow[index] >= 0 && box.Contains(grid.Center(index)),
+                index => ZoneBelow[index] == zone,
+            })
+            {
+                for (int index = 0; index < grid.Count; index++)
+                {
+                    if (pass(index) && candidate(index))
+                        cells.Add(index);
+                }
+                if (cells.Count > 0)
+                    break;
             }
 
-            int best = -1, bestSize = 0;
-            float bestDistance = float.PositiveInfinity;
+            var groups = new List<(int size, int nearest, float distance, int lowest)>();
             var visited = new HashSet<int>();
             var queue = new Queue<int>();
             foreach (int start in cells.OrderBy(index => index))
             {
                 if (!visited.Add(start))
                     continue;
-                int size = 0, nearest = -1;
+                int size = 0, nearest = -1, lowest = int.MaxValue;
                 float nearestDistance = float.PositiveInfinity;
                 queue.Enqueue(start);
                 while (queue.Count > 0)
@@ -1107,15 +1214,31 @@ namespace SashaRX.UnityMeshLab
                         nearestDistance = distance;
                     }
                     grid.Coordinates(index, out int x, out int y, out int z);
+                    lowest = Math.Min(lowest, y);
                     Visit(x + 1, y, z); Visit(x - 1, y, z);
                     Visit(x, y + 1, z); Visit(x, y - 1, z);
                     Visit(x, y, z + 1); Visit(x, y, z - 1);
                 }
-                if (size > bestSize || size == bestSize && nearestDistance < bestDistance)
+                groups.Add((size, nearest, nearestDistance, lowest));
+            }
+            if (groups.Count == 0)
+                return -1;
+            // The lowest group that is not a hollow: the air over the room's own ceiling slab (an attic, a roof inside the
+            // room's box) can be larger than the floor, but it is above it.
+            int largest = groups.Max(group => group.size);
+            int best = -1, bestSize = 0, bestLowest = int.MaxValue;
+            float bestDistance = float.PositiveInfinity;
+            foreach (var group in groups)
+            {
+                if (group.size * SeedGroupShare < largest)
+                    continue;
+                if (group.lowest < bestLowest || group.lowest == bestLowest
+                    && (group.size > bestSize || group.size == bestSize && group.distance < bestDistance))
                 {
-                    best = nearest;
-                    bestSize = size;
-                    bestDistance = nearestDistance;
+                    best = group.nearest;
+                    bestSize = group.size;
+                    bestLowest = group.lowest;
+                    bestDistance = group.distance;
                 }
             }
             return best;

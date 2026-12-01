@@ -49,7 +49,8 @@ namespace SashaRX.UnityMeshLab
                 lines.Add("the run was stopped part-way: what was put together so far");
             if (settings != null)
                 lines.Add($"asked for: player radius {settings.Space.PoseRadius} m, height {settings.Space.PoseHeight} m; cell {settings.Space.CellSize} m; margin {settings.Margin} m; "
-                    + $"small objects up to {settings.ProxyMaxSize} m as boxes; min spacing {settings.MinSpacing} m; redundancy {settings.RedundancyError}");
+                    + $"small objects up to {settings.ProxyMaxSize} m as boxes; min spacing {settings.MinSpacing} m; redundancy {settings.RedundancyError}; "
+                    + (settings.GlassIsolates ? "glass separates light" : "glass is clear: it does not separate light"));
             lines.Add($"time: {result.Seconds:0.0} s");
             lines.AddRange(ProbeDebugView.Stats(result));
 
@@ -85,6 +86,8 @@ namespace SashaRX.UnityMeshLab
                 lines.AddRange(space.Glazed.Select(window => $"glazed {(window.window ? "window" : "door")} {window.width:0.00}×{window.top - window.bottom:0.00} m at {window.center:F2}, "
                     + $"room {ZoneName(space, window.roomZone)}"));
                 lines.AddRange(BlockedOpenings(space, colliders).Select(line => "opening closed to the player: " + line));
+                lines.AddRange(space.Exits.Select(exit => $"opening from {ZoneName(space, exit.zoneA)} into floor filed under no room at {exit.bounds.center:F2}, "
+                    + $"size {exit.bounds.size:F2}: probes on the room's side only; give the part behind it a zone to calculate it"));
             }
 
             if (result.Outdoor != null)

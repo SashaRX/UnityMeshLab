@@ -5,9 +5,12 @@ light probes belong in an interior, lets you edit the result, and writes it to a
 `LightProbeGroup`. Calculating and editing change nothing in the scene: the only
 change is **Write**, one Undo step.
 
-The tab works in three steps: **Calculate** the rooms, take the result into the
-**Draft** and edit it in the Scene view, **Write** the draft to a group. After a
-bake, **Find Dark Probes** points at the probes that came out black.
+The tab works in steps, the buttons at its top: **Areas** (optional: which parts
+of the scene are street, rooms or left out), **Calculate** the rooms and the open
+space, take the result into the **Draft** and edit it in the Scene view, **Write**
+the draft to a group, and **After Bake** **Find Dark Probes** points at the probes
+that came out black. A panel in the Scene view holds the legend, the toggles for
+links, problem places and dark probes, and **Next problem ›**.
 
 ## What the calculation needs from a scene
 
@@ -30,9 +33,39 @@ colliders that stop the player layer, so a room needs colliders on what the
 player cannot walk through: without them the whole room counts as reachable,
 furniture included.
 
+A probe tool's own helper objects are not the only thing a scene may hold that
+the rules get wrong; the **Areas** step (below) corrects them per scene.
+
+Two kinds of openings are read as well as walls: a door or window leaf that is not
+baked into the lighting (no Contribute GI flag) moves, so it closes no opening and
+the probes go on both sides of it; and one object larger than 6 m across (a
+level's networks or pipes as one prefab) is read as its children, so it is no
+single piece of furniture that closes every opening it touches.
+
 **Calculate** is for enclosed rooms. A room open to the outside is reported as
 not enclosed (see below) and gets fewer useful probes. The ground outside the
 rooms has its own calculation, **Open Space** (below).
+
+## Areas
+
+An area is a part of the open scene picked by hand, kept per scene under
+`Library/MeshLab/ProbeAreas` (never in the scene or in git). **+ Street**,
+**+ Rooms** and **+ Exclude** add one; each picks the union of:
+
+* objects dragged in from the Hierarchy (found again after a rename or a move; a
+  lost one is listed as missing),
+* a rule: name prefix, tag and layer, every field that is set must match; the
+  highest matching object is picked with all under it,
+* boxes, drawn and moved in the Scene view.
+
+| Kind | What it does |
+|---|---|
+| Street | Open ground wherever it is filed: Open Space takes its colliders as the region when nothing is selected, and a zone under it is no room |
+| Rooms | An object holding zones names them as a group; an object holding none is a room itself |
+| Exclude | Its objects are not read at all, and the open space puts no probe in its boxes |
+
+An area can be switched off without deleting it. With no areas the project's
+scene rules alone apply.
 
 ## Calculate
 
@@ -62,6 +95,9 @@ Settings:
   lattice.
 * **Open space: where light changes**: more probes at the edge of what is
   overhead and by the ways into rooms (on by default).
+* **Glass separates light**: on, a glazed opening is a wall to the layout and
+  gets no probes on its outer side. Off, for clear windows the light goes
+  through: probes on both sides are blended across it.
 
 **Defaults** restores them.
 
@@ -80,7 +116,12 @@ the player can stand on. It reads the scene by the same rules.
   with 1.7 m of free height over a surface no steeper than 45°. A bridge over a
   road is two floors.
 * Where the player gets to is spread from the scene's baked NavMesh over steps
-  and slopes, never through a wall or a fence. Without a NavMesh the ground is
+  and slopes, never through a wall or a fence. Without a baked NavMesh in the
+  region one is built for the player (their height, step and slope, a 0.2 m
+  body) from the colliders that stop the player, read and dropped again: the
+  scene and its NavMesh are unchanged. Pieces of it smaller than a tenth of the
+  largest (a kiosk's roof, a wall's top) are left out, and a note says the
+  NavMesh was built. With the AI module switched off in the project the ground is
   what a player walks over without a break: the largest such piece and every
   piece of at least a tenth of it. A roof no stairs lead to, the top of a kiosk
   or a ledge is a piece of its own, and one smaller than that tenth gets no
@@ -109,7 +150,7 @@ Probes are shown in the Scene view, coloured by role:
 
 | Colour | Role |
 |---|---|
-| Green | At openings, on both sides of a door |
+| Green | At openings, on both sides of a door; a window without glass (or with glass, when glass does not separate light) also gets a pair on its outer face, and a door into a part of the scene filed under no room gets its room side |
 | Orange | Wall corners and protrusions |
 | Blue | Over and by furniture |
 | White | Added by the checks (coverage, isolation) |
@@ -123,7 +164,11 @@ is a hand-placed probe, a cross is one with no calculated probe near it.
 **Problems** lists, by room, the places the player can be at that are outside
 the probes or get light from behind a wall; **Show ›** walks the camera through a
 room's places. Room remarks follow: a room that is not enclosed, glazed openings,
-door leaves taken as walls.
+door leaves taken as walls, and the ways out into a part of the scene filed under
+no room (a stairwell, a corridor without a zone). A probe is never put outside
+its own room's box: a corner found further out is turned down. A room the calculation could not
+start in (no floor of its own with room over it inside its box) gets no probes and a
+note saying so: its floor is usually filed under another room, or has no collider.
 
 If the scene's geometry, colliders or hierarchy change during or after the
 calculation, a warning says the result is out of date. Editing a light probe
@@ -182,8 +227,23 @@ no longer needed yourself.
 
 **Find Dark Probes** reads the baked probes and lists the ones that are black or
 much darker than their neighbours, usually a probe inside a model or behind a
-wall. **Show** frames one, **To Draft** loads its group into the draft with the
-probe selected, to move or delete it and write the group back.
+wall. A dark probe is one whose average light (the constant term of its
+spherical harmonics, as luminance) is at most 0.001, or is lower than the median
+of its neighbours (the probes it shares a tetrahedron edge with, the ones Unity
+blends it with) divided by **Darker than neighbours, times** (5 by default; the
+slider changes the list at once, without reading the bake again).
+
+Three kinds are told apart, each with its own ring colour in the Scene view and
+picked by **Kind**: **exactly 0 0 0** (magenta: every coefficient is zero,
+nothing reached the probe or it was never baked), **black** (red: almost no
+light, but not nothing) and **darker than neighbours** (orange: lit, but many
+times darker than the probes around it).
+
+**Room** narrows the list and the marks to the dark probes inside one room's box
+(the smallest box when rooms nest), or to those outside every room. **Mark**
+turns the black spheres in the Scene view off and on; **Clear** forgets the
+findings. **Show** frames one, **To Draft** loads its group into the draft with
+the probe selected, to move or delete it and write the group back.
 
 After a group is written, the tab warns that the baked probes are the ones from
 before the write, until the next bake. The mark is kept only while the editor

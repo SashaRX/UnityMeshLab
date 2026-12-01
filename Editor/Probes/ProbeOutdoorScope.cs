@@ -19,23 +19,30 @@ namespace SashaRX.UnityMeshLab
         public string From;
         public int Colliders;
 
-        // within: the objects whose colliders make the region (a selection); none: every collider outside the rooms. A room
-        // asked for by name, or by an object under it, is open space: its box keeps no probes out.
+        // within: the objects whose colliders make the region (a selection); none: the streets of the scene's areas (their
+        // objects' colliders and the colliders in their boxes) when it has any, else every collider outside the rooms. A room
+        // asked for by name, or by an object under it, is open space: its box keeps no probes out. The boxes of room and
+        // excluded areas keep probes out like rooms.
         public static ProbeOutdoorScope Read(Scene scene, ProbeSceneRules rules, IReadOnlyList<Transform> within, ProbeOutdoorSettings settings)
         {
             var asked = (within ?? Array.Empty<Transform>()).Where(transform => transform != null && transform.gameObject.scene == scene).ToList();
             var excluded = ProbeSceneCapture.ReferenceRoot(scene, rules);
+            var areas = rules.Areas;
+            bool streets = asked.Count == 0 && areas != null && areas.HasStreets;
             Bounds outside = default, everywhere = default;
             int outsideCount = 0, everywhereCount = 0;
             foreach (var root in scene.GetRootGameObjects())
             {
                 foreach (var collider in root.GetComponentsInChildren<Collider>(false))
                 {
-                    if (!ProbeColliderCapture.StopsPlayer(collider, excluded, rules.playerLayer))
+                    if (!ProbeColliderCapture.StopsPlayer(collider, excluded, rules.playerLayer) || areas != null && areas.IsExcluded(collider.transform))
                         continue;
                     var transform = collider.transform;
                     Add(ref everywhere, ref everywhereCount, collider.bounds);
-                    if (asked.Count > 0 ? asked.Any(parent => transform.IsChildOf(parent)) : rules.ZoneOf(transform) == null)
+                    bool taken = asked.Count > 0 ? asked.Any(parent => transform.IsChildOf(parent))
+                        : streets ? areas.InStreet(transform) || areas.InStreetBox(collider.bounds)
+                        : rules.ZoneOf(transform) == null;
+                    if (taken)
                         Add(ref outside, ref outsideCount, collider.bounds);
                 }
             }
@@ -46,6 +53,12 @@ namespace SashaRX.UnityMeshLab
                 if (outsideCount == 0)
                     throw new InvalidOperationException("The selected objects have no collider that stops the player: there is no ground to stand on.");
                 scope.From = $"the colliders of the selected objects ({string.Join(", ", asked.Take(4).Select(transform => transform.name))}{(asked.Count > 4 ? ", …" : "")})";
+            }
+            else if (streets)
+            {
+                if (outsideCount == 0)
+                    throw new InvalidOperationException("The street areas have no collider that stops the player: there is no ground to stand on.");
+                scope.From = "the colliders of the street areas";
             }
             else if (outsideCount > 0)
                 scope.From = "every collider that stops the player and is under no room";
@@ -72,6 +85,16 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 scope.Interiors.Add(new ProbeBox(bounds.min, bounds.max));
                 scope.InteriorNames.Add(zone.name);
+            }
+            if (areas != null)
+            {
+                foreach (var (box, name) in areas.RoomBoxes.Select(box => (box, "a room area's box")).Concat(areas.ExcludedBoxes.Select(box => (box, "an excluded box"))))
+                {
+                    if (!box.Intersects(outside))
+                        continue;
+                    scope.Interiors.Add(new ProbeBox(box.min, box.max));
+                    scope.InteriorNames.Add(name);
+                }
             }
             return scope;
         }
