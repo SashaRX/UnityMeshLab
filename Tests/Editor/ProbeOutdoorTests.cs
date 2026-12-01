@@ -332,6 +332,43 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void SkyInSpecksStaysSkyWhereItRunsOutToTheRegionsRim()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            // A canopy 4 m up over x 1.2..39.8, z 30.2..33.8, with two arms past the region's rim at x 0 that leave a strip of sky
+            // 1.5 × 2.5 m between them: smaller than a speck, but open to the rim, not a hole in the cover.
+            scene.Box(new Vector3(1.2f, 4f, 30.2f), new Vector3(39.8f, 4.2f, 33.8f), ground);
+            scene.Box(new Vector3(-1f, 4f, 30.2f), new Vector3(1.2f, 4.2f, 30.8f), ground);
+            scene.Box(new Vector3(-1f, 4f, 33.2f), new Vector3(1.2f, 4.2f, 33.8f), ground);
+            var surface = Build(scene, settings: settings);
+            surface.MarkCover(scene.Build(), settings, CancellationToken.None);
+            Assert.IsFalse(surface.Spans[surface.SpanAt(new Vector3(.5f, 0f, 32f), .2f)].covered);
+            Assert.IsTrue(surface.Spans[surface.SpanAt(new Vector3(20f, 0f, 32f), .2f)].covered);
+        }
+
+        [Test]
+        public void APlaceAModelTakesWhollyKeepsOneRejectedProbeToSayWhy()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out _);
+            // A long low bench the colliders do not know of, 0.2..0.9 m up over z 0..6: no low probe has room over it (the
+            // columns on its edge at z 6 included), and the cover it makes reaches only that far.
+            var surface = Build(scene, settings: settings);
+            int bench = scene.Source("", false, "Bench", 1f, 1f);
+            scene.Box(new Vector3(-4f, .2f, -4f), new Vector3(44f, .9f, 6f), bench);
+            var probes = Place(surface, scene.Build(), settings, out _);
+            var marks = probes.Where(probe => probe.status == ProbeCandidateStatus.Rejected && probe.position.z < 6.1f).ToList();
+            Assert.IsNotEmpty(marks);
+            Assert.IsTrue(marks.All(probe => probe.purpose == ProbeCandidatePurpose.OutdoorLow));
+            Assert.IsFalse(probes.Any(probe => probe.status == ProbeCandidateStatus.Accepted && probe.position.z < 5.9f && probe.position.y < 1f));
+            // One mark per place, not one per column tried: they keep the spacing of their kind.
+            for (int i = 0; i < marks.Count; i++)
+                for (int j = i + 1; j < marks.Count; j++)
+                    Assert.GreaterOrEqual(Flat(marks[i].position, marks[j].position), settings.EdgeSpacing - settings.PlaceReach - 1e-3f);
+        }
+
+        [Test]
         public void ProbesGoAtTheDoorOfARoomAndNotAlongItsWalls()
         {
             var settings = new ProbeOutdoorSettings();

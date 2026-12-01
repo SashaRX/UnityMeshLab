@@ -264,6 +264,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(hut.size.x, scope.Region.size.x, .01f);
                 // The hut's roof is the only ground of the region, 6 m wide: one place on it gets its probes.
                 Assert.AreEqual(2, run.Result.Accepted.Count());
+                Assert.IsTrue(run.Result.Layout.Notes.Any(note => note.StartsWith("Only 2 probes")), "too few for links, and said so");
                 Assert.IsTrue(run.Result.Accepted.All(candidate => candidate.position.y > hut.max.y));
             }
         }

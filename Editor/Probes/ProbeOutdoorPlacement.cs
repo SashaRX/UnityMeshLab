@@ -15,11 +15,11 @@ namespace SashaRX.UnityMeshLab
     // denser, the open ground is never further than the largest spacing from a probe, and no rows form.
     internal static class ProbeOutdoorPlacement
     {
-        private const string UnderCover = "Edge of a cover, the side under it";
-        private const string UnderSky = "Edge of a cover, the side under the sky";
-        private const string Entrance = "By the way into a room";
-        private const string Rim = "Rim of the ground the player reaches";
-        private const string Fill = "Open ground between the places where the light changes";
+        private const string UnderCoverReason = "Edge of a cover, the side under it";
+        private const string UnderSkyReason = "Edge of a cover, the side under the sky";
+        private const string EntranceReason = "By the way into a room";
+        private const string RimReason = "Rim of the ground the player reaches";
+        private const string FillReason = "Open ground between the places where the light changes";
 
         // The kinds of places, in the order they are taken.
         internal enum Kind { Entrance, CoverEdge, Rim, Fill }
@@ -45,6 +45,8 @@ namespace SashaRX.UnityMeshLab
             var columnOf = surface.ColumnOfSpans();
             var order = Order(surface, columnOf, settings, cancel);
             var sites = new Dictionary<Vector2Int, List<Site>>();
+            // Places where a model took every spot: one rejected probe marks each, no nearer than its kind's spacing.
+            var blocked = new Dictionary<Vector2Int, List<Site>>();
             float bucket = Mathf.Max(settings.MaxSpacing, settings.EdgeSpacing, 1f);
             var candidates = new List<ProbeCandidate>();
             var placed = new List<ProbeCandidate>();
@@ -61,7 +63,14 @@ namespace SashaRX.UnityMeshLab
                 PlacePair(surface, geometry, settings, columnOf, span, Reason(kind, covered), placed);
                 int accepted = placed.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted);
                 if (accepted == 0)
+                {
+                    if (placed.Count > 0 && !Taken(blocked, bucket, at, covered, Spacing(kind, settings), settings.LevelGap))
+                    {
+                        Take(blocked, bucket, new Site { position = at, covered = covered });
+                        candidates.AddRange(placed);
+                    }
                     continue;
+                }
                 Take(sites, bucket, new Site { position = at, covered = covered });
                 candidates.AddRange(placed);
                 Add(ref counts, kind, accepted);
@@ -76,10 +85,10 @@ namespace SashaRX.UnityMeshLab
         {
             switch (kind)
             {
-                case Kind.Entrance: return Entrance;
-                case Kind.CoverEdge: return covered ? UnderCover : UnderSky;
-                case Kind.Rim: return Rim;
-                default: return Fill;
+                case Kind.Entrance: return EntranceReason;
+                case Kind.CoverEdge: return covered ? UnderCoverReason : UnderSkyReason;
+                case Kind.Rim: return RimReason;
+                default: return FillReason;
             }
         }
 
@@ -188,20 +197,25 @@ namespace SashaRX.UnityMeshLab
             return site.covered == covered && Mathf.Abs(site.position.y - at.y) <= gap && dx * dx + dz * dz < limit;
         }
 
-        // The open places of the place's level and side within PlaceReach of it, nearest first: where its pair may go when a
-        // model stands on the place itself.
+        // The open places of the place's level and side within PlaceReach of it (measured, not a square), nearest first: where
+        // its pair may go when a model stands on the place itself.
         private static List<int> Around(ProbeOutdoorSurface surface, int[] columnOf, int span, ProbeOutdoorSettings settings)
         {
             var here = surface.Spans[span];
             int column = columnOf[span], x0 = column % surface.SizeX, z0 = column / surface.SizeX;
-            int reach = Mathf.Max(0, Mathf.CeilToInt(settings.PlaceReach / surface.ColumnSize));
+            float cells = Mathf.Max(0f, settings.PlaceReach / surface.ColumnSize);
+            int reach = Mathf.FloorToInt(cells);
+            float limit = cells * cells + 1e-3f;
             var around = new List<(int span, int distance)>();
             for (int z = Mathf.Max(0, z0 - reach); z <= Mathf.Min(surface.SizeZ - 1, z0 + reach); z++)
                 for (int x = Mathf.Max(0, x0 - reach); x <= Mathf.Min(surface.SizeX - 1, x0 + reach); x++)
                 {
+                    int distance = (x - x0) * (x - x0) + (z - z0) * (z - z0);
+                    if (distance > limit)
+                        continue;
                     int next = surface.OpenAtLevel(z * surface.SizeX + x, here.floor, settings.LevelGap);
                     if (next >= 0 && surface.Spans[next].covered == here.covered)
-                        around.Add((next, (x - x0) * (x - x0) + (z - z0) * (z - z0)));
+                        around.Add((next, distance));
                 }
             return around.OrderBy(entry => entry.distance).ThenBy(entry => surface.Spans[entry.span].floor).Select(entry => entry.span).ToList();
         }
@@ -210,7 +224,7 @@ namespace SashaRX.UnityMeshLab
         private static void PlacePair(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, int[] columnOf,
             int span, string what, List<ProbeCandidate> candidates)
         {
-            ProbeCandidate lowOnly = null, highBlocked = null;
+            ProbeCandidate lowOnly = null, highBlocked = null, lowBlocked = null;
             foreach (int index in Around(surface, columnOf, span, settings))
             {
                 var place = surface.Spans[index];
@@ -219,7 +233,10 @@ namespace SashaRX.UnityMeshLab
                 var low = Make(ground + Vector3.up * Mathf.Min(settings.LowHeight, room), ProbeCandidatePurpose.OutdoorLow,
                     what + ", low over the ground", geometry, settings);
                 if (low.status == ProbeCandidateStatus.Rejected)
+                {
+                    lowBlocked = lowBlocked ?? low;
                     continue;
+                }
                 float highY = Mathf.Min(settings.HighHeight, room);
                 if (highY - (low.position.y - place.floor) < settings.MinLayerGap)
                 {
@@ -242,12 +259,14 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             // No place free at both heights: the low probe alone where it stood free, the upper one kept as rejected so the
-            // debug view and the report can say why this place has a probe less.
+            // debug view and the report can say why this place has a probe less; no free place at all: the low one rejected.
             if (lowOnly != null)
             {
                 candidates.Add(lowOnly);
                 candidates.Add(highBlocked);
             }
+            else if (lowBlocked != null)
+                candidates.Add(lowBlocked);
         }
 
         private static ProbeCandidate Make(Vector3 position, ProbeCandidatePurpose purpose, string reason, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings)

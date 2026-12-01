@@ -183,6 +183,12 @@ namespace SashaRX.UnityMeshLab
             next[3] = z < SizeZ - 1 ? OpenAtLevel(column + SizeX, floor, gap) : -1;
         }
 
+        private bool OnRim(int column)
+        {
+            int x = column % SizeX, z = column / SizeX;
+            return x == 0 || z == 0 || x == SizeX - 1 || z == SizeZ - 1;
+        }
+
         public int[] ColumnOfSpans()
         {
             var columnOf = new int[Spans.Length];
@@ -235,8 +241,11 @@ namespace SashaRX.UnityMeshLab
                     cancel.ThrowIfCancellationRequested();
                 if (seen[first] || !Open(Spans[first]) || Spans[first].covered != covered)
                     continue;
-                bool core = Piece(columnOf, first, covered, gap, seen, piece);
-                if (piece.Count >= least && (core || !covered))
+                bool core = Piece(columnOf, first, covered, gap, seen, piece, out bool reachesRim);
+                // Cover keeps a piece wide and large enough; sky changes only in a small piece the cover holds all round, not
+                // one that runs out to the region's rim.
+                bool keep = covered ? piece.Count >= least && core : piece.Count >= least || reachesRim;
+                if (keep)
                     continue;
                 foreach (int span in piece)
                     Spans[span].covered = !covered;
@@ -245,9 +254,11 @@ namespace SashaRX.UnityMeshLab
             return flipped;
         }
 
-        // The piece `first` is in, into `piece`; whether one of its places has all four neighbours in it.
-        private bool Piece(int[] columnOf, int first, bool covered, float gap, bool[] seen, List<int> piece)
+        // The piece `first` is in, into `piece`; whether one of its places has all four neighbours in it, and whether it has a
+        // place in a column on the region's rim.
+        private bool Piece(int[] columnOf, int first, bool covered, float gap, bool[] seen, List<int> piece, out bool reachesRim)
         {
+            reachesRim = false;
             var queue = new Queue<int>();
             var next = new int[4];
             piece.Clear();
@@ -258,6 +269,7 @@ namespace SashaRX.UnityMeshLab
             {
                 int span = queue.Dequeue();
                 piece.Add(span);
+                reachesRim |= OnRim(columnOf[span]);
                 Neighbours(span, columnOf[span], gap, next);
                 int inside = 0;
                 foreach (int other in next.Where(other => other >= 0 && Spans[other].covered == covered))

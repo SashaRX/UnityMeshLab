@@ -466,6 +466,9 @@ namespace SashaRX.UnityMeshLab
                 layout.Notes.Add(found.surface.Spans.Length == 0 ? "No ground with room to stand was found under the region."
                     : scope.Interiors.Count > 0 ? "Every place found lies in a room's box or cannot be reached. A room selected in the Hierarchy is taken as open space."
                     : "No place of the region can be reached from the NavMesh.");
+            if (accepted.Length > 0 && accepted.Length < 4)
+                layout.Notes.Add($"Only {accepted.Length} probes: the open ground is smaller than {settings.MaxSpacing:0.#} m across, and fewer than four "
+                    + "probes make no tetrahedra, so no links are drawn. The probes of the rooms around join them in the scene.");
             var edges = new List<(Vector3 a, Vector3 b)>();
             if (accepted.Length >= 4)
             {
