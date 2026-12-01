@@ -19,6 +19,16 @@ namespace SashaRX.UnityMeshLab
             Darker,
         }
 
+        internal readonly struct Room
+        {
+            // A live Transform has a nonzero instance ID. Zero is the bucket outside all room boxes.
+            public static readonly Room Outside = new Room(0, ProbeResultSummary.NoZone);
+            public readonly int id;
+            public readonly string label;
+
+            public Room(int id, string label) => (this.id, this.label) = (id, label);
+        }
+
         internal sealed class Finding
         {
             public Darkness kind;
@@ -29,8 +39,8 @@ namespace SashaRX.UnityMeshLab
             public float luminance;
             public float neighbours;
             public string reason;
-            // The room whose box holds the probe, the smallest when boxes nest; null: outside every room.
-            public string zone;
+            // The room whose box holds the probe, the smallest when boxes nest.
+            public Room room = Room.Outside;
             public LightProbeGroup group;
             public int groupIndex = -1;
             // Distance from the baked position to the group's probe now.
@@ -90,25 +100,48 @@ namespace SashaRX.UnityMeshLab
             return findings;
         }
 
-        // The rooms with findings, the one with most first, with their counts; findings outside every room under `outside`.
-        public static List<(string zone, int count)> ByZone(IEnumerable<Finding> findings, string outside) =>
-            findings.GroupBy(finding => finding.zone ?? outside).Select(group => (group.Key, group.Count()))
-                .OrderByDescending(pair => pair.Item2).ThenBy(pair => pair.Item1, System.StringComparer.Ordinal).ToList();
+        // Snapshot Unity identities and readable labels together when the baked probes are measured.
+        public static List<(Room room, Bounds bounds)> IdentifyRooms(IReadOnlyList<(Transform zone, Bounds bounds)> boxes)
+        {
+            var shared = new HashSet<string>(boxes.GroupBy(box => box.zone.name)
+                .Where(group => group.Count() > 1).Select(group => group.Key)) { Room.Outside.label };
+            var used = new HashSet<string> { Room.Outside.label };
+            var rooms = new List<(Room, Bounds)>(boxes.Count);
+            foreach (var box in boxes)
+            {
+                string label = shared.Contains(box.zone.name)
+                    ? $"{box.zone.gameObject.scene.name}: {ProbeSceneCapture.PathOf(box.zone)}" : box.zone.name;
+                string unique = label;
+                int number = 1;
+                while (!used.Add(unique))
+                    unique = $"{label} ({++number})";
+                rooms.Add((new Room(box.zone.GetInstanceID(), unique), box.bounds));
+            }
+            return rooms;
+        }
 
-        // Files each finding under the room whose box holds it, the smallest of those that do (a room inside a hall); none: null.
-        public static void MapToZones(IEnumerable<Finding> findings, IReadOnlyList<(string name, Bounds bounds)> zones)
+        public static List<(Room room, int count)> ByZone(IEnumerable<Finding> findings) =>
+            findings.GroupBy(finding => finding.room.id).Select(group => (room: group.First().room, count: group.Count()))
+                .OrderByDescending(pair => pair.count).ThenBy(pair => pair.room.label, System.StringComparer.Ordinal)
+                .ThenBy(pair => pair.room.id).ToList();
+
+        // The panel rows and Scene view marks use the same selection. A null ID selects every room.
+        public static IEnumerable<Finding> ShownDark(IEnumerable<Finding> findings, int? roomId, Darkness? kind) =>
+            findings.Where(finding => (!roomId.HasValue || finding.room.id == roomId) && (!kind.HasValue || finding.kind == kind));
+
+        public static void MapToZones(IEnumerable<Finding> findings, IReadOnlyList<(Room room, Bounds bounds)> zones)
         {
             foreach (var finding in findings)
             {
-                finding.zone = null;
+                finding.room = Room.Outside;
                 float smallest = float.PositiveInfinity;
-                foreach (var (name, bounds) in zones)
+                foreach (var (room, bounds) in zones)
                 {
                     float volume = bounds.size.x * bounds.size.y * bounds.size.z;
                     if (bounds.Contains(finding.position) && volume < smallest)
                     {
                         smallest = volume;
-                        finding.zone = name;
+                        finding.room = room;
                     }
                 }
             }

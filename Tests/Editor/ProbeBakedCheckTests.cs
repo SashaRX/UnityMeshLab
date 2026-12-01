@@ -1,7 +1,9 @@
 using System.Linq;
 using NUnit.Framework;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -86,23 +88,100 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(measured[0].reason, Is.Null, "judging leaves the measured probes alone");
         }
 
-        [Test]
-        public void FindingIsFiledUnderTheSmallestRoomAroundIt()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FindingIsFiledUnderTheSmallestRoomAroundIt(bool innerFirst)
         {
             var baked = Positions.Select(_ => Lit(0f)).ToArray();
             var findings = BakedProbeCheck.Run(Positions, baked, TwoTetrahedra);
+            var hall = new BakedProbeCheck.Room(11, "Room");
+            var closet = new BakedProbeCheck.Room(12, "Room");
             var zones = new[]
             {
-                ("Area_Hall", new Bounds(new Vector3(.5f, .5f, .5f), new Vector3(3f, 3f, 3f))),
-                ("Area_Closet", new Bounds(Vector3.zero, new Vector3(.4f, .4f, .4f))),
+                (hall, new Bounds(new Vector3(.5f, .5f, .5f), new Vector3(3f, 3f, 3f))),
+                (closet, new Bounds(Vector3.zero, new Vector3(.4f, .4f, .4f))),
             };
 
-            BakedProbeCheck.MapToZones(findings, zones);
+            BakedProbeCheck.MapToZones(findings, innerFirst ? zones.Reverse().ToArray() : zones);
+            var rooms = BakedProbeCheck.ByZone(findings);
+            Assert.That(rooms.Select(row => (row.room.id, row.count)), Is.EqualTo(new[] { (hall.id, 4), (closet.id, 1) }));
+            Assert.That(BakedProbeCheck.ShownDark(findings, closet.id, null).Select(f => f.index), Is.EqualTo(new[] { 0 }));
 
-            Assert.That(findings.Single(finding => finding.index == 0).zone, Is.EqualTo("Area_Closet"));
-            Assert.That(findings.Single(finding => finding.index == 4).zone, Is.EqualTo("Area_Hall"));
-            BakedProbeCheck.MapToZones(findings, new (string, Bounds)[0]);
-            Assert.That(findings.All(finding => finding.zone == null));
+            BakedProbeCheck.MapToZones(findings, System.Array.Empty<(BakedProbeCheck.Room, Bounds)>());
+            Assert.That(findings.All(f => f.room.id == BakedProbeCheck.Room.Outside.id));
+        }
+
+        [TestCase(false, "B", TestName = "RepeatedRoomAndParentNamesInOneScene")]
+        [TestCase(false, "A", TestName = "IdenticalHierarchyPathsInOneScene")]
+        [TestCase(true, "A", TestName = "IdenticalPathsInTwoScenesWithTheSameName")]
+        public void RoomCountsAndVisibleProbesFollowTheTransform(bool separateScene, string secondRoot)
+        {
+            var firstScene = EditorSceneManager.NewPreviewScene();
+            Scene secondScene = default;
+            try
+            {
+                firstScene.name = "Probe test";
+                if (separateScene)
+                {
+                    secondScene = EditorSceneManager.NewPreviewScene();
+                    secondScene.name = firstScene.name;
+                    Assert.That(secondScene.name, Is.EqualTo(firstScene.name));
+                    Assert.That(secondScene, Is.Not.EqualTo(firstScene));
+                }
+                var a = RoomTransform(firstScene, "A");
+                var b = RoomTransform(separateScene ? secondScene : firstScene, secondRoot);
+                var boxes = BakedProbeCheck.IdentifyRooms(new[]
+                {
+                    (a, new Bounds(Vector3.zero, Vector3.one * 4f)),
+                    (b, new Bounds(Vector3.right * 10f, Vector3.one * 4f)),
+                });
+                var positions = new[] { Vector3.zero, Vector3.right, Vector3.right * 10f + Vector3.up, Vector3.forward * 30f, Vector3.up * 12f };
+                var baked = new[] { Lit(0f), Lit(1e-4f), Lit(0f), Lit(0f), Lit(1f) };
+                var measured = BakedProbeCheck.Measure(positions, baked, TwoTetrahedra);
+                BakedProbeCheck.MapToZones(measured, boxes);
+                var findings = BakedProbeCheck.Judge(measured);
+                var rooms = BakedProbeCheck.ByZone(findings);
+                int outside = BakedProbeCheck.Room.Outside.id;
+                Assert.That(rooms.Select(row => (row.room.id, row.count)), Is.EquivalentTo(new[] { (a.GetInstanceID(), 2), (b.GetInstanceID(), 1), (outside, 1) }));
+                Assert.That(rooms.Select(row => row.room.label).Distinct().Count(), Is.EqualTo(3));
+
+                int[] Visible(int? id, BakedProbeCheck.Darkness? kind = null) =>
+                    BakedProbeCheck.ShownDark(findings, id, kind).Select(f => f.index).ToArray();
+                Assert.That(Visible(a.GetInstanceID()), Is.EqualTo(new[] { 0, 1 }));
+                Assert.That(Visible(b.GetInstanceID()), Is.EqualTo(new[] { 2 }));
+                Assert.That(Visible(outside), Is.EqualTo(new[] { 3 }));
+                Assert.That(Visible(null), Is.EqualTo(new[] { 0, 1, 2, 3 }));
+                Assert.That(Visible(a.GetInstanceID(), BakedProbeCheck.Darkness.Black), Is.EqualTo(new[] { 1 }));
+            }
+            finally
+            {
+                if (secondScene.IsValid()) EditorSceneManager.ClosePreviewScene(secondScene);
+                EditorSceneManager.ClosePreviewScene(firstScene);
+            }
+        }
+
+        private static Transform RoomTransform(Scene scene, string root)
+        {
+            Transform parent = null;
+            foreach (string name in new[] { root, "Building", "Area_0_0" })
+            {
+                var node = new GameObject(name);
+                SceneManager.MoveGameObjectToScene(node, scene);
+                node.transform.SetParent(parent, false);
+                parent = node.transform;
+            }
+            return parent;
+        }
+
+        [Test]
+        public void RoomWithTheOutsideLabelDoesNotSelectOutsideProbes()
+        {
+            var outside = BakedProbeCheck.Room.Outside;
+            var room = new BakedProbeCheck.Room(42, outside.label);
+            var findings = new[] { new BakedProbeCheck.Finding { room = room }, new BakedProbeCheck.Finding() };
+            Assert.That(BakedProbeCheck.ByZone(findings).Count, Is.EqualTo(2));
+            Assert.That(BakedProbeCheck.ShownDark(findings, room.id, null), Is.EqualTo(findings.Take(1)));
+            Assert.That(BakedProbeCheck.ShownDark(findings, outside.id, null), Is.EqualTo(findings.Skip(1)));
         }
 
         [Test]

@@ -1804,8 +1804,8 @@ namespace SashaRX.UnityMeshLab
         // Every baked probe as measured by the last Find Dark Probes, to judge again at another threshold.
         List<BakedProbeCheck.Finding> measured;
         float darkJudgedAt;
-        // The room the list and the marks are narrowed to: null every room, NoZone the probes outside the rooms.
-        string darkZone;
+        // A null selection shows all findings, including the outside bucket.
+        BakedProbeCheck.Room? darkRoom;
         // The kind the list and the marks are narrowed to: null every kind.
         BakedProbeCheck.Darkness? darkKind;
         // The scenes a group was written in from this tab with nothing baked since: their baked probes are not the groups' any
@@ -1871,7 +1871,7 @@ namespace SashaRX.UnityMeshLab
                     BakedProbeCheck.MapToGroups(measured);
                     BakedProbeCheck.MapToZones(measured, DarkZoneBoxes());
                     dark = null;
-                    darkZone = null;
+                    darkRoom = null;
                     darkKind = null;
                     state.showDark = true;
                     // The findings are this bake's: the next one drops them.
@@ -1906,17 +1906,17 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
-            var rooms = BakedProbeCheck.ByZone(dark, ProbeResultSummary.NoZone);
-            if (darkZone != null && !rooms.Any(room => room.zone == darkZone))
-                darkZone = null;
-            var labels = new[] { $"Every room ({dark.Count})" }.Concat(rooms.Select(room => $"{room.zone} ({room.count})")).ToArray();
-            int picked = darkZone == null ? 0 : rooms.FindIndex(room => room.zone == darkZone) + 1;
+            var rooms = BakedProbeCheck.ByZone(dark);
+            int picked = rooms.FindIndex(row => row.room.id == darkRoom?.id) + 1;
+            if (picked == 0)
+                darkRoom = null;
+            var labels = new[] { $"Every room ({dark.Count})" }.Concat(rooms.Select(row => $"{row.room.label} ({row.count})")).ToArray();
             using (new EditorGUILayout.HorizontalScope())
             {
                 int chosen = EditorGUILayout.Popup(new GUIContent("Room", "Narrow the list and the Scene view's marks to the dark probes in one room's box"), picked, labels);
                 if (chosen != picked)
                 {
-                    darkZone = chosen == 0 ? null : rooms[chosen - 1].zone;
+                    darkRoom = chosen == 0 ? null : rooms[chosen - 1].room;
                     SceneView.RepaintAll();
                 }
                 bool show = GUILayout.Toggle(state.showDark, new GUIContent("Mark", "Mark the dark probes in the Scene view"), EditorStyles.miniButton, GUILayout.Width(50));
@@ -1928,7 +1928,7 @@ namespace SashaRX.UnityMeshLab
             }
             DrawDarkKind();
             var shown = ShownDark().ToList();
-            EditorGUILayout.HelpBox($"{MeshValidation.Plural(shown.Count, "dark probe", "dark probes")}{(darkZone != null ? " in " + darkZone : "")} of {measured.Count} baked"
+            EditorGUILayout.HelpBox($"{MeshValidation.Plural(shown.Count, "dark probe", "dark probes")}{(darkRoom != null ? " in " + darkRoom.Value.label : "")} of {measured.Count} baked"
                 + (state.showDark ? " (black spheres in the Scene view: a magenta ring is exactly 0 0 0, red black, orange darker than its neighbours). " : ". ") + "After moving or deleting one, bake the probes again.", MessageType.Warning);
             foreach (var finding in shown.Take(DarkShown).ToList())
             {
@@ -1936,7 +1936,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     string owner = finding.group == null ? "no group of the scene has this probe (removed after the bake?)"
                         : $"{finding.group.name} #{finding.groupIndex}" + (finding.shift > .001f ? $", moved {finding.shift * 1000f:0} mm since the bake" : "");
-                    string room = darkZone == null ? (finding.zone ?? ProbeResultSummary.NoZone) + ", " : "";
+                    string room = darkRoom == null ? finding.room.label + ", " : "";
                     EditorGUILayout.LabelField(new GUIContent($"{room}{finding.reason}: {owner}", $"Luminance {finding.luminance:0.0000}, median of the neighbours {finding.neighbours:0.0000}"),
                         EditorStyles.miniLabel);
                     if (GUILayout.Button("Show", EditorStyles.miniButton, GUILayout.Width(50)))
@@ -1953,9 +1953,7 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.LabelField($"and {shown.Count - DarkShown} more{(state.showDark ? ", all marked in the Scene view" : "")}", EditorStyles.miniLabel);
         }
 
-        // The dark probes of the room picked, or all of them.
-        IEnumerable<BakedProbeCheck.Finding> ShownDark() => dark == null ? Enumerable.Empty<BakedProbeCheck.Finding>()
-            : dark.Where(finding => (darkZone == null || (finding.zone ?? ProbeResultSummary.NoZone) == darkZone) && (darkKind == null || finding.kind == darkKind));
+        IEnumerable<BakedProbeCheck.Finding> ShownDark() => BakedProbeCheck.ShownDark(dark, darkRoom?.id, darkKind);
 
         bool CanTakeFinding(BakedProbeCheck.Finding finding) => draft != null && finding.group != null && TargetError(finding.group) == null
             && CurrentIndex(finding) >= 0;
@@ -2038,9 +2036,8 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The rooms of every loaded scene (the baked probes are all of theirs), each named apart: a room whose name another
-        // room shares carries the name of the object above it.
-        List<(string name, Bounds bounds)> DarkZoneBoxes()
+        // The baked probe positions cover every loaded scene.
+        List<(BakedProbeCheck.Room room, Bounds bounds)> DarkZoneBoxes()
         {
             var boxes = new List<(Transform zone, Bounds bounds)>();
             var activeScene = SceneManager.GetActiveScene();
@@ -2053,23 +2050,7 @@ namespace SashaRX.UnityMeshLab
                 var rules = scene == activeScene ? Rules : ProjectRules.WithAreas(ProbeAreaSet.Load(scene.path).Resolve(scene));
                 boxes.AddRange(ProbeSceneCapture.ZoneBoxes(scene, rules));
             }
-            // A name shared by two rooms takes the object above it, and the scene when that is shared too.
-            var names = boxes.Select(box => box.zone.name).ToList();
-            var shared = new HashSet<string>(names.GroupBy(name => name).Where(group => group.Count() > 1).Select(group => group.Key));
-            names = boxes.Select(box => shared.Contains(box.zone.name) && box.zone.parent != null ? $"{box.zone.parent.name}/{box.zone.name}" : box.zone.name).ToList();
-            var still = new HashSet<string>(names.GroupBy(name => name).Where(group => group.Count() > 1).Select(group => group.Key));
-            names = boxes.Select((box, i) => still.Contains(names[i]) ? $"{box.zone.gameObject.scene.name}: {names[i]}" : names[i]).ToList();
-            // Two rooms alike in scene, parent and name are still two rooms: the later ones are numbered.
-            var used = new HashSet<string>();
-            for (int i = 0; i < names.Count; i++)
-            {
-                string name = names[i];
-                int number = 1;
-                while (!used.Add(name))
-                    name = $"{names[i]} ({++number})";
-                names[i] = name;
-            }
-            return boxes.Select((box, i) => (names[i], box.bounds)).ToList();
+            return BakedProbeCheck.IdentifyRooms(boxes);
         }
 
         void DeleteSelection()
