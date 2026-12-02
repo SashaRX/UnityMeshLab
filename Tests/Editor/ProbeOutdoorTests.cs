@@ -649,6 +649,43 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1f, optimizer.Sun(new Vector3(5f, 1f, 20f)), "no sun to look at: whole");
         }
 
+        // The places' kinds from the geometry: a hut with a roof and walls is a room, a canopy over open sides a covered street,
+        // a block's top a roof, a thin deck over the ground a raised street, the rest the street.
+        [Test]
+        public void PlacesAreTheStreetUnderCoverARoomRaisedOrARoofByTheirGeometry()
+        {
+            var settings = new ProbeOutdoorSettings { GroundShare = 0f };
+            var scene = Ground(out int ground);
+            // A hut over x, z 20.1..26.1: walls 3 m tall and a roof, a door in the wall at x 20.1.
+            scene.Box(new Vector3(20.1f, 0f, 20.1f), new Vector3(20.4f, 3f, 22.2f), ground);
+            scene.Box(new Vector3(20.1f, 0f, 23.8f), new Vector3(20.4f, 3f, 26.1f), ground);
+            scene.Box(new Vector3(25.8f, 0f, 20.1f), new Vector3(26.1f, 3f, 26.1f), ground);
+            scene.Box(new Vector3(20.1f, 0f, 20.1f), new Vector3(26.1f, 3f, 20.4f), ground);
+            scene.Box(new Vector3(20.1f, 0f, 25.8f), new Vector3(26.1f, 3f, 26.1f), ground);
+            scene.Box(new Vector3(20.1f, 3f, 20.1f), new Vector3(26.1f, 3.2f, 26.1f), ground);
+            // A canopy 4 m up over x 2..10, z 2..10, open at its sides.
+            scene.Box(new Vector3(2f, 4f, 2f), new Vector3(10f, 4.2f, 10f), ground);
+            // A block 6 m tall over x, z 31..38: its top is a roof.
+            int block = scene.Source("", true, "Block", 7f, 7f);
+            scene.Sources[block].groupExtents = new Vector3(3.5f, 3f, 3.5f);
+            scene.Box(new Vector3(31f, 0f, 31f), new Vector3(38f, 6f, 38f), block);
+            // A thin deck 3 m up over x 2..9, z 30..38: raised, on no building.
+            int deck = scene.Source("", false, "Deck", 8f, .2f);
+            scene.Sources[deck].groupExtents = new Vector3(3.5f, .1f, 4f);
+            scene.Box(new Vector3(2f, 2.8f, 30f), new Vector3(9f, 3f, 38f), deck);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            surface.Classify(geometry, scene.Sources, settings, CancellationToken.None);
+
+            ProbePlaceKind KindAt(float x, float y, float z) => surface.Spans[surface.SpanAt(new Vector3(x, y, z), .3f)].kind;
+            Assert.AreEqual(ProbePlaceKind.Room, KindAt(23f, 0f, 23f), "in the hut");
+            Assert.AreEqual(ProbePlaceKind.CoveredStreet, KindAt(6f, 0f, 6f), "under the canopy");
+            Assert.AreEqual(ProbePlaceKind.Roof, KindAt(34.5f, 6f, 34.5f), "on the block");
+            Assert.AreEqual(ProbePlaceKind.RaisedStreet, KindAt(5.5f, 3f, 34f), "on the deck");
+            Assert.AreEqual(ProbePlaceKind.Street, KindAt(15f, 0f, 15f), "in the open");
+        }
+
         [Test]
         public void SunRaysSpreadOverItsDisc()
         {

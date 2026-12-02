@@ -106,6 +106,16 @@ namespace SashaRX.UnityMeshLab
         public bool Prune = true;
         public int PruneRounds = 4;
         public float DuplicateDistance = .25f;
+        // The places' kinds (ProbeOutdoorSurface.Classify): a storey; a room's walls within RoomReach in RoomWalls of eight
+        // directions, RoomEyeHeight up; a wall at least a storey tall and RoomWallWidth wide and no plant (PlantWords in its
+        // path); the ground around within RaisedReach.
+        public float Storey = 2.5f;
+        public float RoomReach = 12f;
+        public int RoomWalls = 6;
+        public float RoomEyeHeight = 1.5f;
+        public float RoomWallWidth = 3f;
+        public float RaisedReach = 15f;
+        public string[] PlantWords = { "leaf", "leaves", "tree", "foliage", "bush", "grass", "ivy", "pine", "birch", "crown" };
         // A sparse shell over the level's outer bounds: along the region's sides low over the lowest ground and EnvelopeMargin
         // over the highest place the player reaches, and over the top. Whatever moves anywhere in the level's volume (a jump, a
         // thrown thing, debris) is then inside the probes, not lit by the hull's extrapolation. Its spacing grows with the
@@ -140,6 +150,23 @@ namespace SashaRX.UnityMeshLab
         public bool covered;
         // Out from under cover, in the sun's shadow (MarkSun); false where the sun is not looked at.
         public bool shaded;
+        // What kind of place it is (Classify): the street, under cover, a room by its walls, raised ground, a roof.
+        public ProbePlaceKind kind;
+    }
+
+    // The kinds of the places of the open space, read from the geometry (Classify), the Hierarchy's rooms only a hint.
+    internal enum ProbePlaceKind : byte
+    {
+        // Under the sky, at the ground's level.
+        Street,
+        // Something overhead, open at the sides: a canopy, an arcade, a bridge.
+        CoveredStreet,
+        // Something overhead and walls on most sides: a room, filed under a zone or not.
+        Room,
+        // Under the sky, a storey over the ground around, not on a building: a terrace, stairs, an embankment.
+        RaisedStreet,
+        // Under the sky, a storey over the ground around and on a building.
+        Roof,
     }
 
     internal sealed class ProbeOutdoorSurface
@@ -250,6 +277,120 @@ namespace SashaRX.UnityMeshLab
 
         // Whether a point lies in an Exclude area's box: no probe goes there.
         public bool InExcluded(Vector3 point) => Inside(_excluded, point);
+
+        // The kinds of the open places (ProbePlaceKind). The surface must have its cover marked. Walls are what stops the light
+        // by its geometry: what the Hierarchy files as architecture, and any static object at least a storey tall and wider than
+        // RoomWallWidth that is no plant (sources as the geometry's triangles name them; null: every triangle). A room has
+        // walls within RoomReach in at least RoomWalls of eight directions, RoomEyeHeight up. Raised: another walkable floor a
+        // storey under it, or a storey over the ground around (the low quarter of the lowest floors within RaisedReach, so a
+        // pit beside a plaza does not raise the plaza). A roof stands on a structure a storey tall.
+        public void Classify(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeOutdoorSettings settings, CancellationToken cancel)
+        {
+            var wall = Walls(sources, settings);
+            var columnOf = ColumnOfSpans();
+            var lowest = LowestFloors();
+            var around = new Vector3[8];
+            for (int k = 0; k < 8; k++)
+                around[k] = new Vector3(Mathf.Cos(k * Mathf.PI / 4f), 0f, Mathf.Sin(k * Mathf.PI / 4f));
+            for (int i = 0; i < Spans.Length; i++)
+            {
+                if ((i & 0xFFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                if (!Open(Spans[i]))
+                    continue;
+                Spans[i].kind = KindOf(i, columnOf[i], geometry, sources, wall, lowest, around, settings);
+            }
+        }
+
+        private ProbePlaceKind KindOf(int span, int column, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Func<int, bool> wall,
+            float[] lowest, Vector3[] around, ProbeOutdoorSettings settings)
+        {
+            var place = Spans[span];
+            var center = ColumnCenter(column);
+            if (place.covered)
+            {
+                if (geometry == null)
+                    return ProbePlaceKind.CoveredStreet;
+                var eye = new Vector3(center.x, place.floor + Mathf.Min(settings.RoomEyeHeight, Mathf.Max(.3f, (place.ceiling - place.floor) * .5f)), center.z);
+                int walls = around.Count(direction => geometry.Ray(eye, direction, settings.RoomReach, out _, wall));
+                return walls >= settings.RoomWalls ? ProbePlaceKind.Room : ProbePlaceKind.CoveredStreet;
+            }
+            bool raised = HasFloorUnder(span, column, settings.Storey) || place.floor - GroundAround(column, lowest, settings) >= settings.Storey;
+            if (!raised)
+                return ProbePlaceKind.Street;
+            return OnBuilding(new Vector3(center.x, place.floor + .2f, center.z), geometry, sources, wall, settings) ? ProbePlaceKind.Roof : ProbePlaceKind.RaisedStreet;
+        }
+
+        private static Func<int, bool> Walls(IReadOnlyList<ProbeGeometrySource> sources, ProbeOutdoorSettings settings)
+        {
+            if (sources == null)
+                return null;
+            var wall = new bool[sources.Count];
+            for (int s = 0; s < sources.Count; s++)
+            {
+                var source = sources[s];
+                if (source.kind == ProbeGeometryClass.Architecture)
+                {
+                    wall[s] = true;
+                    continue;
+                }
+                string path = (source.path ?? "").ToLowerInvariant();
+                wall[s] = !source.moves && source.kind != ProbeGeometryClass.Glass && source.groupExtents.y * 2f >= settings.Storey
+                    && Mathf.Max(source.groupExtents.x, source.groupExtents.z) * 2f >= settings.RoomWallWidth && !settings.PlantWords.Any(path.Contains);
+            }
+            return source => source >= 0 && source < wall.Length && wall[source];
+        }
+
+        private bool HasFloorUnder(int span, int column, float storey)
+        {
+            for (int i = Start[column]; i < Start[column + 1]; i++)
+                if (i != span && Spans[i].reachable && Spans[i].floor <= Spans[span].floor - storey)
+                    return true;
+            return false;
+        }
+
+        // The lowest reachable floor of each column (infinity: none).
+        private float[] LowestFloors()
+        {
+            var lowest = new float[ColumnCount];
+            for (int column = 0; column < ColumnCount; column++)
+            {
+                lowest[column] = float.PositiveInfinity;
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                    if (Spans[i].reachable)
+                        lowest[column] = Mathf.Min(lowest[column], Spans[i].floor);
+            }
+            return lowest;
+        }
+
+        // The ground around a column: the low quarter of the lowest floors of the columns within RaisedReach, every 2 m.
+        private float GroundAround(int column, float[] lowest, ProbeOutdoorSettings settings)
+        {
+            int reach = Mathf.RoundToInt(settings.RaisedReach / ColumnSize), stride = Mathf.Max(1, Mathf.RoundToInt(2f / ColumnSize));
+            int cx = column % SizeX, cz = column / SizeX;
+            var floors = new List<float>();
+            for (int dz = -reach; dz <= reach; dz += stride)
+                for (int dx = -reach; dx <= reach; dx += stride)
+                {
+                    int x = cx + dx, z = cz + dz;
+                    if (x < 0 || z < 0 || x >= SizeX || z >= SizeZ || dx * dx + dz * dz > reach * reach || float.IsPositiveInfinity(lowest[z * SizeX + x]))
+                        continue;
+                    floors.Add(lowest[z * SizeX + x]);
+                }
+            if (floors.Count == 0)
+                return float.NegativeInfinity;
+            floors.Sort();
+            return floors[floors.Count / 4];
+        }
+
+        // Whether what a place stands on is a structure a storey tall: a building's top.
+        private static bool OnBuilding(Vector3 from, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Func<int, bool> wall,
+            ProbeOutdoorSettings settings)
+        {
+            if (geometry == null || !geometry.Ray(from, Vector3.down, .6f, out var hit, wall))
+                return false;
+            return sources == null || hit.source >= 0 && hit.source < sources.Count && sources[hit.source].groupExtents.y * 2f >= settings.Storey;
+        }
 
         // Whether probes can go on a place: reachable and outside the rooms.
         public static bool Open(ProbeOutdoorSpan span) => span.reachable && !span.interior;
