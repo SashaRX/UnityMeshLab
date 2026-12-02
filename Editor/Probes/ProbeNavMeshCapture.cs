@@ -39,45 +39,20 @@ namespace SashaRX.UnityMeshLab
                 if (astar.Count > 0)
                     return astar;
             }
-            var unity = Capture(new Bounds(Vector3.zero, Vector3.one * 1e7f));
-            // Unity's triangulation is of every open scene: with others open, only what lies over this scene's colliders.
-            if (SceneManager.sceneCount > 1 && unity.Count > 0)
+            // Unity's triangulation is of every open scene together and says no triangle's scene: with others open it is not
+            // taken (the run builds the walking from this scene's colliders instead).
+            if (SceneManager.sceneCount > 1)
             {
-                var own = ColliderBounds(scene);
-                unity = own.HasValue ? unity.Where(triangle => own.Value.Intersects(new Bounds(triangle.Center, triangle.Bounds.max - triangle.Bounds.min))).ToList() : new List<ProbeTriangle>();
+                source = null;
+                return new List<ProbeTriangle>();
             }
+            var unity = Capture(new Bounds(Vector3.zero, Vector3.one * 1e7f));
             if (unity.Count > 0)
             {
                 source = SceneManager.sceneCount > 1 ? "Unity's baked NavMesh of the open scenes" : "Unity's baked NavMesh";
                 return unity;
             }
             return ProbeAstarCapture.Capture(scene, out source);
-        }
-
-        // The box of a scene's enabled colliders, grown by a metre; none when it has none.
-        private static Bounds? ColliderBounds(Scene scene)
-        {
-            Bounds? box = null;
-            foreach (var collider in scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Collider>(false)))
-            {
-                if (!collider.enabled)
-                    continue;
-                if (box.HasValue)
-                {
-                    var grown = box.Value;
-                    grown.Encapsulate(collider.bounds);
-                    box = grown;
-                }
-                else
-                    box = collider.bounds;
-            }
-            if (box.HasValue)
-            {
-                var grown = box.Value;
-                grown.Expand(2f);
-                box = grown;
-            }
-            return box;
         }
 
         // Triangles touching the region; source is the NavMesh area.
@@ -301,7 +276,7 @@ namespace SashaRX.UnityMeshLab
             var data = astar != null ? Member(astar, "data") : null;
             if (data == null)
                 return result;
-            if (Tiles(data).All(tile => Nodes(tile).Length == 0) && Member(data, "file_cachedStartup") is UnityEngine.Object cache && cache != null)
+            if (!HasNodes(data) && Member(data, "file_cachedStartup") is UnityEngine.Object cache && cache != null)
                 data.GetType().GetMethod("LoadFromCache", Members, null, Type.EmptyTypes, null)?.Invoke(data, null);
             foreach (var tile in Tiles(data))
                 foreach (var node in Nodes(tile))
@@ -315,6 +290,21 @@ namespace SashaRX.UnityMeshLab
             var type = owner.GetType();
             var field = type.GetField(name, Members);
             return field != null ? field.GetValue(owner) : type.GetProperty(name, Members)?.GetValue(owner);
+        }
+
+        // Whether any graph of the data has nodes (NavGraph.CountNodes), of whatever kind: then the editor's graphs are used as
+        // they are and the cache is not loaded over them.
+        private static bool HasNodes(object data)
+        {
+            if (!(Member(data, "graphs") is Array graphs))
+                return false;
+            foreach (var graph in graphs)
+            {
+                var count = graph?.GetType().GetMethod("CountNodes", Members, null, Type.EmptyTypes, null);
+                if (count != null && count.Invoke(graph, null) is int nodes && nodes > 0)
+                    return true;
+            }
+            return false;
         }
 
         // The tiles of every navmesh graph: NavmeshBase.GetTiles().

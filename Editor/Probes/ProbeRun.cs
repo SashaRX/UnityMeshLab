@@ -178,6 +178,7 @@ namespace SashaRX.UnityMeshLab
         // An open-space run: its settings and the objects whose colliders make the region (none: the scene outside the rooms).
         private ProbeOutdoorSettings _outdoor;
         private Vector3[] _roomProbes = Array.Empty<Vector3>();
+        private bool _oneStreet;
         private Transform[] _within;
         private IEnumerator<string> _steps;
         private bool _locked;
@@ -197,10 +198,12 @@ namespace SashaRX.UnityMeshLab
         // The open space of a scene instead of its rooms. within: the objects whose colliders make the region; none or null:
         // every collider outside the rooms. rooms: the probes of the rooms around (the draft's), measured with the open space's
         // as Unity will join them; null: none.
+        // oneStreet: the run is of one street area the user picked (the rules hold it): its region, not the level's NavMesh.
         public static ProbeRun Outdoor(Scene scene, ProbeSceneRules rules, ProbeOutdoorSettings settings, IEnumerable<Transform> within,
-            ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms = null) =>
+            ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms = null, bool oneStreet = false) =>
             new ProbeRun(scene, rules, new ProbeRunSettings(), Array.Empty<string>(), tetrahedralize)
             {
+                _oneStreet = oneStreet,
                 _outdoor = settings.Copy(),
                 _within = within != null ? within.ToArray() : Array.Empty<Transform>(),
                 _roomProbes = rooms != null ? rooms.Distinct().ToArray() : Array.Empty<Vector3>(),
@@ -416,10 +419,10 @@ namespace SashaRX.UnityMeshLab
             var settings = _outdoor.Copy();
             string sun = Sun(_scene, settings);
             string levelSource = null;
-            var level = _within.Length == 0 ? ProbeNavMeshCapture.CaptureLevel(_scene, out levelSource) : new List<ProbeTriangle>();
+            var level = _within.Length == 0 && !_oneStreet ? ProbeNavMeshCapture.CaptureLevel(_scene, out levelSource) : new List<ProbeTriangle>();
             var scope = ProbeOutdoorScope.Read(_scene, _rules, _within, settings, level, levelSource);
             // What stands towards the sun past the region throws its shadow in: the geometry is read that far further.
-            var snapshot = ProbeSceneCapture.Capture(_scene, SunRegion(scope.Region, settings), _rules);
+            var snapshot = ProbeSceneCapture.Capture(_scene, CaptureRegion(scope.Region, settings), _rules);
             var colliders = ProbeColliderCapture.Capture(_scene, scope.Region, _rules);
             if (colliders.Triangles.Length == 0)
                 throw new InvalidOperationException("The colliders of the region are of a kind that is not read (terrain, wheel): there is no ground to stand on.");
@@ -443,7 +446,7 @@ namespace SashaRX.UnityMeshLab
                 // A scene of colliders alone has nothing a probe could be inside of.
                 var geometry = triangles.Length > 0 ? new ProbeGeometryIndex(triangles, token) : null;
                 _stage = "the ground the player can stand on";
-                var surface = ProbeOutdoorSurface.Build(new ProbeGeometryIndex(colliders.Triangles, token), region, navMesh, scope.Interiors, settings, token);
+                var surface = ProbeOutdoorSurface.Build(new ProbeGeometryIndex(colliders.Triangles, token), region, navMesh, scope.Interiors, settings, token, scope.Excluded);
                 _stage = "what is overhead";
                 surface.MarkCover(geometry, settings, token);
                 _stage = "the sun's shadow";
@@ -548,6 +551,17 @@ namespace SashaRX.UnityMeshLab
 
         // The region the scene's geometry is read in: the open space's, and with a sun, as far towards it as its rays look (up to
         // SunFetch), so what stands past the region's rim on the sun's side throws its shadow in.
+        // Where the scene's geometry is read: the probes' region, up as far as cover and an open sky are looked for, around as
+        // far as the sky's rays reach (up to SkyFetch), and towards the sun (SunRegion).
+        internal static Bounds CaptureRegion(Bounds region, ProbeOutdoorSettings settings)
+        {
+            var wider = SunRegion(region, settings);
+            wider.Encapsulate(region.max + Vector3.up * Mathf.Max(settings.OpenSkyHeight, Mathf.Max(settings.CoverHeight, settings.SkyReach)));
+            float around = Mathf.Min(settings.SkyReach, settings.SkyFetch);
+            wider.Expand(new Vector3(around * 2f, 0f, around * 2f));
+            return wider;
+        }
+
         internal static Bounds SunRegion(Bounds region, ProbeOutdoorSettings settings)
         {
             if (settings.SunDirection.sqrMagnitude < 1e-6f)

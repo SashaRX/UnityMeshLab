@@ -185,14 +185,28 @@ namespace SashaRX.UnityMeshLab
             return quality;
         }
 
-        private static Dictionary<Vector3Int, List<int>> Lookup(int[] indices, Vector3[] positions)
+        // A tetrahedron over more cells than this is not spread over them: it is checked for every place (BigCell).
+        private const int MaxCellsPerTetrahedron = 4096;
+        private static readonly Vector3Int BigCell = new Vector3Int(int.MinValue, int.MinValue, int.MinValue);
+
+        private Dictionary<Vector3Int, List<int>> Lookup(int[] indices, Vector3[] positions)
         {
-            var lookup = new Dictionary<Vector3Int, List<int>>();
+            var lookup = new Dictionary<Vector3Int, List<int>> { [BigCell] = new List<int>() };
+            // Each box grown a little: a point the weights' tolerance takes may lie just past it.
+            var grow = Vector3.one * .01f;
             for (int t = 0; t + 3 < indices.Length; t += 4)
             {
+                if ((t & 0x3FF) == 0)
+                    _cancel.ThrowIfCancellationRequested();
                 Vector3 a = positions[indices[t]], b = positions[indices[t + 1]], c = positions[indices[t + 2]], d = positions[indices[t + 3]];
-                var min = Vector3Int.FloorToInt(Vector3.Min(Vector3.Min(a, b), Vector3.Min(c, d)) / LookupCell);
-                var max = Vector3Int.FloorToInt(Vector3.Max(Vector3.Max(a, b), Vector3.Max(c, d)) / LookupCell);
+                var min = Vector3Int.FloorToInt((Vector3.Min(Vector3.Min(a, b), Vector3.Min(c, d)) - grow) / LookupCell);
+                var max = Vector3Int.FloorToInt((Vector3.Max(Vector3.Max(a, b), Vector3.Max(c, d)) + grow) / LookupCell);
+                long cells = (long)(max.x - min.x + 1) * (max.y - min.y + 1) * (max.z - min.z + 1);
+                if (cells > MaxCellsPerTetrahedron)
+                {
+                    lookup[BigCell].Add(t);
+                    continue;
+                }
                 for (int x = min.x; x <= max.x; x++)
                     for (int y = min.y; y <= max.y; y++)
                         for (int z = min.z; z <= max.z; z++)
@@ -210,10 +224,9 @@ namespace SashaRX.UnityMeshLab
         {
             place.inside = false;
             place.score = float.PositiveInfinity;
-            if (!lookup.TryGetValue(Vector3Int.FloorToInt(place.position / LookupCell), out var list))
-                return;
+            lookup.TryGetValue(Vector3Int.FloorToInt(place.position / LookupCell), out var list);
             var corners = new Vector3[4];
-            foreach (int t in list)
+            foreach (int t in (list ?? Enumerable.Empty<int>()).Concat(lookup[BigCell]))
             {
                 for (int k = 0; k < 4; k++)
                     corners[k] = positions[indices[t + k]];
@@ -256,14 +269,21 @@ namespace SashaRX.UnityMeshLab
             }
             Duplicates += RemoveDuplicates(candidates);
             OverBudget += EnforceBudget(candidates);
+            bool unmeasured = false;
             for (int round = 0; round < Math.Max(1, _settings.MaxRounds); round++)
             {
                 string stage = round == 0 ? "checking where the player stands" : $"adding probes where the error is worst, round {round}";
                 foreach (string step in MeasureSteps(Positions(candidates), stage, Curve.Add))
                     yield return step;
+                unmeasured = false;
                 if (!Worth(round) || Add(candidates) == 0)
                     break;
+                unmeasured = true;
             }
+            // The rounds ran out right after an addition: the set as it is now is measured.
+            if (unmeasured && !_settings.Prune)
+                foreach (string step in MeasureSteps(Positions(candidates), "checking the final set", Curve.Add))
+                    yield return step;
             if (_settings.Prune)
             {
                 foreach (string step in Prune(candidates))
@@ -329,6 +349,7 @@ namespace SashaRX.UnityMeshLab
                 bool sunLeads = place.inside && place.sunError / _settings.SunTolerance >= place.score - 1e-4f;
                 if (sunLeads && _settings.SunEdgeReach > 0f && SunEdge(place.span, out int lit, out int shaded))
                 {
+                    cause[lit] = cause[shaded] = cause[place.span];
                     wanted.Add((lit, false, place.score));
                     wanted.Add((shaded, false, place.score));
                 }
@@ -410,8 +431,7 @@ namespace SashaRX.UnityMeshLab
             for (int round = 0; round < _settings.PruneRounds; round++)
             {
                 string stage = $"taking out the probes no place needs, round {round + 1}";
-                Quality before = default;
-                foreach (string step in MeasureSteps(Positions(candidates), stage, quality => before = quality))
+                foreach (string step in MeasureSteps(Positions(candidates), stage, _ => { }))
                     yield return step;
                 var failedBefore = new HashSet<Place>(Places.Where(place => place.score > 1f));
                 var units = Units(candidates);
@@ -450,12 +470,12 @@ namespace SashaRX.UnityMeshLab
                 if (kept == picked.Count)
                     yield break;
                 // Put-back units are checked by the next round's measure; one that still harms is caught there.
-                Quality after = default;
-                foreach (string step in MeasureSteps(Positions(candidates), stage, quality => after = quality))
+                foreach (string step in MeasureSteps(Positions(candidates), stage, _ => { }))
                     yield return step;
-                if (after.Bad > before.Bad)
+                if (Places.Any(place => place.score > 1f && !failedBefore.Contains(place)))
                 {
-                    // The removals together harmed what each alone did not: put this round's back.
+                    // A place that passed before fails now (the removals together harmed what each alone did not): the round
+                    // is put back.
                     foreach (var unit in picked)
                         foreach (var probe in unit)
                         {

@@ -89,6 +89,8 @@ namespace SashaRX.UnityMeshLab
         public float BodyRadius = .5f;
         public int SkyRays = 24;
         public float SkyReach = 60f;
+        // The scene's geometry is read this far around the region, for the sky's rays.
+        public float SkyFetch = 30f;
         // Rounds stop when this share of the places or less fails, at MaxProbes (0: no budget), when a round fixes fewer than
         // MinGainPerProbe places for each probe it adds, or after MaxRounds.
         public float TargetBadShare = .08f;
@@ -146,6 +148,7 @@ namespace SashaRX.UnityMeshLab
         public List<string> Notes { get; } = new List<string>();
 
         private float _originX, _originZ;
+        private IReadOnlyList<ProbeBox> _excluded;
         // How many times a NavMesh triangle was found over a column of the region; zero is no NavMesh here.
         private int _navMeshColumns;
 
@@ -183,11 +186,12 @@ namespace SashaRX.UnityMeshLab
 
         // colliders: what stops the player. navMesh: the walkable surface as its author baked it (may be empty).
         // interiors: boxes of the rooms calculated as interiors.
+        // excluded: the boxes of Exclude areas among the interiors: they stay closed when nothing is over them.
         public static ProbeOutdoorSurface Build(ProbeGeometryIndex colliders, ProbeBox region, IReadOnlyList<ProbeTriangle> navMesh,
-            IReadOnlyList<ProbeBox> interiors, ProbeOutdoorSettings settings, CancellationToken cancel)
+            IReadOnlyList<ProbeBox> interiors, ProbeOutdoorSettings settings, CancellationToken cancel, IReadOnlyList<ProbeBox> excluded = null)
         {
             float size = settings.ColumnSize;
-            var surface = new ProbeOutdoorSurface { Region = region, ColumnSize = size };
+            var surface = new ProbeOutdoorSurface { Region = region, ColumnSize = size, _excluded = excluded };
             surface._originX = Mathf.Ceil(region.min.x / size) * size;
             surface._originZ = Mathf.Ceil(region.min.z / size) * size;
             // Counted as doubles first: a region too large for an int of columns must be refused, not wrapped.
@@ -219,6 +223,8 @@ namespace SashaRX.UnityMeshLab
                     if (!Spans[i].interior || !Spans[i].reachable || !float.IsPositiveInfinity(Spans[i].ceiling))
                         continue;
                     center.y = Spans[i].floor + .2f;
+                    if (Inside(_excluded, center))
+                        continue;
                     if (geometry != null && geometry.Ray(center, Vector3.up, settings.OpenSkyHeight, out _))
                         continue;
                     Spans[i].interior = false;
@@ -292,14 +298,25 @@ namespace SashaRX.UnityMeshLab
         public List<(Vector3 point, int span)> MeasurePoints(ProbeOutdoorSettings settings)
         {
             int step = Mathf.Max(1, Mathf.RoundToInt(settings.MeasureStep / ColumnSize));
-            var points = new List<(Vector3, int)>();
+            // By square: the hashed column when it has open places, else the first column of the square that has any (a strip
+            // narrower than a square is measured too).
+            var chosen = new Dictionary<(int, int), (int column, bool hashed)>();
             for (int column = 0; column < ColumnCount; column++)
             {
+                if (!HasOpen(column))
+                    continue;
                 var center = ColumnCenter(column);
                 int x = Mathf.RoundToInt(center.x / ColumnSize), z = Mathf.RoundToInt(center.z / ColumnSize);
-                uint square = Hash(FloorDiv(x, step), FloorDiv(z, step));
-                if (Modulo(x, step) != (int)(square % (uint)step) || Modulo(z, step) != (int)(square / (uint)step % (uint)step))
-                    continue;
+                var key = (FloorDiv(x, step), FloorDiv(z, step));
+                uint square = Hash(key.Item1, key.Item2);
+                bool hashed = Modulo(x, step) == (int)(square % (uint)step) && Modulo(z, step) == (int)(square / (uint)step % (uint)step);
+                if (!chosen.TryGetValue(key, out var have) || hashed && !have.hashed)
+                    chosen[key] = (column, hashed);
+            }
+            var points = new List<(Vector3, int)>();
+            foreach (int column in chosen.Values.Select(entry => entry.column).OrderBy(column => column))
+            {
+                var center = ColumnCenter(column);
                 for (int i = Start[column]; i < Start[column + 1]; i++)
                 {
                     if (!Open(Spans[i]))
@@ -308,19 +325,15 @@ namespace SashaRX.UnityMeshLab
                     points.Add((center, i));
                 }
             }
-            if (points.Count == 0)
-                for (int column = 0; column < ColumnCount; column++)
-                {
-                    var center = ColumnCenter(column);
-                    for (int i = Start[column]; i < Start[column + 1]; i++)
-                    {
-                        if (!Open(Spans[i]))
-                            continue;
-                        center.y = Spans[i].floor + Mathf.Min(settings.MeasureHeight, (Spans[i].ceiling - Spans[i].floor) * .5f);
-                        points.Add((center, i));
-                    }
-                }
             return points;
+        }
+
+        private bool HasOpen(int column)
+        {
+            for (int i = Start[column]; i < Start[column + 1]; i++)
+                if (Open(Spans[i]))
+                    return true;
+            return false;
         }
 
         private static int Modulo(int value, int step) => (value % step + step) % step;

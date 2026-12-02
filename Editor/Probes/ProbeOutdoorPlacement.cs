@@ -111,9 +111,14 @@ namespace SashaRX.UnityMeshLab
                 placed.Clear();
                 string reason = why?.Invoke(point.span) ?? (point.outside ? OutsideReason : LeakReason);
                 PlacePair(surface, geometry, settings, columnOf, point.span, reason, placed);
-                if (!placed.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted))
+                var low = placed.FirstOrDefault(candidate => candidate.status == ProbeCandidateStatus.Accepted);
+                if (low == null)
                     continue;
-                Take(sites, bucket, new Site { position = at, side = side });
+                // Where the pair went (a model on the place moves it up to PlaceReach): the next pairs keep their spacing from it.
+                var went = new Vector3(low.position.x, at.y, low.position.z);
+                if ((went - at).sqrMagnitude > 1e-4f && Taken(sites, bucket, went, side, settings.RepairSpacing, settings.LevelGap))
+                    continue;
+                Take(sites, bucket, new Site { position = went, side = side });
                 added.AddRange(placed);
             }
             return added;

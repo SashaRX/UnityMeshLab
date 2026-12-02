@@ -15,6 +15,8 @@ namespace SashaRX.UnityMeshLab
         // The boxes of the rooms the open space gives no probes in.
         public List<ProbeBox> Interiors = new List<ProbeBox>();
         public List<string> InteriorNames = new List<string>();
+        // The Exclude areas' boxes among the interiors: never opened as open space.
+        public List<ProbeBox> Excluded = new List<ProbeBox>();
         // Where the region came from, in words.
         public string From;
         public int Colliders;
@@ -118,6 +120,8 @@ namespace SashaRX.UnityMeshLab
                         continue;
                     scope.Interiors.Add(new ProbeBox(box.min, box.max));
                     scope.InteriorNames.Add(name);
+                    if (name == "an excluded box")
+                        scope.Excluded.Add(new ProbeBox(box.min, box.max));
                 }
             }
             return scope;

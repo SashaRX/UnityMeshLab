@@ -103,7 +103,9 @@ namespace SashaRX.UnityMeshLab
                         && EditorUtility.DisplayDialog("Remove duplicate probes", $"{MeshValidation.Plural(count, Probe, Probes)} are taken out of "
                             + $"{copies.Count} groups; the first probe of each place stays. Undo puts them back.", "Remove", "Cancel"))
                     {
-                        int removed = ProbeGroupsOverview.RemoveDuplicates(groups);
+                        // Read afresh: the cached list may be a second and a half old (a group just switched off).
+                        int removed = ProbeGroupsOverview.RemoveDuplicates(ProbeGroupsOverview.Read(SceneManager.GetActiveScene(),
+                            Zones().Select(pair => (pair.Key, pair.Value)).ToList()));
                         SetStatus($"Duplicates taken out of the groups: {removed}. Undo puts them back.", false);
                         groupInfos = null;
                         SceneView.RepaintAll();
