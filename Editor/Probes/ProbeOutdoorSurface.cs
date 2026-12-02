@@ -106,6 +106,19 @@ namespace SashaRX.UnityMeshLab
         public bool Prune = true;
         public int PruneRounds = 4;
         public float DuplicateDistance = .25f;
+        // A sparse shell over the level's outer bounds: along the region's sides low over the lowest ground and EnvelopeMargin
+        // over the highest place the player reaches, and over the top. Whatever moves anywhere in the level's volume (a jump, a
+        // thrown thing, debris) is then inside the probes, not lit by the hull's extrapolation. Its spacing grows with the
+        // distance from the player's places: EnvelopeSpacing over them, EnvelopeGrowth more for each metre away, at most
+        // EnvelopeFarSpacing.
+        public bool Envelope = true;
+        // The objects lit by the probes (dynamic ones, and static ones that take their GI from the probes) are checked too,
+        // on or off the NavMesh: each inside the probes, a probe added by one that is not.
+        public bool CheckProbeUsers = true;
+        public float EnvelopeSpacing = 12f;
+        public float EnvelopeFarSpacing = 48f;
+        public float EnvelopeGrowth = .5f;
+        public float EnvelopeMargin = 4f;
         // A place a model stands on gives its probes to the nearest free place within this.
         public float PlaceReach = 1f;
 

@@ -23,6 +23,8 @@ namespace SashaRX.UnityMeshLab
         internal struct Quality
         {
             public int Probes, Tetrahedra, Places, Outside, Leaking, SunBad, SkyBad, Bad;
+            // Points of the objects lit by the probes outside them (not among Places, Outside or Bad).
+            public int UsersOutside;
             public float SunMean, SkyMean;
 
             public float BadShare => Places > 0 ? Bad / (float)Places : 0f;
@@ -31,8 +33,10 @@ namespace SashaRX.UnityMeshLab
         internal sealed class Place
         {
             public Vector3 position;
+            // -1: no place of the ground; an object lit by the probes (user), checked for being inside them only.
             public int span;
             public float sun, sky;
+            public string user;
             // Of the last measure.
             public bool inside;
             public float sunError, skyError, leak, score;
@@ -54,14 +58,25 @@ namespace SashaRX.UnityMeshLab
         public List<Place> Places { get; private set; } = new List<Place>();
         public List<Quality> Curve { get; } = new List<Quality>();
         public int Removed { get; private set; }
+        // Objects lit by the probes (ProbeRun.ProbeUsers): outside the probes at the first measure and at the last, probes added near them.
+        public int UsersOutsideFirst { get; private set; } = -1;
+        public int UsersOutside { get; private set; }
+        public int UsersAdded { get; private set; }
+        public int Users => Places.Count(place => place.user != null);
         public int Duplicates { get; private set; }
 
         // sources: as the geometry's triangles name them (null: every triangle casts shadows and is a wall).
         public ProbeOutdoorSurface Surface => _surface;
 
+        private readonly (Vector3 point, string what)[] _users;
+
+        // users: the objects lit by the probes, anywhere in the level's volume, on or off the NavMesh: each must be inside
+        // the probes (its anchor or its bounds' middle, a proxy volume's corners).
         public ProbeOutdoorOptimizer(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
-            ProbeOutdoorSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms, CancellationToken cancel)
+            ProbeOutdoorSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms, CancellationToken cancel,
+            IEnumerable<(Vector3 point, string what)> users = null)
         {
+            _users = (users ?? Enumerable.Empty<(Vector3, string)>()).ToArray();
             _surface = surface;
             _geometry = geometry;
             _settings = settings;
@@ -114,6 +129,8 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 Places.Add(new Place { position = point, span = span, sun = _sun ? body.Average(offset => Sun(point + offset)) : 1f, sky = Sky(point) });
             }
+            foreach (var (point, what) in _users)
+                Places.Add(new Place { position = point, span = -1, user = what, sun = 1f, sky = 1f });
         }
 
         // Every place against the probes (with the rooms'); the places get their errors, the quality is returned.
@@ -146,7 +163,7 @@ namespace SashaRX.UnityMeshLab
 
         private Quality Evaluate(int own, int all, int[] indices, Vector3[] positions)
         {
-            var quality = new Quality { Probes = own, Places = Places.Count };
+            var quality = new Quality { Probes = own, Places = Places.Count - Users };
             if (all < 4 || indices == null)
             {
                 foreach (var place in Places)
@@ -154,18 +171,28 @@ namespace SashaRX.UnityMeshLab
                     place.inside = false;
                     place.score = float.PositiveInfinity;
                 }
-                quality.Outside = quality.Bad = Places.Count;
+                quality.Outside = quality.Bad = quality.Places;
+                quality.UsersOutside = UsersOutside = Users;
+                if (UsersOutsideFirst < 0)
+                    UsersOutsideFirst = UsersOutside;
                 return quality;
             }
             quality.Tetrahedra = indices.Length / 4;
             var lookup = Lookup(indices, positions);
             double sunSum = 0, skySum = 0;
+            int usersOutside = 0;
             for (int i = 0; i < Places.Count; i++)
             {
                 if ((i & 0xFF) == 0)
                     _cancel.ThrowIfCancellationRequested();
                 var place = Places[i];
                 MeasurePlace(place, indices, positions, lookup);
+                if (place.user != null)
+                {
+                    place.score = place.inside ? 0f : float.PositiveInfinity;
+                    usersOutside += place.inside ? 0 : 1;
+                    continue;
+                }
                 if (!place.inside)
                 {
                     quality.Outside++;
@@ -179,7 +206,11 @@ namespace SashaRX.UnityMeshLab
                 if (place.leak > _settings.LeakTolerance) quality.Leaking++;
                 if (place.score > 1f) quality.Bad++;
             }
-            int inside = Places.Count - quality.Outside;
+            UsersOutside = quality.UsersOutside = usersOutside;
+            if (UsersOutsideFirst < 0)
+                UsersOutsideFirst = usersOutside;
+            quality.Places = Places.Count - Users;
+            int inside = quality.Places - quality.Outside;
             quality.SunMean = inside > 0 ? (float)(sunSum / inside) : 0f;
             quality.SkyMean = inside > 0 ? (float)(skySum / inside) : 0f;
             return quality;
@@ -268,6 +299,19 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             }
             Duplicates += RemoveDuplicates(candidates);
+            // The shell on the worker too (the editor stays alive, the run can be cancelled); the main thread waits.
+            if (_settings.Envelope)
+            {
+                var shell = Task.Run(() => BuildEnvelope(candidates), _cancel);
+                do
+                {
+                    yield return EnvelopeStage;
+                } while (!shell.IsCompleted);
+                var envelope = shell.GetAwaiter().GetResult();
+                _cancel.ThrowIfCancellationRequested();
+                candidates.AddRange(envelope);
+                EnvelopeProbes += envelope.Count;
+            }
             OverBudget += EnforceBudget(candidates);
             bool unmeasured = false;
             for (int round = 0; round < Math.Max(1, _settings.MaxRounds); round++)
@@ -315,6 +359,167 @@ namespace SashaRX.UnityMeshLab
         }
 
         public int OverBudget { get; private set; }
+        public int EnvelopeProbes { get; private set; }
+
+        internal const string EnvelopeStage = "laying the shell over the level";
+        internal const string EnvelopeReason = "Envelope of the level's volume";
+
+        private static bool IsEnvelope(ProbeCandidate probe) => probe.reason != null && probe.reason.StartsWith(EnvelopeReason, StringComparison.Ordinal);
+
+        // The shell (Envelope): points on the region's sides at the lowest ground and over the highest place, and on its top.
+        // Laid on a grid of EnvelopeSpacing and thinned by distance from the player's places: a point is left out when another
+        // of its layer stands within its spacing, which grows away from them (the corners first, then the nearest to the
+        // places). One inside a model or on a probe already there is left out. Only the finished shell is published by Run.
+        private List<ProbeCandidate> BuildEnvelope(List<ProbeCandidate> candidates)
+        {
+            // Only ground places set the height. A sign high on a pole does not lift the whole shell.
+            var ground = new List<Vector2>();
+            float lowest = float.PositiveInfinity, highest = float.NegativeInfinity;
+            foreach (var place in Places)
+            {
+                _cancel.ThrowIfCancellationRequested();
+                if (place.user != null)
+                    continue;
+                ground.Add(new Vector2(place.position.x, place.position.z));
+                lowest = Mathf.Min(lowest, place.position.y);
+                highest = Mathf.Max(highest, place.position.y);
+            }
+            if (ground.Count == 0)
+                return new List<ProbeCandidate>();
+            float bottom = lowest - _settings.MeasureHeight + _settings.LowHeight;
+            float top = highest - _settings.MeasureHeight + _settings.HighHeight + _settings.EnvelopeMargin;
+            var grid = EnvelopeGrid(ground, bottom, top);
+            return SelectEnvelope(grid, bottom, candidates);
+        }
+
+        internal List<ProbeCandidate> SelectEnvelope(IEnumerable<(Vector3 point, bool corner, float distance)> grid,
+            float bottom, List<ProbeCandidate> candidates)
+        {
+            var existing = new SpatialSet(_rooms, _settings.DuplicateDistance, _cancel);
+            foreach (var candidate in candidates)
+            {
+                _cancel.ThrowIfCancellationRequested();
+                if (candidate.status == ProbeCandidateStatus.Accepted)
+                    existing.Add(candidate.position);
+            }
+            var kept = new Dictionary<Vector3Int, List<Vector3>>();
+            float far = Mathf.Max(_settings.EnvelopeFarSpacing, _settings.EnvelopeSpacing);
+            Vector3Int Cell(Vector3 point) => new Vector3Int(Mathf.FloorToInt(point.x / far), Mathf.RoundToInt(point.y), Mathf.FloorToInt(point.z / far));
+            bool Crowded(Vector3 point, float spacing)
+            {
+                var cell = Cell(point);
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dz = -1; dz <= 1; dz++)
+                        if (kept.TryGetValue(cell + new Vector3Int(dx, 0, dz), out var list) && AnyNear(list, point, spacing * spacing * .99f, _cancel))
+                            return true;
+                return false;
+            }
+            var envelope = new List<ProbeCandidate>();
+            foreach (var (point, corner, distance) in grid)
+            {
+                _cancel.ThrowIfCancellationRequested();
+                float spacing = Mathf.Min(_settings.EnvelopeFarSpacing, _settings.EnvelopeSpacing + _settings.EnvelopeGrowth * distance);
+                if (!corner && Crowded(point, spacing))
+                    continue;
+                if (existing.Near(point) || _geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
+                    continue;
+                envelope.Add(new ProbeCandidate
+                {
+                    position = point, found = point, purpose = ProbeCandidatePurpose.OutdoorHigh, status = ProbeCandidateStatus.Accepted,
+                    reason = point.y > bottom + 1f ? EnvelopeReason + ", over the highest place" : EnvelopeReason + ", low at its side",
+                });
+                existing.Add(point);
+                if (!kept.TryGetValue(Cell(point), out var cellPoints))
+                    kept[Cell(point)] = cellPoints = new List<Vector3>();
+                cellPoints.Add(point);
+            }
+            _cancel.ThrowIfCancellationRequested();
+            return envelope;
+        }
+
+        // The shell's grid: the top at every node, the bottom along the rim; each with whether it is a corner of the region and
+        // its distance in plan from the nearest place of the player.
+        private IEnumerable<(Vector3 point, bool corner, float distance)> EnvelopeGrid(List<Vector2> ground, float bottom, float top)
+        {
+            var region = _surface.Region;
+            float step = Mathf.Max(2f, _settings.EnvelopeSpacing);
+            int nx = Mathf.Max(1, Mathf.CeilToInt((region.max.x - region.min.x) / step)), nz = Mathf.Max(1, Mathf.CeilToInt((region.max.z - region.min.z) / step));
+            // Order each node as it is generated, so cancellation never waits for a whole-grid sort.
+            // The insertion index preserves grid order when corner, distance and hash all tie.
+            var grid = new SortedDictionary<(bool nonCorner, float distance, uint hash, int order), Vector3>();
+            void Insert(Vector3 point, bool corner, float distance) =>
+                grid.Add((!corner, distance, Hash(point), grid.Count), point);
+            var nearest = new PlanIndex(ground, step, _cancel);
+            for (int i = 0; i <= nx; i++)
+            {
+                _cancel.ThrowIfCancellationRequested();
+                for (int j = 0; j <= nz; j++)
+                {
+                    float x = Mathf.Lerp(region.min.x, region.max.x, i / (float)nx), z = Mathf.Lerp(region.min.z, region.max.z, j / (float)nz);
+                    bool corner = (i == 0 || i == nx) && (j == 0 || j == nz);
+                    float distance = nearest.Distance(new Vector2(x, z), _cancel);
+                    Insert(new Vector3(x, top, z), corner, distance);
+                    if (i == 0 || j == 0 || i == nx || j == nz)
+                        Insert(new Vector3(x, bottom, z), corner, distance);
+                }
+            }
+            return grid.Select(entry => (entry.Value, !entry.Key.nonCorner, entry.Key.distance));
+        }
+
+        // Points in plan by square cells, for the distance to the nearest: ring by ring out from the asked point's cell,
+        // stopping once a ring can hold nothing nearer than what was found.
+        internal sealed class PlanIndex
+        {
+            private readonly float _cell;
+            private readonly Dictionary<Vector2Int, List<Vector2>> _cells = new Dictionary<Vector2Int, List<Vector2>>();
+            private Vector2Int _min = new Vector2Int(int.MaxValue, int.MaxValue), _max = new Vector2Int(int.MinValue, int.MinValue);
+
+            public PlanIndex(IEnumerable<Vector2> points, float cell, CancellationToken cancel = default)
+            {
+                _cell = Mathf.Max(.1f, cell);
+                foreach (var point in points)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    var key = Key(point);
+                    if (!_cells.TryGetValue(key, out var list))
+                        _cells[key] = list = new List<Vector2>();
+                    list.Add(point);
+                    _min = Vector2Int.Min(_min, key);
+                    _max = Vector2Int.Max(_max, key);
+                }
+            }
+
+            private Vector2Int Key(Vector2 point) => Vector2Int.FloorToInt(point / _cell);
+
+            public float Distance(Vector2 point, CancellationToken cancel)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (_cells.Count == 0)
+                    return float.PositiveInfinity;
+                var center = Key(point);
+                int last = Mathf.Max(Mathf.Max(Mathf.Abs(center.x - _min.x), Mathf.Abs(center.x - _max.x)), Mathf.Max(Mathf.Abs(center.y - _min.y), Mathf.Abs(center.y - _max.y)));
+                float best = float.PositiveInfinity;
+                for (int ring = 0; ring <= last; ring++)
+                {
+                    float near = (ring - 1) * _cell;
+                    if (near > 0f && best <= near * near)
+                        break;
+                    for (int dx = -ring; dx <= ring; dx++)
+                        for (int dz = -ring; dz <= ring; dz++)
+                        {
+                            cancel.ThrowIfCancellationRequested();
+                            if (Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dz)) != ring || !_cells.TryGetValue(center + new Vector2Int(dx, dz), out var list))
+                                continue;
+                            foreach (var other in list)
+                            {
+                                cancel.ThrowIfCancellationRequested();
+                                best = Mathf.Min(best, (other - point).sqrMagnitude);
+                            }
+                        }
+                }
+                return Mathf.Sqrt(best);
+            }
+        }
 
         // Another round: the target not reached or a place outside the probes, the budget not spent, and the last round gained
         // enough for its probes.
@@ -322,7 +527,7 @@ namespace SashaRX.UnityMeshLab
         {
             var now = Curve[Curve.Count - 1];
             // A place outside the probes takes whatever the hull's face gives it: none is left while a round can add.
-            if ((now.Bad == 0 || now.BadShare <= _settings.TargetBadShare) && now.Outside == 0)
+            if ((now.Bad == 0 || now.BadShare <= _settings.TargetBadShare) && now.Outside == 0 && UsersOutside == 0)
                 return false;
             if (_settings.MaxProbes > 0 && now.Probes >= _settings.MaxProbes)
                 return false;
@@ -330,7 +535,7 @@ namespace SashaRX.UnityMeshLab
                 return true;
             var before = Curve[Curve.Count - 2];
             int added = now.Probes - before.Probes;
-            return added > 0 && (before.Bad - now.Bad) >= _settings.MinGainPerProbe * added;
+            return added > 0 && (before.Bad + before.UsersOutside - now.Bad - now.UsersOutside) >= _settings.MinGainPerProbe * added;
         }
 
         private static List<Vector3> Positions(List<ProbeCandidate> candidates) =>
@@ -340,7 +545,14 @@ namespace SashaRX.UnityMeshLab
         // sun's shadow, one pair on each side of it. None closer than DuplicateDistance to a probe there already.
         private int Add(List<ProbeCandidate> candidates)
         {
-            var failing = Places.Where(place => place.score > 1f).OrderByDescending(place => place.inside ? place.score : float.MaxValue).ToList();
+            int budget = _settings.PairsPerRound * 2;
+            if (_settings.MaxProbes > 0)
+                budget = Math.Min(budget, _settings.MaxProbes - Positions(candidates).Count);
+            if (budget <= 0)
+                return 0;
+            int nearUsers = AddNearUsers(candidates, budget);
+            budget -= nearUsers;
+            var failing = Places.Where(place => place.score > 1f && place.user == null).OrderByDescending(place => place.inside ? place.score : float.MaxValue).ToList();
             var wanted = new List<(int span, bool outside, float leak)>();
             var cause = new Dictionary<int, string>();
             foreach (var place in failing)
@@ -356,11 +568,8 @@ namespace SashaRX.UnityMeshLab
                 else
                     wanted.Add((place.span, !place.inside, place.score));
             }
-            int budget = _settings.PairsPerRound * 2;
-            if (_settings.MaxProbes > 0)
-                budget = Math.Min(budget, _settings.MaxProbes - Positions(candidates).Count);
             if (budget <= 0)
-                return 0;
+                return nearUsers;
             var existing = new SpatialSet(Positions(candidates).Concat(_rooms), _settings.DuplicateDistance);
             int added = 0;
             foreach (var probe in ProbeOutdoorPlacement.Repair(_surface, _geometry, _settings, wanted, _cancel,
@@ -374,6 +583,45 @@ namespace SashaRX.UnityMeshLab
                 existing.Add(probe.position);
                 added++;
             }
+            return added + nearUsers;
+        }
+
+        // A probe by each object lit by the probes that is outside them: the first free place a little past it, away from the
+        // probes' middle (so their hull grows over it), else above, below or beside it. The number added.
+        private int AddNearUsers(List<ProbeCandidate> candidates, int budget)
+        {
+            var outside = Places.Where(place => place.user != null && !place.inside).ToList();
+            if (outside.Count == 0)
+                return 0;
+            var existing = new SpatialSet(Positions(candidates).Concat(_rooms), _settings.DuplicateDistance);
+            // The middle of the probes: a probe a little past the object, away from it, puts the object inside the hull.
+            var probes = Positions(candidates).Concat(_rooms).ToList();
+            var middle = probes.Count > 0 ? probes.Aggregate((sum, p) => sum + p) / probes.Count : Vector3.zero;
+            int added = 0;
+            foreach (var place in outside)
+            {
+                if (added >= budget)
+                    break;
+                var away = place.position - middle;
+                away = away.sqrMagnitude > 1e-4f ? away.normalized : Vector3.up;
+                var directions = new[] { away, Vector3.up, Vector3.down, Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
+                foreach (float distance in new[] { .75f, 1.5f, 3f })
+                {
+                    var spot = directions.Select(direction => place.position + direction * distance)
+                        .FirstOrDefault(point => !existing.Near(point) && (_geometry == null || _geometry.IsFree(point, _settings.MinClearance)));
+                    if (spot == default)
+                        continue;
+                    candidates.Add(new ProbeCandidate
+                    {
+                        position = spot, found = spot, purpose = ProbeCandidatePurpose.OutdoorHigh, status = ProbeCandidateStatus.Accepted,
+                        reason = ProbeOutdoorPlacement.RepairPrefix + $"{place.user} was outside the probes",
+                    });
+                    existing.Add(spot);
+                    added++;
+                    break;
+                }
+            }
+            UsersAdded += added;
             return added;
         }
 
@@ -492,7 +740,7 @@ namespace SashaRX.UnityMeshLab
 
         // The open space's own probes as units: the pair of one place (same column, both heights), or a probe alone.
         private static List<List<ProbeCandidate>> Units(List<ProbeCandidate> candidates) =>
-            candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted)
+            candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && !IsEnvelope(candidate))
                 .GroupBy(candidate => (Mathf.RoundToInt(candidate.position.x * 100f), Mathf.RoundToInt(candidate.position.z * 100f)))
                 .Select(group => group.ToList()).ToList();
 
@@ -526,17 +774,33 @@ namespace SashaRX.UnityMeshLab
             return removed;
         }
 
+        private static bool AnyNear(List<Vector3> points, Vector3 point, float squaredDistance, CancellationToken cancel)
+        {
+            foreach (var other in points)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if ((other - point).sqrMagnitude < squaredDistance)
+                    return true;
+            }
+            return false;
+        }
+
         // Points by cells of a size, asked whether one is closer than it.
         internal sealed class SpatialSet
         {
             private readonly float _size;
+            private readonly CancellationToken _cancel;
             private readonly Dictionary<Vector3Int, List<Vector3>> _cells = new Dictionary<Vector3Int, List<Vector3>>();
 
-            public SpatialSet(IEnumerable<Vector3> points, float size)
+            public SpatialSet(IEnumerable<Vector3> points, float size, CancellationToken cancel = default)
             {
+                _cancel = cancel;
                 _size = Mathf.Max(1e-3f, size);
                 foreach (var point in points)
+                {
+                    cancel.ThrowIfCancellationRequested();
                     Add(point);
+                }
             }
 
             private Vector3Int Cell(Vector3 point) => Vector3Int.FloorToInt(point / _size);
@@ -556,7 +820,7 @@ namespace SashaRX.UnityMeshLab
                 for (int x = -1; x <= 1; x++)
                     for (int y = -1; y <= 1; y++)
                         for (int z = -1; z <= 1; z++)
-                            if (_cells.TryGetValue(cell + new Vector3Int(x, y, z), out var list) && list.Any(other => (other - point).sqrMagnitude < limit))
+                            if (_cells.TryGetValue(cell + new Vector3Int(x, y, z), out var list) && AnyNear(list, point, limit, _cancel))
                                 return true;
                 return false;
             }

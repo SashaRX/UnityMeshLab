@@ -4,6 +4,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.TestTools;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -204,6 +205,35 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        [Test]
+        public void CancellingTheOutdoorShellLeavesNoResultAndTheNextRunFinishes()
+        {
+            OpenGround(out _);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var settings = new ProbeOutdoorSettings { BuildNavMesh = false, MaxProbes = 1, MaxRounds = 1 };
+            ProbeRun Start() => ProbeRun.Outdoor(scene, new ProbeSceneRules(), settings, null, Lightmapping.Tetrahedralize);
+            using (var run = Start())
+            {
+                Pump(run, () =>
+                {
+                    if (run.Stage == ProbeOutdoorOptimizer.EnvelopeStage)
+                        run.Cancel();
+                });
+                Assert.IsTrue(run.Cancelled);
+                Assert.IsNull(run.Error);
+                Assert.IsNull(run.Result);
+            }
+            using (var retry = Start())
+            {
+                Pump(retry);
+                Assert.IsNull(retry.Error);
+                Assert.IsNotNull(retry.Result);
+                var kept = retry.Result.Accepted.ToList();
+                Assert.Greater(kept.Count, settings.MaxProbes, "the shell is protected even if it alone exceeds the budget");
+                Assert.IsTrue(kept.All(p => p.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)));
+            }
+        }
+
         // A level's street filed as a zone of its own under an open-ground container, as rooms are filed under buildings, and
         // two buildings each with a zone of one name.
         [Test]
@@ -252,7 +282,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 other.Expand(.01f);
                 Assert.IsFalse(accepted.Any(candidate => hut.Contains(candidate.position) || other.Contains(candidate.position)));
                 // No NavMesh: the huts' roofs are not ground.
-                Assert.IsFalse(accepted.Any(candidate => candidate.position.y > hut.max.y));
+                // The shell over the level's bounds aside.
+                Assert.IsFalse(accepted.Any(candidate => candidate.position.y > hut.max.y && !candidate.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)));
             }
         }
 
@@ -302,7 +333,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 // roof outside two probes, adds pairs until it is inside them.
                 Assert.GreaterOrEqual(run.Result.Accepted.Count(), 8);
                 Assert.AreEqual(0, run.Result.Layout.Outside);
-                Assert.IsTrue(run.Result.Accepted.All(candidate => candidate.position.y > hut.max.y));
+                // The hut is not static: lit by the probes, it gets a probe by it if it is outside them; the rest stand on its roof.
+                Assert.IsTrue(run.Result.Accepted.Where(candidate => !candidate.reason.Contains("Hut was outside the probes")).All(candidate => candidate.position.y > hut.max.y));
             }
         }
 
@@ -360,6 +392,88 @@ namespace SashaRX.UnityMeshLab.Tests
             settings.EdgeSpacing = 0f;
             ProbeRun.Sun(scene, settings);
             Assert.AreEqual(Vector3.zero, settings.SunDirection, "the light's changes are off");
+        }
+
+        // The objects lit by the probes over the region's footprint at any height; the hand-placed probes' root and an Exclude
+        // area's objects are left out.
+        [Test]
+        public void ProbeUsersAreTakenAtAnyHeightAndExclusionsAreHonoured()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            GameObject Lit(string name, Vector3 at)
+            {
+                var go = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+                go.name = name;
+                go.transform.position = origin + at;
+                return go;
+            }
+            Lit("Sign_UserTest", new Vector3(10f, 30f, 10f));
+            Lit("Custom_UserTest", new Vector3(8f, 1f, 8f)).GetComponent<Renderer>().lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
+            var excluded = Lit("Excluded_UserTest", new Vector3(12f, 1f, 12f));
+            var probes = Track(new GameObject("Probs"));
+            Lit("Reference_UserTest", new Vector3(14f, 1f, 14f)).transform.SetParent(probes.transform, true);
+            var areas = new ProbeAreaScope();
+            areas.Excluded.Add(excluded.transform);
+            var rules = new ProbeSceneRules().WithAreas(areas);
+            var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
+            var users = ProbeRun.ProbeUsers(scene, box, rules).Select(user => user.what).ToList();
+            CollectionAssert.Contains(users, "Sign_UserTest", "30 m up, over the footprint");
+            CollectionAssert.DoesNotContain(users, "Excluded_UserTest");
+            CollectionAssert.DoesNotContain(users, "Reference_UserTest");
+            CollectionAssert.DoesNotContain(users, "Custom_UserTest", "its probe data is its own");
+            // A skinned renderer marked Contribute GI is no lightmapped one: it takes the probes.
+            var skinned = Track(new GameObject("Skinned_UserTest"));
+            skinned.transform.position = origin + new Vector3(6f, 1f, 6f);
+            var skin = skinned.AddComponent<SkinnedMeshRenderer>();
+            skin.sharedMesh = Track(new Mesh { name = "Skinned_UserTest", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } });
+            skin.localBounds = new Bounds(Vector3.zero, Vector3.one);
+            UnityEditor.GameObjectUtility.SetStaticEditorFlags(skinned, UnityEditor.StaticEditorFlags.ContributeGI);
+            CollectionAssert.Contains(ProbeRun.ProbeUsers(scene, box, rules).Select(user => user.what).ToList(), "Skinned_UserTest");
+        }
+
+        [Test]
+        public void OnlySpatialProbeUsersAreCollectedAboveCoverage()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            MeshRenderer RendererAt(LightProbeUsage usage, int x)
+            {
+                var go = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+                go.name = "UsageTest_" + usage;
+                go.transform.position = origin + new Vector3(x, 30f, 5f);
+                var renderer = go.GetComponent<MeshRenderer>();
+                renderer.lightProbeUsage = usage;
+                return renderer;
+            }
+
+            RendererAt(LightProbeUsage.Off, 2);
+            RendererAt(LightProbeUsage.CustomProvided, 6);
+            var blend = RendererAt(LightProbeUsage.BlendProbes, 10);
+            var anchor = Track(new GameObject("UsageTest_Anchor")).transform;
+            anchor.position = blend.bounds.center + Vector3.forward;
+            blend.probeAnchor = anchor;
+            var proxy = RendererAt(LightProbeUsage.UseProxyVolume, 14);
+            var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
+            var rules = new ProbeSceneRules();
+            List<(Vector3 point, string what)> Points() => ProbeRun.ProbeUsers(scene, box, rules)
+                .Where(user => user.what.Contains("UsageTest_")).ToList();
+
+            // A renderer without a proxy component falls back to its anchor or bounds.
+            CollectionAssert.AreEquivalent(new[] { (anchor.position, blend.name), (proxy.bounds.center, proxy.name) }, Points());
+            var volume = proxy.gameObject.AddComponent<LightProbeProxyVolume>();
+            volume.boundingBoxMode = LightProbeProxyVolume.BoundingBoxMode.Custom;
+            volume.originCustom = -Vector3.one * 2f;
+            volume.sizeCustom = Vector3.one * 4f;
+            // boundsGlobal is filled only once the volume renders: the box from its own settings.
+            var bounds = new Bounds(proxy.transform.TransformPoint(volume.originCustom), Vector3.Scale(proxy.transform.lossyScale, volume.sizeCustom));
+            Assert.AreEqual(bounds.center, ProbeRun.ProxyBounds(volume, proxy).center);
+            var expected = new List<Vector3> { bounds.center };
+            foreach (float x in new[] { bounds.min.x, bounds.max.x })
+                foreach (float y in new[] { bounds.min.y, bounds.max.y })
+                    foreach (float z in new[] { bounds.min.z, bounds.max.z })
+                        expected.Add(new Vector3(x, y, z));
+            CollectionAssert.AreEquivalent(expected, Points().Where(user => user.what == "the proxy volume of " + proxy.name).Select(user => user.point));
         }
 
         // The ground filed as a room (a yard under a zone): a street area makes it open ground, wherever it lies.
@@ -457,7 +571,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.Greater(outdoor.NavMeshTriangles, 0);
                 Assert.IsTrue(run.Result.Layout.Notes.Any(note => note.Contains("built from the colliders")), string.Join("\n", run.Result.Layout.Notes));
                 Assert.IsTrue(outdoor.Surface.Seeded);
-                Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.position.y > hut.max.y), "The hut's roof is a piece of its own");
+                Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.position.y > hut.max.y && !candidate.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)),
+                    "The hut's roof is a piece of its own");
             }
             // Dropped again: the scene keeps no NavMesh of the run.
             Assert.AreEqual(0, ProbeNavMeshCapture.Capture(new Bounds(_ground.transform.position, Vector3.one * 40f)).Count);
@@ -502,11 +617,12 @@ namespace SashaRX.UnityMeshLab.Tests
 
         private static ProbeRunSettings Settings() => new ProbeRunSettings { Margin = .3f, ProxyMaxSize = 0f };
 
-        private static void Pump(ProbeRun run)
+        private static void Pump(ProbeRun run, System.Action afterStep = null)
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
             while (run.Advance())
             {
+                afterStep?.Invoke();
                 Assert.Less(watch.Elapsed.TotalSeconds, 300.0, "the run did not finish: " + run.Stage);
                 Thread.Sleep(1);
             }

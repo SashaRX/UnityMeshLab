@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
@@ -244,7 +245,7 @@ namespace SashaRX.UnityMeshLab
         };
         private static readonly (string stage, float share)[] OpenSpaceStages =
         {
-            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("probes where", .7f), ("measuring the light", .75f), ("checking", .78f), ("adding probes", .82f), ("taking out", .88f), ("links", .9f),
+            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("probes where", .7f), ("measuring the light", .75f), ("laying the shell", .76f), ("checking", .78f), ("adding probes", .82f), ("taking out", .88f), ("links", .9f),
         };
 
         internal static float StageShare(string stage, bool openSpace)
@@ -592,7 +593,8 @@ namespace SashaRX.UnityMeshLab
                 report.Notes.Add("Nothing seen in the region but colliders: the open space is not checked.");
                 yield break;
             }
-            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, _roomProbes, _cancel.Token);
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, _roomProbes, _cancel.Token,
+                settings.CheckProbeUsers ? ProbeUsers(_scene, surface.Region, _rules) : null);
             foreach (string step in optimizer.Run(candidates))
                 yield return step;
             var last = optimizer.Curve[optimizer.Curve.Count - 1];
@@ -602,6 +604,76 @@ namespace SashaRX.UnityMeshLab
             report.MaxLeak = optimizer.Places.Count > 0 ? optimizer.Places.Max(place => place.leak) : 0f;
             report.MeanLeak = optimizer.Places.Count > 0 ? optimizer.Places.Average(place => place.leak) : 0f;
             report.Notes.Add(OptimizerNote(optimizer, settings, _roomProbes.Length));
+        }
+
+        // Off and CustomProvided (its own SH) take nothing from the scene's probes.
+        internal static bool UsesSpatialProbes(LightProbeUsage usage) =>
+            usage == LightProbeUsage.BlendProbes || usage == LightProbeUsage.UseProxyVolume;
+
+        // The objects of a scene lit by spatial probes inside a box: on and not baked into the lightmaps
+        // (no Contribute GI, or Receive GI from the probes). Each by its anchor or its bounds' middle; an object
+        // lit through a Light Probe Proxy Volume by the volume's corners and middle. Over the box's footprint at any height (a
+        // sign high on a pole). Left out as the scene's capture leaves them: probe tooling, the hand-placed probes' root, an
+        // Exclude area's objects and points in its boxes.
+        internal static List<(Vector3 point, string what)> ProbeUsers(Scene scene, ProbeBox box, ProbeSceneRules rules)
+        {
+            var users = new List<(Vector3, string)>();
+            var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
+            var areas = rules.Areas;
+            bool Over(Bounds bounds) => bounds.max.x >= box.min.x - 2f && bounds.min.x <= box.max.x + 2f && bounds.max.z >= box.min.z - 2f && bounds.min.z <= box.max.z + 2f;
+            foreach (var renderer in scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Renderer>(false)))
+            {
+                var usage = renderer.lightProbeUsage;
+                if (!renderer.enabled || !UsesSpatialProbes(usage) || !Over(renderer.bounds))
+                    continue;
+                var transform = renderer.transform;
+                if (reference != null && transform.IsChildOf(reference) || rules.IsIgnored(transform) || areas != null && areas.IsExcluded(transform))
+                    continue;
+                // Only a mesh renderer is lightmapped: a skinned or particle one takes the probes whatever its static flags.
+                bool baked = renderer is MeshRenderer mesh && mesh.receiveGI != ReceiveGI.LightProbes
+                    && GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
+                if (baked)
+                    continue;
+                if (usage == LightProbeUsage.UseProxyVolume)
+                {
+                    var volume = renderer.lightProbeProxyVolumeOverride != null ? renderer.lightProbeProxyVolumeOverride.GetComponent<LightProbeProxyVolume>()
+                        : renderer.GetComponent<LightProbeProxyVolume>();
+                    if (volume != null)
+                    {
+                        var bounds = ProxyBounds(volume, renderer);
+                        for (int i = 0; i < 8; i++)
+                            users.Add((new Vector3((i & 1) == 0 ? bounds.min.x : bounds.max.x, (i & 2) == 0 ? bounds.min.y : bounds.max.y,
+                                (i & 4) == 0 ? bounds.min.z : bounds.max.z), $"the proxy volume of {renderer.name}"));
+                        users.Add((bounds.center, $"the proxy volume of {renderer.name}"));
+                        continue;
+                    }
+                }
+                users.Add((renderer.probeAnchor != null ? renderer.probeAnchor.position : renderer.bounds.center, renderer.name));
+            }
+            // Objects of one place are one point; none in an Exclude area's box.
+            var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), .5f);
+            return users.Where(user =>
+            {
+                if (areas != null && areas.InExcludedBox(user.Item1) || kept.Near(user.Item1))
+                    return false;
+                kept.Add(user.Item1);
+                return true;
+            }).ToList();
+        }
+
+        // A Light Probe Proxy Volume's box in the world, worked out from its settings: boundsGlobal is filled only once the
+        // volume has been rendered. Custom: its origin and size in its own space (the eight corners' box); automatic: the
+        // renderer's bounds.
+        internal static Bounds ProxyBounds(LightProbeProxyVolume volume, Renderer renderer)
+        {
+            if (volume.boundingBoxMode != LightProbeProxyVolume.BoundingBoxMode.Custom)
+                return renderer.bounds;
+            var transform = volume.transform;
+            var half = volume.sizeCustom * .5f;
+            var box = new Bounds(transform.TransformPoint(volume.originCustom), Vector3.zero);
+            for (int i = 0; i < 8; i++)
+                box.Encapsulate(transform.TransformPoint(volume.originCustom + new Vector3((i & 1) == 0 ? -half.x : half.x, (i & 2) == 0 ? -half.y : half.y, (i & 4) == 0 ? -half.z : half.z)));
+            return box;
         }
 
         internal static string OptimizerNote(ProbeOutdoorOptimizer optimizer, ProbeOutdoorSettings settings, int rooms)
@@ -617,6 +689,8 @@ namespace SashaRX.UnityMeshLab
                 + $"{last.SkyBad}, light from behind a wall {last.Leaking}, outside the probes {last.Outside} (at the start {first.Outside}); mean error of the sun "
                 + $"{last.SunMean:0.000}, of the sky {last.SkyMean:0.000}."
                 + (optimizer.Removed > 0 ? $" Taken out as no place needed them: {optimizer.Removed}." : "")
+                + (optimizer.EnvelopeProbes > 0 ? $" A shell over the level's outer bounds, {settings.EnvelopeSpacing:0} m apart over the player's places and up to {settings.EnvelopeFarSpacing:0} m away from them, low at its sides and {settings.EnvelopeMargin:0.#} m over the highest place: {optimizer.EnvelopeProbes} probes." : "")
+                + (optimizer.Users > 0 ? $" Objects lit by the probes checked: {optimizer.Users} points, outside the probes {Math.Max(0, optimizer.UsersOutsideFirst)} → {optimizer.UsersOutside}, probes added by them {optimizer.UsersAdded}." : "")
                 + (optimizer.Duplicates > 0 ? $" Duplicates taken out: {optimizer.Duplicates}." : "")
                 + (optimizer.OverBudget > 0 ? $" The start had {optimizer.OverBudget} probes over the budget of {settings.MaxProbes}: taken out, the open ground's first." : "");
         }
