@@ -516,9 +516,9 @@ namespace SashaRX.UnityMeshLab
                     var existingHeights = new float[existingLods];
                     for (int i = 0; i < existingLods; i++) existingHeights[i] = newLods[i].screenRelativeTransitionHeight;
                     var heights = LodGroupUtility.AppendedTransitions(existingHeights, cullHeight, appendedLods);
-                    for (int i = 0; i < newLods.Count; i++)
-                        if (newLods[i].screenRelativeTransitionHeight != heights[i])
-                            newLods[i] = new LOD(heights[i], newLods[i].renderers) { fadeTransitionWidth = newLods[i].fadeTransitionWidth };
+                    // Levels before the one that was last keep their heights: only its and the appended ones change.
+                    for (int i = Mathf.Max(0, existingLods - 1); i < newLods.Count; i++)
+                        newLods[i] = new LOD(heights[i], newLods[i].renderers) { fadeTransitionWidth = newLods[i].fadeTransitionWidth };
                 }
                 ctx.LodGroup = LodGroupUtility.Rebuild(ctx.LodGroup.gameObject, newLods.ToArray());
                 AssetDatabase.SaveAssets();

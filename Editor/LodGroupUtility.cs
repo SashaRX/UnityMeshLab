@@ -333,24 +333,22 @@ namespace SashaRX.UnityMeshLab
             foreach (var go in ctx.GeneratedLodObjects)
                 if (go != null) generatedSet.Add(go);
             if (generatedSet.Count == 0) return;
-            var cleanedLods = new List<LOD>();
             var lods = ctx.LodGroup.GetLODs();
             var heights = new float[lods.Length];
             var kept = new bool[lods.Length];
+            var remaining = new List<Renderer>[lods.Length];
             for (int i = 0; i < lods.Length; i++)
             {
-                var lod = lods[i];
-                heights[i] = lod.screenRelativeTransitionHeight;
-                var remaining = RemainingLodRenderers(lod, generatedSet);
-                kept[i] = remaining.Count > 0;
-                if (kept[i])
-                    cleanedLods.Add(new LOD(lod.screenRelativeTransitionHeight, remaining.ToArray()) { fadeTransitionWidth = lod.fadeTransitionWidth });
+                heights[i] = lods[i].screenRelativeTransitionHeight;
+                remaining[i] = RemainingLodRenderers(lods[i], generatedSet);
+                kept[i] = remaining[i].Count > 0;
             }
             // The last level's height is where the model is culled: it stays with the group.
             var keptHeights = TransitionsAfterRemoval(heights, kept);
-            for (int i = 0; i < cleanedLods.Count; i++)
-                if (cleanedLods[i].screenRelativeTransitionHeight != keptHeights[i])
-                    cleanedLods[i] = new LOD(keptHeights[i], cleanedLods[i].renderers) { fadeTransitionWidth = cleanedLods[i].fadeTransitionWidth };
+            var cleanedLods = new List<LOD>();
+            for (int i = 0; i < lods.Length; i++)
+                if (kept[i])
+                    cleanedLods.Add(new LOD(keptHeights[cleanedLods.Count], remaining[i].ToArray()) { fadeTransitionWidth = lods[i].fadeTransitionWidth });
             Undo.RecordObject(ctx.LodGroup, "Clear Generated LODs");
             ctx.LodGroup.SetLODs(cleanedLods.ToArray());
             if (PrefabUtility.IsPartOfPrefabInstance(ctx.LodGroup))
