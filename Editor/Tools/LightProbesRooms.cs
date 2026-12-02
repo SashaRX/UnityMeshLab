@@ -18,6 +18,8 @@ namespace SashaRX.UnityMeshLab
         Dictionary<string, ProbeRoomEntry> roomsByPath = new Dictionary<string, ProbeRoomEntry>();
         // Rooms whose result probes are marked in the Scene view after a click (the result has no multi-selection of its own).
         readonly HashSet<string> markedRooms = new HashSet<string>();
+        ProbeZoneKeys roomKeys;
+        Func<string, Vector3, string> resolveRoom;
         Dictionary<string, ProbeRoomStat> roomStats;
         (object draft, int draftVersion, object result, object problems, object draftProblems) roomStatsKey;
 
@@ -34,27 +36,9 @@ namespace SashaRX.UnityMeshLab
             var entries = new List<(string path, Transform room, Bounds box, string key)>();
             for (int i = 0; i < boxes.Count; i++)
                 entries.Add((string.Join("/", chains[i].Select(part => ProbeZoneTree.Escape(part.identity))), boxes[i].zone, boxes[i].bounds, keys[i]));
-            roomsByPath = ProbeRoomEntry.Index(entries);
+            roomsByPath = ProbeRoomEntry.Index(entries, resolveRoom);
             roomStats = null;
             reboundDraft = null;
-        }
-
-        // A tick saved before rooms had keys names a room: it ticked every room of that name, and so it ticks each of them.
-        internal static void RebindTicks(List<string> ticks, ICollection<string> keys)
-        {
-            for (int i = ticks.Count - 1; i >= 0; i--)
-            {
-                string ticked = ticks[i];
-                if (keys.Contains(ticked))
-                    continue;
-                string name = ProbeZoneKeys.NameOf(ticked);
-                var named = keys.Where(key => ProbeZoneKeys.NameOf(key) == name).OrderBy(key => key, StringComparer.Ordinal).ToList();
-                if (named.Count == 0)
-                    continue;
-                ticks.RemoveAt(i);
-                foreach (string key in named.Where(key => !ticks.Contains(key)))
-                    ticks.Add(key);
-            }
         }
 
         // The draft and room list the draft's rooms were last filed against (RebindDraftRooms).
@@ -70,12 +54,11 @@ namespace SashaRX.UnityMeshLab
             if (reboundDraft.HasValue && reboundDraft.Value.draft == draft && reboundDraft.Value.rooms == roomsByPath)
                 return;
             reboundDraft = (draft, roomsByPath);
-            var rooms = roomsByPath.Values.Select(room => (room.Key, room.Box)).ToList();
-            if (!ProbeDraft.NeedsRebind(draft.probes, rooms))
+            if (!ProbeDraft.NeedsRebind(draft.probes, roomKeys))
                 return;
             string copy = draft.KeepCopy(".before-room-keys");
             Undo.RecordObject(draft, "File the draft's probes under their rooms");
-            int changed = draft.RebindZones(rooms, out int undecided);
+            int changed = draft.RebindZones(roomKeys, zones, out int undecided);
             if (changed > 0)
                 DraftChanged();
             var message = new List<string>();
@@ -85,7 +68,7 @@ namespace SashaRX.UnityMeshLab
             // The probes left undecided are told once per draft, not at every reading of the room list.
             if (undecided > 0 && toldUndecided.Add(draft))
                 message.Add($"{MeshValidation.Plural(undecided, Probe, Probes)} stand between rooms of one name or under a room the scene does not have: "
-                    + "they keep their room's name and count in the room whose box holds them");
+                    + "their stored room is kept until it can be identified");
             if (message.Count > 0)
                 SetDraftMessage(string.Join("; ", message) + ".", false);
         }
@@ -188,7 +171,8 @@ namespace SashaRX.UnityMeshLab
 
             int reference = zoneReference != null && zoneReference.TryGetValue(zone, out int count) ? count : 0;
             // A room whose name another room shares says where it is.
-            string where = room != null && !room.Unique && room.Key.Contains("/") ? room.Key.Substring(0, room.Key.LastIndexOf('/')) : null;
+            string where = room != null && !room.Unique && node.label.Length > node.name.Length
+                ? node.label.Substring(0, node.label.Length - node.name.Length - 1) : null;
             string label = (where != null ? $"{node.name} · {where}" : node.name) + (reference > 0 ? $" ({reference} by hand)" : "");
             bool marked = markedRooms.Contains(node.path) || room != null && ShowsDraft && RoomSelected(room);
             var e = Event.current;
