@@ -66,8 +66,12 @@ namespace SashaRX.UnityMeshLab
                 {
                     string numbered = "[room " + entry.ordinal + "]/" + entry.path;
                     key = numbered;
-                    for (int tildes = 1; !reserved.Add(key); tildes++)
+                    int tildes = 0;
+                    while (!reserved.Add(key))
+                    {
+                        tildes++;
                         key = new string('~', tildes) + numbered;
+                    }
                 }
                 index.keys.Add(entry.zone, key);
                 index.names.Add(key, entry.zone.name);
