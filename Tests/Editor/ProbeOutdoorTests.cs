@@ -537,6 +537,27 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(tops.All(a => tops.All(b => a == b || (a - b).magnitude >= settings.EnvelopeSpacing - .01f)));
         }
 
+        // An object lit by the probes off the NavMesh (a sign high on a pole, past the ground): the check puts a probe by it.
+        [Test]
+        public void AnObjectLitByTheProbesOffTheNavMeshGetsAProbeByIt()
+        {
+            var settings = new ProbeOutdoorSettings { Envelope = false, MaxRounds = 4 };
+            var scene = Ground(out _);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            var candidates = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _);
+            var sign = new Vector3(20f, 9f, 20f);
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None,
+                new[] { (sign, "Sign_Test") });
+            foreach (string _ in optimizer.Run(candidates)) { }
+            Assert.AreEqual(1, optimizer.Users);
+            Assert.AreEqual(1, optimizer.UsersOutsideFirst, "9 m up, over the probes");
+            Assert.AreEqual(0, optimizer.UsersOutside, "inside after the check");
+            Assert.IsTrue(candidates.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.reason.Contains("Sign_Test was outside the probes")));
+            Assert.AreEqual(optimizer.Places.Count - 1, optimizer.Curve[optimizer.Curve.Count - 1].Places, "the ground's counts leave it out");
+        }
+
         [Test]
         public void TheSkyIsSeenWholeOnOpenGroundAndLessByAWall()
         {

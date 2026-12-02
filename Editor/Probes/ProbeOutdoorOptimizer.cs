@@ -31,8 +31,10 @@ namespace SashaRX.UnityMeshLab
         internal sealed class Place
         {
             public Vector3 position;
+            // -1: no place of the ground; an object lit by the probes (user), checked for being inside them only.
             public int span;
             public float sun, sky;
+            public string user;
             // Of the last measure.
             public bool inside;
             public float sunError, skyError, leak, score;
@@ -54,14 +56,25 @@ namespace SashaRX.UnityMeshLab
         public List<Place> Places { get; private set; } = new List<Place>();
         public List<Quality> Curve { get; } = new List<Quality>();
         public int Removed { get; private set; }
+        // Objects lit by the probes (ProbeRun.ProbeUsers): outside the probes at the first measure and at the last, probes added near them.
+        public int UsersOutsideFirst { get; private set; } = -1;
+        public int UsersOutside { get; private set; }
+        public int UsersAdded { get; private set; }
+        public int Users => Places.Count(place => place.user != null);
         public int Duplicates { get; private set; }
 
         // sources: as the geometry's triangles name them (null: every triangle casts shadows and is a wall).
         public ProbeOutdoorSurface Surface => _surface;
 
+        private readonly (Vector3 point, string what)[] _users;
+
+        // users: the objects lit by the probes, anywhere in the level's volume, on or off the NavMesh: each must be inside
+        // the probes (its anchor or its bounds' middle, a proxy volume's corners).
         public ProbeOutdoorOptimizer(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
-            ProbeOutdoorSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms, CancellationToken cancel)
+            ProbeOutdoorSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms, CancellationToken cancel,
+            IEnumerable<(Vector3 point, string what)> users = null)
         {
+            _users = (users ?? Enumerable.Empty<(Vector3, string)>()).ToArray();
             _surface = surface;
             _geometry = geometry;
             _settings = settings;
@@ -114,6 +127,8 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 Places.Add(new Place { position = point, span = span, sun = _sun ? body.Average(offset => Sun(point + offset)) : 1f, sky = Sky(point) });
             }
+            foreach (var (point, what) in _users)
+                Places.Add(new Place { position = point, span = -1, user = what, sun = 1f, sky = 1f });
         }
 
         // Every place against the probes (with the rooms'); the places get their errors, the quality is returned.
@@ -146,7 +161,7 @@ namespace SashaRX.UnityMeshLab
 
         private Quality Evaluate(int own, int all, int[] indices, Vector3[] positions)
         {
-            var quality = new Quality { Probes = own, Places = Places.Count };
+            var quality = new Quality { Probes = own, Places = Places.Count - Users };
             if (all < 4 || indices == null)
             {
                 foreach (var place in Places)
@@ -160,12 +175,19 @@ namespace SashaRX.UnityMeshLab
             quality.Tetrahedra = indices.Length / 4;
             var lookup = Lookup(indices, positions);
             double sunSum = 0, skySum = 0;
+            int usersOutside = 0;
             for (int i = 0; i < Places.Count; i++)
             {
                 if ((i & 0xFF) == 0)
                     _cancel.ThrowIfCancellationRequested();
                 var place = Places[i];
                 MeasurePlace(place, indices, positions, lookup);
+                if (place.user != null)
+                {
+                    place.score = place.inside ? 0f : float.PositiveInfinity;
+                    usersOutside += place.inside ? 0 : 1;
+                    continue;
+                }
                 if (!place.inside)
                 {
                     quality.Outside++;
@@ -179,7 +201,11 @@ namespace SashaRX.UnityMeshLab
                 if (place.leak > _settings.LeakTolerance) quality.Leaking++;
                 if (place.score > 1f) quality.Bad++;
             }
-            int inside = Places.Count - quality.Outside;
+            UsersOutside = usersOutside;
+            if (UsersOutsideFirst < 0)
+                UsersOutsideFirst = usersOutside;
+            quality.Places = Places.Count - Users;
+            int inside = quality.Places - quality.Outside;
             quality.SunMean = inside > 0 ? (float)(sunSum / inside) : 0f;
             quality.SkyMean = inside > 0 ? (float)(skySum / inside) : 0f;
             return quality;
@@ -382,7 +408,7 @@ namespace SashaRX.UnityMeshLab
         {
             var now = Curve[Curve.Count - 1];
             // A place outside the probes takes whatever the hull's face gives it: none is left while a round can add.
-            if ((now.Bad == 0 || now.BadShare <= _settings.TargetBadShare) && now.Outside == 0)
+            if ((now.Bad == 0 || now.BadShare <= _settings.TargetBadShare) && now.Outside == 0 && UsersOutside == 0)
                 return false;
             if (_settings.MaxProbes > 0 && now.Probes >= _settings.MaxProbes)
                 return false;
@@ -400,7 +426,8 @@ namespace SashaRX.UnityMeshLab
         // sun's shadow, one pair on each side of it. None closer than DuplicateDistance to a probe there already.
         private int Add(List<ProbeCandidate> candidates)
         {
-            var failing = Places.Where(place => place.score > 1f).OrderByDescending(place => place.inside ? place.score : float.MaxValue).ToList();
+            int nearUsers = AddNearUsers(candidates);
+            var failing = Places.Where(place => place.score > 1f && place.user == null).OrderByDescending(place => place.inside ? place.score : float.MaxValue).ToList();
             var wanted = new List<(int span, bool outside, float leak)>();
             var cause = new Dictionary<int, string>();
             foreach (var place in failing)
@@ -434,6 +461,45 @@ namespace SashaRX.UnityMeshLab
                 existing.Add(probe.position);
                 added++;
             }
+            return added + nearUsers;
+        }
+
+        // A probe by each object lit by the probes that is outside them: the first free place a little past it, away from the
+        // region's middle (so the probes' hull grows over it), else above, below or beside it. The number added.
+        private int AddNearUsers(List<ProbeCandidate> candidates)
+        {
+            var outside = Places.Where(place => place.user != null && !place.inside).ToList();
+            if (outside.Count == 0)
+                return 0;
+            var existing = new SpatialSet(Positions(candidates).Concat(_rooms), Mathf.Max(_settings.DuplicateDistance, 1f));
+            var middle = Places.Where(place => place.user == null).Select(place => place.position).DefaultIfEmpty(Vector3.zero).Aggregate((sum, p) => sum + p)
+                / Math.Max(1, Places.Count(place => place.user == null));
+            int added = 0;
+            foreach (var place in outside)
+            {
+                if (existing.Near(place.position))
+                    continue;
+                var away = place.position - middle;
+                away.y = 0f;
+                away = away.sqrMagnitude > 1e-4f ? away.normalized : Vector3.forward;
+                var directions = new[] { away, Vector3.up, Vector3.down, Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
+                foreach (float distance in new[] { .75f, 1.5f, 3f })
+                {
+                    var spot = directions.Select(direction => place.position + direction * distance)
+                        .FirstOrDefault(point => _geometry == null || _geometry.IsFree(point, _settings.MinClearance));
+                    if (spot == default)
+                        continue;
+                    candidates.Add(new ProbeCandidate
+                    {
+                        position = spot, found = spot, purpose = ProbeCandidatePurpose.OutdoorHigh, status = ProbeCandidateStatus.Accepted,
+                        reason = ProbeOutdoorPlacement.RepairPrefix + $"{place.user} was outside the probes",
+                    });
+                    existing.Add(spot);
+                    added++;
+                    break;
+                }
+            }
+            UsersAdded += added;
             return added;
         }
 

@@ -112,6 +112,9 @@ namespace SashaRX.UnityMeshLab
         // distance from the player's places: EnvelopeSpacing over them, EnvelopeGrowth more for each metre away, at most
         // EnvelopeFarSpacing.
         public bool Envelope = true;
+        // The objects lit by the probes (dynamic ones, and static ones that take their GI from the probes) are checked too,
+        // on or off the NavMesh: each inside the probes, a probe added by one that is not.
+        public bool CheckProbeUsers = true;
         public float EnvelopeSpacing = 12f;
         public float EnvelopeFarSpacing = 48f;
         public float EnvelopeGrowth = .5f;
