@@ -486,6 +486,9 @@ namespace SashaRX.UnityMeshLab
                     EditorGUILayout.LabelField(
                         $"  LOD{r.lodLevel}: {r.meshName} — {r.simplifiedTris:N0} tris ({pct:F0}%){warn}",
                         EditorStyles.miniLabel);
+                    if (NearlyUnreduced(r.actualRatio, r.targetRatio))
+                        EditorGUILayout.HelpBox($"LOD{r.lodLevel} kept {r.actualRatio:P0} of its source's triangles: it is nearly the same mesh as the source, at its cost. " +
+                            "The note under this level says what held the reduction; Preserve Hard Edges keeps every triangle on a normal crease.", MessageType.Warning);
                     EditorGUILayout.LabelField(
                         $"      target ≈ {r.targetTris:N0} tris ({r.targetRatio:P1}), got {r.actualRatio:P1}",
                         EditorStyles.miniLabel);
@@ -535,12 +538,18 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.Space(4);
             var bgClear = GUI.backgroundColor;
             GUI.backgroundColor = new Color(.9f, .3f, .3f);
-            string clearLabel = lastResults.Count > 0 ? "Clear Results" : "Clear Generated LODs";
-            if (GUILayout.Button(clearLabel, GUILayout.Height(20)))
+            // One label: with a report shown this read "Clear Results" and still deleted the levels.
+            if (GUILayout.Button(new GUIContent("Delete Generated LODs", "Removes the levels this tab generated from the LODGroup and destroys their objects and meshes (Undo brings them back). The report goes with them."), GUILayout.Height(20)))
                 ClearGeneratedLods();
             GUI.backgroundColor = bgClear;
         }
 
+
+        /// <summary>
+        /// A level asked to be well below its source that kept nearly all of it: the reducer
+        /// returned the source, or was held to it. A target of 90% or more is not such a level.
+        /// </summary>
+        internal static bool NearlyUnreduced(float actualRatio, float targetRatio) => actualRatio >= .95f && targetRatio < .9f;
 
         internal void ClearGeneratedLods()
         {
