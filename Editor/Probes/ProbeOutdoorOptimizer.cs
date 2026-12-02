@@ -780,7 +780,8 @@ namespace SashaRX.UnityMeshLab
                         probe.status = ProbeCandidateStatus.Rejected;
                     }
                 var removed = new HashSet<List<ProbeCandidate>>(picked);
-                for (int pass = 0; ; pass++)
+                int pass = 0;
+                while (true)
                 {
                     foreach (string step in MeasureSteps(Positions(candidates), stage, _ => { }))
                         yield return step;
@@ -822,6 +823,7 @@ namespace SashaRX.UnityMeshLab
                         foreach (var probe in unit)
                             probe.status = ProbeCandidateStatus.Accepted;
                     }
+                    pass++;
                 }
                 foreach (var unit in removed)
                 {
@@ -848,7 +850,10 @@ namespace SashaRX.UnityMeshLab
                 foreach (var probe in column.OrderBy(probe => probe.position.y))
                 {
                     if (unit == null || probe.position.y - last > gap)
-                        units.Add(unit = new List<ProbeCandidate>());
+                    {
+                        unit = new List<ProbeCandidate>();
+                        units.Add(unit);
+                    }
                     unit.Add(probe);
                     last = probe.position.y;
                 }
