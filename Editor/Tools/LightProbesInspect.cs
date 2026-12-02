@@ -115,7 +115,7 @@ namespace SashaRX.UnityMeshLab
                 return result.Accepted.Select(candidate => candidate.position).ToList();
             }
             what = "the scene's Light Probe Groups";
-            return Object.FindObjectsByType<LightProbeGroup>(FindObjectsInactive.Exclude, FindObjectsSortMode.None)
+            return Object.FindObjectsByType<LightProbeGroup>(FindObjectsSortMode.None)
                 .Where(group => group.isActiveAndEnabled)
                 .SelectMany(group => group.probePositions.Select(position => group.transform.TransformPoint(position))).ToList();
         }
