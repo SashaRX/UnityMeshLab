@@ -11,16 +11,19 @@ hint, and dedup then allowed the share because every claimant was hint-matched
 (`Dedup: src37 shared by 2 cross-LOD hint-matched targets — allowed`, the
 `POST-DEDUP DUPLICATE` lines of the user's log).
 
-Change: a hint whose source another target on this LOD already claimed is not
-taken; the target is matched by its surface like any other, and dedup decides
-from there (non-overlapping UV0 fragments still share, overlapping ones are
-evicted and matched again). The dedup exception for hint-only shares can no
-longer be reached and is removed.
+Change: a hint whose source a target overlapping this one in UV0 already
+claimed on this LOD is not taken; the target is matched by its surface like any
+other, and dedup decides from there. Fragments of one chart that are disjoint in
+UV0 (polygon deletion splitting it) still take the same hint, as dedup lets them
+share a source; refusing them too would send a fragment that decimation moved
+toward another surface to that surface's chart (review of #466). The dedup
+exception for hint-only shares can no longer be reached and is removed.
 
 Same run on DESKTOP-SASHA, forward only, on top of the post-pack clearance fix:
 Frame LOD2 cross-shell overlap 7181 → 940 px; four of six `POST-DEDUP DUPLICATE`
 sources gone (the remaining two are merged shells sharing a source that folds
-over its own UV0, unchanged). LOD0 and LOD1 unchanged. The rest of LOD2 is two
+over its own UV0, unchanged). LOD0 and LOD1 unchanged. The same numbers
+with the UV0-overlap condition. The rest of LOD2 is two
 big LOD2 triangles of the frame face crossing in UV2 (471 and 438 px), not a
 matching problem. Furniture corpus not run.
 
