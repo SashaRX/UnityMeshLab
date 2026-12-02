@@ -422,6 +422,14 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.DoesNotContain(users, "Excluded_UserTest");
             CollectionAssert.DoesNotContain(users, "Reference_UserTest");
             CollectionAssert.DoesNotContain(users, "Custom_UserTest", "its probe data is its own");
+            // A skinned renderer marked Contribute GI is no lightmapped one: it takes the probes.
+            var skinned = Track(new GameObject("Skinned_UserTest"));
+            skinned.transform.position = origin + new Vector3(6f, 1f, 6f);
+            var skin = skinned.AddComponent<SkinnedMeshRenderer>();
+            skin.sharedMesh = Track(new Mesh { name = "Skinned_UserTest", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } });
+            skin.localBounds = new Bounds(Vector3.zero, Vector3.one);
+            UnityEditor.GameObjectUtility.SetStaticEditorFlags(skinned, UnityEditor.StaticEditorFlags.ContributeGI);
+            CollectionAssert.Contains(ProbeRun.ProbeUsers(scene, box, rules).Select(user => user.what).ToList(), "Skinned_UserTest");
         }
 
         [Test]
@@ -457,7 +465,9 @@ namespace SashaRX.UnityMeshLab.Tests
             volume.boundingBoxMode = LightProbeProxyVolume.BoundingBoxMode.Custom;
             volume.originCustom = -Vector3.one * 2f;
             volume.sizeCustom = Vector3.one * 4f;
-            var bounds = volume.boundsGlobal;
+            // boundsGlobal is filled only once the volume renders: the box from its own settings.
+            var bounds = new Bounds(proxy.transform.TransformPoint(volume.originCustom), Vector3.Scale(proxy.transform.lossyScale, volume.sizeCustom));
+            Assert.AreEqual(bounds.center, ProbeRun.ProxyBounds(volume, proxy).center);
             var expected = new List<Vector3> { bounds.center };
             foreach (float x in new[] { bounds.min.x, bounds.max.x })
                 foreach (float y in new[] { bounds.min.y, bounds.max.y })

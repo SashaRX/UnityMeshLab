@@ -629,8 +629,9 @@ namespace SashaRX.UnityMeshLab
                 var transform = renderer.transform;
                 if (reference != null && transform.IsChildOf(reference) || rules.IsIgnored(transform) || areas != null && areas.IsExcluded(transform))
                     continue;
-                bool baked = GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI)
-                    && !(renderer is MeshRenderer mesh && mesh.receiveGI == ReceiveGI.LightProbes);
+                // Only a mesh renderer is lightmapped: a skinned or particle one takes the probes whatever its static flags.
+                bool baked = renderer is MeshRenderer mesh && mesh.receiveGI != ReceiveGI.LightProbes
+                    && GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
                 if (baked)
                     continue;
                 if (usage == LightProbeUsage.UseProxyVolume)
@@ -639,7 +640,7 @@ namespace SashaRX.UnityMeshLab
                         : renderer.GetComponent<LightProbeProxyVolume>();
                     if (volume != null)
                     {
-                        var bounds = volume.boundsGlobal;
+                        var bounds = ProxyBounds(volume, renderer);
                         for (int i = 0; i < 8; i++)
                             users.Add((new Vector3((i & 1) == 0 ? bounds.min.x : bounds.max.x, (i & 2) == 0 ? bounds.min.y : bounds.max.y,
                                 (i & 4) == 0 ? bounds.min.z : bounds.max.z), $"the proxy volume of {renderer.name}"));
@@ -658,6 +659,21 @@ namespace SashaRX.UnityMeshLab
                 kept.Add(user.Item1);
                 return true;
             }).ToList();
+        }
+
+        // A Light Probe Proxy Volume's box in the world, worked out from its settings: boundsGlobal is filled only once the
+        // volume has been rendered. Custom: its origin and size in its own space (the eight corners' box); automatic: the
+        // renderer's bounds.
+        internal static Bounds ProxyBounds(LightProbeProxyVolume volume, Renderer renderer)
+        {
+            if (volume.boundingBoxMode != LightProbeProxyVolume.BoundingBoxMode.Custom)
+                return renderer.bounds;
+            var transform = volume.transform;
+            var half = volume.sizeCustom * .5f;
+            var box = new Bounds(transform.TransformPoint(volume.originCustom), Vector3.zero);
+            for (int i = 0; i < 8; i++)
+                box.Encapsulate(transform.TransformPoint(volume.originCustom + new Vector3((i & 1) == 0 ? -half.x : half.x, (i & 2) == 0 ? -half.y : half.y, (i & 4) == 0 ? -half.z : half.z)));
+            return box;
         }
 
         internal static string OptimizerNote(ProbeOutdoorOptimizer optimizer, ProbeOutdoorSettings settings, int rooms)
