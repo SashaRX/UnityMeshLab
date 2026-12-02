@@ -66,6 +66,32 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(LodGenerationTool.NearlyUnreduced(.96f, .95f), "A level asked to keep 95% is not a failed reduction.");
         }
 
+        [Test]
+        public void ALevelIsSizedAtTheHeightOfTheLevelBeforeItInTheGroupTheRunEndsWith()
+        {
+            // LOD0 at 0.25 and LOD1 at 0.01, one level appended: LOD2 starts to show at LOD1's new
+            // height, 0.125, not at the 0.01 LOD1 had while it was the last level.
+            var existing = new System.Collections.Generic.List<LOD> { new LOD(.25f, null), new LOD(.01f, null) };
+            var planned = LodPipelineOps.PlannedTransitions(existing, .01f, 2, 1);
+            AssertHeights(new[] { .25f, .125f, .01f }, planned);
+            Assert.AreEqual(.125f, LodPipelineOps.EntryHeight(planned, 2), 1e-6f);
+            Assert.AreEqual(.25f, LodPipelineOps.EntryHeight(planned, 1), 1e-6f);
+            Assert.AreEqual(1f, LodPipelineOps.EntryHeight(planned, 0), "The first level shows at any size.");
+            // A run that replaces existing slots appends nothing: their heights stand.
+            AssertHeights(new[] { .25f, .01f }, LodPipelineOps.PlannedTransitions(existing, .01f, 1, 1));
+        }
+
+        [Test]
+        public void StoredRatiosAreTakenOnlyAsTheSlidersCanLeaveThem()
+        {
+            Assert.IsTrue(LodGenerationTool.ValidRatios(new[] { .5f, .25f, .1f, .05f }, 4));
+            Assert.IsFalse(LodGenerationTool.ValidRatios(null, 4));
+            Assert.IsFalse(LodGenerationTool.ValidRatios(new[] { .5f, .25f }, 4), "Another count.");
+            Assert.IsFalse(LodGenerationTool.ValidRatios(new[] { .5f, 0f, .1f, .05f }, 4));
+            Assert.IsFalse(LodGenerationTool.ValidRatios(new[] { .5f, float.NaN, .1f, .05f }, 4));
+            Assert.IsFalse(LodGenerationTool.ValidRatios(new[] { 1.5f, .25f, .1f, .05f }, 4));
+        }
+
         // The placement tests need Unity's transforms; they do not run outside the editor.
 
         static void AssertSamePlace(Transform expected, Transform actual)

@@ -159,6 +159,8 @@ namespace SashaRX.UnityMeshLab
                     catch (Exception ex) { UvtLog.Warn("[ReverseUV] Audit report not written: " + ex.Message); }
                 }
                 ClearReverseSummary();
+                // The preparation and the regrouping were awaited: publish only onto entries the context still holds.
+                ThrowIfDropped(groups.SelectMany(group => group));
                 int reportNode = 0;
                 for (int level = 0; level < groups.Count; ++level)
                     for (int node = 0; node < groups[level].Count; ++node)

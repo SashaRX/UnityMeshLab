@@ -158,6 +158,26 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, undecided);
         }
 
+        // An outside probe of an earlier draft's window names the room it was made for by name: it is filed under that room's key
+        // by the point it was made for, as its neighbour's probes are by their places.
+        [Test]
+        public void AnOutsideProbeOfAnEarlierDraftIsFiledUnderTheRoomItWasMadeFor()
+        {
+            var rooms = Rooms();
+            var draft = Track(ProbeDraft.Create("Assets/Scenes/Level.unity"));
+            var outside = Entry(null, rooms[1].box.max + new Vector3(0f, -1f, 1.5f));
+            outside.purpose = ProbeCandidatePurpose.WindowOutsideLow;
+            outside.sourceRoom = "Area_A";
+            outside.sourceRoomPoint = rooms[1].box.center;
+            draft.probes.Add(outside);
+
+            Assert.IsTrue(ProbeDraft.NeedsRebind(draft.probes, rooms));
+            Assert.AreEqual(1, draft.RebindZones(rooms, out int undecided));
+            Assert.AreEqual(0, undecided);
+            Assert.AreEqual("Building_East/Area_A", outside.sourceRoom);
+            Assert.IsFalse(ProbeDraft.NeedsRebind(draft.probes, rooms));
+        }
+
         // East's Area_A calculated alone into a draft whose probes still name their rooms: West keeps its probes, East's old ones
         // give way to the new ones, and no place gets two.
         [Test]
