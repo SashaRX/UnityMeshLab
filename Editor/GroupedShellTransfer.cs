@@ -1851,10 +1851,18 @@ namespace SashaRX.UnityMeshLab
                         if (aM != bM) return aM ? 1 : -1; // non-merged first
                         return a.avg3D.CompareTo(b.avg3D);
                     });
-                    for (int i = 1; i < claimants.Count; i++)
+                    // Only a claimant overlapping one already kept is evicted: a fragment
+                    // disjoint in UV0 from every kept one shares the source as above.
+                    var kept = new List<int>();
+                    foreach (var (tsi, _) in claimants)
                     {
-                        needsRematch.Add(claimants[i].tsi);
-                        dedupConflicts++;
+                        if (kept.Exists(k => CompareShellUvOverlap(tgtShells[tsi], tgtShells[k], tUv0, tgtTris)
+                                != ShellUvOverlap.None))
+                        {
+                            needsRematch.Add(tsi);
+                            dedupConflicts++;
+                        }
+                        else kept.Add(tsi);
                     }
                 }
 
