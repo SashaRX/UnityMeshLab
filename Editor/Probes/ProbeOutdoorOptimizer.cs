@@ -131,8 +131,6 @@ namespace SashaRX.UnityMeshLab
         // The places and their true light: the sun over a body's width (the middle and four points BodyRadius off).
         public void ReadPlaces()
         {
-            float r = _settings.BodyRadius;
-            var body = new[] { Vector3.zero, new Vector3(r, 0f, 0f), new Vector3(-r, 0f, 0f), new Vector3(0f, 0f, r), new Vector3(0f, 0f, -r) };
             Places = new List<Place>();
             foreach (var (point, span) in _surface.MeasurePoints(_settings))
             {
@@ -140,15 +138,7 @@ namespace SashaRX.UnityMeshLab
                     _cancel.ThrowIfCancellationRequested();
                 if (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
                     continue;
-                float sun = 1f, low = 1f, high = 1f;
-                if (_sun)
-                {
-                    var seen = body.Select(offset => Sun(point + offset)).ToArray();
-                    sun = seen.Average();
-                    low = seen.Min();
-                    high = seen.Max();
-                }
-                Places.Add(new Place { position = point, span = span, sun = sun, sunLow = low, sunHigh = high, sky = Sky(point) });
+                Places.Add(PlaceAt(point, span));
             }
             // Objects far under or over every place of the ground (a model parked out of sight) are not the player's: left out.
             float lowest = float.PositiveInfinity, highest = float.NegativeInfinity;
@@ -168,6 +158,40 @@ namespace SashaRX.UnityMeshLab
                 }
                 Places.Add(new Place { position = point, span = -1, user = what, sun = 1f, sunLow = 1f, sunHigh = 1f, sky = 1f });
             }
+        }
+
+        // One place of the player and its true light: the sun over a body's width (the middle and four points BodyRadius off).
+        internal Place PlaceAt(Vector3 point, int span)
+        {
+            float sun = 1f, low = 1f, high = 1f;
+            if (_sun)
+            {
+                float r = _settings.BodyRadius;
+                var seen = new[] { Vector3.zero, new Vector3(r, 0f, 0f), new Vector3(-r, 0f, 0f), new Vector3(0f, 0f, r), new Vector3(0f, 0f, -r) }
+                    .Select(offset => Sun(point + offset)).ToArray();
+                sun = seen.Average();
+                low = seen.Min();
+                high = seen.Max();
+            }
+            return new Place { position = point, span = span, sun = sun, sunLow = low, sunHigh = high, sky = Sky(point) };
+        }
+
+        // Points walked in order (round a corner, through a door), each against the probes (with the rooms') as a place is:
+        // its true light, the probes' blend, the weight from behind a wall. The level's places are left as they are.
+        internal List<Place> MeasureRoute(IReadOnlyList<Vector3> route, IReadOnlyCollection<Vector3> probes)
+        {
+            var places = route.Select(point => PlaceAt(point, -1)).ToList();
+            int all = Tetrahedralize(probes, out var indices, out var positions);
+            if (all < 4 || indices == null)
+            {
+                foreach (var place in places)
+                    place.score = float.PositiveInfinity;
+                return places;
+            }
+            var lookup = Lookup(indices, positions);
+            foreach (var place in places)
+                MeasurePlace(place, indices, positions, lookup);
+            return places;
         }
 
         // Every place against the probes (with the rooms'); the places get their errors, the quality is returned.
