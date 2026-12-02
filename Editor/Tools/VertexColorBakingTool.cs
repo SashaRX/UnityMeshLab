@@ -1941,25 +1941,35 @@ namespace SashaRX.UnityMeshLab
             bakedRawAO = seedRaw ?? new Dictionary<Mesh, float[]>();
             bakedFaceAreaAO = seedFace ?? new Dictionary<Mesh, float[]>();
 
-            foreach (var batch in batches)
+            try
             {
-                UvtLog.Info(
-                    $"[Vertex AO] CPU bake for LOD{batch.lodIndex} — targets={batch.targetMeshes.Count}, nearby={batch.renderableOccluderCount}, collision={batch.colliderOccluderCount}" +
-                    (batch.usedSidecarCollisionFallback ? ", sidecar collision fallback." : "."));
+                foreach (var batch in batches)
+                {
+                    UvtLog.Info(
+                        $"[Vertex AO] CPU bake for LOD{batch.lodIndex} — targets={batch.targetMeshes.Count}, nearby={batch.renderableOccluderCount}, collision={batch.colliderOccluderCount}" +
+                        (batch.usedSidecarCollisionFallback ? ", sidecar collision fallback." : "."));
 
-                try
-                {
-                    var raw = VertexAOBaker.BakeMultiMesh(batch.targetMeshes, batch.occluderMeshes, settings);
-                    var face = VertexAOBaker.ApplyFaceAreaCorrection(raw, batch.targetMeshes, batch.occluderMeshes, settings);
-                    foreach (var kvp in raw)
-                        bakedRawAO[kvp.Key] = kvp.Value;
-                    foreach (var kvp in face)
-                        bakedFaceAreaAO[kvp.Key] = kvp.Value;
+                    try
+                    {
+                        var raw = VertexAOBaker.BakeMultiMesh(batch.targetMeshes, batch.occluderMeshes, settings);
+                        var face = VertexAOBaker.ApplyFaceAreaCorrection(raw, batch.targetMeshes, batch.occluderMeshes, settings);
+                        foreach (var kvp in raw)
+                            bakedRawAO[kvp.Key] = kvp.Value;
+                        foreach (var kvp in face)
+                            bakedFaceAreaAO[kvp.Key] = kvp.Value;
+                    }
+                    finally
+                    {
+                        DisposeBatchTemporaryMeshes(batch);
+                    }
                 }
-                finally
-                {
+            }
+            finally
+            {
+                // A bake that throws leaves the loop: the batches after it still hold the
+                // temporary occluder meshes made for them. A batch already disposed has none left.
+                foreach (var batch in batches)
                     DisposeBatchTemporaryMeshes(batch);
-                }
             }
 
             FinalizeBake(entries);
