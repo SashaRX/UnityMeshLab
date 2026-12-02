@@ -364,6 +364,34 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(Vector3.zero, settings.SunDirection, "the light's changes are off");
         }
 
+        // The objects lit by the probes over the region's footprint at any height; the hand-placed probes' root and an Exclude
+        // area's objects are left out.
+        [Test]
+        public void ProbeUsersAreTakenAtAnyHeightAndExclusionsAreHonoured()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            GameObject Lit(string name, Vector3 at)
+            {
+                var go = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+                go.name = name;
+                go.transform.position = origin + at;
+                return go;
+            }
+            Lit("Sign_UserTest", new Vector3(10f, 30f, 10f));
+            var excluded = Lit("Excluded_UserTest", new Vector3(12f, 1f, 12f));
+            var probes = Track(new GameObject("Probs"));
+            Lit("Reference_UserTest", new Vector3(14f, 1f, 14f)).transform.SetParent(probes.transform, true);
+            var areas = new ProbeAreaScope();
+            areas.Excluded.Add(excluded.transform);
+            var rules = new ProbeSceneRules().WithAreas(areas);
+            var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
+            var users = ProbeRun.ProbeUsers(scene, box, rules).Select(user => user.what).ToList();
+            CollectionAssert.Contains(users, "Sign_UserTest", "30 m up, over the footprint");
+            CollectionAssert.DoesNotContain(users, "Excluded_UserTest");
+            CollectionAssert.DoesNotContain(users, "Reference_UserTest");
+        }
+
         // The ground filed as a room (a yard under a zone): a street area makes it open ground, wherever it lies.
         [Test]
         public void StreetAreaIsTheOpenSpaceWhereverItIsFiled()

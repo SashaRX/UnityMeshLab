@@ -593,7 +593,7 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             }
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, _roomProbes, _cancel.Token,
-                settings.CheckProbeUsers ? ProbeUsers(_scene, surface.Region) : null);
+                settings.CheckProbeUsers ? ProbeUsers(_scene, surface.Region, _rules) : null);
             foreach (string step in optimizer.Run(candidates))
                 yield return step;
             var last = optimizer.Curve[optimizer.Curve.Count - 1];
@@ -607,16 +607,21 @@ namespace SashaRX.UnityMeshLab
 
         // The objects of a scene lit by the light probes inside a box: on, using the probes (not off), and not baked into the
         // lightmaps (no Contribute GI, or Receive GI from the probes). Each by its anchor or its bounds' middle; an object
-        // lit through a Light Probe Proxy Volume by the volume's corners and middle. Probe tooling is left out.
-        internal static List<(Vector3 point, string what)> ProbeUsers(Scene scene, ProbeBox box)
+        // lit through a Light Probe Proxy Volume by the volume's corners and middle. Over the box's footprint at any height (a
+        // sign high on a pole). Left out as the scene's capture leaves them: probe tooling, the hand-placed probes' root, an
+        // Exclude area's objects and points in its boxes.
+        internal static List<(Vector3 point, string what)> ProbeUsers(Scene scene, ProbeBox box, ProbeSceneRules rules)
         {
             var users = new List<(Vector3, string)>();
-            var area = new Bounds();
-            area.SetMinMax(box.min, box.max);
-            area.Expand(4f);
+            var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
+            var areas = rules.Areas;
+            bool Over(Bounds bounds) => bounds.max.x >= box.min.x - 2f && bounds.min.x <= box.max.x + 2f && bounds.max.z >= box.min.z - 2f && bounds.min.z <= box.max.z + 2f;
             foreach (var renderer in scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Renderer>(false)))
             {
-                if (!renderer.enabled || renderer.lightProbeUsage == UnityEngine.Rendering.LightProbeUsage.Off || !area.Intersects(renderer.bounds))
+                if (!renderer.enabled || renderer.lightProbeUsage == UnityEngine.Rendering.LightProbeUsage.Off || !Over(renderer.bounds))
+                    continue;
+                var transform = renderer.transform;
+                if (reference != null && transform.IsChildOf(reference) || rules.IsIgnored(transform) || areas != null && areas.IsExcluded(transform))
                     continue;
                 bool baked = GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI)
                     && !(renderer is MeshRenderer mesh && mesh.receiveGI == ReceiveGI.LightProbes);
@@ -638,11 +643,11 @@ namespace SashaRX.UnityMeshLab
                 }
                 users.Add((renderer.probeAnchor != null ? renderer.probeAnchor.position : renderer.bounds.center, renderer.name));
             }
-            // Objects of one place are one point.
+            // Objects of one place are one point; none in an Exclude area's box.
             var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), .5f);
             return users.Where(user =>
             {
-                if (kept.Near(user.Item1))
+                if (areas != null && areas.InExcludedBox(user.Item1) || kept.Near(user.Item1))
                     return false;
                 kept.Add(user.Item1);
                 return true;
