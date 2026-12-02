@@ -405,6 +405,8 @@ namespace SashaRX.UnityMeshLab
         // round the map goes as far as it takes, the hull's edge is not opened.
         private const float ClearReach = 2f;
         private static readonly float[] ClearDistances = { .1f, .2f, .3f, .4f, .5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f };
+        // A probe of the level's shell only bounds the hull: it may go as far as a wall round the map is thick.
+        private static readonly float[] ShellClearDistances = { .1f, .2f, .3f, .4f, .5f, .75f, 1f, 1.5f, 2f, 3f, 4f, 6f, 8f };
 
         // A probe in a collider moves to the nearest free place within ClearReach (ClearDistances): up first, then down, then
         // round it level, never closer than DuplicateDistance to another probe; with none free it is taken out.
@@ -420,7 +422,12 @@ namespace SashaRX.UnityMeshLab
             foreach (var candidate in stuck)
             {
                 var from = candidate.position;
-                var to = ClearOf(from, others);
+                bool shell = candidate.reason != null && candidate.reason.StartsWith(EnvelopeReason, StringComparison.Ordinal);
+                // A shell probe goes outwards first: inwards it would pull the hull's edge in over the places at the rim.
+                var outwards = shell ? from - (_surface.Region.min + _surface.Region.max) * .5f : Vector3.zero;
+                outwards.y = 0f;
+                var directions = shell ? ClearDirections.OrderByDescending(direction => Vector3.Dot(direction, outwards.normalized) + (direction.y > 0f ? .5f : 0f)).ToArray() : ClearDirections;
+                var to = ClearOf(from, others, shell ? ShellClearDistances : ClearDistances, directions);
                 if (to.HasValue)
                 {
                     candidate.position = to.Value;
@@ -437,10 +444,10 @@ namespace SashaRX.UnityMeshLab
             return stuck.Count;
         }
 
-        private Vector3? ClearOf(Vector3 from, SpatialSet others)
+        private Vector3? ClearOf(Vector3 from, SpatialSet others, float[] distances, Vector3[] directions)
         {
-            foreach (float d in ClearDistances)
-                foreach (var direction in ClearDirections)
+            foreach (float d in distances)
+                foreach (var direction in directions)
                 {
                     var at = from + direction * d;
                     if (!Solid(at) && !others.Near(at))
