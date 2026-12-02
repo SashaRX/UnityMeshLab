@@ -105,6 +105,15 @@ namespace SashaRX.UnityMeshLab
         // Then probes no place needs are taken out (PruneRounds rounds), and probes closer than DuplicateDistance are one.
         public bool Prune = true;
         public int PruneRounds = 4;
+        // Units taken out together stand PruneSpacing apart; a failing place that fails worse by PruneWorsen is harmed too;
+        // after PrunePutBacks put-backs a round that still harms is put back whole.
+        public float PruneSpacing = 6f;
+        public float PruneWorsen = .1f;
+        public int PrunePutBacks = 3;
+        // Objects lit by the probes more than UsersBelow under the lowest place of the ground or UsersAbove over the highest
+        // are not the player's (a model parked out of sight): left out.
+        public float UsersBelow = 10f;
+        public float UsersAbove = 40f;
         public float DuplicateDistance = .25f;
         // The places' kinds (ProbeOutdoorSurface.Classify): a storey; a room's walls within RoomReach in RoomWalls of eight
         // directions, RoomEyeHeight up; a wall at least a storey tall and RoomWallWidth wide and no plant (PlantWords in its
@@ -116,6 +125,9 @@ namespace SashaRX.UnityMeshLab
         public float RoomWallWidth = 3f;
         public float RaisedReach = 15f;
         public float RaisedFarReach = 60f;
+        // A room sees less of the sky than this (SkyRays rays up to SkyReach from RoomEyeHeight): walls on most sides and a
+        // roof with open sides that let the sky in are a covered street.
+        public float RoomSky = .35f;
         public string[] PlantWords = { "leaf", "leaves", "tree", "foliage", "bush", "grass", "ivy", "pine", "birch", "crown" };
         // A sparse shell over the level's outer bounds: along the region's sides low over the lowest ground and EnvelopeMargin
         // over the highest place the player reaches, and over the top. Whatever moves anywhere in the level's volume (a jump, a
@@ -318,9 +330,16 @@ namespace SashaRX.UnityMeshLab
                     return ProbePlaceKind.CoveredStreet;
                 var eye = new Vector3(center.x, place.floor + Mathf.Min(settings.RoomEyeHeight, Mathf.Max(.3f, (place.ceiling - place.floor) * .5f)), center.z);
                 int walls = around.Count(direction => geometry.Ray(eye, direction, settings.RoomReach, out _, wall));
-                return walls >= settings.RoomWalls ? ProbePlaceKind.Room : ProbePlaceKind.CoveredStreet;
+                if (walls < settings.RoomWalls)
+                    return ProbePlaceKind.CoveredStreet;
+                var sky = _skyRays ?? (_skyRays = ProbeOutdoorOptimizer.SkyRays(Mathf.Max(4, settings.SkyRays)));
+                float open = sky.Count(direction => !geometry.Ray(eye, direction, settings.SkyReach, out _)) / (float)sky.Length;
+                return open < settings.RoomSky ? ProbePlaceKind.Room : ProbePlaceKind.CoveredStreet;
             }
-            bool raised = HasFloorUnder(span, column, settings.Storey) || place.floor - groundAt(column) >= settings.Storey;
+            // A floor under it raises it only when that floor is the ground's (a passage under a deck), not a pit's or an
+            // underpass's below the ground around.
+            float ground = groundAt(column);
+            bool raised = place.floor - ground >= settings.Storey || HasFloorUnder(span, column, settings.Storey, ground - settings.Storey * .5f);
             if (!raised)
                 return ProbePlaceKind.Street;
             return OnBuilding(new Vector3(center.x, place.floor + .2f, center.z), geometry, sources, wall, settings) ? ProbePlaceKind.Roof : ProbePlaceKind.RaisedStreet;
@@ -346,15 +365,18 @@ namespace SashaRX.UnityMeshLab
             return source => source >= 0 && source < wall.Length && wall[source];
         }
 
-        private bool HasFloorUnder(int span, int column, float storey)
+        private Vector3[] _skyRays;
+
+        // Another walkable floor a storey or more under the place and not under `atLeast`.
+        private bool HasFloorUnder(int span, int column, float storey, float atLeast)
         {
             for (int i = Start[column]; i < Start[column + 1]; i++)
-                if (i != span && Spans[i].reachable && Spans[i].floor <= Spans[span].floor - storey)
+                if (i != span && Open(Spans[i]) && Spans[i].floor <= Spans[span].floor - storey && Spans[i].floor >= atLeast)
                     return true;
             return false;
         }
 
-        // The lowest reachable floor of each column (infinity: none).
+        // The lowest open floor of each column (infinity: none); a room's floor (a basement) is no ground.
         private float[] LowestFloors()
         {
             var lowest = new float[ColumnCount];
@@ -362,7 +384,7 @@ namespace SashaRX.UnityMeshLab
             {
                 lowest[column] = float.PositiveInfinity;
                 for (int i = Start[column]; i < Start[column + 1]; i++)
-                    if (Spans[i].reachable)
+                    if (Open(Spans[i]))
                         lowest[column] = Mathf.Min(lowest[column], Spans[i].floor);
             }
             return lowest;
@@ -376,13 +398,25 @@ namespace SashaRX.UnityMeshLab
             int per = Mathf.Max(1, Mathf.RoundToInt(GroundBlock / ColumnSize));
             int blocksX = (SizeX + per - 1) / per, blocksZ = (SizeZ + per - 1) / per;
             float block = per * ColumnSize;
-            var low = new float[blocksX * blocksZ];
-            for (int b = 0; b < low.Length; b++)
-                low[b] = float.PositiveInfinity;
+            // Each block's ground: the median of its columns' lowest floors, so a ramp's sliver in it does not pull it down.
+            var columns = new List<float>[blocksX * blocksZ];
             for (int column = 0; column < ColumnCount; column++)
             {
+                if (float.IsPositiveInfinity(lowest[column]))
+                    continue;
                 int b = column / SizeX / per * blocksX + column % SizeX / per;
-                low[b] = Mathf.Min(low[b], lowest[column]);
+                (columns[b] ?? (columns[b] = new List<float>())).Add(lowest[column]);
+            }
+            var low = new float[blocksX * blocksZ];
+            for (int b = 0; b < low.Length; b++)
+            {
+                if (columns[b] == null)
+                {
+                    low[b] = float.PositiveInfinity;
+                    continue;
+                }
+                columns[b].Sort();
+                low[b] = columns[b][columns[b].Count / 2];
             }
             var ground = new float[low.Length];
             var floors = new List<float>();
