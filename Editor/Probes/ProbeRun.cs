@@ -640,7 +640,13 @@ namespace SashaRX.UnityMeshLab
             }
             // Objects of one place are one point.
             var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), .5f);
-            return users.Where(user => { if (kept.Near(user.Item1)) return false; kept.Add(user.Item1); return true; }).ToList();
+            return users.Where(user =>
+            {
+                if (kept.Near(user.Item1))
+                    return false;
+                kept.Add(user.Item1);
+                return true;
+            }).ToList();
         }
 
         internal static string OptimizerNote(ProbeOutdoorOptimizer optimizer, ProbeOutdoorSettings settings, int rooms)
