@@ -50,6 +50,33 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// Locks for the vertices where two submeshes meet, or null when none do. Each
+        /// submesh is reduced on its own, and its side of a seam is an open border to the
+        /// reducer: the two sides keep different vertices along it and the seam opens (2 to
+        /// 8 mm on a 2 m sheet at a third to a ninth of its triangles). A locked vertex is
+        /// kept by both sides. Vertices are matched by position: a seam's two sides seldom
+        /// share an index.
+        /// </summary>
+        internal static byte[] MaterialSeamLocks(Vector3[] positions, IReadOnlyList<int[]> submeshTriangles)
+        {
+            // The first submesh to use a position, or -2 once a second one has.
+            var owner = new Dictionary<Vector3, int>();
+            bool any = false;
+            for (int s = 0; s < submeshTriangles.Count; s++)
+                foreach (int index in submeshTriangles[s])
+                {
+                    var point = positions[index];
+                    if (!owner.TryGetValue(point, out int first)) owner.Add(point, s);
+                    else if (first != s && first != -2) { owner[point] = -2; any = true; }
+                }
+            if (!any) return null;
+            var locks = new byte[positions.Length];
+            for (int i = 0; i < positions.Length; i++)
+                if (owner.TryGetValue(positions[i], out int first) && first == -2) locks[i] = MeshoptNative.VertexLock;
+            return locks;
+        }
+
+        /// <summary>
         /// Simplify a mesh while preserving vertex attributes.
         /// Creates a new Mesh instance (does not modify the input).
         /// </summary>
@@ -89,6 +116,8 @@ namespace SashaRX.UnityMeshLab
             LodHardEdges hardEdges;
             bool constrained;
             byte[] vertexLocks;
+            // Vertices on a seam between two submeshes; null when the mesh has none. See MaterialSeamLocks.
+            byte[] seamLocks;
             Vector3[] positions;
             Vector3[] normals;
             Vector4[] tangents;
@@ -165,6 +194,13 @@ namespace SashaRX.UnityMeshLab
                 if (!VerifyConstraintAbi()) return false;
                 vertexLocks = constrained ? hardEdges.VertexLocks(settings.lockNativeCreaseChains) : null;
                 positions = sourceMesh.vertices;
+                seamLocks = SeamLocks();
+                if (seamLocks != null)
+                {
+                    // One lock array for the native call: a crease's lock or protection and the seam's lock.
+                    if (vertexLocks == null) vertexLocks = seamLocks;
+                    else for (int i = 0; i < vertexLocks.Length; i++) vertexLocks[i] |= seamLocks[i];
+                }
                 normals = sourceMesh.normals;
                 tangents = sourceMesh.tangents;
                 colors = sourceMesh.colors;
@@ -485,6 +521,23 @@ namespace SashaRX.UnityMeshLab
 
             }
 
+            /// <summary>
+            /// The seam locks of a mesh with several submeshes, or null: none to lock, or a
+            /// native plugin without vertex locks, where the submeshes are reduced as before.
+            /// </summary>
+            byte[] SeamLocks()
+            {
+                if (subCount < 2) return null;
+                var submeshes = new List<int[]>(subCount);
+                for (int s = 0; s < subCount; s++) submeshes.Add(LodMeshData.Triangles(sourceMesh, s));
+                var locks = MaterialSeamLocks(positions, submeshes);
+                if (locks == null) return null;
+                try { if (MeshoptNative.meshoptConstraintVersion() == 1) return locks; }
+                catch (System.EntryPointNotFoundException) { }
+                UvtLog.Warn("[Simplify] The native plugin has no vertex locks: the seams between material slots are reduced separately and can open. Rebuild the xatlas-unity plugin.");
+                return null;
+            }
+
             bool VerifyConstraintAbi()
             {
                 if (constrained)
@@ -528,11 +581,12 @@ namespace SashaRX.UnityMeshLab
                 float[] attrArray, float patchRatio, uint patchOptions, uint[] outIndices, out uint outIndexCount, out float simplifyError)
             {
                 const int POS_STRIDE = 12; outIndexCount = 0; simplifyError = 0;
-                var localLocks = constrained ? new byte[localVertCount] : null;
-                if (constrained) foreach (var pair in globalToLocal) localLocks[pair.Value] = vertexLocks[pair.Key];
+                bool locked = vertexLocks != null;
+                var localLocks = locked ? new byte[localVertCount] : null;
+                if (locked) foreach (var pair in globalToLocal) localLocks[pair.Value] = vertexLocks[pair.Key];
                 int err;
                 if (localIndexCount == 0) err = 0;
-                else if (constrained) err = MeshoptNative.meshoptSimplifyConstrained(
+                else if (locked) err = MeshoptNative.meshoptSimplifyConstrained(
                     posBytes, (uint)localVertCount, (uint)POS_STRIDE,
                     localIndices, localIndexCount, attrArray, attrStride,
                     weightArray, (uint)(weightArray != null ? weightArray.Length : 0),
