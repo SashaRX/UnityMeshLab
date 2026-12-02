@@ -60,17 +60,27 @@ namespace SashaRX.UnityMeshLab
             int taken = 0;
             for (int i = 0; i < points.Count; i++)
             {
-                var p = points[i];
-                bool right = p.x > middle.x, up = p.y > middle.y, front = p.z > middle.z;
-                var corner = new Vector3(right ? max.x : min.x, up ? max.y : min.y, front ? max.z : min.z);
-                if (Mathf.Abs(p.x - corner.x) > tolerance || Mathf.Abs(p.y - corner.y) > tolerance
-                    || Mathf.Abs(p.z - corner.z) > tolerance) return false;
-                taken |= 1 << ((right ? 1 : 0) | (up ? 2 : 0) | (front ? 4 : 0));
+                int corner = CornerAt(points[i], min, max, tolerance);
+                if (corner < 0) return false;
+                taken |= 1 << corner;
             }
             if (taken != 0xFF) return false;
             center = middle;
             size = extent;
             return true;
+        }
+
+        // Which of the bounds' eight corners the point lies at (bit 0 for x, 1 for y, 2 for z), or -1 for none.
+        static int CornerAt(Vector3 point, Vector3 min, Vector3 max, float tolerance)
+        {
+            int corner = 0;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                bool high = point[axis] > (min[axis] + max[axis]) * .5f;
+                if (Mathf.Abs(point[axis] - (high ? max[axis] : min[axis])) > tolerance) return -1;
+                if (high) corner |= 1 << axis;
+            }
+            return corner;
         }
 
         static bool TryBounds(IReadOnlyList<Vector3> points, out Vector3 min, out Vector3 max)

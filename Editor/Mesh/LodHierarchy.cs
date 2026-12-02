@@ -409,21 +409,7 @@ namespace SashaRX.UnityMeshLab
             if (mf == null || mf.sharedMesh == null) return null;
             string offset = OffsetFromRoot(root.transform, colObj.transform);
             bool onRoot = mayGoOnRoot && offset == null;
-            if (!onRoot && !colObj.activeInHierarchy)
-            {
-                var parent = colObj.transform.parent;
-                if (parent != null && !parent.gameObject.activeInHierarchy)
-                {
-                    UvtLog.Warn(offset != null
-                        ? $"{colObj.name} sits off {root.name}'s placement under an inactive node, so a collider on it would not collide; "
-                            + "activate that node, or bake its offset into the FBX."
-                        : $"{colObj.name} is under an inactive node, so a collider on it would not collide; activate that node.");
-                    return null;
-                }
-                Undo.RecordObject(colObj, "Activate COL");
-                colObj.SetActive(true);
-                RecordInstanceOverride(colObj);
-            }
+            if (!onRoot && !ActivateForCollider(root, colObj, offset != null)) return null;
             var host = onRoot ? root : colObj;
             var collider = host.GetComponent<MeshCollider>();
             bool added = collider == null;
@@ -444,6 +430,26 @@ namespace SashaRX.UnityMeshLab
                 mr.enabled = false;
             }
             return collider;
+        }
+
+        // A collider on an inactive node does not collide: a node that alone is inactive is
+        // switched on; under an inactive node it is left, with a warning, and false is returned.
+        static bool ActivateForCollider(GameObject root, GameObject colObj, bool offRoot)
+        {
+            if (colObj.activeInHierarchy) return true;
+            var parent = colObj.transform.parent;
+            if (parent != null && !parent.gameObject.activeInHierarchy)
+            {
+                UvtLog.Warn(offRoot
+                    ? $"{colObj.name} sits off {root.name}'s placement under an inactive node, so a collider on it would not collide; "
+                        + "activate that node, or bake its offset into the FBX."
+                    : $"{colObj.name} is under an inactive node, so a collider on it would not collide; activate that node.");
+                return false;
+            }
+            Undo.RecordObject(colObj, "Activate COL");
+            colObj.SetActive(true);
+            RecordInstanceOverride(colObj);
+            return true;
         }
 
         // A change to an object of a prefab instance is kept as an override of that instance.
