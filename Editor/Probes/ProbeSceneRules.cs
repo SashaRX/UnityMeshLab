@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -32,6 +33,9 @@ namespace SashaRX.UnityMeshLab
 
         // A scene's areas over the rules (ProbeAreaSet): never saved with them, set on a copy by WithAreas.
         [NonSerialized] private ProbeAreaScope _areas;
+        // The rooms of one scene by their keys (ProbeZoneKeys), set on a copy by ForScene; null: a room is filed by its name.
+        [NonSerialized] private ProbeZoneKeys _zoneKeys;
+        public ProbeZoneKeys ZoneKeys => _zoneKeys;
 
         public ProbeAreaScope Areas => _areas;
 
@@ -41,8 +45,22 @@ namespace SashaRX.UnityMeshLab
         {
             var copy = (ProbeSceneRules)MemberwiseClone();
             copy._areas = areas != null && !areas.IsEmpty ? areas : null;
+            // The areas change which objects are rooms: keys read before do not hold.
+            copy._zoneKeys = null;
             return copy;
         }
+
+        // These rules with the keys of a scene's rooms: a room is filed by its key, which tells two rooms of one name apart.
+        public ProbeSceneRules ForScene(Scene scene)
+        {
+            var copy = (ProbeSceneRules)MemberwiseClone();
+            copy._zoneKeys = ProbeZoneKeys.Of(ProbeZoneKeys.ZoneObjects(scene, copy));
+            return copy;
+        }
+
+        // A room object's key: its name, or with ForScene its path when another room has the name.
+        public string KeyOf(Transform zone) =>
+            _zoneKeys != null ? _zoneKeys[zone] : zone.name;
 
         public bool IsZone(Transform transform)
         {
@@ -82,14 +100,14 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        // The zone an object is filed under: the nearest object up its parents named as a zone, itself included.
+        // The zone an object is filed under: the nearest object up its parents named as a zone, itself included; by its key.
         public string ZoneOf(Transform transform)
         {
             // Open ground inside a larger zone (a level filed as one) is still under no room.
             if (IsOpenGround(transform))
                 return null;
             var zone = ZoneRootOf(transform);
-            return zone != null ? zone.name : null;
+            return zone != null ? KeyOf(zone) : null;
         }
 
         public Transform ZoneRootOf(Transform transform)

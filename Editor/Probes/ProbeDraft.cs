@@ -69,38 +69,38 @@ namespace SashaRX.UnityMeshLab
 
         // Returns how many generated probes came in.
         // The rooms' result and the open space's are two calculations over one draft: each replaces its own probes only.
-        // rooms: the rooms the calculation took; the generated probes of the other rooms stay (a room calculated alone replaces only
-        // its own). Null: every room's generated probes are replaced.
         // rooms: the rooms the calculation took, each with the box it was calculated in. Only their generated probes are replaced: a
         // room calculated alone leaves the others, and so does another room of the same name elsewhere (outside the box). Null:
-        // every room's generated probes are replaced.
+        // every room's generated probes are replaced. resolveZone: the key of a room an earlier draft filed a probe under by
+        // name (or by an old key), resolved against every room in the scene before deciding ownership: two neighbours may share
+        // both an old key and the space at a door. An outside probe of an opening belongs to the room it was made for.
         public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false, string resultId = null,
-            IEnumerable<(string room, Bounds box)> rooms = null)
+            IEnumerable<(string room, Bounds box)> rooms = null, Func<string, Vector3, string> resolveZone = null)
         {
             var taken = rooms != null && !openSpace
                 ? rooms.Select(room => { var box = room.box; box.Expand(RoomBoxMargin * 2f); return (room.room, box); }).ToList()
                 : null;
             var takenNames = taken != null ? new HashSet<string>(taken.Select(room => room.room)) : null;
-            bool InCalculatedRoom(string roomName, Vector3 point) =>
-                taken.Any(room => room.room == roomName && room.box.Contains(point));
-
+            string RoomOf(ProbeDraftEntry probe) => resolveZone == null ? probe.zone : resolveZone(probe.zone, probe.position);
+            string OwnerOf(ProbeDraftEntry probe) => resolveZone == null ? probe.sourceRoom : resolveZone(probe.sourceRoom, probe.sourceRoomPoint);
+            bool InCalculatedRoom(string room, Vector3 point) => room != null && taken.Any(calculated => calculated.room == room && calculated.box.Contains(point));
             var kept = probes.Where(probe => probe.origin != ProbeDraftOrigin.Generated || probe.pinned
                 || (ProbeResultSummary.RoleOf(probe.purpose) == ProbeRole.Outdoor) != openSpace
                 || taken != null && !(ProbeCandidateGenerator.IsOutside(probe.purpose)
-                    ? InCalculatedRoom(probe.sourceRoom, probe.sourceRoomPoint)
-                    : InCalculatedRoom(probe.zone, probe.position))).ToList();
+                    ? InCalculatedRoom(OwnerOf(probe), probe.sourceRoomPoint)
+                    : InCalculatedRoom(RoomOf(probe), probe.position))).ToList();
             // A room calculated alone also gives the far side of its openings, in the neighbours: taken only where the neighbour has no
             // calculated probes of its own nearby, else they would crowd its probes (near, not by name: another room of the
             // neighbour's name elsewhere does not count).
-            var keptCalculated = taken != null ? kept.Where(probe => probe.origin != ProbeDraftOrigin.Added).ToList() : null;
+            var keptCalculated = taken != null ? kept.Where(probe => probe.origin != ProbeDraftOrigin.Added).ToLookup(RoomOf) : null;
             var fresh = new List<ProbeDraftEntry>();
             foreach (var candidate in result)
             {
                 var at = candidate.position;
                 if (taken != null && (ProbeCandidateGenerator.IsOutside(candidate.purpose)
                     ? !InCalculatedRoom(candidate.sourceRoom, candidate.sourceRoomPoint)
-                    : !takenNames.Contains(candidate.zone ?? "") && keptCalculated.Any(probe =>
-                        probe.zone == candidate.zone && (probe.position - at).sqrMagnitude < NeighbourReach * NeighbourReach)))
+                    : candidate.zone != null && !takenNames.Contains(candidate.zone)
+                        && keptCalculated[candidate.zone].Any(probe => (probe.position - at).sqrMagnitude < NeighbourReach * NeighbourReach)))
                     continue;
                 if (kept.Any(probe => Near(probe.position, at) || probe.origin == ProbeDraftOrigin.Moved && Near(probe.generatedAt, at)) || deleted.Any(spot => Near(spot, at)))
                     continue;
@@ -152,6 +152,47 @@ namespace SashaRX.UnityMeshLab
             foreach (var probe in chosen)
                 probe.pinned = pin;
             version++;
+        }
+
+        // Whether a probe stands under a room that is not one of these keys (RebindZones would look at it).
+        public static bool NeedsRebind(IEnumerable<ProbeDraftEntry> entries, ProbeZoneKeys keys) =>
+            entries.Any(probe => !string.IsNullOrEmpty(probe.zone) && !keys.IsKey(probe.zone)
+                || !string.IsNullOrEmpty(probe.sourceRoom) && !keys.IsKey(probe.sourceRoom));
+
+        // Files each probe under a room of the scene by its key (ProbeZoneKeys): a probe of an earlier draft carries the room's
+        // name only, and a building renamed changes the keys of its rooms. A probe the scene's rooms do not decide (no room of
+        // its name, or between two of them) keeps what it had and is counted in undecided. Probes already under a key stay.
+        // The room an outside probe of an opening belongs to is filed the same way, by the point it was made for.
+        // Returns how many probes changed room.
+        public int RebindZones(ProbeZoneKeys keys, IReadOnlyDictionary<string, Bounds> rooms, out int undecided)
+        {
+            undecided = 0;
+            int changed = 0;
+            foreach (var probe in probes)
+            {
+                if (!string.IsNullOrEmpty(probe.sourceRoom) && !keys.IsKey(probe.sourceRoom))
+                {
+                    string owner = keys.Resolve(probe.sourceRoom, probe.sourceRoomPoint, rooms);
+                    if (owner != null)
+                    {
+                        probe.sourceRoom = owner;
+                        changed++;
+                    }
+                }
+                if (string.IsNullOrEmpty(probe.zone) || keys.IsKey(probe.zone))
+                    continue;
+                string key = keys.Resolve(probe.zone, probe.position, rooms);
+                if (key == null)
+                {
+                    undecided++;
+                    continue;
+                }
+                probe.zone = key;
+                changed++;
+            }
+            if (changed > 0)
+                version++;
+            return changed;
         }
 
         public int Add(Vector3 position, string zone)
@@ -308,6 +349,21 @@ namespace SashaRX.UnityMeshLab
 
         public void Save() => Save(Folder);
 
+        // A copy of the draft's file as it is on disk, beside it with the suffix, before a change the user did not ask for
+        // (RebindZones). The first copy is kept: a later one would hold what the change already wrote. Null: no file to copy.
+        public string KeepCopy(string suffix) => KeepCopy(Folder, suffix);
+
+        internal string KeepCopy(string folder, string suffix)
+        {
+            string path = PathFor(folder, scenePath);
+            string copy = path + suffix;
+            if (!File.Exists(path))
+                return null;
+            if (!File.Exists(copy))
+                File.Copy(path, copy);
+            return copy;
+        }
+
         internal bool TrySaveNew()
         {
             _keepOldFile = false; // Any unreadable file belonged to the previous path.
@@ -397,7 +453,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 probe.sourceRoom = match.Groups["room"].Value;
                 var outside = probe.origin == ProbeDraftOrigin.Moved ? probe.generatedAt : probe.position;
-                var jamb = jambs[match.Groups["jamb"].Value].Where(p => p.zone == probe.sourceRoom && (p.generatedAt - outside).sqrMagnitude < NeighbourReach * NeighbourReach)
+                var jamb = jambs[match.Groups["jamb"].Value].Where(p => (p.zone == probe.sourceRoom || p.zone != null && p.zone.EndsWith("/" + probe.sourceRoom, StringComparison.Ordinal)) && (p.generatedAt - outside).sqrMagnitude < NeighbourReach * NeighbourReach)
                     .OrderBy(p => (p.generatedAt - outside).sqrMagnitude).FirstOrDefault();
                 probe.sourceRoomPoint = jamb != null ? jamb.generatedAt : outside;
             }

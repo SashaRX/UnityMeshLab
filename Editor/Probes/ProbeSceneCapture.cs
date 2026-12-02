@@ -116,14 +116,15 @@ namespace SashaRX.UnityMeshLab
             return extent;
         }
 
-        // Zones of the scene with the bounds of their enabled architecture renderers: props filed under a zone can sit far
-        // from the room. All renderers only for a zone without architecture; a zone without renderers is left out.
+        // Zones of the scene by their keys (ProbeZoneKeys) with the bounds of their enabled architecture renderers: props filed
+        // under a zone can sit far from the room. All renderers only for a zone without architecture; a zone without renderers
+        // is left out.
         public static Dictionary<string, Bounds> Zones(Scene scene, ProbeSceneRules rules)
         {
+            var keyed = rules.ForScene(scene);
             var zones = new Dictionary<string, Bounds>();
             foreach (var (zone, bounds) in ZoneBoxes(scene, rules))
-                if (!zones.ContainsKey(zone.name))
-                    zones[zone.name] = bounds;
+                zones[keyed.KeyOf(zone)] = bounds;
             return zones;
         }
 

@@ -464,17 +464,22 @@ namespace SashaRX.UnityMeshLab
             zones = null;
             var rules = Rules;
             var boxes = ProbeSceneCapture.ZoneBoxes(scene, rules);
+            // Each room by its key: two buildings may each hold a room of one name.
+            var keyed = rules.ForScene(scene);
+            var keys = boxes.Select(box => keyed.KeyOf(box.zone)).ToList();
             var found = new Dictionary<string, Bounds>();
-            foreach (var (zone, bounds) in boxes)
-                if (!found.ContainsKey(zone.name))
-                    found[zone.name] = bounds;
+            for (int i = 0; i < boxes.Count; i++)
+                found[keys[i]] = boxes[i].bounds;
             var reference = ProbeSceneCapture.ReferencePoints(scene, rules);
             zoneReference = found.ToDictionary(pair => pair.Key, pair => reference.Count(pair.Value.Contains));
             var chains = Chains(boxes.Select(box => box.zone));
-            zoneTree = ProbeZoneTree.Build(chains);
+            zoneTree = ProbeZoneTree.Build(chains, keys);
             zonesScene = scene;
             zones = found;
-            ReadRooms(boxes, chains);
+            roomKeys = keyed.ZoneKeys;
+            resolveRoom = (stored, point) => keyed.ZoneKeys.Resolve(stored, point, found);
+            ReadRooms(boxes, chains, keys);
+            roomKeys.RebindTicks(state.zones);
             return zones;
         }
 
@@ -484,7 +489,10 @@ namespace SashaRX.UnityMeshLab
         {
             // Synchronize the result and draft before drawing either of them.
             if (active)
+            {
                 ReplaceDraft(SceneManager.GetActiveScene());
+                RebindDraftRooms();
+            }
             bool running = run != null;
             DrawToolbar(running);
             DrawStatus(running);
@@ -554,10 +562,11 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 var background = GUI.backgroundColor;
-                using (new EditorGUI.DisabledScope(state.zones.Count == 0))
+                int ticked = zones != null && zonesScene == SceneManager.GetActiveScene() ? state.zones.Count(zones.ContainsKey) : state.zones.Count;
+                using (new EditorGUI.DisabledScope(ticked == 0))
                 {
                     GUI.backgroundColor = CalculateColor;
-                    string rooms = state.zones.Count == 0 ? "tick rooms below" : MeshValidation.Plural(state.zones.Count, "room", "rooms");
+                    string rooms = ticked == 0 ? "tick rooms below" : MeshValidation.Plural(ticked, "room", "rooms");
                     if (GUILayout.Button(new GUIContent($"Calculate ({rooms})", "Calculate the probes of the ticked rooms. The scene is not changed."), BigButton))
                         Later(StartRun);
                     GUI.backgroundColor = background;
@@ -602,7 +611,7 @@ namespace SashaRX.UnityMeshLab
         {
             var all = Zones();
             var rules = Rules;
-            EditorGUILayout.LabelField($"Rooms (objects named {rules.zonePrefix}*): {state.zones.Count} ticked", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField($"Rooms (objects named {rules.zonePrefix}*): {state.zones.Count(all.ContainsKey)} ticked", EditorStyles.boldLabel);
             if (all.Count == 0)
             {
                 EditorGUILayout.HelpBox($"The open scene has no object named {rules.zonePrefix}* with renderers. The zone prefix and the rest of the scene layout are set in Scene Rules.",
@@ -1699,7 +1708,9 @@ namespace SashaRX.UnityMeshLab
             if (!CanTakeResult)
                 return;
             Undo.RecordObject(draft, "Take the result into the draft");
-            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, result.Outdoor == null ? CalculatedRooms(result) : null);
+            if (result.Outdoor == null)
+                Zones();
+            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, result.Outdoor == null ? CalculatedRooms(result) : null, resolveRoom);
             draftSelection.Clear();
             state.showDraft = true;
             SetDraftMessage($"{MeshValidation.Plural(taken, Probe, Probes)} taken from the calculation; your edits are kept.", false);
@@ -1912,7 +1923,12 @@ namespace SashaRX.UnityMeshLab
             if (writeTarget == null)
             {
                 if (string.IsNullOrEmpty(newGroupName))
-                    newGroupName = "LightProbes_" + (state.zones.Count == 1 ? state.zones[0] : "Interior");
+                {
+                    if (state.zones.Count == 1)
+                        Zones();
+                    string roomName = state.zones.Count == 1 ? roomKeys.NameOf(state.zones[0]) : null;
+                    newGroupName = "LightProbes_" + (roomName ?? "Interior");
+                }
                 newGroupName = EditorGUILayout.TextField("New group's name", newGroupName);
             }
 
