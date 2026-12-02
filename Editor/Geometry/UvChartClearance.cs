@@ -24,7 +24,9 @@ namespace SashaRX.UnityMeshLab
         // only costs a comparison.
         readonly Dictionary<long, List<int>> cells = new Dictionary<long, List<int>>();
         readonly float cellSize;
-        readonly int[] movedStamp, seenStamp;
+        // movedIndex: a moved face's place in the current move; wholeStamp: every corner moves.
+        readonly int[] movedStamp, wholeStamp, movedIndex, seenStamp;
+        readonly HashSet<int> moving = new HashSet<int>();
         int moveId, queryId;
 
         /// <summary>The smallest gap kept between charts that were apart, whatever the margin.</summary>
@@ -53,6 +55,8 @@ namespace SashaRX.UnityMeshLab
             for (int l = 0; l < layers; ++l)
                 for (int g = faceOffset[l]; g < faceOffset[l + 1]; ++g) faceLayer[g] = l;
             movedStamp = new int[faceCount];
+            wholeStamp = new int[faceCount];
+            movedIndex = new int[faceCount];
             seenStamp = new int[faceCount];
 
             var valid = IndexFaces(out float meanExtent);
@@ -90,7 +94,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Moves <paramref name="vertices"/> of mesh <paramref name="layer"/> to
         /// <paramref name="proposed"/> (same order) and keeps the move when no moved triangle
         /// comes closer than min(<paramref name="margin"/>, its distance before the move) to a
-        /// triangle that stayed. Otherwise every vertex goes back and the answer is false.</summary>
+        /// triangle that stayed, or to another moved one unless both move whole. Otherwise
+        /// every vertex goes back and the answer is false.</summary>
         internal bool TryMove(int layer, IReadOnlyList<int> vertices, Vector2[] proposed, float margin)
         {
             // Overlapping and touching both measure zero: without a gap of its own a zero
@@ -108,49 +113,75 @@ namespace SashaRX.UnityMeshLab
                 uv[vertices[i]] = proposed[i];
             }
 
+            // Indexed at the new place before the checks, so a moved face finds the others
+            // moved with it; a refused move leaves stale entries, measured where they are.
+            foreach (int g in moved) Insert(g);
             for (int i = 0; i < moved.Count; ++i)
             {
-                if (StaysClear(moved[i], before, i * 3, margin)) continue;
+                if (StaysClear(moved[i], before, margin)) continue;
                 for (int j = 0; j < vertices.Count; ++j) uv[vertices[j]] = previous[j];
                 return false;
             }
-            foreach (int g in moved) Insert(g);
             return true;
         }
 
-        // The faces using any of the vertices, stamped with the current move.
+        // The faces using any of the vertices, stamped with the current move and, when all
+        // three corners move, as moving whole: the move scales those alike, so they keep
+        // clear of one another. A face across a chart boundary moves only some corners.
         List<int> MovedFaces(int layer, IReadOnlyList<int> vertices)
         {
             var faces = vertexFaces[layer];
             ++moveId;
+            moving.Clear();
+            foreach (int v in vertices) moving.Add(v);
+            var t = tris[layer];
             var moved = new List<int>();
             foreach (int v in vertices)
             {
                 if ((uint)v >= (uint)faces.Length || faces[v] == null) continue;
                 foreach (int g in faces[v])
-                    if (movedStamp[g] != moveId) { movedStamp[g] = moveId; moved.Add(g); }
+                {
+                    if (movedStamp[g] == moveId) continue;
+                    movedStamp[g] = moveId;
+                    movedIndex[g] = moved.Count;
+                    moved.Add(g);
+                    int f = (g - faceOffset[layer]) * 3;
+                    if (moving.Contains(t[f]) && moving.Contains(t[f + 1]) && moving.Contains(t[f + 2]))
+                        wholeStamp[g] = moveId;
+                }
             }
             return moved;
         }
 
-        // A moved face at its new place against every face that stayed near it.
-        bool StaysClear(int face, Vector2[] before, int offset, float margin)
+        // A moved face at its new place against every face near it that stayed, and against
+        // the faces moved with it unless both move whole.
+        bool StaysClear(int face, Vector2[] before, float margin)
         {
             const float tolerance = 1e-7f;
             Corners(face, out var a, out var b, out var c, out _, out _);
+            int offset = movedIndex[face] * 3;
+            bool whole = wholeStamp[face] == moveId;
             var pad = new Vector2(margin, margin);
             foreach (int g in Near(Vector2.Min(a, Vector2.Min(b, c)) - pad, Vector2.Max(a, Vector2.Max(b, c)) + pad))
             {
+                bool gMoved = movedStamp[g] == moveId;
+                if (g == face || (gMoved && whole && wholeStamp[g] == moveId)) continue;
                 Corners(g, out var p, out var q, out var r, out _, out _);
                 float now = Distance(a, b, c, p, q, r);
                 if (now >= margin) continue;
-                float then = Distance(before[offset], before[offset + 1], before[offset + 2], p, q, r);
+                float then;
+                if (gMoved)
+                {
+                    int o = movedIndex[g] * 3;
+                    then = Distance(before[offset], before[offset + 1], before[offset + 2], before[o], before[o + 1], before[o + 2]);
+                }
+                else then = Distance(before[offset], before[offset + 1], before[offset + 2], p, q, r);
                 if (now < Math.Min(margin, then) - tolerance) return false;
             }
             return true;
         }
 
-        // Faces not in the current move whose cells meet the box, each once.
+        // Faces whose cells meet the box, each once.
         IEnumerable<int> Near(Vector2 min, Vector2 max)
         {
             ++queryId;
@@ -161,7 +192,7 @@ namespace SashaRX.UnityMeshLab
                 if (!cells.TryGetValue(Key(x0 + n % width, y0 + n / width), out var list)) continue;
                 foreach (int g in list)
                 {
-                    if (movedStamp[g] == moveId || seenStamp[g] == queryId) continue;
+                    if (seenStamp[g] == queryId) continue;
                     seenStamp[g] = queryId;
                     yield return g;
                 }

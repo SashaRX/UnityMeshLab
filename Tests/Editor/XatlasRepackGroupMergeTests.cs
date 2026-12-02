@@ -609,5 +609,26 @@ namespace SashaRX.UnityMeshLab.Tests
                 new[] { new Vector2(-.01f, 0f), new Vector2(.09f, 0f), new Vector2(-.01f, .1f) }, 0f),
                 "moving it away is a widening");
         }
+
+        [Test]
+        public void ChartClearance_KeepsAFaceAcrossTheChartBoundaryOffTheChartItMovesWith()
+        {
+            // A face whose corners belong to two charts moves only the corners of the chart
+            // being moved: it bends, and may fold over that chart's own faces.
+            var uv = new[]
+            {
+                new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f),
+                new Vector2(1.5f, .5f)
+            };
+            var tris = new[] { 0, 1, 2, 0, 2, 3, 1, 4, 2 };
+            var clearance = new UvChartClearance(uv, tris);
+            var chart = new List<int> { 0, 1, 2, 3 };
+            Vector2[] Shifted(float dx) => chart.Select(v => uv[v] + new Vector2(dx, 0f)).ToArray();
+
+            Assert.IsFalse(clearance.TryMove(chart, Shifted(.8f), 0f),
+                "the face 1-4-2 folds over 0-1-2 once its moved corners pass vertex 4");
+            Assert.That(uv[1], Is.EqualTo(new Vector2(1f, 0f)), "a refused move puts every vertex back");
+            Assert.IsTrue(clearance.TryMove(chart, Shifted(-.1f), 0f), "moving away only stretches it");
+        }
     }
 }
