@@ -47,12 +47,9 @@ namespace SashaRX.UnityMeshLab
             reports = new List<CollisionMeshBuilder.ShapeReport>();
             error = "Degenerate bounds.";
             var source = new RemeshNative.IndexedMesh { positions = points, indices = indices };
-            var bounds = MeshGeometry.PrincipalBounds(new List<Vector3>(new HashSet<Vector3>(points)));
+            if (!TryFitBounds(source, out var bounds, out var box, out float boxError, out bool alongAxes)) return false;
             float diagonal = bounds.Size.magnitude;
-            if (diagonal <= 0) return false;
             float tolerance = CollisionOpeningGuard.Tolerance(settings.shapeFitError, diagonal, settings.maxClosedGap);
-            var box = CollisionElementPreprocessor.Box(bounds);
-            float boxError = Mathf.Max(CollisionElementPreprocessor.MaxSurfaceDistance(source, box), BoxFaceError(box, source));
             if (Mathf.Min(bounds.Size.x, Mathf.Min(bounds.Size.y, bounds.Size.z)) > diagonal * .00001f && boxError <= tolerance)
             {
                 proxies.Add(box);
@@ -61,7 +58,7 @@ namespace SashaRX.UnityMeshLab
                     center = bounds.Point((bounds.min + bounds.max) * .5f), size = bounds.Size,
                     rotation = Quaternion.LookRotation(bounds.axes[2], bounds.axes[1]),
                     sampledError = boxError / diagonal,
-                    detail = "Final oriented box; surface samples include an 8x8 grid on every face." });
+                    detail = (alongAxes ? "Final box along the part's axes" : "Final oriented box") + "; surface samples include an 8x8 grid on every face." });
                 return true;
             }
             int normalAxis = 0;
@@ -112,6 +109,55 @@ namespace SashaRX.UnityMeshLab
                     detail = "Convex 2D profile extruded along the least-thickness axis; gaps sampled on a 48x48 grid." });
             }
             return true;
+        }
+
+        /// <summary>How much farther from the surface a box along the axes may lie than the principal one and still be taken, as a share of its diagonal.</summary>
+        const float AxisPreference = 1e-4f;
+
+        /// <summary>
+        /// The frame a part is fitted in, with the box that fills it and how far that box
+        /// lies from the part's surface: the principal (PCA) frame of its points, or the axes
+        /// of the space it is given in when a box along them lies as close. A part built along
+        /// its axes with detail on one side has a principal frame turned towards the detail,
+        /// and a box in it stands off the part; along the axes the box is also one a
+        /// BoxCollider can say. False for a part without extent.
+        /// </summary>
+        internal static bool TryFitBounds(RemeshNative.IndexedMesh source, out MeshGeometry.OrientedBounds bounds,
+            out RemeshNative.IndexedMesh box, out float boxError, out bool alongAxes)
+        {
+            var unique = new List<Vector3>(new HashSet<Vector3>(source.positions));
+            bounds = MeshGeometry.PrincipalBounds(unique);
+            box = default;
+            boxError = 0;
+            alongAxes = false;
+            if (bounds.Size.magnitude <= 0) return false;
+            box = CollisionElementPreprocessor.Box(bounds);
+            boxError = BoxError(box, source);
+            var axes = AxisBounds(unique);
+            var axisBox = CollisionElementPreprocessor.Box(axes);
+            float axisError = BoxError(axisBox, source);
+            if (axisError > boxError + axes.Size.magnitude * AxisPreference) return true;
+            bounds = axes;
+            box = axisBox;
+            boxError = axisError;
+            alongAxes = true;
+            return true;
+        }
+
+        static float BoxError(RemeshNative.IndexedMesh box, RemeshNative.IndexedMesh source)
+            => Mathf.Max(CollisionElementPreprocessor.MaxSurfaceDistance(source, box), BoxFaceError(box, source));
+
+        // The points' bounds along the axes of their own space, as a frame.
+        static MeshGeometry.OrientedBounds AxisBounds(List<Vector3> points)
+        {
+            Vector3 min = points[0], max = points[0];
+            foreach (var p in points)
+            {
+                min = Vector3.Min(min, p);
+                max = Vector3.Max(max, p);
+            }
+            return new MeshGeometry.OrientedBounds { origin = Vector3.zero, min = min, max = max,
+                axes = new[] { Vector3.right, Vector3.up, Vector3.forward } };
         }
 
         static bool Fits(Region r, float tolerance) => r.proxy != null && Finite(r.gap) && Finite(r.error) && r.gap <= tolerance && r.error <= tolerance;

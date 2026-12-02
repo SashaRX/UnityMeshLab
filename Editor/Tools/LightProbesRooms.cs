@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -17,6 +18,8 @@ namespace SashaRX.UnityMeshLab
         Dictionary<string, ProbeRoomEntry> roomsByPath = new Dictionary<string, ProbeRoomEntry>();
         // Rooms whose result probes are marked in the Scene view after a click (the result has no multi-selection of its own).
         readonly HashSet<string> markedRooms = new HashSet<string>();
+        ProbeZoneKeys roomKeys;
+        Func<string, Vector3, string> resolveRoom;
         Dictionary<string, ProbeRoomStat> roomStats;
         (object draft, int draftVersion, object result, object problems, object draftProblems) roomStatsKey;
 
@@ -28,13 +31,46 @@ namespace SashaRX.UnityMeshLab
             new Color(.35f, .85f, .45f), // fine
         };
 
-        void ReadRooms(List<(Transform zone, Bounds bounds)> boxes, List<IReadOnlyList<(string name, string identity)>> chains)
+        void ReadRooms(List<(Transform zone, Bounds bounds)> boxes, List<IReadOnlyList<(string name, string identity)>> chains, List<string> keys)
         {
-            var entries = new List<(string path, Transform room, Bounds box)>();
+            var entries = new List<(string path, Transform room, Bounds box, string key)>();
             for (int i = 0; i < boxes.Count; i++)
-                entries.Add((string.Join("/", chains[i].Select(part => ProbeZoneTree.Escape(part.identity))), boxes[i].zone, boxes[i].bounds));
-            roomsByPath = ProbeRoomEntry.Index(entries);
+                entries.Add((string.Join("/", chains[i].Select(part => ProbeZoneTree.Escape(part.identity))), boxes[i].zone, boxes[i].bounds, keys[i]));
+            roomsByPath = ProbeRoomEntry.Index(entries, resolveRoom);
             roomStats = null;
+            reboundDraft = null;
+        }
+
+        // The draft and room list the draft's rooms were last filed against (RebindDraftRooms).
+        (ProbeDraft draft, Dictionary<string, ProbeRoomEntry> rooms)? reboundDraft;
+        readonly HashSet<ProbeDraft> toldUndecided = new HashSet<ProbeDraft>();
+
+        // Files the draft's probes under the rooms' keys once per draft and room list: a draft of an earlier version names its
+        // rooms, and a renamed building changes its rooms' keys. The file is copied aside before the first change.
+        void RebindDraftRooms()
+        {
+            if (draft == null || zones == null || zonesScene != SceneManager.GetActiveScene())
+                return;
+            if (reboundDraft.HasValue && reboundDraft.Value.draft == draft && reboundDraft.Value.rooms == roomsByPath)
+                return;
+            reboundDraft = (draft, roomsByPath);
+            if (!ProbeDraft.NeedsRebind(draft.probes, roomKeys))
+                return;
+            string copy = draft.KeepCopy(".before-room-keys");
+            Undo.RecordObject(draft, "File the draft's probes under their rooms");
+            int changed = draft.RebindZones(roomKeys, zones, out int undecided);
+            if (changed > 0)
+                DraftChanged();
+            var message = new List<string>();
+            if (changed > 0)
+                message.Add($"{MeshValidation.Plural(changed, Probe, Probes)} of the draft filed under their rooms by place"
+                    + (copy != null ? $" (the draft before: {copy})" : ""));
+            // The probes left undecided are told once per draft, not at every reading of the room list.
+            if (undecided > 0 && toldUndecided.Add(draft))
+                message.Add($"{MeshValidation.Plural(undecided, Probe, Probes)} stand between rooms of one name or under a room the scene does not have: "
+                    + "their stored room is kept until it can be identified");
+            if (message.Count > 0)
+                SetDraftMessage(string.Join("; ", message) + ".", false);
         }
 
         // The draft's measured problems only while they are of the draft as it is (UpdateIssues drops them later otherwise).
@@ -67,12 +103,12 @@ namespace SashaRX.UnityMeshLab
         bool ProbeMarked(string zone, Vector3 position) =>
             markedRooms.Count > 0 && markedRooms.Any(path => roomsByPath.TryGetValue(path, out var room) && room.Holds(zone, position));
 
-        // The filters over the list, by room name for the tree: a name passes when one of its rooms does.
+        // The filters over the list, by room key for the tree.
         bool PassesRoomFilters(string zone)
         {
             if (!AnyRoomFilter)
                 return true;
-            return roomsByPath.Where(pair => pair.Value.Name == zone).Select(pair => HealthOf(pair.Key)).Any(health =>
+            return roomsByPath.Where(pair => pair.Value.Key == zone).Select(pair => HealthOf(pair.Key)).Any(health =>
                 state.filterEmpty && health == ProbeRoomHealth.Empty
                 || state.filterProblems && health == ProbeRoomHealth.Problems
                 || state.filterNotCalculated && health == ProbeRoomHealth.NotCalculated);
@@ -134,7 +170,10 @@ namespace SashaRX.UnityMeshLab
             }
 
             int reference = zoneReference != null && zoneReference.TryGetValue(zone, out int count) ? count : 0;
-            string label = reference > 0 ? $"{node.name} ({reference} by hand)" : node.name;
+            // A room whose name another room shares says where it is.
+            string where = room != null && !room.Unique && node.label.Length > node.name.Length
+                ? node.label.Substring(0, node.label.Length - node.name.Length - 1) : null;
+            string label = (where != null ? $"{node.name} · {where}" : node.name) + (reference > 0 ? $" ({reference} by hand)" : "");
             bool marked = markedRooms.Contains(node.path) || room != null && ShowsDraft && RoomSelected(room);
             var e = Event.current;
             string click = state.clickSelectsProbes ? "Click: select its probes; Shift+click: add them" : "Click: tick it for Calculate";
@@ -247,12 +286,10 @@ namespace SashaRX.UnityMeshLab
         GenericMenu RoomMenu(string path, ProbeRoomEntry room)
         {
             var menu = new GenericMenu();
-            string zone = room.Name;
+            string zone = room.Key;
             bool canRun = run == null && ProbeRun.Blocked() == null;
-            // A run finds a room by its name: with two rooms of one name it would calculate the first, whichever was clicked.
-            if (!room.Unique)
-                menu.AddDisabledItem(new GUIContent("Calculate Only This Room (another room has its name: rename one)"));
-            else if (canRun)
+            // A run finds a room by its key: of two rooms of one name, the one clicked.
+            if (canRun)
                 menu.AddItem(new GUIContent("Calculate Only This Room"), false, () => Later(() => StartRun(new[] { zone })));
             else
                 menu.AddDisabledItem(new GUIContent("Calculate Only This Room"));
@@ -280,7 +317,7 @@ namespace SashaRX.UnityMeshLab
             Undo.RecordObject(draft, "Remove a room's probes from the draft");
             int removed = draft.Remove(DraftProbesOf(room));
             draftSelection.Clear();
-            SetDraftMessage($"{MeshValidation.Plural(removed, Probe, Probes)} of {room.Name} removed from the draft (Undo brings them back; a recalculation of the room adds "
+            SetDraftMessage($"{MeshValidation.Plural(removed, Probe, Probes)} of {room.Key} removed from the draft (Undo brings them back; a recalculation of the room adds "
                 + "new ones).", false);
             DraftChanged();
             SceneView.RepaintAll();

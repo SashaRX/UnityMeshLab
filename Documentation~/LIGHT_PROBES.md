@@ -28,6 +28,13 @@ A scene is read by its **Scene Rules** (the button next to Calculate, or
 | Reference root | `Probs` | Hand-placed probes under an object of this name are compared with the result |
 | Player layer | 3 | Colliders that collide with this layer stop the player |
 
+A room is the object, not its name. Where buildings repeat a module's room
+names, each room is known by its path in the Hierarchy
+(`BigBuildings/Univer/Area_0_0`); a room whose name is its own is known by the
+name. The room list shows where such a room is, a run and the draft use the
+path, and a draft of an earlier version is filed under the paths by where its
+probes stand.
+
 A room is the box around its renderers. The player's reach is found from the
 colliders that stop the player layer, so a room needs colliders on what the
 player cannot walk through: without them the whole room counts as reachable,

@@ -257,7 +257,7 @@ namespace SashaRX.UnityMeshLab
 
         void DrawConvexSettings()
         {
-            EditorGUILayout.HelpBox("For dynamic/kinematic objects. Preserves source hierarchy boundaries; fits boxes, projected profiles or 3D convex meshes.", MessageType.None);
+            EditorGUILayout.HelpBox("Convex hulls (_COL_Hull{N}): each becomes a convex collider, so they also fit dynamic and kinematic objects. Preserves source hierarchy boundaries; fits boxes, projected profiles or 3D convex meshes.", MessageType.None);
             EditorGUILayout.BeginHorizontal();
             if (GUILayout.Button(new GUIContent("Detailed", "Restore the original whole-mesh decomposition settings.")))
                 ApplyConvexPreset(CollisionMeshBuilder.ConvexDecompSettings.Default);
@@ -266,7 +266,7 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.EndHorizontal();
             if (GUILayout.Button(new GUIContent("Structural: Boxes + Profiles", "Analyze hierarchy nodes and geometry groups. Keep fitted boxes as final colliders; extrude thin convex profiles and split only where projected gaps are too large. Use 3D decomposition for other shapes.")))
                 ApplyConvexPreset(CollisionMeshBuilder.ConvexDecompSettings.Structural);
-            convexSimpleShapes = EditorGUILayout.Toggle(new GUIContent("Prefer Simple Shapes", "Fit final shapes before remeshing. Boxes become BoxColliders when the transform supports them; the preview and FBX use matching mesh proxies."), convexSimpleShapes);
+            convexSimpleShapes = EditorGUILayout.Toggle(new GUIContent("Prefer Simple Shapes", "Fit final shapes before remeshing. The preview and FBX hold each shape as a mesh hull; Prepare's Colliders step makes a hull a convex MeshCollider, and a BoxCollider when it is a box along its node's axes at the model root's placement."), convexSimpleShapes);
             if (convexSimpleShapes)
             {
                 convexShapeFit = EditorGUILayout.Slider(new GUIContent("Shape Fit (%)", "Sampled surface and projected-gap tolerance, relative to each group's oriented bounds diagonal."), convexShapeFit * 100, .01f, 10) / 100;

@@ -1262,14 +1262,14 @@ namespace SashaRX.UnityMeshLab
             }
 
             // Check if collision mesh exists but neither the root nor a collision node has a
-            // MeshCollider (a collision node off the root's placement carries its own)
+            // collider (a collision node off the root's placement carries its own, and so does a hull)
             if (colObjects.Count > 0 && !LodHierarchy.HasCollisionCollider(root.gameObject))
             {
                 sceneIssues.Add(new SceneIssue
                 {
                     kind = SceneIssue.Kind.MissingCollider,
                     gameObject = root.gameObject,
-                    description = $"{root.name}: has collision mesh but no MeshCollider"
+                    description = $"{root.name}: has collision mesh but no collider"
                 });
             }
 

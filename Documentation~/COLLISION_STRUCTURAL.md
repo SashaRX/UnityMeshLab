@@ -110,3 +110,53 @@ goes to V-HACD: eight hulls where a cut at the doorway's edges would need three 
 With a hull budget too small to split (2 hulls for the wall with the 0.9 m door) the
 opening stays 58% closed: the limit cannot add hulls. Not yet run on project models or
 inside Unity.
+
+## Hulls become colliders (2026-12-02)
+
+A convex result is written as a `{key}_COL` container of `{key}_COL_Hull{N}` mesh nodes.
+The Prepare tab's **Colliders** step turns each into a collider by its name and its mesh:
+
+| Collision node | Collider |
+|---|---|
+| `_COL` (a simplified mesh, or one authored in a DCC) | non-convex MeshCollider, as before |
+| `_COL_Hull{N}` | convex MeshCollider |
+| `_COL_Hull{N}`, a box along its node's axes, the node at the model root's placement | BoxCollider with the box's centre and size |
+| `_COL_Hull{N}` without volume (a sheet) | non-convex MeshCollider and a warning: no convex collider can be cooked from it |
+
+A box is read from the mesh itself (every vertex at a corner of the mesh's bounds, every
+corner taken, within a ten-thousandth of the diagonal), so a box authored in a DCC as a
+hull node is one too. A box turned against its node's axes stays a convex MeshCollider
+of eight vertices: no transform is changed to fit a BoxCollider to it. So does a box on a
+node off the root's placement: that offset may yet be baked into the mesh (`FbxCollisionPlacement`, or the
+sidecar placing collision at the root), which a mesh collider follows and a box's centre would not.
+
+A hull's MeshCollider from an earlier run is made convex on the next one; it is not
+replaced by a BoxCollider. Remove it and run the step again for a box. A hull that
+collides as a box has lost its mesh, and a later run reads the BoxCollider as its
+collider (its surface is still bound).
+
+Cleanup's "has collision mesh but no collider" fix gives every hull of the first
+container a convex MeshCollider; before, only the first hull got one, non-convex.
+
+### The frame a box is fitted in
+
+The box of **Prefer Simple Shapes** was fitted in the principal (PCA) frame of the part's
+vertices. Detail on one side of a part built along its axes turns that frame towards the
+detail, and the box then stands off the part: the box fit failed, or passed with a box
+turned against the part. The box is now also fitted along the part's own axes, and that
+one is taken when it lies as close to the part's surface (within a ten-thousandth of the
+diagonal); a part turned against its axes keeps its principal frame. Measured outside
+Unity with the package's fitting code, "error" is the largest distance between the box
+and the part's surface:
+
+| Part | Principal frame | Along the axes |
+|---|---|---|
+| Slab 4 x 2.5 x 0.2 m | 0 deg, error 0 | the same box |
+| The slab with a sill 0.6 x 0.05 x 0.1 m near one end | turned 2.9 deg, error 0.22 m | error 0.10 m (the sill's depth) |
+| The slab with six slats 2 cm deep on one side | turned 20.5 deg, error 1.31 m | error 0.02 m |
+| Crate 1 m with a batten 2 cm high on its lid | turned 37.1 deg, error 0.73 m | error 0.02 m |
+| Beam 4 x 0.2 x 0.2 m turned 28.6 deg | error 0, kept | not taken |
+
+Not covered: a part turned against its axes that also carries detail on one side still
+gets a turned principal frame (the crate above, turned 28.6 deg: no box fits it either
+way), and goes on to profiles or decomposition as before.
