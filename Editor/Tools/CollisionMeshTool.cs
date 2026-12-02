@@ -40,6 +40,9 @@ namespace SashaRX.UnityMeshLab
         int   convexMinEdgeLength   = 2;
         bool  convexFindBestPlane   = false;
         float convexVolumeError     = 85f;
+        // Model units: an opening wider than this stays open, whatever the fit tolerances
+        // and the volume error allow. Presets do not change it.
+        float convexMaxClosedGap    = .2f;
         bool  convexGroupParts = true;
         float convexPartGap         = .02f;
         float convexPartAngle       = 50f;
@@ -293,6 +296,9 @@ namespace SashaRX.UnityMeshLab
                     convexElementTriangles = EditorGUILayout.IntSlider(new GUIContent("Element Tris", "Triangle target before convex decomposition, per element. Geometry-only decimation preserves topology; this is not the final convex budget."), convexElementTriangles, 12, 4096);
                 }
             }
+            convexMaxClosedGap = Mathf.Max(0, EditorGUILayout.FloatField(
+                new GUIContent("Keep Openings Wider Than", "In model units (metres for a model at scale). A doorway, a window or a cavity wider than this is not closed by a fitted box or profile, by an element's replacement or by a hull, whatever Shape Fit, Element Fit and Volume Error allow: their tolerances stop at half this width, and hulls that bridge a wider gap are split further. Narrower detail is still closed. 0 turns the limit off."),
+                convexMaxClosedGap));
             convexVolumeError = EditorGUILayout.Slider(
                 new GUIContent("Volume Error (%)", "Allowed difference between hull and occupied voxel volume, relative to occupied volume. Higher values stop splitting earlier and close more detail; this is not a minimum hull size."), convexVolumeError, .1f, 100f);
             convexMaxHulls = EditorGUILayout.IntSlider(
@@ -431,7 +437,8 @@ namespace SashaRX.UnityMeshLab
                 elementTargetTriangles = convexElementTriangles,
                 preferSimpleShapes = convexSimpleShapes,
                 shapeFitError = convexShapeFit,
-                projectionThicknessRatio = convexProjectionThickness
+                projectionThicknessRatio = convexProjectionThickness,
+                maxClosedGap = convexMaxClosedGap
             };
 
             var result = CollisionMeshBuilder.BuildConvexDecomposition(sourceMesh, settings);

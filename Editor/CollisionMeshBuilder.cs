@@ -153,6 +153,11 @@ namespace SashaRX.UnityMeshLab
             public bool preferSimpleShapes;
             public float shapeFitError; // sampled distance / group bounds diagonal
             public float projectionThicknessRatio;
+            /// <summary>
+            /// Model units. An opening wider than this is not closed by a fitted box or profile,
+            /// by an element's replacement or by a hull (CollisionOpeningGuard); 0 sets no limit.
+            /// </summary>
+            public float maxClosedGap;
 
             public static ConvexDecompSettings Default => new ConvexDecompSettings
             {
@@ -244,7 +249,11 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 readable = MeshAccess.Readable(sourceMesh, out isCopy);
-                return BuildConvexDecompositionReadable(readable, settings);
+                // The grouped path keeps openings per part group; the whole mesh is one V-HACD run.
+                bool grouped = settings.groupNearbyParts || settings.prepareElements || settings.preferSimpleShapes;
+                return grouped || readable == null
+                    ? BuildConvexDecompositionReadable(readable, settings)
+                    : DecomposeKeepingOpenings(readable, readable, settings);
             }
             catch (Exception e) when (IsNativeLoadFailure(e))
             {
@@ -300,6 +309,12 @@ namespace SashaRX.UnityMeshLab
             if (float.IsNaN(settings.minVolumePerHull) || float.IsInfinity(settings.minVolumePerHull) || settings.minVolumePerHull < 0)
             {
                 result.error = "Volume error threshold must be finite and non-negative";
+                return result;
+            }
+
+            if (!CollisionOpeningGuard.Valid(settings.maxClosedGap))
+            {
+                result.error = "The largest gap a collider may close must be finite and non-negative";
                 return result;
             }
 
@@ -547,8 +562,55 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (meshes[i] == null && prepareElements)
                     meshes[i] = BuildPreparedPartMesh(source.name, positions, parts[i], settings, i, result.elementReports);
-                return BuildConvexDecompositionReadable(meshes[i] != null ? meshes[i] : rawMeshes[i], settings);
+                return DecomposeKeepingOpenings(meshes[i] != null ? meshes[i] : rawMeshes[i], rawMeshes[i], settings);
             }
+        }
+
+        /// <summary>
+        /// V-HACD on <paramref name="mesh"/>, split further while a hull stands in space
+        /// <paramref name="model"/> leaves empty wider than the settings' largest closed gap.
+        /// A coarser volume error stops splitting early and bridges the model's openings; each
+        /// retry lowers it, and the result whose hulls lie closest to the model is kept.
+        /// </summary>
+        static ConvexDecompResult DecomposeKeepingOpenings(Mesh mesh, Mesh model, ConvexDecompSettings settings)
+        {
+            var result = BuildConvexDecompositionReadable(mesh, settings);
+            if (!result.ok || !(settings.maxClosedGap > 0)) return result;
+            ExtractMeshData(model, out var positions, out var indices);
+            var surface = new TriangleBvh(positions, indices);
+            float limit = settings.maxClosedGap * .5f;
+            try
+            {
+                float span = OpenSpan(result.hulls, surface);
+                foreach (float volumeError in CollisionOpeningGuard.FinerVolumeErrors(settings.minVolumePerHull))
+                {
+                    if (span <= limit) break;
+                    settings.minVolumePerHull = volumeError;
+                    // A failed run has already destroyed its own hulls; the result so far stands.
+                    var finer = BuildConvexDecompositionReadable(mesh, settings);
+                    if (!finer.ok) break;
+                    float finerSpan = OpenSpan(finer.hulls, surface);
+                    if (finerSpan < span) { DestroyHulls(result.hulls); result = finer; span = finerSpan; }
+                    else DestroyHulls(finer.hulls);
+                }
+                return result;
+            }
+            catch
+            {
+                DestroyHulls(result.hulls);
+                throw;
+            }
+        }
+
+        static float OpenSpan(List<Mesh> hulls, TriangleBvh surface)
+        {
+            float span = 0;
+            foreach (var hull in hulls)
+            {
+                ExtractMeshData(hull, out var positions, out var indices);
+                span = Mathf.Max(span, CollisionOpeningGuard.OpenSpan(positions, indices, surface));
+            }
+            return span;
         }
 
         static Mesh BuildPreparedPartMesh(string name, Vector3[] positions, CollisionPartGrouper.Part part,

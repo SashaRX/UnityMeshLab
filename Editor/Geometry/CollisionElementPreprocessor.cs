@@ -42,7 +42,7 @@ namespace SashaRX.UnityMeshLab
                 preparation = CollisionMeshBuilder.ElementPreparation.Source
             };
             float diagonal = size.magnitude;
-            float reach = diagonal * settings.elementFitError;
+            float reach = CollisionOpeningGuard.Tolerance(settings.elementFitError, diagonal, settings.maxClosedGap);
             if (closed && fill >= settings.boxFillThreshold && size.x > 0 && size.y > 0 && size.z > 0)
             {
                 var box = Box(bounds);
