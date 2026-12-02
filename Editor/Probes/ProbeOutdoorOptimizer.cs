@@ -322,30 +322,25 @@ namespace SashaRX.UnityMeshLab
 
         private static bool IsEnvelope(ProbeCandidate probe) => probe.reason != null && probe.reason.StartsWith(EnvelopeReason, StringComparison.Ordinal);
 
-        // The shell (Envelope): points on the region's sides at the lowest ground and over the highest place, and on its top,
-        // EnvelopeSpacing apart; one inside a model or on a probe already there is left out. The number added.
+        // The shell (Envelope): points on the region's sides at the lowest ground and over the highest place, and on its top.
+        // Laid on a grid of EnvelopeSpacing and thinned by distance from the player's places: a point is left out when another
+        // of its layer stands within its spacing, which grows away from them (the corners first, then the nearest to the
+        // places). One inside a model or on a probe already there is left out. The number added.
         private int AddEnvelope(List<ProbeCandidate> candidates)
         {
             if (!_settings.Envelope || Places.Count == 0)
                 return 0;
-            var region = _surface.Region;
             float bottom = Places.Min(place => place.position.y) - _settings.MeasureHeight + _settings.LowHeight;
             float top = Places.Max(place => place.position.y) - _settings.MeasureHeight + _settings.HighHeight + _settings.EnvelopeMargin;
-            var points = new List<Vector3>();
-            float step = Mathf.Max(4f, _settings.EnvelopeSpacing);
-            int nx = Mathf.Max(1, Mathf.CeilToInt((region.max.x - region.min.x) / step)), nz = Mathf.Max(1, Mathf.CeilToInt((region.max.z - region.min.z) / step));
-            for (int i = 0; i <= nx; i++)
-                for (int j = 0; j <= nz; j++)
-                {
-                    float x = Mathf.Lerp(region.min.x, region.max.x, i / (float)nx), z = Mathf.Lerp(region.min.z, region.max.z, j / (float)nz);
-                    points.Add(new Vector3(x, top, z));
-                    if (i == 0 || j == 0 || i == nx || j == nz)
-                        points.Add(new Vector3(x, bottom, z));
-                }
+            var grid = EnvelopeGrid(bottom, top);
             var existing = new SpatialSet(Positions(candidates).Concat(_rooms), _settings.DuplicateDistance);
+            var kept = new List<Vector3>();
             int added = 0;
-            foreach (var point in points)
+            foreach (var (point, corner, distance) in grid.OrderByDescending(entry => entry.corner).ThenBy(entry => entry.distance).ThenBy(entry => Hash(entry.point)))
             {
+                float spacing = Mathf.Min(_settings.EnvelopeFarSpacing, _settings.EnvelopeSpacing + _settings.EnvelopeGrowth * distance);
+                if (!corner && kept.Any(other => Mathf.Abs(other.y - point.y) < .5f && (other - point).sqrMagnitude < spacing * spacing * .99f))
+                    continue;
                 if (existing.Near(point) || _geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
                     continue;
                 candidates.Add(new ProbeCandidate
@@ -354,9 +349,31 @@ namespace SashaRX.UnityMeshLab
                     reason = point.y > bottom + 1f ? EnvelopeReason + ", over the highest place" : EnvelopeReason + ", low at its side",
                 });
                 existing.Add(point);
+                kept.Add(point);
                 added++;
             }
             return added;
+        }
+
+        // The shell's grid: the top at every node, the bottom along the rim; each with whether it is a corner of the region and
+        // its distance in plan from the nearest place of the player.
+        private List<(Vector3 point, bool corner, float distance)> EnvelopeGrid(float bottom, float top)
+        {
+            var region = _surface.Region;
+            float step = Mathf.Max(2f, _settings.EnvelopeSpacing);
+            int nx = Mathf.Max(1, Mathf.CeilToInt((region.max.x - region.min.x) / step)), nz = Mathf.Max(1, Mathf.CeilToInt((region.max.z - region.min.z) / step));
+            var grid = new List<(Vector3, bool, float)>();
+            for (int i = 0; i <= nx; i++)
+                for (int j = 0; j <= nz; j++)
+                {
+                    float x = Mathf.Lerp(region.min.x, region.max.x, i / (float)nx), z = Mathf.Lerp(region.min.z, region.max.z, j / (float)nz);
+                    bool corner = (i == 0 || i == nx) && (j == 0 || j == nz);
+                    float distance = Mathf.Sqrt(Places.Min(place => (place.position.x - x) * (place.position.x - x) + (place.position.z - z) * (place.position.z - z)));
+                    grid.Add((new Vector3(x, top, z), corner, distance));
+                    if (i == 0 || j == 0 || i == nx || j == nz)
+                        grid.Add((new Vector3(x, bottom, z), corner, distance));
+                }
+            return grid;
         }
 
         // Another round: the target not reached or a place outside the probes, the budget not spent, and the last round gained

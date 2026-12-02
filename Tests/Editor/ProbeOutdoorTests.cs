@@ -512,7 +512,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void TheEnvelopeHoldsTheLevelsVolume()
         {
-            var settings = new ProbeOutdoorSettings { MaxRounds = 1, EnvelopeSpacing = 10f };
+            var settings = new ProbeOutdoorSettings { MaxRounds = 1, EnvelopeSpacing = 10f, EnvelopeFarSpacing = 30f };
             var scene = Ground(out _);
             var surface = Build(scene, settings: settings);
             var geometry = scene.Build();
@@ -531,6 +531,10 @@ namespace SashaRX.UnityMeshLab.Tests
             for (int t = 0; t + 3 < indices.Length && !inside; t += 4)
                 inside = ProbeLayout.Barycentric(new[] { positions[indices[t]], positions[indices[t + 1]], positions[indices[t + 2]], positions[indices[t + 3]] }, high, out _);
             Assert.IsTrue(inside, "a point over the player's head is inside the probes");
+
+            // No two points of one layer of the shell closer than its spacing near the places.
+            var tops = shell.Where(probe => probe.position.y > settings.HighHeight).Select(probe => probe.position).ToList();
+            Assert.IsTrue(tops.All(a => tops.All(b => a == b || (a - b).magnitude >= settings.EnvelopeSpacing - .01f)));
         }
 
         [Test]
