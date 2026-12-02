@@ -626,6 +626,8 @@ namespace SashaRX.UnityMeshLab
             var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
             var areas = rules.Areas;
             bool Over(Bounds bounds) => bounds.max.x >= box.min.x - 2f && bounds.min.x <= box.max.x + 2f && bounds.max.z >= box.min.z - 2f && bounds.min.z <= box.max.z + 2f;
+            // The point itself over the footprint too: a big model across the region's edge has its middle far outside it.
+            bool Within(Vector3 point) => point.x >= box.min.x - 2f && point.x <= box.max.x + 2f && point.z >= box.min.z - 2f && point.z <= box.max.z + 2f;
             foreach (var renderer in scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Renderer>(false)))
             {
                 var usage = renderer.lightProbeUsage;
@@ -645,11 +647,14 @@ namespace SashaRX.UnityMeshLab
                     if (volume != null)
                     {
                         foreach (var corner in ProxyCorners(volume, renderer))
-                            users.Add((corner, $"the proxy volume of {renderer.name}"));
+                            if (Within(corner))
+                                users.Add((corner, $"the proxy volume of {renderer.name}"));
                         continue;
                     }
                 }
-                users.Add((renderer.probeAnchor != null ? renderer.probeAnchor.position : renderer.bounds.center, renderer.name));
+                var anchor = renderer.probeAnchor != null ? renderer.probeAnchor.position : renderer.bounds.center;
+                if (Within(anchor))
+                    users.Add((anchor, renderer.name));
             }
             // Objects of one place are one point; none in an Exclude area's box.
             var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), .5f);
@@ -720,7 +725,7 @@ namespace SashaRX.UnityMeshLab
             if (places.Count == 0)
                 return null;
             var parts = places.GroupBy(place => optimizer.Surface.Spans[place.span].kind).OrderBy(group => group.Key)
-                .Select(group => $"{KindName(group.Key)} {group.Count()} ({group.Count(place => place.score > 1f)} failing)");
+                .Select(group => $"{KindName(group.Key)} {group.Count()} ({group.Count(place => place.Fails)} failing)");
             return "The places by kind: " + string.Join(", ", parts) + ".";
         }
 
@@ -750,7 +755,8 @@ namespace SashaRX.UnityMeshLab
                 + $"{last.SunMean:0.000}, of the sky {last.SkyMean:0.000}."
                 + (optimizer.Removed > 0 ? $" Taken out as no place needed them: {optimizer.Removed}." : "")
                 + (optimizer.EnvelopeProbes > 0 ? $" A shell over the level's outer bounds, {settings.EnvelopeSpacing:0} m apart over the player's places and up to {settings.EnvelopeFarSpacing:0} m away from them, low at its sides and {settings.EnvelopeMargin:0.#} m over the highest place: {optimizer.EnvelopeProbes} probes." : "")
-                + (optimizer.Users > 0 ? $" Objects lit by the probes checked: {optimizer.Users} points, outside the probes {Math.Max(0, optimizer.UsersOutsideFirst)} → {optimizer.UsersOutside}, probes added by them {optimizer.UsersAdded}." : "")
+                + (optimizer.Users > 0 ? $" Objects lit by the probes checked: {optimizer.Users} points, outside the probes {Math.Max(0, optimizer.UsersOutsideFirst)} → {optimizer.UsersOutside}, probes added by them {optimizer.UsersAdded}; their light is not checked, and probes behind a wall weigh over {settings.LeakTolerance:0.##} at {optimizer.UsersLeaking} of them." : "")
+                + (optimizer.UsersLeftOut.Count > 0 ? $" Left out as far under or over the level's places: {optimizer.UsersLeftOut.Count} ({string.Join(", ", optimizer.UsersLeftOut.Take(5))}{(optimizer.UsersLeftOut.Count > 5 ? ", …" : "")})." : "")
                 + (optimizer.Duplicates > 0 ? $" Duplicates taken out: {optimizer.Duplicates}." : "")
                 + (optimizer.OverBudget > 0 ? $" The start had {optimizer.OverBudget} probes over the budget of {settings.MaxProbes}: taken out, the open ground's first." : "");
         }

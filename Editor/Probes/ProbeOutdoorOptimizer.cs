@@ -11,8 +11,9 @@ namespace SashaRX.UnityMeshLab
     // (ProbeOutdoorSurface.MeasurePoints, MeasureHeight over the ground the player reaches) the true light is read by rays:
     // how much of the sun is seen, over a body's width (the probes hold the sun's occlusion when it is baked or mixed in
     // Shadowmask), and how much of the sky (the indirect light). The probes hold the same at their own places; a place gets the
-    // blend of its tetrahedron's four. A place fails when the blend is off by more than a tolerance, when it is outside the
-    // probes, or when probes behind a wall weigh in it.
+    // blend of its tetrahedron's four. A place fails when the blend is off by more than a tolerance (for the sun: outside what
+    // the body's width sees, so a body astride a shadow's edge takes any blend between its lit and its shaded side), when it is
+    // outside the probes, or when probes behind a wall weigh in it.
     //
     // From a sparse start, pairs of probes are added at the worst places, round after round (at a shadow's edge, on both sides
     // of it), until the share of failing places reaches the target, the budget is spent, or a round gains too little. Probes
@@ -35,11 +36,19 @@ namespace SashaRX.UnityMeshLab
             public Vector3 position;
             // -1: no place of the ground; an object lit by the probes (user), checked for being inside them only.
             public int span;
-            public float sun, sky;
+            // The sun over the body's width: the mean, the least and the most of its points; the sky.
+            public float sun, sunLow, sunHigh, sky;
             public string user;
-            // Of the last measure.
+            // Of the last measure; corners: the probes of the place's tetrahedron.
             public bool inside;
             public float sunError, skyError, leak, score;
+            // The probes' blend of the sun there, and the probes of the place's tetrahedron.
+            public float sunBlend;
+            public readonly Vector3[] corners = new Vector3[4];
+
+            // Over the tolerances. A little slack: a blend at a tolerance exactly (a place a quarter of the way between a
+            // pair's probes) passes, whatever the float's last bit says.
+            public bool Fails => score > 1f + 1e-3f;
         }
 
         private const float LookupCell = 4f;
@@ -63,6 +72,10 @@ namespace SashaRX.UnityMeshLab
         public int UsersOutside { get; private set; }
         public int UsersAdded { get; private set; }
         public int Users => Places.Count(place => place.user != null);
+        // Objects lit by the probes inside them whose probes behind a wall weigh over LeakTolerance (their light is not
+        // checked, only that they are inside), and the objects left out as far under or over the level's places.
+        public int UsersLeaking { get; private set; }
+        public List<string> UsersLeftOut { get; } = new List<string>();
         public int Duplicates { get; private set; }
 
         // sources: as the geometry's triangles name them (null: every triangle casts shadows and is a wall).
@@ -127,10 +140,33 @@ namespace SashaRX.UnityMeshLab
                     _cancel.ThrowIfCancellationRequested();
                 if (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
                     continue;
-                Places.Add(new Place { position = point, span = span, sun = _sun ? body.Average(offset => Sun(point + offset)) : 1f, sky = Sky(point) });
+                float sun = 1f, low = 1f, high = 1f;
+                if (_sun)
+                {
+                    var seen = body.Select(offset => Sun(point + offset)).ToArray();
+                    sun = seen.Average();
+                    low = seen.Min();
+                    high = seen.Max();
+                }
+                Places.Add(new Place { position = point, span = span, sun = sun, sunLow = low, sunHigh = high, sky = Sky(point) });
             }
+            // Objects far under or over every place of the ground (a model parked out of sight) are not the player's: left out.
+            float lowest = float.PositiveInfinity, highest = float.NegativeInfinity;
+            foreach (var place in Places)
+            {
+                lowest = Mathf.Min(lowest, place.position.y);
+                highest = Mathf.Max(highest, place.position.y);
+            }
+            UsersLeftOut.Clear();
             foreach (var (point, what) in _users)
-                Places.Add(new Place { position = point, span = -1, user = what, sun = 1f, sky = 1f });
+            {
+                if (Places.Count > 0 && (point.y < lowest - _settings.UsersBelow || point.y > highest + _settings.UsersAbove))
+                {
+                    UsersLeftOut.Add($"{what} at Y {point.y:0.#}");
+                    continue;
+                }
+                Places.Add(new Place { position = point, span = -1, user = what, sun = 1f, sunLow = 1f, sunHigh = 1f, sky = 1f });
+            }
         }
 
         // Every place against the probes (with the rooms'); the places get their errors, the quality is returned.
@@ -180,7 +216,7 @@ namespace SashaRX.UnityMeshLab
             quality.Tetrahedra = indices.Length / 4;
             var lookup = Lookup(indices, positions);
             double sunSum = 0, skySum = 0;
-            int usersOutside = 0;
+            int usersOutside = 0, usersLeaking = 0;
             for (int i = 0; i < Places.Count; i++)
             {
                 if ((i & 0xFF) == 0)
@@ -191,6 +227,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     place.score = place.inside ? 0f : float.PositiveInfinity;
                     usersOutside += place.inside ? 0 : 1;
+                    usersLeaking += place.inside && place.leak > _settings.LeakTolerance ? 1 : 0;
                     continue;
                 }
                 if (!place.inside)
@@ -201,12 +238,13 @@ namespace SashaRX.UnityMeshLab
                 }
                 sunSum += place.sunError;
                 skySum += place.skyError;
-                if (place.sunError > _settings.SunTolerance) quality.SunBad++;
-                if (place.skyError > _settings.SkyTolerance) quality.SkyBad++;
-                if (place.leak > _settings.LeakTolerance) quality.Leaking++;
-                if (place.score > 1f) quality.Bad++;
+                if (place.sunError > _settings.SunTolerance * (1f + 1e-3f)) quality.SunBad++;
+                if (place.skyError > _settings.SkyTolerance * (1f + 1e-3f)) quality.SkyBad++;
+                if (place.leak > _settings.LeakTolerance * (1f + 1e-3f)) quality.Leaking++;
+                if (place.Fails) quality.Bad++;
             }
             UsersOutside = quality.UsersOutside = usersOutside;
+            UsersLeaking = usersLeaking;
             if (UsersOutsideFirst < 0)
                 UsersOutsideFirst = usersOutside;
             quality.Places = Places.Count - Users;
@@ -274,7 +312,11 @@ namespace SashaRX.UnityMeshLab
                     if (direction.sqrMagnitude > 1e-6f && Blocked(place.position, direction.normalized, direction.magnitude, _barrier))
                         leak += weights[k];
                 }
-                place.sunError = Mathf.Abs(sun - place.sun);
+                // The sun: how far the blend is outside what the body's points see.
+                place.sunError = Mathf.Max(0f, Mathf.Max(place.sunLow - sun, sun - place.sunHigh));
+                place.sunBlend = sun;
+                for (int k = 0; k < 4; k++)
+                    place.corners[k] = corners[k];
                 place.skyError = Mathf.Abs(sky - place.sky);
                 place.leak = leak;
                 place.score = Mathf.Max(place.sunError / _settings.SunTolerance, place.skyError / _settings.SkyTolerance, leak / _settings.LeakTolerance);
@@ -568,7 +610,10 @@ namespace SashaRX.UnityMeshLab
                 return 0;
             int nearUsers = AddNearUsers(candidates, budget);
             budget -= nearUsers;
-            var failing = Places.Where(place => place.score > 1f && place.user == null).OrderByDescending(place => place.inside ? place.score : float.MaxValue).ToList();
+            // The ground's target reached (a round runs on for an object outside the probes): no pairs for the ground.
+            var now = Curve[Curve.Count - 1];
+            bool groundDone = now.BadShare <= _settings.TargetBadShare && now.Outside == 0;
+            var failing = Places.Where(place => !groundDone && place.Fails && place.user == null).OrderByDescending(place => place.inside ? place.score : float.MaxValue).ToList();
             var wanted = new List<(int span, bool outside, float leak)>();
             var cause = new Dictionary<int, string>();
             foreach (var place in failing)
@@ -588,8 +633,10 @@ namespace SashaRX.UnityMeshLab
                 return nearUsers;
             var existing = new SpatialSet(Positions(candidates).Concat(_rooms), _settings.DuplicateDistance);
             int added = 0;
+            // A place whose own pair stands already gets the nearest free place of its side instead: no site is held for
+            // a pair that would only repeat one there.
             foreach (var probe in ProbeOutdoorPlacement.Repair(_surface, _geometry, _settings, wanted, _cancel,
-                span => cause.TryGetValue(span, out string reason) ? reason : null))
+                span => cause.TryGetValue(span, out string reason) ? reason : null, existing.Near))
             {
                 if (probe.status == ProbeCandidateStatus.Accepted && (added >= budget || existing.Near(probe.position)))
                     continue;
@@ -688,77 +735,126 @@ namespace SashaRX.UnityMeshLab
 
         private int[] _columnOf;
 
-        // Probes no place needs: pairs far apart from each other are taken out together, measured, and those near a place
-        // the removal made fail are put back. PruneRounds such rounds, while they take any out.
+        private const string TakenOut = "; taken out: no place needed it";
+
+        // Probes no place needs, taken out a few at a time: units (the pair of one place on one floor, or a probe alone)
+        // PruneSpacing apart, those the places lean on least first. After a measure a unit goes back when a place that had
+        // it among its tetrahedron's probes (or, with none of them, the nearest place) fails now and passed, or fails worse
+        // than it did. What still fails after a few such put-backs puts the round back. A unit that went back is not tried
+        // again; PruneRounds rounds.
         private IEnumerable<string> Prune(List<ProbeCandidate> candidates)
         {
+            var tried = new HashSet<ProbeCandidate>();
+            foreach (string step in MeasureSteps(Positions(candidates), "taking out the probes no place needs", _ => { }))
+                yield return step;
             for (int round = 0; round < _settings.PruneRounds; round++)
             {
                 string stage = $"taking out the probes no place needs, round {round + 1}";
-                foreach (string step in MeasureSteps(Positions(candidates), stage, _ => { }))
-                    yield return step;
-                var failedBefore = new HashSet<Place>(Places.Where(place => place.score > 1f));
-                var units = Units(candidates);
-                // Every other unit far from the ones already picked: a removal does not hide behind its neighbour's.
-                var picked = new List<List<ProbeCandidate>>();
-                var taken = new SpatialSet(Enumerable.Empty<Vector3>(), _settings.MaxSpacing);
-                foreach (var unit in units.OrderBy(unit => Hash(unit[0].position)))
+                var before = Places.ToDictionary(place => place, place => (score: place.score, corners: (Vector3[])place.corners.Clone()));
+                // How much the places lean on each probe: the worst score of those with it among their corners.
+                var lean = new Dictionary<Vector3, float>();
+                foreach (var place in Places)
                 {
-                    if (taken.Near(unit[0].position))
+                    if (!place.inside)
                         continue;
-                    taken.Add(unit[0].position);
+                    foreach (var corner in place.corners)
+                        lean[corner] = Mathf.Max(lean.TryGetValue(corner, out float worst) ? worst : 0f, Mathf.Min(place.score, 10f));
+                }
+                float Lean(List<ProbeCandidate> unit) => unit.Max(probe => lean.TryGetValue(probe.position, out float worst) ? worst : 0f);
+                var picked = new List<List<ProbeCandidate>>();
+                var spaced = new SpatialSet(Enumerable.Empty<Vector3>(), _settings.PruneSpacing);
+                foreach (var unit in Units(candidates).Where(unit => !tried.Contains(unit[0])).OrderBy(Lean).ThenBy(unit => Hash(unit[0].position)))
+                {
+                    if (spaced.Near(unit[0].position))
+                        continue;
+                    spaced.Add(unit[0].position);
                     picked.Add(unit);
                 }
                 if (picked.Count == 0)
                     yield break;
-                foreach (var probe in picked.SelectMany(unit => unit))
-                    probe.status = ProbeCandidateStatus.Rejected;
-                foreach (string step in MeasureSteps(Positions(candidates), stage, _ => { }))
-                    yield return step;
-                var worse = Places.Where(place => place.score > 1f && !failedBefore.Contains(place)).Select(place => place.position).ToList();
-                var harm = new SpatialSet(worse, _settings.MaxSpacing);
-                int kept = 0;
+                var unitOf = new Dictionary<Vector3, List<ProbeCandidate>>();
                 foreach (var unit in picked)
-                {
-                    if (!harm.Near(unit[0].position))
-                    {
-                        foreach (var probe in unit)
-                            probe.reason += "; taken out: no place needed it";
-                        Removed += unit.Count;
-                        continue;
-                    }
                     foreach (var probe in unit)
-                        probe.status = ProbeCandidateStatus.Accepted;
-                    kept++;
-                }
-                if (kept == picked.Count)
-                    yield break;
-                // Put-back units are checked by the next round's measure; one that still harms is caught there.
-                foreach (string step in MeasureSteps(Positions(candidates), stage, _ => { }))
-                    yield return step;
-                if (Places.Any(place => place.score > 1f && !failedBefore.Contains(place)))
+                    {
+                        unitOf[probe.position] = unit;
+                        probe.status = ProbeCandidateStatus.Rejected;
+                    }
+                var removed = new HashSet<List<ProbeCandidate>>(picked);
+                for (int pass = 0; ; pass++)
                 {
-                    // A place that passed before fails now (the removals together harmed what each alone did not): the round
-                    // is put back.
-                    foreach (var unit in picked)
+                    foreach (string step in MeasureSteps(Positions(candidates), stage, _ => { }))
+                        yield return step;
+                    var harmed = Places.Where(place => place.Fails && (before[place].score <= 1f + 1e-3f || place.score > before[place].score + _settings.PruneWorsen)).ToList();
+                    if (harmed.Count == 0)
+                        break;
+                    if (pass >= _settings.PrunePutBacks)
+                    {
+                        foreach (var unit in removed)
+                            foreach (var probe in unit)
+                                probe.status = ProbeCandidateStatus.Accepted;
+                        foreach (var unit in removed)
+                            tried.Add(unit[0]);
+                        removed.Clear();
+                        foreach (string step in MeasureSteps(Positions(candidates), stage, _ => { }))
+                            yield return step;
+                        break;
+                    }
+                    var back = new HashSet<List<ProbeCandidate>>();
+                    foreach (var place in harmed)
+                    {
+                        bool blamed = false;
+                        foreach (var corner in before[place].corners)
+                            if (unitOf.TryGetValue(corner, out var unit) && removed.Contains(unit))
+                            {
+                                back.Add(unit);
+                                blamed = true;
+                            }
+                        if (blamed)
+                            continue;
+                        var nearest = removed.OrderBy(unit => (unit[0].position - place.position).sqrMagnitude).FirstOrDefault();
+                        if (nearest != null)
+                            back.Add(nearest);
+                    }
+                    foreach (var unit in back)
+                    {
+                        removed.Remove(unit);
+                        tried.Add(unit[0]);
                         foreach (var probe in unit)
-                        {
-                            if (probe.status == ProbeCandidateStatus.Accepted)
-                                continue;
                             probe.status = ProbeCandidateStatus.Accepted;
-                            probe.reason = probe.reason.Replace("; taken out: no place needed it", "");
-                            Removed--;
-                        }
-                    yield break;
+                    }
                 }
+                foreach (var unit in removed)
+                {
+                    foreach (var probe in unit)
+                        probe.reason += TakenOut;
+                    Removed += unit.Count;
+                }
+                foreach (var unit in picked)
+                    tried.Add(unit[0]);
             }
         }
 
-        // The open space's own probes as units: the pair of one place (same column, both heights), or a probe alone.
-        private static List<List<ProbeCandidate>> Units(List<ProbeCandidate> candidates) =>
-            candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && !IsEnvelope(candidate))
-                .GroupBy(candidate => (Mathf.RoundToInt(candidate.position.x * 100f), Mathf.RoundToInt(candidate.position.z * 100f)))
-                .Select(group => group.ToList()).ToList();
+        // The open space's own probes as units: the probes of one column on one floor (the pair of one place), or a probe
+        // alone. Floors of a column are apart by more than the pair's own gap and a metre.
+        private List<List<ProbeCandidate>> Units(List<ProbeCandidate> candidates)
+        {
+            float gap = _settings.HighHeight - _settings.LowHeight + 1f;
+            var units = new List<List<ProbeCandidate>>();
+            foreach (var column in candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && !IsEnvelope(candidate))
+                .GroupBy(candidate => (Mathf.RoundToInt(candidate.position.x * 100f), Mathf.RoundToInt(candidate.position.z * 100f))))
+            {
+                List<ProbeCandidate> unit = null;
+                float last = float.NegativeInfinity;
+                foreach (var probe in column.OrderBy(probe => probe.position.y))
+                {
+                    if (unit == null || probe.position.y - last > gap)
+                        units.Add(unit = new List<ProbeCandidate>());
+                    unit.Add(probe);
+                    last = probe.position.y;
+                }
+            }
+            return units;
+        }
 
         private static uint Hash(Vector3 position)
         {
