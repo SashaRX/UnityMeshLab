@@ -618,7 +618,10 @@ namespace SashaRX.UnityMeshLab
             bool Over(Bounds bounds) => bounds.max.x >= box.min.x - 2f && bounds.min.x <= box.max.x + 2f && bounds.max.z >= box.min.z - 2f && bounds.min.z <= box.max.z + 2f;
             foreach (var renderer in scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Renderer>(false)))
             {
-                if (!renderer.enabled || renderer.lightProbeUsage == UnityEngine.Rendering.LightProbeUsage.Off || !Over(renderer.bounds))
+                // Blended from the scene's probes or through a proxy volume: Off and CustomProvided (its own SH) take nothing from them.
+                bool usesProbes = renderer.lightProbeUsage == UnityEngine.Rendering.LightProbeUsage.BlendProbes
+                    || renderer.lightProbeUsage == UnityEngine.Rendering.LightProbeUsage.UseProxyVolume;
+                if (!renderer.enabled || !usesProbes || !Over(renderer.bounds))
                     continue;
                 var transform = renderer.transform;
                 if (reference != null && transform.IsChildOf(reference) || rules.IsIgnored(transform) || areas != null && areas.IsExcluded(transform))

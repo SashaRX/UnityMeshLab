@@ -379,6 +379,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 return go;
             }
             Lit("Sign_UserTest", new Vector3(10f, 30f, 10f));
+            Lit("Custom_UserTest", new Vector3(8f, 1f, 8f)).GetComponent<Renderer>().lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
             var excluded = Lit("Excluded_UserTest", new Vector3(12f, 1f, 12f));
             var probes = Track(new GameObject("Probs"));
             Lit("Reference_UserTest", new Vector3(14f, 1f, 14f)).transform.SetParent(probes.transform, true);
@@ -390,6 +391,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.Contains(users, "Sign_UserTest", "30 m up, over the footprint");
             CollectionAssert.DoesNotContain(users, "Excluded_UserTest");
             CollectionAssert.DoesNotContain(users, "Reference_UserTest");
+            CollectionAssert.DoesNotContain(users, "Custom_UserTest", "its probe data is its own");
         }
 
         // The ground filed as a room (a yard under a zone): a street area makes it open ground, wherever it lies.
