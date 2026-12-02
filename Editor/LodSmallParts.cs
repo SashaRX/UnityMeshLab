@@ -72,7 +72,8 @@ namespace SashaRX.UnityMeshLab
                 if (ReferenceEquals(recentMesh, mesh) && now - recentAt < .5) return recentResult;
                 recentMesh = mesh;
                 recentAt = now;
-                return recentResult = Matches(mesh);
+                recentResult = Matches(mesh);
+                return recentResult;
             }
 
             internal bool SameParts(Analysis other) => ReferenceEquals(this, other) || source.faces.Count == other.source.faces.Count &&
@@ -225,7 +226,8 @@ namespace SashaRX.UnityMeshLab
             HashSet<int> protectedIds = null;
             if (settings.protection != null && settings.protection.TryGetValue(analysis.source.data.source,out var protection))
             {
-                if (!protectionChecked && !protection.analysis.Matches(analysis.source.data.source) || !protection.analysis.SameParts(analysis))
+                bool matches = protectionChecked || protection.analysis.Matches(analysis.source.data.source);
+                if (!matches || !protection.analysis.SameParts(analysis))
                 { plan.note = "Small parts retained: preview geometry changed; analyze again."; return plan; }
                 protectedIds = protection.ids;
             }

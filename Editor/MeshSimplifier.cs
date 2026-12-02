@@ -116,8 +116,6 @@ namespace SashaRX.UnityMeshLab
             LodHardEdges hardEdges;
             bool constrained;
             byte[] vertexLocks;
-            // Vertices on a seam between two submeshes; null when the mesh has none. See MaterialSeamLocks.
-            byte[] seamLocks;
             Vector3[] positions;
             Vector3[] normals;
             Vector4[] tangents;
@@ -194,7 +192,8 @@ namespace SashaRX.UnityMeshLab
                 if (!VerifyConstraintAbi()) return false;
                 vertexLocks = constrained ? hardEdges.VertexLocks(settings.lockNativeCreaseChains) : null;
                 positions = sourceMesh.vertices;
-                seamLocks = SeamLocks();
+                // Vertices on a seam between two submeshes; null when the mesh has none.
+                var seamLocks = SeamLocks();
                 if (seamLocks != null)
                 {
                     // One lock array for the native call: a crease's lock or protection and the seam's lock.
