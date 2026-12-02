@@ -433,6 +433,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnOpenRoofFiledAsARoomIsOpenSpace()
+        {
+            var settings = new ProbeOutdoorSettings { GroundShare = 0f };
+            var scene = Ground(out int ground);
+            // Two "rooms": a building 6 m tall over x, z 10..20 whose box takes its open roof, and a hall with a roof over x, z 25..35.
+            scene.Box(new Vector3(10f, 0f, 10f), new Vector3(20f, 6f, 20f), ground);
+            scene.Box(new Vector3(25f, 3f, 25f), new Vector3(35f, 3.2f, 35f), ground);
+            var building = new ProbeBox(new Vector3(10f, -.5f, 10f), new Vector3(20f, 9f, 20f));
+            var hall = new ProbeBox(new Vector3(25f, -.5f, 25f), new Vector3(35f, 3.5f, 35f));
+            var surface = Build(scene, interiors: new[] { building, hall }, settings: settings);
+            Assert.IsTrue(surface.Spans[surface.SpanAt(new Vector3(15f, 6f, 15f), .2f)].interior, "in the building's box");
+            surface.MarkCover(scene.Build(), settings, CancellationToken.None);
+            Assert.IsFalse(surface.Spans[surface.SpanAt(new Vector3(15f, 6f, 15f), .2f)].interior, "the open roof is the open space's");
+            Assert.IsTrue(surface.Spans[surface.SpanAt(new Vector3(30f, 0f, 30f), .2f)].interior, "the hall under its roof stays a room");
+            Assert.IsTrue(surface.Notes.Any(note => note.StartsWith("Places in rooms' boxes with nothing over them")));
+        }
+
+        [Test]
         public void SunRaysSpreadOverItsDisc()
         {
             var toSun = new Vector3(0f, 1f, 1f).normalized;

@@ -53,6 +53,8 @@ namespace SashaRX.UnityMeshLab
         // than this, in square metres, or narrower than three columns counts as under the sky, and a piece of sky that small
         // within cover as covered. 0: every speck counts.
         public float MinCoverArea = 6f;
+        // A place in a room's box with nothing over it up to this height is under the open sky, the open space's.
+        public float OpenSkyHeight = 50f;
         // The sun: the direction towards it (zero: no sun is looked at) and its size in degrees (a light's Baked Shadow Angle).
         // Where its shadow begins is a change of the light like the edge of what is overhead; the edge goes through the middle
         // of the penumbra, read by rays over the sun's disc. ProbeRun sets them from the scene's main directional light when its
@@ -174,6 +176,31 @@ namespace SashaRX.UnityMeshLab
             return surface;
         }
 
+        // A place in a room's box with nothing over it, no collider and nothing seen up to OpenSkyHeight, is under the open sky:
+        // a roof or a courtyard filed as a room, which the room's calculation gives no probes. It is the open space's.
+        private void OpenUnderTheSky(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, CancellationToken cancel)
+        {
+            int opened = 0;
+            for (int column = 0; column < ColumnCount; column++)
+            {
+                if (column % SizeX == 0)
+                    cancel.ThrowIfCancellationRequested();
+                var center = ColumnCenter(column);
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                {
+                    if (!Spans[i].interior || !Spans[i].reachable || !float.IsPositiveInfinity(Spans[i].ceiling))
+                        continue;
+                    center.y = Spans[i].floor + .2f;
+                    if (geometry != null && geometry.Ray(center, Vector3.up, settings.OpenSkyHeight, out _))
+                        continue;
+                    Spans[i].interior = false;
+                    opened++;
+                }
+            }
+            if (opened > 0)
+                Notes.Add($"Places in rooms' boxes with nothing over them (roofs, courtyards filed as rooms) taken as open space: {opened * ColumnSize * ColumnSize:0} m².");
+        }
+
         // Whether probes can go on a place: reachable and outside the rooms.
         public static bool Open(ProbeOutdoorSpan span) => span.reachable && !span.interior;
 
@@ -286,6 +313,7 @@ namespace SashaRX.UnityMeshLab
         // then taken as sky, and sky in specks within cover as covered (MinCoverArea).
         public void MarkCover(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
+            OpenUnderTheSky(geometry, settings, cancel);
             for (int column = 0; column < ColumnCount; column++)
             {
                 if (column % SizeX == 0)
