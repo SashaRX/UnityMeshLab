@@ -157,7 +157,11 @@ namespace SashaRX.UnityMeshLab
                 count=>comparisons+=count,attachmentScope);
             long remaining=options.comparisonBudget-comparisons;
             if(allowPreparedRim && remaining>0 && TryRepairPreparedRim(corners,uv,frames,options,token,out var wholeRim,remaining)
-                && PreparedRimFitsBaseline(corners,wholeRim,baseline,frames,options)) return wholeRim;
+                && PreparedRimFitsBaseline(corners,wholeRim,baseline,frames,options))
+            {
+                options.repairTrace?.KeepRim();
+                return wholeRim;
+            }
             return baseline;
         }
 
@@ -181,8 +185,9 @@ namespace SashaRX.UnityMeshLab
                 refusal=$"contacts {scan.pairs}, collapsed {scan.degenerateFaces}, complete {scan.complete}";
                 return scan.complete && scan.pairs==0 && scan.degenerateFaces==0;
             }
+            var trace=options.repairTrace;
             var shared=RepairPreparedSharedCorners(corners,uv,frames,options.maxAnisotropy,token);
-            if(Valid(shared)) return shared;
+            if(Valid(shared)) {trace?.Keep(ReverseUvShellRepairTrace.SharedCorners);return shared;}
             // A flat connected patch has an exact whole-shell projection. The
             // acceptance check also rejects folds and near-edge-on faces.
             int largest=Enumerable.Range(0,frames.Length).OrderByDescending(f=>frames[f].length*frames[f].y).First()*3;
@@ -198,10 +203,10 @@ namespace SashaRX.UnityMeshLab
                     return new Vector2((float)(x*tangent.x+y*tangent.y+z*tangent.z),
                         (float)(x*bitangent.x+y*bitangent.y+z*bitangent.z));
                 }).ToArray();
-                if(Valid(planar)) return planar;
+                if(Valid(planar)) {trace?.Keep(ReverseUvShellRepairTrace.Planar);return planar;}
             }
             var arap=ReverseUvSeed.RepairAuthoredCharts(corners,(Vector2[])uv.Clone(),new int[uv.Length],token,out _);
-            if(Valid(arap)) return arap;
+            if(Valid(arap)) {trace?.Keep(ReverseUvShellRepairTrace.Relaxed);return arap;}
             return ParameterizePreparedShell(corners,uv,frames,options,token,attachmentScope,origin,span,Valid,()=>refusal);
         }
 
@@ -244,15 +249,19 @@ namespace SashaRX.UnityMeshLab
                         throw new InvalidOperationException("Reverse shell parameterization changed source face identity.");
                     candidate[i]=new Vector2(coordinates[output[i]*2]*width,coordinates[output[i]*2+1]*height);
                 }
+                var trace=options.repairTrace;
                 if(valid(candidate))
+                {
+                    trace?.Keep(ReverseUvShellRepairTrace.Native,ShellPieces(corners,candidate).Length);
                     return AttachPreparedShells(corners,uv,candidate,frames,options,token,out _,attachmentScope);
+                }
                 var stitched=RepairPreparedSharedCorners(corners,candidate,frames,options.maxAnisotropy,token);
-                if(valid(stitched)) return stitched;
+                if(valid(stitched)) {trace?.Keep(ReverseUvShellRepairTrace.NativeStitched,ShellPieces(corners,stitched).Length);return stitched;}
                 // Native parameterization may inflate a near-collinear face
                 // for rasterization. Relax the connected output chart rather
                 // than detach that face into an intrinsic triangle island.
                 var relaxed=ReverseUvSeed.RepairAuthoredCharts(corners,candidate,new int[candidate.Length],token,out _);
-                if(valid(relaxed)) return relaxed;
+                if(valid(relaxed)) {trace?.Keep(ReverseUvShellRepairTrace.NativeRelaxed,ShellPieces(corners,relaxed).Length);return relaxed;}
                 throw new InvalidOperationException("Connected reverse shell repair failed its metric/contact audit: "+refusal()+"; no triangle-island fallback was published.");
             }
             finally {try {if(created) XatlasNative.xatlasDestroy();} finally {XatlasRepack.ReleaseNativeSession();}}

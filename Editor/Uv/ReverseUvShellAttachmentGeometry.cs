@@ -105,18 +105,31 @@ namespace SashaRX.UnityMeshLab
             =>MeshGeometry.UnitDirection(Vector3.Cross(corners[f*3+1]-corners[f*3],corners[f*3+2]-corners[f*3]));
 
         static bool TryWholeDonorProposal(Vector3[] positions,Vector2[] before,int[] faces,
-            (int a,int b,int c,int d) edge,CancellationToken token,ReverseUvAttachmentSource.Scope scope,out Vector2[] trial)
+            (int a,int b,int c,int d) edge,CancellationToken token,ReverseUvAttachmentSource.Scope scope,out Vector2[] trial,
+            ReverseUvShellRepairTrace trace=null)
         {
             trial=null;
-            if(!TryWholeDonorCorners(positions,before,faces,scope,token,out var corners)) return false;
+            if(!TryWholeDonorCorners(positions,before,faces,scope,token,out var corners))
+            {
+                trace?.Refuse(ReverseUvShellRepairTrace.HeldOutside);
+                return false;
+            }
             var from=new[] {before[edge.a],before[edge.b]};var to=new[] {before[edge.c],before[edge.d]};
             double ex=(double)from[1].x-from[0].x,ey=(double)from[1].y-from[0].y;
             double tx=(double)to[1].x-to[0].x,ty=(double)to[1].y-to[0].y;
             double denominator=ex*ex+ey*ey;
-            if(!(denominator>0)) return false;
+            if(!(denominator>0))
+            {
+                trace?.Refuse(ReverseUvShellRepairTrace.EdgeScale);
+                return false;
+            }
             double a=(tx*ex+ty*ey)/denominator,b=(ty*ex-tx*ey)/denominator;
             double scale=Math.Sqrt(a*a+b*b);
-            if(scale<UvChartMerge.MinDensityScale || scale>UvChartMerge.MaxDensityScale) return false;
+            if(scale<UvChartMerge.MinDensityScale || scale>UvChartMerge.MaxDensityScale)
+            {
+                trace?.Refuse(ReverseUvShellRepairTrace.EdgeScale);
+                return false;
+            }
             double sx=((double)from[0].x+from[1].x)*.5,sy=((double)from[0].y+from[1].y)*.5;
             double cx=((double)to[0].x+to[1].x)*.5,cy=((double)to[0].y+to[1].y)*.5;
             trial=(Vector2[])before.Clone();
