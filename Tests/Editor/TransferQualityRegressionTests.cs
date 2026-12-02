@@ -1533,6 +1533,56 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(source); Object.DestroyImmediate(target); }
         }
 
+        [Test]
+        public void CrossLodHintIsSharedByFragmentsOfOneChartThatAreDisjointInUv0()
+        {
+            // The front face of the two parallel faces above is decimated into two
+            // fragments with disjoint UV0; the right one has moved toward the back
+            // face. The previous LOD hinted the front face for both: the second
+            // fragment still takes it, though the first already did.
+            var source = new Mesh { name = "Two parallel faces, one UV0" };
+            var target = new Mesh { name = "The front face in two fragments" };
+            try {
+                var corners = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up };
+                var vertices = new Vector3[8]; var uv0 = new Vector2[8]; var atlas = new Vector2[8];
+                for (int i = 0; i < 8; ++i) {
+                    vertices[i] = new Vector3(corners[i % 4].x, corners[i % 4].y, i < 4 ? 0f : .06f);
+                    uv0[i] = corners[i % 4];
+                    atlas[i] = corners[i % 4] * .25f + Vector2.one * (i < 4 ? .05f : .65f);
+                }
+                var quads = new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 };
+                source.vertices = vertices; source.uv = uv0; source.uv2 = atlas;
+                source.triangles = quads; source.RecalculateNormals();
+                var fragment = new Vector3[8]; var fragmentUv0 = new Vector2[8];
+                for (int i = 0; i < 8; ++i) {
+                    var c = corners[i % 4];
+                    float x = i < 4 ? c.x * .45f : .55f + c.x * .45f;
+                    fragment[i] = new Vector3(x, c.y, i < 4 ? 0f : .05f);
+                    fragmentUv0[i] = new Vector2(x, c.y);
+                }
+                target.vertices = fragment; target.uv = fragmentUv0;
+                target.triangles = quads; target.RecalculateNormals();
+                var hints = new List<GroupedShellTransfer.CrossLodMatchHint>();
+                for (int half = 0; half < 2; ++half)
+                    hints.Add(new GroupedShellTransfer.CrossLodMatchHint {
+                        sourceShellIndex = -1, centroid3D = new Vector3(half == 0 ? .225f : .775f, .5f, half * .05f),
+                        uv0Centroid = new Vector2(half == 0 ? .225f : .775f, .5f),
+                        uv0BoundsMin = new Vector2(half * .55f, 0f), uv0BoundsMax = new Vector2(.45f + half * .55f, 1f),
+                        quality = GroupedShellTransfer.ShellStatus.Accepted
+                    });
+                // The front face's source index, as surface matching alone finds it for the first fragment.
+                var plain = GroupedShellTransfer.TransferWithDiagnostics(target, source, null, null, 512, 512, null);
+                int front = plain.targetShellToSourceShell[0];
+                Assert.That(front, Is.GreaterThanOrEqualTo(0), "the first fragment finds the front face");
+                for (int half = 0; half < 2; ++half) { var h = hints[half]; h.sourceShellIndex = front; hints[half] = h; }
+                var result = GroupedShellTransfer.TransferWithDiagnostics(target, source, null, hints, 512, 512, null);
+                Assert.AreEqual(front, result.targetShellToSourceShell[1], "the second fragment takes the hinted front face");
+                for (int i = 4; i < 8; ++i)
+                    Assert.That(result.uv2[i].x, Is.LessThan(.5f), $"corner {i} of the second fragment is in the front face's chart");
+            }
+            finally { Object.DestroyImmediate(source); Object.DestroyImmediate(target); }
+        }
+
         [TestCase(8, false)]
         [TestCase(40, false)]
         [TestCase(8, true)]
