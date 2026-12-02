@@ -568,6 +568,21 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(shelled.Where(candidate => candidate.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)).All(candidate => candidate.position.y < 10f));
         }
 
+        // The nearest point in plan by cells gives what a scan of every point gives.
+        [Test]
+        public void ThePlanIndexFindsTheNearestPoint()
+        {
+            var random = new System.Random(7);
+            var points = Enumerable.Range(0, 400).Select(_ => new Vector2((float)random.NextDouble() * 300f, (float)random.NextDouble() * 200f)).ToList();
+            var index = new ProbeOutdoorOptimizer.PlanIndex(points, 12f);
+            for (int i = 0; i < 200; i++)
+            {
+                var asked = new Vector2((float)random.NextDouble() * 400f - 50f, (float)random.NextDouble() * 300f - 50f);
+                Assert.AreEqual(points.Min(point => (point - asked).magnitude), index.Distance(asked), 1e-3f, asked.ToString());
+            }
+            Assert.IsTrue(float.IsPositiveInfinity(new ProbeOutdoorOptimizer.PlanIndex(Enumerable.Empty<Vector2>(), 12f).Distance(Vector2.zero)));
+        }
+
         [Test]
         public void TheSkyIsSeenWholeOnOpenGroundAndLessByAWall()
         {

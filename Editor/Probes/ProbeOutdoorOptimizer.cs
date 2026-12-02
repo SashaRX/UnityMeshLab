@@ -299,7 +299,12 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             }
             Duplicates += RemoveDuplicates(candidates);
-            EnvelopeProbes += AddEnvelope(candidates);
+            // The shell on the worker too (the editor stays alive, the run can be cancelled); the main thread waits.
+            const string shelling = "laying the shell over the level";
+            var shell = Task.Run(() => AddEnvelope(candidates), _cancel);
+            while (!shell.IsCompleted)
+                yield return shelling;
+            EnvelopeProbes += shell.GetAwaiter().GetResult();
             OverBudget += EnforceBudget(candidates);
             bool unmeasured = false;
             for (int round = 0; round < Math.Max(1, _settings.MaxRounds); round++)
@@ -369,12 +374,23 @@ namespace SashaRX.UnityMeshLab
             float top = ground.Max(place => place.position.y) - _settings.MeasureHeight + _settings.HighHeight + _settings.EnvelopeMargin;
             var grid = EnvelopeGrid(ground, bottom, top);
             var existing = new SpatialSet(Positions(candidates).Concat(_rooms), _settings.DuplicateDistance);
-            var kept = new List<Vector3>();
+            var kept = new Dictionary<Vector3Int, List<Vector3>>();
+            float far = Mathf.Max(_settings.EnvelopeFarSpacing, _settings.EnvelopeSpacing);
+            Vector3Int Cell(Vector3 point) => new Vector3Int(Mathf.FloorToInt(point.x / far), Mathf.RoundToInt(point.y), Mathf.FloorToInt(point.z / far));
+            bool Crowded(Vector3 point, float spacing)
+            {
+                var cell = Cell(point);
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dz = -1; dz <= 1; dz++)
+                        if (kept.TryGetValue(cell + new Vector3Int(dx, 0, dz), out var list) && list.Any(other => (other - point).sqrMagnitude < spacing * spacing * .99f))
+                            return true;
+                return false;
+            }
             int added = 0;
             foreach (var (point, corner, distance) in grid.OrderByDescending(entry => entry.corner).ThenBy(entry => entry.distance).ThenBy(entry => Hash(entry.point)))
             {
                 float spacing = Mathf.Min(_settings.EnvelopeFarSpacing, _settings.EnvelopeSpacing + _settings.EnvelopeGrowth * distance);
-                if (!corner && kept.Any(other => Mathf.Abs(other.y - point.y) < .5f && (other - point).sqrMagnitude < spacing * spacing * .99f))
+                if (!corner && Crowded(point, spacing))
                     continue;
                 if (existing.Near(point) || _geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
                     continue;
@@ -384,7 +400,9 @@ namespace SashaRX.UnityMeshLab
                     reason = point.y > bottom + 1f ? EnvelopeReason + ", over the highest place" : EnvelopeReason + ", low at its side",
                 });
                 existing.Add(point);
-                kept.Add(point);
+                if (!kept.TryGetValue(Cell(point), out var cellPoints))
+                    kept[Cell(point)] = cellPoints = new List<Vector3>();
+                cellPoints.Add(point);
                 added++;
             }
             return added;
@@ -398,17 +416,70 @@ namespace SashaRX.UnityMeshLab
             float step = Mathf.Max(2f, _settings.EnvelopeSpacing);
             int nx = Mathf.Max(1, Mathf.CeilToInt((region.max.x - region.min.x) / step)), nz = Mathf.Max(1, Mathf.CeilToInt((region.max.z - region.min.z) / step));
             var grid = new List<(Vector3, bool, float)>();
+            var nearest = new PlanIndex(ground.Select(place => new Vector2(place.position.x, place.position.z)), step);
             for (int i = 0; i <= nx; i++)
+            {
+                _cancel.ThrowIfCancellationRequested();
                 for (int j = 0; j <= nz; j++)
                 {
                     float x = Mathf.Lerp(region.min.x, region.max.x, i / (float)nx), z = Mathf.Lerp(region.min.z, region.max.z, j / (float)nz);
                     bool corner = (i == 0 || i == nx) && (j == 0 || j == nz);
-                    float distance = Mathf.Sqrt(ground.Min(place => (place.position.x - x) * (place.position.x - x) + (place.position.z - z) * (place.position.z - z)));
+                    float distance = nearest.Distance(new Vector2(x, z));
                     grid.Add((new Vector3(x, top, z), corner, distance));
                     if (i == 0 || j == 0 || i == nx || j == nz)
                         grid.Add((new Vector3(x, bottom, z), corner, distance));
                 }
+            }
             return grid;
+        }
+
+        // Points in plan by square cells, for the distance to the nearest: ring by ring out from the asked point's cell,
+        // stopping once a ring can hold nothing nearer than what was found.
+        internal sealed class PlanIndex
+        {
+            private readonly float _cell;
+            private readonly Dictionary<Vector2Int, List<Vector2>> _cells = new Dictionary<Vector2Int, List<Vector2>>();
+            private Vector2Int _min = new Vector2Int(int.MaxValue, int.MaxValue), _max = new Vector2Int(int.MinValue, int.MinValue);
+
+            public PlanIndex(IEnumerable<Vector2> points, float cell)
+            {
+                _cell = Mathf.Max(.1f, cell);
+                foreach (var point in points)
+                {
+                    var key = Key(point);
+                    if (!_cells.TryGetValue(key, out var list))
+                        _cells[key] = list = new List<Vector2>();
+                    list.Add(point);
+                    _min = Vector2Int.Min(_min, key);
+                    _max = Vector2Int.Max(_max, key);
+                }
+            }
+
+            private Vector2Int Key(Vector2 point) => Vector2Int.FloorToInt(point / _cell);
+
+            public float Distance(Vector2 point)
+            {
+                if (_cells.Count == 0)
+                    return float.PositiveInfinity;
+                var center = Key(point);
+                int last = Mathf.Max(Mathf.Max(Mathf.Abs(center.x - _min.x), Mathf.Abs(center.x - _max.x)), Mathf.Max(Mathf.Abs(center.y - _min.y), Mathf.Abs(center.y - _max.y)));
+                float best = float.PositiveInfinity;
+                for (int ring = 0; ring <= last; ring++)
+                {
+                    float near = (ring - 1) * _cell;
+                    if (near > 0f && best <= near * near)
+                        break;
+                    for (int dx = -ring; dx <= ring; dx++)
+                        for (int dz = -ring; dz <= ring; dz++)
+                        {
+                            if (Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dz)) != ring || !_cells.TryGetValue(center + new Vector2Int(dx, dz), out var list))
+                                continue;
+                            foreach (var other in list)
+                                best = Mathf.Min(best, (other - point).sqrMagnitude);
+                        }
+                }
+                return Mathf.Sqrt(best);
+            }
         }
 
         // Another round: the target not reached or a place outside the probes, the budget not spent, and the last round gained

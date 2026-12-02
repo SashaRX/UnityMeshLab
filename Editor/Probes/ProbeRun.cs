@@ -244,7 +244,7 @@ namespace SashaRX.UnityMeshLab
         };
         private static readonly (string stage, float share)[] OpenSpaceStages =
         {
-            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("probes where", .7f), ("measuring the light", .75f), ("checking", .78f), ("adding probes", .82f), ("taking out", .88f), ("links", .9f),
+            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("probes where", .7f), ("measuring the light", .75f), ("laying the shell", .76f), ("checking", .78f), ("adding probes", .82f), ("taking out", .88f), ("links", .9f),
         };
 
         internal static float StageShare(string stage, bool openSpace)
