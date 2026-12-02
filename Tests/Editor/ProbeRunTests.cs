@@ -4,6 +4,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.TestTools;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -204,6 +205,35 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        [Test]
+        public void CancellingTheOutdoorShellLeavesNoResultAndTheNextRunFinishes()
+        {
+            OpenGround(out _);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var settings = new ProbeOutdoorSettings { BuildNavMesh = false, MaxProbes = 1, MaxRounds = 1 };
+            ProbeRun Start() => ProbeRun.Outdoor(scene, new ProbeSceneRules(), settings, null, Lightmapping.Tetrahedralize);
+            using (var run = Start())
+            {
+                Pump(run, () =>
+                {
+                    if (run.Stage == ProbeOutdoorOptimizer.EnvelopeStage)
+                        run.Cancel();
+                });
+                Assert.IsTrue(run.Cancelled);
+                Assert.IsNull(run.Error);
+                Assert.IsNull(run.Result);
+            }
+            using (var retry = Start())
+            {
+                Pump(retry);
+                Assert.IsNull(retry.Error);
+                Assert.IsNotNull(retry.Result);
+                var kept = retry.Result.Accepted.ToList();
+                Assert.Greater(kept.Count, settings.MaxProbes, "the shell is protected even if it alone exceeds the budget");
+                Assert.IsTrue(kept.All(p => p.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)));
+            }
+        }
+
         // A level's street filed as a zone of its own under an open-ground container, as rooms are filed under buildings, and
         // two buildings each with a zone of one name.
         [Test]
@@ -394,6 +424,48 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.DoesNotContain(users, "Custom_UserTest", "its probe data is its own");
         }
 
+        [Test]
+        public void OnlySpatialProbeUsersAreCollectedAboveCoverage()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            MeshRenderer RendererAt(LightProbeUsage usage, int x)
+            {
+                var go = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+                go.name = "UsageTest_" + usage;
+                go.transform.position = origin + new Vector3(x, 30f, 5f);
+                var renderer = go.GetComponent<MeshRenderer>();
+                renderer.lightProbeUsage = usage;
+                return renderer;
+            }
+
+            RendererAt(LightProbeUsage.Off, 2);
+            RendererAt(LightProbeUsage.CustomProvided, 6);
+            var blend = RendererAt(LightProbeUsage.BlendProbes, 10);
+            var anchor = Track(new GameObject("UsageTest_Anchor")).transform;
+            anchor.position = blend.bounds.center + Vector3.forward;
+            blend.probeAnchor = anchor;
+            var proxy = RendererAt(LightProbeUsage.UseProxyVolume, 14);
+            var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
+            var rules = new ProbeSceneRules();
+            List<(Vector3 point, string what)> Points() => ProbeRun.ProbeUsers(scene, box, rules)
+                .Where(user => user.what.Contains("UsageTest_")).ToList();
+
+            // A renderer without a proxy component falls back to its anchor or bounds.
+            CollectionAssert.AreEquivalent(new[] { (anchor.position, blend.name), (proxy.bounds.center, proxy.name) }, Points());
+            var volume = proxy.gameObject.AddComponent<LightProbeProxyVolume>();
+            volume.boundingBoxMode = LightProbeProxyVolume.BoundingBoxMode.Custom;
+            volume.originCustom = -Vector3.one * 2f;
+            volume.sizeCustom = Vector3.one * 4f;
+            var bounds = volume.boundsGlobal;
+            var expected = new List<Vector3> { bounds.center };
+            foreach (float x in new[] { bounds.min.x, bounds.max.x })
+                foreach (float y in new[] { bounds.min.y, bounds.max.y })
+                    foreach (float z in new[] { bounds.min.z, bounds.max.z })
+                        expected.Add(new Vector3(x, y, z));
+            CollectionAssert.AreEquivalent(expected, Points().Where(user => user.what == "the proxy volume of " + proxy.name).Select(user => user.point));
+        }
+
         // The ground filed as a room (a yard under a zone): a street area makes it open ground, wherever it lies.
         [Test]
         public void StreetAreaIsTheOpenSpaceWhereverItIsFiled()
@@ -535,11 +607,12 @@ namespace SashaRX.UnityMeshLab.Tests
 
         private static ProbeRunSettings Settings() => new ProbeRunSettings { Margin = .3f, ProxyMaxSize = 0f };
 
-        private static void Pump(ProbeRun run)
+        private static void Pump(ProbeRun run, System.Action afterStep = null)
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
             while (run.Advance())
             {
+                afterStep?.Invoke();
                 Assert.Less(watch.Elapsed.TotalSeconds, 300.0, "the run did not finish: " + run.Stage);
                 Thread.Sleep(1);
             }

@@ -300,11 +300,18 @@ namespace SashaRX.UnityMeshLab
             }
             Duplicates += RemoveDuplicates(candidates);
             // The shell on the worker too (the editor stays alive, the run can be cancelled); the main thread waits.
-            const string shelling = "laying the shell over the level";
-            var shell = Task.Run(() => AddEnvelope(candidates), _cancel);
-            while (!shell.IsCompleted)
-                yield return shelling;
-            EnvelopeProbes += shell.GetAwaiter().GetResult();
+            if (_settings.Envelope)
+            {
+                var shell = Task.Run(() => BuildEnvelope(candidates), _cancel);
+                do
+                {
+                    yield return EnvelopeStage;
+                } while (!shell.IsCompleted);
+                var envelope = shell.GetAwaiter().GetResult();
+                _cancel.ThrowIfCancellationRequested();
+                candidates.AddRange(envelope);
+                EnvelopeProbes += envelope.Count;
+            }
             OverBudget += EnforceBudget(candidates);
             bool unmeasured = false;
             for (int round = 0; round < Math.Max(1, _settings.MaxRounds); round++)
@@ -354,6 +361,7 @@ namespace SashaRX.UnityMeshLab
         public int OverBudget { get; private set; }
         public int EnvelopeProbes { get; private set; }
 
+        internal const string EnvelopeStage = "laying the shell over the level";
         internal const string EnvelopeReason = "Envelope of the level's volume";
 
         private static bool IsEnvelope(ProbeCandidate probe) => probe.reason != null && probe.reason.StartsWith(EnvelopeReason, StringComparison.Ordinal);
@@ -361,19 +369,39 @@ namespace SashaRX.UnityMeshLab
         // The shell (Envelope): points on the region's sides at the lowest ground and over the highest place, and on its top.
         // Laid on a grid of EnvelopeSpacing and thinned by distance from the player's places: a point is left out when another
         // of its layer stands within its spacing, which grows away from them (the corners first, then the nearest to the
-        // places). One inside a model or on a probe already there is left out. The number added.
-        private int AddEnvelope(List<ProbeCandidate> candidates)
+        // places). One inside a model or on a probe already there is left out. Only the finished shell is published by Run.
+        private List<ProbeCandidate> BuildEnvelope(List<ProbeCandidate> candidates)
         {
-            if (!_settings.Envelope || Places.Count == 0)
-                return 0;
-            // From the ground's places: an object lit by the probes (a sign high on a pole) does not lift the whole shell.
-            var ground = Places.Where(place => place.user == null).ToList();
+            // Only ground places set the height. A sign high on a pole does not lift the whole shell.
+            var ground = new List<Vector2>();
+            float lowest = float.PositiveInfinity, highest = float.NegativeInfinity;
+            foreach (var place in Places)
+            {
+                _cancel.ThrowIfCancellationRequested();
+                if (place.user != null)
+                    continue;
+                ground.Add(new Vector2(place.position.x, place.position.z));
+                lowest = Mathf.Min(lowest, place.position.y);
+                highest = Mathf.Max(highest, place.position.y);
+            }
             if (ground.Count == 0)
-                return 0;
-            float bottom = ground.Min(place => place.position.y) - _settings.MeasureHeight + _settings.LowHeight;
-            float top = ground.Max(place => place.position.y) - _settings.MeasureHeight + _settings.HighHeight + _settings.EnvelopeMargin;
+                return new List<ProbeCandidate>();
+            float bottom = lowest - _settings.MeasureHeight + _settings.LowHeight;
+            float top = highest - _settings.MeasureHeight + _settings.HighHeight + _settings.EnvelopeMargin;
             var grid = EnvelopeGrid(ground, bottom, top);
-            var existing = new SpatialSet(Positions(candidates).Concat(_rooms), _settings.DuplicateDistance);
+            return SelectEnvelope(grid, bottom, candidates);
+        }
+
+        internal List<ProbeCandidate> SelectEnvelope(IEnumerable<(Vector3 point, bool corner, float distance)> grid,
+            float bottom, List<ProbeCandidate> candidates)
+        {
+            var existing = new SpatialSet(_rooms, _settings.DuplicateDistance, _cancel);
+            foreach (var candidate in candidates)
+            {
+                _cancel.ThrowIfCancellationRequested();
+                if (candidate.status == ProbeCandidateStatus.Accepted)
+                    existing.Add(candidate.position);
+            }
             var kept = new Dictionary<Vector3Int, List<Vector3>>();
             float far = Mathf.Max(_settings.EnvelopeFarSpacing, _settings.EnvelopeSpacing);
             Vector3Int Cell(Vector3 point) => new Vector3Int(Mathf.FloorToInt(point.x / far), Mathf.RoundToInt(point.y), Mathf.FloorToInt(point.z / far));
@@ -382,19 +410,20 @@ namespace SashaRX.UnityMeshLab
                 var cell = Cell(point);
                 for (int dx = -1; dx <= 1; dx++)
                     for (int dz = -1; dz <= 1; dz++)
-                        if (kept.TryGetValue(cell + new Vector3Int(dx, 0, dz), out var list) && list.Any(other => (other - point).sqrMagnitude < spacing * spacing * .99f))
+                        if (kept.TryGetValue(cell + new Vector3Int(dx, 0, dz), out var list) && AnyNear(list, point, spacing * spacing * .99f, _cancel))
                             return true;
                 return false;
             }
-            int added = 0;
-            foreach (var (point, corner, distance) in grid.OrderByDescending(entry => entry.corner).ThenBy(entry => entry.distance).ThenBy(entry => Hash(entry.point)))
+            var envelope = new List<ProbeCandidate>();
+            foreach (var (point, corner, distance) in grid)
             {
+                _cancel.ThrowIfCancellationRequested();
                 float spacing = Mathf.Min(_settings.EnvelopeFarSpacing, _settings.EnvelopeSpacing + _settings.EnvelopeGrowth * distance);
                 if (!corner && Crowded(point, spacing))
                     continue;
                 if (existing.Near(point) || _geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
                     continue;
-                candidates.Add(new ProbeCandidate
+                envelope.Add(new ProbeCandidate
                 {
                     position = point, found = point, purpose = ProbeCandidatePurpose.OutdoorHigh, status = ProbeCandidateStatus.Accepted,
                     reason = point.y > bottom + 1f ? EnvelopeReason + ", over the highest place" : EnvelopeReason + ", low at its side",
@@ -403,20 +432,24 @@ namespace SashaRX.UnityMeshLab
                 if (!kept.TryGetValue(Cell(point), out var cellPoints))
                     kept[Cell(point)] = cellPoints = new List<Vector3>();
                 cellPoints.Add(point);
-                added++;
             }
-            return added;
+            _cancel.ThrowIfCancellationRequested();
+            return envelope;
         }
 
         // The shell's grid: the top at every node, the bottom along the rim; each with whether it is a corner of the region and
         // its distance in plan from the nearest place of the player.
-        private List<(Vector3 point, bool corner, float distance)> EnvelopeGrid(List<Place> ground, float bottom, float top)
+        private IEnumerable<(Vector3 point, bool corner, float distance)> EnvelopeGrid(List<Vector2> ground, float bottom, float top)
         {
             var region = _surface.Region;
             float step = Mathf.Max(2f, _settings.EnvelopeSpacing);
             int nx = Mathf.Max(1, Mathf.CeilToInt((region.max.x - region.min.x) / step)), nz = Mathf.Max(1, Mathf.CeilToInt((region.max.z - region.min.z) / step));
-            var grid = new List<(Vector3, bool, float)>();
-            var nearest = new PlanIndex(ground.Select(place => new Vector2(place.position.x, place.position.z)), step);
+            // Order each node as it is generated, so cancellation never waits for a whole-grid sort.
+            // The insertion index preserves grid order when corner, distance and hash all tie.
+            var grid = new SortedDictionary<(bool nonCorner, float distance, uint hash, int order), Vector3>();
+            void Insert(Vector3 point, bool corner, float distance) =>
+                grid.Add((!corner, distance, Hash(point), grid.Count), point);
+            var nearest = new PlanIndex(ground, step, _cancel);
             for (int i = 0; i <= nx; i++)
             {
                 _cancel.ThrowIfCancellationRequested();
@@ -424,13 +457,13 @@ namespace SashaRX.UnityMeshLab
                 {
                     float x = Mathf.Lerp(region.min.x, region.max.x, i / (float)nx), z = Mathf.Lerp(region.min.z, region.max.z, j / (float)nz);
                     bool corner = (i == 0 || i == nx) && (j == 0 || j == nz);
-                    float distance = nearest.Distance(new Vector2(x, z));
-                    grid.Add((new Vector3(x, top, z), corner, distance));
+                    float distance = nearest.Distance(new Vector2(x, z), _cancel);
+                    Insert(new Vector3(x, top, z), corner, distance);
                     if (i == 0 || j == 0 || i == nx || j == nz)
-                        grid.Add((new Vector3(x, bottom, z), corner, distance));
+                        Insert(new Vector3(x, bottom, z), corner, distance);
                 }
             }
-            return grid;
+            return grid.Select(entry => (entry.Value, !entry.Key.nonCorner, entry.Key.distance));
         }
 
         // Points in plan by square cells, for the distance to the nearest: ring by ring out from the asked point's cell,
@@ -441,11 +474,12 @@ namespace SashaRX.UnityMeshLab
             private readonly Dictionary<Vector2Int, List<Vector2>> _cells = new Dictionary<Vector2Int, List<Vector2>>();
             private Vector2Int _min = new Vector2Int(int.MaxValue, int.MaxValue), _max = new Vector2Int(int.MinValue, int.MinValue);
 
-            public PlanIndex(IEnumerable<Vector2> points, float cell)
+            public PlanIndex(IEnumerable<Vector2> points, float cell, CancellationToken cancel = default)
             {
                 _cell = Mathf.Max(.1f, cell);
                 foreach (var point in points)
                 {
+                    cancel.ThrowIfCancellationRequested();
                     var key = Key(point);
                     if (!_cells.TryGetValue(key, out var list))
                         _cells[key] = list = new List<Vector2>();
@@ -457,8 +491,9 @@ namespace SashaRX.UnityMeshLab
 
             private Vector2Int Key(Vector2 point) => Vector2Int.FloorToInt(point / _cell);
 
-            public float Distance(Vector2 point)
+            public float Distance(Vector2 point, CancellationToken cancel)
             {
+                cancel.ThrowIfCancellationRequested();
                 if (_cells.Count == 0)
                     return float.PositiveInfinity;
                 var center = Key(point);
@@ -472,10 +507,14 @@ namespace SashaRX.UnityMeshLab
                     for (int dx = -ring; dx <= ring; dx++)
                         for (int dz = -ring; dz <= ring; dz++)
                         {
+                            cancel.ThrowIfCancellationRequested();
                             if (Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dz)) != ring || !_cells.TryGetValue(center + new Vector2Int(dx, dz), out var list))
                                 continue;
                             foreach (var other in list)
+                            {
+                                cancel.ThrowIfCancellationRequested();
                                 best = Mathf.Min(best, (other - point).sqrMagnitude);
+                            }
                         }
                 }
                 return Mathf.Sqrt(best);
@@ -735,17 +774,33 @@ namespace SashaRX.UnityMeshLab
             return removed;
         }
 
+        private static bool AnyNear(List<Vector3> points, Vector3 point, float squaredDistance, CancellationToken cancel)
+        {
+            foreach (var other in points)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if ((other - point).sqrMagnitude < squaredDistance)
+                    return true;
+            }
+            return false;
+        }
+
         // Points by cells of a size, asked whether one is closer than it.
         internal sealed class SpatialSet
         {
             private readonly float _size;
+            private readonly CancellationToken _cancel;
             private readonly Dictionary<Vector3Int, List<Vector3>> _cells = new Dictionary<Vector3Int, List<Vector3>>();
 
-            public SpatialSet(IEnumerable<Vector3> points, float size)
+            public SpatialSet(IEnumerable<Vector3> points, float size, CancellationToken cancel = default)
             {
+                _cancel = cancel;
                 _size = Mathf.Max(1e-3f, size);
                 foreach (var point in points)
+                {
+                    cancel.ThrowIfCancellationRequested();
                     Add(point);
+                }
             }
 
             private Vector3Int Cell(Vector3 point) => Vector3Int.FloorToInt(point / _size);
@@ -765,7 +820,7 @@ namespace SashaRX.UnityMeshLab
                 for (int x = -1; x <= 1; x++)
                     for (int y = -1; y <= 1; y++)
                         for (int z = -1; z <= 1; z++)
-                            if (_cells.TryGetValue(cell + new Vector3Int(x, y, z), out var list) && list.Any(other => (other - point).sqrMagnitude < limit))
+                            if (_cells.TryGetValue(cell + new Vector3Int(x, y, z), out var list) && AnyNear(list, point, limit, _cancel))
                                 return true;
                 return false;
             }

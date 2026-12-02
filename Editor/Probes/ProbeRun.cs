@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
@@ -605,8 +606,12 @@ namespace SashaRX.UnityMeshLab
             report.Notes.Add(OptimizerNote(optimizer, settings, _roomProbes.Length));
         }
 
-        // The objects of a scene lit by the light probes inside a box: on, using the probes (not off), and not baked into the
-        // lightmaps (no Contribute GI, or Receive GI from the probes). Each by its anchor or its bounds' middle; an object
+        // Off and CustomProvided (its own SH) take nothing from the scene's probes.
+        internal static bool UsesSpatialProbes(LightProbeUsage usage) =>
+            usage == LightProbeUsage.BlendProbes || usage == LightProbeUsage.UseProxyVolume;
+
+        // The objects of a scene lit by spatial probes inside a box: on and not baked into the lightmaps
+        // (no Contribute GI, or Receive GI from the probes). Each by its anchor or its bounds' middle; an object
         // lit through a Light Probe Proxy Volume by the volume's corners and middle. Over the box's footprint at any height (a
         // sign high on a pole). Left out as the scene's capture leaves them: probe tooling, the hand-placed probes' root, an
         // Exclude area's objects and points in its boxes.
@@ -618,10 +623,8 @@ namespace SashaRX.UnityMeshLab
             bool Over(Bounds bounds) => bounds.max.x >= box.min.x - 2f && bounds.min.x <= box.max.x + 2f && bounds.max.z >= box.min.z - 2f && bounds.min.z <= box.max.z + 2f;
             foreach (var renderer in scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Renderer>(false)))
             {
-                // Blended from the scene's probes or through a proxy volume: Off and CustomProvided (its own SH) take nothing from them.
-                bool usesProbes = renderer.lightProbeUsage == UnityEngine.Rendering.LightProbeUsage.BlendProbes
-                    || renderer.lightProbeUsage == UnityEngine.Rendering.LightProbeUsage.UseProxyVolume;
-                if (!renderer.enabled || !usesProbes || !Over(renderer.bounds))
+                var usage = renderer.lightProbeUsage;
+                if (!renderer.enabled || !UsesSpatialProbes(usage) || !Over(renderer.bounds))
                     continue;
                 var transform = renderer.transform;
                 if (reference != null && transform.IsChildOf(reference) || rules.IsIgnored(transform) || areas != null && areas.IsExcluded(transform))
@@ -630,7 +633,7 @@ namespace SashaRX.UnityMeshLab
                     && !(renderer is MeshRenderer mesh && mesh.receiveGI == ReceiveGI.LightProbes);
                 if (baked)
                     continue;
-                if (renderer.lightProbeUsage == UnityEngine.Rendering.LightProbeUsage.UseProxyVolume)
+                if (usage == LightProbeUsage.UseProxyVolume)
                 {
                     var volume = renderer.lightProbeProxyVolumeOverride != null ? renderer.lightProbeProxyVolumeOverride.GetComponent<LightProbeProxyVolume>()
                         : renderer.GetComponent<LightProbeProxyVolume>();

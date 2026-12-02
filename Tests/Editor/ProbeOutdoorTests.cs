@@ -1,8 +1,10 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -568,6 +570,56 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(shelled.Where(candidate => candidate.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)).All(candidate => candidate.position.y < 10f));
         }
 
+        [TestCase(LightProbeUsage.Off, false)]
+        [TestCase(LightProbeUsage.CustomProvided, false)]
+        [TestCase(LightProbeUsage.BlendProbes, true)]
+        [TestCase(LightProbeUsage.UseProxyVolume, true)]
+        public void OnlySpatialLightingModesNeedCoverage(LightProbeUsage usage, bool needsCoverage)
+        {
+            Assert.AreEqual(needsCoverage, ProbeRun.UsesSpatialProbes(usage));
+        }
+
+        [TestCase(0)]
+        [TestCase(2)]
+        public void CancellingSelectionStopsAtTheRequestedGridPoint(int acceptedBeforeCancel)
+        {
+            using var cancel = new CancellationTokenSource();
+            var settings = new ProbeOutdoorSettings();
+            var optimizer = new ProbeOutdoorOptimizer(null, null, null, settings, null, null, cancel.Token);
+            var input = new List<ProbeCandidate>();
+            var grid = Enumerable.Range(0, 5).Select(i => (point: Vector3.right * (i * 60f), corner: true, distance: 0f)).ToArray();
+            int visited = 0;
+            var interrupted = grid.Select(entry =>
+            {
+                if (visited++ == acceptedBeforeCancel)
+                    cancel.Cancel();
+                return entry;
+            });
+            var worker = Task.Run(() => optimizer.SelectEnvelope(interrupted, 0f, input), cancel.Token);
+            Assert.IsTrue(SpinWait.SpinUntil(() => worker.IsCompleted, 5000), "the worker did not stop");
+            Assert.IsTrue(worker.IsCanceled);
+            Assert.AreEqual(acceptedBeforeCancel + 1, visited, "selection read past the cancellation point");
+            Assert.IsEmpty(input, "a partial shell reached the caller");
+
+            var next = new ProbeOutdoorOptimizer(null, null, null, settings, null, null, CancellationToken.None);
+            CollectionAssert.AreEqual(grid.Select(entry => entry.point), next.SelectEnvelope(grid, 0f, input).Select(probe => probe.position));
+        }
+
+        [Test]
+        public void OneLongPlanDistanceCanBeCancelled()
+        {
+            var index = new ProbeOutdoorOptimizer.PlanIndex(new[] { Vector2.zero }, 1f);
+            using var cancel = new CancellationTokenSource();
+            var search = Task.Run(() =>
+            {
+                cancel.CancelAfter(25);
+                return index.Distance(new Vector2(1500f, 0f), cancel.Token);
+            }, cancel.Token);
+            Assert.IsTrue(SpinWait.SpinUntil(() => search.IsCompleted, 5000), "still in a single nearest-point query");
+            Assert.IsTrue(search.IsCanceled);
+            Assert.AreEqual(1f, index.Distance(Vector2.right, CancellationToken.None));
+        }
+
         // The nearest point in plan by cells gives what a scan of every point gives.
         [Test]
         public void ThePlanIndexFindsTheNearestPoint()
@@ -578,9 +630,9 @@ namespace SashaRX.UnityMeshLab.Tests
             for (int i = 0; i < 200; i++)
             {
                 var asked = new Vector2((float)random.NextDouble() * 400f - 50f, (float)random.NextDouble() * 300f - 50f);
-                Assert.AreEqual(points.Min(point => (point - asked).magnitude), index.Distance(asked), 1e-3f, asked.ToString());
+                Assert.AreEqual(points.Min(point => (point - asked).magnitude), index.Distance(asked, CancellationToken.None), 1e-3f, asked.ToString());
             }
-            Assert.IsTrue(float.IsPositiveInfinity(new ProbeOutdoorOptimizer.PlanIndex(Enumerable.Empty<Vector2>(), 12f).Distance(Vector2.zero)));
+            Assert.IsTrue(float.IsPositiveInfinity(new ProbeOutdoorOptimizer.PlanIndex(Enumerable.Empty<Vector2>(), 12f).Distance(Vector2.zero, CancellationToken.None)));
         }
 
         [Test]
