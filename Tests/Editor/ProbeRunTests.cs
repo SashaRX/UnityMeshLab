@@ -476,10 +476,10 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(expected, Points().Where(user => user.what == "the proxy volume of " + proxy.name).Select(user => user.point));
         }
 
-        // Automatic Local: the box of the renderer and of the renderers under it using this volume, turned with the volume; a
-        // child pointed at another volume stays out of it.
+        // Automatic Local: the box of the renderer and of every renderer under it set to Use Proxy Volume, turned with the
+        // volume; as in Unity, a child pointed at another volume is in it too.
         [Test]
-        public void AnAutomaticLocalProxyVolumeKeepsItsTurnAndOnlyItsOwnRenderers()
+        public void AnAutomaticLocalProxyVolumeKeepsItsTurnAndTakesItsRenderers()
         {
             var root = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
             root.transform.SetPositionAndRotation(new Vector3(50f, 2f, 50f), Quaternion.Euler(0f, 45f, 0f));
@@ -502,13 +502,13 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var corners = ProbeRun.ProxyCorners(volume, renderer);
             var local = corners.Select(corner => root.transform.InverseTransformPoint(corner)).ToArray();
-            // The box in the volume's space: x -.5..1.5, y and z -.5...5.
+            // The box in the volume's space: x -.5..1.5, y -.5...5, z -.5..10.5.
             Assert.AreEqual(-.5f, local.Min(p => p.x), 1e-4f);
             Assert.AreEqual(1.5f, local.Max(p => p.x), 1e-4f);
             Assert.AreEqual(-.5f, local.Min(p => p.z), 1e-4f);
-            Assert.AreEqual(.5f, local.Max(p => p.z), 1e-4f);
+            Assert.AreEqual(10.5f, local.Max(p => p.z), 1e-4f);
             Assert.AreEqual(.5f, local.Max(p => p.y), 1e-4f);
-            Assert.AreEqual(root.transform.TransformPoint(new Vector3(.5f, 0f, 0f)).x, corners[8].x, 1e-4f);
+            Assert.AreEqual(root.transform.TransformPoint(new Vector3(.5f, 0f, 5f)).x, corners[8].x, 1e-4f);
         }
 
         // The ground filed as a room (a yard under a zone): a street area makes it open ground, wherever it lies.

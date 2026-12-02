@@ -669,8 +669,9 @@ namespace SashaRX.UnityMeshLab
 
         // A Light Probe Proxy Volume's eight corners and its center in the world, worked out from its settings: boundsGlobal is
         // filled only once the volume has been rendered. Custom: its origin and size in the volume's own space; automatic: the
-        // box of the renderer and of the renderers under it that take their light from this volume (or none), in the volume's
-        // own space for Automatic Local and in the world for Automatic World. A turned volume keeps its turned corners.
+        // box of the renderer and of every renderer under it set to Use Proxy Volume (Unity's rule, whatever volume they point
+        // at), in the volume's own space for Automatic Local and in the world for Automatic World. A turned volume keeps its
+        // turned corners.
         internal static Vector3[] ProxyCorners(LightProbeProxyVolume volume, Renderer renderer)
         {
             var space = volume.transform;
@@ -684,13 +685,14 @@ namespace SashaRX.UnityMeshLab
                 bool first = true;
                 foreach (var part in renderer.GetComponentsInChildren<Renderer>(false))
                 {
-                    if (part != renderer && (!part.enabled || part.lightProbeUsage != LightProbeUsage.UseProxyVolume
-                        || ProxyVolumeOf(part) is var own && own != null && own != volume))
+                    if (part != renderer && (!part.enabled || part.lightProbeUsage != LightProbeUsage.UseProxyVolume))
                         continue;
-                    var local = part.localBounds;
+                    // A mesh's own box turns with it; any other renderer gives its box in the world.
+                    var filter = part is MeshRenderer ? part.GetComponent<MeshFilter>() : null;
+                    var mesh = filter != null ? filter.sharedMesh : null;
                     for (int i = 0; i < 8; i++)
                     {
-                        var corner = part.transform.TransformPoint(Corner(local, i));
+                        var corner = mesh != null ? part.transform.TransformPoint(Corner(mesh.bounds, i)) : Corner(part.bounds, i);
                         if (!world)
                             corner = space.InverseTransformPoint(corner);
                         if (first)
