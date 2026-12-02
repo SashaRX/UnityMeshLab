@@ -32,6 +32,8 @@ namespace SashaRX.UnityMeshLab
         // In the final set an isolation probe whose removal raises no use point's behind-the-wall weight by more than this (and
         // takes none out of the hull) did nothing and goes.
         public float PruneTolerance = .005f;
+        // Side of the cells the tetrahedra are looked up by: about their size (the rooms' are small, the open space's metres).
+        public float HullBucket = 1f;
         // Final optimisation (the user: probes must not stand in rows or crowd together): a probe with another of its zone in
         // sight closer than ClusterRadius, or lying within LineTolerance of the segment between two others of its zone at
         // about its height (LineHeightBand) no longer than LineLength, goes if the others predict it (OptimizeError, the same
@@ -355,7 +357,7 @@ namespace SashaRX.UnityMeshLab
                 return problems;
             }
 
-            var hull = Hull.Build(accepted, tetrahedralize);
+            var hull = Hull.Build(accepted, tetrahedralize, settings.HullBucket);
             tetrahedra = hull.Tetrahedra;
             var indexOf = new Dictionary<ProbeCandidate, int>();
             for (int i = 0; i < candidates.Count; i++)
@@ -662,10 +664,10 @@ namespace SashaRX.UnityMeshLab
 
             // Tetrahedra by the cells of a coarse grid their boxes touch, in increasing index: Find returns the same first match
             // as a scan of all of them, without the scan.
-            private const float BucketSize = 1f;
+            private float _bucketSize = 1f;
             private readonly Dictionary<Vector3Int, List<int>> _buckets = new Dictionary<Vector3Int, List<int>>();
 
-            public static Hull Build(List<ProbeCandidate> probes, Tetrahedralizer tetrahedralize)
+            public static Hull Build(List<ProbeCandidate> probes, Tetrahedralizer tetrahedralize, float bucketSize = 1f)
             {
                 tetrahedralize(probes.Select(probe => probe.position).ToArray(), out var indices, out var positions);
                 // Unity returns the input positions; the nearest probe only where one does not match exactly.
@@ -674,7 +676,7 @@ namespace SashaRX.UnityMeshLab
                     byPosition.TryAdd(probe.position, probe);
                 var owner = positions.Select(position => byPosition.TryGetValue(position, out var probe)
                     ? probe : probes.OrderBy(other => (other.position - position).sqrMagnitude).First()).ToArray();
-                var hull = new Hull();
+                var hull = new Hull { _bucketSize = Mathf.Max(.25f, bucketSize) };
                 for (int t = 0; t + 3 < indices.Length; t += 4)
                 {
                     var tetrahedron = new[] { positions[indices[t]], positions[indices[t + 1]], positions[indices[t + 2]], positions[indices[t + 3]] };
@@ -683,8 +685,8 @@ namespace SashaRX.UnityMeshLab
                     hull.Vertices.Add(new[] { owner[indices[t]], owner[indices[t + 1]], owner[indices[t + 2]], owner[indices[t + 3]] });
                     var min = Vector3.Min(Vector3.Min(tetrahedron[0], tetrahedron[1]), Vector3.Min(tetrahedron[2], tetrahedron[3]));
                     var max = Vector3.Max(Vector3.Max(tetrahedron[0], tetrahedron[1]), Vector3.Max(tetrahedron[2], tetrahedron[3]));
-                    var from = Bucket(min);
-                    var to = Bucket(max);
+                    var from = hull.Bucket(min);
+                    var to = hull.Bucket(max);
                     for (int x = from.x; x <= to.x; x++)
                         for (int y = from.y; y <= to.y; y++)
                             for (int z = from.z; z <= to.z; z++)
@@ -698,7 +700,7 @@ namespace SashaRX.UnityMeshLab
                 return hull;
             }
 
-            private static Vector3Int Bucket(Vector3 point) => Vector3Int.FloorToInt(point / BucketSize);
+            private Vector3Int Bucket(Vector3 point) => Vector3Int.FloorToInt(point / _bucketSize);
 
             public int Find(Vector3 point, out Vector4 weights)
             {

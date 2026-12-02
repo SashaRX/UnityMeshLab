@@ -15,6 +15,8 @@ namespace SashaRX.UnityMeshLab
         // The boxes of the rooms the open space gives no probes in.
         public List<ProbeBox> Interiors = new List<ProbeBox>();
         public List<string> InteriorNames = new List<string>();
+        // The Exclude areas' boxes among the interiors: never opened as open space.
+        public List<ProbeBox> Excluded = new List<ProbeBox>();
         // Where the region came from, in words.
         public string From;
         public int Colliders;
@@ -23,7 +25,11 @@ namespace SashaRX.UnityMeshLab
         // objects' colliders and the colliders in their boxes) when it has any, else every collider outside the rooms. A room
         // asked for by name, or by an object under it, is open space: its box keeps no probes out. The boxes of room and
         // excluded areas keep probes out like rooms.
-        public static ProbeOutdoorScope Read(Scene scene, ProbeSceneRules rules, IReadOnlyList<Transform> within, ProbeOutdoorSettings settings)
+        // level: the level's own NavMesh (ProbeNavMeshCapture.CaptureLevel), with where it was read from. When it has triangles and
+        // nothing is asked for, the open space is the NavMesh less the rooms: the region is its box, the street areas are not
+        // needed (room and excluded areas still keep probes out).
+        public static ProbeOutdoorScope Read(Scene scene, ProbeSceneRules rules, IReadOnlyList<Transform> within, ProbeOutdoorSettings settings,
+            IReadOnlyList<ProbeTriangle> level = null, string levelSource = null)
         {
             var asked = (within ?? Array.Empty<Transform>()).Where(transform => transform != null && transform.gameObject.scene == scene).ToList();
             var excluded = ProbeSceneCapture.ReferenceRoot(scene, rules);
@@ -55,7 +61,18 @@ namespace SashaRX.UnityMeshLab
             }
 
             var scope = new ProbeOutdoorScope();
-            if (asked.Count > 0)
+            if (asked.Count == 0 && level != null && level.Count > 0)
+            {
+                outside = new Bounds(level[0].Bounds.min, Vector3.zero);
+                foreach (var triangle in level)
+                {
+                    outside.Encapsulate(triangle.Bounds.min);
+                    outside.Encapsulate(triangle.Bounds.max);
+                }
+                outsideCount = everywhereCount;
+                scope.From = $"the level's NavMesh ({levelSource}, {level.Count} triangles) less the rooms";
+            }
+            else if (asked.Count > 0)
             {
                 if (outsideCount == 0)
                     throw new InvalidOperationException("The selected objects have no collider that stops the player: there is no ground to stand on.");
@@ -103,6 +120,8 @@ namespace SashaRX.UnityMeshLab
                         continue;
                     scope.Interiors.Add(new ProbeBox(box.min, box.max));
                     scope.InteriorNames.Add(name);
+                    if (name == "an excluded box")
+                        scope.Excluded.Add(new ProbeBox(box.min, box.max));
                 }
             }
             return scope;

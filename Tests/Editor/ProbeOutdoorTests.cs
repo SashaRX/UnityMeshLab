@@ -393,6 +393,135 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheOpenSpaceIsMeasuredEveryTwoMetresAtTheHeightOfABody()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            // A slab 1.5 m up over x, z 30..34: under it the point goes half way up.
+            scene.Box(new Vector3(30f, 1.8f, 30f), new Vector3(34f, 2f, 34f), ground);
+            var surface = Build(scene, settings: settings);
+            var points = surface.MeasurePoints(settings);
+            // One point in each square of 2 m, at a column picked by the square, so they stand in no rows.
+            var squares = points.Where(point => point.point.y < 1.5f).GroupBy(point => (Mathf.FloorToInt(point.point.x / settings.MeasureStep + 1e-3f),
+                Mathf.FloorToInt(point.point.z / settings.MeasureStep + 1e-3f))).ToList();
+            Assert.IsTrue(squares.All(square => square.Count() == 1));
+            Assert.Greater(points.Select(point => Mathf.Repeat(point.point.x + .01f, settings.MeasureStep)).Select(offset => Mathf.RoundToInt(offset * 10f)).Distinct().Count(), 2);
+            Assert.IsTrue(points.Any(point => Mathf.Abs(point.point.y - settings.MeasureHeight) < 1e-3f));
+            Assert.IsTrue(points.Any(point => point.point.x > 29.9f && point.point.x < 34.1f && point.point.z > 29.9f && point.point.z < 34.1f
+                && Mathf.Abs(point.point.y - .9f) < 1e-3f), "under the slab, half way up");
+            Assert.IsTrue(points.All(point => ProbeOutdoorSurface.Open(surface.Spans[point.span])));
+        }
+
+        [Test]
+        public void TheCheckAddsAPairAtEachFailedPlaceNoTwoClose()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var surface = Build(Ground(out _), settings: settings);
+            surface.MarkCover(null, settings, CancellationToken.None);
+            var points = surface.MeasurePoints(settings);
+            // Every place fails, the outside ones first.
+            var failed = points.Select((point, i) => (point.span, outside: i % 7 == 0, leak: .5f)).ToList();
+            var added = ProbeOutdoorPlacement.Repair(surface, null, settings, failed, CancellationToken.None);
+            var low = added.Where(probe => probe.purpose == ProbeCandidatePurpose.OutdoorLow).ToList();
+            Assert.AreEqual(low.Count * 2, added.Count, "a pair each");
+            Assert.IsTrue(added.All(probe => probe.reason.StartsWith(ProbeOutdoorPlacement.RepairPrefix)));
+            for (int i = 0; i < low.Count; i++)
+                for (int j = i + 1; j < low.Count; j++)
+                    Assert.GreaterOrEqual(Flat(low[i].position, low[j].position), settings.RepairSpacing - 1e-3f);
+            Assert.IsTrue(low.Any(probe => probe.reason.Contains("outside")));
+            Assert.IsEmpty(ProbeOutdoorPlacement.Repair(surface, null, settings, new List<(int, bool, float)>(), CancellationToken.None));
+        }
+
+        [Test]
+        public void AnOpenRoofFiledAsARoomIsOpenSpace()
+        {
+            var settings = new ProbeOutdoorSettings { GroundShare = 0f };
+            var scene = Ground(out int ground);
+            // Two "rooms": a building 6 m tall over x, z 10..20 whose box takes its open roof, and a hall with a roof over x, z 25..35.
+            scene.Box(new Vector3(10f, 0f, 10f), new Vector3(20f, 6f, 20f), ground);
+            scene.Box(new Vector3(25f, 3f, 25f), new Vector3(35f, 3.2f, 35f), ground);
+            var building = new ProbeBox(new Vector3(10f, -.5f, 10f), new Vector3(20f, 9f, 20f));
+            var hall = new ProbeBox(new Vector3(25f, -.5f, 25f), new Vector3(35f, 3.5f, 35f));
+            var surface = Build(scene, interiors: new[] { building, hall }, settings: settings);
+            Assert.IsTrue(surface.Spans[surface.SpanAt(new Vector3(15f, 6f, 15f), .2f)].interior, "in the building's box");
+            surface.MarkCover(scene.Build(), settings, CancellationToken.None);
+            Assert.IsFalse(surface.Spans[surface.SpanAt(new Vector3(15f, 6f, 15f), .2f)].interior, "the open roof is the open space's");
+            Assert.IsTrue(surface.Spans[surface.SpanAt(new Vector3(30f, 0f, 30f), .2f)].interior, "the hall under its roof stays a room");
+            Assert.IsTrue(surface.Notes.Any(note => note.StartsWith("Places in rooms' boxes with nothing over them")));
+        }
+
+        // A tower's shadow on open ground, the sun 45° up in the east: the choice by the error adds probes where the blend misses
+        // the shadow, ends inside its target or its gain, leaves no place outside, and takes duplicates out.
+        [Test]
+        public void TheChoiceByTheErrorAddsWhereTheShadowIsMissedAndEndsBetter()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized, PairsPerRound = 20, MaxRounds = 12 };
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+            var start = settings.Copy();
+            start.EdgeSpacing = 0f;
+            var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out _);
+            // A copy of the first probe: a duplicate the run takes out.
+            var first = candidates.First(candidate => candidate.status == ProbeCandidateStatus.Accepted);
+            candidates.Add(new ProbeCandidate { position = first.position + new Vector3(.05f, 0f, 0f), purpose = first.purpose, reason = "copy", status = ProbeCandidateStatus.Accepted });
+
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
+            foreach (string _ in optimizer.Run(candidates)) { }
+
+            Assert.GreaterOrEqual(optimizer.Curve.Count, 2);
+            var before = optimizer.Curve[0];
+            var after = optimizer.Curve[optimizer.Curve.Count - 1];
+            Assert.Less(after.Bad, before.Bad, "fewer places fail");
+            Assert.AreEqual(0, after.Outside, "no place outside the probes");
+            Assert.LessOrEqual(after.SunMean, before.SunMean);
+            Assert.AreEqual(1, optimizer.Duplicates);
+            Assert.IsTrue(candidates.Any(candidate => candidate.reason.StartsWith(ProbeOutdoorPlacement.RepairPrefix)));
+            Assert.IsTrue(candidates.Any(candidate => candidate.reason.Contains("the sun's shadow was off")), "the pairs say what failed");
+            // No two of the kept probes on one place.
+            var kept = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList();
+            for (int i = 0; i < kept.Count; i++)
+                for (int j = i + 1; j < kept.Count; j++)
+                    Assert.GreaterOrEqual((kept[i] - kept[j]).magnitude, settings.DuplicateDistance - 1e-3f);
+        }
+
+        // A budget smaller than the sparse start: the start is cut to it, the open ground's probes first, and nothing is added.
+        [Test]
+        public void TheBudgetHoldsAgainstTheStartToo()
+        {
+            var settings = new ProbeOutdoorSettings { MaxProbes = 10 };
+            var scene = Ground(out _);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            var start = settings.Copy();
+            start.EdgeSpacing = 0f;
+            var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out _);
+            Assume.That(candidates.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted), Is.GreaterThan(10));
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
+            foreach (string _ in optimizer.Run(candidates)) { }
+            Assert.LessOrEqual(candidates.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted), 10);
+            Assert.Greater(optimizer.OverBudget, 0);
+        }
+
+        [Test]
+        public void TheSkyIsSeenWholeOnOpenGroundAndLessByAWall()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(20f, 0f, 0f), new Vector3(21f, 20f, 40f), ground);
+            var surface = Build(scene, settings: settings);
+            var optimizer = new ProbeOutdoorOptimizer(surface, scene.Build(), scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
+            float far = optimizer.Sky(new Vector3(0f, 1f, 20f)), near = optimizer.Sky(new Vector3(19.5f, 1f, 20f));
+            Assert.Greater(far, .75f, "far from the wall, most of the sky");
+            Assert.Less(near, far - .2f, "by the wall, its half of the sky is gone");
+            Assert.AreEqual(1f, optimizer.Sun(new Vector3(5f, 1f, 20f)), "no sun to look at: whole");
+        }
+
+        [Test]
         public void SunRaysSpreadOverItsDisc()
         {
             var toSun = new Vector3(0f, 1f, 1f).normalized;

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -19,8 +20,12 @@ namespace SashaRX.UnityMeshLab
         private const string UnderSkyReason = "Edge of a cover, the side under the sky";
         private const string EntranceReason = "By the way into a room";
         private const string RimReason = "Rim of the ground the player reaches";
-        private const string FillReason = "Open ground between the places where the light changes";
+        internal const string FillPrefix = "Open ground";
+        private const string FillReason = FillPrefix + " between the places where the light changes";
         private const string SunReason = "Edge of the sun's shadow, the side in the sun";
+        internal const string RepairPrefix = "Added by the check: ";
+        private const string OutsideReason = RepairPrefix + "the place was outside the probes";
+        private const string LeakReason = RepairPrefix + "the place took light from behind a wall";
         private const string ShadowReason = "Edge of the sun's shadow, the side in the shadow";
 
         // The kinds of places, in the order they are taken.
@@ -30,6 +35,8 @@ namespace SashaRX.UnityMeshLab
         internal struct Counts
         {
             public int Entrances, CoverEdges, SunEdges, Rims, Fill;
+            // Added by the check, at points outside the probes or with light from behind a wall.
+            public int Repaired;
         }
 
         private struct Site
@@ -79,6 +86,42 @@ namespace SashaRX.UnityMeshLab
                 Add(ref counts, kind, accepted);
             }
             return candidates;
+        }
+
+        // A pair of probes at each failed point of the check (ProbeOutdoorSurface.MeasurePoints), the worst first, none closer
+        // than RepairSpacing to one added before in this call. points: the place each stands over, whether it was outside the
+        // probes, and its weight of probes from behind a wall.
+        // why: what failed at a place, by its span (null: outside the probes or light from behind a wall, by `outside`).
+        public static List<ProbeCandidate> Repair(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
+            IEnumerable<(int span, bool outside, float leak)> points, CancellationToken cancel, Func<int, string> why = null)
+        {
+            var columnOf = surface.ColumnOfSpans();
+            var added = new List<ProbeCandidate>();
+            var sites = new Dictionary<Vector2Int, List<Site>>();
+            float bucket = Mathf.Max(settings.RepairSpacing, 1f);
+            var placed = new List<ProbeCandidate>();
+            foreach (var point in points.OrderByDescending(point => point.outside).ThenByDescending(point => point.leak).ThenBy(point => point.span))
+            {
+                cancel.ThrowIfCancellationRequested();
+                var at = Position(surface, columnOf, point.span);
+                int side = ProbeOutdoorSurface.Side(surface.Spans[point.span]);
+                // Spaced on its own side only: a place by the edge of a shadow or a cover gets a pair on each side of it.
+                if (Taken(sites, bucket, at, side, settings.RepairSpacing, settings.LevelGap))
+                    continue;
+                placed.Clear();
+                string reason = why?.Invoke(point.span) ?? (point.outside ? OutsideReason : LeakReason);
+                PlacePair(surface, geometry, settings, columnOf, point.span, reason, placed);
+                var low = placed.FirstOrDefault(candidate => candidate.status == ProbeCandidateStatus.Accepted);
+                if (low == null)
+                    continue;
+                // Where the pair went (a model on the place moves it up to PlaceReach): the next pairs keep their spacing from it.
+                var went = new Vector3(low.position.x, at.y, low.position.z);
+                if ((went - at).sqrMagnitude > 1e-4f && Taken(sites, bucket, went, side, settings.RepairSpacing, settings.LevelGap))
+                    continue;
+                Take(sites, bucket, new Site { position = went, side = side });
+                added.AddRange(placed);
+            }
+            return added;
         }
 
         internal static float Spacing(Kind kind, ProbeOutdoorSettings settings) =>
@@ -204,7 +247,7 @@ namespace SashaRX.UnityMeshLab
         private static bool Near(Site site, Vector3 at, int side, float limit, float gap)
         {
             float dx = site.position.x - at.x, dz = site.position.z - at.z;
-            return site.side == side && Mathf.Abs(site.position.y - at.y) <= gap && dx * dx + dz * dz < limit;
+            return (side < 0 || site.side == side) && Mathf.Abs(site.position.y - at.y) <= gap && dx * dx + dz * dz < limit;
         }
 
         // The open places of the place's level and side within PlaceReach of it (measured, not a square), nearest first: where

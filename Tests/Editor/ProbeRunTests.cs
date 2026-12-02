@@ -186,10 +186,18 @@ namespace SashaRX.UnityMeshLab.Tests
                 inside.Expand(.01f);
                 Assert.IsFalse(accepted.Any(candidate => inside.Contains(candidate.position)));
                 float ground = World.MultiplyPoint3x4(Vector3.zero).y;
-                Assert.That(accepted.Count(candidate => candidate.position.y < ground + 3f), Is.InRange(12, 70));
+                Assert.That(accepted.Count(candidate => candidate.position.y < ground + 3f), Is.InRange(12, 120));
                 Assert.IsNotEmpty(result.Edges);
+                // Checked as the rooms are: places 1 m over the ground every 2 m, none left outside the probes after the repairs.
+                Assert.Greater(result.Layout.Points.Count, 200);
+                Assert.IsTrue(result.Layout.Points.All(point => point.zone == "Open space"));
+                Assert.AreEqual(0, result.Layout.Outside, string.Join("; ", result.Layout.Notes));
+                Assert.IsTrue(result.Layout.Notes.Any(note => note.StartsWith("Checked at")));
                 Assert.IsNotEmpty(result.Layout.Notes);
-                Assert.IsNotNull(ProbeResultSummary.Unchecked(result));
+                StringAssert.StartsWith("Open space: checked only", ProbeResultSummary.Unchecked(result));
+                // Measured nowhere: said as not checked, not as checked at a height and a step.
+                var unmeasured = new ProbeRunResult { Outdoor = new ProbeOutdoorRun { Settings = new ProbeOutdoorSettings() }, Layout = new ProbeLayoutReport() };
+                StringAssert.StartsWith("Open space: not checked", ProbeResultSummary.Unchecked(unmeasured));
                 // The report and the numbers word a result without rooms.
                 Assert.IsTrue(ProbeRunReport.Lines(result, null).Any(line => line.StartsWith("open space")));
                 Assert.IsTrue(ProbeDebugView.Stats(result).Any(line => line.StartsWith("Columns")));
@@ -248,6 +256,34 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // The level's own NavMesh, when it has one, is the open space: its box is the region, the rooms in it are left out.
+        [Test]
+        public void TheLevelsNavMeshLessTheRoomsIsTheOpenSpace()
+        {
+            OpenGround(out var hut);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            // A NavMesh over x, z 2..30 of the ground (two triangles), as a level's bots would walk.
+            Vector3 a = origin + new Vector3(2f, 0f, 2f), b = origin + new Vector3(2f, 0f, 30f), c = origin + new Vector3(30f, 0f, 30f), d = origin + new Vector3(30f, 0f, 2f);
+            var level = new List<ProbeTriangle> { new ProbeTriangle(a, b, c, Vector3.up, 0, false), new ProbeTriangle(a, c, d, Vector3.up, 0, false) };
+            var scope = ProbeOutdoorScope.Read(scene, new ProbeSceneRules(), null, new ProbeOutdoorSettings(), level, "a test NavMesh");
+            StringAssert.Contains("NavMesh (a test NavMesh, 2 triangles)", scope.From);
+            Assert.AreEqual(a.x, scope.Region.min.x, .01f);
+            Assert.AreEqual(c.x, scope.Region.max.x, .01f);
+            Assert.AreEqual(c.z, scope.Region.max.z, .01f);
+            CollectionAssert.AreEqual(new[] { "Area_Hut" }, scope.InteriorNames);
+            // Without one, the colliders under no room as before.
+            StringAssert.Contains("under no room", ProbeOutdoorScope.Read(scene, new ProbeSceneRules(), null, new ProbeOutdoorSettings()).From);
+        }
+
+        [Test]
+        public void ALevelWithoutAPathfindingGraphHasNoNavMeshOfIt()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            Assert.IsEmpty(ProbeAstarCapture.Capture(scene, out string source));
+            Assert.IsNull(source);
+        }
+
         [Test]
         public void OpenSpaceOfTheSelectedObjectsTakesARoomAsOpen()
         {
@@ -262,9 +298,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 StringAssert.Contains("selected", scope.From);
                 Assert.IsEmpty(scope.InteriorNames);
                 Assert.AreEqual(hut.size.x, scope.Region.size.x, .01f);
-                // The hut's roof is the only ground of the region, 6 m wide: one place on it gets its probes.
-                Assert.AreEqual(2, run.Result.Accepted.Count());
-                Assert.IsTrue(run.Result.Layout.Notes.Any(note => note.StartsWith("Only 2 probes")), "too few for links, and said so");
+                // The hut's roof is the only ground of the region, 6 m wide: one place gets its pair, and the check, finding the
+                // roof outside two probes, adds pairs until it is inside them.
+                Assert.GreaterOrEqual(run.Result.Accepted.Count(), 8);
+                Assert.AreEqual(0, run.Result.Layout.Outside);
                 Assert.IsTrue(run.Result.Accepted.All(candidate => candidate.position.y > hut.max.y));
             }
         }

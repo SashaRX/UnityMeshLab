@@ -135,6 +135,33 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("Exclude wins", error.Message);
         }
 
+        // Probes of the active groups on an earlier one are copies; Remove takes them out, Undo puts them back.
+        [Test]
+        public void DuplicateProbesOfTheGroupsAreFoundAndTakenOut()
+        {
+            var a = Track(new GameObject("GroupA_AreaTest")).AddComponent<LightProbeGroup>();
+            a.transform.position = new Vector3(6000f, 0f, 6000f);
+            a.probePositions = new[] { Vector3.zero, Vector3.zero, new Vector3(5f, 0f, 0f) };
+            var b = Track(new GameObject("GroupB_AreaTest")).AddComponent<LightProbeGroup>();
+            b.transform.position = new Vector3(6005f, 0f, 6000f);
+            b.probePositions = new[] { new Vector3(.05f, 0f, 0f), new Vector3(0f, 0f, 5f) };
+            var off = Track(new GameObject("GroupOff_AreaTest")).AddComponent<LightProbeGroup>();
+            off.transform.position = a.transform.position;
+            off.probePositions = new[] { Vector3.zero };
+            off.enabled = false;
+            var groups = ProbeGroupsOverview.Read(a.gameObject.scene, new List<(string, Bounds)>()).Where(info => info.path.EndsWith("_AreaTest")).ToList();
+
+            var copies = ProbeGroupsOverview.Duplicates(groups);
+            Assert.AreEqual(2, copies.Values.Sum(list => list.Count), "the twin in A and B's probe on A's");
+            Assert.IsFalse(copies.Keys.Any(info => info.group == off), "a group that is off is not baked: not compared");
+            Assert.AreEqual(2, ProbeGroupsOverview.RemoveDuplicates(groups));
+            Assert.AreEqual(2, a.probePositions.Length);
+            Assert.AreEqual(1, b.probePositions.Length);
+            UnityEditor.Undo.PerformUndo();
+            Assert.AreEqual(3, a.probePositions.Length, "Undo puts them back");
+            Assert.AreEqual(2, b.probePositions.Length);
+        }
+
         // A NavMesh built from every collider covers roofs and ledges too: the pieces much smaller than the ground go.
         [Test]
         public void NavMeshPiecesMuchSmallerThanTheGroundAreDropped()
