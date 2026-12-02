@@ -46,8 +46,15 @@ namespace SashaRX.UnityMeshLab
 
         private static readonly (int, int)[] Pairs = { (0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3) };
 
+        // A segment from one point to another meets something: where, and which source.
+        internal delegate bool Segment(Vector3 from, Vector3 to, out Vector3 hit, out int source);
+
         // barrier: the sources that stop light between the point and a probe (walls, floors; not furniture). null: every triangle.
-        public static ProbeInfluence Of(Vector3 point, ProbeLayout.Hull hull, ProbeGeometryIndex geometry, Func<int, bool> barrier)
+        public static ProbeInfluence Of(Vector3 point, ProbeLayout.Hull hull, ProbeGeometryIndex geometry, Func<int, bool> barrier) =>
+            Of(point, hull, geometry == null ? null : Through(geometry, barrier), geometry == null ? null : Through(geometry, null));
+
+        // blocked: what stops light between the point and a probe; crosses: any geometry between two probes. Either may be null.
+        public static ProbeInfluence Of(Vector3 point, ProbeLayout.Hull hull, Segment blocked, Segment crosses)
         {
             var influence = new ProbeInfluence { Point = point };
             int found = hull.Find(point, out var weights);
@@ -58,13 +65,11 @@ namespace SashaRX.UnityMeshLab
             for (int k = 0; k < 4; k++)
             {
                 var corner = new Corner { position = tetrahedron[k], weight = weights[k], barrier = -1 };
-                var direction = corner.position - point;
-                if (geometry != null && direction.sqrMagnitude > 1e-8f
-                    && geometry.Ray(point, direction.normalized, direction.magnitude, out var hit, barrier))
+                if (blocked != null && (corner.position - point).sqrMagnitude > 1e-8f && blocked(point, corner.position, out var hit, out int source))
                 {
                     corner.blocked = true;
-                    corner.hit = hit.point;
-                    corner.barrier = hit.source;
+                    corner.hit = hit;
+                    corner.barrier = source;
                 }
                 influence.Corners[k] = corner;
             }
@@ -72,18 +77,31 @@ namespace SashaRX.UnityMeshLab
             {
                 var (a, b) = Pairs[e];
                 var edge = new Edge { from = a, to = b, length = Vector3.Distance(tetrahedron[a], tetrahedron[b]), source = -1 };
-                var direction = tetrahedron[b] - tetrahedron[a];
-                if (geometry != null && direction.sqrMagnitude > 1e-8f
-                    && geometry.Ray(tetrahedron[a], direction.normalized, direction.magnitude, out var hit))
+                if (crosses != null && edge.length > 1e-4f && crosses(tetrahedron[a], tetrahedron[b], out var hit, out int source))
                 {
                     edge.crosses = true;
-                    edge.hit = hit.point;
-                    edge.source = hit.source;
+                    edge.hit = hit;
+                    edge.source = source;
                 }
                 influence.Edges[e] = edge;
             }
             return influence;
         }
+
+        private static Segment Through(ProbeGeometryIndex geometry, Func<int, bool> filter) =>
+            (Vector3 from, Vector3 to, out Vector3 at, out int source) =>
+            {
+                var direction = to - from;
+                if (geometry.Ray(from, direction.normalized, direction.magnitude, out var hit, filter))
+                {
+                    at = hit.point;
+                    source = hit.source;
+                    return true;
+                }
+                at = default;
+                source = -1;
+                return false;
+            };
 
         // What the inspector says of the point, one line per probe and per edge. name: a source's name (its path), or null.
         public List<string> Describe(Func<int, string> name)

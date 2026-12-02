@@ -998,6 +998,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             DrawOverlay(sv);
             DrawAreasScene();
+            InspectScene(sv);
             // The Groups step shows the scene's groups only: dark probes, the draft or a result on top would hide which set a probe is of.
             if ((Step)state.step == Step.Groups)
             {
