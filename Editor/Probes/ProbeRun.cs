@@ -577,7 +577,7 @@ namespace SashaRX.UnityMeshLab
             var layoutSettings = new ProbeLayoutSettings { HullBucket = Mathf.Max(1f, settings.MaxSpacing * .5f) };
             ProbeLayoutReport measured = null;
             int first = 0, firstLeaking = 0;
-            for (int round = 0; ; round++)
+            for (int round = 0; round <= settings.RepairRounds; round++)
             {
                 yield return round == 0 ? "checking where the player stands" : $"checking again, round {round + 1}";
                 measured = ProbeLayout.MeasureAt(points, geometry, sources, Array.Empty<string>(), candidates.Concat(rooms).ToList(), layoutSettings, _tetrahedralize);
