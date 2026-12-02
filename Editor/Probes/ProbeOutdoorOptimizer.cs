@@ -248,7 +248,7 @@ namespace SashaRX.UnityMeshLab
             while (!read.IsCompleted)
                 yield return reading;
             read.GetAwaiter().GetResult();
-            if (!_settings.Optimize)
+            if (!_settings.Optimize || Places.Count == 0)
             {
                 foreach (string step in MeasureSteps(Positions(candidates), "checking where the player stands", Curve.Add))
                     yield return step;
@@ -322,8 +322,10 @@ namespace SashaRX.UnityMeshLab
         {
             var failing = Places.Where(place => place.score > 1f).OrderByDescending(place => place.inside ? place.score : float.MaxValue).ToList();
             var wanted = new List<(int span, bool outside, float leak)>();
+            var cause = new Dictionary<int, string>();
             foreach (var place in failing)
             {
+                cause[place.span] = Cause(place);
                 bool sunLeads = place.inside && place.sunError / _settings.SunTolerance >= place.score - 1e-4f;
                 if (sunLeads && _settings.SunEdgeReach > 0f && SunEdge(place.span, out int lit, out int shaded))
                 {
@@ -340,7 +342,8 @@ namespace SashaRX.UnityMeshLab
                 return 0;
             var existing = new SpatialSet(Positions(candidates).Concat(_rooms), _settings.DuplicateDistance);
             int added = 0;
-            foreach (var probe in ProbeOutdoorPlacement.Repair(_surface, _geometry, _settings, wanted, _cancel))
+            foreach (var probe in ProbeOutdoorPlacement.Repair(_surface, _geometry, _settings, wanted, _cancel,
+                span => cause.TryGetValue(span, out string reason) ? reason : null))
             {
                 if (probe.status == ProbeCandidateStatus.Accepted && (added >= budget || existing.Near(probe.position)))
                     continue;
@@ -351,6 +354,18 @@ namespace SashaRX.UnityMeshLab
                 added++;
             }
             return added;
+        }
+
+        // What failed at a place, the worst first, as the reason of the pair added there.
+        private string Cause(Place place)
+        {
+            if (!place.inside)
+                return ProbeOutdoorPlacement.RepairPrefix + "the place was outside the probes";
+            float sun = place.sunError / _settings.SunTolerance, sky = place.skyError / _settings.SkyTolerance, leak = place.leak / _settings.LeakTolerance;
+            if (sun >= sky && sun >= leak)
+                return ProbeOutdoorPlacement.RepairPrefix + $"the sun's shadow was off by {place.sunError:0.00}";
+            return sky >= leak ? ProbeOutdoorPlacement.RepairPrefix + $"the sky's light was off by {place.skyError:0.00}"
+                : ProbeOutdoorPlacement.RepairPrefix + $"the place took light from behind a wall ({place.leak:0.00})";
         }
 
         // The nearest edge of the sun's shadow within SunEdgeReach of a place, at its level: an open place in the sun next to

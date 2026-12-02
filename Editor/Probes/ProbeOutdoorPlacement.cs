@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -90,8 +91,9 @@ namespace SashaRX.UnityMeshLab
         // A pair of probes at each failed point of the check (ProbeOutdoorSurface.MeasurePoints), the worst first, none closer
         // than RepairSpacing to one added before in this call. points: the place each stands over, whether it was outside the
         // probes, and its weight of probes from behind a wall.
+        // why: what failed at a place, by its span (null: outside the probes or light from behind a wall, by `outside`).
         public static List<ProbeCandidate> Repair(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
-            IEnumerable<(int span, bool outside, float leak)> points, CancellationToken cancel)
+            IEnumerable<(int span, bool outside, float leak)> points, CancellationToken cancel, Func<int, string> why = null)
         {
             var columnOf = surface.ColumnOfSpans();
             var added = new List<ProbeCandidate>();
@@ -107,7 +109,8 @@ namespace SashaRX.UnityMeshLab
                 if (Taken(sites, bucket, at, side, settings.RepairSpacing, settings.LevelGap))
                     continue;
                 placed.Clear();
-                PlacePair(surface, geometry, settings, columnOf, point.span, point.outside ? OutsideReason : LeakReason, placed);
+                string reason = why?.Invoke(point.span) ?? (point.outside ? OutsideReason : LeakReason);
+                PlacePair(surface, geometry, settings, columnOf, point.span, reason, placed);
                 if (!placed.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted))
                     continue;
                 Take(sites, bucket, new Site { position = at, side = side });

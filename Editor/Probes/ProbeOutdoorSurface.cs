@@ -287,7 +287,8 @@ namespace SashaRX.UnityMeshLab
 
         // The points the open space is measured at: one column in each square of MeasureStep metres on the world's multiples,
         // picked by a hash of the square (so the points, and the probes the check adds at them, stand in no rows), over each
-        // open place of it, MeasureHeight up or half way to what is overhead. With the place each stands over.
+        // open place of it, MeasureHeight up or half way to what is overhead; a surface so narrow that no square's column
+        // falls on it gets every open place. With the place each stands over.
         public List<(Vector3 point, int span)> MeasurePoints(ProbeOutdoorSettings settings)
         {
             int step = Mathf.Max(1, Mathf.RoundToInt(settings.MeasureStep / ColumnSize));
@@ -307,6 +308,18 @@ namespace SashaRX.UnityMeshLab
                     points.Add((center, i));
                 }
             }
+            if (points.Count == 0)
+                for (int column = 0; column < ColumnCount; column++)
+                {
+                    var center = ColumnCenter(column);
+                    for (int i = Start[column]; i < Start[column + 1]; i++)
+                    {
+                        if (!Open(Spans[i]))
+                            continue;
+                        center.y = Spans[i].floor + Mathf.Min(settings.MeasureHeight, (Spans[i].ceiling - Spans[i].floor) * .5f);
+                        points.Add((center, i));
+                    }
+                }
             return points;
         }
 

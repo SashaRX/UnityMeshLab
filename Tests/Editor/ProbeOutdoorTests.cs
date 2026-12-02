@@ -480,6 +480,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.LessOrEqual(after.SunMean, before.SunMean);
             Assert.AreEqual(1, optimizer.Duplicates);
             Assert.IsTrue(candidates.Any(candidate => candidate.reason.StartsWith(ProbeOutdoorPlacement.RepairPrefix)));
+            Assert.IsTrue(candidates.Any(candidate => candidate.reason.Contains("the sun's shadow was off")), "the pairs say what failed");
             // No two of the kept probes on one place.
             var kept = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList();
             for (int i = 0; i < kept.Count; i++)
