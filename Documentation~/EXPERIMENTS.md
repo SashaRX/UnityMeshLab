@@ -1,5 +1,29 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Repack: the post-pack shrink keeps a concave chart off its neighbours — 2026-12-02
+
+GarageDoor_B (Door + Frame, LOD0-2, v1.2.166 defaults with post-pack density
+correction) had 2294 px of 1024² where Frame LOD0's repacked UV2 charts
+overlapped. The raw xatlas output for the same pack has none, and AssignUv2
+reports zero conflict vertices: the overlap comes from the density correction.
+Each chart is shrunk around its own centroid, which keeps it inside its
+bounding box but not inside its own footprint. The frame face is a U-shaped
+chart whose hole xatlas filled with strips; its centroid lies in the hole, so
+the shrink pulled the inner edges of both bars across those strips.
+
+Change: a shrink is kept only when every moved triangle stays at least the pack
+padding (the internal padding over the shorter internal atlas side) from every triangle of other charts, or no
+closer than it already was (`UvChartClearance`). Otherwise half, then a quarter
+of the shrink is tried, then the chart stays as packed. A joint pack checks the
+charts of every mesh in the atlas and corrects all meshes before any is inset.
+
+Same run on DESKTOP-SASHA, forward only: Frame LOD0 cross-shell overlap
+2294 → 0 px, coverage 56.4 → 61.8 % (one chart shrunk less, one left as packed,
+40 of 43 shells still corrected). Door LOD0 unchanged (0 px). Transferred
+Frame LOD1 2926 → 664 px; Frame LOD2 7409 → 7181 px. The remaining LOD1/LOD2
+overlaps and slivers (1-face side strips projected onto the frame face's UV,
+anisotropy up to 754) come from the transfer, not from the pack.
+
 ## Repack: principal plane of a collapsed shell — 2026-12-01
 
 The 1×2×4 closed box projects onto its 2×4 face. The absolute UV triangle
@@ -20,7 +44,8 @@ nothing MeshLab writes may leave the unit square. Audit of every UV2 writer:
 
 - Repack: xatlas places charts inside its atlas and the output is divided by
   the atlas side; the border inset maps [0,1] into [inset, 1 - inset]; the
-  post-pack density correction only shrinks a chart around its own centroid.
+  post-pack density correction only shrinks a chart around its own centroid
+  (and only as far as it stays clear of other charts, 2026-12-02).
   Inside by construction; the clamp catches rounding. The UV1 hierarchy pack
   (`UvPackHierarchyTool`) built its options without `clampLightmapToUnit`,
   so it never clamped.
