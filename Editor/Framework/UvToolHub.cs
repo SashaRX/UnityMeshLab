@@ -228,6 +228,15 @@ namespace SashaRX.UnityMeshLab
             inspectionEntries.Clear();
             VertexChannels.Changed -= meshInvalidated; meshInvalidated = null;
 
+            // An operation still in flight is asked to stop, and what it hands to the entries
+            // after this point is released when it ends: no window is left to do it later.
+            if (tools != null)
+                foreach (var tool in tools)
+                    if (tool is IUvToolBusy busy && busy.Busy)
+                    {
+                        UvProgress.RequestCancel();
+                        busy.WhenIdle(RestoreWorkingMeshes);
+                    }
             RestoreWorkingMeshes();
         }
 
@@ -272,9 +281,28 @@ namespace SashaRX.UnityMeshLab
             return count;
         }
 
+        // A selection change that arrived while a tool's operation was in flight; taken when it ends.
+        bool selectionChangePending;
+
+        /// <summary>
+        /// A tool's operation is in flight between editor frames. It reads and writes the
+        /// context's entries, so nothing the hub does on its own may rebuild them meanwhile.
+        /// </summary>
+        bool ToolBusy()
+        {
+            if (tools == null) return false;
+            foreach (var tool in tools)
+                if (tool is IUvToolBusy busy && busy.Busy) return true;
+            return false;
+        }
+
         void OnSelectionChange()
         {
             if (ctx == null) return;
+            // Selecting another model while a pipeline awaits its native pack used to refresh the
+            // context: the run then published its meshes onto entries nothing releases any more.
+            if (ToolBusy()) { selectionChangePending = true; return; }
+            selectionChangePending = false;
 
             var go = Selection.activeGameObject;
             if (go != null)
@@ -366,7 +394,7 @@ namespace SashaRX.UnityMeshLab
 
         void RefreshLodStructure()
         {
-            if (!ctx.LodGroup) return;
+            if (!ctx.LodGroup || ToolBusy()) return;
             int rendererCount = CountValidRenderers(ctx.LodGroup);
             if (ctx.LodCount == _cachedLodCount && rendererCount == _cachedRendererCount
                 && LodRendererKey(ctx.LodGroup) == cachedLodRendererKey) return;
@@ -417,6 +445,9 @@ namespace SashaRX.UnityMeshLab
             if (reloadModules) { reloadModules = false; ConfigureModules(); }
             if (tools == null || tools.Count == 0)
                 EditorGUILayout.HelpBox("No tools enabled. Mesh inspection remains available; enable tools and their required libraries in Project Settings > Mesh Lab.", MessageType.Info);
+
+            // The selection that changed during a tool's operation, now that it is over.
+            if (selectionChangePending && !ToolBusy()) OnSelectionChange();
 
             // Detect LODGroup structural changes (e.g. LOD deleted externally, renderer removed)
             RefreshLodStructure();

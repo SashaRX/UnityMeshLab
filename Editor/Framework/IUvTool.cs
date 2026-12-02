@@ -66,6 +66,20 @@ namespace SashaRX.UnityMeshLab
         System.Action RequestRepaint { set; }
     }
 
+    /// <summary>
+    /// A tool with an operation that runs across editor frames (an awaited native pack, a
+    /// transfer on a worker). It reads and writes the context's entries the whole time, so
+    /// the hub keeps the context still while <see cref="Busy"/> and tidies up after it when
+    /// the window goes first.
+    /// </summary>
+    internal interface IUvToolBusy
+    {
+        bool Busy { get; }
+
+        /// <summary>Runs <paramref name="action"/> on the main thread once the operation in flight is over; at once when none is.</summary>
+        void WhenIdle(System.Action action);
+    }
+
     internal interface IUvToolWindowPreferences
     {
         void SaveWindowPreferences();
