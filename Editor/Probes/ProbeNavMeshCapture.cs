@@ -40,12 +40,44 @@ namespace SashaRX.UnityMeshLab
                     return astar;
             }
             var unity = Capture(new Bounds(Vector3.zero, Vector3.one * 1e7f));
+            // Unity's triangulation is of every open scene: with others open, only what lies over this scene's colliders.
+            if (SceneManager.sceneCount > 1 && unity.Count > 0)
+            {
+                var own = ColliderBounds(scene);
+                unity = own.HasValue ? unity.Where(triangle => own.Value.Intersects(new Bounds(triangle.Center, triangle.Bounds.max - triangle.Bounds.min))).ToList() : new List<ProbeTriangle>();
+            }
             if (unity.Count > 0)
             {
                 source = SceneManager.sceneCount > 1 ? "Unity's baked NavMesh of the open scenes" : "Unity's baked NavMesh";
                 return unity;
             }
             return ProbeAstarCapture.Capture(scene, out source);
+        }
+
+        // The box of a scene's enabled colliders, grown by a metre; none when it has none.
+        private static Bounds? ColliderBounds(Scene scene)
+        {
+            Bounds? box = null;
+            foreach (var collider in scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Collider>(false)))
+            {
+                if (!collider.enabled)
+                    continue;
+                if (box.HasValue)
+                {
+                    var grown = box.Value;
+                    grown.Encapsulate(collider.bounds);
+                    box = grown;
+                }
+                else
+                    box = collider.bounds;
+            }
+            if (box.HasValue)
+            {
+                var grown = box.Value;
+                grown.Expand(2f);
+                box = grown;
+            }
+            return box;
         }
 
         // Triangles touching the region; source is the NavMesh area.

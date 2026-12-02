@@ -450,8 +450,10 @@ namespace SashaRX.UnityMeshLab
                 surface.MarkSun(geometry, snapshot.Sources, settings, token);
                 _stage = "probes where the light changes";
                 // Optimized: a sparse start (the rim and the open ground), the light's changes are found by the error.
-                var start = settings.Optimize ? settings.Copy() : settings;
-                if (settings.Optimize)
+                // Without geometry nothing is measured: the probes where the light changes stay.
+                bool optimize = settings.Optimize && geometry != null;
+                var start = optimize ? settings.Copy() : settings;
+                if (optimize)
                     start.EdgeSpacing = 0f;
                 var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, token, out var placed);
                 return (geometry: geometry, surface: surface, candidates: candidates, placed: placed);
@@ -577,17 +579,8 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             }
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, _roomProbes, _cancel.Token);
-            if (settings.Optimize)
-            {
-                foreach (string step in optimizer.Run(candidates))
-                    yield return step;
-            }
-            else
-            {
-                yield return "checking where the player stands";
-                optimizer.ReadPlaces();
-                optimizer.Curve.Add(optimizer.Measure(candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList()));
-            }
+            foreach (string step in optimizer.Run(candidates))
+                yield return step;
             var last = optimizer.Curve[optimizer.Curve.Count - 1];
             report.Points = optimizer.Places.Select(place => new ProbeUsePoint { position = place.position, zone = OutdoorZone, inside = place.inside, leak = place.leak }).ToList();
             report.Outside = last.Outside;
@@ -610,7 +603,8 @@ namespace SashaRX.UnityMeshLab
                 + $"{last.SkyBad}, light from behind a wall {last.Leaking}, outside the probes {last.Outside} (at the start {first.Outside}); mean error of the sun "
                 + $"{last.SunMean:0.000}, of the sky {last.SkyMean:0.000}."
                 + (optimizer.Removed > 0 ? $" Taken out as no place needed them: {optimizer.Removed}." : "")
-                + (optimizer.Duplicates > 0 ? $" Duplicates taken out: {optimizer.Duplicates}." : "");
+                + (optimizer.Duplicates > 0 ? $" Duplicates taken out: {optimizer.Duplicates}." : "")
+                + (optimizer.OverBudget > 0 ? $" The start had {optimizer.OverBudget} probes over the budget of {settings.MaxProbes}: taken out, the open ground's first." : "");
         }
 
         private const string OutdoorZone = "Open space";

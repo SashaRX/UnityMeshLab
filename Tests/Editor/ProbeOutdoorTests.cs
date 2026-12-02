@@ -487,6 +487,25 @@ namespace SashaRX.UnityMeshLab.Tests
                     Assert.GreaterOrEqual((kept[i] - kept[j]).magnitude, settings.DuplicateDistance - 1e-3f);
         }
 
+        // A budget smaller than the sparse start: the start is cut to it, the open ground's probes first, and nothing is added.
+        [Test]
+        public void TheBudgetHoldsAgainstTheStartToo()
+        {
+            var settings = new ProbeOutdoorSettings { MaxProbes = 10 };
+            var scene = Ground(out _);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            var start = settings.Copy();
+            start.EdgeSpacing = 0f;
+            var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out _);
+            Assume.That(candidates.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted), Is.GreaterThan(10));
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
+            foreach (string _ in optimizer.Run(candidates)) { }
+            Assert.LessOrEqual(candidates.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted), 10);
+            Assert.Greater(optimizer.OverBudget, 0);
+        }
+
         [Test]
         public void TheSkyIsSeenWholeOnOpenGroundAndLessByAWall()
         {

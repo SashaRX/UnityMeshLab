@@ -81,6 +81,8 @@ namespace SashaRX.UnityMeshLab
         // sky seen (SkyRays rays up to SkyReach), when probes behind a wall weigh more than LeakTolerance in it, or when it is
         // outside the probes. Off: the probes where the light changes (ProbeOutdoorPlacement) and the check's repairs.
         public bool Optimize = true;
+        // The tab's Glass separates light: clear glass passes the light of the probes behind it.
+        public bool GlassIsolates = true;
         public float SunTolerance = .25f;
         public float SkyTolerance = .15f;
         public float LeakTolerance = .1f;

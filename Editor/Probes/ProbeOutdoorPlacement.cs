@@ -19,7 +19,8 @@ namespace SashaRX.UnityMeshLab
         private const string UnderSkyReason = "Edge of a cover, the side under the sky";
         private const string EntranceReason = "By the way into a room";
         private const string RimReason = "Rim of the ground the player reaches";
-        private const string FillReason = "Open ground between the places where the light changes";
+        internal const string FillPrefix = "Open ground";
+        private const string FillReason = FillPrefix + " between the places where the light changes";
         private const string SunReason = "Edge of the sun's shadow, the side in the sun";
         internal const string RepairPrefix = "Added by the check: ";
         private const string OutsideReason = RepairPrefix + "the place was outside the probes";

@@ -346,6 +346,7 @@ namespace SashaRX.UnityMeshLab
                 MaxSpacing = Mathf.Max(2f, state.outdoorSpacing),
                 TargetBadShare = Mathf.Clamp(state.outdoorTarget, 0f, 100f) / 100f,
                 MaxProbes = Mathf.Max(0, state.outdoorBudget),
+                GlassIsolates = state.glassIsolates,
             };
             if (!state.outdoorRefine)
                 outdoor.EdgeSpacing = 0f;

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -67,7 +68,7 @@ namespace SashaRX.UnityMeshLab
             _tetrahedralize = tetrahedralize;
             _rooms = (rooms ?? Enumerable.Empty<Vector3>()).Distinct().ToArray();
             _cancel = cancel;
-            var layout = new ProbeLayoutSettings();
+            var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
             _casts = sources == null ? (Func<int, bool>)null
                 : source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves;
             _barrier = sources == null ? (Func<int, bool>)null
@@ -118,9 +119,35 @@ namespace SashaRX.UnityMeshLab
         // Every place against the probes (with the rooms'); the places get their errors, the quality is returned.
         public Quality Measure(IReadOnlyCollection<Vector3> probes)
         {
+            var all = Tetrahedralize(probes, out var indices, out var positions);
+            return Evaluate(probes.Count, all, indices, positions);
+        }
+
+        // The same as steps: Unity's tetrahedralization on the main thread, the places on a worker; the editor stays alive
+        // and the run can be cancelled while it measures.
+        private IEnumerable<string> MeasureSteps(IReadOnlyCollection<Vector3> probes, string stage, Action<Quality> done)
+        {
+            int all = Tetrahedralize(probes, out var indices, out var positions);
+            var work = Task.Run(() => Evaluate(probes.Count, all, indices, positions), _cancel);
+            while (!work.IsCompleted)
+                yield return stage;
+            done(work.GetAwaiter().GetResult());
+        }
+
+        private int Tetrahedralize(IReadOnlyCollection<Vector3> probes, out int[] indices, out Vector3[] positions)
+        {
             var all = probes.Concat(_rooms).Distinct().ToArray();
-            var quality = new Quality { Probes = probes.Count, Places = Places.Count };
-            if (all.Length < 4)
+            indices = null;
+            positions = null;
+            if (all.Length >= 4)
+                _tetrahedralize(all, out indices, out positions);
+            return all.Length;
+        }
+
+        private Quality Evaluate(int own, int all, int[] indices, Vector3[] positions)
+        {
+            var quality = new Quality { Probes = own, Places = Places.Count };
+            if (all < 4 || indices == null)
             {
                 foreach (var place in Places)
                 {
@@ -130,12 +157,14 @@ namespace SashaRX.UnityMeshLab
                 quality.Outside = quality.Bad = Places.Count;
                 return quality;
             }
-            _tetrahedralize(all, out var indices, out var positions);
             quality.Tetrahedra = indices.Length / 4;
             var lookup = Lookup(indices, positions);
             double sunSum = 0, skySum = 0;
-            foreach (var place in Places)
+            for (int i = 0; i < Places.Count; i++)
             {
+                if ((i & 0xFF) == 0)
+                    _cancel.ThrowIfCancellationRequested();
+                var place = Places[i];
                 MeasurePlace(place, indices, positions, lookup);
                 if (!place.inside)
                 {
@@ -213,28 +242,59 @@ namespace SashaRX.UnityMeshLab
         // duplicates. candidates: the start (accepted ones are probes), probes added and removed in it. Steps named for progress.
         public IEnumerable<string> Run(List<ProbeCandidate> candidates)
         {
-            yield return "measuring the light at the player's places";
-            ReadPlaces();
+            const string reading = "measuring the light at the player's places";
+            yield return reading;
+            var read = Task.Run(ReadPlaces, _cancel);
+            while (!read.IsCompleted)
+                yield return reading;
+            read.GetAwaiter().GetResult();
+            if (!_settings.Optimize)
+            {
+                foreach (string step in MeasureSteps(Positions(candidates), "checking where the player stands", Curve.Add))
+                    yield return step;
+                yield break;
+            }
             Duplicates += RemoveDuplicates(candidates);
-            Quality quality = default;
+            OverBudget += EnforceBudget(candidates);
             for (int round = 0; round < Math.Max(1, _settings.MaxRounds); round++)
             {
-                yield return round == 0 ? "checking where the player stands" : $"adding probes where the error is worst, round {round}";
-                quality = Measure(Positions(candidates));
-                Curve.Add(quality);
-                if (!Worth(round))
-                    break;
-                if (Add(candidates) == 0)
+                string stage = round == 0 ? "checking where the player stands" : $"adding probes where the error is worst, round {round}";
+                foreach (string step in MeasureSteps(Positions(candidates), stage, Curve.Add))
+                    yield return step;
+                if (!Worth(round) || Add(candidates) == 0)
                     break;
             }
             if (_settings.Prune)
             {
                 foreach (string step in Prune(candidates))
                     yield return step;
-                quality = Measure(Positions(candidates));
-                Curve.Add(quality);
+                foreach (string step in MeasureSteps(Positions(candidates), "checking the final set", Curve.Add))
+                    yield return step;
             }
         }
+
+        // Probes the start has over MaxProbes: the open ground's first, then the rim's, in an order fixed by where they stand.
+        // The number taken out.
+        private int EnforceBudget(List<ProbeCandidate> candidates)
+        {
+            if (_settings.MaxProbes <= 0)
+                return 0;
+            int over = Positions(candidates).Count - _settings.MaxProbes, removed = 0;
+            if (over <= 0)
+                return 0;
+            foreach (var unit in Units(candidates).OrderBy(unit => unit[0].reason.StartsWith(ProbeOutdoorPlacement.FillPrefix, StringComparison.Ordinal) ? 0 : 1)
+                .ThenBy(unit => Hash(unit[0].position)))
+            {
+                if (removed >= over)
+                    break;
+                foreach (var probe in unit)
+                    ProbeCandidateGenerator.Reject(probe, $"Over the budget of {_settings.MaxProbes} probes");
+                removed += unit.Count;
+            }
+            return removed;
+        }
+
+        public int OverBudget { get; private set; }
 
         // Another round: the target not reached or a place outside the probes, the budget not spent, and the last round gained
         // enough for its probes.
@@ -334,8 +394,10 @@ namespace SashaRX.UnityMeshLab
         {
             for (int round = 0; round < _settings.PruneRounds; round++)
             {
-                yield return $"taking out the probes no place needs, round {round + 1}";
-                var before = Measure(Positions(candidates));
+                string stage = $"taking out the probes no place needs, round {round + 1}";
+                Quality before = default;
+                foreach (string step in MeasureSteps(Positions(candidates), stage, quality => before = quality))
+                    yield return step;
                 var failedBefore = new HashSet<Place>(Places.Where(place => place.score > 1f));
                 var units = Units(candidates);
                 // Every other unit far from the ones already picked: a removal does not hide behind its neighbour's.
@@ -352,7 +414,8 @@ namespace SashaRX.UnityMeshLab
                     yield break;
                 foreach (var probe in picked.SelectMany(unit => unit))
                     probe.status = ProbeCandidateStatus.Rejected;
-                Measure(Positions(candidates));
+                foreach (string step in MeasureSteps(Positions(candidates), stage, _ => { }))
+                    yield return step;
                 var worse = Places.Where(place => place.score > 1f && !failedBefore.Contains(place)).Select(place => place.position).ToList();
                 var harm = new SpatialSet(worse, _settings.MaxSpacing);
                 int kept = 0;
@@ -372,7 +435,9 @@ namespace SashaRX.UnityMeshLab
                 if (kept == picked.Count)
                     yield break;
                 // Put-back units are checked by the next round's measure; one that still harms is caught there.
-                var after = Measure(Positions(candidates));
+                Quality after = default;
+                foreach (string step in MeasureSteps(Positions(candidates), stage, quality => after = quality))
+                    yield return step;
                 if (after.Bad > before.Bad)
                 {
                     // The removals together harmed what each alone did not: put this round's back.
