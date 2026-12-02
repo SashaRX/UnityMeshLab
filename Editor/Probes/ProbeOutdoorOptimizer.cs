@@ -268,6 +268,7 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             }
             Duplicates += RemoveDuplicates(candidates);
+            EnvelopeProbes += AddEnvelope(candidates);
             OverBudget += EnforceBudget(candidates);
             bool unmeasured = false;
             for (int round = 0; round < Math.Max(1, _settings.MaxRounds); round++)
@@ -315,6 +316,48 @@ namespace SashaRX.UnityMeshLab
         }
 
         public int OverBudget { get; private set; }
+        public int EnvelopeProbes { get; private set; }
+
+        internal const string EnvelopeReason = "Envelope of the level's volume";
+
+        private static bool IsEnvelope(ProbeCandidate probe) => probe.reason != null && probe.reason.StartsWith(EnvelopeReason, StringComparison.Ordinal);
+
+        // The shell (Envelope): points on the region's sides at the lowest ground and over the highest place, and on its top,
+        // EnvelopeSpacing apart; one inside a model or on a probe already there is left out. The number added.
+        private int AddEnvelope(List<ProbeCandidate> candidates)
+        {
+            if (!_settings.Envelope || Places.Count == 0)
+                return 0;
+            var region = _surface.Region;
+            float bottom = Places.Min(place => place.position.y) - _settings.MeasureHeight + _settings.LowHeight;
+            float top = Places.Max(place => place.position.y) - _settings.MeasureHeight + _settings.HighHeight + _settings.EnvelopeMargin;
+            var points = new List<Vector3>();
+            float step = Mathf.Max(4f, _settings.EnvelopeSpacing);
+            int nx = Mathf.Max(1, Mathf.CeilToInt((region.max.x - region.min.x) / step)), nz = Mathf.Max(1, Mathf.CeilToInt((region.max.z - region.min.z) / step));
+            for (int i = 0; i <= nx; i++)
+                for (int j = 0; j <= nz; j++)
+                {
+                    float x = Mathf.Lerp(region.min.x, region.max.x, i / (float)nx), z = Mathf.Lerp(region.min.z, region.max.z, j / (float)nz);
+                    points.Add(new Vector3(x, top, z));
+                    if (i == 0 || j == 0 || i == nx || j == nz)
+                        points.Add(new Vector3(x, bottom, z));
+                }
+            var existing = new SpatialSet(Positions(candidates).Concat(_rooms), _settings.DuplicateDistance);
+            int added = 0;
+            foreach (var point in points)
+            {
+                if (existing.Near(point) || _geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
+                    continue;
+                candidates.Add(new ProbeCandidate
+                {
+                    position = point, found = point, purpose = ProbeCandidatePurpose.OutdoorHigh, status = ProbeCandidateStatus.Accepted,
+                    reason = point.y > bottom + 1f ? EnvelopeReason + ", over the highest place" : EnvelopeReason + ", low at its side",
+                });
+                existing.Add(point);
+                added++;
+            }
+            return added;
+        }
 
         // Another round: the target not reached or a place outside the probes, the budget not spent, and the last round gained
         // enough for its probes.
@@ -492,7 +535,7 @@ namespace SashaRX.UnityMeshLab
 
         // The open space's own probes as units: the pair of one place (same column, both heights), or a probe alone.
         private static List<List<ProbeCandidate>> Units(List<ProbeCandidate> candidates) =>
-            candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted)
+            candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && !IsEnvelope(candidate))
                 .GroupBy(candidate => (Mathf.RoundToInt(candidate.position.x * 100f), Mathf.RoundToInt(candidate.position.z * 100f)))
                 .Select(group => group.ToList()).ToList();
 

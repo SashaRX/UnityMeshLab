@@ -106,6 +106,12 @@ namespace SashaRX.UnityMeshLab
         public bool Prune = true;
         public int PruneRounds = 4;
         public float DuplicateDistance = .25f;
+        // A sparse shell over the level's outer bounds, EnvelopeSpacing apart: along the region's sides low over the lowest
+        // ground and EnvelopeMargin over the highest place the player reaches, and over the top. Whatever moves anywhere in
+        // the level's volume (a jump, a thrown thing, debris) is then inside the probes, not lit by the hull's extrapolation.
+        public bool Envelope = true;
+        public float EnvelopeSpacing = 24f;
+        public float EnvelopeMargin = 4f;
         // A place a model stands on gives its probes to the nearest free place within this.
         public float PlaceReach = 1f;
 

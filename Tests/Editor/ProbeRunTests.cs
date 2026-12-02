@@ -252,7 +252,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 other.Expand(.01f);
                 Assert.IsFalse(accepted.Any(candidate => hut.Contains(candidate.position) || other.Contains(candidate.position)));
                 // No NavMesh: the huts' roofs are not ground.
-                Assert.IsFalse(accepted.Any(candidate => candidate.position.y > hut.max.y));
+                // The shell over the level's bounds aside.
+                Assert.IsFalse(accepted.Any(candidate => candidate.position.y > hut.max.y && !candidate.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)));
             }
         }
 
@@ -457,7 +458,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.Greater(outdoor.NavMeshTriangles, 0);
                 Assert.IsTrue(run.Result.Layout.Notes.Any(note => note.Contains("built from the colliders")), string.Join("\n", run.Result.Layout.Notes));
                 Assert.IsTrue(outdoor.Surface.Seeded);
-                Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.position.y > hut.max.y), "The hut's roof is a piece of its own");
+                Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.position.y > hut.max.y && !candidate.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)),
+                    "The hut's roof is a piece of its own");
             }
             // Dropped again: the scene keeps no NavMesh of the run.
             Assert.AreEqual(0, ProbeNavMeshCapture.Capture(new Bounds(_ground.transform.position, Vector3.one * 40f)).Count);

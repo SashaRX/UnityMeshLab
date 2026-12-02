@@ -492,7 +492,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void TheBudgetHoldsAgainstTheStartToo()
         {
-            var settings = new ProbeOutdoorSettings { MaxProbes = 10 };
+            var settings = new ProbeOutdoorSettings { MaxProbes = 10, Envelope = false };
             var scene = Ground(out _);
             var surface = Build(scene, settings: settings);
             var geometry = scene.Build();
@@ -505,6 +505,32 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (string _ in optimizer.Run(candidates)) { }
             Assert.LessOrEqual(candidates.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted), 10);
             Assert.Greater(optimizer.OverBudget, 0);
+        }
+
+        // The shell over the level's bounds: a point high over the ground, where nothing but a jump or debris goes, is inside
+        // the probes; the shell is neither pruned nor cut by a budget.
+        [Test]
+        public void TheEnvelopeHoldsTheLevelsVolume()
+        {
+            var settings = new ProbeOutdoorSettings { MaxRounds = 1, EnvelopeSpacing = 10f };
+            var scene = Ground(out _);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            var candidates = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _);
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
+            foreach (string _ in optimizer.Run(candidates)) { }
+
+            var shell = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)).ToList();
+            Assert.AreEqual(optimizer.EnvelopeProbes, shell.Count);
+            Assert.IsTrue(shell.Any(probe => probe.position.y > settings.HighHeight + settings.EnvelopeMargin - .1f), "over the highest place");
+            var all = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToArray();
+            UnityEditor.Lightmapping.Tetrahedralize(all, out var indices, out var positions);
+            var high = new Vector3(20f, settings.HighHeight + 2f, 20f);
+            bool inside = false;
+            for (int t = 0; t + 3 < indices.Length && !inside; t += 4)
+                inside = ProbeLayout.Barycentric(new[] { positions[indices[t]], positions[indices[t + 1]], positions[indices[t + 2]], positions[indices[t + 3]] }, high, out _);
+            Assert.IsTrue(inside, "a point over the player's head is inside the probes");
         }
 
         [Test]
