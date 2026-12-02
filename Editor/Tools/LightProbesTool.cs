@@ -66,6 +66,9 @@ namespace SashaRX.UnityMeshLab
             // Open space: the most metres between two probes of the open ground. A new name: the lattice step it replaces
             // meant another thing, and its saved value is not taken over.
             public float outdoorSpacing = new ProbeOutdoorSettings().MaxSpacing;
+            // Open space: the share of the player's places allowed to fail, and the most probes (0: no budget).
+            public float outdoorTarget = new ProbeOutdoorSettings().TargetBadShare * 100f;
+            public int outdoorBudget;
             // Open space: probes at the edge of what is overhead and by the ways into rooms.
             public bool outdoorRefine = true;
             // After a bake: a probe this many times darker than its neighbours is dark; the dark ones are marked in the Scene view.
@@ -82,6 +85,7 @@ namespace SashaRX.UnityMeshLab
                 return pose == fresh.pose && Mathf.Approximately(cellSize, fresh.cellSize) && Mathf.Approximately(margin, fresh.margin)
                     && Mathf.Approximately(proxyMaxSize, fresh.proxyMaxSize) && Mathf.Approximately(minSpacing, fresh.minSpacing)
                     && Mathf.Approximately(redundancyError, fresh.redundancyError) && Mathf.Approximately(outdoorSpacing, fresh.outdoorSpacing)
+                    && Mathf.Approximately(outdoorTarget, fresh.outdoorTarget) && outdoorBudget == fresh.outdoorBudget
                     && outdoorRefine == fresh.outdoorRefine && glassIsolates == fresh.glassIsolates;
             }
 
@@ -98,6 +102,8 @@ namespace SashaRX.UnityMeshLab
                 redundancyError = fresh.redundancyError;
                 glassIsolates = fresh.glassIsolates;
                 outdoorSpacing = fresh.outdoorSpacing;
+                outdoorTarget = fresh.outdoorTarget;
+                outdoorBudget = fresh.outdoorBudget;
                 outdoorRefine = fresh.outdoorRefine;
             }
 
@@ -335,7 +341,12 @@ namespace SashaRX.UnityMeshLab
             sceneChanged = false;
             // The interiors' settings do not apply: the report names the open space's own.
             runSettings = null;
-            var outdoor = new ProbeOutdoorSettings { MaxSpacing = Mathf.Max(2f, state.outdoorSpacing) };
+            var outdoor = new ProbeOutdoorSettings
+            {
+                MaxSpacing = Mathf.Max(2f, state.outdoorSpacing),
+                TargetBadShare = Mathf.Clamp(state.outdoorTarget, 0f, 100f) / 100f,
+                MaxProbes = Mathf.Max(0, state.outdoorBudget),
+            };
             if (!state.outdoorRefine)
                 outdoor.EdgeSpacing = 0f;
             runRoomBoxes = null;
@@ -801,6 +812,12 @@ namespace SashaRX.UnityMeshLab
             state.outdoorSpacing = EditorGUILayout.Slider(new GUIContent("Open space: largest gap, m",
                 "No lattice: the open ground between the places where the light changes, and the rim of the ground, get a probe at most this far "
                 + "from the next. Each place has a probe low over the ground and one over the player's head"), state.outdoorSpacing, 4f, 32f);
+            state.outdoorTarget = EditorGUILayout.Slider(new GUIContent("Open space: places allowed to fail, %",
+                "Probes are added where the player would see the worst error (the sun's shadow, the sky's light, light from behind a wall, a place "
+                + "outside the probes) until no more than this share of the player's places fails, or a round gains too little for its probes"),
+                state.outdoorTarget, 1f, 40f);
+            state.outdoorBudget = EditorGUILayout.IntField(new GUIContent("Open space: most probes (0: no limit)",
+                "The probe budget of the open space: no round adds past it"), state.outdoorBudget);
             state.outdoorRefine = EditorGUILayout.Toggle(new GUIContent("Open space: where light changes",
                 "Probes about 6 m apart on both sides of the edge of what is overhead (a canopy, an arcade, a bridge, a crown) and by the ways into rooms"), state.outdoorRefine);
             EditorGUI.indentLevel--;

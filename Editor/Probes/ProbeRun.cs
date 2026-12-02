@@ -241,7 +241,7 @@ namespace SashaRX.UnityMeshLab
         };
         private static readonly (string stage, float share)[] OpenSpaceStages =
         {
-            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("probes where", .7f), ("checking", .8f), ("links", .9f),
+            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("probes where", .7f), ("measuring the light", .75f), ("checking", .78f), ("adding probes", .82f), ("taking out", .88f), ("links", .9f),
         };
 
         internal static float StageShare(string stage, bool openSpace)
@@ -449,7 +449,11 @@ namespace SashaRX.UnityMeshLab
                 _stage = "the sun's shadow";
                 surface.MarkSun(geometry, snapshot.Sources, settings, token);
                 _stage = "probes where the light changes";
-                var candidates = ProbeOutdoorPlacement.Place(surface, geometry, settings, token, out var placed);
+                // Optimized: a sparse start (the rim and the open ground), the light's changes are found by the error.
+                var start = settings.Optimize ? settings.Copy() : settings;
+                if (settings.Optimize)
+                    start.EdgeSpacing = 0f;
+                var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, token, out var placed);
                 return (geometry: geometry, surface: surface, candidates: candidates, placed: placed);
             }, token);
             while (!work.IsCompleted)
@@ -561,9 +565,9 @@ namespace SashaRX.UnityMeshLab
             + $"At most {settings.MaxSpacing:0.#} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between."
             + (placed.Repaired > 0 ? $" Added by the check: {placed.Repaired}." : "");
 
-        // The check of the open space, as for the rooms: its points against the open space's probes and the rooms' around them,
-        // tetrahedralized together as Unity will. A pair is added at the points that fail, and the check is made again, for
-        // RepairRounds rounds. The last measure goes into `report`; candidates gets the probes added.
+        // The check of the open space: its places against the open space's probes and the rooms' around them, tetrahedralized
+        // together as Unity will. With Optimize, the probes are chosen by the error the player would see (ProbeOutdoorOptimizer):
+        // added where it is worst, taken out where no place needs them, duplicates merged. The last measure goes into `report`.
         private IEnumerable<string> MeasureOutdoor(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
             ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, ProbeLayoutReport report)
         {
@@ -572,40 +576,41 @@ namespace SashaRX.UnityMeshLab
                 report.Notes.Add("Nothing seen in the region but colliders: the open space is not checked.");
                 yield break;
             }
-            // A place inside a model (the floor a ray finds within a solid, a crate the colliders do not know of) is no place
-            // of the player's.
-            var places = surface.MeasurePoints(settings).Where(place => geometry.IsFree(place.point, settings.MinClearance)).ToList();
-            var points = places.Select(place => new ProbeUsePoint { position = place.point, zone = OutdoorZone }).ToList();
-            var rooms = _roomProbes.Select(position => new ProbeCandidate { position = position, status = ProbeCandidateStatus.Context, purpose = ProbeCandidatePurpose.Manual }).ToList();
-            var layoutSettings = new ProbeLayoutSettings { HullBucket = Mathf.Max(1f, settings.MaxSpacing * .5f) };
-            ProbeLayoutReport measured = null;
-            int first = 0, firstLeaking = 0;
-            for (int round = 0; ; round++)
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, _roomProbes, _cancel.Token);
+            if (settings.Optimize)
             {
-                yield return round == 0 ? "checking where the player stands" : $"checking again, round {round + 1}";
-                measured = ProbeLayout.MeasureAt(points, geometry, sources, Array.Empty<string>(), candidates.Concat(rooms).ToList(), layoutSettings, _tetrahedralize);
-                if (round == 0)
-                {
-                    first = measured.Outside;
-                    firstLeaking = measured.Leaking;
-                }
-                if (round >= settings.RepairRounds || measured.Outside + measured.Leaking == 0)
-                    break;
-                var failed = measured.Points.Select((point, i) => (span: places[i].span, outside: !point.inside, point.leak))
-                    .Where(point => point.outside || point.leak > layoutSettings.LeakThreshold).ToList();
-                var added = ProbeOutdoorPlacement.Repair(surface, geometry, settings, failed, _cancel.Token);
-                if (added.Count == 0)
-                    break;
-                candidates.AddRange(added);
+                foreach (string step in optimizer.Run(candidates))
+                    yield return step;
             }
-            report.Points = measured.Points;
-            report.Outside = measured.Outside;
-            report.Leaking = measured.Leaking;
-            report.MaxLeak = measured.MaxLeak;
-            report.MeanLeak = measured.MeanLeak;
-            report.Notes.Add($"Checked at {points.Count} places {settings.MeasureHeight:0.#} m over the ground every {settings.MeasureStep:0.#} m, with "
-                + $"{rooms.Count} probes of the rooms around: outside the probes {first} → {measured.Outside}, light from behind a wall over "
-                + $"{layoutSettings.LeakThreshold:0.##} {firstLeaking} → {measured.Leaking} (mean {measured.MeanLeak:0.000}, worst {measured.MaxLeak:0.00}).");
+            else
+            {
+                yield return "checking where the player stands";
+                optimizer.ReadPlaces();
+                optimizer.Curve.Add(optimizer.Measure(candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList()));
+            }
+            var last = optimizer.Curve[optimizer.Curve.Count - 1];
+            report.Points = optimizer.Places.Select(place => new ProbeUsePoint { position = place.position, zone = OutdoorZone, inside = place.inside, leak = place.leak }).ToList();
+            report.Outside = last.Outside;
+            report.Leaking = last.Leaking;
+            report.MaxLeak = optimizer.Places.Count > 0 ? optimizer.Places.Max(place => place.leak) : 0f;
+            report.MeanLeak = optimizer.Places.Count > 0 ? optimizer.Places.Average(place => place.leak) : 0f;
+            report.Notes.Add(OptimizerNote(optimizer, settings, _roomProbes.Length));
+        }
+
+        internal static string OptimizerNote(ProbeOutdoorOptimizer optimizer, ProbeOutdoorSettings settings, int rooms)
+        {
+            var first = optimizer.Curve[0];
+            var last = optimizer.Curve[optimizer.Curve.Count - 1];
+            string curve = string.Join(", ", optimizer.Curve.Select(point => $"{point.Probes} → {point.BadShare:P0}"));
+            return $"Checked at {last.Places} places {settings.MeasureHeight:0.#} m over the ground every {settings.MeasureStep:0.#} m, with {rooms} probes of the "
+                + $"rooms around. A place fails when its probes' blend is off by more than {settings.SunTolerance:0.##} in the sun it sees or {settings.SkyTolerance:0.##} "
+                + $"in the sky, when probes behind a wall weigh over {settings.LeakTolerance:0.##}, or when it is outside the probes. "
+                + (settings.Optimize ? $"Probes against failing places: {curve}. " : "")
+                + $"Now {last.Probes} probes, {last.Tetrahedra} tetrahedra: failing {last.Bad} of {last.Places} ({last.BadShare:P1}); the sun off {last.SunBad}, the sky off "
+                + $"{last.SkyBad}, light from behind a wall {last.Leaking}, outside the probes {last.Outside} (at the start {first.Outside}); mean error of the sun "
+                + $"{last.SunMean:0.000}, of the sky {last.SkyMean:0.000}."
+                + (optimizer.Removed > 0 ? $" Taken out as no place needed them: {optimizer.Removed}." : "")
+                + (optimizer.Duplicates > 0 ? $" Duplicates taken out: {optimizer.Duplicates}." : "");
         }
 
         private const string OutdoorZone = "Open space";

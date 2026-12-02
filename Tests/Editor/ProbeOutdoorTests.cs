@@ -450,6 +450,57 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(surface.Notes.Any(note => note.StartsWith("Places in rooms' boxes with nothing over them")));
         }
 
+        // A tower's shadow on open ground, the sun 45° up in the east: the choice by the error adds probes where the blend misses
+        // the shadow, ends inside its target or its gain, leaves no place outside, and takes duplicates out.
+        [Test]
+        public void TheChoiceByTheErrorAddsWhereTheShadowIsMissedAndEndsBetter()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized, PairsPerRound = 20, MaxRounds = 12 };
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+            var start = settings.Copy();
+            start.EdgeSpacing = 0f;
+            var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out _);
+            // A copy of the first probe: a duplicate the run takes out.
+            var first = candidates.First(candidate => candidate.status == ProbeCandidateStatus.Accepted);
+            candidates.Add(new ProbeCandidate { position = first.position + new Vector3(.05f, 0f, 0f), purpose = first.purpose, reason = "copy", status = ProbeCandidateStatus.Accepted });
+
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
+            foreach (string _ in optimizer.Run(candidates)) { }
+
+            Assert.GreaterOrEqual(optimizer.Curve.Count, 2);
+            var before = optimizer.Curve[0];
+            var after = optimizer.Curve[optimizer.Curve.Count - 1];
+            Assert.Less(after.Bad, before.Bad, "fewer places fail");
+            Assert.AreEqual(0, after.Outside, "no place outside the probes");
+            Assert.LessOrEqual(after.SunMean, before.SunMean);
+            Assert.AreEqual(1, optimizer.Duplicates);
+            Assert.IsTrue(candidates.Any(candidate => candidate.reason.StartsWith(ProbeOutdoorPlacement.RepairPrefix)));
+            // No two of the kept probes on one place.
+            var kept = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList();
+            for (int i = 0; i < kept.Count; i++)
+                for (int j = i + 1; j < kept.Count; j++)
+                    Assert.GreaterOrEqual((kept[i] - kept[j]).magnitude, settings.DuplicateDistance - 1e-3f);
+        }
+
+        [Test]
+        public void TheSkyIsSeenWholeOnOpenGroundAndLessByAWall()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(20f, 0f, 0f), new Vector3(21f, 20f, 40f), ground);
+            var surface = Build(scene, settings: settings);
+            var optimizer = new ProbeOutdoorOptimizer(surface, scene.Build(), scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
+            float far = optimizer.Sky(new Vector3(0f, 1f, 20f)), near = optimizer.Sky(new Vector3(19.5f, 1f, 20f));
+            Assert.Greater(far, .75f, "far from the wall, most of the sky");
+            Assert.Less(near, far - .2f, "by the wall, its half of the sky is gone");
+            Assert.AreEqual(1f, optimizer.Sun(new Vector3(5f, 1f, 20f)), "no sun to look at: whole");
+        }
+
         [Test]
         public void SunRaysSpreadOverItsDisc()
         {

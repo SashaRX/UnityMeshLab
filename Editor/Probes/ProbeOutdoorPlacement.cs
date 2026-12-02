@@ -102,8 +102,8 @@ namespace SashaRX.UnityMeshLab
                 cancel.ThrowIfCancellationRequested();
                 var at = Position(surface, columnOf, point.span);
                 int side = ProbeOutdoorSurface.Side(surface.Spans[point.span]);
-                // Any side: two repairs a few metres apart across an edge would fix one place twice.
-                if (Taken(sites, bucket, at, -1, settings.RepairSpacing, settings.LevelGap))
+                // Spaced on its own side only: a place by the edge of a shadow or a cover gets a pair on each side of it.
+                if (Taken(sites, bucket, at, side, settings.RepairSpacing, settings.LevelGap))
                     continue;
                 placed.Clear();
                 PlacePair(surface, geometry, settings, columnOf, point.span, point.outside ? OutsideReason : LeakReason, placed);

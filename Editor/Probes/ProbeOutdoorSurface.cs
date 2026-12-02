@@ -73,9 +73,35 @@ namespace SashaRX.UnityMeshLab
         // wall?
         public float MeasureStep = 2f;
         public float MeasureHeight = 1f;
-        // Rounds of probes added at the points that fail, no two of one round closer than RepairSpacing. 0: measured only.
-        public int RepairRounds = 3;
+        // Pairs added in one round, no two closer than RepairSpacing.
         public float RepairSpacing = 3f;
+
+        // The choice by the error the player would see (ProbeOutdoorOptimizer). A place fails when the blend of its probes is
+        // off from the true light by more than SunTolerance in the sun seen (over BodyRadius around it) or SkyTolerance in the
+        // sky seen (SkyRays rays up to SkyReach), when probes behind a wall weigh more than LeakTolerance in it, or when it is
+        // outside the probes. Off: the probes where the light changes (ProbeOutdoorPlacement) and the check's repairs.
+        public bool Optimize = true;
+        public float SunTolerance = .25f;
+        public float SkyTolerance = .15f;
+        public float LeakTolerance = .1f;
+        public float BodyRadius = .5f;
+        public int SkyRays = 24;
+        public float SkyReach = 60f;
+        // Rounds stop when this share of the places or less fails, at MaxProbes (0: no budget), when a round fixes fewer than
+        // MinGainPerProbe places for each probe it adds, or after MaxRounds.
+        public float TargetBadShare = .08f;
+        public int MaxProbes;
+        public float MinGainPerProbe = .1f;
+        public int MaxRounds = 30;
+        public int PairsPerRound = 150;
+        // A place failing by the sun's error gets its pairs on both sides of the nearest edge of the sun's shadow within this.
+        // 0: at the place itself, which fixed more places per probe on the police station's street (11.6 % failing with 2 852
+        // probes against 18 % with 3 012).
+        public float SunEdgeReach;
+        // Then probes no place needs are taken out (PruneRounds rounds), and probes closer than DuplicateDistance are one.
+        public bool Prune = true;
+        public int PruneRounds = 4;
+        public float DuplicateDistance = .25f;
         // A place a model stands on gives its probes to the nearest free place within this.
         public float PlaceReach = 1f;
 
