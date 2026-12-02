@@ -248,6 +248,9 @@ namespace SashaRX.UnityMeshLab
                 Notes.Add($"Places in rooms' boxes with nothing over them (roofs, courtyards filed as rooms) taken as open space: {opened * ColumnSize * ColumnSize:0} m².");
         }
 
+        // Whether a point lies in an Exclude area's box: no probe goes there.
+        public bool InExcluded(Vector3 point) => Inside(_excluded, point);
+
         // Whether probes can go on a place: reachable and outside the rooms.
         public static bool Open(ProbeOutdoorSpan span) => span.reachable && !span.interior;
 

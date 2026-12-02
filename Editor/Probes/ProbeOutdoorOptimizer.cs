@@ -421,7 +421,7 @@ namespace SashaRX.UnityMeshLab
                 float spacing = Mathf.Min(_settings.EnvelopeFarSpacing, _settings.EnvelopeSpacing + _settings.EnvelopeGrowth * distance);
                 if (!corner && Crowded(point, spacing))
                     continue;
-                if (existing.Near(point) || _geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
+                if (existing.Near(point) || _surface != null && _surface.InExcluded(point) || _geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
                     continue;
                 envelope.Add(new ProbeCandidate
                 {
@@ -504,20 +504,36 @@ namespace SashaRX.UnityMeshLab
                     float near = (ring - 1) * _cell;
                     if (near > 0f && best <= near * near)
                         break;
-                    for (int dx = -ring; dx <= ring; dx++)
-                        for (int dz = -ring; dz <= ring; dz++)
-                        {
-                            cancel.ThrowIfCancellationRequested();
-                            if (Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dz)) != ring || !_cells.TryGetValue(center + new Vector2Int(dx, dz), out var list))
-                                continue;
-                            foreach (var other in list)
-                            {
-                                cancel.ThrowIfCancellationRequested();
-                                best = Mathf.Min(best, (other - point).sqrMagnitude);
-                            }
-                        }
+                    // The ring's own cells only: its top and bottom rows, then its sides between them.
+                    foreach (var offset in Ring(ring))
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        if (!_cells.TryGetValue(center + offset, out var list))
+                            continue;
+                        foreach (var other in list)
+                            best = Mathf.Min(best, (other - point).sqrMagnitude);
+                    }
                 }
                 return Mathf.Sqrt(best);
+            }
+
+            private static IEnumerable<Vector2Int> Ring(int ring)
+            {
+                if (ring == 0)
+                {
+                    yield return Vector2Int.zero;
+                    yield break;
+                }
+                for (int dx = -ring; dx <= ring; dx++)
+                {
+                    yield return new Vector2Int(dx, -ring);
+                    yield return new Vector2Int(dx, ring);
+                }
+                for (int dz = -ring + 1; dz < ring; dz++)
+                {
+                    yield return new Vector2Int(-ring, dz);
+                    yield return new Vector2Int(ring, dz);
+                }
             }
         }
 
@@ -608,7 +624,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (float distance in new[] { .75f, 1.5f, 3f })
                 {
                     var spot = directions.Select(direction => place.position + direction * distance)
-                        .FirstOrDefault(point => !existing.Near(point) && (_geometry == null || _geometry.IsFree(point, _settings.MinClearance)));
+                        .FirstOrDefault(point => !existing.Near(point) && !(_surface != null && _surface.InExcluded(point)) && (_geometry == null || _geometry.IsFree(point, _settings.MinClearance)));
                     if (spot == default)
                         continue;
                     candidates.Add(new ProbeCandidate

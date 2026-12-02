@@ -667,7 +667,14 @@ namespace SashaRX.UnityMeshLab
         internal static Bounds ProxyBounds(LightProbeProxyVolume volume, Renderer renderer)
         {
             if (volume.boundingBoxMode != LightProbeProxyVolume.BoundingBoxMode.Custom)
-                return renderer.bounds;
+            {
+                // Automatic: Unity's box takes the renderer and the renderers under it that use the proxy volume.
+                var bounds = renderer.bounds;
+                foreach (var child in renderer.GetComponentsInChildren<Renderer>(false))
+                    if (child != renderer && child.enabled && child.lightProbeUsage == UnityEngine.Rendering.LightProbeUsage.UseProxyVolume)
+                        bounds.Encapsulate(child.bounds);
+                return bounds;
+            }
             var transform = volume.transform;
             var half = volume.sizeCustom * .5f;
             var box = new Bounds(transform.TransformPoint(volume.originCustom), Vector3.zero);
