@@ -99,7 +99,7 @@ namespace SashaRX.UnityMeshLab
 
         // For tests: the lookup as it was before it was made lazy and reused (every cell of every tetrahedron's box filled on
         // each build, nothing kept between checks), to compare the results of the faster one with.
-        internal static bool ReferenceLookup;
+        internal static bool ReferenceLookup { get; set; }
 
         // A probe set and its hull. Unity gives the same tetrahedra for the same input (the same positions in the same order), so
         // a check made again on an unchanged set (an attempt taken back, the next step starting where the last ended) reuses them.
@@ -115,7 +115,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (ReferenceLookup)
                     return Hull.Build(probes, tetrahedralize, bucket, eager: true);
-                if (_hull != null && _bucket == bucket && _tetrahedralize == tetrahedralize && Same(_probes, _positions, probes))
+                if (_hull != null && Mathf.Approximately(_bucket, bucket) && _tetrahedralize == tetrahedralize && Same(_probes, _positions, probes))
                     return _hull;
                 _hull = Hull.Build(probes, tetrahedralize, bucket);
                 _probes = probes.ToArray();
@@ -133,7 +133,7 @@ namespace SashaRX.UnityMeshLab
                 return false;
             for (int i = 0; i < probes.Length; i++)
             {
-                if (!ReferenceEquals(probes[i], other[i]) || positions[i] != other[i].position)
+                if (!ReferenceEquals(probes[i], other[i]) || !positions[i].Equals(other[i].position))
                     return false;
             }
             return true;
@@ -144,8 +144,8 @@ namespace SashaRX.UnityMeshLab
         internal sealed class Prepared
         {
             public List<ProbeCandidate> Probes;
-            public Hull Hull;
-            public List<(Vector3 a, Vector3 b)> Edges;
+            public Hull Lookup;
+            public List<(Vector3 a, Vector3 b)> UniqueEdges;
             public int Stretched;
         }
 
@@ -154,7 +154,7 @@ namespace SashaRX.UnityMeshLab
             var accepted = probes.Where(InHull).ToList();
             var hull = accepted.Count < 4 ? null : Hull.Build(accepted, tetrahedralize, settings.HullBucket, eager: ReferenceLookup);
             var tetrahedra = hull != null ? hull.Tetrahedra : new List<Vector3[]>();
-            return new Prepared { Probes = probes, Hull = hull, Edges = Edges(tetrahedra, settings, out int stretched), Stretched = stretched };
+            return new Prepared { Probes = probes, Lookup = hull, UniqueEdges = Edges(tetrahedra, settings, out int stretched), Stretched = stretched };
         }
 
         public static ProbeLayoutReport Run(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, List<ProbeCandidate> candidates,
@@ -211,8 +211,8 @@ namespace SashaRX.UnityMeshLab
             Func<int, bool> barrier = source => Separates(sources[source], settings) || (sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].moves
                 && doorLeaves.Contains(sources[source].group));
             using (ProbeTimings.Measure(ProbeTimings.Evaluate))
-                Evaluate(geometry, barrier, set.Probes, set.Hull, report, settings, out _);
-            Diagnose(geometry, barrier, set.Edges, set.Stretched, report);
+                Evaluate(geometry, barrier, set.Probes, set.Lookup, report, settings, out _);
+            Diagnose(geometry, barrier, set.UniqueEdges, set.Stretched, report);
             return report;
         }
 
@@ -1000,6 +1000,20 @@ namespace SashaRX.UnityMeshLab
         private static void Diagnose(ProbeGeometryIndex geometry, Func<int, bool> barrier, List<Vector3[]> tetrahedra, ProbeLayoutReport report, ProbeLayoutSettings settings) =>
             Diagnose(geometry, barrier, Edges(tetrahedra, settings, out int stretched), stretched, report);
 
+        // The edges against this geometry's walls.
+        private static void Diagnose(ProbeGeometryIndex geometry, Func<int, bool> barrier, List<(Vector3 a, Vector3 b)> edges, int stretched, ProbeLayoutReport report)
+        {
+            using var timing = ProbeTimings.Measure(ProbeTimings.Diagnose);
+            foreach (var edge in edges)
+            {
+                report.Edges.Add(edge);
+                var direction = edge.b - edge.a;
+                if (direction.sqrMagnitude > 1e-8f && geometry.Ray(edge.a, direction.normalized, direction.magnitude, out _, barrier))
+                    report.EdgesThroughWalls++;
+            }
+            report.Stretched += stretched;
+        }
+
         // The unique edges of the tetrahedra in the order they first come, and how many tetrahedra are stretched.
         private static List<(Vector3 a, Vector3 b)> Edges(List<Vector3[]> tetrahedra, ProbeLayoutSettings settings, out int stretched)
         {
@@ -1023,20 +1037,6 @@ namespace SashaRX.UnityMeshLab
                     stretched++;
             }
             return unique;
-        }
-
-        // The edges against this geometry's walls.
-        private static void Diagnose(ProbeGeometryIndex geometry, Func<int, bool> barrier, List<(Vector3 a, Vector3 b)> edges, int stretched, ProbeLayoutReport report)
-        {
-            using var timing = ProbeTimings.Measure(ProbeTimings.Diagnose);
-            foreach (var edge in edges)
-            {
-                report.Edges.Add(edge);
-                var direction = edge.b - edge.a;
-                if (direction.sqrMagnitude > 1e-8f && geometry.Ray(edge.a, direction.normalized, direction.magnitude, out _, barrier))
-                    report.EdgesThroughWalls++;
-            }
-            report.Stretched += stretched;
         }
 
         private static int Compare(Vector3 a, Vector3 b)
