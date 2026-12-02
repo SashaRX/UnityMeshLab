@@ -1494,6 +1494,45 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(source); Object.DestroyImmediate(target); }
         }
 
+        [TestCase(0)]
+        [TestCase(1)]
+        public void CrossLodHintClaimedByOneSurfaceIsNotSharedWithTheParallelSurface(int hintedSource)
+        {
+            // Two parallel faces 6 cm apart share one UV0 rectangle and have their
+            // own UV2 charts. The previous LOD left one hint for the feature: one
+            // face takes it, the other must not share its source and so its UV2.
+            var source = new Mesh { name = "Two parallel faces, one UV0" };
+            var target = new Mesh { name = "The same two faces, decimated" };
+            try {
+                var corners = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up };
+                var vertices = new Vector3[8]; var uv0 = new Vector2[8]; var atlas = new Vector2[8];
+                for (int i = 0; i < 8; ++i) {
+                    vertices[i] = new Vector3(corners[i % 4].x, corners[i % 4].y, i < 4 ? 0f : .06f);
+                    uv0[i] = corners[i % 4];
+                    atlas[i] = corners[i % 4] * .25f + Vector2.one * (i < 4 ? .05f : .65f);
+                }
+                var quads = new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 };
+                source.vertices = vertices; source.uv = uv0; source.uv2 = atlas;
+                source.triangles = quads; source.RecalculateNormals();
+                target.vertices = vertices; target.uv = uv0;
+                target.triangles = quads; target.RecalculateNormals();
+                var hints = new List<GroupedShellTransfer.CrossLodMatchHint> {
+                    new GroupedShellTransfer.CrossLodMatchHint {
+                        sourceShellIndex = hintedSource, centroid3D = new Vector3(.5f, .5f, .03f),
+                        uv0Centroid = Vector2.one * .5f, uv0BoundsMin = Vector2.zero, uv0BoundsMax = Vector2.one,
+                        quality = GroupedShellTransfer.ShellStatus.Accepted
+                    }
+                };
+                var result = GroupedShellTransfer.TransferWithDiagnostics(target, source, null, hints, 512, 512, null);
+                Assert.AreNotEqual(result.targetShellToSourceShell[0], result.targetShellToSourceShell[1],
+                    "the faces take different sources");
+                for (int i = 0; i < 4; ++i)
+                    Assert.That(Vector2.Distance(result.uv2[i], result.uv2[i + 4]), Is.GreaterThan(.1f),
+                        $"corner {i} of the two faces lands in two charts, not one");
+            }
+            finally { Object.DestroyImmediate(source); Object.DestroyImmediate(target); }
+        }
+
         [TestCase(8, false)]
         [TestCase(40, false)]
         [TestCase(8, true)]

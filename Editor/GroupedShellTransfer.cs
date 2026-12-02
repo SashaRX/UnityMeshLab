@@ -407,8 +407,11 @@ namespace SashaRX.UnityMeshLab
         /// by the source LOD). Sharing a source would produce identical UV2
         /// for all copies → identical lightmap on different 3D positions.
         /// Among unclaimed hints, pick the one with closest 3D centroid.
-        /// Falls back to closest claimed hint if all matching sources are
-        /// already claimed.
+        /// When every matching source is already claimed there is no hint:
+        /// the target is matched by its surface like any other. Falling back
+        /// to a claimed source stacked two surfaces in one UV2 region (the
+        /// two faces of GarageDoor_B's frame bar, 6 cm apart with one UV0,
+        /// both took the source of the one hint LOD1 left for them).
         /// </summary>
         static int FindCrossLodHintSource(
             Vector3 targetCentroid, Vector2 targetUv0Centroid,
@@ -438,8 +441,6 @@ namespace SashaRX.UnityMeshLab
 
             int bestUnclaimedHint = -1;
             float bestUnclaimedScore = float.MaxValue;
-            int bestClaimedHint = -1;
-            float bestClaimedScore = float.MaxValue;
 
             for (int i = 0; i < hints.Count; i++)
             {
@@ -482,33 +483,18 @@ namespace SashaRX.UnityMeshLab
                 float uv0Dist = (h.uv0Centroid - targetUv0Centroid).magnitude;
                 float score = dist3D + uv0Dist * 0.1f;
 
-                bool claimed = claimedSources != null
-                    && claimedSources.Contains(h.sourceShellIndex);
-
-                if (claimed)
+                // Only an unclaimed source gives each copy its own UV2.
+                if (claimedSources != null && claimedSources.Contains(h.sourceShellIndex)) continue;
+                if (score < bestUnclaimedScore)
                 {
-                    if (score < bestClaimedScore)
-                    {
-                        bestClaimedScore = score;
-                        bestClaimedHint = i;
-                    }
-                }
-                else
-                {
-                    if (score < bestUnclaimedScore)
-                    {
-                        bestUnclaimedScore = score;
-                        bestUnclaimedHint = i;
-                    }
+                    bestUnclaimedScore = score;
+                    bestUnclaimedHint = i;
                 }
             }
 
-            // Prefer unclaimed source (produces unique UV2 per copy).
-            // Fall back to claimed only if no unclaimed source matches.
-            int chosen = bestUnclaimedHint >= 0 ? bestUnclaimedHint : bestClaimedHint;
+            int chosen = bestUnclaimedHint;
             if (chosen >= 0)
             {
-                float score = chosen == bestUnclaimedHint ? bestUnclaimedScore : bestClaimedScore;
                 bestAvg3D = (hints[chosen].centroid3D - targetCentroid).magnitude;
                 bestDistSq = bestAvg3D * bestAvg3D;
                 return hints[chosen].sourceShellIndex;
@@ -1836,21 +1822,9 @@ namespace SashaRX.UnityMeshLab
                         continue;
                     }
 
-                    // Cross-LOD hint protection: if multiple claimants were all
-                    // matched via cross-LOD hints, the previous LOD told us they
-                    // should all use this source (likely symmetric copies of the
-                    // same feature). Allow shared source — interp per-shell from
-                    // the same source produces valid UV2 for each copy.
-                    int hintMatchedCount = 0;
-                    foreach (var c in claimants)
-                        if (tgtHintMatched[c.tsi]) hintMatchedCount++;
-
-                    if (hintMatchedCount >= 2 && hintMatchedCount == claimants.Count)
-                    {
-                        UvtLog.Info($"[GroupedTransfer] Dedup: src{srcKey} shared by " +
-                            $"{claimants.Count} cross-LOD hint-matched targets — allowed");
-                        continue;
-                    }
+                    // Two targets never share a source through hints: a hint whose
+                    // source another target already claimed is not taken
+                    // (FindCrossLodHintSource), so there is no hint-only share to allow.
 
                     // Truly overlapping UV0 (tiling/symmetric) — evict as before.
                     // Non-merged shells get priority (they need the specific UV0→UV2
