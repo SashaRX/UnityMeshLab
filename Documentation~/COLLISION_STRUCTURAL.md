@@ -70,3 +70,43 @@ Parts result. Native boxes have no mesh triangle cost when applied to the scene.
 This comparison renders the exported mesh data from the same source mesh and
 camera; it is not a Unity preview screenshot. The original surface is shown in
 gray behind the collision proxies.
+
+## Openings stay open (2026-12-02)
+
+Shape Fit, Element Fit and Volume Error are relative to a part: its bounds diagonal or
+its volume. A relative tolerance closes every opening narrower than twice the tolerance,
+and on a long part that is a doorway. **Keep Openings Wider Than** (model units, 0.2 by
+default on the tab, 0 turns it off) is an absolute limit over all three:
+
+- the fit tolerance of a box or a profile, and the reach of an element's replacement,
+  stop at half of it;
+- hulls are measured by how far their own surface lies from the model's surface. A hull
+  face bridging a doorway is half the doorway's width away from the model. While that
+  distance is over half the limit, V-HACD runs again at a volume error of 40, 10 and 1%,
+  and the result whose hulls lie closest to the model is kept.
+
+Detail narrower than the limit is still closed, as the presets intend. The presets do
+not change the limit.
+
+Measured outside Unity with the package's own fitting code and its native V-HACD, on
+closed meshes built from 5 cm cells. "Opening closed" is the share of the opening's
+volume inside a collision shape. Structural preset, 8 hulls:
+
+| Model | Before | With the limit at 0.2 |
+|---|---|---|
+| Wall 6 x 3 m, door 0.6 m | 1 box, 100% closed | 8 hulls, 11% |
+| Wall 6 x 3 m, door 0.9 m | 1 box, 100% closed | 8 hulls, 2% |
+| Wall 6 x 3 m, door 1.2 m | 2 profiles, 50% closed | 8 hulls, 2% |
+| Wall 6 x 3 m, window 1.2 x 1.2 m | 1 box, 100% closed | 8 hulls, 15% |
+| L block 1 x 1 x 0.5 m | 1 hull, 54% closed | 2 hulls, 10% |
+| Trough 1.5 x 0.6 x 0.5 m | 1 hull, 100% closed | 8 hulls, 10% |
+| Table, chair, solid box | unchanged | unchanged |
+
+The solid of every model stays fully covered. A retry costs about a second per part.
+
+Limits. The profile fitter cuts only at a quarter, a half and three quarters of a
+profile, so under the tighter tolerance it refuses a wall with a doorway and the wall
+goes to V-HACD: eight hulls where a cut at the doorway's edges would need three boxes.
+With a hull budget too small to split (2 hulls for the wall with the 0.9 m door) the
+opening stays 58% closed: the limit cannot add hulls. Not yet run on project models or
+inside Unity.
