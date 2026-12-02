@@ -10,7 +10,7 @@ using UnityEditor;
 
 namespace SashaRX.UnityMeshLab
 {
-    public partial class UvTransferWorkflow : IBenchmarkHost
+    public partial class UvTransferWorkflow : IBenchmarkHost, IUvToolBusy
     {
         const string CancelButton = "Cancel";
         const string AutoTuneMeshCopiesTiming = "Forward auto-tune mesh copies";
@@ -169,6 +169,46 @@ namespace SashaRX.UnityMeshLab
         // FireAndForget helper short-circuits if it's already set, so even
         // a stale event reaching the click path can't double-trigger.
         bool _pipelineInFlight;
+        readonly List<System.Action> whenIdle = new List<System.Action>();
+
+        bool IUvToolBusy.Busy => _pipelineInFlight;
+
+        void IUvToolBusy.WhenIdle(System.Action action)
+        {
+            if (_pipelineInFlight) whenIdle.Add(action);
+            else action();
+        }
+
+        /// <summary>
+        /// The end of every fire-and-forget operation, whichever way it ended: the gate
+        /// opens, script reloads are allowed again and whoever waited for the end is told.
+        /// </summary>
+        void EndPipelineOperation()
+        {
+            _pipelineInFlight = false;
+            EditorApplication.UnlockReloadAssemblies();
+            var waiting = whenIdle.ToArray();
+            whenIdle.Clear();
+            foreach (var action in waiting)
+            {
+                try { action(); }
+                catch (System.Exception ex) { UvtLog.Error("[Pipeline] Cleanup after the operation failed: " + ex.Message); }
+            }
+        }
+
+        /// <summary>
+        /// After an await: the entries an operation started with must still be the context's.
+        /// The hub holds the context still while an operation runs, but a refresh from elsewhere
+        /// or a closed window can drop them, and every release walks the context's entries: a
+        /// mesh handed to a dropped entry would never be destroyed. Thrown as a cancellation, so
+        /// the operation's own cleanup releases what it has not handed over.
+        /// </summary>
+        void ThrowIfDropped(IEnumerable<MeshEntry> entries)
+        {
+            foreach (var entry in entries)
+                if (!ctx.MeshEntries.Contains(entry))
+                    throw new System.OperationCanceledException("The model in Mesh Lab changed while the operation ran; its results were discarded.");
+        }
 
         internal void RunCapturedPipeline()
         {
@@ -193,6 +233,10 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             _pipelineInFlight = true;
+            // The operation awaits native packs on worker threads and holds meshes it has not
+            // handed over yet. A script reload in the middle unloads the domain under them: the
+            // copies and the native atlas are orphaned and nothing after the await ever runs.
+            EditorApplication.LockReloadAssemblies();
             try
             {
                 var task = action();
@@ -204,7 +248,7 @@ namespace SashaRX.UnityMeshLab
                 // useAsync=false would land here).
                 task.ContinueWith(t =>
                 {
-                    _pipelineInFlight = false;
+                    EndPipelineOperation();
                     if (t.IsFaulted)
                     {
                         var ex = t.Exception?.GetBaseException();
@@ -221,7 +265,7 @@ namespace SashaRX.UnityMeshLab
             catch (System.Exception ex)
             {
                 // Synchronous throw before the Task even starts.
-                _pipelineInFlight = false;
+                EndPipelineOperation();
                 UvtLog.Error($"[Pipeline] '{label}' failed to start: {ex.Message}");
                 if (UvProgress.IsActive) UvProgress.Fail(ex.Message);
                 RequestRepaint?.Invoke();
@@ -2005,6 +2049,13 @@ namespace SashaRX.UnityMeshLab
             foreach (var kv in savedMeshes)
             {
                 ReleaseAttemptMeshes(kv.Key);
+                // An entry the context dropped while the run awaited is released by nothing any
+                // more: its attempt meshes go, and it gets no working copy back.
+                if (!ctx.MeshEntries.Contains(kv.Key))
+                {
+                    kv.Key.originalMesh = kv.Key.Baseline;
+                    continue;
+                }
                 kv.Key.originalMesh = UnityEngine.Object.Instantiate(kv.Value);
                 kv.Key.originalMesh.name = kv.Value.name;
                 kv.Key.wasSymmetrySplit = false;
@@ -2386,6 +2437,7 @@ namespace SashaRX.UnityMeshLab
                         originalUv0.Add(metric.PrepareTemporaryMesh(meshCopies[i], ctx.CorrectSourceTextureAspect));
                     }
                     results = await RepackMeshes(meshCopies.ToArray(), opts, useAsync);
+                    ThrowIfDropped(validEntries);
                 }
                 finally {
                     for (int i = 0; i < originalUv0.Count; ++i)
@@ -2397,27 +2449,41 @@ namespace SashaRX.UnityMeshLab
                 throw;
             }
             uint packedResolution = 0;
-            for (int i = 0; i < validEntries.Count; i++)
+            // Copies below this index belong to an entry or are destroyed; the rest are still this method's.
+            int handedOver = 0;
+            try
             {
-                if (!results[i].ok)
+                for (int i = 0; i < validEntries.Count; i++)
                 {
-                    // A cancel request is the user's choice, not a failure of the pack.
-                    if (results[i].cancelled) UvtLog.Warn("[Repack] " + validEntries[i].renderer.name + ": cancelled");
-                    else UvtLog.Error("[Repack] " + validEntries[i].renderer.name + ": " + results[i].error);
-                    UnityEngine.Object.DestroyImmediate(meshCopies[i]);
-                    validEntries[i].repackedAtlasWidth = 0;
-                    validEntries[i].repackedAtlasHeight = 0;
-                    continue;
+                    if (!results[i].ok)
+                    {
+                        // A cancel request is the user's choice, not a failure of the pack.
+                        if (results[i].cancelled) UvtLog.Warn("[Repack] " + validEntries[i].renderer.name + ": cancelled");
+                        else UvtLog.Error("[Repack] " + validEntries[i].renderer.name + ": " + results[i].error);
+                        UnityEngine.Object.DestroyImmediate(meshCopies[i]);
+                        handedOver = i + 1;
+                        validEntries[i].repackedAtlasWidth = 0;
+                        validEntries[i].repackedAtlasHeight = 0;
+                        continue;
+                    }
+                    validEntries[i].repackedMesh = meshCopies[i];
+                    handedOver = i + 1;
+                    uint side = SourceTextureUvMetric.NormalizePackedLightmap(meshCopies[i], results[i].atlasWidth, results[i].atlasHeight);
+                    uint atlas = results[i].resolution > 0 ? results[i].resolution : resolvedResolution;
+                    packedResolution = Math.Max(packedResolution, atlas);
+                    XatlasRepack.ApplyBorderInset(meshCopies[i], safeBorderPadding, atlas > 0 ? atlas : side);
+                    validEntries[i].diagnosticPackedAtlasWidth = results[i].atlasWidth;
+                    validEntries[i].diagnosticPackedAtlasHeight = results[i].atlasHeight;
+                    validEntries[i].repackedAtlasWidth = side;
+                    validEntries[i].repackedAtlasHeight = side;
                 }
-                validEntries[i].repackedMesh = meshCopies[i];
-                uint side = SourceTextureUvMetric.NormalizePackedLightmap(meshCopies[i], results[i].atlasWidth, results[i].atlasHeight);
-                uint atlas = results[i].resolution > 0 ? results[i].resolution : resolvedResolution;
-                packedResolution = Math.Max(packedResolution, atlas);
-                XatlasRepack.ApplyBorderInset(meshCopies[i], safeBorderPadding, atlas > 0 ? atlas : side);
-                validEntries[i].diagnosticPackedAtlasWidth = results[i].atlasWidth;
-                validEntries[i].diagnosticPackedAtlasHeight = results[i].atlasHeight;
-                validEntries[i].repackedAtlasWidth = side;
-                validEntries[i].repackedAtlasHeight = side;
+            }
+            catch
+            {
+                // A copy that failed while it was finished stays with its entry; the ones after it have no owner yet.
+                for (int i = handedOver; i < meshCopies.Count; i++)
+                    if (meshCopies[i]) UnityEngine.Object.DestroyImmediate(meshCopies[i]);
+                throw;
             }
             BenchmarkRecorder.Current?.SetResolvedAtlasResolution((int)packedResolution);
 

@@ -59,6 +59,10 @@ namespace SashaRX.UnityMeshLab
             enum Phase { Dispatching, ReadingBack, Cancelling, Done, Cancelled }
 
             Phase phase = Phase.Done;
+            // Held from Start to Cleanup: the job lives on EditorApplication.update, which a script
+            // reload wipes, and Cleanup with it. The GPU buffers and the hidden readable copies of
+            // the meshes would then stay until the editor quits.
+            bool reloadLocked;
             readonly ComputeShader cs;
             readonly VertexAOSettings settings;
             readonly Action<Dictionary<Mesh, float[]>> onComplete;
@@ -278,6 +282,7 @@ namespace SashaRX.UnityMeshLab
                 curBatch = 0;
                 completedDispatches = 0;
                 EditorApplication.update += Tick;
+                if (!reloadLocked) { EditorApplication.LockReloadAssemblies(); reloadLocked = true; }
             }
 
             public void Cancel()
@@ -464,6 +469,7 @@ namespace SashaRX.UnityMeshLab
             void Cleanup()
             {
                 EditorApplication.update -= Tick;
+                if (reloadLocked) { reloadLocked = false; EditorApplication.UnlockReloadAssemblies(); }
 
                 gpuBvh?.Dispose(); gpuBvh = null;
                 dirBuf?.Dispose(); dirBuf = null;
