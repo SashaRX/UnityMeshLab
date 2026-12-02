@@ -328,6 +328,7 @@ namespace SashaRX.UnityMeshLab
                     EditorApplication.LockReloadAssemblies();
                     _locked = true;
                     _watch.Start();
+                    ProbeTimings.Reset();
                     _steps = Steps().GetEnumerator();
                 }
                 if (_steps.MoveNext())
@@ -377,6 +378,9 @@ namespace SashaRX.UnityMeshLab
             {
                 Result.Seconds = _watch.Elapsed.TotalSeconds;
                 Result.GlassIsolates = _settings.GlassIsolates;
+                string timings = ProbeTimings.Note();
+                if (timings != null && Result.Layout != null)
+                    Result.Layout.Notes.Add(timings);
             }
         }
 
@@ -1001,6 +1005,7 @@ namespace SashaRX.UnityMeshLab
                 yield return "reading the room's geometry";
                 token.ThrowIfCancellationRequested();
                 var scene = Capture(new[] { zone });
+                var spaceWatch = ProbeTimings.Measure(ProbeTimings.Space);
                 var work = Task.Run(() =>
                 {
                     _stage = "the room's space";
@@ -1011,6 +1016,7 @@ namespace SashaRX.UnityMeshLab
                 while (!work.IsCompleted)
                     yield return null;
                 var (roomSpace, geometry) = work.GetAwaiter().GetResult();
+                spaceWatch.Dispose();
                 var layout = new ProbeLayoutReport();
                 foreach (string step in ProbeAssembly.RefineRoom(zone, roomSpace, geometry, scene.Snapshot.Sources, refined.Candidates, candidateSettings, layoutSettings,
                              _tetrahedralize, layout))
@@ -1021,6 +1027,8 @@ namespace SashaRX.UnityMeshLab
                 refined.Refined.Add(layout);
             }
 
+            // The set is the same for every room now: its tetrahedra, their lookup and edges are made once.
+            ProbeLayout.Prepared prepared = null;
             for (int i = 0; i < rooms.Count; i++)
             {
                 string zone = rooms[i].Zone;
@@ -1036,7 +1044,8 @@ namespace SashaRX.UnityMeshLab
                 yield return "coverage and leaks on the final set";
                 token.ThrowIfCancellationRequested();
                 var own = refined.Refined[i];
-                refined.Final.Add(ProbeLayout.MeasureAt(own.Points, geometry, scene.Snapshot.Sources, own.DoorLeaves, refined.Candidates, layoutSettings, _tetrahedralize));
+                prepared ??= ProbeLayout.Prepare(refined.Candidates, layoutSettings, _tetrahedralize);
+                refined.Final.Add(ProbeLayout.MeasureAt(own.Points, geometry, scene.Snapshot.Sources, own.DoorLeaves, prepared, layoutSettings));
             }
             token.ThrowIfCancellationRequested();
             _passBase = 1f;

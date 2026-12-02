@@ -184,6 +184,9 @@ glazed openings, the openings between rooms the player has no way through with
 the colliders standing in them, the layout's notes and problem places, the
 hand-placed probes without a match, and every probe with its reason and check.
 A run made room by room lists its probes and numbers without the space part.
+The notes end with the time of each phase of the run (Unity's tetrahedralization,
+the lookup of the tetrahedra, the predictor of thinning, the use points, the
+edges through walls, the rooms' space) and the memory it took.
 
 Read it when a room gets odd probes: "not enclosed" lines name the hole and what
 is next to it (a renderer that is inactive, disabled or not read by the run is
