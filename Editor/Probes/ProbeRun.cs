@@ -415,13 +415,16 @@ namespace SashaRX.UnityMeshLab
             yield return "reading the open space";
             var settings = _outdoor.Copy();
             string sun = Sun(_scene, settings);
-            var scope = ProbeOutdoorScope.Read(_scene, _rules, _within, settings);
+            string levelSource = null;
+            var level = _within.Length == 0 ? ProbeNavMeshCapture.CaptureLevel(_scene, out levelSource) : new List<ProbeTriangle>();
+            var scope = ProbeOutdoorScope.Read(_scene, _rules, _within, settings, level, levelSource);
             // What stands towards the sun past the region throws its shadow in: the geometry is read that far further.
             var snapshot = ProbeSceneCapture.Capture(_scene, SunRegion(scope.Region, settings), _rules);
             var colliders = ProbeColliderCapture.Capture(_scene, scope.Region, _rules);
             if (colliders.Triangles.Length == 0)
                 throw new InvalidOperationException("The colliders of the region are of a kind that is not read (terrain, wheel): there is no ground to stand on.");
-            var navMesh = ProbeNavMeshCapture.Capture(scope.Region);
+            var regionBox = new ProbeBox(scope.Region.min, scope.Region.max);
+            var navMesh = level.Count > 0 ? level.Where(triangle => triangle.Bounds.Intersects(regionBox)).ToList() : ProbeNavMeshCapture.Capture(scope.Region);
             bool built = false;
             int droppedPieces = 0;
             if (navMesh.Count == 0 && settings.BuildNavMesh && ProbeNavMeshCapture.Available)

@@ -253,6 +253,34 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // The level's own NavMesh, when it has one, is the open space: its box is the region, the rooms in it are left out.
+        [Test]
+        public void TheLevelsNavMeshLessTheRoomsIsTheOpenSpace()
+        {
+            OpenGround(out var hut);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            // A NavMesh over x, z 2..30 of the ground (two triangles), as a level's bots would walk.
+            Vector3 a = origin + new Vector3(2f, 0f, 2f), b = origin + new Vector3(2f, 0f, 30f), c = origin + new Vector3(30f, 0f, 30f), d = origin + new Vector3(30f, 0f, 2f);
+            var level = new List<ProbeTriangle> { new ProbeTriangle(a, b, c, Vector3.up, 0, false), new ProbeTriangle(a, c, d, Vector3.up, 0, false) };
+            var scope = ProbeOutdoorScope.Read(scene, new ProbeSceneRules(), null, new ProbeOutdoorSettings(), level, "a test NavMesh");
+            StringAssert.Contains("NavMesh (a test NavMesh, 2 triangles)", scope.From);
+            Assert.AreEqual(a.x, scope.Region.min.x, .01f);
+            Assert.AreEqual(c.x, scope.Region.max.x, .01f);
+            Assert.AreEqual(c.z, scope.Region.max.z, .01f);
+            CollectionAssert.AreEqual(new[] { "Area_Hut" }, scope.InteriorNames);
+            // Without one, the colliders under no room as before.
+            StringAssert.Contains("under no room", ProbeOutdoorScope.Read(scene, new ProbeSceneRules(), null, new ProbeOutdoorSettings()).From);
+        }
+
+        [Test]
+        public void ALevelWithoutAPathfindingGraphHasNoNavMeshOfIt()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            Assert.IsEmpty(ProbeAstarCapture.Capture(scene, out string source));
+            Assert.IsNull(source);
+        }
+
         [Test]
         public void OpenSpaceOfTheSelectedObjectsTakesARoomAsOpen()
         {
