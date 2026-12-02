@@ -31,6 +31,8 @@ namespace SashaRX.UnityMeshLab
         public ProbeDraftOrigin origin;
         public bool pinned;
         public string zone;
+        public string sourceRoom;
+        public Vector3 sourceRoomPoint;
         public string reason;
     }
 
@@ -79,9 +81,14 @@ namespace SashaRX.UnityMeshLab
                 ? rooms.Select(room => { var box = room.box; box.Expand(RoomBoxMargin * 2f); return (room.room, box); }).ToList()
                 : null;
             var takenNames = taken != null ? new HashSet<string>(taken.Select(room => room.room)) : null;
+            bool InCalculatedRoom(string roomName, Vector3 point) =>
+                taken.Any(room => room.room == roomName && room.box.Contains(point));
+
             var kept = probes.Where(probe => probe.origin != ProbeDraftOrigin.Generated || probe.pinned
                 || (ProbeResultSummary.RoleOf(probe.purpose) == ProbeRole.Outdoor) != openSpace
-                || taken != null && !taken.Any(room => room.room == probe.zone && room.box.Contains(probe.position))).ToList();
+                || taken != null && !(ProbeCandidateGenerator.IsOutside(probe.purpose)
+                    ? InCalculatedRoom(probe.sourceRoom, probe.sourceRoomPoint)
+                    : InCalculatedRoom(probe.zone, probe.position))).ToList();
             // A room calculated alone also gives the far side of its openings, in the neighbours: taken only where the neighbour has no
             // calculated probes of its own nearby, else they would crowd its probes (near, not by name: another room of the
             // neighbour's name elsewhere does not count).
@@ -90,14 +97,17 @@ namespace SashaRX.UnityMeshLab
             foreach (var candidate in result)
             {
                 var at = candidate.position;
-                if (taken != null && !takenNames.Contains(candidate.zone ?? "")
-                    && keptCalculated.Any(probe => probe.zone == candidate.zone && (probe.position - at).sqrMagnitude < NeighbourReach * NeighbourReach))
+                if (taken != null && (ProbeCandidateGenerator.IsOutside(candidate.purpose)
+                    ? !InCalculatedRoom(candidate.sourceRoom, candidate.sourceRoomPoint)
+                    : !takenNames.Contains(candidate.zone ?? "") && keptCalculated.Any(probe =>
+                        probe.zone == candidate.zone && (probe.position - at).sqrMagnitude < NeighbourReach * NeighbourReach)))
                     continue;
                 if (kept.Any(probe => Near(probe.position, at) || probe.origin == ProbeDraftOrigin.Moved && Near(probe.generatedAt, at)) || deleted.Any(spot => Near(spot, at)))
                     continue;
                 fresh.Add(new ProbeDraftEntry
                 {
-                    position = at, generatedAt = at, purpose = candidate.purpose, origin = ProbeDraftOrigin.Generated, zone = candidate.zone, reason = candidate.reason,
+                    position = at, generatedAt = at, purpose = candidate.purpose, origin = ProbeDraftOrigin.Generated,
+                    zone = candidate.zone, sourceRoom = candidate.sourceRoom, sourceRoomPoint = candidate.sourceRoomPoint, reason = candidate.reason,
                 });
             }
             probes = kept.Concat(fresh).ToList();
@@ -343,6 +353,7 @@ namespace SashaRX.UnityMeshLab
                 var saved = JsonUtility.FromJson<SavedDraft>(json);
                 if (saved == null || saved.probes == null || saved.deleted == null || saved.probes.Contains(null))
                     throw new InvalidDataException("Invalid draft probes.");
+                RestoreLegacyOpeningOwners(saved.probes);
                 draft.probes = saved.probes;
                 draft.deleted = saved.deleted;
                 draft.takenResultId = string.IsNullOrEmpty(saved.takenResultId) ? null : saved.takenResultId;
@@ -363,6 +374,33 @@ namespace SashaRX.UnityMeshLab
             }
             draft.scenePath = scenePath;
             return draft;
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex LegacyOuterFace = new System.Text.RegularExpressions.Regex(
+            @"\A(?<jamb>(?:Glazed (?:window|door)|(?:Window|Opening) to the outside or into a part of the scene that is switched off) "
+            + @"\((?<room>.+)\), \S+×\S+ m: jamb, (?:sill|bottom|lintel)), the outer face\z",
+            System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
+
+        // Earlier drafts recorded the room and the paired jamb in the description only. Use the jamb's original
+        // position when available. Without it, the old outside position identifies the room only within its box margin.
+        private static void RestoreLegacyOpeningOwners(List<ProbeDraftEntry> entries)
+        {
+            var legacy = entries.Where(probe => ProbeCandidateGenerator.IsOutside(probe.purpose) && string.IsNullOrEmpty(probe.sourceRoom)).ToList();
+            if (legacy.Count == 0)
+                return;
+            var jambs = entries.Where(probe => probe.purpose == ProbeCandidatePurpose.WindowLow || probe.purpose == ProbeCandidatePurpose.WindowHigh)
+                .ToLookup(probe => probe.reason);
+            foreach (var probe in legacy)
+            {
+                var match = LegacyOuterFace.Match(probe.reason ?? "");
+                if (!match.Success)
+                    continue;
+                probe.sourceRoom = match.Groups["room"].Value;
+                var outside = probe.origin == ProbeDraftOrigin.Moved ? probe.generatedAt : probe.position;
+                var jamb = jambs[match.Groups["jamb"].Value].Where(p => p.zone == probe.sourceRoom && (p.generatedAt - outside).sqrMagnitude < NeighbourReach * NeighbourReach)
+                    .OrderBy(p => (p.generatedAt - outside).sqrMagnitude).FirstOrDefault();
+                probe.sourceRoomPoint = jamb != null ? jamb.generatedAt : outside;
+            }
         }
 
         private static bool Near(Vector3 a, Vector3 b) => (a - b).sqrMagnitude < SameSpot * SameSpot;

@@ -38,6 +38,7 @@ namespace SashaRX.UnityMeshLab
                 merged.Add(new ProbeCandidate
                 {
                     position = candidate.position, found = candidate.found, zone = candidate.zone, purpose = candidate.purpose, status = ProbeCandidateStatus.Accepted,
+                    sourceRoom = candidate.sourceRoom, sourceRoomPoint = candidate.sourceRoomPoint,
                     clearance = candidate.clearance, reason = candidate.reason, check = candidate.check,
                 });
             }
@@ -53,6 +54,7 @@ namespace SashaRX.UnityMeshLab
             var set = assembled.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => new ProbeCandidate
             {
                 position = candidate.position, found = candidate.found, zone = candidate.zone, purpose = candidate.purpose, status = ProbeCandidateStatus.Accepted,
+                sourceRoom = candidate.sourceRoom, sourceRoomPoint = candidate.sourceRoomPoint,
                 clearance = candidate.clearance, reason = candidate.reason, check = candidate.check,
             }).ToList();
             foreach (var probe in set.Where(probe => probe.zone == room))

@@ -52,6 +52,9 @@ namespace SashaRX.UnityMeshLab
         public Vector3 position;
         public Vector3 found;
         public string zone;
+        // The opening's room for an outer-face probe. Its spatial zone stays empty.
+        public string sourceRoom;
+        public Vector3 sourceRoomPoint; // The paired jamb inside the room, even for a deep reveal.
         public ProbeCandidatePurpose purpose;
         public ProbeCandidateStatus status;
         public float clearance = -1;
@@ -872,6 +875,8 @@ namespace SashaRX.UnityMeshLab
                             purpose == ProbeCandidatePurpose.WindowLow ? ProbeCandidatePurpose.WindowOutsideLow : ProbeCandidatePurpose.WindowOutsideHigh);
                         if (outside == null)
                             continue;
+                        outside.sourceRoom = candidate.zone;
+                        outside.sourceRoomPoint = candidate.position;
                         outside.reason = what + ", the outer face";
                         outside.pair = candidates.Count - 1;
                         candidate.pair = candidates.Count;
