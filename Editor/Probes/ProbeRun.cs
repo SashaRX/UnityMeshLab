@@ -155,6 +155,14 @@ namespace SashaRX.UnityMeshLab
         // Whether glass separated light in this run's checks; a draft measured against it goes by the same.
         public bool GlassIsolates = true;
 
+        public List<(string room, Bounds box)> CompletedRoomBoxes(List<(string room, Bounds box)> requested)
+        {
+            if (Rooms == null)
+                return requested;
+            var completed = new HashSet<string>(Rooms.Where(room => room.Error == null).Select(room => room.Zone));
+            return requested?.Where(room => completed.Contains(room.room)).ToList() ?? new List<(string, Bounds)>();
+        }
+
         public IEnumerable<ProbeCandidate> Accepted => Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted);
     }
 
