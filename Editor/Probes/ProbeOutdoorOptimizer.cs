@@ -401,10 +401,13 @@ namespace SashaRX.UnityMeshLab
                 yield return step;
         }
 
-        private const float ClearStep = .1f, ClearReach = .5f;
+        // A tenth of a metre at a time to half a metre, then a quarter to ClearReach: a probe of the level's shell in a wall
+        // round the map goes as far as it takes, the hull's edge is not opened.
+        private const float ClearReach = 2f;
+        private static readonly float[] ClearDistances = { .1f, .2f, .3f, .4f, .5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f };
 
-        // A probe in a collider moves to the nearest free place within ClearReach, a tenth of a metre at a time: up first, then
-        // down, then round it level, never closer than DuplicateDistance to another probe; with none free it is taken out.
+        // A probe in a collider moves to the nearest free place within ClearReach (ClearDistances): up first, then down, then
+        // round it level, never closer than DuplicateDistance to another probe; with none free it is taken out.
         // How many moved or went.
         private int Clear(List<ProbeCandidate> candidates)
         {
@@ -436,7 +439,7 @@ namespace SashaRX.UnityMeshLab
 
         private Vector3? ClearOf(Vector3 from, SpatialSet others)
         {
-            for (float d = ClearStep; d <= ClearReach + 1e-4f; d += ClearStep)
+            foreach (float d in ClearDistances)
                 foreach (var direction in ClearDirections)
                 {
                     var at = from + direction * d;

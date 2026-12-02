@@ -240,7 +240,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // A probe the run would leave in a collider (here a box round the street under the deck, a trigger or a crate the
-        // geometry does not hold) moves out of it, or goes when nothing within half a metre is free: none is left in one, and the
+        // geometry does not hold) moves out of it, or goes when nothing within 2 m is free: none is left in one, and the
         // set is measured again after.
         [Test]
         public void NoProbeIsLeftInACollider()
