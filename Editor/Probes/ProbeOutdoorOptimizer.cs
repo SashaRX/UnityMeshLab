@@ -388,9 +388,11 @@ namespace SashaRX.UnityMeshLab
         public int Cleared { get; private set; }
         public int ClearedOut { get; private set; }
 
-        // The rounds, then every probe out of the colliders (Solid) and the set measured once more when one moved.
+        // The rounds (the start out of the colliders before them), then every probe out of the colliders (Solid) and the set
+        // measured once more when one moved.
         public IEnumerable<string> Run(List<ProbeCandidate> candidates)
         {
+            Cleared = ClearedOut = 0;
             foreach (string step in Rounds(candidates))
                 yield return step;
             if (Solid == null || Clear(candidates) == 0)
@@ -406,7 +408,6 @@ namespace SashaRX.UnityMeshLab
         // How many moved or went.
         private int Clear(List<ProbeCandidate> candidates)
         {
-            Cleared = ClearedOut = 0;
             var accepted = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
             var stuck = accepted.Where(candidate => Solid(candidate.position)).ToList();
             if (stuck.Count == 0)
@@ -479,6 +480,10 @@ namespace SashaRX.UnityMeshLab
                 candidates.AddRange(envelope);
                 EnvelopeProbes += envelope.Count;
             }
+            // The start and the shell out of the colliders before the rounds: a shell probe taken out leaves places outside the
+            // probes the rounds then cover.
+            if (Solid != null)
+                Clear(candidates);
             OverBudget += EnforceBudget(candidates);
             // With a budget the rounds may add BudgetHeadroom over it; the probes no place needs are taken out, then the ones
             // the places lean on least until the budget holds (Trim). Then again from there, BudgetCycles times, while a
@@ -537,14 +542,40 @@ namespace SashaRX.UnityMeshLab
                 if (now.Bad == 0)
                     break;
             }
+            if (!budget)
+                yield break;
+            // What the last pruning left under the budget goes to the places still failing, with no headroom, while a round
+            // fails fewer places; a round that does not is taken back.
+            _filling = true;
+            for (int round = 1; round <= Math.Max(1, _settings.MaxRounds); round++)
+            {
+                var before = Curve[Curve.Count - 1];
+                if (before.Bad == 0 || Positions(candidates).Count >= _settings.MaxProbes)
+                    break;
+                var had = new HashSet<ProbeCandidate>(candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted));
+                if (Add(candidates) == 0)
+                    break;
+                foreach (string step in MeasureSteps(Positions(candidates), $"spending the rest of the budget, round {round}", Curve.Add))
+                    yield return step;
+                if (Curve[Curve.Count - 1].Bad < before.Bad)
+                    continue;
+                foreach (var candidate in candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && !had.Contains(candidate)).ToList())
+                    ProbeCandidateGenerator.Reject(candidate, "Added to spend the budget, failed no fewer places");
+                foreach (string step in MeasureSteps(Positions(candidates), "checking the final set", Curve.Add))
+                    yield return step;
+                break;
+            }
+            _filling = false;
         }
+
+        private bool _filling;
 
         // The share of failing places the rounds stop at: with a budget none, the budget is spent (the rounds still stop on
         // MinGainPerProbe); without one TargetBadShare.
         private float Target => _settings.MaxProbes > 0 ? 0f : _settings.TargetBadShare;
 
         // The most probes the rounds may stand at: the budget and its headroom (0: no budget).
-        private int Cap => _settings.MaxProbes > 0 ? _settings.MaxProbes + Mathf.FloorToInt(_settings.MaxProbes * Mathf.Max(0f, _settings.BudgetHeadroom)) : 0;
+        private int Cap => _settings.MaxProbes > 0 ? _settings.MaxProbes + (_filling ? 0 : Mathf.FloorToInt(_settings.MaxProbes * Mathf.Max(0f, _settings.BudgetHeadroom))) : 0;
 
         private const string TrimmedOut = "; taken out to keep to the budget: the places leant on it least";
 
