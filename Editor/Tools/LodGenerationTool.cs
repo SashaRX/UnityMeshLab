@@ -12,7 +12,7 @@ using UnityEditor;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("lod_generation", MeshLabLibraries.Simplification, MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets)]
-    public class LodGenerationTool : IUvTool
+    public class LodGenerationTool : IUvTool, IUvToolWindowPreferences
     {
         UvToolContext ctx;
         UvCanvasView canvas;
@@ -53,6 +53,8 @@ namespace SashaRX.UnityMeshLab
         string lastGenerationError;
         bool generateLockBorder = false;
         bool generatePruneParts;
+        // Foldouts of the settings panel; the basic controls stay outside them.
+        bool showQualitySettings, showHardEdgeSettings, showFarSettings, showPartSettings;
         int generatePruneFromLod = 2, partScreenHeight = 1080;
         float partMaxPixels = 2, partMaxArea = .02f, partMaxTriangles = .2f;
         int partPreviewLod = 2;
@@ -99,7 +101,168 @@ namespace SashaRX.UnityMeshLab
             this.canvas = canvas;
         }
 
-        public void OnDeactivate() { SceneView.RepaintAll(); }
+        public void OnDeactivate() { SaveWindowPreferences(); SceneView.RepaintAll(); }
+
+        // ── Preferences ──
+        const string PreferencesSection = "LodGeneration";
+        bool preferencesRestored;
+
+        /// <summary>The tab's settings as kept between sessions, per project. <see cref="saved"/> tells a stored set from an empty one.</summary>
+        [Serializable]
+        sealed class SavedSettings
+        {
+            public bool saved;
+            public float[] generateLodRatios;
+            public int generateLodCount;
+            public bool generateBudgetPriority;
+            public bool generateCorrectAttributes;
+            public bool generatePreserveHardEdges;
+            public bool generateCoarsenHardEdgeChains;
+            public bool generateNativeHardEdgeConstraints;
+            public bool generateScreenGuidedSelection;
+            public bool generateFarScreenBudget;
+            public int generateFarScreenPixels;
+            public float generateFeatureChainError;
+            public float generateReductionStep;
+            public float generateTargetError;
+            public float generateUv2Weight;
+            public float generateNormalWeight;
+            public float generateColorWeight;
+            public LodReductionMode generateReductionMode;
+            public float generateMaxNormalAngle;
+            public float generateMaxColorError;
+            public bool generateValidateColors;
+            public bool generateRelaxFarLods;
+            public int generateRelaxFromLod;
+            public float generateFarTargetError;
+            public float generateFarMaxColorError;
+            public float generateFarMaxNormalAngle;
+            public float generateFarColorWeightScale;
+            public float generateFarNormalWeightScale;
+            public int generateQuality;
+            public bool generateLockBorder;
+            public bool generatePruneParts;
+            public int generatePruneFromLod;
+            public int partScreenHeight;
+            public float partMaxPixels;
+            public float partMaxArea;
+            public float partMaxTriangles;
+            public int partPreviewLod;
+            public bool showQualitySettings;
+            public bool showHardEdgeSettings;
+            public bool showFarSettings;
+            public bool showPartSettings;
+        }
+
+        /// <summary>
+        /// Takes the settings kept from the last session, once, when the tab is first drawn. A
+        /// tool driven without the window (a test, another tab embedding its panels) keeps its
+        /// defaults and stores nothing.
+        /// </summary>
+        void RestorePreferences()
+        {
+            if (preferencesRestored) return;
+            preferencesRestored = true;
+            var saved = MeshLabWindowPreferences.Load<SavedSettings>(PreferencesSection);
+            if (!saved.saved) return;
+            if (ValidRatios(saved.generateLodRatios, generateLodRatios.Length)) generateLodRatios = saved.generateLodRatios;
+            generateLodCount = Mathf.Clamp(saved.generateLodCount, 1, 4);
+            generateBudgetPriority = saved.generateBudgetPriority;
+            generateCorrectAttributes = saved.generateCorrectAttributes;
+            generatePreserveHardEdges = saved.generatePreserveHardEdges;
+            generateCoarsenHardEdgeChains = saved.generateCoarsenHardEdgeChains;
+            generateNativeHardEdgeConstraints = saved.generateNativeHardEdgeConstraints;
+            generateScreenGuidedSelection = saved.generateScreenGuidedSelection;
+            generateFarScreenBudget = saved.generateFarScreenBudget;
+            generateFarScreenPixels = Mathf.Clamp(saved.generateFarScreenPixels, 16, 248);
+            generateFeatureChainError = MeshLabWindowPreferences.Clamp(saved.generateFeatureChainError, 0, 1, generateFeatureChainError);
+            generateReductionStep = MeshLabWindowPreferences.Clamp(saved.generateReductionStep, 2, 8, generateReductionStep);
+            generateTargetError = MeshLabWindowPreferences.Clamp(saved.generateTargetError, 0.001f, 0.5f, generateTargetError);
+            generateUv2Weight = MeshLabWindowPreferences.Clamp(saved.generateUv2Weight, 0, 500, generateUv2Weight);
+            generateNormalWeight = MeshLabWindowPreferences.Clamp(saved.generateNormalWeight, 0, 10, generateNormalWeight);
+            generateColorWeight = MeshLabWindowPreferences.Clamp(saved.generateColorWeight, 0, 10, generateColorWeight);
+            generateReductionMode = MeshLabWindowPreferences.ValidEnum(saved.generateReductionMode, generateReductionMode);
+            generateMaxNormalAngle = MeshLabWindowPreferences.Clamp(saved.generateMaxNormalAngle, 0.1f, 90, generateMaxNormalAngle);
+            generateMaxColorError = MeshLabWindowPreferences.Clamp(saved.generateMaxColorError, 0.001f, 1, generateMaxColorError);
+            generateValidateColors = saved.generateValidateColors;
+            generateRelaxFarLods = saved.generateRelaxFarLods;
+            generateRelaxFromLod = Mathf.Clamp(saved.generateRelaxFromLod, 1, 8);
+            generateFarTargetError = MeshLabWindowPreferences.Clamp(saved.generateFarTargetError, 0.001f, 0.5f, generateFarTargetError);
+            generateFarMaxColorError = MeshLabWindowPreferences.Clamp(saved.generateFarMaxColorError, 0.001f, 1, generateFarMaxColorError);
+            generateFarMaxNormalAngle = MeshLabWindowPreferences.Clamp(saved.generateFarMaxNormalAngle, 0.1f, 90, generateFarMaxNormalAngle);
+            generateFarColorWeightScale = MeshLabWindowPreferences.Clamp(saved.generateFarColorWeightScale, 0, 1, generateFarColorWeightScale);
+            generateFarNormalWeightScale = MeshLabWindowPreferences.Clamp(saved.generateFarNormalWeightScale, 0, 1, generateFarNormalWeightScale);
+            generateQuality = Mathf.Clamp(saved.generateQuality, 0, 2);
+            generateLockBorder = saved.generateLockBorder;
+            generatePruneParts = saved.generatePruneParts;
+            generatePruneFromLod = Mathf.Clamp(saved.generatePruneFromLod, 1, 4);
+            partScreenHeight = Mathf.Max(1, saved.partScreenHeight);
+            partMaxPixels = MeshLabWindowPreferences.Clamp(saved.partMaxPixels, 0.25f, 32, partMaxPixels);
+            partMaxArea = MeshLabWindowPreferences.Clamp(saved.partMaxArea, 0, 0.2f, partMaxArea);
+            partMaxTriangles = MeshLabWindowPreferences.Clamp(saved.partMaxTriangles, 0, 0.5f, partMaxTriangles);
+            partPreviewLod = Mathf.Clamp(saved.partPreviewLod, 1, 4);
+            showQualitySettings = saved.showQualitySettings;
+            showHardEdgeSettings = saved.showHardEdgeSettings;
+            showFarSettings = saved.showFarSettings;
+            showPartSettings = saved.showPartSettings;
+        }
+
+        /// <summary>Ratios as the sliders can leave them: the count the tab uses, each in (0, 1].</summary>
+        internal static bool ValidRatios(float[] ratios, int count)
+        {
+            if (ratios == null || ratios.Length != count) return false;
+            foreach (float ratio in ratios)
+                if (float.IsNaN(ratio) || ratio <= 0 || ratio > 1) return false;
+            return true;
+        }
+
+        public void SaveWindowPreferences()
+        {
+            if (!preferencesRestored) return;
+            MeshLabWindowPreferences.Save(PreferencesSection, new SavedSettings {
+                saved = true,
+                generateLodRatios = generateLodRatios,
+                generateLodCount = generateLodCount,
+                generateBudgetPriority = generateBudgetPriority,
+                generateCorrectAttributes = generateCorrectAttributes,
+                generatePreserveHardEdges = generatePreserveHardEdges,
+                generateCoarsenHardEdgeChains = generateCoarsenHardEdgeChains,
+                generateNativeHardEdgeConstraints = generateNativeHardEdgeConstraints,
+                generateScreenGuidedSelection = generateScreenGuidedSelection,
+                generateFarScreenBudget = generateFarScreenBudget,
+                generateFarScreenPixels = generateFarScreenPixels,
+                generateFeatureChainError = generateFeatureChainError,
+                generateReductionStep = generateReductionStep,
+                generateTargetError = generateTargetError,
+                generateUv2Weight = generateUv2Weight,
+                generateNormalWeight = generateNormalWeight,
+                generateColorWeight = generateColorWeight,
+                generateReductionMode = generateReductionMode,
+                generateMaxNormalAngle = generateMaxNormalAngle,
+                generateMaxColorError = generateMaxColorError,
+                generateValidateColors = generateValidateColors,
+                generateRelaxFarLods = generateRelaxFarLods,
+                generateRelaxFromLod = generateRelaxFromLod,
+                generateFarTargetError = generateFarTargetError,
+                generateFarMaxColorError = generateFarMaxColorError,
+                generateFarMaxNormalAngle = generateFarMaxNormalAngle,
+                generateFarColorWeightScale = generateFarColorWeightScale,
+                generateFarNormalWeightScale = generateFarNormalWeightScale,
+                generateQuality = generateQuality,
+                generateLockBorder = generateLockBorder,
+                generatePruneParts = generatePruneParts,
+                generatePruneFromLod = generatePruneFromLod,
+                partScreenHeight = partScreenHeight,
+                partMaxPixels = partMaxPixels,
+                partMaxArea = partMaxArea,
+                partMaxTriangles = partMaxTriangles,
+                partPreviewLod = partPreviewLod,
+                showQualitySettings = showQualitySettings,
+                showHardEdgeSettings = showHardEdgeSettings,
+                showFarSettings = showFarSettings,
+                showPartSettings = showPartSettings,
+            });
+        }
 
         void ValidateGeneratedObjects()
         {
@@ -126,6 +289,7 @@ namespace SashaRX.UnityMeshLab
 
         public void OnDrawSidebar()
         {
+            RestorePreferences();
             ValidateGeneratedObjects();
             EditorGUILayout.Space(8);
             EditorGUILayout.LabelField("LOD Generation", EditorStyles.boldLabel);
@@ -221,7 +385,7 @@ namespace SashaRX.UnityMeshLab
             if (!hasRepack)
             {
                 EditorGUILayout.HelpBox(
-                    "Workflow:\n" +
+                    "LODs can be generated at any point. For levels that share the source's lightmap UVs:\n" +
                     "1. UV2 Transfer: Analyze → Weld → Repack → Transfer\n" +
                     "2. LOD Gen: Generate new LODs\n" +
                     "3. Overwrite FBX below (saves everything)",
@@ -289,9 +453,8 @@ namespace SashaRX.UnityMeshLab
                 generateFarColorWeightScale = EditorGUILayout.Slider("Far Color Weight Scale",generateFarColorWeightScale,0,1);
                 if (generateValidateColors)
                     generateFarMaxColorError = EditorGUILayout.Slider("Far Max Color Error",Mathf.Max(generateFarMaxColorError,generateMaxColorError),generateMaxColorError,1);
-                if (generateReductionMode != LodReductionMode.Triangles)
-                    generateFarMaxNormalAngle = EditorGUILayout.Slider("Far Max Normal Angle",Mathf.Max(generateFarMaxNormalAngle,generateMaxNormalAngle),generateMaxNormalAngle,90);
-                EditorGUILayout.HelpBox("Later LODs gradually use looser limits and lower attribute weights. Earlier levels keep the base settings. Every level starts from LOD0; the preview shows its effective settings.",MessageType.Info);
+                generateFarMaxNormalAngle = EditorGUILayout.Slider("Far Max Normal Angle",Mathf.Max(generateFarMaxNormalAngle,generateMaxNormalAngle),generateMaxNormalAngle,90);
+                EditorGUILayout.HelpBox("Later LODs gradually use looser limits and lower attribute weights. Earlier levels keep the base settings. Every level is reduced from the source LOD; the lines below show each level's effective settings.",MessageType.Info);
                 var preview = BuildGenerationOptions(startLod);
                 for (int i = 0; i < generateLodCount; i++)
                 {
@@ -299,12 +462,6 @@ namespace SashaRX.UnityMeshLab
                     EditorGUILayout.LabelField($"  LOD{startLod+i}: error {level.targetError:G3}, color limit {(generateValidateColors ? level.maxColorError.ToString("G3") : "off")}, color weight {level.colorWeight:G3}",EditorStyles.miniLabel);
                 }
             }
-
-            EditorGUILayout.Space(2);
-            EditorGUILayout.HelpBox(
-                "Per-LOD ratio is taken from the Hierarchy row's quality slider " +
-                "(or the pending insert's slider) when Apply Changes commits.",
-                MessageType.None);
         }
 
         // Read-only accessor for the simplifier settings configured via the
@@ -405,69 +562,108 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.LabelField(generateBudgetPriority ? "      budget first; errors reported after reduction" : "      actual depends on error / attribute limits", EditorStyles.miniLabel);
             }
 
-            EditorGUILayout.Space(4);
-            generateTargetError = EditorGUILayout.Slider("Target Error", generateTargetError, 0.001f, 0.5f);
             generateReductionMode = (LodReductionMode)EditorGUILayout.Popup("Reduction", (int)generateReductionMode,
                 new[] { "Triangles", "Full loops from source", "Full loops + triangles" });
             if (generateReductionMode != LodReductionMode.FullLoops)
                 generateBudgetPriority = EditorGUILayout.Toggle("Prioritize Triangle Budget",generateBudgetPriority);
             else EditorGUILayout.HelpBox("Full Loops can stop above the budget. Choose Triangles or Full Loops + Triangles for budget priority.",MessageType.Info);
-            generateUv2Weight = EditorGUILayout.Slider("UV2 Weight", generateUv2Weight, 0f, 500f);
-            generateNormalWeight = EditorGUILayout.Slider("Normal Weight", generateNormalWeight, 0f, 10f);
-            generateColorWeight = EditorGUILayout.Slider("Color Weight", generateColorWeight, 0f, 10f);
-            generateLockBorder = EditorGUILayout.Toggle("Lock Border", generateLockBorder);
             generatePreserveHardEdges = EditorGUILayout.Toggle(new GUIContent("Preserve Hard Edges", "Keep authored normal creases and their incident triangles; lock boundaries of the remaining patches. This strict constraint can prevent reaching the triangle budget."),generatePreserveHardEdges);
-            using (new EditorGUI.DisabledScope(!generatePreserveHardEdges || !generateBudgetPriority || generateReductionMode != LodReductionMode.Triangles))
+            EditorGUILayout.Space(4);
+            showQualitySettings = EditorGUILayout.Foldout(showQualitySettings, "Quality: errors, weights, limits", true);
+            if (showQualitySettings)
             {
-                generateNativeHardEdgeConstraints = EditorGUILayout.Toggle(new GUIContent("Native Crease Constraints", "Experimental: constrain crease vertices directly and simplify neighboring triangles. Requires the rebuilt native plugin. Invalid seam collapses retry with locked crease points."),generateNativeHardEdgeConstraints);
-                generateCoarsenHardEdgeChains = EditorGUILayout.Toggle(new GUIContent("Coarsen Crease Chains", "Experimental: remove intermediate crease points while preserving topology, endpoints, junctions and separate shading sides. Available in Triangles with Prioritize Triangle Budget."),generateCoarsenHardEdgeChains);
-                if (generateCoarsenHardEdgeChains)
-                    generateFeatureChainError = EditorGUILayout.Slider(new GUIContent("Crease Deviation", "Maximum original polyline deviation as a fraction of the source diagonal. Zero permits straight chains with affine fields only. Bounded mode permits up to 5 degrees of crease normal error, 0.001 UV error and the level's RGBA guide before source validation."),generateFeatureChainError,0,.01f);
+                EditorGUI.indentLevel++;
+                generateTargetError = EditorGUILayout.Slider("Target Error", generateTargetError, 0.001f, 0.5f);
+                if (generateReductionMode != LodReductionMode.Triangles || generateValidateColors || generateBudgetPriority)
+                    generateQuality = EditorGUILayout.Popup("Quality", generateQuality, new[] { "Fast (1 variant)", "Balanced (3 variants)", "High (5 variants)" });
+                if (generateBudgetPriority && generateReductionMode != LodReductionMode.FullLoops)
+                    generateCorrectAttributes = EditorGUILayout.Toggle(new GUIContent("Correct Normals / RGBA", "Fit surface fields against LOD0 after selecting the triangle candidate. Accept each channel only when RMS improves and maximum error does not increase."),generateCorrectAttributes);
+                if (generateBudgetPriority && generateReductionMode != LodReductionMode.FullLoops)
+                    EditorGUILayout.HelpBox("Compares the selected number of quality variants at the same requested triangle budget. Ranks six-view silhouette and area RMS geometry/normals/UV/RGBA against source; limits report quality loss. Native costs/error can relax; Lock Border stays active.",MessageType.Info);
+                else if (generateReductionMode == LodReductionMode.Triangles && generateValidateColors)
+                    EditorGUILayout.HelpBox("Validates sampled RGBA against LOD0. Tries stronger color weights, then safer triangle budgets when the requested budget fails.", MessageType.Info);
+                generateUv2Weight = EditorGUILayout.Slider("UV2 Weight", generateUv2Weight, 0f, 500f);
+                generateNormalWeight = EditorGUILayout.Slider("Normal Weight", generateNormalWeight, 0f, 10f);
+                generateColorWeight = EditorGUILayout.Slider("Color Weight", generateColorWeight, 0f, 10f);
+                generateLockBorder = EditorGUILayout.Toggle("Lock Border", generateLockBorder);
+                generateValidateColors = EditorGUILayout.Toggle("Validate Vertex Colors", generateValidateColors);
+                if (generateValidateColors)
+                    generateMaxColorError = EditorGUILayout.Slider("Max Color Error", generateMaxColorError, 0.001f, 1f);
+                generateMaxNormalAngle = EditorGUILayout.Slider(new GUIContent("Max Normal Angle", "The largest normal change a level may show. The loop modes stop at it. In Triangles the triangle budget comes first: a level over it is marked in the report, not held back."), generateMaxNormalAngle, 0.1f, 90f);
+                if (generateReductionMode != LodReductionMode.Triangles)
+                    EditorGUILayout.HelpBox(
+                        "Reads original FBX quads and current working attributes. Removes complete regular loops; protects seams, materials and creases. " +
+                        "Error is sampled against LOD0, relative to its bounds diagonal. Lock Border blocks open loops. " +
+                        (generateReductionMode == LodReductionMode.LoopsThenTriangles ? "The final triangle stage can change quad flow." : "Stops when no complete loop meets the limits."), MessageType.Info);
+                // Budget priority overrides the error and the weights when the budget is missed: the advice is for the other mode.
+                if (!generateBudgetPriority && generateTargetError < 0.1f && generateUv2Weight > 50f)
+                    EditorGUILayout.HelpBox(
+                        "Low Target Error + High UV2 Weight may prevent reaching target polygon count. " +
+                        "Try: Target Error 0.1–0.3, UV2 Weight 10–30, Lock Border OFF.",
+                        MessageType.Warning);
+                EditorGUI.indentLevel--;
             }
-            generateValidateColors = EditorGUILayout.Toggle("Validate Vertex Colors", generateValidateColors);
-            using (new EditorGUI.DisabledScope(!generateBudgetPriority || generateReductionMode != LodReductionMode.Triangles))
+            showHardEdgeSettings = EditorGUILayout.Foldout(showHardEdgeSettings, "Hard edges (experimental)", true);
+            if (showHardEdgeSettings)
             {
-                generateScreenGuidedSelection = EditorGUILayout.Toggle(new GUIContent("Screen Quality Guide", "Experimental: rank candidates by visible thin-detail and RGBA boundary loss, prevent correction from worsening these losses, and guard small-part removal at the estimated LOD entry size."),generateScreenGuidedSelection);
-                generateFarScreenBudget = EditorGUILayout.Toggle(new GUIContent("LOD2 Screen Budget", "Prioritize the requested far triangle budget. Exact crease/face preservation is relaxed from LOD2; compare silhouette, authored normals and RGBA at the configured object size. LOD1 keeps its protection settings."),generateFarScreenBudget);
-                if (generateScreenGuidedSelection || generateFarScreenBudget)
-                    generateFarScreenPixels = EditorGUILayout.IntSlider(new GUIContent("LOD2+ Object Pixels", "Maximum projected object extent for far-LOD quality checks. Preserves aspect ratio; this is the object's size, not the display resolution or LODGroup transition setting."),generateFarScreenPixels,16,248);
-                if (generateFarScreenBudget && generateBudgetPriority && generateReductionMode == LodReductionMode.Triangles)
-                    EditorGUILayout.HelpBox("LOD2 and later can lose exact hard edges to reach their triangle target. Far candidates can adjust vertex positions to improve silhouette; attribute correction optimizes visible colors at the selected screen size. Lock Border and material slots retain their settings.",MessageType.Info);
+                EditorGUI.indentLevel++;
+                using (new EditorGUI.DisabledScope(!generatePreserveHardEdges || !generateBudgetPriority || generateReductionMode != LodReductionMode.Triangles))
+                {
+                    generateNativeHardEdgeConstraints = EditorGUILayout.Toggle(new GUIContent("Native Crease Constraints", "Experimental: constrain crease vertices directly and simplify neighboring triangles. Requires the rebuilt native plugin. Invalid seam collapses retry with locked crease points."),generateNativeHardEdgeConstraints);
+                    generateCoarsenHardEdgeChains = EditorGUILayout.Toggle(new GUIContent("Coarsen Crease Chains", "Experimental: remove intermediate crease points while preserving topology, endpoints, junctions and separate shading sides. Available in Triangles with Prioritize Triangle Budget."),generateCoarsenHardEdgeChains);
+                    if (generateCoarsenHardEdgeChains)
+                        generateFeatureChainError = EditorGUILayout.Slider(new GUIContent("Crease Deviation", "Maximum original polyline deviation as a fraction of the source diagonal. Zero permits straight chains with affine fields only. Bounded mode permits up to 5 degrees of crease normal error, 0.001 UV error and the level's RGBA guide before source validation."),generateFeatureChainError,0,.01f);
+                }
+                EditorGUI.indentLevel--;
             }
-            if (generateValidateColors)
-                generateMaxColorError = EditorGUILayout.Slider("Max Color Error", generateMaxColorError, 0.001f, 1f);
-            if (generateReductionMode != LodReductionMode.Triangles || generateValidateColors || generateBudgetPriority)
-                generateQuality = EditorGUILayout.Popup("Quality", generateQuality, new[] { "Fast (1 variant)", "Balanced (3 variants)", "High (5 variants)" });
-            if (generateBudgetPriority && generateReductionMode != LodReductionMode.FullLoops)
-                generateCorrectAttributes = EditorGUILayout.Toggle(new GUIContent("Correct Normals / RGBA", "Fit surface fields against LOD0 after selecting the triangle candidate. Accept each channel only when RMS improves and maximum error does not increase."),generateCorrectAttributes);
-            if (generateBudgetPriority && generateReductionMode != LodReductionMode.FullLoops)
-                EditorGUILayout.HelpBox("Compares the selected number of quality variants at the same requested triangle budget. Ranks six-view silhouette and area RMS geometry/normals/UV/RGBA against source; limits report quality loss. Native costs/error can relax; Lock Border stays active.",MessageType.Info);
-            else if (generateReductionMode == LodReductionMode.Triangles && generateValidateColors)
-                EditorGUILayout.HelpBox("Validates sampled RGBA against LOD0. Tries stronger color weights, then safer triangle budgets when the requested budget fails.", MessageType.Info);
-            if (generateReductionMode != LodReductionMode.Triangles)
+            showFarSettings = EditorGUILayout.Foldout(showFarSettings, "Far levels (LOD2 and later)", true);
+            if (showFarSettings)
             {
-                generateMaxNormalAngle = EditorGUILayout.Slider("Max Normal Angle", generateMaxNormalAngle, 0.1f, 90f);
-                EditorGUILayout.HelpBox(
-                    "Reads original FBX quads and current working attributes. Removes complete regular loops; protects seams, materials and creases. " +
-                    "Error is sampled against LOD0, relative to its bounds diagonal. Lock Border blocks open loops. " +
-                    (generateReductionMode == LodReductionMode.LoopsThenTriangles ? "The final triangle stage can change quad flow." : "Stops when no complete loop meets the limits."), MessageType.Info);
+                EditorGUI.indentLevel++;
+                using (new EditorGUI.DisabledScope(!generateBudgetPriority || generateReductionMode != LodReductionMode.Triangles))
+                {
+                    generateScreenGuidedSelection = EditorGUILayout.Toggle(new GUIContent("Screen Quality Guide", "Experimental: rank candidates by visible thin-detail and RGBA boundary loss, prevent correction from worsening these losses, and guard small-part removal at the estimated LOD entry size."),generateScreenGuidedSelection);
+                    generateFarScreenBudget = EditorGUILayout.Toggle(new GUIContent("LOD2 Screen Budget", "Prioritize the requested far triangle budget. Exact crease/face preservation is relaxed from LOD2; compare silhouette, authored normals and RGBA at the configured object size. LOD1 keeps its protection settings."),generateFarScreenBudget);
+                    if (generateScreenGuidedSelection || generateFarScreenBudget)
+                        generateFarScreenPixels = EditorGUILayout.IntSlider(new GUIContent("LOD2+ Object Pixels", "Maximum projected object extent for far-LOD quality checks. Preserves aspect ratio; this is the object's size, not the display resolution or LODGroup transition setting."),generateFarScreenPixels,16,248);
+                    if (generateFarScreenBudget && generateBudgetPriority && generateReductionMode == LodReductionMode.Triangles)
+                        EditorGUILayout.HelpBox("LOD2 and later can lose exact hard edges to reach their triangle target. Far candidates can adjust vertex positions to improve silhouette; attribute correction optimizes visible colors at the selected screen size. Lock Border and material slots retain their settings.",MessageType.Info);
+                }
+                DrawFarLodSettings(startLod);
+                EditorGUI.indentLevel--;
             }
-
-            if (generateTargetError < 0.1f && generateUv2Weight > 50f)
-                EditorGUILayout.HelpBox(
-                    "Low Target Error + High UV2 Weight may prevent reaching target polygon count. " +
-                    "Try: Target Error 0.1–0.3, UV2 Weight 10–30, Lock Border OFF.",
-                    MessageType.Warning);
-
+            showPartSettings = EditorGUILayout.Foldout(showPartSettings, "Small parts", true);
+            if (showPartSettings)
+            {
+                EditorGUI.indentLevel++;
+                DrawSmallPartsSettings();
+                EditorGUI.indentLevel--;
+            }
             EditorGUILayout.Space(6);
-
-            DrawFarLodSettings(startLod);
-            DrawSmallPartsSettings();
             var bg = GUI.backgroundColor;
             GUI.backgroundColor = new Color(.7f, .4f, .95f);
-            if (GUILayout.Button($"Generate LOD{startLod}–LOD{startLod + generateLodCount - 1}", GUILayout.Height(30)))
-                ExecGenerateLods(startLod);
+            // One operation at a time: a run in another tab holds the working meshes Generate reads.
+            using (new EditorGUI.DisabledScope(UvProgress.IsActive))
+                if (GUILayout.Button($"Generate LOD{startLod}–LOD{startLod + generateLodCount - 1}", GUILayout.Height(30)) && ConfirmPrefabUnpack())
+                    ExecGenerateLods(startLod);
             GUI.backgroundColor = bg;
+        }
+
+        /// <summary>
+        /// Generate adds objects under the LODGroup, which a prefab instance does not take, so it
+        /// unpacks the outermost instance completely. That loses the link of the whole instance
+        /// (a level or a set the model is nested in), so the user is asked first.
+        /// </summary>
+        bool ConfirmPrefabUnpack()
+        {
+            var root = ctx.LodGroup ? ctx.LodGroup.gameObject : null;
+            if (root == null || !PrefabUtility.IsPartOfPrefabInstance(root)) return true;
+            var outer = PrefabUtility.GetOutermostPrefabInstanceRoot(root);
+            if (outer == null) return true;
+            return EditorUtility.DisplayDialog("Unpack the prefab instance?",
+                $"'{root.name}' is part of the prefab instance '{outer.name}'. Generated LODs are new objects under it, which a prefab instance does not take: " +
+                $"'{outer.name}' is unpacked completely first and loses its link to the prefab, with everything nested in it.\n\n" +
+                "Undo restores the instance together with the generation.", "Unpack and generate", "Cancel");
         }
 
         void DrawResultsAndClear()
@@ -682,7 +878,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var mesh = entry.repackedMesh ?? entry.originalMesh;
                 if (!entry.include || entry.lodIndex != ctx.SourceLodIndex || !entry.renderer || !mesh ||
-                    !partProtection.TryGetValue(mesh,out var protection) || !protection.analysis.Matches(mesh)) continue;
+                    !partProtection.TryGetValue(mesh,out var protection) || !protection.analysis.MatchesRecently(mesh)) continue;
                 var plan = PreviewParts(entry,protection.analysis);
                 using var transformScope = new Handles.DrawingScope(entry.renderer.localToWorldMatrix);
                 foreach (var part in protection.analysis.parts)
@@ -706,14 +902,41 @@ namespace SashaRX.UnityMeshLab
 
         LodSmallParts.Plan PreviewParts(MeshEntry entry,LodSmallParts.Analysis analysis,out float size,out float height)
         {
-            var lods = new List<LOD>(ctx.LodGroup.GetLODs());
-            LodGroupUtility.NormalizeSingleLodTransitionForGeneration(lods,1);
-            height = lods.Count > 0 ? lods[0].screenRelativeTransitionHeight : .5f;
-            for (int lod = 1; lod < partPreviewLod; lod++)
-                height = lod < lods.Count ? lods[lod].screenRelativeTransitionHeight : height*.5f;
+            height = PreviewEntryHeight(partPreviewLod);
             size = ctx.LodGroup.size;
+            // The callers have just checked the analysis against its mesh.
             return LodSmallParts.Select(analysis,PartSettings(),partPreviewLod,height,
-                ctx.PreviewMatrix(entry.renderer ? entry.renderer.transform : null),size);
+                ctx.PreviewMatrix(entry.renderer ? entry.renderer.transform : null),size,protectionChecked:true);
+        }
+
+        /// <summary>
+        /// The screen height at which Generate would size the parts of <paramref name="lod"/>: the
+        /// heights a run ends with (the levels it keeps, then the ones it appends) and the
+        /// screen guide's own size, as <see cref="LodPipelineOps.Generate"/> takes them. The
+        /// preview read the live LODGroup instead, generated levels and their cull included, and
+        /// left the screen guide out, so it listed parts as kept that Generate removed.
+        /// </summary>
+        float PreviewEntryHeight(int lod)
+        {
+            GetGenerationBaseline(out _, out int startLod, out _);
+            var lods = ctx.LodGroup.GetLODs();
+            var heights = new float[lods.Length];
+            var kept = new bool[lods.Length];
+            for (int i = 0; i < lods.Length; i++) { heights[i] = lods[i].screenRelativeTransitionHeight; kept[i] = i < startLod; }
+            // A run removes the generated levels first; the cull goes back to the last level kept.
+            var existing = new List<LOD>();
+            foreach (float keptHeight in LodGroupUtility.TransitionsAfterRemoval(heights, kept)) existing.Add(new LOD(keptHeight, null));
+            float cull = existing.Count > 0 ? existing[existing.Count - 1].screenRelativeTransitionHeight : 0;
+            LodGroupUtility.NormalizeSingleLodTransitionForGeneration(existing, startLod);
+            int count = Mathf.Max(generateLodCount, lod + 1 - startLod);
+            float entry = LodPipelineOps.EntryHeight(LodPipelineOps.PlannedTransitions(existing, cull, startLod, count), lod);
+            int index = lod - startLod;
+            if (index >= 0 && index < generateLodCount)
+            {
+                var level = LodPipelineOps.ForLevel(BuildGenerationOptions(startLod), index);
+                if (level.screenGuidedSelection) entry = Mathf.Min(entry, (float)level.screenObjectPixels / partScreenHeight);
+            }
+            return entry;
         }
 
         void DrawSmallPartsSettings()
@@ -758,7 +981,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var mesh = entry.repackedMesh ?? entry.originalMesh;
                 if (!entry.include || entry.lodIndex != ctx.SourceLodIndex || !mesh || !drawn.Add(mesh) || !partProtection.TryGetValue(mesh,out var protection)) continue;
-                if (!protection.analysis.Matches(mesh)) { EditorGUILayout.HelpBox(mesh.name+": geometry changed; analyze again.",MessageType.Warning); continue; }
+                if (!protection.analysis.MatchesRecently(mesh)) { EditorGUILayout.HelpBox(mesh.name+": geometry changed; analyze again.",MessageType.Warning); continue; }
                 var plan = PreviewParts(entry,protection.analysis,out float size,out float height);
                 EditorGUILayout.LabelField($"{mesh.name}: {protection.analysis.parts.Length} parts; remove {plan.removed.Count} / {plan.triangles} tris",EditorStyles.miniBoldLabel);
                 EditorGUILayout.LabelField(protection.analysis.connectivity,EditorStyles.wordWrappedMiniLabel);

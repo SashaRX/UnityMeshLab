@@ -265,6 +265,10 @@ namespace SashaRX.UnityMeshLab
                 int existingLods = newLods.Count;
                 float cullHeight = existingLods > 0 ? newLods[existingLods - 1].screenRelativeTransitionHeight : 0;
                 LodGroupUtility.NormalizeSingleLodTransitionForGeneration(newLods, startLod);
+                RefuseForeignRenderers(newLods, startLod, opts.count);
+                // The heights the group ends with, known before any level is made: a level's
+                // size on screen where it starts to show is the height of the level before it.
+                var plannedHeights = PlannedTransitions(newLods, cullHeight, startLod, opts.count);
                 for (int lodIdx = 0; lodIdx < opts.count; lodIdx++)
                 {
                     CheckGenerationCancellation(cancelled);
@@ -308,7 +312,7 @@ namespace SashaRX.UnityMeshLab
                         var reductionSettings = settings;
                         if (partAnalyses.TryGetValue(srcMesh,out var analysis))
                         {
-                            float entryHeight = lodLevel > 0 && lodLevel-1 < newLods.Count ? newLods[lodLevel-1].screenRelativeTransitionHeight : 1;
+                            float entryHeight = EntryHeight(plannedHeights, lodLevel);
                             if (levelOptions.screenGuidedSelection)
                                 entryHeight = Mathf.Min(entryHeight,(float)levelOptions.screenObjectPixels/opts.smallParts.screenHeight);
                             float worldSize = ctx.LodGroup.size;
@@ -484,6 +488,9 @@ namespace SashaRX.UnityMeshLab
 
                             GameObjectUtility.SetStaticEditorFlags(go,
                                 GameObjectUtility.GetStaticEditorFlags(entry.renderer.gameObject));
+                            // A level renders, collides and is found by tag like its source.
+                            go.layer = entry.renderer.gameObject.layer;
+                            go.tag = entry.renderer.gameObject.tag;
                             result.generatedObjects.Add(go);
                             lodRenderers.Add(mr);
                         }
@@ -579,6 +586,41 @@ namespace SashaRX.UnityMeshLab
             Undo.CollapseUndoOperations(generationUndoGroup);
             result.ok = true;
             return result;
+        }
+
+        /// <summary>
+        /// The transition heights a run ends with, from the levels it keeps: see
+        /// <see cref="LodGroupUtility.AppendedTransitions"/>. Levels the run replaces in place keep theirs.
+        /// </summary>
+        internal static float[] PlannedTransitions(List<LOD> existing, float cull, int startLod, int count)
+        {
+            var heights = new float[existing.Count];
+            for (int i = 0; i < heights.Length; i++) heights[i] = existing[i].screenRelativeTransitionHeight;
+            return LodGroupUtility.AppendedTransitions(heights, cull, Mathf.Max(0, startLod + count - heights.Length));
+        }
+
+        /// <summary>
+        /// The share of the screen's height at which a level starts to show: the transition
+        /// height of the level before it, 1 for the first. Small-part removal sizes a part there.
+        /// </summary>
+        internal static float EntryHeight(float[] plannedHeights, int lodLevel)
+            => lodLevel > 0 && lodLevel - 1 < plannedHeights.Length ? plannedHeights[lodLevel - 1] : 1;
+
+        /// <summary>
+        /// A slot a run writes to is emptied first: its objects are destroyed. The context lists
+        /// only renderers with a MeshFilter, so a level made of skinned meshes or billboards looks
+        /// free to the tab; destroying it would lose what the tab cannot generate again.
+        /// </summary>
+        static void RefuseForeignRenderers(List<LOD> lods, int startLod, int count)
+        {
+            for (int level = startLod; level < startLod + count && level < lods.Count; level++)
+            {
+                if (level < 0 || lods[level].renderers == null) continue;
+                foreach (var renderer in lods[level].renderers)
+                    if (renderer != null && renderer.GetComponent<MeshFilter>() == null)
+                        throw new System.InvalidOperationException($"LOD{level} holds '{renderer.name}' ({renderer.GetType().Name}), which has no MeshFilter: " +
+                            "this tab generates static meshes only and would destroy it. Remove that level from the LODGroup or generate fewer levels.");
+            }
         }
 
         /// <summary>
