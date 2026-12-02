@@ -186,7 +186,8 @@ namespace SashaRX.UnityMeshLab.Tests
         // and a 0.5 m architectural podium (too high for a step). Options add a hole in A's ceiling, a closed door leaf,
         // or a zero-thickness partition splitting A in half at x = 2 (it runs into the doorway, so with a closed door the halves are sealed).
         public static ProbeTestGeometry Rooms(Matrix4x4 world, bool ceilingHole = false, bool closedDoor = false, bool partition = false, bool thresholdGap = false,
-            bool table = true, bool pier = false, bool chair = false, bool window = false, bool bedAndBench = false, bool raisedCabinet = false, bool armchair = false)
+            bool table = true, bool pier = false, bool chair = false, bool window = false, bool bedAndBench = false, bool raisedCabinet = false, bool armchair = false,
+            float windowX = 1f, bool neighbourWindow = false)
         {
             var scene = new ProbeTestGeometry(world);
             int a = scene.Source("Area_A", true, "ShellA", 4.4f, 3f);
@@ -210,17 +211,7 @@ namespace SashaRX.UnityMeshLab.Tests
             scene.Box(new Vector3(-.2f, 0f, -.2f), new Vector3(0f, 2.7f, 3.2f), a);
             scene.Box(new Vector3(4f, 0f, -.2f), new Vector3(4.2f, 2.7f, 3.2f), a);
             // With window there is a 1×1 m hole without glass in the south wall of A, its sill 1 m above the floor.
-            if (window)
-            {
-                scene.Box(new Vector3(0f, 0f, -.2f), new Vector3(4f, 1f, 0f), a);
-                scene.Box(new Vector3(0f, 2f, -.2f), new Vector3(4f, 2.7f, 0f), a);
-                scene.Box(new Vector3(0f, 1f, -.2f), new Vector3(1f, 2f, 0f), a);
-                scene.Box(new Vector3(2f, 1f, -.2f), new Vector3(4f, 2f, 0f), a);
-            }
-            else
-            {
-                scene.Box(new Vector3(0f, 0f, -.2f), new Vector3(4f, 2.7f, 0f), a);
-            }
+            WindowWall(a, -.2f, 0f, 0f, window, windowX);
             scene.Box(new Vector3(0f, 0f, 3f), new Vector3(1.5f, 2.7f, 3.2f), a);
             scene.Box(new Vector3(2.4f, 0f, 3f), new Vector3(4f, 2.7f, 3.2f), a);
             scene.Box(new Vector3(1.5f, 2.1f, 3f), new Vector3(2.4f, 2.7f, 3.2f), a);
@@ -235,7 +226,7 @@ namespace SashaRX.UnityMeshLab.Tests
             scene.Box(new Vector3(-.2f, 2.7f, 3.2f), new Vector3(4.2f, 2.9f, 6.4f), b);
             scene.Box(new Vector3(-.2f, .15f, 3.2f), new Vector3(0f, 2.7f, 6.4f), b);
             scene.Box(new Vector3(4f, .15f, 3.2f), new Vector3(4.2f, 2.7f, 6.4f), b);
-            scene.Box(new Vector3(0f, .15f, 6.2f), new Vector3(4f, 2.7f, 6.4f), b);
+            WindowWall(b, 6.2f, 6.4f, .15f, neighbourWindow, 1f);
 
             scene.Box(new Vector3(3.2f, 0f, .25f), new Vector3(3.9f, 2f, .85f), wardrobe);
             if (table)
@@ -282,6 +273,19 @@ namespace SashaRX.UnityMeshLab.Tests
                 scene.Box(new Vector3(1.2f, 0f, .9f), new Vector3(2.8f, .45f, 1.4f), scene.Source("Area_A", false, "Bench", 1.6f, .45f));
             }
             return scene;
+
+            void WindowWall(int source, float z0, float z1, float floor, bool open, float jamb)
+            {
+                if (!open)
+                {
+                    scene.Box(new Vector3(0f, floor, z0), new Vector3(4f, 2.7f, z1), source);
+                    return;
+                }
+                scene.Box(new Vector3(0f, floor, z0), new Vector3(4f, 1f, z1), source);
+                scene.Box(new Vector3(0f, 2f, z0), new Vector3(4f, 2.7f, z1), source);
+                scene.Box(new Vector3(0f, 1f, z0), new Vector3(jamb, 2f, z1), source);
+                scene.Box(new Vector3(jamb + 1f, 1f, z0), new Vector3(4f, 2f, z1), source);
+            }
         }
     }
 }

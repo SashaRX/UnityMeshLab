@@ -1685,12 +1685,13 @@ namespace SashaRX.UnityMeshLab
         // Null when the result does not say its rooms: then, as before, every room's generated probes are replaced.
         List<(string room, Bounds box)> CalculatedRooms(ProbeRunResult calculated)
         {
-            if (calculated.RoomBoxes != null)
-                return calculated.RoomBoxes;
-            if (calculated.Zones == null)
-                return null;
-            var boxes = Zones();
-            return calculated.Zones.Where(boxes.ContainsKey).Select(name => (name, boxes[name])).ToList();
+            var requested = calculated.RoomBoxes;
+            if (requested == null && calculated.Zones != null)
+            {
+                var boxes = Zones();
+                requested = calculated.Zones.Where(boxes.ContainsKey).Select(name => (name, boxes[name])).ToList();
+            }
+            return calculated.CompletedRoomBoxes(requested);
         }
 
         internal void TakeResultIntoDraft()

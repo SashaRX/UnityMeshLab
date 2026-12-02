@@ -159,6 +159,8 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var outside in Accepted(candidates).Where(candidate => ProbeCandidateGenerator.IsOutside(candidate.purpose)))
             {
                 Assert.IsNull(outside.zone, "Outside the rooms");
+                Assert.AreEqual("Area_A", outside.sourceRoom);
+                Assert.AreEqual(candidates[outside.pair].found, outside.sourceRoomPoint);
                 Assert.That(candidates[outside.pair].purpose, Is.EqualTo(ProbeCandidatePurpose.WindowLow).Or.EqualTo(ProbeCandidatePurpose.WindowHigh));
                 Assert.AreEqual(candidates.IndexOf(outside), candidates[outside.pair].pair);
             }
