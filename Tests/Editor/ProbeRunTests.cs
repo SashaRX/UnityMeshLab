@@ -303,7 +303,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 // roof outside two probes, adds pairs until it is inside them.
                 Assert.GreaterOrEqual(run.Result.Accepted.Count(), 8);
                 Assert.AreEqual(0, run.Result.Layout.Outside);
-                Assert.IsTrue(run.Result.Accepted.All(candidate => candidate.position.y > hut.max.y));
+                // The hut is not static: lit by the probes, it gets a probe by it if it is outside them; the rest stand on its roof.
+                Assert.IsTrue(run.Result.Accepted.Where(candidate => !candidate.reason.Contains("Hut was outside the probes")).All(candidate => candidate.position.y > hut.max.y));
             }
         }
 

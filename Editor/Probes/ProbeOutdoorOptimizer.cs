@@ -465,23 +465,23 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A probe by each object lit by the probes that is outside them: the first free place a little past it, away from the
-        // region's middle (so the probes' hull grows over it), else above, below or beside it. The number added.
+        // probes' middle (so their hull grows over it), else above, below or beside it. The number added.
         private int AddNearUsers(List<ProbeCandidate> candidates)
         {
             var outside = Places.Where(place => place.user != null && !place.inside).ToList();
             if (outside.Count == 0)
                 return 0;
             var existing = new SpatialSet(Positions(candidates).Concat(_rooms), Mathf.Max(_settings.DuplicateDistance, 1f));
-            var middle = Places.Where(place => place.user == null).Select(place => place.position).DefaultIfEmpty(Vector3.zero).Aggregate((sum, p) => sum + p)
-                / Math.Max(1, Places.Count(place => place.user == null));
+            // The middle of the probes: a probe a little past the object, away from it, puts the object inside the hull.
+            var probes = Positions(candidates).Concat(_rooms).ToList();
+            var middle = probes.Count > 0 ? probes.Aggregate((sum, p) => sum + p) / probes.Count : Vector3.zero;
             int added = 0;
             foreach (var place in outside)
             {
                 if (existing.Near(place.position))
                     continue;
                 var away = place.position - middle;
-                away.y = 0f;
-                away = away.sqrMagnitude > 1e-4f ? away.normalized : Vector3.forward;
+                away = away.sqrMagnitude > 1e-4f ? away.normalized : Vector3.up;
                 var directions = new[] { away, Vector3.up, Vector3.down, Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
                 foreach (float distance in new[] { .75f, 1.5f, 3f })
                 {
