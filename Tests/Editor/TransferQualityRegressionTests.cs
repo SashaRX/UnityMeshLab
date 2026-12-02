@@ -1431,6 +1431,36 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void PanelWhoseUv0FoldsOverItselfTakesEachHalfFromItsOwnSide()
+        {
+            // A panel mirrored in UV0 about its middle (Ventilation_Cabinet_A's back wall):
+            // its halves share one UV0 rectangle and are unfolded side by side in UV2.
+            // The LOD's corners moved a little, so UV0 alone finds a point on each half.
+            var source = new Mesh { name = "Panel mirrored in UV0" };
+            var target = new Mesh { name = "The same panel, its corners moved" };
+            try {
+                Vector3[] Panel(float width, float bottom, float top) => new[] {
+                    new Vector3(-width, bottom), new Vector3(0, bottom), new Vector3(width, bottom),
+                    new Vector3(-width, top), new Vector3(0, top), new Vector3(width, top) };
+                Vector2[] Mirrored(Vector3[] points) => points.Select(p => new Vector2(.2f + .6f * Mathf.Abs(p.x), .2f + .6f * p.y)).ToArray();
+                Vector2 Unfolded(Vector3 p) => new Vector2(.1f + .4f * (p.x + 1), .3f + .4f * p.y);
+                var halves = new[] { 0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4 };
+                var sourcePoints = Panel(1, 0, 1);
+                source.vertices = sourcePoints; source.uv = Mirrored(sourcePoints);
+                source.uv2 = sourcePoints.Select(Unfolded).ToArray();
+                source.triangles = halves; source.RecalculateNormals();
+                var targetPoints = Panel(.97f, .02f, .98f);
+                target.vertices = targetPoints; target.uv = Mirrored(targetPoints);
+                target.triangles = halves; target.RecalculateNormals();
+                var result = GroupedShellTransfer.TransferWithDiagnostics(target, source, null, null, 512, 512, null);
+                for (int i = 0; i < targetPoints.Length; ++i)
+                    Assert.That(Vector2.Distance(result.uv2[i], Unfolded(targetPoints[i])), Is.LessThan(1e-3f),
+                        $"corner {i} at x = {targetPoints[i].x} takes the UV2 of its own half");
+            }
+            finally { Object.DestroyImmediate(source); Object.DestroyImmediate(target); }
+        }
+
+        [Test]
         public void CrossLodHintRetainsUv0FeatureWhenDecimationMovesSurface()
         {
             var source = new Mesh { name = "Parallel surfaces with different UV0 features" };

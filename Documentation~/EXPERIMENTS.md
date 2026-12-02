@@ -1,5 +1,35 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Transfer: a LOD vertex on a source mirrored in UV0 takes its own half — 2026-12-02
+
+Ventilation_Cabinet_A (GateMeshes, one FBX per LOD, 100 texels/m, per-mesh
+repack): the back wall is mirrored in UV0 about x = 0, and the repack unfolds
+its halves side by side in UV2. The LOD1 wall is one shell matched to it as an
+ordinary (not merged) shell; its corners moved by 4 mm, so none is a retained
+source vertex, and the normal-filtered UV0 lookup cannot tell the halves apart
+(both face the same way). Two of its six corners took the other half's UV2 and
+the square chart became a triangle folded over itself.
+
+The source is split into layers by `SpatialPartitioner` (here by UV0
+winding); the merged path already picked a layer per vertex by the nearest
+source face facing it (`MatchVertexPartition`). The ordinary interpolation now
+does the same through `FoldLayerBvh`, except for a fragment restricted to part
+of a shared source. Same harness, before → after (px of 1024², the shell's own
+faces over each other / its faces over other shells'):
+
+| Mesh | accepted / degraded | self overlap | cross-shell overlap |
+|---|---|---|---|
+| Cabinet_A LOD1 | 186/47 → 213/21 | 31603 → 12033 | 998 → 1287 |
+| Cabinet_A LOD2 | 202/36 → 225/17 | 27238 → 9445 | 2965 → 3254 |
+| Support_A LOD1 | 136/10 → 137/9 | 82349 (LOD0's own) | 0 |
+| Support_A LOD2 | 56/8 → 56/8 | 82349 (LOD0's own) | 0 |
+
+The pipeline's overlap area goes 0.271 → 0.185, its overlapping pairs
+378 → 240. The cross-shell rise is the wall now covering its whole chart under
+two edge strips of the LOD1/LOD2 wall (2 cm deep, where LOD0 has a 4 mm lip)
+whose UV0 lies outside the wall's: they are matched to the wall and land
+inside its chart, as before. Not addressed here.
+
 ## Repack: the post-pack shrink keeps a concave chart off its neighbours — 2026-12-02
 
 GarageDoor_B (Door + Frame, LOD0-2, v1.2.166 defaults with post-pack density
