@@ -158,9 +158,10 @@ namespace SashaRX.UnityMeshLab
                 highest = Mathf.Max(highest, place.position.y);
             }
             UsersLeftOut.Clear();
+            bool ground = Places.Count > 0;
             foreach (var (point, what) in _users)
             {
-                if (Places.Count > 0 && (point.y < lowest - _settings.UsersBelow || point.y > highest + _settings.UsersAbove))
+                if (ground && (point.y < lowest - _settings.UsersBelow || point.y > highest + _settings.UsersAbove))
                 {
                     UsersLeftOut.Add($"{what} at Y {point.y:0.#}");
                     continue;
@@ -836,26 +837,26 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The open space's own probes as units: the probes of one column on one floor (the pair of one place), or a probe
-        // alone. Floors of a column are apart by more than the pair's own gap and a metre.
+        // The open space's own probes as units: the pair of one place (a low probe and the high one over it within the pair's
+        // own gap), or a probe alone. Storeys of a column, however close, are units of their own.
         private List<List<ProbeCandidate>> Units(List<ProbeCandidate> candidates)
         {
-            float gap = _settings.HighHeight - _settings.LowHeight + 1f;
+            float gap = _settings.HighHeight - _settings.LowHeight + .5f;
             var units = new List<List<ProbeCandidate>>();
             foreach (var column in candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && !IsEnvelope(candidate))
                 .GroupBy(candidate => (Mathf.RoundToInt(candidate.position.x * 100f), Mathf.RoundToInt(candidate.position.z * 100f))))
             {
                 List<ProbeCandidate> unit = null;
-                float last = float.NegativeInfinity;
                 foreach (var probe in column.OrderBy(probe => probe.position.y))
                 {
-                    if (unit == null || probe.position.y - last > gap)
+                    var low = unit != null && unit.Count == 1 && unit[0].purpose == ProbeCandidatePurpose.OutdoorLow ? unit[0] : null;
+                    bool pairsUp = low != null && probe.purpose == ProbeCandidatePurpose.OutdoorHigh && probe.position.y - low.position.y <= gap;
+                    if (!pairsUp)
                     {
                         unit = new List<ProbeCandidate>();
                         units.Add(unit);
                     }
                     unit.Add(probe);
-                    last = probe.position.y;
                 }
             }
             return units;
