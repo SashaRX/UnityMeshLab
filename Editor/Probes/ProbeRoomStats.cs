@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -18,6 +19,9 @@ namespace SashaRX.UnityMeshLab
         public Transform Room;
         public Bounds Box;
         public bool Unique;
+        private Func<string, Vector3, string> resolveZone;
+
+        public bool MayBe(string stored) => stored != null && (stored == Key || stored == Name);
 
         // Whether the key alone says which room: a key that is the room's path, or a name no other room has.
         public bool Exact => Unique || Key != Name;
@@ -26,7 +30,9 @@ namespace SashaRX.UnityMeshLab
         {
             if (zone == Key && Exact)
                 return true;
-            if (!ProbeZoneKeys.MayBe(zone, Key))
+            if (resolveZone != null)
+                return resolveZone(zone, position) == Key;
+            if (!MayBe(zone))
                 return false;
             if (Unique)
                 return true;
@@ -40,7 +46,8 @@ namespace SashaRX.UnityMeshLab
             Index(rooms.Select(room => (room.path, room.room, room.box, (string)null)));
 
         // The rooms by path; Unique where no other room has the name. key: the room's key, null for its name.
-        public static Dictionary<string, ProbeRoomEntry> Index(IEnumerable<(string path, Transform room, Bounds box, string key)> rooms)
+        public static Dictionary<string, ProbeRoomEntry> Index(IEnumerable<(string path, Transform room, Bounds box, string key)> rooms,
+            Func<string, Vector3, string> resolveZone = null)
         {
             var list = rooms.ToList();
             var names = list.GroupBy(room => room.room != null ? room.room.name : "").ToDictionary(group => group.Key, group => group.Count());
@@ -49,7 +56,7 @@ namespace SashaRX.UnityMeshLab
             {
                 string name = room != null ? room.name : "";
                 if (!index.ContainsKey(path))
-                    index[path] = new ProbeRoomEntry { Path = path, Name = name, Key = key ?? name, Room = room, Box = box, Unique = names[name] == 1 };
+                    index[path] = new ProbeRoomEntry { Path = path, Name = name, Key = key ?? name, Room = room, Box = box, Unique = names[name] == 1, resolveZone = resolveZone };
             }
             return index;
         }
@@ -82,11 +89,10 @@ namespace SashaRX.UnityMeshLab
                 stats[room.Path] = new ProbeRoomStat
                 {
                     Probes = probes.Count(probe => room.Holds(probe.zone, probe.position)),
-                    Problems = places.Where(problem => ProbeZoneKeys.MayBe(problem.Room, room.Key))
-                        .Sum(problem => problem.Places.Count(place => room.Holds(problem.Room, place))),
+                    Problems = places.Sum(problem => problem.Places.Count(place => room.Holds(problem.Room, place))),
                     Calculated = calculatedBoxes != null
-                        ? calculatedBoxes.Any(box => box.room == room.Key && room.Exact || ProbeZoneKeys.MayBe(box.room, room.Key) && box.box.Contains(room.Box.center))
-                        : taken.Any(zone => ProbeZoneKeys.MayBe(zone, room.Key)),
+                        ? calculatedBoxes.Any(box => box.room == room.Key && room.Exact || room.MayBe(box.room) && box.box.Contains(room.Box.center))
+                        : taken.Any(room.MayBe),
                 };
             }
             return stats;

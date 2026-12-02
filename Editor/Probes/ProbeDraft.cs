@@ -67,31 +67,29 @@ namespace SashaRX.UnityMeshLab
 
         // Returns how many generated probes came in.
         // The rooms' result and the open space's are two calculations over one draft: each replaces its own probes only.
-        // rooms: the rooms the calculation took; the generated probes of the other rooms stay (a room calculated alone replaces only
-        // its own). Null: every room's generated probes are replaced.
-        // rooms: the rooms the calculation took, each with the box it was calculated in. Only their generated probes are replaced: a
-        // room calculated alone leaves the others, and so does another room of the same name elsewhere (outside the box). Null:
-        // every room's generated probes are replaced.
+        // A partial take uses the selected rooms' calculation boxes. Resolve old entries against every room in
+        // the scene before deciding ownership: two neighbours may share both an old key and the space at a door.
         public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false, string resultId = null,
-            IEnumerable<(string room, Bounds box)> rooms = null)
+            IEnumerable<(string room, Bounds box)> rooms = null, Func<string, Vector3, string> resolveZone = null)
         {
             var taken = rooms != null && !openSpace
                 ? rooms.Select(room => { var box = room.box; box.Expand(RoomBoxMargin * 2f); return (room.room, box); }).ToList()
                 : null;
             var takenNames = taken != null ? new HashSet<string>(taken.Select(room => room.room)) : null;
+            string RoomOf(ProbeDraftEntry probe) => resolveZone == null ? probe.zone : resolveZone(probe.zone, probe.position);
             var kept = probes.Where(probe => probe.origin != ProbeDraftOrigin.Generated || probe.pinned
                 || (ProbeResultSummary.RoleOf(probe.purpose) == ProbeRole.Outdoor) != openSpace
-                || taken != null && !taken.Any(room => ProbeZoneKeys.MayBe(probe.zone, room.room) && room.box.Contains(probe.position))).ToList();
+                || taken != null && !taken.Any(room => room.box.Contains(probe.position) && room.room == RoomOf(probe))).ToList();
             // A room calculated alone also gives the far side of its openings, in the neighbours: taken only where the neighbour has no
             // calculated probes of its own nearby, else they would crowd its probes (near, not by name: another room of the
             // neighbour's name elsewhere does not count).
-            var keptCalculated = taken != null ? kept.Where(probe => probe.origin != ProbeDraftOrigin.Added).ToList() : null;
+            var keptCalculated = taken != null ? kept.Where(probe => probe.origin != ProbeDraftOrigin.Added).ToLookup(RoomOf) : null;
             var fresh = new List<ProbeDraftEntry>();
             foreach (var candidate in result)
             {
                 var at = candidate.position;
-                if (taken != null && !takenNames.Contains(candidate.zone ?? "")
-                    && keptCalculated.Any(probe => ProbeZoneKeys.MayBe(probe.zone, candidate.zone) && (probe.position - at).sqrMagnitude < NeighbourReach * NeighbourReach))
+                if (taken != null && candidate.zone != null && !takenNames.Contains(candidate.zone)
+                    && keptCalculated[candidate.zone].Any(probe => (probe.position - at).sqrMagnitude < NeighbourReach * NeighbourReach))
                     continue;
                 if (kept.Any(probe => Near(probe.position, at) || probe.origin == ProbeDraftOrigin.Moved && Near(probe.generatedAt, at)) || deleted.Any(spot => Near(spot, at)))
                     continue;
@@ -145,26 +143,22 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Whether a probe stands under a room that is not one of these keys (RebindZones would look at it).
-        public static bool NeedsRebind(IEnumerable<ProbeDraftEntry> entries, IEnumerable<(string key, Bounds box)> rooms)
-        {
-            var keys = new HashSet<string>(rooms.Select(room => room.key));
-            return entries.Any(probe => !string.IsNullOrEmpty(probe.zone) && !keys.Contains(probe.zone));
-        }
+        public static bool NeedsRebind(IEnumerable<ProbeDraftEntry> entries, ProbeZoneKeys keys) =>
+            entries.Any(probe => !string.IsNullOrEmpty(probe.zone) && !keys.IsKey(probe.zone));
 
         // Files each probe under a room of the scene by its key (ProbeZoneKeys): a probe of an earlier draft carries the room's
         // name only, and a building renamed changes the keys of its rooms. A probe the scene's rooms do not decide (no room of
         // its name, or between two of them) keeps what it had and is counted in undecided. Probes already under a key stay.
         // Returns how many probes changed room.
-        public int RebindZones(IReadOnlyList<(string key, Bounds box)> rooms, out int undecided)
+        public int RebindZones(ProbeZoneKeys keys, IReadOnlyDictionary<string, Bounds> rooms, out int undecided)
         {
             undecided = 0;
-            var keys = new HashSet<string>(rooms.Select(room => room.key));
             int changed = 0;
             foreach (var probe in probes)
             {
-                if (string.IsNullOrEmpty(probe.zone) || keys.Contains(probe.zone))
+                if (string.IsNullOrEmpty(probe.zone) || keys.IsKey(probe.zone))
                     continue;
-                string key = ProbeZoneKeys.Resolve(probe.zone, probe.position, rooms, RoomBoxMargin, NeighbourReach);
+                string key = keys.Resolve(probe.zone, probe.position, rooms);
                 if (key == null)
                 {
                     undecided++;
