@@ -83,7 +83,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Probes(scene, settings, out optimizer, out _);
 
         internal static List<Vector3> Probes(ProbeTestGeometry scene, ProbeOutdoorSettings settings, out ProbeOutdoorOptimizer optimizer,
-            out List<ProbeCandidate> candidates)
+            out List<ProbeCandidate> candidates, System.Func<Vector3, bool> solid = null)
         {
             // As ProbeRun does it: the sparse start of the choice by the error, the corners' faces walls only.
             var geometry = scene.Build();
@@ -96,7 +96,10 @@ namespace SashaRX.UnityMeshLab.Tests
             var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
             candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out _,
                 source => ProbeLayout.Separates(scene.Sources[source], layout));
-            optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
+            optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None)
+            {
+                Solid = solid,
+            };
             foreach (string _ in optimizer.Run(candidates)) { }
             return candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList();
         }
@@ -234,6 +237,24 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotEmpty(corners, $"the buildings' ends have corners; {candidates.Count} candidates, {surface.CornerPoints.Count} walked, {surface.Spans.Length} spans, "
                 + $"{surface.Spans.Count(ProbeOutdoorSurface.Open)} open: " + string.Join("; ", candidates.Select(c => c.reason).Distinct().Take(10)));
             Assert.IsEmpty(failures, string.Join("\n", failures.Take(20)));
+        }
+
+        // A probe the run would leave in a collider (here a box round the street under the deck, a trigger or a crate the
+        // geometry does not hold) moves out of it, or goes when nothing within half a metre is free: none is left in one, and the
+        // set is measured again after.
+        [Test]
+        public void NoProbeIsLeftInACollider()
+        {
+            var scene = Street(out _, out _, out _);
+            var box = new Bounds(new Vector3(8f, 1.5f, 14f), new Vector3(3f, 3f, 3f));
+            var settings = new ProbeOutdoorSettings { SunDirection = Sun };
+            var probes = Probes(scene, settings, out var optimizer, out var candidates, point => box.Contains(point));
+            var inBox = probes.Where(probe => box.Contains(probe)).ToList();
+            Assert.IsEmpty(inBox, string.Join(", ", inBox));
+            Assert.Greater(optimizer.Cleared + optimizer.ClearedOut, 0, "the box held probes to clear");
+            Assert.AreEqual(probes.Count, optimizer.Curve[optimizer.Curve.Count - 1].Probes, "measured after clearing");
+            Assert.IsTrue(candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.reason.Contains("out of a collider"))
+                .All(candidate => !box.Contains(candidate.position)));
         }
 
         // The settings with the corners, at most as many probes as the street gets without them.

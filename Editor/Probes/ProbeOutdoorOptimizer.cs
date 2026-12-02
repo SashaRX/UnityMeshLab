@@ -381,7 +381,77 @@ namespace SashaRX.UnityMeshLab
 
         // The whole choice: rounds of pairs added at the worst places, then the probes no place needs taken out, then the
         // duplicates. candidates: the start (accepted ones are probes), probes added and removed in it. Steps named for progress.
+        // Where a probe may not stand: Unity's own check of a point (the run gives a 5 cm sphere against the scene's colliders,
+        // triggers included). Null: nothing is checked.
+        public Func<Vector3, bool> Solid;
+        // Of the last run: probes moved out of a collider, and those with no free place near that were taken out.
+        public int Cleared { get; private set; }
+        public int ClearedOut { get; private set; }
+
+        // The rounds, then every probe out of the colliders (Solid) and the set measured once more when one moved.
         public IEnumerable<string> Run(List<ProbeCandidate> candidates)
+        {
+            foreach (string step in Rounds(candidates))
+                yield return step;
+            if (Solid == null || Clear(candidates) == 0)
+                yield break;
+            foreach (string step in MeasureSteps(Positions(candidates), "checking the final set", Curve.Add))
+                yield return step;
+        }
+
+        private const float ClearStep = .1f, ClearReach = .5f;
+
+        // A probe in a collider moves to the nearest free place within ClearReach, a tenth of a metre at a time: up first, then
+        // down, then round it level, never closer than DuplicateDistance to another probe; with none free it is taken out.
+        // How many moved or went.
+        private int Clear(List<ProbeCandidate> candidates)
+        {
+            Cleared = ClearedOut = 0;
+            var accepted = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
+            var stuck = accepted.Where(candidate => Solid(candidate.position)).ToList();
+            if (stuck.Count == 0)
+                return 0;
+            var free = new HashSet<ProbeCandidate>(accepted.Except(stuck));
+            var others = new SpatialSet(free.Select(candidate => candidate.position).Concat(_rooms), _settings.DuplicateDistance);
+            foreach (var candidate in stuck)
+            {
+                var from = candidate.position;
+                var to = ClearOf(from, others);
+                if (to.HasValue)
+                {
+                    candidate.position = to.Value;
+                    candidate.reason += $"; moved {Vector3.Distance(from, to.Value):0.0} m out of a collider";
+                    others.Add(to.Value);
+                    Cleared++;
+                }
+                else
+                {
+                    ProbeCandidateGenerator.Reject(candidate, "In a collider with no free place within " + ClearReach.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " m");
+                    ClearedOut++;
+                }
+            }
+            return stuck.Count;
+        }
+
+        private Vector3? ClearOf(Vector3 from, SpatialSet others)
+        {
+            for (float d = ClearStep; d <= ClearReach + 1e-4f; d += ClearStep)
+                foreach (var direction in ClearDirections)
+                {
+                    var at = from + direction * d;
+                    if (!Solid(at) && !others.Near(at))
+                        return at;
+                }
+            return null;
+        }
+
+        private static readonly Vector3[] ClearDirections =
+        {
+            Vector3.up, Vector3.down, Vector3.forward, Vector3.back, Vector3.left, Vector3.right,
+            new Vector3(1f, 0f, 1f).normalized, new Vector3(-1f, 0f, 1f).normalized, new Vector3(1f, 0f, -1f).normalized, new Vector3(-1f, 0f, -1f).normalized,
+        };
+
+        private IEnumerable<string> Rounds(List<ProbeCandidate> candidates)
         {
             const string reading = "measuring the light at the player's places";
             yield return reading;
@@ -786,7 +856,9 @@ namespace SashaRX.UnityMeshLab
                 return true;
             var before = Curve[Curve.Count - 2];
             int added = now.Probes - before.Probes;
-            return added > 0 && (before.Bad + before.UsersOutside - now.Bad - now.UsersOutside) >= _settings.MinGainPerProbe * added;
+            // With a budget a round goes on while it gains at all: what the budget allows is spent.
+            int gain = before.Bad + before.UsersOutside - now.Bad - now.UsersOutside;
+            return added > 0 && (_settings.MaxProbes > 0 ? gain > 0 : gain >= _settings.MinGainPerProbe * added);
         }
 
         private static List<Vector3> Positions(List<ProbeCandidate> candidates) =>
