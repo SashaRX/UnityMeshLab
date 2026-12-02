@@ -1,0 +1,222 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    /// <summary>
+    /// The gaps a packer left between UV charts, kept while charts are edited after the pack.
+    /// A chart scaled around its centroid stays inside its bounding box but not inside its own
+    /// footprint: a concave chart (an L, a U, a frame) pulls its inner edges into the hole the
+    /// packer filled with other charts. <see cref="TryMove"/> takes new coordinates for some
+    /// vertices only when every triangle they move stays at least the padding away from every
+    /// triangle they leave in place, or no closer than it already was.
+    /// </summary>
+    internal sealed class UvChartClearance
+    {
+        // One layer per mesh sharing the atlas; a face is numbered across all layers.
+        readonly Vector2[][] uvs;
+        readonly int[][] tris;
+        readonly int[] faceOffset, faceLayer;
+        readonly List<int>[][] vertexFaces;
+        // Append-only: a moved face is added again at its new place, and every
+        // candidate is measured at its current coordinates, so a stale entry
+        // only costs a comparison.
+        readonly Dictionary<long, List<int>> cells = new Dictionary<long, List<int>>();
+        readonly float cellSize;
+        readonly int[] movedStamp, seenStamp;
+        int moveId, queryId;
+
+        internal UvChartClearance(Vector2[] uv, int[] tris) : this(new[] { uv }, new[] { tris }) { }
+
+        /// <summary>The charts of several meshes packed into one atlas; a null layer has no faces.</summary>
+        internal UvChartClearance(IReadOnlyList<Vector2[]> uvs, IReadOnlyList<int[]> tris)
+        {
+            int layers = uvs.Count;
+            this.uvs = new Vector2[layers][];
+            this.tris = new int[layers][];
+            faceOffset = new int[layers + 1];
+            vertexFaces = new List<int>[layers][];
+            for (int l = 0; l < layers; ++l)
+            {
+                bool present = uvs[l] != null && tris[l] != null;
+                this.uvs[l] = present ? uvs[l] : Array.Empty<Vector2>();
+                this.tris[l] = present ? tris[l] : Array.Empty<int>();
+                vertexFaces[l] = new List<int>[this.uvs[l].Length];
+                faceOffset[l + 1] = faceOffset[l] + this.tris[l].Length / 3;
+            }
+            int faceCount = faceOffset[layers];
+            faceLayer = new int[faceCount];
+            for (int l = 0; l < layers; ++l)
+                for (int g = faceOffset[l]; g < faceOffset[l + 1]; ++g) faceLayer[g] = l;
+            movedStamp = new int[faceCount];
+            seenStamp = new int[faceCount];
+
+            var valid = new bool[faceCount];
+            double extent = 0;
+            int measured = 0;
+            for (int g = 0; g < faceCount; ++g)
+            {
+                if (!ValidFace(g)) continue;
+                valid[g] = true;
+                Corners(g, out var a, out var b, out var c, out int layer, out int f);
+                for (int k = 0; k < 3; ++k)
+                {
+                    int v = this.tris[layer][f * 3 + k];
+                    (vertexFaces[layer][v] ??= new List<int>(6)).Add(g);
+                }
+                Vector2 min = Vector2.Min(a, Vector2.Min(b, c)), max = Vector2.Max(a, Vector2.Max(b, c));
+                extent += Math.Max(max.x - min.x, max.y - min.y);
+                ++measured;
+            }
+            // About one cell per average triangle; never so fine that a large
+            // triangle spans more than a few thousand cells.
+            cellSize = Mathf.Clamp(measured > 0 ? (float)(extent / measured) : 1f / 64f, 1f / 256f, 1f / 8f);
+            for (int g = 0; g < faceCount; ++g)
+                if (valid[g]) Insert(g);
+        }
+
+        internal bool TryMove(IReadOnlyList<int> vertices, Vector2[] proposed, float margin)
+            => TryMove(0, vertices, proposed, margin);
+
+        /// <summary>Moves <paramref name="vertices"/> of mesh <paramref name="layer"/> to
+        /// <paramref name="proposed"/> (same order) and keeps the move when no moved triangle
+        /// comes closer than min(<paramref name="margin"/>, its distance before the move) to a
+        /// triangle that stayed. Otherwise every vertex goes back and the answer is false.</summary>
+        internal bool TryMove(int layer, IReadOnlyList<int> vertices, Vector2[] proposed, float margin)
+        {
+            var uv = uvs[layer];
+            var faces = vertexFaces[layer];
+            ++moveId;
+            var moved = new List<int>();
+            foreach (int v in vertices)
+            {
+                if ((uint)v >= (uint)faces.Length || faces[v] == null) continue;
+                foreach (int g in faces[v])
+                    if (movedStamp[g] != moveId) { movedStamp[g] = moveId; moved.Add(g); }
+            }
+
+            var before = new Vector2[moved.Count * 3];
+            for (int i = 0; i < moved.Count; ++i)
+                Corners(moved[i], out before[i * 3], out before[i * 3 + 1], out before[i * 3 + 2], out _, out _);
+            var previous = new Vector2[vertices.Count];
+            for (int i = 0; i < vertices.Count; ++i)
+            {
+                previous[i] = uv[vertices[i]];
+                uv[vertices[i]] = proposed[i];
+            }
+
+            const float tolerance = 1e-6f;
+            for (int i = 0; i < moved.Count; ++i)
+            {
+                Corners(moved[i], out var a, out var b, out var c, out _, out _);
+                Vector2 min = Vector2.Min(a, Vector2.Min(b, c)) - new Vector2(margin, margin);
+                Vector2 max = Vector2.Max(a, Vector2.Max(b, c)) + new Vector2(margin, margin);
+                ++queryId;
+                int x0 = Cell(min.x), x1 = Cell(max.x), y0 = Cell(min.y), y1 = Cell(max.y);
+                for (int x = x0; x <= x1; ++x)
+                for (int y = y0; y <= y1; ++y)
+                {
+                    if (!cells.TryGetValue(Key(x, y), out var list)) continue;
+                    foreach (int g in list)
+                    {
+                        if (movedStamp[g] == moveId || seenStamp[g] == queryId) continue;
+                        seenStamp[g] = queryId;
+                        Corners(g, out var p, out var q, out var r, out _, out _);
+                        float now = Distance(a, b, c, p, q, r);
+                        if (now >= margin) continue;
+                        float then = Distance(before[i * 3], before[i * 3 + 1], before[i * 3 + 2], p, q, r);
+                        if (now < Math.Min(margin, then) - tolerance)
+                        {
+                            for (int j = 0; j < vertices.Count; ++j) uv[vertices[j]] = previous[j];
+                            return false;
+                        }
+                    }
+                }
+            }
+            foreach (int g in moved) Insert(g);
+            return true;
+        }
+
+        /// <summary>Distance between two UV triangles: zero when they overlap or touch.</summary>
+        internal static float Distance(Vector2 a, Vector2 b, Vector2 c, Vector2 p, Vector2 q, Vector2 r)
+        {
+            if (!Separated(a, b, c, p, q, r)) return 0f;
+            // Two disjoint convex polygons are closest at a vertex of one and an edge of the other.
+            float d = float.PositiveInfinity;
+            d = Math.Min(d, PointToTriangleEdges(a, p, q, r));
+            d = Math.Min(d, PointToTriangleEdges(b, p, q, r));
+            d = Math.Min(d, PointToTriangleEdges(c, p, q, r));
+            d = Math.Min(d, PointToTriangleEdges(p, a, b, c));
+            d = Math.Min(d, PointToTriangleEdges(q, a, b, c));
+            d = Math.Min(d, PointToTriangleEdges(r, a, b, c));
+            return Mathf.Sqrt(d);
+        }
+
+        static float PointToTriangleEdges(Vector2 point, Vector2 a, Vector2 b, Vector2 c)
+            => Math.Min(PointToSegment(point, a, b), Math.Min(PointToSegment(point, b, c), PointToSegment(point, c, a)));
+
+        static float PointToSegment(Vector2 p, Vector2 a, Vector2 b)
+        {
+            Vector2 ab = b - a;
+            float lengthSq = Vector2.Dot(ab, ab);
+            float t = lengthSq > 0f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / lengthSq) : 0f;
+            return (a + ab * t - p).sqrMagnitude;
+        }
+
+        // Separating axes: the six edge normals. Degenerate (zero-length) edges give no axis.
+        static bool Separated(Vector2 a, Vector2 b, Vector2 c, Vector2 p, Vector2 q, Vector2 r)
+            => SeparatedBy(b - a, a, b, c, p, q, r) || SeparatedBy(c - b, a, b, c, p, q, r) || SeparatedBy(a - c, a, b, c, p, q, r)
+            || SeparatedBy(q - p, a, b, c, p, q, r) || SeparatedBy(r - q, a, b, c, p, q, r) || SeparatedBy(p - r, a, b, c, p, q, r)
+            || SeparatedBy(Vector2.right, a, b, c, p, q, r) || SeparatedBy(Vector2.up, a, b, c, p, q, r);
+
+        static bool SeparatedBy(Vector2 edge, Vector2 a, Vector2 b, Vector2 c, Vector2 p, Vector2 q, Vector2 r)
+        {
+            var axis = new Vector2(-edge.y, edge.x);
+            if (axis.sqrMagnitude < 1e-20f) return false;
+            float a0 = Vector2.Dot(axis, a), a1 = Vector2.Dot(axis, b), a2 = Vector2.Dot(axis, c);
+            float b0 = Vector2.Dot(axis, p), b1 = Vector2.Dot(axis, q), b2 = Vector2.Dot(axis, r);
+            return Math.Max(a0, Math.Max(a1, a2)) < Math.Min(b0, Math.Min(b1, b2))
+                || Math.Max(b0, Math.Max(b1, b2)) < Math.Min(a0, Math.Min(a1, a2));
+        }
+
+        void Corners(int g, out Vector2 a, out Vector2 b, out Vector2 c, out int layer, out int f)
+        {
+            layer = faceLayer[g];
+            f = g - faceOffset[layer];
+            var t = tris[layer]; var uv = uvs[layer];
+            a = uv[t[f * 3]]; b = uv[t[f * 3 + 1]]; c = uv[t[f * 3 + 2]];
+        }
+
+        bool ValidFace(int g)
+        {
+            int layer = faceLayer[g], f = g - faceOffset[layer];
+            var t = tris[layer]; var uv = uvs[layer];
+            int a = t[f * 3], b = t[f * 3 + 1], c = t[f * 3 + 2];
+            if ((uint)a >= (uint)uv.Length || (uint)b >= (uint)uv.Length || (uint)c >= (uint)uv.Length) return false;
+            return Finite(uv[a]) && Finite(uv[b]) && Finite(uv[c]);
+        }
+
+        static bool Finite(Vector2 p) => !float.IsNaN(p.x) && !float.IsNaN(p.y) && !float.IsInfinity(p.x) && !float.IsInfinity(p.y);
+
+        void Insert(int g)
+        {
+            Corners(g, out var a, out var b, out var c, out _, out _);
+            Vector2 min = Vector2.Min(a, Vector2.Min(b, c)), max = Vector2.Max(a, Vector2.Max(b, c));
+            int x0 = Cell(min.x), x1 = Cell(max.x), y0 = Cell(min.y), y1 = Cell(max.y);
+            for (int x = x0; x <= x1; ++x)
+            for (int y = y0; y <= y1; ++y)
+            {
+                long key = Key(x, y);
+                if (!cells.TryGetValue(key, out var list)) cells.Add(key, list = new List<int>(4));
+                list.Add(g);
+            }
+        }
+
+        // Clamped so a stray coordinate far outside the atlas cannot make a face span
+        // millions of cells; out-of-range faces share the border cells instead.
+        int Cell(float value) => (int)Math.Floor(Mathf.Clamp(value, -1f, 2f) / cellSize);
+
+        static long Key(int x, int y) => ((long)x << 32) ^ (uint)y;
+    }
+}
