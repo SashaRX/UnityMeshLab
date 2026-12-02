@@ -76,6 +76,7 @@ namespace SashaRX.UnityMeshLab
 
         // What a result leaves unchecked, in a line, or null.
         public static string Unchecked(ProbeRunResult result) => result.Outdoor == null ? null
+            : result.Layout.Points.Count == 0 ? "Open space: not checked, there was no place to measure (nothing seen in the region but colliders, or no ground)."
             : $"Open space: checked only at {result.Outdoor.Settings.MeasureHeight:0.#} m over the ground every {result.Outdoor.Settings.MeasureStep:0.#} m, with the draft's "
               + "probes of the rooms; probes of other groups in the scene are not taken in, and how bright the light is is not compared.";
 

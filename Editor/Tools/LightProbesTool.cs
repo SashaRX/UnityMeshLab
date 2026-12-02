@@ -897,12 +897,12 @@ namespace SashaRX.UnityMeshLab
         // Problem places by room, folded by default: a line per room and one button that walks the camera through its places.
         void DrawProblems()
         {
+            // What the check leaves out is said first; the places it measured follow, the open space's too.
             string notChecked = ProbeResultSummary.Unchecked(result);
             if (notChecked != null)
-            {
                 EditorGUILayout.LabelField(notChecked, EditorStyles.wordWrappedMiniLabel);
+            if (result.Outdoor != null && result.Layout.Points.Count == 0)
                 return;
-            }
             if (problems.Count == 0 && roomNotes.Count == 0)
             {
                 EditorGUILayout.LabelField("No problems: every place the player can be at is inside the probes and no light from behind a wall is mixed in.",

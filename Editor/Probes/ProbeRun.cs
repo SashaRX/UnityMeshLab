@@ -590,8 +590,11 @@ namespace SashaRX.UnityMeshLab
                     break;
                 var failed = measured.Points.Select((point, i) => (span: places[i].span, outside: !point.inside, point.leak))
                     .Where(point => point.outside || point.leak > layoutSettings.LeakThreshold).ToList();
-                var added = ProbeOutdoorPlacement.Repair(surface, geometry, settings, failed, _cancel.Token);
-                if (added.Count == 0)
+                // A pair already there (a place a model keeps the upper probe from) is not added again.
+                var there = new HashSet<Vector3>(candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position));
+                var added = ProbeOutdoorPlacement.Repair(surface, geometry, settings, failed, _cancel.Token)
+                    .Where(candidate => candidate.status != ProbeCandidateStatus.Accepted || !there.Contains(candidate.position)).ToList();
+                if (!added.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted))
                     break;
                 candidates.AddRange(added);
             }
