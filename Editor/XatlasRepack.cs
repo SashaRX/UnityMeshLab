@@ -565,9 +565,14 @@ namespace SashaRX.UnityMeshLab
             => ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells,
                 vertexChartIds, meshLabel, 0d, 0f);
 
-        /// <summary>The pack padding as a UV distance: what a post-pack edit must leave between charts.</summary>
-        static float PackPaddingInUv(RepackOptions opts, uint resolution)
-            => resolution > 0 && opts.padding > 0 ? opts.padding / (float)resolution : 0f;
+        /// <summary>The pack padding as a UV distance: what a post-pack edit must leave between charts.
+        /// The padding and the atlas are the internal (oversampled) ones xatlas packed with; the
+        /// output UV is divided by the atlas side.</summary>
+        static float PackPaddingInUv(uint internalPad, uint atlasWidth, uint atlasHeight)
+        {
+            uint side = Math.Max(atlasWidth, atlasHeight);
+            return side > 0 ? internalPad / (float)side : 0f;
+        }
 
         static double[] MeasurePostPackDensities(Vector2[] uv2, int[] tris, Vector3[] positions,
             List<UvShell> shells, out double[] worldAreas)
@@ -1509,7 +1514,8 @@ namespace SashaRX.UnityMeshLab
                     $"xatlas pack '{mesh.name}': req={opts.resolution}, actual={result.atlasWidth}x{result.atlasHeight}, charts={result.chartCount}");
                 result.resolution = pack.resolution;
 
-                ReadSingleRepackOutput(mesh, opts, ref result, tris, positions, shells, faceShellIds);
+                ReadSingleRepackOutput(mesh, opts, ref result, tris, positions, shells, faceShellIds,
+                    PackPaddingInUv(internalPad, result.atlasWidth, result.atlasHeight));
             }
             finally
             {
@@ -1797,7 +1803,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Maps packed chart output back to mesh vertices, applies configured UV corrections and records the single-mesh result.</summary>
         static void ReadSingleRepackOutput(Mesh mesh, RepackOptions opts, ref RepackResult result,
-            int[] tris, Vector3[] positions, List<UvShell> shells, uint[] faceShellIds)
+            int[] tris, Vector3[] positions, List<UvShell> shells, uint[] faceShellIds, float packPadding)
         {
             // ── Get raw output data ──
             int vertCount = mesh.vertexCount;
@@ -1848,8 +1854,7 @@ namespace SashaRX.UnityMeshLab
 
             if (opts.postPackDensityCorrection)
             {
-                ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells, vertChartId, mesh.name, 0d,
-                    PackPaddingInUv(opts, result.resolution > 0 ? result.resolution : result.atlasWidth));
+                ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells, vertChartId, mesh.name, 0d, packPadding);
                 LogPostPackDensity(uv2, tris, positions, shells, mesh.name + " [postCorrection]");
             }
 
@@ -2213,7 +2218,7 @@ namespace SashaRX.UnityMeshLab
                     for (int m = 0; m < meshCount; m++)
                         if (results[m].ok) clearanceUvs[m] = allUv2[m];
                     var jointClearance = new UvChartClearance(clearanceUvs, allTris);
-                    float jointMargin = PackPaddingInUv(opts, resolutionM > 0 ? resolutionM : atlasW);
+                    float jointMargin = PackPaddingInUv(internalPadM, atlasW, atlasH);
                     for (int m = 0; m < meshCount; m++)
                     {
                         if (allUv2[m] == null || !results[m].ok) continue;

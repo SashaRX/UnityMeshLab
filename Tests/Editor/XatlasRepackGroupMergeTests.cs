@@ -530,7 +530,9 @@ namespace SashaRX.UnityMeshLab.Tests
 
             method.Invoke(null, new object[] { uv2, triangles, positions, shells, chartIds, "concave-chart-test" });
 
-            Assert.That(uv2[0].x, Is.GreaterThan(.01f), "the U is still shrunk as far as the square leaves room");
+            // Centroid x 0.5: the full shrink (1/√2) puts the outer edge at 0.146 and crosses
+            // the square, half of it (0.854) at 0.073, a quarter (0.927) at 0.037.
+            Assert.That(uv2[0].x, Is.EqualTo(.0732f).Within(.005f), "the U takes the half shrink the square leaves room for");
             Assert.That(uv2[12], Is.EqualTo(new Vector2(.26f, .5f)), "the square is at the target density and stays");
             for (int u = 0; u < 6; ++u)
                 for (int q = 6; q < 10; ++q)
@@ -560,6 +562,30 @@ namespace SashaRX.UnityMeshLab.Tests
                 new[] { new Vector2(.05f, 0f), new Vector2(.15f, 0f), new Vector2(.05f, .1f) }, .02f));
             Assert.AreEqual(new Vector2(.15f, 0f), uv[1]);
             Assert.That(UvChartClearance.Distance(uv[0], uv[1], uv[2], uv[3], uv[4], uv[5]), Is.EqualTo(.05f).Within(1e-5f));
+        }
+
+        [Test]
+        public void ChartClearance_KeepsAGapAlreadyBelowTheMargin_ButNeverNarrowsIt()
+        {
+            // 0.01 apart with a margin of 0.02: the packer left less than the margin here.
+            var uv = new[]
+            {
+                new Vector2(0f, 0f), new Vector2(.1f, 0f), new Vector2(0f, .1f),
+                new Vector2(.11f, 0f), new Vector2(.21f, 0f), new Vector2(.11f, .1f)
+            };
+            var tris = new[] { 0, 1, 2, 3, 4, 5 };
+            var clearance = new UvChartClearance(uv, tris);
+            var moved = new List<int> { 0, 1, 2 };
+
+            Assert.IsFalse(clearance.TryMove(moved,
+                new[] { new Vector2(.005f, 0f), new Vector2(.105f, 0f), new Vector2(.005f, .1f) }, .02f),
+                "0.01 → 0.005 narrows the gap");
+            Assert.IsTrue(clearance.TryMove(moved,
+                new[] { new Vector2(0f, .01f), new Vector2(.1f, .01f), new Vector2(0f, .11f) }, .02f),
+                "a move along the gap keeps it at 0.01");
+            Assert.IsTrue(clearance.TryMove(moved,
+                new[] { new Vector2(-.005f, .01f), new Vector2(.095f, .01f), new Vector2(-.005f, .11f) }, .02f),
+                "0.01 → 0.015 widens it, still below the margin");
         }
     }
 }
