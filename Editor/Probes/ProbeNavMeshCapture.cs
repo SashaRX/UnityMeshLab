@@ -253,7 +253,7 @@ namespace SashaRX.UnityMeshLab
     // (file_cachedStartup), as the game loads them at start. Walkable nodes only.
     internal static class ProbeAstarCapture
     {
-        private const BindingFlags Members = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+        private const BindingFlags Members = BindingFlags.Public | BindingFlags.Instance;
 
         public static List<ProbeTriangle> Capture(Scene scene, out string source)
         {
