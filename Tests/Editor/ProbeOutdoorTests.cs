@@ -432,6 +432,14 @@ namespace SashaRX.UnityMeshLab.Tests
                     Assert.GreaterOrEqual(Flat(low[i].position, low[j].position), settings.RepairSpacing - 1e-3f);
             Assert.IsTrue(low.Any(probe => probe.reason.Contains("outside")));
             Assert.IsEmpty(ProbeOutdoorPlacement.Repair(surface, null, settings, new List<(int, bool, float)>(), CancellationToken.None));
+
+            // A place whose own pair stands already: the pair goes to the nearest free place of its side, none on it.
+            var one = new List<(int, bool, float)> { failed[1] };
+            var at = ProbeOutdoorPlacement.Repair(surface, null, settings, one, CancellationToken.None)[0].position;
+            var moved = ProbeOutdoorPlacement.Repair(surface, null, settings, one, CancellationToken.None, null, point => (point - at).sqrMagnitude < .01f);
+            Assert.AreEqual(2, moved.Count);
+            Assert.Greater(Flat(moved[0].position, at), .1f);
+            Assert.Less(Flat(moved[0].position, at), 2f);
         }
 
         [Test]
@@ -457,7 +465,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void TheChoiceByTheErrorAddsWhereTheShadowIsMissedAndEndsBetter()
         {
-            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized, PairsPerRound = 20, MaxRounds = 12 };
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized, PairsPerRound = 20, MaxRounds = 12, TargetBadShare = 0f };
             var scene = Ground(out int ground);
             scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
             var surface = Build(scene, settings: settings);
@@ -568,6 +576,13 @@ namespace SashaRX.UnityMeshLab.Tests
                 new[] { (new Vector3(20f, 40f, 20f), "Mast_Test") });
             foreach (string _ in high.Run(shelled)) { }
             Assert.IsTrue(shelled.Where(candidate => candidate.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)).All(candidate => candidate.position.y < 10f));
+
+            // A model parked far under the level is not the player's: left out, no probe goes down to it.
+            var parked = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None,
+                new[] { (new Vector3(20f, -150f, 20f), "Parked_Test") });
+            parked.ReadPlaces();
+            Assert.AreEqual(0, parked.Users);
+            Assert.AreEqual(1, parked.UsersLeftOut.Count);
         }
 
         [TestCase(LightProbeUsage.Off, false)]

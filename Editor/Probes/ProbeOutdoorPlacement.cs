@@ -92,8 +92,11 @@ namespace SashaRX.UnityMeshLab
         // than RepairSpacing to one added before in this call. points: the place each stands over, whether it was outside the
         // probes, and its weight of probes from behind a wall.
         // why: what failed at a place, by its span (null: outside the probes or light from behind a wall, by `outside`).
+        // occupied: whether a probe stands at a point already; a pair goes to the nearest place of its side where none does,
+        // and none at all holds no site.
         public static List<ProbeCandidate> Repair(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
-            IEnumerable<(int span, bool outside, float leak)> points, CancellationToken cancel, Func<int, string> why = null)
+            IEnumerable<(int span, bool outside, float leak)> points, CancellationToken cancel, Func<int, string> why = null,
+            Func<Vector3, bool> occupied = null)
         {
             var columnOf = surface.ColumnOfSpans();
             var added = new List<ProbeCandidate>();
@@ -110,7 +113,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 placed.Clear();
                 string reason = why?.Invoke(point.span) ?? (point.outside ? OutsideReason : LeakReason);
-                PlacePair(surface, geometry, settings, columnOf, point.span, reason, placed);
+                PlacePair(surface, geometry, settings, columnOf, point.span, reason, placed, occupied);
                 var low = placed.FirstOrDefault(candidate => candidate.status == ProbeCandidateStatus.Accepted);
                 if (low == null)
                     continue;
@@ -275,7 +278,7 @@ namespace SashaRX.UnityMeshLab
 
         // One place: the probes go over the free place nearest to it.
         private static void PlacePair(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, int[] columnOf,
-            int span, string what, List<ProbeCandidate> candidates)
+            int span, string what, List<ProbeCandidate> candidates, Func<Vector3, bool> occupied = null)
         {
             ProbeCandidate lowOnly = null, highBlocked = null, lowBlocked = null;
             foreach (int index in Around(surface, columnOf, span, settings))
@@ -283,6 +286,8 @@ namespace SashaRX.UnityMeshLab
                 var place = surface.Spans[index];
                 var ground = Position(surface, columnOf, index);
                 float room = place.ceiling - place.floor - settings.MinClearance;
+                if (occupied != null && occupied(ground + Vector3.up * Mathf.Min(settings.LowHeight, room)))
+                    continue;
                 var low = Make(ground + Vector3.up * Mathf.Min(settings.LowHeight, room), ProbeCandidatePurpose.OutdoorLow,
                     what + ", low over the ground", geometry, settings);
                 if (low.status == ProbeCandidateStatus.Rejected)
