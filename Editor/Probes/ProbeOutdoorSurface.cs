@@ -64,6 +64,16 @@ namespace SashaRX.UnityMeshLab
         public float SunReach = 300f;
         // The scene's geometry is read this far past the region towards the sun, for what throws its shadow in.
         public float SunFetch = 120f;
+
+        // The check, as for the rooms (ProbeLayout.MeasureAt): points over the open ground every MeasureStep metres on the
+        // world's multiples, MeasureHeight over it (where a player's body takes its light), measured against these probes and
+        // the rooms' around them. Is each inside the probes' tetrahedra, and how much of its light comes from probes behind a
+        // wall?
+        public float MeasureStep = 2f;
+        public float MeasureHeight = 1f;
+        // Rounds of probes added at the points that fail, no two of one round closer than RepairSpacing. 0: measured only.
+        public int RepairRounds = 3;
+        public float RepairSpacing = 3f;
         // A place a model stands on gives its probes to the nearest free place within this.
         public float PlaceReach = 1f;
 
@@ -218,6 +228,48 @@ namespace SashaRX.UnityMeshLab
         {
             int x = column % SizeX, z = column / SizeX;
             return x == 0 || z == 0 || x == SizeX - 1 || z == SizeZ - 1;
+        }
+
+        // The points the open space is measured at: one column in each square of MeasureStep metres on the world's multiples,
+        // picked by a hash of the square (so the points, and the probes the check adds at them, stand in no rows), over each
+        // open place of it, MeasureHeight up or half way to what is overhead. With the place each stands over.
+        public List<(Vector3 point, int span)> MeasurePoints(ProbeOutdoorSettings settings)
+        {
+            int step = Mathf.Max(1, Mathf.RoundToInt(settings.MeasureStep / ColumnSize));
+            var points = new List<(Vector3, int)>();
+            for (int column = 0; column < ColumnCount; column++)
+            {
+                var center = ColumnCenter(column);
+                int x = Mathf.RoundToInt(center.x / ColumnSize), z = Mathf.RoundToInt(center.z / ColumnSize);
+                uint square = Hash(FloorDiv(x, step), FloorDiv(z, step));
+                if (Modulo(x, step) != (int)(square % (uint)step) || Modulo(z, step) != (int)(square / (uint)step % (uint)step))
+                    continue;
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                {
+                    if (!Open(Spans[i]))
+                        continue;
+                    center.y = Spans[i].floor + Mathf.Min(settings.MeasureHeight, (Spans[i].ceiling - Spans[i].floor) * .5f);
+                    points.Add((center, i));
+                }
+            }
+            return points;
+        }
+
+        private static int Modulo(int value, int step) => (value % step + step) % step;
+
+        private static int FloorDiv(int value, int step) => (value - Modulo(value, step)) / step;
+
+        private static uint Hash(int x, int z)
+        {
+            unchecked
+            {
+                uint h = (uint)x * 73856093u ^ (uint)z * 19349663u;
+                h ^= h >> 16;
+                h *= 0x7FEB352Du;
+                h ^= h >> 15;
+                h *= 0x846CA68Bu;
+                return h ^ (h >> 16);
+            }
         }
 
         public int[] ColumnOfSpans()

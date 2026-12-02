@@ -393,6 +393,46 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheOpenSpaceIsMeasuredEveryTwoMetresAtTheHeightOfABody()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            // A slab 1.5 m up over x, z 30..34: under it the point goes half way up.
+            scene.Box(new Vector3(30f, 1.8f, 30f), new Vector3(34f, 2f, 34f), ground);
+            var surface = Build(scene, settings: settings);
+            var points = surface.MeasurePoints(settings);
+            // One point in each square of 2 m, at a column picked by the square, so they stand in no rows.
+            var squares = points.Where(point => point.point.y < 1.5f).GroupBy(point => (Mathf.FloorToInt(point.point.x / settings.MeasureStep + 1e-3f),
+                Mathf.FloorToInt(point.point.z / settings.MeasureStep + 1e-3f))).ToList();
+            Assert.IsTrue(squares.All(square => square.Count() == 1));
+            Assert.Greater(points.Select(point => Mathf.Repeat(point.point.x + .01f, settings.MeasureStep)).Select(offset => Mathf.RoundToInt(offset * 10f)).Distinct().Count(), 2);
+            Assert.IsTrue(points.Any(point => Mathf.Abs(point.point.y - settings.MeasureHeight) < 1e-3f));
+            Assert.IsTrue(points.Any(point => point.point.x > 29.9f && point.point.x < 34.1f && point.point.z > 29.9f && point.point.z < 34.1f
+                && Mathf.Abs(point.point.y - .9f) < 1e-3f), "under the slab, half way up");
+            Assert.IsTrue(points.All(point => ProbeOutdoorSurface.Open(surface.Spans[point.span])));
+        }
+
+        [Test]
+        public void TheCheckAddsAPairAtEachFailedPlaceNoTwoClose()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var surface = Build(Ground(out _), settings: settings);
+            surface.MarkCover(null, settings, CancellationToken.None);
+            var points = surface.MeasurePoints(settings);
+            // Every place fails, the outside ones first.
+            var failed = points.Select((point, i) => (point.span, outside: i % 7 == 0, leak: .5f)).ToList();
+            var added = ProbeOutdoorPlacement.Repair(surface, null, settings, failed, CancellationToken.None);
+            var low = added.Where(probe => probe.purpose == ProbeCandidatePurpose.OutdoorLow).ToList();
+            Assert.AreEqual(low.Count * 2, added.Count, "a pair each");
+            Assert.IsTrue(added.All(probe => probe.reason.StartsWith(ProbeOutdoorPlacement.RepairPrefix)));
+            for (int i = 0; i < low.Count; i++)
+                for (int j = i + 1; j < low.Count; j++)
+                    Assert.GreaterOrEqual(Flat(low[i].position, low[j].position), settings.RepairSpacing - 1e-3f);
+            Assert.IsTrue(low.Any(probe => probe.reason.Contains("outside")));
+            Assert.IsEmpty(ProbeOutdoorPlacement.Repair(surface, null, settings, new List<(int, bool, float)>(), CancellationToken.None));
+        }
+
+        [Test]
         public void SunRaysSpreadOverItsDisc()
         {
             var toSun = new Vector3(0f, 1f, 1f).normalized;

@@ -186,8 +186,13 @@ namespace SashaRX.UnityMeshLab.Tests
                 inside.Expand(.01f);
                 Assert.IsFalse(accepted.Any(candidate => inside.Contains(candidate.position)));
                 float ground = World.MultiplyPoint3x4(Vector3.zero).y;
-                Assert.That(accepted.Count(candidate => candidate.position.y < ground + 3f), Is.InRange(12, 70));
+                Assert.That(accepted.Count(candidate => candidate.position.y < ground + 3f), Is.InRange(12, 120));
                 Assert.IsNotEmpty(result.Edges);
+                // Checked as the rooms are: places 1 m over the ground every 2 m, none left outside the probes after the repairs.
+                Assert.Greater(result.Layout.Points.Count, 200);
+                Assert.IsTrue(result.Layout.Points.All(point => point.zone == "Open space"));
+                Assert.AreEqual(0, result.Layout.Outside, string.Join("; ", result.Layout.Notes));
+                Assert.IsTrue(result.Layout.Notes.Any(note => note.StartsWith("Checked at")));
                 Assert.IsNotEmpty(result.Layout.Notes);
                 Assert.IsNotNull(ProbeResultSummary.Unchecked(result));
                 // The report and the numbers word a result without rooms.
@@ -262,9 +267,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 StringAssert.Contains("selected", scope.From);
                 Assert.IsEmpty(scope.InteriorNames);
                 Assert.AreEqual(hut.size.x, scope.Region.size.x, .01f);
-                // The hut's roof is the only ground of the region, 6 m wide: one place on it gets its probes.
-                Assert.AreEqual(2, run.Result.Accepted.Count());
-                Assert.IsTrue(run.Result.Layout.Notes.Any(note => note.StartsWith("Only 2 probes")), "too few for links, and said so");
+                // The hut's roof is the only ground of the region, 6 m wide: one place gets its pair, and the check, finding the
+                // roof outside two probes, adds pairs until it is inside them.
+                Assert.GreaterOrEqual(run.Result.Accepted.Count(), 8);
+                Assert.AreEqual(0, run.Result.Layout.Outside);
                 Assert.IsTrue(run.Result.Accepted.All(candidate => candidate.position.y > hut.max.y));
             }
         }

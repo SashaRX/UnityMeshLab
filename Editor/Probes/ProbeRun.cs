@@ -177,6 +177,7 @@ namespace SashaRX.UnityMeshLab
         private readonly System.Diagnostics.Stopwatch _watch = new System.Diagnostics.Stopwatch();
         // An open-space run: its settings and the objects whose colliders make the region (none: the scene outside the rooms).
         private ProbeOutdoorSettings _outdoor;
+        private Vector3[] _roomProbes = Array.Empty<Vector3>();
         private Transform[] _within;
         private IEnumerator<string> _steps;
         private bool _locked;
@@ -194,13 +195,15 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The open space of a scene instead of its rooms. within: the objects whose colliders make the region; none or null:
-        // every collider outside the rooms.
+        // every collider outside the rooms. rooms: the probes of the rooms around (the draft's), measured with the open space's
+        // as Unity will join them; null: none.
         public static ProbeRun Outdoor(Scene scene, ProbeSceneRules rules, ProbeOutdoorSettings settings, IEnumerable<Transform> within,
-            ProbeLayout.Tetrahedralizer tetrahedralize) =>
+            ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms = null) =>
             new ProbeRun(scene, rules, new ProbeRunSettings(), Array.Empty<string>(), tetrahedralize)
             {
                 _outdoor = settings.Copy(),
                 _within = within != null ? within.ToArray() : Array.Empty<Transform>(),
+                _roomProbes = rooms != null ? rooms.Distinct().ToArray() : Array.Empty<Vector3>(),
             };
 
         // Null once the run is over, whatever the worker wrote last.
@@ -238,7 +241,7 @@ namespace SashaRX.UnityMeshLab
         };
         private static readonly (string stage, float share)[] OpenSpaceStages =
         {
-            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("probes where", .7f), ("links", .9f),
+            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("probes where", .7f), ("checking", .8f), ("links", .9f),
         };
 
         internal static float StageShare(string stage, bool openSpace)
@@ -449,12 +452,17 @@ namespace SashaRX.UnityMeshLab
             while (!work.IsCompleted)
                 yield return null;
             var found = work.GetAwaiter().GetResult();
+            var measured = new ProbeLayoutReport();
+            foreach (string step in MeasureOutdoor(found.surface, found.geometry, snapshot.Sources, settings, found.candidates, measured))
+                yield return step;
+            found.placed.Repaired = found.candidates.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted
+                && candidate.reason.StartsWith(ProbeOutdoorPlacement.RepairPrefix, StringComparison.Ordinal));
 
             yield return "links between the probes";
             token.ThrowIfCancellationRequested();
             var layout = new ProbeLayoutReport();
             layout.Notes.Add($"Open space: the region is the box around {scope.From}, {scope.Region.size.x:0} × {scope.Region.size.z:0} m. "
-                + "No lattice: probes where the light changes, along the rim of the ground and sparse between; coverage and light from behind a wall are not checked.");
+                + "No lattice: probes where the light changes, along the rim of the ground and sparse between, then where the check finds a place outside them or lit from behind a wall.");
             if (scope.InteriorNames.Count > 0)
                 layout.Notes.Add($"Rooms left to the interior calculation, no probes in their boxes: {scope.InteriorNames.Count}.");
             if (built)
@@ -464,6 +472,12 @@ namespace SashaRX.UnityMeshLab
             layout.Notes.AddRange(found.surface.Notes);
             layout.Notes.Add(sun);
             layout.Notes.Add(PlacedNote(found.placed, settings));
+            layout.Notes.AddRange(measured.Notes);
+            layout.Points = measured.Points;
+            layout.Outside = measured.Outside;
+            layout.Leaking = measured.Leaking;
+            layout.MaxLeak = measured.MaxLeak;
+            layout.MeanLeak = measured.MeanLeak;
             if (colliders.Skipped > 0)
                 layout.Notes.Add($"Colliders of a kind that is not read (terrain, wheel): {colliders.Skipped}. Ground made of them is missing here.");
             var accepted = found.candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToArray();
@@ -541,7 +555,57 @@ namespace SashaRX.UnityMeshLab
                 ? $"Probes where the light changes, about {settings.EdgeSpacing:0.#} m apart on each side: {placed.CoverEdges} at the edge of what is overhead, "
                     + $"{placed.SunEdges} at the edge of the sun's shadow, {placed.Entrances} by the ways into rooms. "
                 : "The light's changes not looked for. ")
-            + $"At most {settings.MaxSpacing:0.#} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between.";
+            + $"At most {settings.MaxSpacing:0.#} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between."
+            + (placed.Repaired > 0 ? $" Added by the check: {placed.Repaired}." : "");
+
+        // The check of the open space, as for the rooms: its points against the open space's probes and the rooms' around them,
+        // tetrahedralized together as Unity will. A pair is added at the points that fail, and the check is made again, for
+        // RepairRounds rounds. The last measure goes into `report`; candidates gets the probes added.
+        private IEnumerable<string> MeasureOutdoor(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
+            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, ProbeLayoutReport report)
+        {
+            if (geometry == null)
+            {
+                report.Notes.Add("Nothing seen in the region but colliders: the open space is not checked.");
+                yield break;
+            }
+            // A place inside a model (the floor a ray finds within a solid, a crate the colliders do not know of) is no place
+            // of the player's.
+            var places = surface.MeasurePoints(settings).Where(place => geometry.IsFree(place.point, settings.MinClearance)).ToList();
+            var points = places.Select(place => new ProbeUsePoint { position = place.point, zone = OutdoorZone }).ToList();
+            var rooms = _roomProbes.Select(position => new ProbeCandidate { position = position, status = ProbeCandidateStatus.Context, purpose = ProbeCandidatePurpose.Manual }).ToList();
+            var layoutSettings = new ProbeLayoutSettings { HullBucket = Mathf.Max(1f, settings.MaxSpacing * .5f) };
+            ProbeLayoutReport measured = null;
+            int first = 0, firstLeaking = 0;
+            for (int round = 0; ; round++)
+            {
+                yield return round == 0 ? "checking where the player stands" : $"checking again, round {round + 1}";
+                measured = ProbeLayout.MeasureAt(points, geometry, sources, Array.Empty<string>(), candidates.Concat(rooms).ToList(), layoutSettings, _tetrahedralize);
+                if (round == 0)
+                {
+                    first = measured.Outside;
+                    firstLeaking = measured.Leaking;
+                }
+                if (round >= settings.RepairRounds || measured.Outside + measured.Leaking == 0)
+                    break;
+                var failed = measured.Points.Select((point, i) => (span: places[i].span, outside: !point.inside, point.leak))
+                    .Where(point => point.outside || point.leak > layoutSettings.LeakThreshold).ToList();
+                var added = ProbeOutdoorPlacement.Repair(surface, geometry, settings, failed, _cancel.Token);
+                if (added.Count == 0)
+                    break;
+                candidates.AddRange(added);
+            }
+            report.Points = measured.Points;
+            report.Outside = measured.Outside;
+            report.Leaking = measured.Leaking;
+            report.MaxLeak = measured.MaxLeak;
+            report.MeanLeak = measured.MeanLeak;
+            report.Notes.Add($"Checked at {points.Count} places {settings.MeasureHeight:0.#} m over the ground every {settings.MeasureStep:0.#} m, with "
+                + $"{rooms.Count} probes of the rooms around: outside the probes {first} → {measured.Outside}, light from behind a wall over "
+                + $"{layoutSettings.LeakThreshold:0.##} {firstLeaking} → {measured.Leaking} (mean {measured.MeanLeak:0.000}, worst {measured.MaxLeak:0.00}).");
+        }
+
+        private const string OutdoorZone = "Open space";
 
         // What a run reads from the scene: the zones' region, the geometry and the colliders in it.
         private sealed class Captured
