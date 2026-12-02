@@ -1,5 +1,58 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Transfer of a decimated panel's narrow side — 2026-12-02
+
+Base `36024015` includes #461, #464, #465 and #466. A one-metre panel has a
+separate lip with its own lightmap chart. The target loses its middle edge,
+moves the seam 21 mm inboard and retains a 20 mm side. LOD1 has two side
+triangles. LOD2 retains one and receives LOD1's hints. With the 4 mm source
+lip, the LOD1 face normals have dot products of 0.050 against the panel and
+0.999 against the lip. The mean squared vertex-to-surface distances are
+0.000200 and 0.000549 m² respectively. The panel wins the original distance
+score. The strip UV0 is outside its triangles. Bounded interpolation spans
+the panel corner for a diagonal trim and collapses onto one edge for a
+straight trim.
+
+A nearly perpendicular winner gives way to the closest normal-compatible
+candidate only when its area normal faces the strip, its sampled surface is
+within twice the winner's distance, and its UV triangles cover the target's
+vertices and sampled interiors where the winner misses the interiors. A hint
+for the discarded source cannot reinstate it. On a one-face island the
+Laplacian pass lacks an adjacent face to corroborate a displaced corner.
+On the 4 mm fixture it moved the inherited UV by 0.236 after correct matching.
+The pass now leaves that isolated triangle in place.
+
+Managed transfer on identical inputs, before → after. Pixels are distinct
+1024² texel centres covered by both charts. The aspect ratio is the maximum
+UV Jacobian anisotropy of the side triangles.
+
+| Source lip / trim | LOD | Cross-shell pairs | Pixels | UV-degenerate faces | Max side anisotropy |
+|---|---:|---:|---:|---:|---:|
+| 20 mm / diagonal | 1 | 4 → 0 | 16 → 0 | 0 → 0 | 13.12 → 1.001 |
+| 20 mm / diagonal | 2 | 0 → 0 | 0 → 0 | 0 → 0 | 1.001 → 1.001 |
+| 4 mm / diagonal | 1 | 4 → 0 | 16 → 0 | 0 → 0 | 13.12 → 5.007 |
+| 4 mm / diagonal | 2 | 2 → 0 | 4 → 0 | 0 → 0 | 13.12 → 5.007 |
+| 4 mm / straight | 1 | 0 → 0 | 0 → 0 | 2 → 0 | singular → 5.006 |
+| 4 mm / straight | 2 | 0 → 0 | 0 → 0 | 1 → 0 | singular → 5.006 |
+
+The panel UV2 are bit-identical before and after. Every used corner of the
+fixed strip is within 0.00000060 UV of its donor coordinate. Sampling a 4 mm
+chart across 20 mm compresses the transverse axis fivefold. It still rates
+`Poor` under the existing quality check. A distant lip and a lip with
+overlapping UV0 bounds but disjoint UV triangles keep the geometric match.
+
+Separate real-mesh control on the public BoomBox glTF, with locally simplified
+LODs (6036 → 3017 / 1509 faces). Both builds had byte-identical output UV2 at
+each LOD, for both a repack of the authored UV islands and a fresh xatlas
+unwrap. The packed-island run already had 9 / 11 degenerate triangles.
+GarageDoor_B and Ventilation_Cabinet_A inputs were unavailable for replay.
+
+Six new NUnit cases passed on .NET 8 using in-memory Unity Mesh accessors.
+Across 43 targeted cases, 38 passed on the base and 42 with the fix. The same
+existing rescore test expected initial donor 0 and got 1 in both builds
+(`OverlappingGeometricDonorCanRescoreWithoutReplacingSurfaceDistanceWithCentroidDistance`).
+Native Unity EditMode execution is pending.
+
 ## Transfer: a claimed cross-LOD hint is not shared — 2026-12-02
 
 GarageDoor_B Frame LOD2 (v1.2.166 defaults) stacked pairs of one-face shells
