@@ -433,6 +433,33 @@ namespace SashaRX.UnityMeshLab.Tests
             return gap;
         }
 
+        [Test]
+        public void PanelMirroredInUv0_IsUnfoldedSoNoTexelServesBothHalves()
+        {
+            // Ventilation_Cabinet_Support_A's top plate: four faces fanned about its middle,
+            // mirrored in UV0 there. Neither half is stretched, so it was never unwrapped
+            // again and its halves shared every lightmap texel.
+            var positions = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(.8f, 0, 0), new Vector3(.8f, .05f, 0),
+                new Vector3(0, .05f, 0), new Vector3(-.8f, .05f, 0), new Vector3(-.8f, 0, 0)
+            };
+            var triangles = new[] { 0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5 };
+            var mirrored = positions.Select(p => new Vector2(.2f + .8f * Mathf.Abs(p.x), .5f + .8f * p.y)).ToArray();
+            var shells = UvShellExtractor.Extract(mirrored, triangles);
+            Assert.That(shells.Count, Is.EqualTo(1));
+            Dictionary<int, Vector2> Layout(float[] flat) => Enumerable.Range(0, positions.Length).ToDictionary(i => i, i => ReadUv(flat, i));
+            var uv = Flatten(mirrored);
+            Assert.That(TransferCandidateQuality.Measure(shells[0], triangles, positions, Layout(uv)).overlapPairs,
+                Is.GreaterThan(0), "the halves start on one rectangle");
+
+            XatlasRepack.ReparameterizeStretchedShells(RepackOptions.Default, shells, triangles, positions, uv);
+
+            var unfolded = TransferCandidateQuality.Measure(shells[0], triangles, positions, Layout(uv));
+            Assert.That(unfolded.overlapPairs, Is.Zero, "each half has texels of its own");
+            Assert.That(unfolded.worstAnisotropy, Is.LessThan(1.5), "unfolding stretches neither half");
+        }
+
         [TestCase(1f, 1f, 1f, false, 0f)]
         [TestCase(.001f, .001f, .001f, false, 0f)]
         [TestCase(1f, 2f, 4f, false, 0f)]
