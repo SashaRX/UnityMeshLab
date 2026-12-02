@@ -255,7 +255,7 @@ namespace SashaRX.UnityMeshLab
             var type = AppDomain.CurrentDomain.GetAssemblies().Select(assembly => assembly.GetType("AstarPath", false)).FirstOrDefault(found => found != null);
             if (type == null)
                 return result;
-            var astar = UnityEngine.Object.FindObjectsByType(type, FindObjectsInactive.Exclude, FindObjectsSortMode.None).OfType<Component>()
+            var astar = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren(type, false))
                 .FirstOrDefault(component => component.gameObject.scene == scene);
             var data = astar != null ? Member(astar, "data") : null;
             if (data == null)
