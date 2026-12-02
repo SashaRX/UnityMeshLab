@@ -168,10 +168,15 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        /// <summary>Distance between two UV triangles: zero when they overlap or touch.</summary>
+        /// <summary>
+        /// Distance between two UV triangles. Triangles that meet give zero when they only
+        /// touch and minus the depth of their overlap otherwise, so a touch that a move
+        /// turns into an overlap is a narrowing like any other.
+        /// </summary>
         internal static float Distance(Vector2 a, Vector2 b, Vector2 c, Vector2 p, Vector2 q, Vector2 r)
         {
-            if (!Separated(a, b, c, p, q, r)) return 0f;
+            float depth = Penetration(a, b, c, p, q, r);
+            if (depth >= 0f) return -depth;
             // Two disjoint convex polygons are closest at a vertex of one and an edge of the other.
             float d = float.PositiveInfinity;
             d = Math.Min(d, PointToTriangleEdges(a, p, q, r));
@@ -194,20 +199,32 @@ namespace SashaRX.UnityMeshLab
             return (a + ab * t - p).sqrMagnitude;
         }
 
-        // Separating axes: the six edge normals. Degenerate (zero-length) edges give no axis.
-        static bool Separated(Vector2 a, Vector2 b, Vector2 c, Vector2 p, Vector2 q, Vector2 r)
-            => SeparatedBy(b - a, a, b, c, p, q, r) || SeparatedBy(c - b, a, b, c, p, q, r) || SeparatedBy(a - c, a, b, c, p, q, r)
-            || SeparatedBy(q - p, a, b, c, p, q, r) || SeparatedBy(r - q, a, b, c, p, q, r) || SeparatedBy(p - r, a, b, c, p, q, r)
-            || SeparatedBy(Vector2.right, a, b, c, p, q, r) || SeparatedBy(Vector2.up, a, b, c, p, q, r);
+        // The least overlap of the triangles' projections over the separating axes (the six
+        // edge normals and the two UV axes): negative when an axis separates them, zero when
+        // they touch, else how deep they overlap. A zero-length edge gives no axis.
+        static float Penetration(Vector2 a, Vector2 b, Vector2 c, Vector2 p, Vector2 q, Vector2 r)
+        {
+            float depth = OverlapAcross(Vector2.right, a, b, c, p, q, r);
+            depth = Math.Min(depth, OverlapAcross(Vector2.up, a, b, c, p, q, r));
+            depth = Math.Min(depth, OverlapAcross(b - a, a, b, c, p, q, r));
+            depth = Math.Min(depth, OverlapAcross(c - b, a, b, c, p, q, r));
+            depth = Math.Min(depth, OverlapAcross(a - c, a, b, c, p, q, r));
+            depth = Math.Min(depth, OverlapAcross(q - p, a, b, c, p, q, r));
+            depth = Math.Min(depth, OverlapAcross(r - q, a, b, c, p, q, r));
+            return Math.Min(depth, OverlapAcross(p - r, a, b, c, p, q, r));
+        }
 
-        static bool SeparatedBy(Vector2 edge, Vector2 a, Vector2 b, Vector2 c, Vector2 p, Vector2 q, Vector2 r)
+        // The overlap of the projections on the unit normal of the edge, negative when they are apart
+        static float OverlapAcross(Vector2 edge, Vector2 a, Vector2 b, Vector2 c, Vector2 p, Vector2 q, Vector2 r)
         {
             var axis = Perpendicular(edge);
-            if (axis.sqrMagnitude < 1e-20f) return false;
+            float length = axis.magnitude;
+            if (length < 1e-10f) return float.PositiveInfinity;
+            axis /= length;
             float a0 = Vector2.Dot(axis, a), a1 = Vector2.Dot(axis, b), a2 = Vector2.Dot(axis, c);
             float b0 = Vector2.Dot(axis, p), b1 = Vector2.Dot(axis, q), b2 = Vector2.Dot(axis, r);
-            return Math.Max(a0, Math.Max(a1, a2)) < Math.Min(b0, Math.Min(b1, b2))
-                || Math.Max(b0, Math.Max(b1, b2)) < Math.Min(a0, Math.Min(a1, a2));
+            return Math.Min(Math.Max(a0, Math.Max(a1, a2)), Math.Max(b0, Math.Max(b1, b2)))
+                - Math.Max(Math.Min(a0, Math.Min(a1, a2)), Math.Min(b0, Math.Min(b1, b2)));
         }
 
         void Corners(int g, out Vector2 a, out Vector2 b, out Vector2 c, out int layer, out int f)

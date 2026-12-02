@@ -587,5 +587,27 @@ namespace SashaRX.UnityMeshLab.Tests
                 new[] { new Vector2(-.005f, .01f), new Vector2(.095f, .01f), new Vector2(-.005f, .11f) }, .02f),
                 "0.01 → 0.015 widens it, still below the margin");
         }
+
+        [Test]
+        public void ChartClearance_KeepsTouchingChartsFromOverlapping()
+        {
+            // Packed with no padding, two charts may touch: the distance is zero before the move.
+            var uv = new[]
+            {
+                new Vector2(0f, 0f), new Vector2(.1f, 0f), new Vector2(0f, .1f),
+                new Vector2(.1f, 0f), new Vector2(.2f, 0f), new Vector2(.1f, .1f)
+            };
+            var tris = new[] { 0, 1, 2, 3, 4, 5 };
+            var clearance = new UvChartClearance(uv, tris);
+            var moved = new List<int> { 0, 1, 2 };
+
+            Assert.That(UvChartClearance.Distance(uv[0], uv[1], uv[2], uv[3], uv[4], uv[5]), Is.EqualTo(0f).Within(1e-6f));
+            Assert.IsFalse(clearance.TryMove(moved,
+                new[] { new Vector2(.02f, 0f), new Vector2(.12f, 0f), new Vector2(.02f, .1f) }, 0f),
+                "pushing the touching chart 0.02 into its neighbour overlaps them");
+            Assert.IsTrue(clearance.TryMove(moved,
+                new[] { new Vector2(-.01f, 0f), new Vector2(.09f, 0f), new Vector2(-.01f, .1f) }, 0f),
+                "moving it away is a widening");
+        }
     }
 }
