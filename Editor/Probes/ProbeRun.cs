@@ -245,7 +245,7 @@ namespace SashaRX.UnityMeshLab
         };
         private static readonly (string stage, float share)[] OpenSpaceStages =
         {
-            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("probes where", .7f), ("measuring the light", .75f), ("laying the shell", .76f), ("checking", .78f), ("adding probes", .82f), ("taking out", .88f), ("links", .9f),
+            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("the kinds", .65f), ("probes where", .7f), ("measuring the light", .75f), ("laying the shell", .76f), ("checking", .78f), ("adding probes", .82f), ("taking out", .88f), ("links", .9f),
         };
 
         internal static float StageShare(string stage, bool openSpace)
@@ -452,6 +452,8 @@ namespace SashaRX.UnityMeshLab
                 surface.MarkCover(geometry, settings, token);
                 _stage = "the sun's shadow";
                 surface.MarkSun(geometry, snapshot.Sources, settings, token);
+                _stage = "the kinds of places";
+                surface.Classify(geometry, snapshot.Sources, settings, token);
                 _stage = "probes where the light changes";
                 // Optimized: a sparse start (the rim and the open ground), the light's changes are found by the error.
                 // Without geometry nothing is measured: the probes where the light changes stay.
@@ -604,6 +606,9 @@ namespace SashaRX.UnityMeshLab
             report.MaxLeak = optimizer.Places.Count > 0 ? optimizer.Places.Max(place => place.leak) : 0f;
             report.MeanLeak = optimizer.Places.Count > 0 ? optimizer.Places.Average(place => place.leak) : 0f;
             report.Notes.Add(OptimizerNote(optimizer, settings, _roomProbes.Length));
+            string kinds = KindsNote(optimizer);
+            if (kinds != null)
+                report.Notes.Add(kinds);
         }
 
         // Off and CustomProvided (its own SH) take nothing from the scene's probes.
@@ -681,6 +686,29 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < 8; i++)
                 box.Encapsulate(transform.TransformPoint(volume.originCustom + new Vector3((i & 1) == 0 ? -half.x : half.x, (i & 2) == 0 ? -half.y : half.y, (i & 4) == 0 ? -half.z : half.z)));
             return box;
+        }
+
+        // The places by kind (ProbePlaceKind): how many, and how many of them fail.
+        internal static string KindsNote(ProbeOutdoorOptimizer optimizer)
+        {
+            var places = optimizer.Places.Where(place => place.span >= 0 && place.user == null).ToList();
+            if (places.Count == 0)
+                return null;
+            var parts = places.GroupBy(place => optimizer.Surface.Spans[place.span].kind).OrderBy(group => group.Key)
+                .Select(group => $"{KindName(group.Key)} {group.Count()} ({group.Count(place => place.score > 1f)} failing)");
+            return "The places by kind: " + string.Join(", ", parts) + ".";
+        }
+
+        internal static string KindName(ProbePlaceKind kind)
+        {
+            switch (kind)
+            {
+                case ProbePlaceKind.CoveredStreet: return "covered street";
+                case ProbePlaceKind.Room: return "room by its walls";
+                case ProbePlaceKind.RaisedStreet: return "raised street";
+                case ProbePlaceKind.Roof: return "roof";
+                default: return "street";
+            }
         }
 
         internal static string OptimizerNote(ProbeOutdoorOptimizer optimizer, ProbeOutdoorSettings settings, int rooms)
