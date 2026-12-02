@@ -556,6 +556,16 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(0, optimizer.UsersOutside, "inside after the check");
             Assert.IsTrue(candidates.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.reason.Contains("Sign_Test was outside the probes")));
             Assert.AreEqual(optimizer.Places.Count - 1, optimizer.Curve[optimizer.Curve.Count - 1].Places, "the ground's counts leave it out");
+            Assert.AreEqual(0, optimizer.Curve[optimizer.Curve.Count - 1].UsersOutside);
+
+            // A sign far up does not lift the whole shell: its top is taken from the ground's places.
+            var shelled = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _);
+            var withShell = settings.Copy();
+            withShell.Envelope = true;
+            var high = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, withShell, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None,
+                new[] { (new Vector3(20f, 40f, 20f), "Mast_Test") });
+            foreach (string _ in high.Run(shelled)) { }
+            Assert.IsTrue(shelled.Where(candidate => candidate.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)).All(candidate => candidate.position.y < 10f));
         }
 
         [Test]
