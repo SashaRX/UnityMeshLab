@@ -30,12 +30,19 @@ namespace SashaRX.UnityMeshLab
 
         // The level's own NavMesh, all of it: Unity's baked one, else the navmesh graphs of the A* Pathfinding Project (a level
         // whose bots walk with it has no Unity NavMesh). Empty when it has neither. source: what it was read from, in words.
+        // Unity's NavMesh is of every open scene together: with other scenes open, the scene's own A* graph comes first.
         public static List<ProbeTriangle> CaptureLevel(Scene scene, out string source)
         {
+            if (SceneManager.sceneCount > 1)
+            {
+                var astar = ProbeAstarCapture.Capture(scene, out source);
+                if (astar.Count > 0)
+                    return astar;
+            }
             var unity = Capture(new Bounds(Vector3.zero, Vector3.one * 1e7f));
             if (unity.Count > 0)
             {
-                source = "Unity's baked NavMesh";
+                source = SceneManager.sceneCount > 1 ? "Unity's baked NavMesh of the open scenes" : "Unity's baked NavMesh";
                 return unity;
             }
             return ProbeAstarCapture.Capture(scene, out source);
@@ -252,7 +259,9 @@ namespace SashaRX.UnityMeshLab
         {
             source = null;
             var result = new List<ProbeTriangle>();
-            var type = AppDomain.CurrentDomain.GetAssemblies().Select(assembly => assembly.GetType("AstarPath", false)).FirstOrDefault(found => found != null);
+            // AstarPath is global in A* 4 and 5; a version that puts it under Pathfinding is found too.
+            var type = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(assembly => assembly.GetType("AstarPath", false) ?? assembly.GetType("Pathfinding.AstarPath", false)).FirstOrDefault(found => found != null);
             if (type == null)
                 return result;
             var astar = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren(type, false))

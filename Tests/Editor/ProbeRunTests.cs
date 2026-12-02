@@ -194,7 +194,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(0, result.Layout.Outside, string.Join("; ", result.Layout.Notes));
                 Assert.IsTrue(result.Layout.Notes.Any(note => note.StartsWith("Checked at")));
                 Assert.IsNotEmpty(result.Layout.Notes);
-                Assert.IsNotNull(ProbeResultSummary.Unchecked(result));
+                StringAssert.StartsWith("Open space: checked only", ProbeResultSummary.Unchecked(result));
+                // Measured nowhere: said as not checked, not as checked at a height and a step.
+                var unmeasured = new ProbeRunResult { Outdoor = new ProbeOutdoorRun { Settings = new ProbeOutdoorSettings() }, Layout = new ProbeLayoutReport() };
+                StringAssert.StartsWith("Open space: not checked", ProbeResultSummary.Unchecked(unmeasured));
                 // The report and the numbers word a result without rooms.
                 Assert.IsTrue(ProbeRunReport.Lines(result, null).Any(line => line.StartsWith("open space")));
                 Assert.IsTrue(ProbeDebugView.Stats(result).Any(line => line.StartsWith("Columns")));
