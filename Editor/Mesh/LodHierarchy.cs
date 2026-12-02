@@ -362,63 +362,88 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Whether the model has a MeshCollider that can collide: one with a mesh on the root,
-        /// or an enabled one with a mesh on an active collision node.
+        /// Whether the model has a collider that can collide: a MeshCollider with a mesh or a
+        /// solid BoxCollider on the root, or an enabled one on an active collision node (a
+        /// hull that is a box collides as a BoxCollider).
         /// </summary>
         internal static bool HasCollisionCollider(GameObject root)
             => root != null && ((root.TryGetComponent(out MeshCollider own) && own.sharedMesh != null)
-                || MeshHygieneUtility.FindCollisionObjects(root.transform).Any(o =>
-                    o.activeInHierarchy && o.TryGetComponent(out MeshCollider c) && c.enabled && c.sharedMesh != null));
+                || root.GetComponents<BoxCollider>().Any(b => !b.isTrigger)
+                || MeshHygieneUtility.FindCollisionObjects(root.transform).Any(o => o.activeInHierarchy
+                    && ((o.TryGetComponent(out MeshCollider c) && c.enabled && c.sharedMesh != null)
+                        || o.GetComponents<BoxCollider>().Any(b => b.enabled && !b.isTrigger))));
 
         /// <summary>
         /// Gives the first collision child that carries a mesh a MeshCollider over it and
         /// disables that child's renderer: on the root when the child sits at the root's
         /// placement, else on the child itself, where its mesh lies (activated when it alone
-        /// is inactive; skipped, with a warning, under an inactive node). Null when the root
-        /// or an active collision child already has a MeshCollider, or no collision child
-        /// carries a mesh it can take.
+        /// is inactive; skipped, with a warning, under an inactive node). A hull of a convex
+        /// decomposition (<c>_COL_Hull{N}</c>) collides as a convex shape, and the other hulls
+        /// of its container get theirs on their own nodes: one hull alone leaves the rest of
+        /// the model open. Null when the root or an active collision child already has a
+        /// collider, or no collision child carries a mesh it can take.
         /// </summary>
         internal static MeshCollider AddColliderFromCollisionMesh(GameObject root)
         {
             if (root == null || HasCollisionCollider(root)) return null;
+            MeshCollider first = null;
+            Transform hulls = null;
             foreach (var colObj in MeshHygieneUtility.FindCollisionObjects(root.transform))
             {
-                var mf = colObj.GetComponent<MeshFilter>();
-                if (mf == null || mf.sharedMesh == null) continue;
-                string offset = OffsetFromRoot(root.transform, colObj.transform);
-                if (offset != null && !colObj.activeInHierarchy)
-                {
-                    var parent = colObj.transform.parent;
-                    if (parent != null && !parent.gameObject.activeInHierarchy)
-                    {
-                        UvtLog.Warn($"{colObj.name} sits off {root.name}'s placement under an inactive node, so a collider on it would not collide; "
-                            + "activate that node, or bake its offset into the FBX.");
-                        continue;
-                    }
-                    Undo.RecordObject(colObj, "Activate COL");
-                    colObj.SetActive(true);
-                    RecordInstanceOverride(colObj);
-                }
-                var host = offset == null ? root : colObj;
-                var collider = host.GetComponent<MeshCollider>();
-                bool added = collider == null;
-                if (added) collider = Undo.AddComponent<MeshCollider>(host);
-                else Undo.RecordObject(collider, "Assign Collision Mesh");
-                collider.enabled = true;
-                collider.sharedMesh = mf.sharedMesh;
-                if (!added) RecordInstanceOverride(collider);
-                UvtLog.Info(offset == null
-                    ? $"Added MeshCollider to {root.name} from {colObj.name}"
-                    : $"Added MeshCollider to {colObj.name}: it sits off {root.name}'s placement ({offset}), so on the root its mesh would land elsewhere");
-                var mr = colObj.GetComponent<MeshRenderer>();
-                if (mr != null)
-                {
-                    Undo.RecordObject(mr, "Disable COL Renderer");
-                    mr.enabled = false;
-                }
-                return collider;
+                bool hull = MeshNaming.ParseTags(colObj.name).Hull >= 0;
+                if (first != null && !(hull && colObj.transform.parent == hulls)) continue;
+                var collider = ColliderFromNode(root, colObj, hull, first == null);
+                if (collider == null || first != null) continue;
+                first = collider;
+                if (!hull) return first;
+                hulls = colObj.transform.parent;
             }
-            return null;
+            return first;
+        }
+
+        // The collider of one collision node: on the root when it may go there and the node sits
+        // at the root's placement, else on the node. Null when the node has no mesh or cannot collide.
+        static MeshCollider ColliderFromNode(GameObject root, GameObject colObj, bool hull, bool mayGoOnRoot)
+        {
+            var mf = colObj.GetComponent<MeshFilter>();
+            if (mf == null || mf.sharedMesh == null) return null;
+            string offset = OffsetFromRoot(root.transform, colObj.transform);
+            bool onRoot = mayGoOnRoot && offset == null;
+            if (!onRoot && !colObj.activeInHierarchy)
+            {
+                var parent = colObj.transform.parent;
+                if (parent != null && !parent.gameObject.activeInHierarchy)
+                {
+                    UvtLog.Warn(offset != null
+                        ? $"{colObj.name} sits off {root.name}'s placement under an inactive node, so a collider on it would not collide; "
+                            + "activate that node, or bake its offset into the FBX."
+                        : $"{colObj.name} is under an inactive node, so a collider on it would not collide; activate that node.");
+                    return null;
+                }
+                Undo.RecordObject(colObj, "Activate COL");
+                colObj.SetActive(true);
+                RecordInstanceOverride(colObj);
+            }
+            var host = onRoot ? root : colObj;
+            var collider = host.GetComponent<MeshCollider>();
+            bool added = collider == null;
+            if (added) collider = Undo.AddComponent<MeshCollider>(host);
+            else Undo.RecordObject(collider, "Assign Collision Mesh");
+            collider.enabled = true;
+            collider.sharedMesh = mf.sharedMesh;
+            if (hull) collider.convex = true;
+            if (!added) RecordInstanceOverride(collider);
+            string kind = hull ? "convex MeshCollider" : "MeshCollider";
+            if (onRoot) UvtLog.Info($"Added {kind} to {root.name} from {colObj.name}");
+            else if (offset != null) UvtLog.Info($"Added {kind} to {colObj.name}: it sits off {root.name}'s placement ({offset}), so on the root its mesh would land elsewhere");
+            else UvtLog.Info($"Added {kind} to {colObj.name}: a hull next to the one {root.name} collides with");
+            var mr = colObj.GetComponent<MeshRenderer>();
+            if (mr != null)
+            {
+                Undo.RecordObject(mr, "Disable COL Renderer");
+                mr.enabled = false;
+            }
+            return collider;
         }
 
         // A change to an object of a prefab instance is kept as an override of that instance.
