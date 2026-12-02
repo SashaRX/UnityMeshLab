@@ -407,15 +407,21 @@ namespace SashaRX.UnityMeshLab
         /// by the source LOD). Sharing a source would produce identical UV2
         /// for all copies → identical lightmap on different 3D positions.
         /// Among unclaimed hints, pick the one with closest 3D centroid.
-        /// Falls back to closest claimed hint if all matching sources are
-        /// already claimed.
+        /// A source is passed over only when <paramref name="sourceTaken"/>
+        /// says so: a target that took it overlaps this one in UV0, so sharing
+        /// it would stack two surfaces in one UV2 region (the two faces of
+        /// GarageDoor_B's frame bar, 6 cm apart with one UV0, both took the
+        /// source of the one hint LOD1 left for them). Fragments of one chart
+        /// with disjoint UV0 still share their hint. When every matching
+        /// source is taken there is no hint: the target is matched by its
+        /// surface like any other.
         /// </summary>
         static int FindCrossLodHintSource(
             Vector3 targetCentroid, Vector2 targetUv0Centroid,
             Vector2 targetUv0Min, Vector2 targetUv0Max,
             List<CrossLodMatchHint> hints, int srcShellCount,
             float meshDiagonal,
-            HashSet<int> claimedSources,
+            System.Predicate<int> sourceTaken,
             out float bestDistSq, out float bestAvg3D)
         {
             bestDistSq = float.MaxValue;
@@ -438,8 +444,6 @@ namespace SashaRX.UnityMeshLab
 
             int bestUnclaimedHint = -1;
             float bestUnclaimedScore = float.MaxValue;
-            int bestClaimedHint = -1;
-            float bestClaimedScore = float.MaxValue;
 
             for (int i = 0; i < hints.Count; i++)
             {
@@ -482,33 +486,19 @@ namespace SashaRX.UnityMeshLab
                 float uv0Dist = (h.uv0Centroid - targetUv0Centroid).magnitude;
                 float score = dist3D + uv0Dist * 0.1f;
 
-                bool claimed = claimedSources != null
-                    && claimedSources.Contains(h.sourceShellIndex);
-
-                if (claimed)
+                // A source taken by a target overlapping this one in UV0 would give
+                // both one UV2 region.
+                if (sourceTaken != null && sourceTaken(h.sourceShellIndex)) continue;
+                if (score < bestUnclaimedScore)
                 {
-                    if (score < bestClaimedScore)
-                    {
-                        bestClaimedScore = score;
-                        bestClaimedHint = i;
-                    }
-                }
-                else
-                {
-                    if (score < bestUnclaimedScore)
-                    {
-                        bestUnclaimedScore = score;
-                        bestUnclaimedHint = i;
-                    }
+                    bestUnclaimedScore = score;
+                    bestUnclaimedHint = i;
                 }
             }
 
-            // Prefer unclaimed source (produces unique UV2 per copy).
-            // Fall back to claimed only if no unclaimed source matches.
-            int chosen = bestUnclaimedHint >= 0 ? bestUnclaimedHint : bestClaimedHint;
+            int chosen = bestUnclaimedHint;
             if (chosen >= 0)
             {
-                float score = chosen == bestUnclaimedHint ? bestUnclaimedScore : bestClaimedScore;
                 bestAvg3D = (hints[chosen].centroid3D - targetCentroid).magnitude;
                 bestDistSq = bestAvg3D * bestAvg3D;
                 return hints[chosen].sourceShellIndex;
@@ -1512,10 +1502,10 @@ namespace SashaRX.UnityMeshLab
 
             // Track which targets matched via cross-LOD hints (preserves them in dedup)
             var tgtHintMatched = new bool[tgtShells.Count];
-            // Track which sources have been claimed by hint-matched targets on this LOD.
-            // Prevents multiple symmetric-copy targets from all sharing one source
-            // (which would produce identical UV2 for distinct 3D instances).
-            var hintClaimedSources = new HashSet<int>();
+            // The targets that took each source through a hint on this LOD. A target
+            // overlapping one of them in UV0 does not take that source too: symmetric
+            // copies with one UV0 would get identical UV2 at distinct 3D places.
+            var hintClaimants = new Dictionary<int, List<int>>();
 
             for (int tsi = 0; tsi < tgtShells.Count; tsi++)
             {
@@ -1585,7 +1575,12 @@ namespace SashaRX.UnityMeshLab
                         hintedSrc = FindCrossLodHintSource(
                             tCentroid, tUv0Centroid, tUv0Min, tUv0Max,
                             previousLodMatchHints,
-                            srcShells.Count, meshDiagonal, hintClaimedSources,
+                            srcShells.Count, meshDiagonal,
+                            // A merged claimant is rescored and voted by 3D, and dedup does not
+                            // count it: it holds no source against this target.
+                            src => hintClaimants.TryGetValue(src, out var others) && others.Exists(other =>
+                                !tgtIsMerged[other]
+                                && CompareShellUvOverlap(tShell, tgtShells[other], tUv0, tgtTris) != ShellUvOverlap.None),
                             out hintedDistSq, out hintedAvg3D);
                     }
 
@@ -1629,7 +1624,9 @@ namespace SashaRX.UnityMeshLab
                         chosenAvg3D = hintedAvg3D;
                         tgtExactAreaProtected[tsi] = false;
                         tgtHintMatched[tsi] = true;
-                        hintClaimedSources.Add(hintedSrc);
+                        if (!hintClaimants.TryGetValue(hintedSrc, out var hintTakers))
+                            hintClaimants[hintedSrc] = hintTakers = new List<int>();
+                        hintTakers.Add(tsi);
                         UvtLog.Verbose($"[GroupedTransfer] t{tsi} hint-matched to src{chosenSrc} " +
                             $"(uv0=[{tUv0Min.x:F3},{tUv0Min.y:F3}]-[{tUv0Max.x:F3},{tUv0Max.y:F3}], " +
                             $"dist3D={hintedAvg3D:F4})");
@@ -1836,21 +1833,8 @@ namespace SashaRX.UnityMeshLab
                         continue;
                     }
 
-                    // Cross-LOD hint protection: if multiple claimants were all
-                    // matched via cross-LOD hints, the previous LOD told us they
-                    // should all use this source (likely symmetric copies of the
-                    // same feature). Allow shared source — interp per-shell from
-                    // the same source produces valid UV2 for each copy.
-                    int hintMatchedCount = 0;
-                    foreach (var c in claimants)
-                        if (tgtHintMatched[c.tsi]) hintMatchedCount++;
-
-                    if (hintMatchedCount >= 2 && hintMatchedCount == claimants.Count)
-                    {
-                        UvtLog.Info($"[GroupedTransfer] Dedup: src{srcKey} shared by " +
-                            $"{claimants.Count} cross-LOD hint-matched targets — allowed");
-                        continue;
-                    }
+                    // Targets overlapping in UV0 never share a source through hints
+                    // (FindCrossLodHintSource), so there is no hint-only share to allow.
 
                     // Truly overlapping UV0 (tiling/symmetric) — evict as before.
                     // Non-merged shells get priority (they need the specific UV0→UV2
@@ -1867,10 +1851,18 @@ namespace SashaRX.UnityMeshLab
                         if (aM != bM) return aM ? 1 : -1; // non-merged first
                         return a.avg3D.CompareTo(b.avg3D);
                     });
-                    for (int i = 1; i < claimants.Count; i++)
+                    // Only a claimant overlapping one already kept is evicted: a fragment
+                    // disjoint in UV0 from every kept one shares the source as above.
+                    var kept = new List<int>();
+                    foreach (var (tsi, _) in claimants)
                     {
-                        needsRematch.Add(claimants[i].tsi);
-                        dedupConflicts++;
+                        if (kept.Exists(k => CompareShellUvOverlap(tgtShells[tsi], tgtShells[k], tUv0, tgtTris)
+                                != ShellUvOverlap.None))
+                        {
+                            needsRematch.Add(tsi);
+                            dedupConflicts++;
+                        }
+                        else kept.Add(tsi);
                     }
                 }
 

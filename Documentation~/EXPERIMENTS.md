@@ -1,5 +1,36 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Transfer: a claimed cross-LOD hint is not shared — 2026-12-02
+
+GarageDoor_B Frame LOD2 (v1.2.166 defaults) stacked pairs of one-face shells
+in one UV2 region: the two faces of the frame's top and side bars, parallel
+and 6 cm apart, with one UV0 (3205 and 3026 px of 1024² each). LOD1 left one
+match hint for that feature. The first LOD2 face took it; the second found its
+source already claimed and `FindCrossLodHintSource` fell back to the claimed
+hint, and dedup then allowed the share because every claimant was hint-matched
+(`Dedup: src37 shared by 2 cross-LOD hint-matched targets — allowed`, the
+`POST-DEDUP DUPLICATE` lines of the user's log).
+
+Change: a hint whose source a target overlapping this one in UV0 already
+claimed on this LOD is not taken; the target is matched by its surface like any
+other, and dedup decides from there. Fragments of one chart that are disjoint in
+UV0 (polygon deletion splitting it) still take the same hint, as dedup lets them
+share a source; refusing them too would send a fragment that decimation moved
+toward another surface to that surface's chart (review of #466). The dedup
+exception for hint-only shares can no longer be reached and is removed. A
+claimant detected as merged holds no source against later targets (dedup does
+not count it, and rescoring may move it). When some claimants of one source
+overlap in UV0, dedup evicts only those overlapping a claimant it keeps (in
+priority order), no longer every claimant after the first.
+
+Same run on DESKTOP-SASHA, forward only, on top of the post-pack clearance fix:
+Frame LOD2 cross-shell overlap 7181 → 940 px; four of six `POST-DEDUP DUPLICATE`
+sources gone (the remaining two are merged shells sharing a source that folds
+over its own UV0, unchanged). LOD0 and LOD1 unchanged. The same numbers
+with the UV0-overlap condition. The rest of LOD2 is two
+big LOD2 triangles of the frame face crossing in UV2 (471 and 438 px), not a
+matching problem. Furniture corpus not run.
+
 ## Repack: a chart folded over itself is unfolded — 2026-12-02
 
 Ventilation_Cabinet_A and Support_A (GateMeshes, one FBX per LOD, 100
