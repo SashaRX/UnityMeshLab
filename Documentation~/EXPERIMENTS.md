@@ -12,7 +12,7 @@ chart whose hole xatlas filled with strips; its centroid lies in the hole, so
 the shrink pulled the inner edges of both bars across those strips.
 
 Change: a shrink is kept only when every moved triangle stays at least the pack
-padding (the internal padding over the internal atlas side) from every triangle of other charts, or no
+padding (the internal padding over the shorter internal atlas side) from every triangle of other charts, or no
 closer than it already was (`UvChartClearance`). Otherwise half, then a quarter
 of the shrink is tried, then the chart stays as packed. A joint pack checks the
 charts of every mesh in the atlas and corrects all meshes before any is inset.

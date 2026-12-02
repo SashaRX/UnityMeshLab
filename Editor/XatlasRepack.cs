@@ -567,10 +567,11 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The pack padding as a UV distance: what a post-pack edit must leave between charts.
         /// The padding and the atlas are the internal (oversampled) ones xatlas packed with; the
-        /// output UV is divided by the atlas side.</summary>
+        /// output UV is divided by the atlas width in x and its height in y, so a single margin
+        /// is the padding over the shorter side.</summary>
         static float PackPaddingInUv(uint internalPad, uint atlasWidth, uint atlasHeight)
         {
-            uint side = Math.Max(atlasWidth, atlasHeight);
+            uint side = Math.Min(atlasWidth, atlasHeight);
             return side > 0 ? internalPad / (float)side : 0f;
         }
 
