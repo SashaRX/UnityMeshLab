@@ -192,6 +192,50 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(failures, string.Join("\n", failures));
         }
 
+        // No corner where a wall only looks broken: the seam where two meshes of a flat face meet, the 5 cm gap between two
+        // modules, a pilaster .3 m deep, and a crate 2 m wide against a wall. North: two meshes over x 4..12 and 12..20,
+        // z 20..30, a pilaster over x 14..14.4 on its south face; south: two modules over x 4..12 and 12.05..20, z 0..10, a crate
+        // over x 8..10, z 10..12 against its north face. Only the buildings' ends (x 4 and 20) have corners: no place of a
+        // corner and no point walked round one stands over x 7..17. The region is wide enough that the boxes' insides are
+        // under GroundShare of the ground and not taken for it.
+        [Test]
+        public void ASeamAModuleGapAPilasterOrACrateMakeNoCorner()
+        {
+            var scene = new ProbeTestGeometry(Matrix4x4.identity);
+            int ground = scene.Source("", true, "Ground", 40f, .1f);
+            scene.Quad(new Vector3(-14f, 0f, -14f), new Vector3(-14f, 0f, 46f), new Vector3(38f, 0f, 46f), new Vector3(38f, 0f, -14f), ground);
+            int west = scene.Source("", true, "North West", 8f, 9f);
+            int east = scene.Source("", true, "North East", 8f, 9f);
+            scene.Box(new Vector3(4f, 0f, 20f), new Vector3(12f, 9f, 30f), west);
+            scene.Box(new Vector3(12f, 0f, 20f), new Vector3(20f, 9f, 30f), east);
+            scene.Box(new Vector3(14f, 0f, 19.7f), new Vector3(14.4f, 9f, 20f), east);
+            int module = scene.Source("", true, "South Module", 8f, 9f);
+            scene.Box(new Vector3(4f, 0f, 0f), new Vector3(12f, 9f, 10f), module);
+            scene.Box(new Vector3(12.05f, 0f, 0f), new Vector3(20f, 9f, 10f), module);
+            int crate = scene.Source("", false, "Crate", 2f, 1.2f);
+            scene.Box(new Vector3(8f, 0f, 10f), new Vector3(10f, 1.2f, 12f), crate);
+
+            var settings = new ProbeOutdoorSettings { SunDirection = Sun };
+            var geometry = scene.Build();
+            var surface = ProbeOutdoorSurface.Build(geometry, new ProbeBox(new Vector3(-10f, -1f, -10f), new Vector3(34f, 12f, 42f)), null, null, settings, CancellationToken.None);
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+            surface.Classify(geometry, scene.Sources, settings, CancellationToken.None);
+            var start = settings.Copy();
+            start.EdgeSpacing = 0f;
+            var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
+            var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out _,
+                source => ProbeLayout.Separates(scene.Sources[source], layout));
+            var corners = candidates.Where(candidate => candidate.reason != null
+                && (candidate.reason.Contains(ProbeOutdoorPlacement.OuterCornerPrefix) || candidate.reason.Contains(ProbeOutdoorPlacement.InnerCornerPrefix))).ToList();
+            var failures = corners.Where(candidate => candidate.position.x > 7f && candidate.position.x < 17f)
+                .Select(candidate => $"{candidate.position}: {candidate.reason}")
+                .Concat(surface.CornerPoints.Where(point => point.point.x > 7.5f && point.point.x < 16.5f).Select(point => $"walked {point.point}")).ToList();
+            Assert.IsNotEmpty(corners, $"the buildings' ends have corners; {candidates.Count} candidates, {surface.CornerPoints.Count} walked, {surface.Spans.Length} spans, "
+                + $"{surface.Spans.Count(ProbeOutdoorSurface.Open)} open: " + string.Join("; ", candidates.Select(c => c.reason).Distinct().Take(10)));
+            Assert.IsEmpty(failures, string.Join("\n", failures.Take(20)));
+        }
+
         // The settings with the corners, at most as many probes as the street gets without them.
         private static ProbeOutdoorSettings AtTheBudgetWithoutCorners(ProbeTestGeometry scene, out int budget)
         {
