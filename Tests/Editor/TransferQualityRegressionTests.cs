@@ -1431,6 +1431,36 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void PanelWhoseUv0FoldsOverItselfTakesEachHalfFromItsOwnSide()
+        {
+            // A panel mirrored in UV0 about its middle (Ventilation_Cabinet_A's back wall):
+            // its halves share one UV0 rectangle and are unfolded side by side in UV2.
+            // The LOD's corners moved a little, so UV0 alone finds a point on each half.
+            var source = new Mesh { name = "Panel mirrored in UV0" };
+            var target = new Mesh { name = "The same panel, its corners moved" };
+            try {
+                Vector3[] Panel(float width, float bottom, float top) => new[] {
+                    new Vector3(-width, bottom), new Vector3(0, bottom), new Vector3(width, bottom),
+                    new Vector3(-width, top), new Vector3(0, top), new Vector3(width, top) };
+                Vector2[] Mirrored(Vector3[] points) => points.Select(p => new Vector2(.2f + .6f * Mathf.Abs(p.x), .2f + .6f * p.y)).ToArray();
+                Vector2 Unfolded(Vector3 p) => new Vector2(.1f + .4f * (p.x + 1), .3f + .4f * p.y);
+                var halves = new[] { 0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4 };
+                var sourcePoints = Panel(1, 0, 1);
+                source.vertices = sourcePoints; source.uv = Mirrored(sourcePoints);
+                source.uv2 = sourcePoints.Select(Unfolded).ToArray();
+                source.triangles = halves; source.RecalculateNormals();
+                var targetPoints = Panel(.97f, .02f, .98f);
+                target.vertices = targetPoints; target.uv = Mirrored(targetPoints);
+                target.triangles = halves; target.RecalculateNormals();
+                var result = GroupedShellTransfer.TransferWithDiagnostics(target, source, null, null, 512, 512, null);
+                for (int i = 0; i < targetPoints.Length; ++i)
+                    Assert.That(Vector2.Distance(result.uv2[i], Unfolded(targetPoints[i])), Is.LessThan(1e-3f),
+                        $"corner {i} at x = {targetPoints[i].x} takes the UV2 of its own half");
+            }
+            finally { Object.DestroyImmediate(source); Object.DestroyImmediate(target); }
+        }
+
+        [Test]
         public void CrossLodHintRetainsUv0FeatureWhenDecimationMovesSurface()
         {
             var source = new Mesh { name = "Parallel surfaces with different UV0 features" };
@@ -1460,6 +1490,101 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsTrue(trace.shells[0].hintMatched, "Geometric proximity cannot discard a surviving UV0 feature.");
                 for (int i = 0; i < 4; ++i)
                     Assert.That(Vector2.Distance(atlas[i], result.uv2[i]), Is.LessThan(1e-5f));
+            }
+            finally { Object.DestroyImmediate(source); Object.DestroyImmediate(target); }
+        }
+
+        [TestCase(0)]
+        [TestCase(1)]
+        public void CrossLodHintClaimedByOneSurfaceIsNotSharedWithTheParallelSurface(int hintedSource)
+        {
+            // Two parallel faces 6 cm apart share one UV0 rectangle and have their
+            // own UV2 charts. The previous LOD left one hint for the feature: one
+            // face takes it, the other must not share its source and so its UV2.
+            var source = new Mesh { name = "Two parallel faces, one UV0" };
+            var target = new Mesh { name = "The same two faces, decimated" };
+            try {
+                var corners = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up };
+                var vertices = new Vector3[8]; var uv0 = new Vector2[8]; var atlas = new Vector2[8];
+                for (int i = 0; i < 8; ++i) {
+                    vertices[i] = new Vector3(corners[i % 4].x, corners[i % 4].y, i < 4 ? 0f : .06f);
+                    uv0[i] = corners[i % 4];
+                    atlas[i] = corners[i % 4] * .25f + Vector2.one * (i < 4 ? .05f : .65f);
+                }
+                var quads = new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 };
+                source.vertices = vertices; source.uv = uv0; source.uv2 = atlas;
+                source.triangles = quads; source.RecalculateNormals();
+                target.vertices = vertices; target.uv = uv0;
+                target.triangles = quads; target.RecalculateNormals();
+                var hints = new List<GroupedShellTransfer.CrossLodMatchHint> {
+                    new GroupedShellTransfer.CrossLodMatchHint {
+                        sourceShellIndex = hintedSource, centroid3D = new Vector3(.5f, .5f, .03f),
+                        uv0Centroid = Vector2.one * .5f, uv0BoundsMin = Vector2.zero, uv0BoundsMax = Vector2.one,
+                        quality = GroupedShellTransfer.ShellStatus.Accepted
+                    }
+                };
+                var result = GroupedShellTransfer.TransferWithDiagnostics(target, source, null, hints, 512, 512, null);
+                Assert.AreNotEqual(result.targetShellToSourceShell[0], result.targetShellToSourceShell[1],
+                    "the faces take different sources");
+                for (int i = 0; i < 4; ++i)
+                    Assert.That(Vector2.Distance(result.uv2[i], result.uv2[i + 4]), Is.GreaterThan(.1f),
+                        $"corner {i} of the two faces lands in two charts, not one");
+            }
+            finally { Object.DestroyImmediate(source); Object.DestroyImmediate(target); }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CrossLodHintIsSharedByFragmentsOfOneChartThatAreDisjointInUv0(bool overlappingCopy)
+        {
+            // The front face of the two parallel faces above is decimated into two
+            // fragments with disjoint UV0; the right one has moved toward the back
+            // face. The previous LOD hinted the front face for both: the second
+            // fragment still takes it, though the first already did. A copy of the
+            // first fragment just off the front face, overlapping it in UV0, claims
+            // the front face too: dedup evicts the copy, not the disjoint fragment.
+            var source = new Mesh { name = "Two parallel faces, one UV0" };
+            var target = new Mesh { name = "The front face in two fragments" };
+            try {
+                var corners = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up };
+                var vertices = new Vector3[8]; var uv0 = new Vector2[8]; var atlas = new Vector2[8];
+                for (int i = 0; i < 8; ++i) {
+                    vertices[i] = new Vector3(corners[i % 4].x, corners[i % 4].y, i < 4 ? 0f : .06f);
+                    uv0[i] = corners[i % 4];
+                    atlas[i] = corners[i % 4] * .25f + Vector2.one * (i < 4 ? .05f : .65f);
+                }
+                var quads = new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 };
+                source.vertices = vertices; source.uv = uv0; source.uv2 = atlas;
+                source.triangles = quads; source.RecalculateNormals();
+                int count = overlappingCopy ? 12 : 8;
+                var fragment = new Vector3[count]; var fragmentUv0 = new Vector2[count];
+                for (int i = 0; i < count; ++i) {
+                    var c = corners[i % 4];
+                    float x = i >= 4 && i < 8 ? .55f + c.x * .45f : c.x * .45f;
+                    fragment[i] = new Vector3(x, c.y, i < 4 ? 0f : i < 8 ? .05f : .002f);
+                    fragmentUv0[i] = new Vector2(x, c.y);
+                }
+                target.vertices = fragment; target.uv = fragmentUv0;
+                target.triangles = overlappingCopy ? new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11 } : quads;
+                target.RecalculateNormals();
+                var hints = new List<GroupedShellTransfer.CrossLodMatchHint>();
+                for (int half = 0; half < 2; ++half)
+                    hints.Add(new GroupedShellTransfer.CrossLodMatchHint {
+                        sourceShellIndex = -1, centroid3D = new Vector3(half == 0 ? .225f : .775f, .5f, half * .05f),
+                        uv0Centroid = new Vector2(half == 0 ? .225f : .775f, .5f),
+                        uv0BoundsMin = new Vector2(half * .55f, 0f), uv0BoundsMax = new Vector2(.45f + half * .55f, 1f),
+                        quality = GroupedShellTransfer.ShellStatus.Accepted
+                    });
+                // The front face's source index, as surface matching alone finds it for the first fragment.
+                var plain = GroupedShellTransfer.TransferWithDiagnostics(target, source, null, null, 512, 512, null);
+                int front = plain.targetShellToSourceShell[0];
+                Assert.That(front, Is.GreaterThanOrEqualTo(0), "the first fragment finds the front face");
+                for (int half = 0; half < 2; ++half) { var h = hints[half]; h.sourceShellIndex = front; hints[half] = h; }
+                var result = GroupedShellTransfer.TransferWithDiagnostics(target, source, null, hints, 512, 512, null);
+                Assert.AreEqual(front, result.targetShellToSourceShell[0], "the first fragment keeps the front face");
+                Assert.AreEqual(front, result.targetShellToSourceShell[1], "the second fragment takes the hinted front face");
+                for (int i = 4; i < 8; ++i)
+                    Assert.That(result.uv2[i].x, Is.LessThan(.5f), $"corner {i} of the second fragment is in the front face's chart");
             }
             finally { Object.DestroyImmediate(source); Object.DestroyImmediate(target); }
         }

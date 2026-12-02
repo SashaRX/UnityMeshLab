@@ -36,7 +36,12 @@ namespace SashaRX.UnityMeshLab
             ReverseUvAttachmentSource.Scope scope)
         {
             token.ThrowIfCancellationRequested();merged=0;
-            if(scope==null || !scope.Matches(corners,reference,token)) return initial;
+            var trace=options.repairTrace;
+            if(scope==null || !scope.Matches(corners,reference,token))
+            {
+                trace?.Refuse(ReverseUvShellRepairTrace.NoReference);
+                return initial;
+            }
             var output=(Vector2[])initial.Clone();var edges=WholeDonorEdges(corners);
             var indices=Enumerable.Range(0,initial.Length).ToArray();
             var allFaces=Enumerable.Range(0,frames.Length).ToArray();
@@ -44,14 +49,29 @@ namespace SashaRX.UnityMeshLab
             while(true)
             {
                 token.ThrowIfCancellationRequested();
+                trace?.BeginJoinPass();
                 var state=CreateShellAttachmentState(corners,output,indices,allFaces);
                 var plans=ShellAttachmentPlans(corners,reference,frames,edges,state,options,scope,token);
                 var decision=TryShellAttachment(corners,initial,frames,options,state,plans,output,indices,allFaces,
                     scope,token,ref remaining,out var next);
-                if(decision==ShellAttachmentDecision.Exhausted) {merged=0;return initial;}
+                if(decision==ShellAttachmentDecision.Exhausted)
+                {
+                    merged=0;
+                    if(trace!=null) {trace.BeginJoinPass();trace.Refuse(ReverseUvShellRepairTrace.Budget);trace.joined=0;}
+                    return initial;
+                }
                 if(decision==ShellAttachmentDecision.Refused) return merged==0?initial:output;
                 output=next;++merged;
+                if(trace!=null) trace.joined=merged;
             }
+        }
+
+        /// <summary>The face counts of the UV pieces of a patch given by corner, as the joins see them.</summary>
+        internal static int[] ShellPieces(Vector3[] corners,Vector2[] uv)
+        {
+            var faces=Enumerable.Range(0,corners.Length/3).ToArray();
+            return CreateShellAttachmentState(corners,uv,Enumerable.Range(0,corners.Length).ToArray(),faces)
+                .groups.Values.Select(g=>g.Length).ToArray();
         }
 
         static ShellAttachmentState CreateShellAttachmentState(Vector3[] corners,Vector2[] output,int[] indices,int[] allFaces)
@@ -85,9 +105,18 @@ namespace SashaRX.UnityMeshLab
         {
             int donor=state.surface.faces[x.a/3].chart,main=state.surface.faces[y.a/3].chart;
             if(donor==main || CompareWholeDonorOrder(state.groups[donor],state.groups[main],frames)>=0) return;
-            if(!reference[x.a].Equals(reference[y.a]) || !reference[x.b].Equals(reference[y.b]) || !scope.CanJoin(x.a,x.b,y.a,y.b)) return;
+            var trace=options.repairTrace;
+            if(!reference[x.a].Equals(reference[y.a]) || !reference[x.b].Equals(reference[y.b]) || !scope.CanJoin(x.a,x.b,y.a,y.b))
+            {
+                trace?.Refuse(ReverseUvShellRepairTrace.OrdinarySeam);
+                return;
+            }
             var normal=WholeDonorNormal(corners,x.a/3);var other=WholeDonorNormal(corners,y.a/3);
-            if(Vector3.Dot(normal,other)<options.normalDot) return;
+            if(Vector3.Dot(normal,other)<options.normalDot)
+            {
+                trace?.Refuse(ReverseUvShellRepairTrace.NormalLimit);
+                return;
+            }
             plans.Add(new ShellAttachmentPlan(x,y,donor,main,Vector3.Angle(normal,other)));
         }
 
@@ -100,8 +129,12 @@ namespace SashaRX.UnityMeshLab
             foreach(var plan in plans)
             {
                 token.ThrowIfCancellationRequested();
-                if(!TryWholeDonorProposal(corners,output,state.groups[plan.donor],(plan.a,plan.b,plan.c,plan.d),token,scope,out var trial)
-                    || !WholeDonorMetrics(initial,trial,allFaces,frames,options)) continue;
+                if(!TryWholeDonorProposal(corners,output,state.groups[plan.donor],(plan.a,plan.b,plan.c,plan.d),token,scope,out var trial,options.repairTrace)) continue;
+                if(!WholeDonorMetrics(initial,trial,allFaces,frames,options))
+                {
+                    options.repairTrace?.Refuse(ReverseUvShellRepairTrace.FaceMetric);
+                    continue;
+                }
                 var decision=AuditShellAttachment(corners,initial,trial,frames,options,state,plan,indices,allFaces,scope,token,ref remaining,out next);
                 if(decision!=ShellAttachmentDecision.Refused) return decision;
             }
@@ -113,17 +146,25 @@ namespace SashaRX.UnityMeshLab
             int[] indices,int[] allFaces,ReverseUvAttachmentSource.Scope scope,CancellationToken token,ref long remaining,out Vector2[] next)
         {
             next=null;
+            var trace=options.repairTrace;
+            ShellAttachmentDecision Refused(string reason)
+            {
+                trace?.Refuse(reason);
+                return ShellAttachmentDecision.Refused;
+            }
             var scan=ScanShellAttachment(trial,indices,token,ref remaining,true);
             if(scan==null || !scan.complete) return ShellAttachmentDecision.Exhausted;
-            if(scan.degenerateFaces!=0 || scan.invalidFaces!=0) return ShellAttachmentDecision.Refused;
+            if(scan.degenerateFaces!=0 || scan.invalidFaces!=0) return Refused(ReverseUvShellRepairTrace.Collapse);
             if(scan.pairs!=0)
             {
-                if(!TryRelocateLooseBlockers(corners,state.surface.pixels,trial,state.surface,state.groups,plan.donor,plan.main,scan,options,token,scope,out var relocated)
-                    || !WholeDonorMetrics(initial,relocated,allFaces,frames,options)) return ShellAttachmentDecision.Refused;
+                if(!TryRelocateLooseBlockers(corners,state.surface.pixels,trial,state.surface,state.groups,plan.donor,plan.main,scan,options,token,scope,out var relocated))
+                    return Refused(ReverseUvShellRepairTrace.Overlap);
+                if(!WholeDonorMetrics(initial,relocated,allFaces,frames,options)) return Refused(ReverseUvShellRepairTrace.FaceMetric);
                 trial=relocated;
                 scan=ScanShellAttachment(trial,indices,token,ref remaining,false);
                 if(scan==null || !scan.complete) return ShellAttachmentDecision.Exhausted;
-                if(scan.pairs!=0 || scan.degenerateFaces!=0 || scan.invalidFaces!=0) return ShellAttachmentDecision.Refused;
+                if(scan.degenerateFaces!=0 || scan.invalidFaces!=0) return Refused(ReverseUvShellRepairTrace.Collapse);
+                if(scan.pairs!=0) return Refused(ReverseUvShellRepairTrace.Overlap);
             }
             next=trial;return ShellAttachmentDecision.Accepted;
         }

@@ -17,37 +17,58 @@ namespace SashaRX.UnityMeshLab
 
         internal static bool ValidSettings(CollisionMeshBuilder.ConvexDecompSettings s) =>
             Finite(s.shapeFitError) && s.shapeFitError >= .0001f && s.shapeFitError <= .1f &&
-            Finite(s.projectionThicknessRatio) && s.projectionThicknessRatio >= .01f && s.projectionThicknessRatio <= 1;
+            Finite(s.projectionThicknessRatio) && s.projectionThicknessRatio >= .01f && s.projectionThicknessRatio <= 1 &&
+            CollisionOpeningGuard.Valid(s.maxClosedGap);
 
         static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
         internal static bool TryBuild(Mesh mesh, CollisionMeshBuilder.ConvexDecompSettings settings, int group,
             out CollisionMeshBuilder.ConvexDecompResult result)
         {
-            result = new CollisionMeshBuilder.ConvexDecompResult { error = "Degenerate bounds." };
             CollisionMeshBuilder.ExtractMeshData(mesh, out var points, out var indices);
+            if (!TryFit(points, indices, settings, group, out var proxies, out var reports, out string error))
+            {
+                result = new CollisionMeshBuilder.ConvexDecompResult { error = error };
+                return false;
+            }
+            result = Result(mesh.name, proxies, reports);
+            return true;
+        }
+
+        /// <summary>
+        /// The fit itself, on plain geometry: one oriented box, or convex profiles extruded
+        /// along the thin axis, each within the fit tolerance of the surface; false with the
+        /// reason when neither fits.
+        /// </summary>
+        internal static bool TryFit(Vector3[] points, int[] indices, CollisionMeshBuilder.ConvexDecompSettings settings, int group,
+            out List<RemeshNative.IndexedMesh> proxies, out List<CollisionMeshBuilder.ShapeReport> reports, out string error)
+        {
+            proxies = new List<RemeshNative.IndexedMesh>();
+            reports = new List<CollisionMeshBuilder.ShapeReport>();
+            error = "Degenerate bounds.";
             var source = new RemeshNative.IndexedMesh { positions = points, indices = indices };
             var bounds = MeshGeometry.PrincipalBounds(new List<Vector3>(new HashSet<Vector3>(points)));
             float diagonal = bounds.Size.magnitude;
             if (diagonal <= 0) return false;
-            float tolerance = diagonal * settings.shapeFitError;
+            float tolerance = CollisionOpeningGuard.Tolerance(settings.shapeFitError, diagonal, settings.maxClosedGap);
             var box = CollisionElementPreprocessor.Box(bounds);
             float boxError = Mathf.Max(CollisionElementPreprocessor.MaxSurfaceDistance(source, box), BoxFaceError(box, source));
             if (Mathf.Min(bounds.Size.x, Mathf.Min(bounds.Size.y, bounds.Size.z)) > diagonal * .00001f && boxError <= tolerance)
             {
-                result = Result(mesh.name, new[] { box }, new[] { new CollisionMeshBuilder.ShapeReport {
+                proxies.Add(box);
+                reports.Add(new CollisionMeshBuilder.ShapeReport {
                     kind = CollisionMeshBuilder.ShapeKind.Box, groupIndex = group,
                     center = bounds.Point((bounds.min + bounds.max) * .5f), size = bounds.Size,
                     rotation = Quaternion.LookRotation(bounds.axes[2], bounds.axes[1]),
                     sampledError = boxError / diagonal,
-                    detail = "Final oriented box; surface samples include an 8x8 grid on every face." } });
+                    detail = "Final oriented box; surface samples include an 8x8 grid on every face." });
                 return true;
             }
             int normalAxis = 0;
             for (int i = 1; i < 3; i++) if (bounds.Size[i] < bounds.Size[normalAxis]) normalAxis = i;
             int u = (normalAxis + 1) % 3, v = (normalAxis + 2) % 3;
             if (bounds.Size[normalAxis] > Mathf.Min(bounds.Size[u], bounds.Size[v]) * settings.projectionThicknessRatio) {
-                result.error = $"Box fit {boxError / diagonal:P1}; thickness ratio {bounds.Size[normalAxis] / Mathf.Min(bounds.Size[u], bounds.Size[v]):P1} exceeds projection limit.";
+                error = $"Box fit {boxError / diagonal:P1}; thickness ratio {bounds.Size[normalAxis] / Mathf.Min(bounds.Size[u], bounds.Size[v]):P1} exceeds projection limit.";
                 return false;
             }
             var frame = new MeshGeometry.OrientedBounds { origin = bounds.origin,
@@ -67,14 +88,12 @@ namespace SashaRX.UnityMeshLab
                     if (!Fits(regions[i], tolerance) && (worst < 0 || regions[i].score > regions[worst].score)) worst = i;
                 if (worst < 0) break;
                 if (regions.Count >= budget || !Split(regions[worst], corners, diagonal, out var left, out var right)) {
-                    result.error = $"Profile needs more than {regions.Count} leaves or an improving cut: sampled fit {regions[worst].error / diagonal:P1}, projected gap {regions[worst].gap / diagonal:P1}.";
+                    error = $"Profile needs more than {regions.Count} leaves or an improving cut: sampled fit {regions[worst].error / diagonal:P1}, projected gap {regions[worst].gap / diagonal:P1}.";
                     return false;
                 }
                 regions[worst] = left;
                 regions.Insert(worst + 1, right);
             }
-            var proxies = new List<RemeshNative.IndexedMesh>();
-            var reports = new List<CollisionMeshBuilder.ShapeReport>();
             foreach (var fittedRegion in regions)
             {
                 var region = fittedRegion;
@@ -92,7 +111,6 @@ namespace SashaRX.UnityMeshLab
                     sampledError = region.error / diagonal,
                     detail = "Convex 2D profile extruded along the least-thickness axis; gaps sampled on a 48x48 grid." });
             }
-            result = Result(mesh.name, proxies, reports);
             return true;
         }
 

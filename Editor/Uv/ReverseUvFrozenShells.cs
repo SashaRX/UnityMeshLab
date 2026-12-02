@@ -48,8 +48,10 @@ namespace SashaRX.UnityMeshLab
             foreach(var surface in chain.SelectMany(l=>l))
             {
                 var uv=preparedUv[surface];
+                var repaired=new List<(int faces,int pieces,string repair)>();int islands=0;
                 foreach(var island in Enumerable.Range(0,surface.faces.Length).GroupBy(f=>surface.preparedRegions[f]))
                 {
+                    ++islands;
                     token.ThrowIfCancellationRequested();
                     var faces=island.ToArray();var corners=faces.SelectMany(f=>Enumerable.Range(f*3,3)).ToArray();
                     // Keep each island in a local frame. A temporary canvas
@@ -67,12 +69,16 @@ namespace SashaRX.UnityMeshLab
                     if(surface.lod==chain[0][0].lod && !ValidFrozenShell(surface,faces,local,options,token))
                     {
                         var patch=corners.Select(c=>surface.positions[surface.indices[c]]).ToArray();
-                        local=RepairPreparedShell(patch,local,frames,options,token,surface.attachmentSource?.ForPatch(corners,local,token),allowPreparedRim:true);
+                        string defect=FrozenShellDefect(surface,faces,local,options,token);
+                        var invalid=local;
+                        local=TraceShellRepair(options,defect,patch,repaired,
+                            ()=>RepairPreparedShell(patch,invalid,frames,options,token,surface.attachmentSource?.ForPatch(corners,invalid,token),allowPreparedRim:true));
                         local=NormalizeFrozenDensity(local,frames,requested);
                         foreach(int f in faces) surface.faces[f].localFallback=true;
                     }
                     for(int c=0;c<corners.Length;++c) surface.pixels[corners[c]]=local[c];
                 }
+                if(repaired.Count>0) UvtLog.Info(UvtLog.Category.General,DescribeRepairedIslands(surface.input.key,surface.lod,islands,repaired));
                 surface.sourceUvCorners=surface.pixels.ToArray();
             }
             options.seedDensity=requested;
@@ -131,6 +137,7 @@ namespace SashaRX.UnityMeshLab
             var accepted=new Dictionary<int,List<Vector2>>();int matches=0,newborn=0;
             var sharedPoints=new Dictionary<int,Dictionary<Vector3,Vector2?>>();
             var fresh=new List<(Surface surface,int faces,string reason)>();
+            var repaired=targets.ToDictionary(s=>s,s=>new List<(int faces,int pieces,string repair)>());
             // Each new island that met an accepted sibling: its least overlap and that overlap's share of the island.
             var contacts=new List<(double area,double share)>();
             // Whole-island correspondence is an approximation between LOD
@@ -206,7 +213,10 @@ namespace SashaRX.UnityMeshLab
                         // and their descendants are never repaired afterwards.
                         var patch=corners.Select(c=>s.positions[s.indices[c]]).ToArray();
                         var frames=faces.Select(f=>s.metricFrames[f]).ToArray();
-                        placed=RepairPreparedShell(patch,placed,frames,options,token,s.attachmentSource?.ForPatch(corners,placed,token));
+                        string defect=FrozenShellDefect(s,faces,placed,options,token);
+                        var invalid=placed;
+                        placed=TraceShellRepair(options,defect,patch,repaired[s],
+                            ()=>RepairPreparedShell(patch,invalid,frames,options,token,s.attachmentSource?.ForPatch(corners,invalid,token)));
                         placed=NormalizeFrozenDensity(placed,frames,options.seedDensity);
                         for(int i=0;i<faces.Length;++i) records[s][faces[i]].localFallback=true;
                     }
@@ -256,9 +266,76 @@ namespace SashaRX.UnityMeshLab
             }
             UvtLog.Info(UvtLog.Category.General,$"[ReverseUV] Frozen cascade LOD{donor[0].lod} -> LOD{targets[0].lod}: {matches} whole-island matches, {newborn} new islands; all become the next donors; {queries} anchor queries. No finer cuts or per-face placement.");
             if(contacts.Count>0) UvtLog.Info(UvtLog.Category.General,DescribeSiblingContacts(donor[0].lod,targets[0].lod,contacts));
+            foreach(var s in targets.Where(t=>repaired[t].Count>0))
+                UvtLog.Info(UvtLog.Category.General,DescribeRepairedIslands(s.input.key,s.lod,shells.Count(p=>p.surface==s),repaired[s]));
             foreach(var s in targets.Where(t=>fresh.Any(i=>i.surface==t)))
                 UvtLog.Info(UvtLog.Category.General,DescribeNewIslands(s.input.key,s.lod,shells.Count(p=>p.surface==s),s.faces.Length,
                     fresh.Where(i=>i.surface==s).Select(i=>(i.faces,i.reason)),options.projectionReach,fitTolerance));
+        }
+
+        /// <summary>
+        /// Runs one whole-island repair with a trace and records what it did: the island's
+        /// defect, the repair kept and the UV pieces it left. The repair itself is unchanged.
+        /// </summary>
+        static Vector2[] TraceShellRepair(Options options,string defect,Vector3[] patch,
+            List<(int faces,int pieces,string repair)> repaired,Func<Vector2[]> repair)
+        {
+            var trace=options.repairTrace=new ReverseUvShellRepairTrace();
+            try
+            {
+                var result=repair();
+                var pieces=ShellPieces(patch,result);
+                repaired.Add((patch.Length/3,pieces.Length,trace.Describe(patch.Length/3,defect,pieces)));
+                return result;
+            }
+            finally {options.repairTrace=null;}
+        }
+
+        /// <summary>
+        /// Why <see cref="ValidFrozenShell"/> refuses an island: its faces past the stretch
+        /// limit with the worst of them, overlapping face pairs, collapsed and invalid faces.
+        /// </summary>
+        static string FrozenShellDefect(Surface surface,int[] faces,Vector2[] uv,Options options,CancellationToken token)
+        {
+            int stretched=0;double worst=0;
+            for(int i=0;i<faces.Length;++i)
+            {
+                var frame=surface.metricFrames[faces[i]];int t=i*3;
+                if(ReverseUvShellPrecision.Fits(frame,uv[t],uv[t+1],uv[t+2],options.maxAnisotropy)) continue;
+                ++stretched;
+                double metric=TriangleAnisotropy(frame,uv[t],uv[t+1],uv[t+2]);
+                worst=double.IsNaN(metric)?double.PositiveInfinity:Math.Max(worst,metric);
+            }
+            var audit=UvAtlasDiagnostics.Measure(new RemeshNative.Geometry {uv=uv,
+                indices=Enumerable.Range(0,uv.Length).ToArray(),charts=new int[uv.Length]},token,comparisonBudget:options.comparisonBudget);
+            return DescribeShellDefect(stretched,worst,options.maxAnisotropy,audit.complete?audit.pairs:-1,audit.degenerateFaces,audit.invalidFaces);
+        }
+
+        /// <summary>An island's defects in words; <paramref name="pairs"/> below zero is an overlap scan that ran out of budget.</summary>
+        internal static string DescribeShellDefect(int stretched,double worst,float limit,int pairs,int collapsed,int invalid)
+        {
+            var parts=new List<string>();
+            if(stretched>0) parts.Add($"{stretched} face{(stretched==1?"":"s")} over anisotropy {limit:G3}, worst {worst:G4}");
+            if(pairs>0) parts.Add($"{pairs} overlapping face pair{(pairs==1?"":"s")}");
+            if(pairs<0) parts.Add("overlap scan incomplete");
+            if(collapsed>0) parts.Add($"{collapsed} collapsed");
+            if(invalid>0) parts.Add($"{invalid} invalid");
+            return parts.Count==0?"no defect found again":string.Join(", ",parts);
+        }
+
+        /// <summary>
+        /// One mesh's ordinary Transfer islands that failed the island check and were repaired
+        /// whole, largest first: each with its defect, the repair kept and, when the repair
+        /// left it in several UV pieces, their sizes and why the seams between them stayed open.
+        /// </summary>
+        internal static string DescribeRepairedIslands(string key,int lod,int islands,IEnumerable<(int faces,int pieces,string repair)> repaired)
+        {
+            const int listed=6;
+            var largest=repaired.OrderByDescending(i=>i.faces).ToArray();
+            var parts=largest.Take(listed).Select(i=>i.repair).ToList();
+            if(largest.Length>listed) parts.Add($"{largest.Length-listed} more");
+            return $"[ReverseUV] LOD{lod} '{key}': {largest.Length} of {islands} ordinary island(s) repaired whole, "
+                +$"{largest.Count(i=>i.pieces>1)} left in pieces. Largest: {string.Join(" | ",parts)}.";
         }
 
         /// <summary>

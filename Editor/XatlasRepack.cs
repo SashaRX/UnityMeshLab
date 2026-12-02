@@ -549,16 +549,31 @@ namespace SashaRX.UnityMeshLab
         /// the uniform density we set up in TexelDensityNormalizer. This pass
         /// measures per-shell au2/a3 and shrinks shells whose density is above
         /// the median toward it. Each packed xatlas chart is shrunk around its
-        /// own UV2 centroid, so it remains inside its packed bounds. The atlas
-        /// ends up with some
-        /// gaps where shrunk shells used to be; this trades coverage for density
-        /// uniformity, which is the correct trade for lightmap bake quality.
+        /// own UV2 centroid. That keeps it inside its bounding box, but not
+        /// inside its own footprint: a concave chart (a U-shaped frame face)
+        /// pulls its inner edges into the hole xatlas filled with other charts.
+        /// So a shrink is kept only where every moved triangle stays at least
+        /// the pack padding (the margin given) from the charts around
+        /// it, or no closer than it already was; otherwise a smaller shrink is
+        /// tried, then none. The atlas ends up with some gaps where shrunk
+        /// shells used to be; this trades coverage for density uniformity,
+        /// which is the correct trade for lightmap bake quality.
         /// </summary>
         static int ApplyPostPackDensityCorrection(
             Vector2[] uv2, int[] tris, Vector3[] positions,
             List<UvShell> shells, uint[] vertexChartIds, string meshLabel)
             => ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells,
-                vertexChartIds, meshLabel, 0d);
+                vertexChartIds, meshLabel, 0d, 0f);
+
+        /// <summary>The pack padding as a UV distance: what a post-pack edit must leave between charts.
+        /// The padding and the atlas are the internal (oversampled) ones xatlas packed with; the
+        /// output UV is divided by the atlas width in x and its height in y, so a single margin
+        /// is the padding over the shorter side.</summary>
+        static float PackPaddingInUv(uint internalPad, uint atlasWidth, uint atlasHeight)
+        {
+            uint side = Math.Min(atlasWidth, atlasHeight);
+            return side > 0 ? internalPad / (float)side : 0f;
+        }
 
         static double[] MeasurePostPackDensities(Vector2[] uv2, int[] tris, Vector3[] positions,
             List<UvShell> shells, out double[] worldAreas)
@@ -590,50 +605,61 @@ namespace SashaRX.UnityMeshLab
         }
 
         static int ApplyPostPackDensityCorrectionToTarget(Vector2[] uv2, int[] tris, Vector3[] positions,
-            List<UvShell> shells, uint[] vertexChartIds, string meshLabel, double sharedDensity)
+            List<UvShell> shells, uint[] vertexChartIds, string meshLabel, double sharedDensity, float margin,
+            UvChartClearance clearance = null, int clearanceLayer = 0)
         {
             if (uv2 == null || tris == null || positions == null || shells == null ||
                 vertexChartIds == null || vertexChartIds.Length < uv2.Length) return 0;
-            int uvLen = uv2.Length;
-            int n = shells.Count;
-            if (n == 0) return 0;
+            if (shells.Count == 0) return 0;
 
             var densArr = MeasurePostPackDensities(uv2, tris, positions, shells, out _);
-            var validShells = new List<int>(n);
-            for (int si = 0; si < n; si++)
+            var validShells = new List<int>(shells.Count);
+            for (int si = 0; si < shells.Count; si++)
             {
                 if (densArr[si] > 0 && IsFiniteD(densArr[si])) validShells.Add(si);
             }
 
             if (validShells.Count == 0) return 0;
-
-            // Median density as the target — robust to a handful of extreme outliers
-            // (degenerate L²=1000 shells) that would skew the mean.
-            var sortedDens = new List<double>(validShells.Count);
-            foreach (int si in validShells) sortedDens.Add(densArr[si]);
-            sortedDens.Sort();
-            double targetDensity = sharedDensity > 0 && IsFiniteD(sharedDensity)
-                ? sharedDensity : sortedDens[sortedDens.Count / 2];
+            double targetDensity = PostPackTargetDensity(densArr, validShells, sharedDensity);
             if (targetDensity < 1e-12) return 0;
 
-            int modified = 0;
+            int modified = 0, limited = 0, blocked = 0;
             double appliedScaleMin = 1.0, appliedScaleMax = 1.0;
             foreach (int si in validShells)
             {
-                if (!TryShrinkPostPackShell(uv2, uvLen, shells[si], vertexChartIds, densArr[si], targetDensity, out float scale)) continue;
-                if (scale < appliedScaleMin) appliedScaleMin = scale;
-                if (scale > appliedScaleMax) appliedScaleMax = scale;
+                if (!TryPostPackShrinkScale(uv2.Length, shells[si], vertexChartIds, densArr[si], targetDensity,
+                        out float scale, out var chartVertices)) continue;
+                clearance ??= new UvChartClearance(uv2, tris);
+                var applied = ShrinkPostPackCharts(uv2, chartVertices, scale, clearance, clearanceLayer, margin);
+                blocked += applied.blocked;
+                limited += applied.limited;
+                if (applied.minScale >= 1f) continue;
+                appliedScaleMin = Math.Min(appliedScaleMin, applied.minScale);
+                appliedScaleMax = modified == 0 ? applied.maxScale : Math.Max(appliedScaleMax, applied.maxScale);
                 modified++;
             }
 
             UvtLog.Info(UvtLog.Category.Repack,
-                $"[Density:correction] '{meshLabel}' shrunk {modified}/{validShells.Count} over-dense shells toward median={targetDensity:G3} | applied scale: min={appliedScaleMin:F3} max={appliedScaleMax:F3}");
+                $"[Density:correction] '{meshLabel}' shrunk {modified}/{validShells.Count} over-dense shells toward median={targetDensity:G3} | applied scale: min={appliedScaleMin:F3} max={appliedScaleMax:F3}" +
+                $" | kept clear of neighbours: {limited} chart(s) shrunk less, {blocked} left as packed");
             return modified;
         }
 
-        static bool TryShrinkPostPackShell(Vector2[] uv2, int uvLen, UvShell shell, uint[] vertexChartIds,
-            double density, double targetDensity, out float scale)
+        // The shared target when there is one, else the median: robust to a handful of
+        // extreme outliers (degenerate L²=1000 shells) that would skew the mean.
+        static double PostPackTargetDensity(double[] densities, List<int> validShells, double sharedDensity)
         {
+            if (sharedDensity > 0 && IsFiniteD(sharedDensity)) return sharedDensity;
+            var sorted = new List<double>(validShells.Count);
+            foreach (int si in validShells) sorted.Add(densities[si]);
+            sorted.Sort();
+            return sorted[sorted.Count / 2];
+        }
+
+        static bool TryPostPackShrinkScale(int uvLen, UvShell shell, uint[] vertexChartIds,
+            double density, double targetDensity, out float scale, out Dictionary<uint, List<int>> chartVertices)
+        {
+            chartVertices = null;
             scale = 0;
             if (density <= targetDensity * 1.05) return false; // within 5% of target — leave alone
 
@@ -645,10 +671,8 @@ namespace SashaRX.UnityMeshLab
             if (scaleD >= 0.999) return false; // basically no-op
             scale = (float)scaleD;
             if (shell.vertexIndices == null || shell.vertexIndices.Count == 0) return false;
-            var chartVertices = GroupPostPackCharts(shell, vertexChartIds, uvLen);
-            if (chartVertices == null) return false;
-            ShrinkPostPackCharts(uv2, chartVertices, scale);
-            return true;
+            chartVertices = GroupPostPackCharts(shell, vertexChartIds, uvLen);
+            return chartVertices != null;
         }
 
         static Dictionary<uint, List<int>> GroupPostPackCharts(UvShell shell, uint[] vertexChartIds, int uvLen)
@@ -675,17 +699,44 @@ namespace SashaRX.UnityMeshLab
             return chartVertices.Count == 0 ? null : chartVertices;
         }
 
-        static void ShrinkPostPackCharts(Vector2[] uv2, Dictionary<uint, List<int>> chartVertices, float scale)
+        /// <summary>Shrinks each chart around its own centroid by <paramref name="scale"/>, or by
+        /// a quarter or half as much where the full shrink would bring it closer to a neighbour
+        /// than <paramref name="margin"/>; a chart no shrink keeps clear stays as packed.</summary>
+        static (float minScale, float maxScale, int limited, int blocked) ShrinkPostPackCharts(
+            Vector2[] uv2, Dictionary<uint, List<int>> chartVertices, float scale,
+            UvChartClearance clearance, int clearanceLayer, float margin)
         {
+            float minScale = 1f, maxScale = 0f;
+            int limited = 0, blocked = 0;
             foreach (var pair in chartVertices)
             {
                 var vertices = pair.Value;
                 Vector2 c = Vector2.zero;
                 foreach (int idx in vertices) c += uv2[idx];
                 c /= vertices.Count;
-                foreach (int idx in vertices)
-                    uv2[idx] = c + (uv2[idx] - c) * scale;
+                float applied = ShrinkChartClear(uv2, vertices, c, scale, clearance, clearanceLayer, margin);
+                if (applied >= 1f) { ++blocked; continue; }
+                if (applied > scale) ++limited;
+                minScale = Math.Min(minScale, applied);
+                maxScale = Math.Max(maxScale, applied);
             }
+            return (minScale, Math.Max(minScale, maxScale), limited, blocked);
+        }
+
+        // The full shrink, else half of it, else a quarter: the first that keeps the chart clear.
+        // Answers the scale applied, 1 when none was.
+        static float ShrinkChartClear(Vector2[] uv2, List<int> vertices, Vector2 centroid, float scale,
+            UvChartClearance clearance, int clearanceLayer, float margin)
+        {
+            var proposed = new Vector2[vertices.Count];
+            for (int attempt = 0; attempt < 3; ++attempt)
+            {
+                float trial = 1f - (1f - scale) / (1 << attempt);
+                for (int i = 0; i < vertices.Count; ++i)
+                    proposed[i] = centroid + (uv2[vertices[i]] - centroid) * trial;
+                if (clearance.TryMove(clearanceLayer, vertices, proposed, margin)) return trial;
+            }
+            return 1f;
         }
 
         static bool IsFiniteD(double x) => !(double.IsNaN(x) || double.IsInfinity(x));
@@ -1464,7 +1515,8 @@ namespace SashaRX.UnityMeshLab
                     $"xatlas pack '{mesh.name}': req={opts.resolution}, actual={result.atlasWidth}x{result.atlasHeight}, charts={result.chartCount}");
                 result.resolution = pack.resolution;
 
-                ReadSingleRepackOutput(mesh, opts, ref result, tris, positions, shells, faceShellIds);
+                ReadSingleRepackOutput(mesh, opts, ref result, tris, positions, shells, faceShellIds,
+                    PackPaddingInUv(internalPad, result.atlasWidth, result.atlasHeight));
             }
             finally
             {
@@ -1512,7 +1564,8 @@ namespace SashaRX.UnityMeshLab
                     v => new Vector2(values[v * 2], values[v * 2 + 1]));
                 var before = TransferCandidateQuality.Measure(shell, tris, positions, Coordinates(uvFlat), false);
                 if ((float.IsNaN(l2) || l2 < opts.stretchThreshold) && !before.NeedsRecovery
-                    && before.worstAnisotropy <= 1.25 && !IsCollapsed(shell, tris, positions, uvFlat)) continue;
+                    && before.worstAnisotropy <= 1.25 && !IsCollapsed(shell, tris, positions, uvFlat)
+                    && !FoldsOverItself(shell, tris, positions, Coordinates(uvFlat))) continue;
                 stretchedFound++;
                 var shellTriIndices = shell.faceIndices?.ToArray() ?? new int[0];
                 if (shellTriIndices.Length == 0) { skipped++; continue; }
@@ -1528,7 +1581,7 @@ namespace SashaRX.UnityMeshLab
                     // These are unpacked chart coordinates. Bounds are chosen by
                     // the packer; only metric and local contacts constrain ARAP.
                     before.outOfBoundsVertices = after.outOfBoundsVertices = 0;
-                    if (after.Improves(before))
+                    if (after.Improves(before) || Unfolds(before, after))
                     {
                         foreach (int v in shell.vertexIndices)
                         { uvFlat[v * 2] = candidate[v * 2]; uvFlat[v * 2 + 1] = candidate[v * 2 + 1]; }
@@ -1555,8 +1608,21 @@ namespace SashaRX.UnityMeshLab
             }
             if (stretchedFound > 0)
                 UvtLog.Info(UvtLog.Category.Repack,
-                    $"[Repack] ARAP: reparameterized {converged}/{stretchedFound} stretched shells (L²>{opts.stretchThreshold:F2} or local metric failure, skipped {skipped})");
+                    $"[Repack] ARAP: reparameterized {converged}/{stretchedFound} stretched shells (L²>{opts.stretchThreshold:F2}, local metric failure or folded over itself, skipped {skipped})");
         }
+
+        // A chart folded over itself (the two halves of a mirrored panel on one UV0 rectangle,
+        // neither of them stretched) gives each texel to two places on the model.
+        static bool FoldsOverItself(UvShell shell, int[] tris, Vector3[] positions, Dictionary<int, Vector2> uv)
+            => TransferCandidateQuality.Measure(shell, tris, positions, uv).overlapPairs > 0;
+
+        // An unfolded chart is taken over a folded one when no fold is left, it adds no
+        // collapsed or invalid face and it stretches no face past the recovery limit (4),
+        // even where the fold measured less stretch.
+        static bool Unfolds(TransferCandidateQuality folded, TransferCandidateQuality unfolded)
+            => folded.overlapPairs > 0 && unfolded.overlapScanComplete && unfolded.overlapPairs == 0
+               && unfolded.invalidFaces <= folded.invalidFaces && unfolded.issues <= folded.issues
+               && unfolded.worstAnisotropy <= System.Math.Max(folded.worstAnisotropy, 4.0);
 
         // When ARAP gives no better chart: the boundary bevel first, then, for a
         // shell whose UV0 is collapsed, the projection onto its principal plane.
@@ -1752,7 +1818,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Maps packed chart output back to mesh vertices, applies configured UV corrections and records the single-mesh result.</summary>
         static void ReadSingleRepackOutput(Mesh mesh, RepackOptions opts, ref RepackResult result,
-            int[] tris, Vector3[] positions, List<UvShell> shells, uint[] faceShellIds)
+            int[] tris, Vector3[] positions, List<UvShell> shells, uint[] faceShellIds, float packPadding)
         {
             // ── Get raw output data ──
             int vertCount = mesh.vertexCount;
@@ -1803,7 +1869,7 @@ namespace SashaRX.UnityMeshLab
 
             if (opts.postPackDensityCorrection)
             {
-                ApplyPostPackDensityCorrection(uv2, tris, positions, shells, vertChartId, mesh.name);
+                ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells, vertChartId, mesh.name, 0d, packPadding);
                 LogPostPackDensity(uv2, tris, positions, shells, mesh.name + " [postCorrection]");
             }
 
@@ -2159,17 +2225,28 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Info(UvtLog.Category.Repack, $"[Density:batchCorrection] target={jointDensity:G6}, shells={densities.Count}");
                 }
 
+                // Every mesh's charts share the atlas, so a shrink keeps clear of all of
+                // them, and every mesh is corrected before any is inset or clamped.
+                if (opts.postPackDensityCorrection)
+                {
+                    var clearanceUvs = new Vector2[meshCount][];
+                    for (int m = 0; m < meshCount; m++)
+                        if (results[m].ok) clearanceUvs[m] = allUv2[m];
+                    var jointClearance = new UvChartClearance(clearanceUvs, allTris);
+                    float jointMargin = PackPaddingInUv(internalPadM, atlasW, atlasH);
+                    for (int m = 0; m < meshCount; m++)
+                    {
+                        if (allUv2[m] == null || !results[m].ok) continue;
+                        ApplyPostPackDensityCorrectionToTarget(allUv2[m], allTris[m], allPositions[m], allShells[m],
+                            allChartIds[m], meshes[m].name, jointDensity, jointMargin, jointClearance, m);
+                        LogPostPackDensity(allUv2[m], allTris[m], allPositions[m], allShells[m], meshes[m].name + " [postCorrection]");
+                    }
+                }
+
                 // Apply UV2, border padding, and atlas-fill normalization
                 for (int m = 0; m < meshCount; m++)
                 {
                     if (allUv2[m] == null || !results[m].ok) continue;
-
-                    if (opts.postPackDensityCorrection)
-                    {
-                        ApplyPostPackDensityCorrectionToTarget(allUv2[m], allTris[m], allPositions[m], allShells[m],
-                            allChartIds[m], meshes[m].name, jointDensity);
-                        LogPostPackDensity(allUv2[m], allTris[m], allPositions[m], allShells[m], meshes[m].name + " [postCorrection]");
-                    }
 
                     if (opts.borderPadding > 0 && atlasW > 0)
                     {

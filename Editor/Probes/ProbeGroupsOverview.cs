@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -150,6 +151,53 @@ namespace SashaRX.UnityMeshLab
         }
 
         private static Vector3Int Cell(Vector3 position) => Vector3Int.FloorToInt(position / DuplicateDistance);
+
+        // The active groups' probes that stand on an earlier one closer than DuplicateDistance: earlier in their own group, or in
+        // a group before theirs in the Hierarchy. They add nothing to the bake. By group, the indices of the copies.
+        public static Dictionary<ProbeGroupInfo, List<int>> Duplicates(IReadOnlyList<ProbeGroupInfo> groups)
+        {
+            var copies = new Dictionary<ProbeGroupInfo, List<int>>();
+            var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), DuplicateDistance);
+            foreach (var info in groups.Where(info => info.active))
+            {
+                for (int p = 0; p < info.positions.Length; p++)
+                {
+                    if (!kept.Near(info.positions[p]))
+                    {
+                        kept.Add(info.positions[p]);
+                        continue;
+                    }
+                    if (!copies.TryGetValue(info, out var list))
+                        copies[info] = list = new List<int>();
+                    list.Add(p);
+                }
+            }
+            return copies;
+        }
+
+        // Takes the copies (Duplicates) out of their groups, one Undo step. The number taken out.
+        public static int RemoveDuplicates(IReadOnlyList<ProbeGroupInfo> groups)
+        {
+            var copies = Duplicates(groups);
+            if (copies.Count == 0)
+                return 0;
+            Undo.SetCurrentGroupName("Remove duplicate light probes");
+            int removed = 0;
+            foreach (var pair in copies)
+            {
+                var group = pair.Key.group;
+                if (group == null)
+                    continue;
+                var drop = new HashSet<int>(pair.Value);
+                Undo.RecordObject(group, "Remove duplicate light probes");
+                group.probePositions = group.probePositions.Where((_, index) => !drop.Contains(index)).ToArray();
+                EditorUtility.SetDirty(group);
+                if (PrefabUtility.IsPartOfPrefabInstance(group))
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(group);
+                removed += drop.Count;
+            }
+            return removed;
+        }
 
         private static Bounds BoundsOf(IReadOnlyList<Vector3> positions, Vector3 fallback)
         {

@@ -52,6 +52,7 @@ namespace SashaRX.UnityMeshLab
                 + "edit it in the Scene view and Write puts the probes back into this group. While this step is shown the Scene view draws every active group "
                 + "in its own colour.", EditorStyles.wordWrappedMiniLabel);
             DrawGroupsSummary(groups);
+            DrawDuplicates(groups, running);
             using (new EditorGUILayout.HorizontalScope())
             {
                 groupFilter = EditorGUILayout.TextField(groupFilter, EditorStyles.toolbarSearchField);
@@ -81,6 +82,36 @@ namespace SashaRX.UnityMeshLab
             string sharedText = shared > 0 ? $"; {shared} of them stand on top of another group's probe (closer than {ProbeGroupsOverview.DuplicateDistance:0.##} m)" : "";
             EditorGUILayout.LabelField($"{MeshValidation.Plural(groups.Count, "group", "groups")}, on {on.Count}: {MeshValidation.Plural(probes, Probe, Probes)}{sharedText}",
                 EditorStyles.miniBoldLabel);
+        }
+
+        // The copies of the active groups (a probe closer than the duplicate distance to an earlier one) and a button that takes
+        // them out of their groups, Undo puts them back.
+        void DrawDuplicates(List<ProbeGroupInfo> groups, bool running)
+        {
+            var copies = ProbeGroupsOverview.Duplicates(groups);
+            int count = copies.Values.Sum(list => list.Count);
+            if (count == 0)
+                return;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.LabelField($"Duplicates: {MeshValidation.Plural(count, Probe, Probes)} stand on an earlier probe closer than "
+                    + $"{ProbeGroupsOverview.DuplicateDistance:0.##} m ({string.Join(", ", copies.Select(pair => $"{pair.Key.group.name} {pair.Value.Count}").Take(5))}"
+                    + $"{(copies.Count > 5 ? ", …" : "")}). They add nothing to the bake.", EditorStyles.wordWrappedMiniLabel);
+                using (new EditorGUI.DisabledScope(running))
+                {
+                    if (GUILayout.Button(new GUIContent("Remove Duplicates", "Take the copies out of their groups; Undo puts them back"), GUILayout.Width(130f))
+                        && EditorUtility.DisplayDialog("Remove duplicate probes", $"{MeshValidation.Plural(count, Probe, Probes)} are taken out of "
+                            + $"{copies.Count} groups; the first probe of each place stays. Undo puts them back.", "Remove", "Cancel"))
+                    {
+                        // Read afresh: the cached list may be a second and a half old (a group just switched off).
+                        int removed = ProbeGroupsOverview.RemoveDuplicates(ProbeGroupsOverview.Read(SceneManager.GetActiveScene(),
+                            Zones().Select(pair => (pair.Key, pair.Value)).ToList()));
+                        SetStatus($"Duplicates taken out of the groups: {removed}. Undo puts them back.", false);
+                        groupInfos = null;
+                        SceneView.RepaintAll();
+                    }
+                }
+            }
         }
 
         // The filter matches the group's path or a room it stands in.

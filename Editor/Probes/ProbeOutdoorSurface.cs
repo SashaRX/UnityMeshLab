@@ -53,6 +53,8 @@ namespace SashaRX.UnityMeshLab
         // than this, in square metres, or narrower than three columns counts as under the sky, and a piece of sky that small
         // within cover as covered. 0: every speck counts.
         public float MinCoverArea = 6f;
+        // A place in a room's box with nothing over it up to this height is under the open sky, the open space's.
+        public float OpenSkyHeight = 50f;
         // The sun: the direction towards it (zero: no sun is looked at) and its size in degrees (a light's Baked Shadow Angle).
         // Where its shadow begins is a change of the light like the edge of what is overhead; the edge goes through the middle
         // of the penumbra, read by rays over the sun's disc. ProbeRun sets them from the scene's main directional light when its
@@ -64,6 +66,82 @@ namespace SashaRX.UnityMeshLab
         public float SunReach = 300f;
         // The scene's geometry is read this far past the region towards the sun, for what throws its shadow in.
         public float SunFetch = 120f;
+
+        // The check, as for the rooms (ProbeLayout.MeasureAt): points over the open ground every MeasureStep metres on the
+        // world's multiples, MeasureHeight over it (where a player's body takes its light), measured against these probes and
+        // the rooms' around them. Is each inside the probes' tetrahedra, and how much of its light comes from probes behind a
+        // wall?
+        public float MeasureStep = 2f;
+        public float MeasureHeight = 1f;
+        // Pairs added in one round, no two closer than RepairSpacing.
+        public float RepairSpacing = 3f;
+
+        // The choice by the error the player would see (ProbeOutdoorOptimizer). A place fails when the blend of its probes is
+        // off from the true light by more than SunTolerance in the sun seen (over BodyRadius around it) or SkyTolerance in the
+        // sky seen (SkyRays rays up to SkyReach), when probes behind a wall weigh more than LeakTolerance in it, or when it is
+        // outside the probes. Off: the probes where the light changes (ProbeOutdoorPlacement) and the check's repairs.
+        public bool Optimize = true;
+        // The tab's Glass separates light: clear glass passes the light of the probes behind it.
+        public bool GlassIsolates = true;
+        public float SunTolerance = .25f;
+        public float SkyTolerance = .15f;
+        public float LeakTolerance = .1f;
+        public float BodyRadius = .5f;
+        public int SkyRays = 24;
+        public float SkyReach = 60f;
+        // The scene's geometry is read this far around the region, for the sky's rays.
+        public float SkyFetch = 30f;
+        // Rounds stop when this share of the places or less fails, at MaxProbes (0: no budget), when a round fixes fewer than
+        // MinGainPerProbe places for each probe it adds, or after MaxRounds.
+        public float TargetBadShare = .08f;
+        public int MaxProbes;
+        public float MinGainPerProbe = .1f;
+        public int MaxRounds = 30;
+        public int PairsPerRound = 150;
+        // A place failing by the sun's error gets its pairs on both sides of the nearest edge of the sun's shadow within this.
+        // 0: at the place itself, which fixed more places per probe on the police station's street (11.6 % failing with 2 852
+        // probes against 18 % with 3 012).
+        public float SunEdgeReach;
+        // Then probes no place needs are taken out (PruneRounds rounds), and probes closer than DuplicateDistance are one.
+        public bool Prune = true;
+        public int PruneRounds = 4;
+        // Units taken out together stand PruneSpacing apart; a failing place that fails worse by PruneWorsen is harmed too;
+        // after PrunePutBacks put-backs a round that still harms is put back whole.
+        public float PruneSpacing = 6f;
+        public float PruneWorsen = .1f;
+        public int PrunePutBacks = 3;
+        // Objects lit by the probes more than UsersBelow under the lowest place of the ground or UsersAbove over the highest
+        // are not the player's (a model parked out of sight): left out.
+        public float UsersBelow = 10f;
+        public float UsersAbove = 40f;
+        public float DuplicateDistance = .25f;
+        // The places' kinds (ProbeOutdoorSurface.Classify): a storey; a room's walls within RoomReach in RoomWalls of eight
+        // directions, RoomEyeHeight up; a wall at least a storey tall and RoomWallWidth wide and no plant (PlantWords in its
+        // path); the ground around within RaisedReach, out to RaisedFarReach where all within RaisedReach is as high.
+        public float Storey = 2.5f;
+        public float RoomReach = 12f;
+        public int RoomWalls = 6;
+        public float RoomEyeHeight = 1.5f;
+        public float RoomWallWidth = 3f;
+        public float RaisedReach = 15f;
+        public float RaisedFarReach = 60f;
+        // A room sees less of the sky than this (SkyRays rays up to SkyReach from RoomEyeHeight): walls on most sides and a
+        // roof with open sides that let the sky in are a covered street.
+        public float RoomSky = .35f;
+        public string[] PlantWords = { "leaf", "leaves", "tree", "foliage", "bush", "grass", "ivy", "pine", "birch", "crown" };
+        // A sparse shell over the level's outer bounds: along the region's sides low over the lowest ground and EnvelopeMargin
+        // over the highest place the player reaches, and over the top. Whatever moves anywhere in the level's volume (a jump, a
+        // thrown thing, debris) is then inside the probes, not lit by the hull's extrapolation. Its spacing grows with the
+        // distance from the player's places: EnvelopeSpacing over them, EnvelopeGrowth more for each metre away, at most
+        // EnvelopeFarSpacing.
+        public bool Envelope = true;
+        // The objects lit by the probes (dynamic ones, and static ones that take their GI from the probes) are checked too,
+        // on or off the NavMesh: each inside the probes, a probe added by one that is not.
+        public bool CheckProbeUsers = true;
+        public float EnvelopeSpacing = 12f;
+        public float EnvelopeFarSpacing = 48f;
+        public float EnvelopeGrowth = .5f;
+        public float EnvelopeMargin = 4f;
         // A place a model stands on gives its probes to the nearest free place within this.
         public float PlaceReach = 1f;
 
@@ -85,6 +163,23 @@ namespace SashaRX.UnityMeshLab
         public bool covered;
         // Out from under cover, in the sun's shadow (MarkSun); false where the sun is not looked at.
         public bool shaded;
+        // What kind of place it is (Classify): the street, under cover, a room by its walls, raised ground, a roof.
+        public ProbePlaceKind kind;
+    }
+
+    // The kinds of the places of the open space, read from the geometry (Classify), the Hierarchy's rooms only a hint.
+    internal enum ProbePlaceKind : byte
+    {
+        // Under the sky, at the ground's level.
+        Street,
+        // Something overhead, open at the sides: a canopy, an arcade, a bridge.
+        CoveredStreet,
+        // Something overhead and walls on most sides: a room, filed under a zone or not.
+        Room,
+        // Under the sky, a storey over the ground around, not on a building: a terrace, stairs, an embankment.
+        RaisedStreet,
+        // Under the sky, a storey over the ground around and on a building.
+        Roof,
     }
 
     internal sealed class ProbeOutdoorSurface
@@ -106,6 +201,7 @@ namespace SashaRX.UnityMeshLab
         public List<string> Notes { get; } = new List<string>();
 
         private float _originX, _originZ;
+        private IReadOnlyList<ProbeBox> _excluded;
         // How many times a NavMesh triangle was found over a column of the region; zero is no NavMesh here.
         private int _navMeshColumns;
 
@@ -143,11 +239,12 @@ namespace SashaRX.UnityMeshLab
 
         // colliders: what stops the player. navMesh: the walkable surface as its author baked it (may be empty).
         // interiors: boxes of the rooms calculated as interiors.
+        // excluded: the boxes of Exclude areas among the interiors: they stay closed when nothing is over them.
         public static ProbeOutdoorSurface Build(ProbeGeometryIndex colliders, ProbeBox region, IReadOnlyList<ProbeTriangle> navMesh,
-            IReadOnlyList<ProbeBox> interiors, ProbeOutdoorSettings settings, CancellationToken cancel)
+            IReadOnlyList<ProbeBox> interiors, ProbeOutdoorSettings settings, CancellationToken cancel, IReadOnlyList<ProbeBox> excluded = null)
         {
             float size = settings.ColumnSize;
-            var surface = new ProbeOutdoorSurface { Region = region, ColumnSize = size };
+            var surface = new ProbeOutdoorSurface { Region = region, ColumnSize = size, _excluded = excluded };
             surface._originX = Mathf.Ceil(region.min.x / size) * size;
             surface._originZ = Mathf.Ceil(region.min.z / size) * size;
             // Counted as doubles first: a region too large for an int of columns must be refused, not wrapped.
@@ -162,6 +259,210 @@ namespace SashaRX.UnityMeshLab
             surface.Reach(colliders, navMesh, settings, cancel);
             surface.MarkEntrances(colliders, settings, cancel);
             return surface;
+        }
+
+        // A place in a room's box with nothing over it, no collider and nothing seen up to OpenSkyHeight, is under the open sky:
+        // a roof or a courtyard filed as a room, which the room's calculation gives no probes. It is the open space's.
+        private void OpenUnderTheSky(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, CancellationToken cancel)
+        {
+            int opened = 0;
+            for (int column = 0; column < ColumnCount; column++)
+            {
+                if (column % SizeX == 0)
+                    cancel.ThrowIfCancellationRequested();
+                var center = ColumnCenter(column);
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                {
+                    if (!Spans[i].interior || !Spans[i].reachable || !float.IsPositiveInfinity(Spans[i].ceiling))
+                        continue;
+                    center.y = Spans[i].floor + .2f;
+                    if (Inside(_excluded, center))
+                        continue;
+                    if (geometry != null && geometry.Ray(center, Vector3.up, settings.OpenSkyHeight, out _))
+                        continue;
+                    Spans[i].interior = false;
+                    opened++;
+                }
+            }
+            if (opened > 0)
+                Notes.Add($"Places in rooms' boxes with nothing over them (roofs, courtyards filed as rooms) taken as open space: {opened * ColumnSize * ColumnSize:0} m².");
+        }
+
+        // The ground around the places is worked out for blocks of this many metres (Classify).
+        private const float GroundBlock = 4f;
+
+        // Whether a point lies in an Exclude area's box: no probe goes there.
+        public bool InExcluded(Vector3 point) => Inside(_excluded, point);
+
+        // The kinds of the open places (ProbePlaceKind). The surface must have its cover marked. Walls are what stops the light
+        // by its geometry: what the Hierarchy files as architecture, and any static object at least a storey tall and wider than
+        // RoomWallWidth that is no plant (sources as the geometry's triangles name them; null: every triangle). A room has
+        // walls within RoomReach in at least RoomWalls of eight directions, RoomEyeHeight up. Raised: another walkable floor a
+        // storey under it, or a storey over the ground around (the low quarter of the lowest floors within RaisedReach, so a
+        // pit beside a plaza does not raise the plaza, reaching out to RaisedFarReach across a broad roof). A roof stands on
+        // a structure a storey tall.
+        public void Classify(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeOutdoorSettings settings, CancellationToken cancel)
+        {
+            var wall = Walls(sources, settings);
+            var columnOf = ColumnOfSpans();
+            var groundAt = GroundAround(LowestFloors(), settings, cancel);
+            var around = new Vector3[8];
+            for (int k = 0; k < 8; k++)
+                around[k] = new Vector3(Mathf.Cos(k * Mathf.PI / 4f), 0f, Mathf.Sin(k * Mathf.PI / 4f));
+            for (int i = 0; i < Spans.Length; i++)
+            {
+                if ((i & 0xFFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                if (!Open(Spans[i]))
+                    continue;
+                Spans[i].kind = KindOf(i, columnOf[i], geometry, sources, wall, groundAt, around, settings);
+            }
+        }
+
+        private ProbePlaceKind KindOf(int span, int column, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Func<int, bool> wall,
+            Func<int, float> groundAt, Vector3[] around, ProbeOutdoorSettings settings)
+        {
+            var place = Spans[span];
+            var center = ColumnCenter(column);
+            if (place.covered)
+            {
+                if (geometry == null)
+                    return ProbePlaceKind.CoveredStreet;
+                var eye = new Vector3(center.x, place.floor + Mathf.Min(settings.RoomEyeHeight, Mathf.Max(.3f, (place.ceiling - place.floor) * .5f)), center.z);
+                int walls = around.Count(direction => geometry.Ray(eye, direction, settings.RoomReach, out _, wall));
+                if (walls < settings.RoomWalls)
+                    return ProbePlaceKind.CoveredStreet;
+                var sky = _skyRays ?? (_skyRays = ProbeOutdoorOptimizer.SkyRays(Mathf.Max(4, settings.SkyRays)));
+                float open = sky.Count(direction => !geometry.Ray(eye, direction, settings.SkyReach, out _)) / (float)sky.Length;
+                return open < settings.RoomSky ? ProbePlaceKind.Room : ProbePlaceKind.CoveredStreet;
+            }
+            // A floor under it raises it only when that floor is the ground's (a passage under a deck), not a pit's or an
+            // underpass's below the ground around.
+            float ground = groundAt(column);
+            bool raised = place.floor - ground >= settings.Storey || HasFloorUnder(span, column, settings.Storey, ground - settings.Storey * .5f);
+            if (!raised)
+                return ProbePlaceKind.Street;
+            return OnBuilding(new Vector3(center.x, place.floor + .2f, center.z), geometry, sources, wall, settings) ? ProbePlaceKind.Roof : ProbePlaceKind.RaisedStreet;
+        }
+
+        private static Func<int, bool> Walls(IReadOnlyList<ProbeGeometrySource> sources, ProbeOutdoorSettings settings)
+        {
+            if (sources == null)
+                return null;
+            var wall = new bool[sources.Count];
+            for (int s = 0; s < sources.Count; s++)
+            {
+                var source = sources[s];
+                if (source.kind == ProbeGeometryClass.Architecture)
+                {
+                    wall[s] = true;
+                    continue;
+                }
+                string path = (source.path ?? "").ToLowerInvariant();
+                wall[s] = !source.moves && source.kind != ProbeGeometryClass.Glass && source.groupExtents.y * 2f >= settings.Storey
+                    && Mathf.Max(source.groupExtents.x, source.groupExtents.z) * 2f >= settings.RoomWallWidth && !settings.PlantWords.Any(path.Contains);
+            }
+            return source => source >= 0 && source < wall.Length && wall[source];
+        }
+
+        private Vector3[] _skyRays;
+
+        // Another walkable floor a storey or more under the place and not under `atLeast`.
+        private bool HasFloorUnder(int span, int column, float storey, float atLeast)
+        {
+            for (int i = Start[column]; i < Start[column + 1]; i++)
+                if (i != span && Open(Spans[i]) && Spans[i].floor <= Spans[span].floor - storey && Spans[i].floor >= atLeast)
+                    return true;
+            return false;
+        }
+
+        // The lowest open floor of each column (infinity: none); a room's floor (a basement) is no ground.
+        private float[] LowestFloors()
+        {
+            var lowest = new float[ColumnCount];
+            for (int column = 0; column < ColumnCount; column++)
+            {
+                lowest[column] = float.PositiveInfinity;
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                    if (Open(Spans[i]))
+                        lowest[column] = Mathf.Min(lowest[column], Spans[i].floor);
+            }
+            return lowest;
+        }
+
+        // The ground around each column, worked out once for each block of GroundBlock metres: the low quarter of the blocks'
+        // lowest floors within RaisedReach. Where that is no lower than the block itself (the middle of a broad roof, a wide
+        // plaza) the reach doubles, up to RaisedFarReach, so a roof wider than RaisedReach still finds the street around it.
+        private Func<int, float> GroundAround(float[] lowest, ProbeOutdoorSettings settings, CancellationToken cancel)
+        {
+            int per = Mathf.Max(1, Mathf.RoundToInt(GroundBlock / ColumnSize));
+            int blocksX = (SizeX + per - 1) / per, blocksZ = (SizeZ + per - 1) / per;
+            float block = per * ColumnSize;
+            // Each block's ground: the median of its columns' lowest floors, so a ramp's sliver in it does not pull it down.
+            var columns = new List<float>[blocksX * blocksZ];
+            for (int column = 0; column < ColumnCount; column++)
+            {
+                if (float.IsPositiveInfinity(lowest[column]))
+                    continue;
+                int b = column / SizeX / per * blocksX + column % SizeX / per;
+                (columns[b] ?? (columns[b] = new List<float>())).Add(lowest[column]);
+            }
+            var low = new float[blocksX * blocksZ];
+            for (int b = 0; b < low.Length; b++)
+            {
+                if (columns[b] == null)
+                {
+                    low[b] = float.PositiveInfinity;
+                    continue;
+                }
+                columns[b].Sort();
+                low[b] = columns[b][columns[b].Count / 2];
+            }
+            var ground = new float[low.Length];
+            var floors = new List<float>();
+            for (int b = 0; b < low.Length; b++)
+            {
+                if ((b & 0xFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                if (float.IsPositiveInfinity(low[b]))
+                    continue;
+                float reach = settings.RaisedReach, found;
+                while (true)
+                {
+                    found = LowQuarter(low, blocksX, blocksZ, b, reach / block, floors);
+                    if (low[b] - found >= settings.Storey || found < low[b] - .5f || reach >= settings.RaisedFarReach)
+                        break;
+                    reach = Mathf.Min(reach * 2f, settings.RaisedFarReach);
+                }
+                ground[b] = found;
+            }
+            return column => ground[column / SizeX / per * blocksX + column % SizeX / per];
+        }
+
+        // The low quarter of the blocks' lowest floors within a radius of a block (in blocks).
+        private static float LowQuarter(float[] low, int blocksX, int blocksZ, int block, float radius, List<float> floors)
+        {
+            int reach = Mathf.CeilToInt(radius), bx = block % blocksX, bz = block / blocksX;
+            floors.Clear();
+            for (int dz = -reach; dz <= reach; dz++)
+                for (int dx = -reach; dx <= reach; dx++)
+                {
+                    int x = bx + dx, z = bz + dz;
+                    if (x < 0 || z < 0 || x >= blocksX || z >= blocksZ || dx * dx + dz * dz > radius * radius || float.IsPositiveInfinity(low[z * blocksX + x]))
+                        continue;
+                    floors.Add(low[z * blocksX + x]);
+                }
+            floors.Sort();
+            return floors[floors.Count / 4];
+        }
+
+        // Whether what a place stands on is a structure a storey tall: a building's top.
+        private static bool OnBuilding(Vector3 from, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Func<int, bool> wall,
+            ProbeOutdoorSettings settings)
+        {
+            if (geometry == null || !geometry.Ray(from, Vector3.down, .6f, out var hit, wall))
+                return false;
+            return sources == null || hit.source >= 0 && hit.source < sources.Count && sources[hit.source].groupExtents.y * 2f >= settings.Storey;
         }
 
         // Whether probes can go on a place: reachable and outside the rooms.
@@ -220,6 +521,68 @@ namespace SashaRX.UnityMeshLab
             return x == 0 || z == 0 || x == SizeX - 1 || z == SizeZ - 1;
         }
 
+        // The points the open space is measured at: one column in each square of MeasureStep metres on the world's multiples,
+        // picked by a hash of the square (so the points, and the probes the check adds at them, stand in no rows), over each
+        // open place of it, MeasureHeight up or half way to what is overhead; a surface so narrow that no square's column
+        // falls on it gets every open place. With the place each stands over.
+        public List<(Vector3 point, int span)> MeasurePoints(ProbeOutdoorSettings settings)
+        {
+            int step = Mathf.Max(1, Mathf.RoundToInt(settings.MeasureStep / ColumnSize));
+            // By square: the hashed column when it has open places, else the first column of the square that has any (a strip
+            // narrower than a square is measured too).
+            var chosen = new Dictionary<(int, int), (int column, bool hashed)>();
+            for (int column = 0; column < ColumnCount; column++)
+            {
+                if (!HasOpen(column))
+                    continue;
+                var center = ColumnCenter(column);
+                int x = Mathf.RoundToInt(center.x / ColumnSize), z = Mathf.RoundToInt(center.z / ColumnSize);
+                var key = (FloorDiv(x, step), FloorDiv(z, step));
+                uint square = Hash(key.Item1, key.Item2);
+                bool hashed = Modulo(x, step) == (int)(square % (uint)step) && Modulo(z, step) == (int)(square / (uint)step % (uint)step);
+                if (!chosen.TryGetValue(key, out var have) || hashed && !have.hashed)
+                    chosen[key] = (column, hashed);
+            }
+            var points = new List<(Vector3, int)>();
+            foreach (int column in chosen.Values.Select(entry => entry.column).OrderBy(column => column))
+            {
+                var center = ColumnCenter(column);
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                {
+                    if (!Open(Spans[i]))
+                        continue;
+                    center.y = Spans[i].floor + Mathf.Min(settings.MeasureHeight, (Spans[i].ceiling - Spans[i].floor) * .5f);
+                    points.Add((center, i));
+                }
+            }
+            return points;
+        }
+
+        private bool HasOpen(int column)
+        {
+            for (int i = Start[column]; i < Start[column + 1]; i++)
+                if (Open(Spans[i]))
+                    return true;
+            return false;
+        }
+
+        private static int Modulo(int value, int step) => (value % step + step) % step;
+
+        private static int FloorDiv(int value, int step) => (value - Modulo(value, step)) / step;
+
+        private static uint Hash(int x, int z)
+        {
+            unchecked
+            {
+                uint h = (uint)x * 73856093u ^ (uint)z * 19349663u;
+                h ^= h >> 16;
+                h *= 0x7FEB352Du;
+                h ^= h >> 15;
+                h *= 0x846CA68Bu;
+                return h ^ (h >> 16);
+            }
+        }
+
         public int[] ColumnOfSpans()
         {
             var columnOf = new int[Spans.Length];
@@ -234,6 +597,7 @@ namespace SashaRX.UnityMeshLab
         // then taken as sky, and sky in specks within cover as covered (MinCoverArea).
         public void MarkCover(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
+            OpenUnderTheSky(geometry, settings, cancel);
             for (int column = 0; column < ColumnCount; column++)
             {
                 if (column % SizeX == 0)

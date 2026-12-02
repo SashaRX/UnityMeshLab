@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 #if MESHLAB_AI_MODULE
@@ -24,6 +26,33 @@ namespace SashaRX.UnityMeshLab
         internal struct Agent
         {
             public float Radius, Height, Climb, Slope;
+        }
+
+        // The level's own NavMesh, all of it: Unity's baked one, else the navmesh graphs of the A* Pathfinding Project (a level
+        // whose bots walk with it has no Unity NavMesh). Empty when it has neither. source: what it was read from, in words.
+        // Unity's NavMesh is of every open scene together: with other scenes open, the scene's own A* graph comes first.
+        public static List<ProbeTriangle> CaptureLevel(Scene scene, out string source)
+        {
+            if (SceneManager.sceneCount > 1)
+            {
+                var astar = ProbeAstarCapture.Capture(scene, out source);
+                if (astar.Count > 0)
+                    return astar;
+            }
+            // Unity's triangulation is of every open scene together and says no triangle's scene: with others open it is not
+            // taken (the run builds the walking from this scene's colliders instead).
+            if (SceneManager.sceneCount > 1)
+            {
+                source = null;
+                return new List<ProbeTriangle>();
+            }
+            var unity = Capture(new Bounds(Vector3.zero, Vector3.one * 1e7f));
+            if (unity.Count > 0)
+            {
+                source = SceneManager.sceneCount > 1 ? "Unity's baked NavMesh of the open scenes" : "Unity's baked NavMesh";
+                return unity;
+            }
+            return ProbeAstarCapture.Capture(scene, out source);
         }
 
         // Triangles touching the region; source is the NavMesh area.
@@ -85,7 +114,7 @@ namespace SashaRX.UnityMeshLab
             finally
             {
                 instance.Remove();
-                Object.DestroyImmediate(data);
+                UnityEngine.Object.DestroyImmediate(data);
             }
 #else
             return new List<ProbeTriangle>();
@@ -224,5 +253,102 @@ namespace SashaRX.UnityMeshLab
             Climb = settings.StepHeight,
             Slope = Mathf.Min(settings.MaxSlope, 60f),
         };
+    }
+
+    // The navmesh graphs (Recast, Navmesh) of the A* Pathfinding Project in a scene, read by reflection: Mesh Lab does not depend
+    // on it. The graphs as the editor has them loaded; when none of them has nodes, they are loaded from the AstarPath's cache
+    // (file_cachedStartup), as the game loads them at start. Walkable nodes only.
+    internal static class ProbeAstarCapture
+    {
+        private const BindingFlags Members = BindingFlags.Public | BindingFlags.Instance;
+
+        public static List<ProbeTriangle> Capture(Scene scene, out string source)
+        {
+            source = null;
+            var result = new List<ProbeTriangle>();
+            // AstarPath is global in A* 4 and 5; a version that puts it under Pathfinding is found too.
+            var type = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(assembly => assembly.GetType("AstarPath", false) ?? assembly.GetType("Pathfinding.AstarPath", false)).FirstOrDefault(found => found != null);
+            if (type == null)
+                return result;
+            var astar = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren(type, false))
+                .FirstOrDefault(component => component.gameObject.scene == scene);
+            var data = astar != null ? Member(astar, "data") : null;
+            if (data == null)
+                return result;
+            if (!HasNodes(data) && Member(data, "file_cachedStartup") is UnityEngine.Object cache && cache != null)
+                data.GetType().GetMethod("LoadFromCache", Members, null, Type.EmptyTypes, null)?.Invoke(data, null);
+            foreach (var tile in Tiles(data))
+                foreach (var node in Nodes(tile))
+                    Add(node, result);
+            source = $"the A* Pathfinding graph of {astar.name}";
+            return result;
+        }
+
+        private static object Member(object owner, string name)
+        {
+            var type = owner.GetType();
+            var field = type.GetField(name, Members);
+            return field != null ? field.GetValue(owner) : type.GetProperty(name, Members)?.GetValue(owner);
+        }
+
+        // Whether any graph of the data has nodes (NavGraph.CountNodes), of whatever kind: then the editor's graphs are used as
+        // they are and the cache is not loaded over them.
+        private static bool HasNodes(object data)
+        {
+            if (!(Member(data, "graphs") is Array graphs))
+                return false;
+            foreach (var graph in graphs)
+            {
+                var count = graph?.GetType().GetMethod("CountNodes", Members, null, Type.EmptyTypes, null);
+                if (count != null && count.Invoke(graph, null) is int nodes && nodes > 0)
+                    return true;
+            }
+            return false;
+        }
+
+        // The tiles of every navmesh graph: NavmeshBase.GetTiles().
+        private static IEnumerable<object> Tiles(object data)
+        {
+            if (!(Member(data, "graphs") is Array graphs))
+                yield break;
+            foreach (var graph in graphs)
+            {
+                var getTiles = graph?.GetType().GetMethod("GetTiles", Members, null, Type.EmptyTypes, null);
+                if (getTiles?.Invoke(graph, null) is Array tiles)
+                    foreach (var tile in tiles)
+                        if (tile != null)
+                            yield return tile;
+            }
+        }
+
+        private static Array Nodes(object tile) => Member(tile, "nodes") as Array ?? Array.Empty<object>();
+
+        // A walkable triangle node: its three vertices in the world (Int3, millimetres, to Vector3 by its own conversion).
+        private static void Add(object node, List<ProbeTriangle> result)
+        {
+            if (node == null || Member(node, "Walkable") is bool walkable && !walkable)
+                return;
+            var getVertex = node.GetType().GetMethod("GetVertex", Members, null, new[] { typeof(int) }, null);
+            if (getVertex == null)
+                return;
+            var corners = new Vector3[3];
+            for (int i = 0; i < 3; i++)
+                corners[i] = ToVector3(getVertex.Invoke(node, new object[] { i }));
+            var normal = Vector3.Cross(corners[1] - corners[0], corners[2] - corners[0]);
+            if (normal.sqrMagnitude < 1e-12f)
+                return;
+            // A* winds its triangles clockwise seen from above: the normal is made to point up.
+            if (normal.y < 0f)
+                normal = -normal;
+            result.Add(new ProbeTriangle(corners[0], corners[1], corners[2], normal.normalized, 0, false));
+        }
+
+        private static Vector3 ToVector3(object int3)
+        {
+            var convert = int3.GetType().GetMethods(BindingFlags.Public | BindingFlags.Static)
+                .FirstOrDefault(method => method.Name == "op_Explicit" && method.ReturnType == typeof(Vector3));
+            return convert != null ? (Vector3)convert.Invoke(null, new[] { int3 }) : Vector3.zero;
+        }
     }
 }

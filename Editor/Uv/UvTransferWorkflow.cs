@@ -309,6 +309,7 @@ namespace SashaRX.UnityMeshLab
         public void OnDeactivate()
         {
             RestoreAllPreviews();
+            DestroySpotMaterials();
         }
 
         internal void InvalidateTransferSource(Mesh mesh)
@@ -3452,6 +3453,14 @@ namespace SashaRX.UnityMeshLab
         }
 
         Material spotMat, shellOverlayMat;
+
+        // Hidden materials are never collected: the Scene view overlay makes them on its
+        // first draw, so they go when the tab does and come back with the next draw.
+        void DestroySpotMaterials()
+        {
+            if (spotMat != null) { UnityEngine.Object.DestroyImmediate(spotMat); spotMat = null; }
+            if (shellOverlayMat != null) { UnityEngine.Object.DestroyImmediate(shellOverlayMat); shellOverlayMat = null; }
+        }
 
         void DrawSpotProjectionInScene(Vector2 projUv, MeshEntry limitEntry = null)
         {

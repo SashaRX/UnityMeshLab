@@ -1,5 +1,124 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Transfer: a claimed cross-LOD hint is not shared — 2026-12-02
+
+GarageDoor_B Frame LOD2 (v1.2.166 defaults) stacked pairs of one-face shells
+in one UV2 region: the two faces of the frame's top and side bars, parallel
+and 6 cm apart, with one UV0 (3205 and 3026 px of 1024² each). LOD1 left one
+match hint for that feature. The first LOD2 face took it; the second found its
+source already claimed and `FindCrossLodHintSource` fell back to the claimed
+hint, and dedup then allowed the share because every claimant was hint-matched
+(`Dedup: src37 shared by 2 cross-LOD hint-matched targets — allowed`, the
+`POST-DEDUP DUPLICATE` lines of the user's log).
+
+Change: a hint whose source a target overlapping this one in UV0 already
+claimed on this LOD is not taken; the target is matched by its surface like any
+other, and dedup decides from there. Fragments of one chart that are disjoint in
+UV0 (polygon deletion splitting it) still take the same hint, as dedup lets them
+share a source; refusing them too would send a fragment that decimation moved
+toward another surface to that surface's chart (review of #466). The dedup
+exception for hint-only shares can no longer be reached and is removed. A
+claimant detected as merged holds no source against later targets (dedup does
+not count it, and rescoring may move it). When some claimants of one source
+overlap in UV0, dedup evicts only those overlapping a claimant it keeps (in
+priority order), no longer every claimant after the first.
+
+Same run on DESKTOP-SASHA, forward only, on top of the post-pack clearance fix:
+Frame LOD2 cross-shell overlap 7181 → 940 px; four of six `POST-DEDUP DUPLICATE`
+sources gone (the remaining two are merged shells sharing a source that folds
+over its own UV0, unchanged). LOD0 and LOD1 unchanged. The same numbers
+with the UV0-overlap condition. The rest of LOD2 is two
+big LOD2 triangles of the frame face crossing in UV2 (471 and 438 px), not a
+matching problem. Furniture corpus not run.
+
+## Repack: a chart folded over itself is unfolded — 2026-12-02
+
+Ventilation_Cabinet_A and Support_A (GateMeshes, one FBX per LOD, 100
+texels/m, per-mesh repack): Support's top plate is four faces fanned about its
+middle, mirrored in UV0 there. Each half is an undistorted map of its face
+(L² ≈ 1, anisotropy ≈ 1.03), so `ReparameterizeStretchedShells` skipped it and
+xatlas packed the fold as it was: both halves on one set of texels. The same
+held for 30-odd charts of the two meshes; the harness counted 82349 px of
+Support's 1024² atlas covered by two faces of one chart.
+
+Change: a chart whose UV0 has a positive-area overlap within itself
+(`TransferCandidateQuality` overlap scan) is an ARAP candidate like a
+stretched one. ARAP from the folded start unfolded every such chart here. Its
+result was refused for 12 of them by `Improves`, which wants no rise of the
+area-weighted stretch (e.g. 2.06 → 2.02 worst, a little more area-weighted):
+an unfolded chart is now taken when no overlap is left, no face is invalid or
+collapsed that was not, and the worst stretch stays under max(before, 4).
+
+Harness, with the LOD-transfer fix of the next entry, before → after (px of 1024²: faces
+over other faces of their chart / over other charts):
+
+| Mesh | self overlap | cross-shell overlap |
+|---|---|---|
+| Support_A LOD0/1/2 | 82349 → 0 | 0 → 0 |
+| Cabinet_A LOD0 | 10355 → 1504 | 178 → 251 |
+| Cabinet_A LOD1 | 12033 → 3289 | 1287 → 1071 |
+| Cabinet_A LOD2 | 9445 → 2967 | 3254 → 547 |
+
+The pipeline's overlap area goes 0.185 → 0.0096, its pairs 240 → 153.
+Unfolded charts need more texels at the same density: LOD0 coverage of [0,1]
+51.2 → 48.3 % (Cabinet) and 27.4 → 23.6 % (Support). Reverse UV stays at no
+overlap on every mesh; its Cabinet atlas packs the same texel area
+(0.3646 × 1187² vs 0.4827 × 1029²) less tightly. GarageDoor_B: unchanged.
+
+## Transfer: a LOD vertex on a source mirrored in UV0 takes its own half — 2026-12-02
+
+Ventilation_Cabinet_A (GateMeshes, one FBX per LOD, 100 texels/m, per-mesh
+repack): the back wall is mirrored in UV0 about x = 0, and the repack unfolds
+its halves side by side in UV2. The LOD1 wall is one shell matched to it as an
+ordinary (not merged) shell; its corners moved by 4 mm, so none is a retained
+source vertex, and the normal-filtered UV0 lookup cannot tell the halves apart
+(both face the same way). Two of its six corners took the other half's UV2 and
+the square chart became a triangle folded over itself.
+
+The source is split into layers by `SpatialPartitioner` (here by UV0
+winding); the merged path already picked a layer per vertex by the nearest
+source face facing it (`MatchVertexPartition`). The ordinary interpolation now
+does the same through `FoldLayerBvh`, except for a fragment restricted to part
+of a shared source. Same harness, before → after (px of 1024², the shell's own
+faces over each other / its faces over other shells'):
+
+| Mesh | accepted / degraded | self overlap | cross-shell overlap |
+|---|---|---|---|
+| Cabinet_A LOD1 | 186/47 → 213/21 | 31603 → 12033 | 998 → 1287 |
+| Cabinet_A LOD2 | 202/36 → 225/17 | 27238 → 9445 | 2965 → 3254 |
+| Support_A LOD1 | 136/10 → 137/9 | 82349 (LOD0's own) | 0 |
+| Support_A LOD2 | 56/8 → 56/8 | 82349 (LOD0's own) | 0 |
+
+The pipeline's overlap area goes 0.271 → 0.185, its overlapping pairs
+378 → 240. The cross-shell rise is the wall now covering its whole chart under
+two edge strips of the LOD1/LOD2 wall (2 cm deep, where LOD0 has a 4 mm lip)
+whose UV0 lies outside the wall's: they are matched to the wall and land
+inside its chart, as before. Not addressed here.
+
+## Repack: the post-pack shrink keeps a concave chart off its neighbours — 2026-12-02
+
+GarageDoor_B (Door + Frame, LOD0-2, v1.2.166 defaults with post-pack density
+correction) had 2294 px of 1024² where Frame LOD0's repacked UV2 charts
+overlapped. The raw xatlas output for the same pack has none, and AssignUv2
+reports zero conflict vertices: the overlap comes from the density correction.
+Each chart is shrunk around its own centroid, which keeps it inside its
+bounding box but not inside its own footprint. The frame face is a U-shaped
+chart whose hole xatlas filled with strips; its centroid lies in the hole, so
+the shrink pulled the inner edges of both bars across those strips.
+
+Change: a shrink is kept only when every moved triangle stays at least the pack
+padding (the internal padding over the shorter internal atlas side) from every triangle of other charts, or no
+closer than it already was (`UvChartClearance`). Otherwise half, then a quarter
+of the shrink is tried, then the chart stays as packed. A joint pack checks the
+charts of every mesh in the atlas and corrects all meshes before any is inset.
+
+Same run on DESKTOP-SASHA, forward only: Frame LOD0 cross-shell overlap
+2294 → 0 px, coverage 56.4 → 61.8 % (one chart shrunk less, one left as packed,
+40 of 43 shells still corrected). Door LOD0 unchanged (0 px). Transferred
+Frame LOD1 2926 → 664 px; Frame LOD2 7409 → 7181 px. The remaining LOD1/LOD2
+overlaps and slivers (1-face side strips projected onto the frame face's UV,
+anisotropy up to 754) come from the transfer, not from the pack.
+
 ## Repack: principal plane of a collapsed shell — 2026-12-01
 
 The 1×2×4 closed box projects onto its 2×4 face. The absolute UV triangle
@@ -20,7 +139,8 @@ nothing MeshLab writes may leave the unit square. Audit of every UV2 writer:
 
 - Repack: xatlas places charts inside its atlas and the output is divided by
   the atlas side; the border inset maps [0,1] into [inset, 1 - inset]; the
-  post-pack density correction only shrinks a chart around its own centroid.
+  post-pack density correction only shrinks a chart around its own centroid
+  (and only as far as it stays clear of other charts, 2026-12-02).
   Inside by construction; the clamp catches rounding. The UV1 hierarchy pack
   (`UvPackHierarchyTool`) built its options without `clampLightmapToUnit`,
   so it never clamped.

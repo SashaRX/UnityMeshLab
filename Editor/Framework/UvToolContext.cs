@@ -276,6 +276,12 @@ namespace SashaRX.UnityMeshLab
         // ── Events ──
         internal event Action BeforeRefresh;
         public event Action OnMeshEntriesChanged;
+
+        /// <summary>
+        /// For an operation that changed the LODGroup and brought <see cref="MeshEntries"/> in
+        /// line itself: listeners take the entries as they are, without a Refresh rebuilding them.
+        /// </summary>
+        internal void NotifyMeshEntriesChanged() => OnMeshEntriesChanged?.Invoke();
         public event Action OnSelectionChanged;
 
         // ── Helpers ──

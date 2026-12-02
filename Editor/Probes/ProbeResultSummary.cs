@@ -74,10 +74,11 @@ namespace SashaRX.UnityMeshLab
             return counts;
         }
 
-        // What a result leaves unchecked, in a line, or null: an open space has nothing measured on it.
+        // What a result leaves unchecked, in a line, or null.
         public static string Unchecked(ProbeRunResult result) => result.Outdoor == null ? null
-            : "Open space: probes where the light changes, along the rim and sparse between over the ground the player can stand on. Whether every place is inside the probes and whether light "
-              + "from behind a wall is mixed in is not checked here.";
+            : result.Layout.Points.Count == 0 ? "Open space: not checked, there was no place to measure (nothing seen in the region but colliders, or no ground)."
+            : $"Open space: checked only at {result.Outdoor.Settings.MeasureHeight:0.#} m over the ground every {result.Outdoor.Settings.MeasureStep:0.#} m, with the draft's "
+              + "probes of the rooms; probes of other groups in the scene are not taken in, and how bright the light is is not compared.";
 
         public static bool IsProblem(ProbeUsePoint point, float leakThreshold) => !point.inside || point.leak > leakThreshold;
 

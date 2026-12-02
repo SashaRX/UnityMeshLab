@@ -160,6 +160,9 @@ namespace SashaRX.UnityMeshLab
                     + $"the player gets to {surface.ReachableCount:N0}; NavMesh triangles {outdoor.NavMeshTriangles:N0}{(surface.Seeded ? "" : " (none on the region: the ground is found by walking)")}");
                 lines.Add($"Rooms left to the interior calculation: {outdoor.Scope.InteriorNames.Count}"
                     + (outdoor.Scope.InteriorNames.Count > 0 ? $" ({string.Join(", ", outdoor.Scope.InteriorNames.Take(12))}{(outdoor.Scope.InteriorNames.Count > 12 ? ", …" : "")})" : ""));
+                var kinds = surface.Spans.Where(ProbeOutdoorSurface.Open).GroupBy(span => span.kind).OrderBy(group => group.Key)
+                    .Select(group => $"{ProbeRun.KindName(group.Key)} {group.Count() * surface.ColumnSize * surface.ColumnSize:0} m²");
+                lines.Add("Places by kind: " + string.Join(", ", kinds));
                 lines.Add($"Probes {outdoor.Settings.LowHeight:0.##} m and {outdoor.Settings.HighHeight:0.##} m over the ground. "
                     + ProbeRun.PlacedNote(outdoor.Placed, outdoor.Settings));
             }

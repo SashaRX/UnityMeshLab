@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
@@ -185,6 +186,8 @@ namespace SashaRX.UnityMeshLab
         private readonly System.Diagnostics.Stopwatch _watch = new System.Diagnostics.Stopwatch();
         // An open-space run: its settings and the objects whose colliders make the region (none: the scene outside the rooms).
         private ProbeOutdoorSettings _outdoor;
+        private Vector3[] _roomProbes = Array.Empty<Vector3>();
+        private bool _oneStreet;
         private Transform[] _within;
         private IEnumerator<string> _steps;
         private bool _locked;
@@ -202,13 +205,17 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The open space of a scene instead of its rooms. within: the objects whose colliders make the region; none or null:
-        // every collider outside the rooms.
+        // every collider outside the rooms. rooms: the probes of the rooms around (the draft's), measured with the open space's
+        // as Unity will join them; null: none.
+        // oneStreet: the run is of one street area the user picked (the rules hold it): its region, not the level's NavMesh.
         public static ProbeRun Outdoor(Scene scene, ProbeSceneRules rules, ProbeOutdoorSettings settings, IEnumerable<Transform> within,
-            ProbeLayout.Tetrahedralizer tetrahedralize) =>
+            ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms = null, bool oneStreet = false) =>
             new ProbeRun(scene, rules, new ProbeRunSettings(), Array.Empty<string>(), tetrahedralize)
             {
+                _oneStreet = oneStreet,
                 _outdoor = settings.Copy(),
                 _within = within != null ? within.ToArray() : Array.Empty<Transform>(),
+                _roomProbes = rooms != null ? rooms.Distinct().ToArray() : Array.Empty<Vector3>(),
             };
 
         // Null once the run is over, whatever the worker wrote last.
@@ -246,7 +253,7 @@ namespace SashaRX.UnityMeshLab
         };
         private static readonly (string stage, float share)[] OpenSpaceStages =
         {
-            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("probes where", .7f), ("links", .9f),
+            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("the kinds", .65f), ("probes where", .7f), ("measuring the light", .75f), ("laying the shell", .76f), ("checking", .78f), ("adding probes", .82f), ("taking out", .88f), ("links", .9f),
         };
 
         internal static float StageShare(string stage, bool openSpace)
@@ -329,6 +336,7 @@ namespace SashaRX.UnityMeshLab
                     EditorApplication.LockReloadAssemblies();
                     _locked = true;
                     _watch.Start();
+                    ProbeTimings.Reset();
                     _steps = Steps().GetEnumerator();
                 }
                 if (_steps.MoveNext())
@@ -378,6 +386,9 @@ namespace SashaRX.UnityMeshLab
             {
                 Result.Seconds = _watch.Elapsed.TotalSeconds;
                 Result.GlassIsolates = _settings.GlassIsolates;
+                string timings = ProbeTimings.Note();
+                if (timings != null && Result.Layout != null)
+                    Result.Layout.Notes.Add(timings);
             }
         }
 
@@ -420,13 +431,16 @@ namespace SashaRX.UnityMeshLab
             yield return "reading the open space";
             var settings = _outdoor.Copy();
             string sun = Sun(_scene, settings);
-            var scope = ProbeOutdoorScope.Read(_scene, _rules, _within, settings);
+            string levelSource = null;
+            var level = _within.Length == 0 && !_oneStreet ? ProbeNavMeshCapture.CaptureLevel(_scene, out levelSource) : new List<ProbeTriangle>();
+            var scope = ProbeOutdoorScope.Read(_scene, _rules, _within, settings, level, levelSource);
             // What stands towards the sun past the region throws its shadow in: the geometry is read that far further.
-            var snapshot = ProbeSceneCapture.Capture(_scene, SunRegion(scope.Region, settings), _rules);
+            var snapshot = ProbeSceneCapture.Capture(_scene, CaptureRegion(scope.Region, settings), _rules);
             var colliders = ProbeColliderCapture.Capture(_scene, scope.Region, _rules);
             if (colliders.Triangles.Length == 0)
                 throw new InvalidOperationException("The colliders of the region are of a kind that is not read (terrain, wheel): there is no ground to stand on.");
-            var navMesh = ProbeNavMeshCapture.Capture(scope.Region);
+            var regionBox = new ProbeBox(scope.Region.min, scope.Region.max);
+            var navMesh = level.Count > 0 ? level.Where(triangle => triangle.Bounds.Intersects(regionBox)).ToList() : ProbeNavMeshCapture.Capture(scope.Region);
             bool built = false;
             int droppedPieces = 0;
             if (navMesh.Count == 0 && settings.BuildNavMesh && ProbeNavMeshCapture.Available)
@@ -445,24 +459,37 @@ namespace SashaRX.UnityMeshLab
                 // A scene of colliders alone has nothing a probe could be inside of.
                 var geometry = triangles.Length > 0 ? new ProbeGeometryIndex(triangles, token) : null;
                 _stage = "the ground the player can stand on";
-                var surface = ProbeOutdoorSurface.Build(new ProbeGeometryIndex(colliders.Triangles, token), region, navMesh, scope.Interiors, settings, token);
+                var surface = ProbeOutdoorSurface.Build(new ProbeGeometryIndex(colliders.Triangles, token), region, navMesh, scope.Interiors, settings, token, scope.Excluded);
                 _stage = "what is overhead";
                 surface.MarkCover(geometry, settings, token);
                 _stage = "the sun's shadow";
                 surface.MarkSun(geometry, snapshot.Sources, settings, token);
+                _stage = "the kinds of places";
+                surface.Classify(geometry, snapshot.Sources, settings, token);
                 _stage = "probes where the light changes";
-                var candidates = ProbeOutdoorPlacement.Place(surface, geometry, settings, token, out var placed);
+                // Optimized: a sparse start (the rim and the open ground), the light's changes are found by the error.
+                // Without geometry nothing is measured: the probes where the light changes stay.
+                bool optimize = settings.Optimize && geometry != null;
+                var start = optimize ? settings.Copy() : settings;
+                if (optimize)
+                    start.EdgeSpacing = 0f;
+                var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, token, out var placed);
                 return (geometry: geometry, surface: surface, candidates: candidates, placed: placed);
             }, token);
             while (!work.IsCompleted)
                 yield return null;
             var found = work.GetAwaiter().GetResult();
+            var measured = new ProbeLayoutReport();
+            foreach (string step in MeasureOutdoor(found.surface, found.geometry, snapshot.Sources, settings, found.candidates, measured))
+                yield return step;
+            found.placed.Repaired = found.candidates.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted
+                && candidate.reason.StartsWith(ProbeOutdoorPlacement.RepairPrefix, StringComparison.Ordinal));
 
             yield return "links between the probes";
             token.ThrowIfCancellationRequested();
             var layout = new ProbeLayoutReport();
             layout.Notes.Add($"Open space: the region is the box around {scope.From}, {scope.Region.size.x:0} × {scope.Region.size.z:0} m. "
-                + "No lattice: probes where the light changes, along the rim of the ground and sparse between; coverage and light from behind a wall are not checked.");
+                + "No lattice: probes where the light changes, along the rim of the ground and sparse between, then where the check finds a place outside them or lit from behind a wall.");
             if (scope.InteriorNames.Count > 0)
                 layout.Notes.Add($"Rooms left to the interior calculation, no probes in their boxes: {scope.InteriorNames.Count}.");
             if (built)
@@ -472,6 +499,12 @@ namespace SashaRX.UnityMeshLab
             layout.Notes.AddRange(found.surface.Notes);
             layout.Notes.Add(sun);
             layout.Notes.Add(PlacedNote(found.placed, settings));
+            layout.Notes.AddRange(measured.Notes);
+            layout.Points = measured.Points;
+            layout.Outside = measured.Outside;
+            layout.Leaking = measured.Leaking;
+            layout.MaxLeak = measured.MaxLeak;
+            layout.MeanLeak = measured.MeanLeak;
             if (colliders.Skipped > 0)
                 layout.Notes.Add($"Colliders of a kind that is not read (terrain, wheel): {colliders.Skipped}. Ground made of them is missing here.");
             var accepted = found.candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToArray();
@@ -533,6 +566,17 @@ namespace SashaRX.UnityMeshLab
 
         // The region the scene's geometry is read in: the open space's, and with a sun, as far towards it as its rays look (up to
         // SunFetch), so what stands past the region's rim on the sun's side throws its shadow in.
+        // Where the scene's geometry is read: the probes' region, up as far as cover and an open sky are looked for, around as
+        // far as the sky's rays reach (up to SkyFetch), and towards the sun (SunRegion).
+        internal static Bounds CaptureRegion(Bounds region, ProbeOutdoorSettings settings)
+        {
+            var wider = SunRegion(region, settings);
+            wider.Encapsulate(region.max + Vector3.up * Mathf.Max(settings.OpenSkyHeight, Mathf.Max(settings.CoverHeight, settings.SkyReach)));
+            float around = Mathf.Min(settings.SkyReach, settings.SkyFetch);
+            wider.Expand(new Vector3(around * 2f, 0f, around * 2f));
+            return wider;
+        }
+
         internal static Bounds SunRegion(Bounds region, ProbeOutdoorSettings settings)
         {
             if (settings.SunDirection.sqrMagnitude < 1e-6f)
@@ -549,7 +593,187 @@ namespace SashaRX.UnityMeshLab
                 ? $"Probes where the light changes, about {settings.EdgeSpacing:0.#} m apart on each side: {placed.CoverEdges} at the edge of what is overhead, "
                     + $"{placed.SunEdges} at the edge of the sun's shadow, {placed.Entrances} by the ways into rooms. "
                 : "The light's changes not looked for. ")
-            + $"At most {settings.MaxSpacing:0.#} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between.";
+            + $"At most {settings.MaxSpacing:0.#} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between."
+            + (placed.Repaired > 0 ? $" Added by the check: {placed.Repaired}." : "");
+
+        // The check of the open space: its places against the open space's probes and the rooms' around them, tetrahedralized
+        // together as Unity will. With Optimize, the probes are chosen by the error the player would see (ProbeOutdoorOptimizer):
+        // added where it is worst, taken out where no place needs them, duplicates merged. The last measure goes into `report`.
+        private IEnumerable<string> MeasureOutdoor(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
+            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, ProbeLayoutReport report)
+        {
+            if (geometry == null)
+            {
+                report.Notes.Add("Nothing seen in the region but colliders: the open space is not checked.");
+                yield break;
+            }
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, _roomProbes, _cancel.Token,
+                settings.CheckProbeUsers ? ProbeUsers(_scene, surface.Region, _rules) : null);
+            foreach (string step in optimizer.Run(candidates))
+                yield return step;
+            var last = optimizer.Curve[optimizer.Curve.Count - 1];
+            report.Points = optimizer.Places.Select(place => new ProbeUsePoint { position = place.position, zone = OutdoorZone, inside = place.inside, leak = place.leak }).ToList();
+            report.Outside = last.Outside;
+            report.Leaking = last.Leaking;
+            report.MaxLeak = optimizer.Places.Count > 0 ? optimizer.Places.Max(place => place.leak) : 0f;
+            report.MeanLeak = optimizer.Places.Count > 0 ? optimizer.Places.Average(place => place.leak) : 0f;
+            report.Notes.Add(OptimizerNote(optimizer, settings, _roomProbes.Length));
+            string kinds = KindsNote(optimizer);
+            if (kinds != null)
+                report.Notes.Add(kinds);
+        }
+
+        // Off and CustomProvided (its own SH) take nothing from the scene's probes.
+        internal static bool UsesSpatialProbes(LightProbeUsage usage) =>
+            usage == LightProbeUsage.BlendProbes || usage == LightProbeUsage.UseProxyVolume;
+
+        // The objects of a scene lit by spatial probes inside a box: on and not baked into the lightmaps
+        // (no Contribute GI, or Receive GI from the probes). Each by its anchor or its bounds' middle; an object
+        // lit through a Light Probe Proxy Volume by the volume's corners and middle. Over the box's footprint at any height (a
+        // sign high on a pole). Left out as the scene's capture leaves them: probe tooling, the hand-placed probes' root, an
+        // Exclude area's objects and points in its boxes.
+        internal static List<(Vector3 point, string what)> ProbeUsers(Scene scene, ProbeBox box, ProbeSceneRules rules)
+        {
+            var users = new List<(Vector3, string)>();
+            var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
+            var areas = rules.Areas;
+            bool Over(Bounds bounds) => bounds.max.x >= box.min.x - 2f && bounds.min.x <= box.max.x + 2f && bounds.max.z >= box.min.z - 2f && bounds.min.z <= box.max.z + 2f;
+            // The point itself over the footprint too: a big model across the region's edge has its middle far outside it.
+            bool Within(Vector3 point) => point.x >= box.min.x - 2f && point.x <= box.max.x + 2f && point.z >= box.min.z - 2f && point.z <= box.max.z + 2f;
+            foreach (var renderer in scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Renderer>(false)))
+            {
+                var usage = renderer.lightProbeUsage;
+                if (!renderer.enabled || !UsesSpatialProbes(usage) || !Over(renderer.bounds))
+                    continue;
+                var transform = renderer.transform;
+                if (reference != null && transform.IsChildOf(reference) || rules.IsIgnored(transform) || areas != null && areas.IsExcluded(transform))
+                    continue;
+                // Only a mesh renderer is lightmapped: a skinned or particle one takes the probes whatever its static flags.
+                bool baked = renderer is MeshRenderer mesh && mesh.receiveGI != ReceiveGI.LightProbes
+                    && GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
+                if (baked)
+                    continue;
+                if (usage == LightProbeUsage.UseProxyVolume)
+                {
+                    var volume = ProxyVolumeOf(renderer);
+                    if (volume != null)
+                    {
+                        foreach (var corner in ProxyCorners(volume, renderer))
+                            if (Within(corner))
+                                users.Add((corner, $"the proxy volume of {renderer.name}"));
+                        continue;
+                    }
+                }
+                var anchor = renderer.probeAnchor != null ? renderer.probeAnchor.position : renderer.bounds.center;
+                if (Within(anchor))
+                    users.Add((anchor, renderer.name));
+            }
+            // Objects of one place are one point; none in an Exclude area's box.
+            var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), .5f);
+            return users.Where(user =>
+            {
+                if (areas != null && areas.InExcludedBox(user.Item1) || kept.Near(user.Item1))
+                    return false;
+                kept.Add(user.Item1);
+                return true;
+            }).ToList();
+        }
+
+        // The proxy volume a renderer takes its light from: the one it is pointed at, or its own.
+        private static LightProbeProxyVolume ProxyVolumeOf(Renderer renderer) => renderer.lightProbeProxyVolumeOverride != null
+            ? renderer.lightProbeProxyVolumeOverride.GetComponent<LightProbeProxyVolume>()
+            : renderer.GetComponent<LightProbeProxyVolume>();
+
+        // A Light Probe Proxy Volume's eight corners and its center in the world, worked out from its settings: boundsGlobal is
+        // filled only once the volume has been rendered. Custom: its origin and size in the volume's own space; automatic: the
+        // box of the renderer and of every renderer under it set to Use Proxy Volume (Unity's rule, whatever volume they point
+        // at), in the volume's own space for Automatic Local and in the world for Automatic World. A turned volume keeps its
+        // turned corners.
+        internal static Vector3[] ProxyCorners(LightProbeProxyVolume volume, Renderer renderer)
+        {
+            var space = volume.transform;
+            bool world = volume.boundingBoxMode == LightProbeProxyVolume.BoundingBoxMode.AutomaticWorld;
+            Bounds box;
+            if (volume.boundingBoxMode == LightProbeProxyVolume.BoundingBoxMode.Custom)
+                box = new Bounds(volume.originCustom, volume.sizeCustom);
+            else
+            {
+                box = new Bounds();
+                bool first = true;
+                foreach (var part in renderer.GetComponentsInChildren<Renderer>(false))
+                {
+                    if (part != renderer && (!part.enabled || part.lightProbeUsage != LightProbeUsage.UseProxyVolume))
+                        continue;
+                    // A mesh's own box turns with it; any other renderer gives its box in the world.
+                    var filter = part is MeshRenderer ? part.GetComponent<MeshFilter>() : null;
+                    var mesh = filter != null ? filter.sharedMesh : null;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        var corner = mesh != null ? part.transform.TransformPoint(Corner(mesh.bounds, i)) : Corner(part.bounds, i);
+                        if (!world)
+                            corner = space.InverseTransformPoint(corner);
+                        if (first)
+                            box = new Bounds(corner, Vector3.zero);
+                        else
+                            box.Encapsulate(corner);
+                        first = false;
+                    }
+                }
+            }
+            var corners = new Vector3[9];
+            for (int i = 0; i < 8; i++)
+                corners[i] = world ? Corner(box, i) : space.TransformPoint(Corner(box, i));
+            corners[8] = world ? box.center : space.TransformPoint(box.center);
+            return corners;
+        }
+
+        private static Vector3 Corner(Bounds box, int i) =>
+            new Vector3((i & 1) == 0 ? box.min.x : box.max.x, (i & 2) == 0 ? box.min.y : box.max.y, (i & 4) == 0 ? box.min.z : box.max.z);
+
+        // The places by kind (ProbePlaceKind): how many, and how many of them fail.
+        internal static string KindsNote(ProbeOutdoorOptimizer optimizer)
+        {
+            var places = optimizer.Places.Where(place => place.span >= 0 && place.user == null).ToList();
+            if (places.Count == 0)
+                return null;
+            var parts = places.GroupBy(place => optimizer.Surface.Spans[place.span].kind).OrderBy(group => group.Key)
+                .Select(group => $"{KindName(group.Key)} {group.Count()} ({group.Count(place => place.Fails)} failing)");
+            return "The places by kind: " + string.Join(", ", parts) + ".";
+        }
+
+        internal static string KindName(ProbePlaceKind kind)
+        {
+            switch (kind)
+            {
+                case ProbePlaceKind.CoveredStreet: return "covered street";
+                case ProbePlaceKind.Room: return "room by its walls";
+                case ProbePlaceKind.RaisedStreet: return "raised street";
+                case ProbePlaceKind.Roof: return "roof";
+                default: return "street";
+            }
+        }
+
+        internal static string OptimizerNote(ProbeOutdoorOptimizer optimizer, ProbeOutdoorSettings settings, int rooms)
+        {
+            var first = optimizer.Curve[0];
+            var last = optimizer.Curve[optimizer.Curve.Count - 1];
+            string curve = string.Join(", ", optimizer.Curve.Select(point => $"{point.Probes} → {point.BadShare:P0}"));
+            return $"Checked at {last.Places} places {settings.MeasureHeight:0.#} m over the ground every {settings.MeasureStep:0.#} m, with {rooms} probes of the "
+                + $"rooms around. A place fails when its probes' blend is off by more than {settings.SunTolerance:0.##} in the sun it sees or {settings.SkyTolerance:0.##} "
+                + $"in the sky, when probes behind a wall weigh over {settings.LeakTolerance:0.##}, or when it is outside the probes. "
+                + (settings.Optimize ? $"Probes against failing places: {curve}. " : "")
+                + $"Now {last.Probes} probes, {last.Tetrahedra} tetrahedra: failing {last.Bad} of {last.Places} ({last.BadShare:P1}); the sun off {last.SunBad}, the sky off "
+                + $"{last.SkyBad}, light from behind a wall {last.Leaking}, outside the probes {last.Outside} (at the start {first.Outside}); mean error of the sun "
+                + $"{last.SunMean:0.000}, of the sky {last.SkyMean:0.000}."
+                + (optimizer.Removed > 0 ? $" Taken out as no place needed them: {optimizer.Removed}." : "")
+                + (optimizer.EnvelopeProbes > 0 ? $" A shell over the level's outer bounds, {settings.EnvelopeSpacing:0} m apart over the player's places and up to {settings.EnvelopeFarSpacing:0} m away from them, low at its sides and {settings.EnvelopeMargin:0.#} m over the highest place: {optimizer.EnvelopeProbes} probes." : "")
+                + (optimizer.Users > 0 ? $" Objects lit by the probes checked: {optimizer.Users} points, outside the probes {Math.Max(0, optimizer.UsersOutsideFirst)} → {optimizer.UsersOutside}, probes added by them {optimizer.UsersAdded}; their light is not checked, and probes behind a wall weigh over {settings.LeakTolerance:0.##} at {optimizer.UsersLeaking} of them." : "")
+                + (optimizer.UsersLeftOut.Count > 0 ? $" Left out as far under or over the level's places: {optimizer.UsersLeftOut.Count} ({string.Join(", ", optimizer.UsersLeftOut.Take(5))}{(optimizer.UsersLeftOut.Count > 5 ? ", …" : "")})." : "")
+                + (optimizer.Duplicates > 0 ? $" Duplicates taken out: {optimizer.Duplicates}." : "")
+                + (optimizer.OverBudget > 0 ? $" The start had {optimizer.OverBudget} probes over the budget of {settings.MaxProbes}: taken out, the open ground's first." : "");
+        }
+
+        private const string OutdoorZone = "Open space";
 
         // What a run reads from the scene: the zones' region, the geometry and the colliders in it.
         private sealed class Captured
@@ -789,6 +1013,7 @@ namespace SashaRX.UnityMeshLab
                 yield return "reading the room's geometry";
                 token.ThrowIfCancellationRequested();
                 var scene = Capture(new[] { zone });
+                var spaceWatch = ProbeTimings.Measure(ProbeTimings.Space);
                 var work = Task.Run(() =>
                 {
                     _stage = "the room's space";
@@ -799,6 +1024,7 @@ namespace SashaRX.UnityMeshLab
                 while (!work.IsCompleted)
                     yield return null;
                 var (roomSpace, geometry) = work.GetAwaiter().GetResult();
+                spaceWatch.Dispose();
                 var layout = new ProbeLayoutReport();
                 foreach (string step in ProbeAssembly.RefineRoom(zone, roomSpace, geometry, scene.Snapshot.Sources, refined.Candidates, candidateSettings, layoutSettings,
                              _tetrahedralize, layout))
@@ -809,6 +1035,8 @@ namespace SashaRX.UnityMeshLab
                 refined.Refined.Add(layout);
             }
 
+            // The set is the same for every room now: its tetrahedra, their lookup and edges are made once.
+            ProbeLayout.Prepared prepared = null;
             for (int i = 0; i < rooms.Count; i++)
             {
                 string zone = rooms[i].Zone;
@@ -824,7 +1052,8 @@ namespace SashaRX.UnityMeshLab
                 yield return "coverage and leaks on the final set";
                 token.ThrowIfCancellationRequested();
                 var own = refined.Refined[i];
-                refined.Final.Add(ProbeLayout.MeasureAt(own.Points, geometry, scene.Snapshot.Sources, own.DoorLeaves, refined.Candidates, layoutSettings, _tetrahedralize));
+                prepared ??= ProbeLayout.Prepare(refined.Candidates, layoutSettings, _tetrahedralize);
+                refined.Final.Add(ProbeLayout.MeasureAt(own.Points, geometry, scene.Snapshot.Sources, own.DoorLeaves, prepared, layoutSettings));
             }
             token.ThrowIfCancellationRequested();
             _passBase = 1f;
