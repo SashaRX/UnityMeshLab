@@ -1564,7 +1564,8 @@ namespace SashaRX.UnityMeshLab
                     v => new Vector2(values[v * 2], values[v * 2 + 1]));
                 var before = TransferCandidateQuality.Measure(shell, tris, positions, Coordinates(uvFlat), false);
                 if ((float.IsNaN(l2) || l2 < opts.stretchThreshold) && !before.NeedsRecovery
-                    && before.worstAnisotropy <= 1.25 && !IsCollapsed(shell, tris, positions, uvFlat)) continue;
+                    && before.worstAnisotropy <= 1.25 && !IsCollapsed(shell, tris, positions, uvFlat)
+                    && !FoldsOverItself(shell, tris, positions, Coordinates(uvFlat))) continue;
                 stretchedFound++;
                 var shellTriIndices = shell.faceIndices?.ToArray() ?? new int[0];
                 if (shellTriIndices.Length == 0) { skipped++; continue; }
@@ -1580,7 +1581,7 @@ namespace SashaRX.UnityMeshLab
                     // These are unpacked chart coordinates. Bounds are chosen by
                     // the packer; only metric and local contacts constrain ARAP.
                     before.outOfBoundsVertices = after.outOfBoundsVertices = 0;
-                    if (after.Improves(before))
+                    if (after.Improves(before) || Unfolds(before, after))
                     {
                         foreach (int v in shell.vertexIndices)
                         { uvFlat[v * 2] = candidate[v * 2]; uvFlat[v * 2 + 1] = candidate[v * 2 + 1]; }
@@ -1607,8 +1608,21 @@ namespace SashaRX.UnityMeshLab
             }
             if (stretchedFound > 0)
                 UvtLog.Info(UvtLog.Category.Repack,
-                    $"[Repack] ARAP: reparameterized {converged}/{stretchedFound} stretched shells (L²>{opts.stretchThreshold:F2} or local metric failure, skipped {skipped})");
+                    $"[Repack] ARAP: reparameterized {converged}/{stretchedFound} stretched shells (L²>{opts.stretchThreshold:F2}, local metric failure or folded over itself, skipped {skipped})");
         }
+
+        // A chart folded over itself (the two halves of a mirrored panel on one UV0 rectangle,
+        // neither of them stretched) gives each texel to two places on the model.
+        static bool FoldsOverItself(UvShell shell, int[] tris, Vector3[] positions, Dictionary<int, Vector2> uv)
+            => TransferCandidateQuality.Measure(shell, tris, positions, uv).overlapPairs > 0;
+
+        // An unfolded chart is taken over a folded one when no fold is left, it adds no
+        // collapsed or invalid face and it stretches no face past the recovery limit (4),
+        // even where the fold measured less stretch.
+        static bool Unfolds(TransferCandidateQuality folded, TransferCandidateQuality unfolded)
+            => folded.overlapPairs > 0 && unfolded.overlapScanComplete && unfolded.overlapPairs == 0
+               && unfolded.invalidFaces <= folded.invalidFaces && unfolded.issues <= folded.issues
+               && unfolded.worstAnisotropy <= System.Math.Max(folded.worstAnisotropy, 4.0);
 
         // When ARAP gives no better chart: the boundary bevel first, then, for a
         // shell whose UV0 is collapsed, the projection onto its principal plane.

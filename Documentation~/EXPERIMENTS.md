@@ -1,5 +1,39 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Repack: a chart folded over itself is unfolded — 2026-12-02
+
+Ventilation_Cabinet_A and Support_A (GateMeshes, one FBX per LOD, 100
+texels/m, per-mesh repack): Support's top plate is four faces fanned about its
+middle, mirrored in UV0 there. Each half is an undistorted map of its face
+(L² ≈ 1, anisotropy ≈ 1.03), so `ReparameterizeStretchedShells` skipped it and
+xatlas packed the fold as it was: both halves on one set of texels. The same
+held for 30-odd charts of the two meshes; the harness counted 82349 px of
+Support's 1024² atlas covered by two faces of one chart.
+
+Change: a chart whose UV0 has a positive-area overlap within itself
+(`TransferCandidateQuality` overlap scan) is an ARAP candidate like a
+stretched one. ARAP from the folded start unfolded every such chart here. Its
+result was refused for 12 of them by `Improves`, which wants no rise of the
+area-weighted stretch (e.g. 2.06 → 2.02 worst, a little more area-weighted):
+an unfolded chart is now taken when no overlap is left, no face is invalid or
+collapsed that was not, and the worst stretch stays under max(before, 4).
+
+Harness, with the LOD-transfer fix of the next entry, before → after (px of 1024²: faces
+over other faces of their chart / over other charts):
+
+| Mesh | self overlap | cross-shell overlap |
+|---|---|---|
+| Support_A LOD0/1/2 | 82349 → 0 | 0 → 0 |
+| Cabinet_A LOD0 | 10355 → 1504 | 178 → 251 |
+| Cabinet_A LOD1 | 12033 → 3289 | 1287 → 1071 |
+| Cabinet_A LOD2 | 9445 → 2967 | 3254 → 547 |
+
+The pipeline's overlap area goes 0.185 → 0.0096, its pairs 240 → 153.
+Unfolded charts need more texels at the same density: LOD0 coverage of [0,1]
+51.2 → 48.3 % (Cabinet) and 27.4 → 23.6 % (Support). Reverse UV stays at no
+overlap on every mesh; its Cabinet atlas packs the same texel area
+(0.3646 × 1187² vs 0.4827 × 1029²) less tightly. GarageDoor_B: unchanged.
+
 ## Transfer: a LOD vertex on a source mirrored in UV0 takes its own half — 2026-12-02
 
 Ventilation_Cabinet_A (GateMeshes, one FBX per LOD, 100 texels/m, per-mesh
