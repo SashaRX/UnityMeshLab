@@ -686,6 +686,24 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbePlaceKind.Street, KindAt(15f, 0f, 15f), "in the open");
         }
 
+        // A roof wider than RaisedReach: in its middle all around is as high, and the reach goes on out to the street.
+        [Test]
+        public void TheMiddleOfARoofWiderThanTheReachIsARoof()
+        {
+            var settings = new ProbeOutdoorSettings { GroundShare = 0f };
+            var scene = Ground(out _);
+            int block = scene.Source("", true, "Block", 32f, 6f);
+            scene.Sources[block].groupExtents = new Vector3(16f, 3f, 16f);
+            scene.Box(new Vector3(4f, 0f, 4f), new Vector3(36f, 6f, 36f), block);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            surface.Classify(geometry, scene.Sources, settings, CancellationToken.None);
+
+            Assert.AreEqual(ProbePlaceKind.Roof, surface.Spans[surface.SpanAt(new Vector3(20f, 6f, 20f), .3f)].kind, "the roof's middle");
+            Assert.AreEqual(ProbePlaceKind.Street, surface.Spans[surface.SpanAt(new Vector3(2f, 0f, 20f), .3f)].kind, "the street beside it");
+        }
+
         [Test]
         public void SunRaysSpreadOverItsDisc()
         {
