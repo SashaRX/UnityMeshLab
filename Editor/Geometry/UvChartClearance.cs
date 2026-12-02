@@ -55,28 +55,33 @@ namespace SashaRX.UnityMeshLab
             movedStamp = new int[faceCount];
             seenStamp = new int[faceCount];
 
-            var valid = new bool[faceCount];
+            var valid = IndexFaces(out float meanExtent);
+            // About one cell per average triangle; never so fine that a large
+            // triangle spans more than a few thousand cells.
+            cellSize = Mathf.Clamp(meanExtent > 0f ? meanExtent : 1f / 64f, 1f / 256f, 1f / 8f);
+            for (int g = 0; g < faceCount; ++g)
+                if (valid[g]) Insert(g);
+        }
+
+        // Records the faces of each vertex; answers which faces are valid and their mean extent.
+        bool[] IndexFaces(out float meanExtent)
+        {
+            var valid = new bool[faceLayer.Length];
             double extent = 0;
             int measured = 0;
-            for (int g = 0; g < faceCount; ++g)
+            for (int g = 0; g < valid.Length; ++g)
             {
                 if (!ValidFace(g)) continue;
                 valid[g] = true;
                 Corners(g, out var a, out var b, out var c, out int layer, out int f);
                 for (int k = 0; k < 3; ++k)
-                {
-                    int v = this.tris[layer][f * 3 + k];
-                    (vertexFaces[layer][v] ??= new List<int>(6)).Add(g);
-                }
+                    (vertexFaces[layer][tris[layer][f * 3 + k]] ??= new List<int>(6)).Add(g);
                 Vector2 min = Vector2.Min(a, Vector2.Min(b, c)), max = Vector2.Max(a, Vector2.Max(b, c));
                 extent += Math.Max(max.x - min.x, max.y - min.y);
                 ++measured;
             }
-            // About one cell per average triangle; never so fine that a large
-            // triangle spans more than a few thousand cells.
-            cellSize = Mathf.Clamp(measured > 0 ? (float)(extent / measured) : 1f / 64f, 1f / 256f, 1f / 8f);
-            for (int g = 0; g < faceCount; ++g)
-                if (valid[g]) Insert(g);
+            meanExtent = measured > 0 ? (float)(extent / measured) : 0f;
+            return valid;
         }
 
         internal bool TryMove(IReadOnlyList<int> vertices, Vector2[] proposed, float margin)
@@ -197,7 +202,7 @@ namespace SashaRX.UnityMeshLab
 
         static bool SeparatedBy(Vector2 edge, Vector2 a, Vector2 b, Vector2 c, Vector2 p, Vector2 q, Vector2 r)
         {
-            var axis = new Vector2(-edge.y, edge.x);
+            var axis = Perpendicular(edge);
             if (axis.sqrMagnitude < 1e-20f) return false;
             float a0 = Vector2.Dot(axis, a), a1 = Vector2.Dot(axis, b), a2 = Vector2.Dot(axis, c);
             float b0 = Vector2.Dot(axis, p), b1 = Vector2.Dot(axis, q), b2 = Vector2.Dot(axis, r);
@@ -211,6 +216,12 @@ namespace SashaRX.UnityMeshLab
             f = g - faceOffset[layer];
             var t = tris[layer]; var uv = uvs[layer];
             a = uv[t[f * 3]]; b = uv[t[f * 3 + 1]]; c = uv[t[f * 3 + 2]];
+        }
+
+        static Vector2 Perpendicular(Vector2 v)
+        {
+            float x = -v.y, y = v.x;
+            return new Vector2(x, y);
         }
 
         bool ValidFace(int g)
@@ -233,7 +244,11 @@ namespace SashaRX.UnityMeshLab
             for (int n = 0; n < width * height; ++n)
             {
                 long key = Key(x0 + n % width, y0 + n / width);
-                if (!cells.TryGetValue(key, out var list)) cells.Add(key, list = new List<int>(4));
+                if (!cells.TryGetValue(key, out var list))
+                {
+                    list = new List<int>(4);
+                    cells.Add(key, list);
+                }
                 list.Add(g);
             }
         }

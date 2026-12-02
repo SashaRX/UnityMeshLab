@@ -604,26 +604,17 @@ namespace SashaRX.UnityMeshLab
         {
             if (uv2 == null || tris == null || positions == null || shells == null ||
                 vertexChartIds == null || vertexChartIds.Length < uv2.Length) return 0;
-            int uvLen = uv2.Length;
-            int n = shells.Count;
-            if (n == 0) return 0;
+            if (shells.Count == 0) return 0;
 
             var densArr = MeasurePostPackDensities(uv2, tris, positions, shells, out _);
-            var validShells = new List<int>(n);
-            for (int si = 0; si < n; si++)
+            var validShells = new List<int>(shells.Count);
+            for (int si = 0; si < shells.Count; si++)
             {
                 if (densArr[si] > 0 && IsFiniteD(densArr[si])) validShells.Add(si);
             }
 
             if (validShells.Count == 0) return 0;
-
-            // Median density as the target — robust to a handful of extreme outliers
-            // (degenerate L²=1000 shells) that would skew the mean.
-            var sortedDens = new List<double>(validShells.Count);
-            foreach (int si in validShells) sortedDens.Add(densArr[si]);
-            sortedDens.Sort();
-            double targetDensity = sharedDensity > 0 && IsFiniteD(sharedDensity)
-                ? sharedDensity : sortedDens[sortedDens.Count / 2];
+            double targetDensity = PostPackTargetDensity(densArr, validShells, sharedDensity);
             if (targetDensity < 1e-12) return 0;
 
             int modified = 0, limited = 0, blocked = 0;
@@ -646,6 +637,17 @@ namespace SashaRX.UnityMeshLab
                 $"[Density:correction] '{meshLabel}' shrunk {modified}/{validShells.Count} over-dense shells toward median={targetDensity:G3} | applied scale: min={appliedScaleMin:F3} max={appliedScaleMax:F3}" +
                 $" | kept clear of neighbours: {limited} chart(s) shrunk less, {blocked} left as packed");
             return modified;
+        }
+
+        // The shared target when there is one, else the median: robust to a handful of
+        // extreme outliers (degenerate L²=1000 shells) that would skew the mean.
+        static double PostPackTargetDensity(double[] densities, List<int> validShells, double sharedDensity)
+        {
+            if (sharedDensity > 0 && IsFiniteD(sharedDensity)) return sharedDensity;
+            var sorted = new List<double>(validShells.Count);
+            foreach (int si in validShells) sorted.Add(densities[si]);
+            sorted.Sort();
+            return sorted[sorted.Count / 2];
         }
 
         static bool TryPostPackShrinkScale(int uvLen, UvShell shell, uint[] vertexChartIds,
