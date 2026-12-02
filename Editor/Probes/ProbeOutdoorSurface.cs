@@ -92,7 +92,8 @@ namespace SashaRX.UnityMeshLab
         // The scene's geometry is read this far around the region, for the sky's rays.
         public float SkyFetch = 30f;
         // Rounds stop when this share of the places or less fails, at MaxProbes (0: no budget), when a round fixes fewer than
-        // MinGainPerProbe places for each probe it adds, or after MaxRounds.
+        // MinGainPerProbe places for each probe it adds, or after MaxRounds. With a budget the target is no place failing: the
+        // budget is spent where it still gains.
         public float TargetBadShare = .08f;
         public int MaxProbes;
         public float MinGainPerProbe = .1f;

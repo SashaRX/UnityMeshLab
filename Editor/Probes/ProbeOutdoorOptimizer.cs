@@ -469,6 +469,10 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // The share of failing places the rounds stop at: with a budget none, the budget is spent (the rounds still stop on
+        // MinGainPerProbe); without one TargetBadShare.
+        private float Target => _settings.MaxProbes > 0 ? 0f : _settings.TargetBadShare;
+
         // The most probes the rounds may stand at: the budget and its headroom (0: no budget).
         private int Cap => _settings.MaxProbes > 0 ? _settings.MaxProbes + Mathf.FloorToInt(_settings.MaxProbes * Mathf.Max(0f, _settings.BudgetHeadroom)) : 0;
 
@@ -774,7 +778,7 @@ namespace SashaRX.UnityMeshLab
             var now = Curve[Curve.Count - 1];
             // A place outside the probes takes whatever the hull's face gives it: none is left while a round can add.
             // A point walked round a corner that fails is held as one outside: rounds go on for it while the budget lasts.
-            if ((now.Bad == 0 || now.BadShare <= _settings.TargetBadShare) && now.Outside == 0 && UsersOutside == 0 && now.CornerBad == 0)
+            if ((now.Bad == 0 || now.BadShare <= Target) && now.Outside == 0 && UsersOutside == 0 && now.CornerBad == 0)
                 return false;
             if (Cap > 0 && now.Probes >= Cap)
                 return false;
@@ -801,7 +805,7 @@ namespace SashaRX.UnityMeshLab
             budget -= nearUsers;
             // The ground's target reached (a round runs on for an object outside the probes): no pairs for the ground.
             var now = Curve[Curve.Count - 1];
-            bool groundDone = now.BadShare <= _settings.TargetBadShare && now.Outside == 0;
+            bool groundDone = now.BadShare <= Target && now.Outside == 0;
             var failing = Places.Where(place => (!groundDone || place.corner) && place.Fails && place.user == null).OrderByDescending(place => place.inside ? place.score : float.MaxValue).ToList();
             var wanted = new List<(int span, bool outside, float leak)>();
             var cause = new Dictionary<int, string>();

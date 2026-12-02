@@ -120,9 +120,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 ("without the corners", without),
                 ("with the corners", new ProbeOutdoorSettings { SunDirection = Sun }),
                 ($"with the corners, at most {budget}", new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = budget }),
-                ($"with the corners, at most {budget}, every probe spent", new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = budget, TargetBadShare = 0f }),
-                ($"with the corners, at most {budget}, every probe spent, no headroom", new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = budget, TargetBadShare = 0f, BudgetHeadroom = 0f, BudgetCycles = 6 }),
-                ($"without the corners, at most {budget}, every probe spent", new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = budget, TargetBadShare = 0f, Corners = false }),
+                ($"with the corners, at most {budget}, no headroom", new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = budget, BudgetHeadroom = 0f, BudgetCycles = 6 }),
+                ($"without the corners, at most {budget}", new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = budget, Corners = false }),
             };
             foreach (var (name, settings) in configs)
             {
@@ -154,6 +153,43 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             TestContext.WriteLine(string.Join("\n", lines));
             System.IO.File.WriteAllText(System.IO.Path.Combine(Application.temporaryCachePath, "ProbeCornerWalks.txt"), string.Join("\n", lines));
+        }
+
+        // With no more probes than the street gets without the corners, the corners' probes leave fewer of the points failing
+        // and no more taking light from behind a wall, on the places and on walks no place stands on; through the door and
+        // round the hall no more points take light from behind a wall than without them.
+        [Test]
+        public void AtTheBudgetTheCornersFailFewerPointsAndLeakNoMore()
+        {
+            var scene = Street(out _, out _, out _);
+            var without = new ProbeOutdoorSettings { SunDirection = Sun, Corners = false };
+            var withoutProbes = Probes(scene, without, out var withoutOptimizer);
+            var settings = new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = withoutProbes.Count };
+            var probes = Probes(scene, settings, out var optimizer);
+            Assert.LessOrEqual(probes.Count, withoutProbes.Count);
+            var common = optimizer.Places.Where(place => place.user == null).Select(place => place.position)
+                .Concat(HeldOut().Values.SelectMany(walk => walk)).ToList();
+            float tolerance = settings.LeakTolerance * (1f + 1e-3f);
+            var before = withoutOptimizer.MeasureRoute(common, withoutProbes);
+            var after = optimizer.MeasureRoute(common, probes);
+            var failures = new List<string>();
+            int failedBefore = before.Count(place => place.Fails), failedAfter = after.Count(place => place.Fails);
+            int leakedBefore = before.Count(place => place.leak > tolerance), leakedAfter = after.Count(place => place.leak > tolerance);
+            if (failedAfter >= failedBefore)
+                failures.Add($"{failedAfter} of {common.Count} points fail with the corners, {failedBefore} without");
+            if (leakedAfter > leakedBefore)
+                failures.Add($"{leakedAfter} points take light from behind a wall with the corners, {leakedBefore} without");
+            if (after.Count(place => !place.inside) > 0)
+                failures.Add($"{after.Count(place => !place.inside)} points outside the probes");
+            var walks = Walks(settings).Concat(HeldOut()).Where(walk => walk.Key == "door" || walk.Key == "hall");
+            foreach (var walk in walks)
+            {
+                var was = ProbeRoute.Of(withoutOptimizer.MeasureRoute(walk.Value, withoutProbes), settings.LeakTolerance);
+                var now = ProbeRoute.Of(optimizer.MeasureRoute(walk.Value, probes), settings.LeakTolerance);
+                if (now.Leaking > was.Leaking || now.Outside > 0)
+                    failures.Add($"{walk.Key}: {now}; without the corners: {was}");
+            }
+            Assert.IsEmpty(failures, string.Join("\n", failures));
         }
 
         // The settings with the corners, at most as many probes as the street gets without them.
