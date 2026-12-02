@@ -467,13 +467,48 @@ namespace SashaRX.UnityMeshLab.Tests
             volume.sizeCustom = Vector3.one * 4f;
             // boundsGlobal is filled only once the volume renders: the box from its own settings.
             var bounds = new Bounds(proxy.transform.TransformPoint(volume.originCustom), Vector3.Scale(proxy.transform.lossyScale, volume.sizeCustom));
-            Assert.AreEqual(bounds.center, ProbeRun.ProxyBounds(volume, proxy).center);
+            Assert.AreEqual(bounds.center, ProbeRun.ProxyCorners(volume, proxy)[8]);
             var expected = new List<Vector3> { bounds.center };
             foreach (float x in new[] { bounds.min.x, bounds.max.x })
                 foreach (float y in new[] { bounds.min.y, bounds.max.y })
                     foreach (float z in new[] { bounds.min.z, bounds.max.z })
                         expected.Add(new Vector3(x, y, z));
             CollectionAssert.AreEquivalent(expected, Points().Where(user => user.what == "the proxy volume of " + proxy.name).Select(user => user.point));
+        }
+
+        // Automatic Local: the box of the renderer and of every renderer under it set to Use Proxy Volume, turned with the
+        // volume; as in Unity, a child pointed at another volume is in it too.
+        [Test]
+        public void AnAutomaticLocalProxyVolumeKeepsItsTurnAndTakesItsRenderers()
+        {
+            var root = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            root.transform.SetPositionAndRotation(new Vector3(50f, 2f, 50f), Quaternion.Euler(0f, 45f, 0f));
+            var renderer = root.GetComponent<MeshRenderer>();
+            renderer.lightProbeUsage = LightProbeUsage.UseProxyVolume;
+            var volume = root.AddComponent<LightProbeProxyVolume>();
+            volume.boundingBoxMode = LightProbeProxyVolume.BoundingBoxMode.AutomaticLocal;
+            var child = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            child.transform.SetParent(root.transform, false);
+            child.transform.localPosition = new Vector3(1f, 0f, 0f);
+            child.GetComponent<MeshRenderer>().lightProbeUsage = LightProbeUsage.UseProxyVolume;
+            var other = Track(new GameObject("OtherVolume_Test"));
+            other.AddComponent<LightProbeProxyVolume>();
+            var stranger = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            stranger.transform.SetParent(root.transform, false);
+            stranger.transform.localPosition = new Vector3(0f, 0f, 10f);
+            var strangerRenderer = stranger.GetComponent<MeshRenderer>();
+            strangerRenderer.lightProbeUsage = LightProbeUsage.UseProxyVolume;
+            strangerRenderer.lightProbeProxyVolumeOverride = other;
+
+            var corners = ProbeRun.ProxyCorners(volume, renderer);
+            var local = corners.Select(corner => root.transform.InverseTransformPoint(corner)).ToArray();
+            // The box in the volume's space: x -.5..1.5, y -.5...5, z -.5..10.5.
+            Assert.AreEqual(-.5f, local.Min(p => p.x), 1e-4f);
+            Assert.AreEqual(1.5f, local.Max(p => p.x), 1e-4f);
+            Assert.AreEqual(-.5f, local.Min(p => p.z), 1e-4f);
+            Assert.AreEqual(10.5f, local.Max(p => p.z), 1e-4f);
+            Assert.AreEqual(.5f, local.Max(p => p.y), 1e-4f);
+            Assert.AreEqual(root.transform.TransformPoint(new Vector3(.5f, 0f, 5f)).x, corners[8].x, 1e-4f);
         }
 
         // The ground filed as a room (a yard under a zone): a street area makes it open ground, wherever it lies.

@@ -641,15 +641,11 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 if (usage == LightProbeUsage.UseProxyVolume)
                 {
-                    var volume = renderer.lightProbeProxyVolumeOverride != null ? renderer.lightProbeProxyVolumeOverride.GetComponent<LightProbeProxyVolume>()
-                        : renderer.GetComponent<LightProbeProxyVolume>();
+                    var volume = ProxyVolumeOf(renderer);
                     if (volume != null)
                     {
-                        var bounds = ProxyBounds(volume, renderer);
-                        for (int i = 0; i < 8; i++)
-                            users.Add((new Vector3((i & 1) == 0 ? bounds.min.x : bounds.max.x, (i & 2) == 0 ? bounds.min.y : bounds.max.y,
-                                (i & 4) == 0 ? bounds.min.z : bounds.max.z), $"the proxy volume of {renderer.name}"));
-                        users.Add((bounds.center, $"the proxy volume of {renderer.name}"));
+                        foreach (var corner in ProxyCorners(volume, renderer))
+                            users.Add((corner, $"the proxy volume of {renderer.name}"));
                         continue;
                     }
                 }
@@ -666,27 +662,56 @@ namespace SashaRX.UnityMeshLab
             }).ToList();
         }
 
-        // A Light Probe Proxy Volume's box in the world, worked out from its settings: boundsGlobal is filled only once the
-        // volume has been rendered. Custom: its origin and size in its own space (the eight corners' box); automatic: the
-        // renderer's bounds.
-        internal static Bounds ProxyBounds(LightProbeProxyVolume volume, Renderer renderer)
+        // The proxy volume a renderer takes its light from: the one it is pointed at, or its own.
+        private static LightProbeProxyVolume ProxyVolumeOf(Renderer renderer) => renderer.lightProbeProxyVolumeOverride != null
+            ? renderer.lightProbeProxyVolumeOverride.GetComponent<LightProbeProxyVolume>()
+            : renderer.GetComponent<LightProbeProxyVolume>();
+
+        // A Light Probe Proxy Volume's eight corners and its center in the world, worked out from its settings: boundsGlobal is
+        // filled only once the volume has been rendered. Custom: its origin and size in the volume's own space; automatic: the
+        // box of the renderer and of every renderer under it set to Use Proxy Volume (Unity's rule, whatever volume they point
+        // at), in the volume's own space for Automatic Local and in the world for Automatic World. A turned volume keeps its
+        // turned corners.
+        internal static Vector3[] ProxyCorners(LightProbeProxyVolume volume, Renderer renderer)
         {
-            if (volume.boundingBoxMode != LightProbeProxyVolume.BoundingBoxMode.Custom)
+            var space = volume.transform;
+            bool world = volume.boundingBoxMode == LightProbeProxyVolume.BoundingBoxMode.AutomaticWorld;
+            Bounds box;
+            if (volume.boundingBoxMode == LightProbeProxyVolume.BoundingBoxMode.Custom)
+                box = new Bounds(volume.originCustom, volume.sizeCustom);
+            else
             {
-                // Automatic: Unity's box takes the renderer and the renderers under it that use the proxy volume.
-                var bounds = renderer.bounds;
-                foreach (var child in renderer.GetComponentsInChildren<Renderer>(false))
-                    if (child != renderer && child.enabled && child.lightProbeUsage == UnityEngine.Rendering.LightProbeUsage.UseProxyVolume)
-                        bounds.Encapsulate(child.bounds);
-                return bounds;
+                box = new Bounds();
+                bool first = true;
+                foreach (var part in renderer.GetComponentsInChildren<Renderer>(false))
+                {
+                    if (part != renderer && (!part.enabled || part.lightProbeUsage != LightProbeUsage.UseProxyVolume))
+                        continue;
+                    // A mesh's own box turns with it; any other renderer gives its box in the world.
+                    var filter = part is MeshRenderer ? part.GetComponent<MeshFilter>() : null;
+                    var mesh = filter != null ? filter.sharedMesh : null;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        var corner = mesh != null ? part.transform.TransformPoint(Corner(mesh.bounds, i)) : Corner(part.bounds, i);
+                        if (!world)
+                            corner = space.InverseTransformPoint(corner);
+                        if (first)
+                            box = new Bounds(corner, Vector3.zero);
+                        else
+                            box.Encapsulate(corner);
+                        first = false;
+                    }
+                }
             }
-            var transform = volume.transform;
-            var half = volume.sizeCustom * .5f;
-            var box = new Bounds(transform.TransformPoint(volume.originCustom), Vector3.zero);
+            var corners = new Vector3[9];
             for (int i = 0; i < 8; i++)
-                box.Encapsulate(transform.TransformPoint(volume.originCustom + new Vector3((i & 1) == 0 ? -half.x : half.x, (i & 2) == 0 ? -half.y : half.y, (i & 4) == 0 ? -half.z : half.z)));
-            return box;
+                corners[i] = world ? Corner(box, i) : space.TransformPoint(Corner(box, i));
+            corners[8] = world ? box.center : space.TransformPoint(box.center);
+            return corners;
         }
+
+        private static Vector3 Corner(Bounds box, int i) =>
+            new Vector3((i & 1) == 0 ? box.min.x : box.max.x, (i & 2) == 0 ? box.min.y : box.max.y, (i & 4) == 0 ? box.min.z : box.max.z);
 
         // The places by kind (ProbePlaceKind): how many, and how many of them fail.
         internal static string KindsNote(ProbeOutdoorOptimizer optimizer)

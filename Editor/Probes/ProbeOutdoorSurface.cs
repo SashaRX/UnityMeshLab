@@ -108,13 +108,14 @@ namespace SashaRX.UnityMeshLab
         public float DuplicateDistance = .25f;
         // The places' kinds (ProbeOutdoorSurface.Classify): a storey; a room's walls within RoomReach in RoomWalls of eight
         // directions, RoomEyeHeight up; a wall at least a storey tall and RoomWallWidth wide and no plant (PlantWords in its
-        // path); the ground around within RaisedReach.
+        // path); the ground around within RaisedReach, out to RaisedFarReach where all within RaisedReach is as high.
         public float Storey = 2.5f;
         public float RoomReach = 12f;
         public int RoomWalls = 6;
         public float RoomEyeHeight = 1.5f;
         public float RoomWallWidth = 3f;
         public float RaisedReach = 15f;
+        public float RaisedFarReach = 60f;
         public string[] PlantWords = { "leaf", "leaves", "tree", "foliage", "bush", "grass", "ivy", "pine", "birch", "crown" };
         // A sparse shell over the level's outer bounds: along the region's sides low over the lowest ground and EnvelopeMargin
         // over the highest place the player reaches, and over the top. Whatever moves anywhere in the level's volume (a jump, a
@@ -275,6 +276,9 @@ namespace SashaRX.UnityMeshLab
                 Notes.Add($"Places in rooms' boxes with nothing over them (roofs, courtyards filed as rooms) taken as open space: {opened * ColumnSize * ColumnSize:0} m².");
         }
 
+        // The ground around the places is worked out for blocks of this many metres (Classify).
+        private const float GroundBlock = 4f;
+
         // Whether a point lies in an Exclude area's box: no probe goes there.
         public bool InExcluded(Vector3 point) => Inside(_excluded, point);
 
@@ -283,12 +287,13 @@ namespace SashaRX.UnityMeshLab
         // RoomWallWidth that is no plant (sources as the geometry's triangles name them; null: every triangle). A room has
         // walls within RoomReach in at least RoomWalls of eight directions, RoomEyeHeight up. Raised: another walkable floor a
         // storey under it, or a storey over the ground around (the low quarter of the lowest floors within RaisedReach, so a
-        // pit beside a plaza does not raise the plaza). A roof stands on a structure a storey tall.
+        // pit beside a plaza does not raise the plaza, reaching out to RaisedFarReach across a broad roof). A roof stands on
+        // a structure a storey tall.
         public void Classify(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
             var wall = Walls(sources, settings);
             var columnOf = ColumnOfSpans();
-            var lowest = LowestFloors();
+            var groundAt = GroundAround(LowestFloors(), settings, cancel);
             var around = new Vector3[8];
             for (int k = 0; k < 8; k++)
                 around[k] = new Vector3(Mathf.Cos(k * Mathf.PI / 4f), 0f, Mathf.Sin(k * Mathf.PI / 4f));
@@ -298,12 +303,12 @@ namespace SashaRX.UnityMeshLab
                     cancel.ThrowIfCancellationRequested();
                 if (!Open(Spans[i]))
                     continue;
-                Spans[i].kind = KindOf(i, columnOf[i], geometry, sources, wall, lowest, around, settings);
+                Spans[i].kind = KindOf(i, columnOf[i], geometry, sources, wall, groundAt, around, settings);
             }
         }
 
         private ProbePlaceKind KindOf(int span, int column, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Func<int, bool> wall,
-            float[] lowest, Vector3[] around, ProbeOutdoorSettings settings)
+            Func<int, float> groundAt, Vector3[] around, ProbeOutdoorSettings settings)
         {
             var place = Spans[span];
             var center = ColumnCenter(column);
@@ -315,7 +320,7 @@ namespace SashaRX.UnityMeshLab
                 int walls = around.Count(direction => geometry.Ray(eye, direction, settings.RoomReach, out _, wall));
                 return walls >= settings.RoomWalls ? ProbePlaceKind.Room : ProbePlaceKind.CoveredStreet;
             }
-            bool raised = HasFloorUnder(span, column, settings.Storey) || place.floor - GroundAround(column, lowest, settings) >= settings.Storey;
+            bool raised = HasFloorUnder(span, column, settings.Storey) || place.floor - groundAt(column) >= settings.Storey;
             if (!raised)
                 return ProbePlaceKind.Street;
             return OnBuilding(new Vector3(center.x, place.floor + .2f, center.z), geometry, sources, wall, settings) ? ProbePlaceKind.Roof : ProbePlaceKind.RaisedStreet;
@@ -363,22 +368,56 @@ namespace SashaRX.UnityMeshLab
             return lowest;
         }
 
-        // The ground around a column: the low quarter of the lowest floors of the columns within RaisedReach, every 2 m.
-        private float GroundAround(int column, float[] lowest, ProbeOutdoorSettings settings)
+        // The ground around each column, worked out once for each block of GroundBlock metres: the low quarter of the blocks'
+        // lowest floors within RaisedReach. Where that is no lower than the block itself (the middle of a broad roof, a wide
+        // plaza) the reach doubles, up to RaisedFarReach, so a roof wider than RaisedReach still finds the street around it.
+        private Func<int, float> GroundAround(float[] lowest, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
-            int reach = Mathf.RoundToInt(settings.RaisedReach / ColumnSize), stride = Mathf.Max(1, Mathf.RoundToInt(2f / ColumnSize));
-            int cx = column % SizeX, cz = column / SizeX;
+            int per = Mathf.Max(1, Mathf.RoundToInt(GroundBlock / ColumnSize));
+            int blocksX = (SizeX + per - 1) / per, blocksZ = (SizeZ + per - 1) / per;
+            float block = per * ColumnSize;
+            var low = new float[blocksX * blocksZ];
+            for (int b = 0; b < low.Length; b++)
+                low[b] = float.PositiveInfinity;
+            for (int column = 0; column < ColumnCount; column++)
+            {
+                int b = column / SizeX / per * blocksX + column % SizeX / per;
+                low[b] = Mathf.Min(low[b], lowest[column]);
+            }
+            var ground = new float[low.Length];
             var floors = new List<float>();
-            for (int dz = -reach; dz <= reach; dz += stride)
-                for (int dx = -reach; dx <= reach; dx += stride)
+            for (int b = 0; b < low.Length; b++)
+            {
+                if ((b & 0xFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                if (float.IsPositiveInfinity(low[b]))
+                    continue;
+                float reach = settings.RaisedReach, found;
+                while (true)
                 {
-                    int x = cx + dx, z = cz + dz;
-                    if (x < 0 || z < 0 || x >= SizeX || z >= SizeZ || dx * dx + dz * dz > reach * reach || float.IsPositiveInfinity(lowest[z * SizeX + x]))
-                        continue;
-                    floors.Add(lowest[z * SizeX + x]);
+                    found = LowQuarter(low, blocksX, blocksZ, b, reach / block, floors);
+                    if (low[b] - found >= settings.Storey || found < low[b] - .5f || reach >= settings.RaisedFarReach)
+                        break;
+                    reach = Mathf.Min(reach * 2f, settings.RaisedFarReach);
                 }
-            if (floors.Count == 0)
-                return float.NegativeInfinity;
+                ground[b] = found;
+            }
+            return column => ground[column / SizeX / per * blocksX + column % SizeX / per];
+        }
+
+        // The low quarter of the blocks' lowest floors within a radius of a block (in blocks).
+        private static float LowQuarter(float[] low, int blocksX, int blocksZ, int block, float radius, List<float> floors)
+        {
+            int reach = Mathf.CeilToInt(radius), bx = block % blocksX, bz = block / blocksX;
+            floors.Clear();
+            for (int dz = -reach; dz <= reach; dz++)
+                for (int dx = -reach; dx <= reach; dx++)
+                {
+                    int x = bx + dx, z = bz + dz;
+                    if (x < 0 || z < 0 || x >= blocksX || z >= blocksZ || dx * dx + dz * dz > radius * radius || float.IsPositiveInfinity(low[z * blocksX + x]))
+                        continue;
+                    floors.Add(low[z * blocksX + x]);
+                }
             floors.Sort();
             return floors[floors.Count / 4];
         }
