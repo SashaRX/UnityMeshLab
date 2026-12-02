@@ -1,5 +1,29 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Transfer: a claimed cross-LOD hint is not shared — 2026-12-02
+
+GarageDoor_B Frame LOD2 (v1.2.166 defaults) stacked pairs of one-face shells
+in one UV2 region: the two faces of the frame's top and side bars, parallel
+and 6 cm apart, with one UV0 (3205 and 3026 px of 1024² each). LOD1 left one
+match hint for that feature. The first LOD2 face took it; the second found its
+source already claimed and `FindCrossLodHintSource` fell back to the claimed
+hint, and dedup then allowed the share because every claimant was hint-matched
+(`Dedup: src37 shared by 2 cross-LOD hint-matched targets — allowed`, the
+`POST-DEDUP DUPLICATE` lines of the user's log).
+
+Change: a hint whose source another target on this LOD already claimed is not
+taken; the target is matched by its surface like any other, and dedup decides
+from there (non-overlapping UV0 fragments still share, overlapping ones are
+evicted and matched again). The dedup exception for hint-only shares can no
+longer be reached and is removed.
+
+Same run on DESKTOP-SASHA, forward only, on top of the post-pack clearance fix:
+Frame LOD2 cross-shell overlap 7181 → 940 px; four of six `POST-DEDUP DUPLICATE`
+sources gone (the remaining two are merged shells sharing a source that folds
+over its own UV0, unchanged). LOD0 and LOD1 unchanged. The rest of LOD2 is two
+big LOD2 triangles of the frame face crossing in UV2 (471 and 438 px), not a
+matching problem. Furniture corpus not run.
+
 ## Repack: a chart folded over itself is unfolded — 2026-12-02
 
 Ventilation_Cabinet_A and Support_A (GateMeshes, one FBX per LOD, 100
