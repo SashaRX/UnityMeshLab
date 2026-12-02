@@ -17,7 +17,11 @@ other, and dedup decides from there. Fragments of one chart that are disjoint in
 UV0 (polygon deletion splitting it) still take the same hint, as dedup lets them
 share a source; refusing them too would send a fragment that decimation moved
 toward another surface to that surface's chart (review of #466). The dedup
-exception for hint-only shares can no longer be reached and is removed.
+exception for hint-only shares can no longer be reached and is removed. A
+claimant detected as merged holds no source against later targets (dedup does
+not count it, and rescoring may move it). When some claimants of one source
+overlap in UV0, dedup evicts only those overlapping a claimant it keeps (in
+priority order), no longer every claimant after the first.
 
 Same run on DESKTOP-SASHA, forward only, on top of the post-pack clearance fix:
 Frame LOD2 cross-shell overlap 7181 → 940 px; four of six `POST-DEDUP DUPLICATE`
