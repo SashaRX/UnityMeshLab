@@ -369,6 +369,26 @@ namespace SashaRX.UnityMeshLab
         //  Cross-LOD hint matching
         // ═══════════════════════════════════════════════════════════
 
+        // A layer's faces face the vertex within ~73°, as in the merged shells' partition match
+        const float kFoldLayerFacingDot = 0.3f;
+
+        /// <summary>
+        /// The UV0 BVH of the layer of a folded source a target vertex lies on. A source
+        /// whose UV0 folds over itself (the two halves of a mirrored panel) gives a
+        /// point on each layer for one UV0, and on a flat panel both face the same way:
+        /// the nearest source face facing the vertex names the layer. Null when the
+        /// source has no layers (<paramref name="layerBvh"/> is null), the vertex has
+        /// no normal or no layer is found.
+        /// </summary>
+        static TriangleBvh2D FoldLayerBvh(SpatialPartitioner.ShellPartitionResult layers, TriangleBvh2D[] layerBvh,
+            TriangleBvh shellBvh, int[] faceMap, Vector3[] faceNormals, Vector3 position, Vector3 normal)
+        {
+            if (layerBvh == null || normal.sqrMagnitude <= 0.5f) return null;
+            int layer = SpatialPartitioner.MatchVertexPartition(layers, shellBvh, faceMap, faceNormals,
+                kFoldLayerFacingDot, position, normal);
+            return layer >= 0 && layer < layerBvh.Length ? layerBvh[layer] : null;
+        }
+
         /// <summary>
         /// Find the best source shell using cross-LOD match hints from a
         /// previous (more detailed) LOD.
@@ -3705,6 +3725,8 @@ namespace SashaRX.UnityMeshLab
                         ? rBvh : shellUv0Bvh[chosenSrc]; // may be null for small shells
                     if (exactSourceVertices[chosenSrc] == null)
                         exactSourceVertices[chosenSrc] = ExactVertexUvs(srcShells[chosenSrc], srcVerts, srcUv0, srcUv2);
+                    // A source folding over its own UV0 has a layer per side of the fold
+                    var foldLayers = fragmentRestrictedFaces.ContainsKey(tsi) ? null : partitionBvh[chosenSrc];
                     foreach (int vi in tShell.vertexIndices)
                     {
                         if (vi >= tUv0.Length) continue;
@@ -3717,17 +3739,19 @@ namespace SashaRX.UnityMeshLab
                             continue;
                         }
                         int bestF; float bestU, bestV, bestW;
+                        Vector3 vertexNormal = (tNormals != null && vi < tNormals.Length) ? tNormals[vi] : Vector3.zero;
+                        var vertexBvh = FoldLayerBvh(srcPartitions[chosenSrc], foldLayers, shellBvh3D[chosenSrc],
+                            shellBvh3DFaceMap[chosenSrc], shellBvh3DFaceNormals[chosenSrc], tVerts[vi], vertexNormal) ?? srcBvh;
 
-                        if (srcBvh != null)
+                        if (vertexBvh != null)
                         {
                             // BVH lookup with normal filtering for thin wall disambiguation
-                            Vector3 tNrm = (tNormals != null && vi < tNormals.Length)
-                                ? tNormals[vi] : Vector3.zero;
+                            Vector3 tNrm = vertexNormal;
                             TriangleBvh2D.HitResult2D hit;
                             if (tNrm.sqrMagnitude > 0.5f)
-                                hit = srcBvh.FindNearestNormalFiltered(tUv, tNrm, triNormal, kNormalDotMin);
+                                hit = vertexBvh.FindNearestNormalFiltered(tUv, tNrm, triNormal, kNormalDotMin);
                             else
-                                hit = srcBvh.FindNearest(tUv);
+                                hit = vertexBvh.FindNearest(tUv);
                             bestF = hit.faceIndex; bestU = hit.u; bestV = hit.v; bestW = hit.w;
                         }
                         else
