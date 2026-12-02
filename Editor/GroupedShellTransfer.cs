@@ -1576,8 +1576,11 @@ namespace SashaRX.UnityMeshLab
                             tCentroid, tUv0Centroid, tUv0Min, tUv0Max,
                             previousLodMatchHints,
                             srcShells.Count, meshDiagonal,
+                            // A merged claimant is rescored and voted by 3D, and dedup does not
+                            // count it: it holds no source against this target.
                             src => hintClaimants.TryGetValue(src, out var others) && others.Exists(other =>
-                                CompareShellUvOverlap(tShell, tgtShells[other], tUv0, tgtTris) != ShellUvOverlap.None),
+                                !tgtIsMerged[other]
+                                && CompareShellUvOverlap(tShell, tgtShells[other], tUv0, tgtTris) != ShellUvOverlap.None),
                             out hintedDistSq, out hintedAvg3D);
                     }
 
