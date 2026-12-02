@@ -27,6 +27,9 @@ namespace SashaRX.UnityMeshLab
         readonly int[] movedStamp, seenStamp;
         int moveId, queryId;
 
+        /// <summary>The smallest gap kept between charts that were apart, whatever the margin.</summary>
+        internal const float MinimumGap = 1e-5f;
+
         internal UvChartClearance(Vector2[] uv, int[] tris) : this(new[] { uv }, new[] { tris }) { }
 
         /// <summary>The charts of several meshes packed into one atlas; a null layer has no faces.</summary>
@@ -85,17 +88,11 @@ namespace SashaRX.UnityMeshLab
         /// triangle that stayed. Otherwise every vertex goes back and the answer is false.</summary>
         internal bool TryMove(int layer, IReadOnlyList<int> vertices, Vector2[] proposed, float margin)
         {
+            // Overlapping and touching both measure zero: without a gap of its own a zero
+            // margin could not tell a move onto a neighbour from one that keeps clear.
+            margin = Math.Max(margin, MinimumGap);
             var uv = uvs[layer];
-            var faces = vertexFaces[layer];
-            ++moveId;
-            var moved = new List<int>();
-            foreach (int v in vertices)
-            {
-                if ((uint)v >= (uint)faces.Length || faces[v] == null) continue;
-                foreach (int g in faces[v])
-                    if (movedStamp[g] != moveId) { movedStamp[g] = moveId; moved.Add(g); }
-            }
-
+            var moved = MovedFaces(layer, vertices);
             var before = new Vector2[moved.Count * 3];
             for (int i = 0; i < moved.Count; ++i)
                 Corners(moved[i], out before[i * 3], out before[i * 3 + 1], out before[i * 3 + 2], out _, out _);
@@ -106,36 +103,64 @@ namespace SashaRX.UnityMeshLab
                 uv[vertices[i]] = proposed[i];
             }
 
-            const float tolerance = 1e-6f;
             for (int i = 0; i < moved.Count; ++i)
             {
-                Corners(moved[i], out var a, out var b, out var c, out _, out _);
-                Vector2 min = Vector2.Min(a, Vector2.Min(b, c)) - new Vector2(margin, margin);
-                Vector2 max = Vector2.Max(a, Vector2.Max(b, c)) + new Vector2(margin, margin);
-                ++queryId;
-                int x0 = Cell(min.x), x1 = Cell(max.x), y0 = Cell(min.y), y1 = Cell(max.y);
-                for (int x = x0; x <= x1; ++x)
-                for (int y = y0; y <= y1; ++y)
-                {
-                    if (!cells.TryGetValue(Key(x, y), out var list)) continue;
-                    foreach (int g in list)
-                    {
-                        if (movedStamp[g] == moveId || seenStamp[g] == queryId) continue;
-                        seenStamp[g] = queryId;
-                        Corners(g, out var p, out var q, out var r, out _, out _);
-                        float now = Distance(a, b, c, p, q, r);
-                        if (now >= margin) continue;
-                        float then = Distance(before[i * 3], before[i * 3 + 1], before[i * 3 + 2], p, q, r);
-                        if (now < Math.Min(margin, then) - tolerance)
-                        {
-                            for (int j = 0; j < vertices.Count; ++j) uv[vertices[j]] = previous[j];
-                            return false;
-                        }
-                    }
-                }
+                if (StaysClear(moved[i], before, i * 3, margin)) continue;
+                for (int j = 0; j < vertices.Count; ++j) uv[vertices[j]] = previous[j];
+                return false;
             }
             foreach (int g in moved) Insert(g);
             return true;
+        }
+
+        // The faces using any of the vertices, stamped with the current move.
+        List<int> MovedFaces(int layer, IReadOnlyList<int> vertices)
+        {
+            var faces = vertexFaces[layer];
+            ++moveId;
+            var moved = new List<int>();
+            foreach (int v in vertices)
+            {
+                if ((uint)v >= (uint)faces.Length || faces[v] == null) continue;
+                foreach (int g in faces[v])
+                    if (movedStamp[g] != moveId) { movedStamp[g] = moveId; moved.Add(g); }
+            }
+            return moved;
+        }
+
+        // A moved face at its new place against every face that stayed near it.
+        bool StaysClear(int face, Vector2[] before, int offset, float margin)
+        {
+            const float tolerance = 1e-7f;
+            Corners(face, out var a, out var b, out var c, out _, out _);
+            var pad = new Vector2(margin, margin);
+            foreach (int g in Near(Vector2.Min(a, Vector2.Min(b, c)) - pad, Vector2.Max(a, Vector2.Max(b, c)) + pad))
+            {
+                Corners(g, out var p, out var q, out var r, out _, out _);
+                float now = Distance(a, b, c, p, q, r);
+                if (now >= margin) continue;
+                float then = Distance(before[offset], before[offset + 1], before[offset + 2], p, q, r);
+                if (now < Math.Min(margin, then) - tolerance) return false;
+            }
+            return true;
+        }
+
+        // Faces not in the current move whose cells meet the box, each once.
+        IEnumerable<int> Near(Vector2 min, Vector2 max)
+        {
+            ++queryId;
+            int x0 = Cell(min.x), y0 = Cell(min.y);
+            int width = Cell(max.x) - x0 + 1, height = Cell(max.y) - y0 + 1;
+            for (int n = 0; n < width * height; ++n)
+            {
+                if (!cells.TryGetValue(Key(x0 + n % width, y0 + n / width), out var list)) continue;
+                foreach (int g in list)
+                {
+                    if (movedStamp[g] == moveId || seenStamp[g] == queryId) continue;
+                    seenStamp[g] = queryId;
+                    yield return g;
+                }
+            }
         }
 
         /// <summary>Distance between two UV triangles: zero when they overlap or touch.</summary>
@@ -203,11 +228,11 @@ namespace SashaRX.UnityMeshLab
         {
             Corners(g, out var a, out var b, out var c, out _, out _);
             Vector2 min = Vector2.Min(a, Vector2.Min(b, c)), max = Vector2.Max(a, Vector2.Max(b, c));
-            int x0 = Cell(min.x), x1 = Cell(max.x), y0 = Cell(min.y), y1 = Cell(max.y);
-            for (int x = x0; x <= x1; ++x)
-            for (int y = y0; y <= y1; ++y)
+            int x0 = Cell(min.x), y0 = Cell(min.y);
+            int width = Cell(max.x) - x0 + 1, height = Cell(max.y) - y0 + 1;
+            for (int n = 0; n < width * height; ++n)
             {
-                long key = Key(x, y);
+                long key = Key(x0 + n % width, y0 + n / width);
                 if (!cells.TryGetValue(key, out var list)) cells.Add(key, list = new List<int>(4));
                 list.Add(g);
             }

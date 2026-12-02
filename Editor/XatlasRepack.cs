@@ -634,8 +634,8 @@ namespace SashaRX.UnityMeshLab
                         out float scale, out var chartVertices)) continue;
                 clearance ??= new UvChartClearance(uv2, tris);
                 var applied = ShrinkPostPackCharts(uv2, chartVertices, scale, clearance, clearanceLayer, margin);
-                if (applied.blocked > 0) blocked += applied.blocked;
-                if (applied.limited > 0) limited += applied.limited;
+                blocked += applied.blocked;
+                limited += applied.limited;
                 if (applied.minScale >= 1f) continue;
                 appliedScaleMin = Math.Min(appliedScaleMin, applied.minScale);
                 appliedScaleMax = modified == 0 ? applied.maxScale : Math.Max(appliedScaleMax, applied.maxScale);
@@ -644,7 +644,7 @@ namespace SashaRX.UnityMeshLab
 
             UvtLog.Info(UvtLog.Category.Repack,
                 $"[Density:correction] '{meshLabel}' shrunk {modified}/{validShells.Count} over-dense shells toward median={targetDensity:G3} | applied scale: min={appliedScaleMin:F3} max={appliedScaleMax:F3}" +
-                (limited + blocked > 0 ? $" | kept clear of neighbours: {limited} chart(s) shrunk less, {blocked} left as packed" : ""));
+                $" | kept clear of neighbours: {limited} chart(s) shrunk less, {blocked} left as packed");
             return modified;
         }
 
@@ -706,21 +706,29 @@ namespace SashaRX.UnityMeshLab
                 Vector2 c = Vector2.zero;
                 foreach (int idx in vertices) c += uv2[idx];
                 c /= vertices.Count;
-                var proposed = new Vector2[vertices.Count];
-                float applied = 1f;
-                for (int attempt = 0; attempt < 3 && applied >= 1f; ++attempt)
-                {
-                    float trial = 1f - (1f - scale) / (1 << attempt);
-                    for (int i = 0; i < vertices.Count; ++i)
-                        proposed[i] = c + (uv2[vertices[i]] - c) * trial;
-                    if (clearance.TryMove(clearanceLayer, vertices, proposed, margin)) applied = trial;
-                }
+                float applied = ShrinkChartClear(uv2, vertices, c, scale, clearance, clearanceLayer, margin);
                 if (applied >= 1f) { ++blocked; continue; }
                 if (applied > scale) ++limited;
                 minScale = Math.Min(minScale, applied);
                 maxScale = Math.Max(maxScale, applied);
             }
             return (minScale, Math.Max(minScale, maxScale), limited, blocked);
+        }
+
+        // The full shrink, else half of it, else a quarter: the first that keeps the chart clear.
+        // Answers the scale applied, 1 when none was.
+        static float ShrinkChartClear(Vector2[] uv2, List<int> vertices, Vector2 centroid, float scale,
+            UvChartClearance clearance, int clearanceLayer, float margin)
+        {
+            var proposed = new Vector2[vertices.Count];
+            for (int attempt = 0; attempt < 3; ++attempt)
+            {
+                float trial = 1f - (1f - scale) / (1 << attempt);
+                for (int i = 0; i < vertices.Count; ++i)
+                    proposed[i] = centroid + (uv2[vertices[i]] - centroid) * trial;
+                if (clearance.TryMove(clearanceLayer, vertices, proposed, margin)) return trial;
+            }
+            return 1f;
         }
 
         static bool IsFiniteD(double x) => !(double.IsNaN(x) || double.IsInfinity(x));
