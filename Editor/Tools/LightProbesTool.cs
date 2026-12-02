@@ -464,17 +464,20 @@ namespace SashaRX.UnityMeshLab
             zones = null;
             var rules = Rules;
             var boxes = ProbeSceneCapture.ZoneBoxes(scene, rules);
+            // Each room by its key: two buildings may each hold a room of one name.
+            var keyed = rules.ForScene(scene);
+            var keys = boxes.Select(box => keyed.KeyOf(box.zone)).ToList();
             var found = new Dictionary<string, Bounds>();
-            foreach (var (zone, bounds) in boxes)
-                if (!found.ContainsKey(zone.name))
-                    found[zone.name] = bounds;
+            for (int i = 0; i < boxes.Count; i++)
+                found[keys[i]] = boxes[i].bounds;
             var reference = ProbeSceneCapture.ReferencePoints(scene, rules);
             zoneReference = found.ToDictionary(pair => pair.Key, pair => reference.Count(pair.Value.Contains));
             var chains = Chains(boxes.Select(box => box.zone));
-            zoneTree = ProbeZoneTree.Build(chains);
+            zoneTree = ProbeZoneTree.Build(chains, keys);
             zonesScene = scene;
             zones = found;
-            ReadRooms(boxes, chains);
+            ReadRooms(boxes, chains, keys);
+            RebindTicks(state.zones, found.Keys);
             return zones;
         }
 
@@ -484,7 +487,10 @@ namespace SashaRX.UnityMeshLab
         {
             // Synchronize the result and draft before drawing either of them.
             if (active)
+            {
                 ReplaceDraft(SceneManager.GetActiveScene());
+                RebindDraftRooms();
+            }
             bool running = run != null;
             DrawToolbar(running);
             DrawStatus(running);
@@ -1911,7 +1917,7 @@ namespace SashaRX.UnityMeshLab
             if (writeTarget == null)
             {
                 if (string.IsNullOrEmpty(newGroupName))
-                    newGroupName = "LightProbes_" + (state.zones.Count == 1 ? state.zones[0] : "Interior");
+                    newGroupName = "LightProbes_" + (state.zones.Count == 1 ? ProbeZoneKeys.NameOf(state.zones[0]) : "Interior");
                 newGroupName = EditorGUILayout.TextField("New group's name", newGroupName);
             }
 

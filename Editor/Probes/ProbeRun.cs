@@ -190,7 +190,8 @@ namespace SashaRX.UnityMeshLab
         public ProbeRun(Scene scene, ProbeSceneRules rules, ProbeRunSettings settings, IEnumerable<string> zones, ProbeLayout.Tetrahedralizer tetrahedralize)
         {
             _scene = scene;
-            _rules = rules;
+            // Rooms by their keys: two buildings may each hold a room of one name.
+            _rules = rules.ForScene(scene);
             _settings = settings.Copy();
             _zones = zones.ToArray();
             _tetrahedralize = tetrahedralize;

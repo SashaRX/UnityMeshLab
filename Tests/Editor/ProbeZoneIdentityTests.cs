@@ -85,6 +85,167 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        [Test]
+        public void ARoomKeepsItsKeyWhileItsNamesakeIsSwitchedOffOrHasNoMeshes()
+        {
+            var scene = SpawnLevel();
+            var west = GameObject.Find("Building_West").transform.Find("Area_A").gameObject;
+
+            west.SetActive(false);
+            var zones = ProbeSceneCapture.Zones(scene, new ProbeSceneRules());
+            west.SetActive(true);
+
+            Assert.IsTrue(zones.ContainsKey("Building_East/Area_A"), "the switched-off room still counts as a namesake");
+            Assert.IsFalse(zones.ContainsKey("Building_West/Area_A"), "a switched-off room is not measured");
+            // An empty marker named like a room makes that name shared too.
+            Track(new GameObject("Area_Solo"));
+            Assert.IsTrue(ProbeSceneCapture.Zones(scene, new ProbeSceneRules()).ContainsKey("Area_Solo"), "the room comes first in the Hierarchy and keeps its path, which is its name");
+        }
+
+        [Test]
+        public void KeysAreNamesUnlessShared()
+        {
+            var a = Track(new GameObject("Area_Kitchen")).transform;
+            var b = Track(new GameObject("Hall")).transform;
+            var c = new GameObject("Area_Kitchen").transform;
+            c.SetParent(b, false);
+            var d = new GameObject("Area_Kitchen").transform;
+            d.SetParent(b, false);
+            var e = Track(new GameObject("Area_Bath")).transform;
+
+            var keys = ProbeZoneKeys.Of(new[] { a, c, d, e });
+
+            Assert.AreEqual("Area_Kitchen", keys[a]);
+            Assert.AreEqual("Hall/Area_Kitchen", keys[c]);
+            Assert.AreEqual("Hall/Area_Kitchen #2", keys[d]);
+            Assert.AreEqual("Area_Bath", keys[e]);
+            Assert.AreEqual("Area_Kitchen", ProbeZoneKeys.NameOf("Hall/Area_Kitchen #2"));
+            Assert.AreEqual("Area_Kitchen", ProbeZoneKeys.NameOf("Area_Kitchen"));
+            Assert.IsTrue(ProbeZoneKeys.MayBe("Area_Kitchen", "Hall/Area_Kitchen"));
+            Assert.IsTrue(ProbeZoneKeys.MayBe("Hall/Area_Kitchen", "Hall/Area_Kitchen"));
+            Assert.IsFalse(ProbeZoneKeys.MayBe("Other/Area_Kitchen", "Hall/Area_Kitchen"));
+            Assert.IsFalse(ProbeZoneKeys.MayBe("Area_Bath", "Hall/Area_Kitchen"));
+        }
+
+        // A draft written before rooms had keys: its probes name their rooms. Each goes to the room of that name whose box
+        // holds it; one between the two buildings stays as it was and is counted.
+        [Test]
+        public void AnEarlierDraftIsFiledUnderTheRoomsByPlace()
+        {
+            var rooms = Rooms();
+            var draft = Track(ProbeDraft.Create("Assets/Scenes/Level.unity"));
+            var westAt = rooms[0].box.center;
+            var eastAt = rooms[1].box.center;
+            // Past the door, a little outside the box.
+            var doorAt = rooms[1].box.max + new Vector3(0f, -1f, .3f);
+            var between = (westAt + eastAt) * .5f;
+            draft.probes.Add(Entry("Area_A", westAt));
+            draft.probes.Add(Entry("Area_A", eastAt));
+            draft.probes.Add(Entry("Area_A", doorAt));
+            draft.probes.Add(Entry("Area_A", between));
+            draft.probes.Add(Entry("Area_Solo", rooms[4].box.center));
+            draft.probes.Add(Entry(null, between));
+
+            Assert.IsTrue(ProbeDraft.NeedsRebind(draft.probes, rooms));
+            int changed = draft.RebindZones(rooms, out int undecided);
+
+            Assert.AreEqual(3, changed);
+            Assert.AreEqual(1, undecided);
+            CollectionAssert.AreEqual(new[] { "Building_West/Area_A", "Building_East/Area_A", "Building_East/Area_A", "Area_A", "Area_Solo", null },
+                draft.probes.Select(probe => probe.zone).ToList());
+            // Run again: nothing more to do, the undecided probe stays undecided.
+            Assert.AreEqual(0, draft.RebindZones(rooms, out undecided));
+            Assert.AreEqual(1, undecided);
+        }
+
+        // East's Area_A calculated alone into a draft whose probes still name their rooms: West keeps its probes, East's old ones
+        // give way to the new ones, and no place gets two.
+        [Test]
+        public void ARoomCalculatedAloneReplacesOnlyItsOwnProbesInAnEarlierDraft()
+        {
+            var rooms = Rooms();
+            var west = rooms[0].box;
+            var east = rooms[1].box;
+            var draft = Track(ProbeDraft.Create("Assets/Scenes/Level.unity"));
+            draft.probes.Add(Entry("Area_A", west.center));
+            draft.probes.Add(Entry("Area_A", west.center + Vector3.right));
+            draft.probes.Add(Entry("Area_A", east.center));
+            draft.probes.Add(Entry("Area_A", east.center + Vector3.right));
+
+            var result = new[]
+            {
+                new ProbeCandidate { position = east.center + Vector3.forward * .5f, zone = "Building_East/Area_A", status = ProbeCandidateStatus.Accepted },
+                new ProbeCandidate { position = east.center + Vector3.back * .5f, zone = "Building_East/Area_A", status = ProbeCandidateStatus.Accepted },
+            };
+            int added = draft.TakeResult(result, rooms: new[] { ("Building_East/Area_A", east) });
+
+            Assert.AreEqual(2, added);
+            Assert.AreEqual(4, draft.probes.Count);
+            Assert.AreEqual(2, draft.probes.Count(probe => west.Contains(probe.position)), "West's probes are kept");
+            Assert.AreEqual(2, draft.probes.Count(probe => east.Contains(probe.position)));
+            Assert.IsTrue(draft.probes.Where(probe => east.Contains(probe.position)).All(probe => probe.zone == "Building_East/Area_A"),
+                "East's old probes gave way");
+        }
+
+        // Ticks saved by an earlier version name the rooms: a shared name ticked each room of the name, and so it ticks each key.
+        [Test]
+        public void TicksOfAnEarlierVersionTickEachRoomOfTheName()
+        {
+            var ticks = new List<string> { "Area_A", "Area_Solo", "Area_Gone", "Building_West/Area_B" };
+            var keys = new HashSet<string> { "Building_West/Area_A", "Building_East/Area_A", "Building_West/Area_B", "Building_East/Area_B", "Area_Solo" };
+
+            LightProbesTool.RebindTicks(ticks, keys);
+
+            CollectionAssert.AreEquivalent(new[] { "Building_East/Area_A", "Building_West/Area_A", "Area_Solo", "Area_Gone", "Building_West/Area_B" }, ticks);
+        }
+
+        // Street and Exclude areas are kept on disk and found again in a scene read afresh, as after a restart: by the object's
+        // identity, or by its path when the scene was never saved.
+        [Test]
+        public void StreetAndExcludeAreasAreFoundAgainFromDisk()
+        {
+            var scene = SpawnLevel();
+            var yard = GameObject.Find("OutdoorArea");
+            var east = GameObject.Find("Building_East");
+            string folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "MeshLabZoneIdentity_" + System.Guid.NewGuid().ToString("N"));
+            try
+            {
+                // An untitled test scene has no path of its own: the areas are kept under a made-up one.
+                const string scenePath = "Assets/Scenes/ZoneIdentity.unity";
+                var set = new ProbeAreaSet { scenePath = scenePath };
+                set.areas.Add(new ProbeArea { name = "Yard", kind = ProbeAreaKind.Street, objects = new List<ProbeAreaObject> { ProbeAreaSet.Reference(yard.transform) } });
+                set.areas.Add(new ProbeArea { name = "East", kind = ProbeAreaKind.Exclude, objects = new List<ProbeAreaObject> { ProbeAreaSet.Reference(east.transform) } });
+                set.Save(folder);
+
+                var scope = ProbeAreaSet.Load(folder, scenePath).Resolve(scene);
+
+                Assert.IsTrue(scope.Streets.Contains(yard.transform));
+                Assert.IsTrue(scope.IsExcluded(east.transform));
+                Assert.IsEmpty(scope.Missing);
+                // With the areas, East's rooms are not read; West's keep their keys.
+                var zones = ProbeSceneCapture.Zones(scene, new ProbeSceneRules().WithAreas(scope));
+                Assert.IsTrue(zones.ContainsKey("Building_West/Area_A"));
+            }
+            finally
+            {
+                if (System.IO.Directory.Exists(folder))
+                    System.IO.Directory.Delete(folder, true);
+            }
+        }
+
+        private List<(string key, Bounds box)> Rooms()
+        {
+            var scene = SpawnLevel();
+            var zones = ProbeSceneCapture.Zones(scene, new ProbeSceneRules());
+            return new[] { "Building_West/Area_A", "Building_East/Area_A", "Building_West/Area_B", "Building_East/Area_B", "Area_Solo" }
+                .Select(key => (key, zones[key])).ToList();
+        }
+
+        private static ProbeDraftEntry Entry(string zone, Vector3 position) => new ProbeDraftEntry
+        {
+            position = position, generatedAt = position, zone = zone, origin = ProbeDraftOrigin.Generated, purpose = ProbeCandidatePurpose.Coverage,
+        };
+
         private static ProbeRunSettings Settings() => new ProbeRunSettings { Margin = .3f, ProxyMaxSize = 0f };
 
         private static void Pump(ProbeRun run)

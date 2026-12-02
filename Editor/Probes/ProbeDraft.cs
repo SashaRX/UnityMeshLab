@@ -81,7 +81,7 @@ namespace SashaRX.UnityMeshLab
             var takenNames = taken != null ? new HashSet<string>(taken.Select(room => room.room)) : null;
             var kept = probes.Where(probe => probe.origin != ProbeDraftOrigin.Generated || probe.pinned
                 || (ProbeResultSummary.RoleOf(probe.purpose) == ProbeRole.Outdoor) != openSpace
-                || taken != null && !taken.Any(room => room.room == probe.zone && room.box.Contains(probe.position))).ToList();
+                || taken != null && !taken.Any(room => ProbeZoneKeys.MayBe(probe.zone, room.room) && room.box.Contains(probe.position))).ToList();
             // A room calculated alone also gives the far side of its openings, in the neighbours: taken only where the neighbour has no
             // calculated probes of its own nearby, else they would crowd its probes (near, not by name: another room of the
             // neighbour's name elsewhere does not count).
@@ -91,7 +91,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var at = candidate.position;
                 if (taken != null && !takenNames.Contains(candidate.zone ?? "")
-                    && keptCalculated.Any(probe => probe.zone == candidate.zone && (probe.position - at).sqrMagnitude < NeighbourReach * NeighbourReach))
+                    && keptCalculated.Any(probe => ProbeZoneKeys.MayBe(probe.zone, candidate.zone) && (probe.position - at).sqrMagnitude < NeighbourReach * NeighbourReach))
                     continue;
                 if (kept.Any(probe => Near(probe.position, at) || probe.origin == ProbeDraftOrigin.Moved && Near(probe.generatedAt, at)) || deleted.Any(spot => Near(spot, at)))
                     continue;
@@ -142,6 +142,40 @@ namespace SashaRX.UnityMeshLab
             foreach (var probe in chosen)
                 probe.pinned = pin;
             version++;
+        }
+
+        // Whether a probe stands under a room that is not one of these keys (RebindZones would look at it).
+        public static bool NeedsRebind(IEnumerable<ProbeDraftEntry> entries, IEnumerable<(string key, Bounds box)> rooms)
+        {
+            var keys = new HashSet<string>(rooms.Select(room => room.key));
+            return entries.Any(probe => !string.IsNullOrEmpty(probe.zone) && !keys.Contains(probe.zone));
+        }
+
+        // Files each probe under a room of the scene by its key (ProbeZoneKeys): a probe of an earlier draft carries the room's
+        // name only, and a building renamed changes the keys of its rooms. A probe the scene's rooms do not decide (no room of
+        // its name, or between two of them) keeps what it had and is counted in undecided. Probes already under a key stay.
+        // Returns how many probes changed room.
+        public int RebindZones(IReadOnlyList<(string key, Bounds box)> rooms, out int undecided)
+        {
+            undecided = 0;
+            var keys = new HashSet<string>(rooms.Select(room => room.key));
+            int changed = 0;
+            foreach (var probe in probes)
+            {
+                if (string.IsNullOrEmpty(probe.zone) || keys.Contains(probe.zone))
+                    continue;
+                string key = ProbeZoneKeys.Resolve(probe.zone, probe.position, rooms, RoomBoxMargin, NeighbourReach);
+                if (key == null)
+                {
+                    undecided++;
+                    continue;
+                }
+                probe.zone = key;
+                changed++;
+            }
+            if (changed > 0)
+                version++;
+            return changed;
         }
 
         public int Add(Vector3 position, string zone)
@@ -297,6 +331,21 @@ namespace SashaRX.UnityMeshLab
         }, true);
 
         public void Save() => Save(Folder);
+
+        // A copy of the draft's file as it is on disk, beside it with the suffix, before a change the user did not ask for
+        // (RebindZones). The first copy is kept: a later one would hold what the change already wrote. Null: no file to copy.
+        public string KeepCopy(string suffix) => KeepCopy(Folder, suffix);
+
+        internal string KeepCopy(string folder, string suffix)
+        {
+            string path = PathFor(folder, scenePath);
+            string copy = path + suffix;
+            if (!File.Exists(path))
+                return null;
+            if (!File.Exists(copy))
+                File.Copy(path, copy);
+            return copy;
+        }
 
         internal bool TrySaveNew()
         {

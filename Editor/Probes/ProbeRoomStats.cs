@@ -4,8 +4,9 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
-    // One room of the room list: its object, its box and whether another room has its name. Probes carry only a room's name, so
-    // a probe of a room whose name another room shares is told by the room's box.
+    // One room of the room list: its object, its key (ProbeZoneKeys), its box and whether another room has its name. Probes carry
+    // the room's key; a probe of an earlier draft carries its name only, and where another room shares the name the room's box
+    // tells it.
     internal sealed class ProbeRoomEntry
     {
         // A probe at an opening stands a little past its room's box (the far side of a door).
@@ -13,13 +14,19 @@ namespace SashaRX.UnityMeshLab
 
         public string Path;
         public string Name;
+        public string Key;
         public Transform Room;
         public Bounds Box;
         public bool Unique;
 
+        // Whether the key alone says which room: a key that is the room's path, or a name no other room has.
+        public bool Exact => Unique || Key != Name;
+
         public bool Holds(string zone, Vector3 position)
         {
-            if (zone != Name)
+            if (zone == Key && Exact)
+                return true;
+            if (!ProbeZoneKeys.MayBe(zone, Key))
                 return false;
             if (Unique)
                 return true;
@@ -28,17 +35,21 @@ namespace SashaRX.UnityMeshLab
             return box.Contains(position);
         }
 
-        // The rooms by path; Unique where no other room has the name.
-        public static Dictionary<string, ProbeRoomEntry> Index(IEnumerable<(string path, Transform room, Bounds box)> rooms)
+        // The rooms by path, each keyed by its name.
+        public static Dictionary<string, ProbeRoomEntry> Index(IEnumerable<(string path, Transform room, Bounds box)> rooms) =>
+            Index(rooms.Select(room => (room.path, room.room, room.box, (string)null)));
+
+        // The rooms by path; Unique where no other room has the name. key: the room's key, null for its name.
+        public static Dictionary<string, ProbeRoomEntry> Index(IEnumerable<(string path, Transform room, Bounds box, string key)> rooms)
         {
             var list = rooms.ToList();
             var names = list.GroupBy(room => room.room != null ? room.room.name : "").ToDictionary(group => group.Key, group => group.Count());
             var index = new Dictionary<string, ProbeRoomEntry>();
-            foreach (var (path, room, box) in list)
+            foreach (var (path, room, box, key) in list)
             {
                 string name = room != null ? room.name : "";
                 if (!index.ContainsKey(path))
-                    index[path] = new ProbeRoomEntry { Path = path, Name = name, Room = room, Box = box, Unique = names[name] == 1 };
+                    index[path] = new ProbeRoomEntry { Path = path, Name = name, Key = key ?? name, Room = room, Box = box, Unique = names[name] == 1 };
             }
             return index;
         }
@@ -71,10 +82,11 @@ namespace SashaRX.UnityMeshLab
                 stats[room.Path] = new ProbeRoomStat
                 {
                     Probes = probes.Count(probe => room.Holds(probe.zone, probe.position)),
-                    Problems = places.Where(problem => problem.Room == room.Name).Sum(problem => problem.Places.Count(place => room.Holds(room.Name, place))),
+                    Problems = places.Where(problem => ProbeZoneKeys.MayBe(problem.Room, room.Key))
+                        .Sum(problem => problem.Places.Count(place => room.Holds(problem.Room, place))),
                     Calculated = calculatedBoxes != null
-                        ? calculatedBoxes.Any(box => box.room == room.Name && box.box.Contains(room.Box.center))
-                        : taken.Contains(room.Name),
+                        ? calculatedBoxes.Any(box => box.room == room.Key && room.Exact || ProbeZoneKeys.MayBe(box.room, room.Key) && box.box.Contains(room.Box.center))
+                        : taken.Any(zone => ProbeZoneKeys.MayBe(zone, room.Key)),
                 };
             }
             return stats;
