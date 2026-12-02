@@ -378,7 +378,8 @@ namespace SashaRX.UnityMeshLab
 
         private static readonly System.Text.RegularExpressions.Regex LegacyOuterFace = new System.Text.RegularExpressions.Regex(
             @"\A(?<jamb>(?:Glazed (?:window|door)|(?:Window|Opening) to the outside or into a part of the scene that is switched off) "
-            + @"\((?<room>.+)\), \S+×\S+ m: jamb, (?:sill|bottom|lintel)), the outer face\z");
+            + @"\((?<room>.+)\), \S+×\S+ m: jamb, (?:sill|bottom|lintel)), the outer face\z",
+            System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
 
         // Earlier drafts recorded the room and the paired jamb in the description only. Use the jamb's original
         // position when available. Without it, the old outside position identifies the room only within its box margin.
