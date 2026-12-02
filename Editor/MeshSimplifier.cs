@@ -531,8 +531,10 @@ namespace SashaRX.UnityMeshLab
                 for (int s = 0; s < subCount; s++) submeshes.Add(LodMeshData.Triangles(sourceMesh, s));
                 var locks = MaterialSeamLocks(positions, submeshes);
                 if (locks == null) return null;
-                try { if (MeshoptNative.meshoptConstraintVersion() == 1) return locks; }
-                catch (System.EntryPointNotFoundException) { }
+                bool lockable;
+                try { lockable = MeshoptNative.meshoptConstraintVersion() == 1; }
+                catch (System.EntryPointNotFoundException) { lockable = false; }
+                if (lockable) return locks;
                 UvtLog.Warn("[Simplify] The native plugin has no vertex locks: the seams between material slots are reduced separately and can open. Rebuild the xatlas-unity plugin.");
                 return null;
             }
