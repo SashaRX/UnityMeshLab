@@ -105,6 +105,10 @@ namespace SashaRX.UnityMeshLab
         // Then probes no place needs are taken out (PruneRounds rounds), and probes closer than DuplicateDistance are one.
         public bool Prune = true;
         public int PruneRounds = 4;
+        // With a budget (MaxProbes): the rounds may add this share over it, and the probes the places lean on least are taken
+        // out after; then again, BudgetCycles times, while a cycle ends with fewer places failing.
+        public float BudgetHeadroom = .25f;
+        public int BudgetCycles = 3;
         // Units taken out together stand PruneSpacing apart; a failing place that fails worse by PruneWorsen is harmed too;
         // after PrunePutBacks put-backs a round that still harms is put back whole.
         public float PruneSpacing = 6f;
@@ -144,6 +148,15 @@ namespace SashaRX.UnityMeshLab
         public float EnvelopeMargin = 4f;
         // A place a model stands on gives its probes to the nearest free place within this.
         public float PlaceReach = 1f;
+        // The corners of the walls round the ground the player reaches get their own probes (ProbeOutdoorPlacement.Corners):
+        // an outer corner one at the turn and one on each face CornerReach before it, an inner corner one in it, each
+        // CornerOffset off the faces. A face shorter than MinCornerFace, or with less room than two columns in front of it,
+        // makes no corner (a seam, a gap between two modules, a pilaster). With Corners the check also puts the probes of a
+        // place that takes light from behind a wall on its side of that wall (ProbeOutdoorOptimizer.Support).
+        public bool Corners = true;
+        public float CornerOffset = .75f;
+        public float CornerReach = 2f;
+        public float MinCornerFace = 1.5f;
 
         public ProbeOutdoorSettings Copy() => (ProbeOutdoorSettings)MemberwiseClone();
     }
@@ -199,6 +212,9 @@ namespace SashaRX.UnityMeshLab
         public bool Seeded { get; private set; }
         public int ReachableCount { get; private set; }
         public List<string> Notes { get; } = new List<string>();
+        // Points walked round the corners of the walls a metre off their faces (ProbeOutdoorPlacement.Place): the check
+        // measures them with the places, so a probe a corner needs is not taken out and a corner that fails gets probes.
+        public List<(Vector3 point, int span)> CornerPoints { get; } = new List<(Vector3 point, int span)>();
 
         private float _originX, _originZ;
         private IReadOnlyList<ProbeBox> _excluded;

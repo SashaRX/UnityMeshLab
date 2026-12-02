@@ -24,6 +24,8 @@ namespace SashaRX.UnityMeshLab
         internal struct Quality
         {
             public int Probes, Tetrahedra, Places, Outside, Leaking, SunBad, SkyBad, Bad;
+            // Of the places, the points walked round the corners of the walls, and how many of them fail.
+            public int CornerPlaces, CornerBad;
             // Points of the objects lit by the probes outside them (not among Places, Outside or Bad).
             public int UsersOutside;
             public float SunMean, SkyMean;
@@ -44,6 +46,11 @@ namespace SashaRX.UnityMeshLab
             public float sunError, skyError, leak, score;
             // The probes' blend of the sun there, and the probes of the place's tetrahedron.
             public float sunBlend;
+            // A point walked round a corner of the walls (ProbeOutdoorSurface.CornerPoints).
+            public bool corner;
+            // The wall in front of the heaviest probe behind one: where the line to it is hit, and the face's side the place is
+            // on (leak > 0 only).
+            public Vector3 leakHit, leakFace;
             public readonly Vector3[] corners = new Vector3[4];
 
             // Over the tolerances. A little slack: a blend at a tolerance exactly (a place a quarter of the way between a
@@ -139,6 +146,14 @@ namespace SashaRX.UnityMeshLab
                 if (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
                     continue;
                 Places.Add(PlaceAt(point, span));
+            }
+            foreach (var (point, span) in _surface.CornerPoints)
+            {
+                if (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
+                    continue;
+                var place = PlaceAt(point, span);
+                place.corner = true;
+                Places.Add(place);
             }
             // Objects far under or over every place of the ground (a model parked out of sight) are not the player's: left out.
             float lowest = float.PositiveInfinity, highest = float.NegativeInfinity;
@@ -267,6 +282,11 @@ namespace SashaRX.UnityMeshLab
                 if (place.skyError > _settings.SkyTolerance * (1f + 1e-3f)) quality.SkyBad++;
                 if (place.leak > _settings.LeakTolerance * (1f + 1e-3f)) quality.Leaking++;
                 if (place.Fails) quality.Bad++;
+                if (place.corner)
+                {
+                    quality.CornerPlaces++;
+                    if (place.Fails) quality.CornerBad++;
+                }
             }
             UsersOutside = quality.UsersOutside = usersOutside;
             UsersLeaking = usersLeaking;
@@ -327,15 +347,25 @@ namespace SashaRX.UnityMeshLab
                 if (!ProbeLayout.Barycentric(corners, place.position, out var weights))
                     continue;
                 place.inside = true;
-                float sun = 0f, sky = 0f, leak = 0f;
+                float sun = 0f, sky = 0f, leak = 0f, heaviest = 0f;
                 for (int k = 0; k < 4; k++)
                 {
                     var light = Light(corners[k]);
                     sun += weights[k] * light.sun;
                     sky += weights[k] * light.sky;
                     var direction = corners[k] - place.position;
-                    if (direction.sqrMagnitude > 1e-6f && Blocked(place.position, direction.normalized, direction.magnitude, _barrier))
-                        leak += weights[k];
+                    if (direction.sqrMagnitude <= 1e-6f || _geometry == null
+                        || !_geometry.Ray(place.position, direction.normalized, direction.magnitude, out var hit, _barrier))
+                        continue;
+                    leak += weights[k];
+                    if (weights[k] <= heaviest)
+                        continue;
+                    heaviest = weights[k];
+                    place.leakHit = hit.point;
+                    // The face towards the place: the hit's normal turned to it, flat.
+                    var face = Vector3.Dot(hit.normal, direction) < 0f ? hit.normal : -hit.normal;
+                    face.y = 0f;
+                    place.leakFace = face.sqrMagnitude > 1e-6f ? face.normalized : -new Vector3(direction.x, 0f, direction.z).normalized;
                 }
                 // The sun: how far the blend is outside what the body's points see.
                 place.sunError = Mathf.Max(0f, Mathf.Max(place.sunLow - sun, sun - place.sunHigh));
@@ -380,29 +410,120 @@ namespace SashaRX.UnityMeshLab
                 EnvelopeProbes += envelope.Count;
             }
             OverBudget += EnforceBudget(candidates);
-            bool unmeasured = false;
-            for (int round = 0; round < Math.Max(1, _settings.MaxRounds); round++)
+            // With a budget the rounds may add BudgetHeadroom over it; the probes no place needs are taken out, then the ones
+            // the places lean on least until the budget holds (Trim). Then again from there, BudgetCycles times, while a
+            // cycle ends with fewer places failing; a cycle that does not is undone.
+            bool budget = _settings.MaxProbes > 0;
+            int cycles = budget ? Math.Max(1, _settings.BudgetCycles) : 1;
+            Dictionary<ProbeCandidate, (ProbeCandidateStatus status, string reason)> best = null;
+            int bestBad = int.MaxValue;
+            for (int cycle = 0; cycle < cycles; cycle++)
             {
-                string stage = round == 0 ? "checking where the player stands" : $"adding probes where the error is worst, round {round}";
-                foreach (string step in MeasureSteps(Positions(candidates), stage, Curve.Add))
+                bool unmeasured = false;
+                for (int round = 0; round < Math.Max(1, _settings.MaxRounds); round++)
+                {
+                    // A later cycle starts from the measure that ended the one before.
+                    if (cycle == 0 || round > 0)
+                    {
+                        string stage = round == 0 ? "checking where the player stands" : $"adding probes where the error is worst, round {round}";
+                        foreach (string step in MeasureSteps(Positions(candidates), stage, Curve.Add))
+                            yield return step;
+                    }
+                    unmeasured = false;
+                    if (!Worth(round) || Add(candidates) == 0)
+                        break;
+                    unmeasured = true;
+                }
+                if (_settings.Prune)
+                {
+                    foreach (string step in Prune(candidates))
+                        yield return step;
+                    unmeasured = true;
+                }
+                // The rounds ran out right after an addition, or probes were taken out: the set as it is now is measured.
+                if (unmeasured)
+                    foreach (string step in MeasureSteps(Positions(candidates), "checking the final set", Curve.Add))
+                        yield return step;
+                foreach (string step in Trim(candidates))
                     yield return step;
-                unmeasured = false;
-                if (!Worth(round) || Add(candidates) == 0)
+                if (!budget)
                     break;
-                unmeasured = true;
+                var now = Curve[Curve.Count - 1];
+                if (now.Bad >= bestBad)
+                {
+                    foreach (var candidate in candidates)
+                    {
+                        if (best.TryGetValue(candidate, out var was))
+                            (candidate.status, candidate.reason) = was;
+                        else if (candidate.status == ProbeCandidateStatus.Accepted)
+                            ProbeCandidateGenerator.Reject(candidate, "Added by a later cycle that did not fail fewer places");
+                    }
+                    foreach (string step in MeasureSteps(Positions(candidates), "checking the final set", Curve.Add))
+                        yield return step;
+                    break;
+                }
+                bestBad = now.Bad;
+                best = candidates.ToDictionary(candidate => candidate, candidate => (candidate.status, candidate.reason));
+                if (now.Bad == 0)
+                    break;
             }
-            // The rounds ran out right after an addition: the set as it is now is measured.
-            if (unmeasured && !_settings.Prune)
-                foreach (string step in MeasureSteps(Positions(candidates), "checking the final set", Curve.Add))
-                    yield return step;
-            if (_settings.Prune)
+        }
+
+        // The most probes the rounds may stand at: the budget and its headroom (0: no budget).
+        private int Cap => _settings.MaxProbes > 0 ? _settings.MaxProbes + Mathf.FloorToInt(_settings.MaxProbes * Mathf.Max(0f, _settings.BudgetHeadroom)) : 0;
+
+        private const string TrimmedOut = "; taken out to keep to the budget: the places leant on it least";
+
+        // Probes over the budget, those the places lean on least taken out a few at a time (units PruneSpacing apart), each
+        // time measured again.
+        private IEnumerable<string> Trim(List<ProbeCandidate> candidates)
+        {
+            while (_settings.MaxProbes > 0)
             {
-                foreach (string step in Prune(candidates))
-                    yield return step;
-                foreach (string step in MeasureSteps(Positions(candidates), "checking the final set", Curve.Add))
+                int over = Positions(candidates).Count - _settings.MaxProbes;
+                if (over <= 0)
+                    yield break;
+                var lean = Leans();
+                var spaced = new SpatialSet(Enumerable.Empty<Vector3>(), _settings.PruneSpacing);
+                int taken = 0;
+                foreach (var unit in Units(candidates).OrderBy(unit => Lean(lean, unit)).ThenBy(unit => Hash(unit[0].position)))
+                {
+                    if (taken >= over)
+                        break;
+                    if (spaced.Near(unit[0].position))
+                        continue;
+                    spaced.Add(unit[0].position);
+                    foreach (var probe in unit)
+                    {
+                        probe.status = ProbeCandidateStatus.Rejected;
+                        probe.reason += TrimmedOut;
+                    }
+                    taken += unit.Count;
+                    Removed += unit.Count;
+                }
+                if (taken == 0)
+                    yield break;
+                foreach (string step in MeasureSteps(Positions(candidates), "keeping to the budget", Curve.Add))
                     yield return step;
             }
         }
+
+        // How much the places lean on each probe: the worst score of those with it among their corners.
+        private Dictionary<Vector3, float> Leans()
+        {
+            var lean = new Dictionary<Vector3, float>();
+            foreach (var place in Places)
+            {
+                if (!place.inside)
+                    continue;
+                foreach (var corner in place.corners)
+                    lean[corner] = Mathf.Max(lean.TryGetValue(corner, out float worst) ? worst : 0f, Mathf.Min(place.score, 10f));
+            }
+            return lean;
+        }
+
+        private static float Lean(Dictionary<Vector3, float> lean, List<ProbeCandidate> unit) =>
+            unit.Max(probe => lean.TryGetValue(probe.position, out float worst) ? worst : 0f);
 
         // Probes the start has over MaxProbes: the open ground's first, then the rim's, in an order fixed by where they stand.
         // The number taken out.
@@ -612,7 +733,7 @@ namespace SashaRX.UnityMeshLab
             // A place outside the probes takes whatever the hull's face gives it: none is left while a round can add.
             if ((now.Bad == 0 || now.BadShare <= _settings.TargetBadShare) && now.Outside == 0 && UsersOutside == 0)
                 return false;
-            if (_settings.MaxProbes > 0 && now.Probes >= _settings.MaxProbes)
+            if (Cap > 0 && now.Probes >= Cap)
                 return false;
             if (round == 0)
                 return true;
@@ -629,8 +750,8 @@ namespace SashaRX.UnityMeshLab
         private int Add(List<ProbeCandidate> candidates)
         {
             int budget = _settings.PairsPerRound * 2;
-            if (_settings.MaxProbes > 0)
-                budget = Math.Min(budget, _settings.MaxProbes - Positions(candidates).Count);
+            if (Cap > 0)
+                budget = Math.Min(budget, Cap - Positions(candidates).Count);
             if (budget <= 0)
                 return 0;
             int nearUsers = AddNearUsers(candidates, budget);
@@ -650,6 +771,11 @@ namespace SashaRX.UnityMeshLab
                     cause[lit] = cause[shaded] = cause[place.span];
                     wanted.Add((lit, false, place.score));
                     wanted.Add((shaded, false, place.score));
+                }
+                else if (_settings.Corners && place.inside && place.leak / _settings.LeakTolerance >= place.score - 1e-4f && Support(place, out int support))
+                {
+                    cause[support] = cause[place.span];
+                    wanted.Add((support, false, place.score));
                 }
                 else
                     wanted.Add((place.span, !place.inside, place.score));
@@ -711,6 +837,20 @@ namespace SashaRX.UnityMeshLab
             }
             UsersAdded += added;
             return added;
+        }
+
+        // Where a place that takes light from behind a wall gets its support: on its side of the wall, CornerOffset off the
+        // face where the line to the heaviest probe behind it is hit, at the place's level; false where that is not open.
+        private bool Support(Place place, out int span)
+        {
+            span = -1;
+            if (place.span < 0)
+                return false;
+            var floor = _surface.Spans[place.span].floor;
+            var at = place.leakHit + place.leakFace * _settings.CornerOffset;
+            int column = _surface.ColumnAt(at);
+            span = column < 0 ? -1 : _surface.OpenAtLevel(column, floor, _settings.LevelGap);
+            return span >= 0;
         }
 
         // What failed at a place, the worst first, as the reason of the pair added there.
@@ -776,19 +916,10 @@ namespace SashaRX.UnityMeshLab
             {
                 string stage = $"taking out the probes no place needs, round {round + 1}";
                 var before = Places.ToDictionary(place => place, place => (score: place.score, corners: (Vector3[])place.corners.Clone()));
-                // How much the places lean on each probe: the worst score of those with it among their corners.
-                var lean = new Dictionary<Vector3, float>();
-                foreach (var place in Places)
-                {
-                    if (!place.inside)
-                        continue;
-                    foreach (var corner in place.corners)
-                        lean[corner] = Mathf.Max(lean.TryGetValue(corner, out float worst) ? worst : 0f, Mathf.Min(place.score, 10f));
-                }
-                float Lean(List<ProbeCandidate> unit) => unit.Max(probe => lean.TryGetValue(probe.position, out float worst) ? worst : 0f);
+                var lean = Leans();
                 var picked = new List<List<ProbeCandidate>>();
                 var spaced = new SpatialSet(Enumerable.Empty<Vector3>(), _settings.PruneSpacing);
-                foreach (var unit in Units(candidates).Where(unit => !tried.Contains(unit[0])).OrderBy(Lean).ThenBy(unit => Hash(unit[0].position)))
+                foreach (var unit in Units(candidates).Where(unit => !tried.Contains(unit[0])).OrderBy(unit => Lean(lean, unit)).ThenBy(unit => Hash(unit[0].position)))
                 {
                     if (spaced.Near(unit[0].position))
                         continue;

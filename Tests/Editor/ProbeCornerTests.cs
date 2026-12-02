@@ -70,46 +70,83 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // The open space's probes as the tool makes them now: the start, then the choice by the error.
-        internal static List<Vector3> Probes(ProbeTestGeometry scene, ProbeOutdoorSettings settings, out ProbeOutdoorOptimizer optimizer)
+        internal static List<Vector3> Probes(ProbeTestGeometry scene, ProbeOutdoorSettings settings, out ProbeOutdoorOptimizer optimizer) =>
+            Probes(scene, settings, out optimizer, out _);
+
+        internal static List<Vector3> Probes(ProbeTestGeometry scene, ProbeOutdoorSettings settings, out ProbeOutdoorOptimizer optimizer,
+            out List<ProbeCandidate> candidates)
         {
             var geometry = scene.Build();
             var surface = ProbeOutdoorSurface.Build(geometry, Region, null, null, settings, CancellationToken.None);
             surface.MarkCover(geometry, settings, CancellationToken.None);
             surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
-            var candidates = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _);
+            candidates = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _);
             optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
             foreach (string _ in optimizer.Run(candidates)) { }
             return candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList();
         }
 
+        // The walks measured both ways with the corners' probes and without them, and with them at the budget the probes
+        // came to without them: the report the comparison is read from (in the log and the project's temporary folder).
         [Test]
         public void TheStreetsWalksAreMeasuredBothWays()
         {
-            var settings = new ProbeOutdoorSettings { SunDirection = Sun };
+            var lines = new List<string>();
             var scene = Street(out _, out _, out _);
-            var probes = Probes(scene, settings, out var optimizer);
-            var lines = new List<string> { $"{probes.Count} probes" };
-            foreach (var walk in Walks(settings))
+            var without = new ProbeOutdoorSettings { SunDirection = Sun, Corners = false };
+            int budget = Probes(scene, without, out _).Count;
+            var configs = new[]
             {
-                var there = optimizer.MeasureRoute(walk.Value, probes);
-                var back = optimizer.MeasureRoute(Enumerable.Reverse(walk.Value).ToList(), probes);
-                lines.Add($"{walk.Key}: {ProbeRoute.Of(there, settings.LeakTolerance)}");
-                lines.Add($"{walk.Key}, back: {ProbeRoute.Of(back, settings.LeakTolerance)}");
-                Assert.AreEqual(walk.Value.Count, there.Count);
+                ("without the corners", without),
+                ("with the corners", new ProbeOutdoorSettings { SunDirection = Sun }),
+                ($"with the corners, at most {budget}", new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = budget }),
+                ($"with the corners, at most {budget}, every probe spent", new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = budget, TargetBadShare = 0f }),
+                ($"with the corners, at most {budget}, every probe spent, no headroom", new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = budget, TargetBadShare = 0f, BudgetHeadroom = 0f, BudgetCycles = 6 }),
+                ($"without the corners, at most {budget}, every probe spent", new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = budget, TargetBadShare = 0f, Corners = false }),
+            };
+            foreach (var (name, settings) in configs)
+            {
+                var probes = Probes(scene, settings, out var optimizer, out var candidates);
+                lines.Add($"{name}: {probes.Count} probes, {candidates.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.reason.Contains("corner"))} at the corners");
+                lines.Add("  rounds: " + string.Join(" | ", optimizer.Curve.Select(q => $"{q.Probes}p {q.Bad}/{q.Places} bad, corners {q.CornerBad}/{q.CornerPlaces}, leaking {q.Leaking}")));
+                lines.Add($"  over the budget {optimizer.OverBudget}, envelope {optimizer.EnvelopeProbes}, removed {candidates.Count(c => c.reason.Contains("taken out"))}");
+                foreach (var walk in Walks(settings))
+                {
+                    var there = optimizer.MeasureRoute(walk.Value, probes);
+                    var back = optimizer.MeasureRoute(Enumerable.Reverse(walk.Value).ToList(), probes);
+                    Assert.AreEqual(walk.Value.Count, there.Count);
+                    lines.Add($"  {walk.Key}: {ProbeRoute.Of(there, settings.LeakTolerance)}");
+                    lines.Add($"  {walk.Key}, back: {ProbeRoute.Of(back, settings.LeakTolerance)}");
+                    // What the inspector says of the walk's worst point.
+                    var worst = there.OrderByDescending(place => place.leak).First();
+                    if (worst.leak <= 0f)
+                        continue;
+                    var hull = ProbeLayout.Hull.Build(probes.Select(probe => new ProbeCandidate { position = probe }).ToList(), UnityEditor.Lightmapping.Tetrahedralize);
+                    var influence = ProbeInfluence.Of(worst.position, hull, scene.Build(), source => scene.Sources[source].architecture);
+                    lines.AddRange(influence.Describe(source => scene.Sources[source].path).Select(line => "      " + line));
+                }
             }
             TestContext.WriteLine(string.Join("\n", lines));
             System.IO.File.WriteAllText(System.IO.Path.Combine(Application.temporaryCachePath, "ProbeCornerWalks.txt"), string.Join("\n", lines));
         }
 
-        // Walking a metre off the north building round its outer corner and round its wing, the player takes no light from
-        // behind the building, and the sun's change at the outer corner is as sharp as the truth's within 2 m and where it
+        // The settings with the corners, at most as many probes as the street gets without them.
+        private static ProbeOutdoorSettings AtTheBudgetWithoutCorners(ProbeTestGeometry scene, out int budget)
+        {
+            budget = Probes(scene, new ProbeOutdoorSettings { SunDirection = Sun, Corners = false }, out _).Count;
+            return new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = budget };
+        }
+
+        // Walking a metre off the north building round its outer corner and round its wing, with no more probes than the
+        // street gets without the corners, the player takes no light from behind the building, and the sun's change at the outer corner is as sharp as the truth's within 2 m and where it
         // is within a metre, whichever way the player walks.
         [Test]
         public void WalkingRoundTheCornersTakesNoLightFromBehindTheBuilding()
         {
-            var settings = new ProbeOutdoorSettings { SunDirection = Sun };
             var scene = Street(out _, out _, out _);
+            var settings = AtTheBudgetWithoutCorners(scene, out int budget);
             var probes = Probes(scene, settings, out var optimizer);
+            Assert.LessOrEqual(probes.Count, budget);
             var walks = Walks(settings);
             var failures = new List<string>();
             foreach (string name in new[] { "outer corner", "wing corner" })
@@ -124,13 +161,15 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(failures, string.Join("\n", failures));
         }
 
-        // Under the deck over the street the player takes no light from over it.
+        // Under the deck over the street, with no more probes than without the corners, the player takes no light from over
+        // it or from the hall behind its wall.
         [Test]
         public void UnderTheDeckTheLightComesFromUnderIt()
         {
-            var settings = new ProbeOutdoorSettings { SunDirection = Sun };
             var scene = Street(out _, out _, out _);
+            var settings = AtTheBudgetWithoutCorners(scene, out int budget);
             var probes = Probes(scene, settings, out var optimizer);
+            Assert.LessOrEqual(probes.Count, budget);
             var route = ProbeRoute.Of(optimizer.MeasureRoute(Walks(settings)["under the deck"], probes), settings.LeakTolerance);
             Assert.AreEqual(0, route.Outside, route.ToString());
             Assert.AreEqual(0, route.Leaking, route.ToString());

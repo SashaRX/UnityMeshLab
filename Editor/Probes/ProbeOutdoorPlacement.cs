@@ -29,12 +29,12 @@ namespace SashaRX.UnityMeshLab
         private const string ShadowReason = "Edge of the sun's shadow, the side in the shadow";
 
         // The kinds of places, in the order they are taken.
-        internal enum Kind { Entrance, CoverEdge, SunEdge, Rim, Fill }
+        internal enum Kind { Entrance, Corner, CoverEdge, SunEdge, Rim, Fill }
 
         // Probes placed, by kind.
         internal struct Counts
         {
-            public int Entrances, CoverEdges, SunEdges, Rims, Fill;
+            public int Corners, Entrances, CoverEdges, SunEdges, Rims, Fill;
             // Added by the check, at points outside the probes or with light from behind a wall.
             public int Repaired;
         }
@@ -53,7 +53,8 @@ namespace SashaRX.UnityMeshLab
         {
             counts = default;
             var columnOf = surface.ColumnOfSpans();
-            var order = Order(surface, columnOf, settings, cancel);
+            surface.CornerPoints.Clear();
+            var order = Order(surface, columnOf, geometry, settings, cancel);
             var sites = new Dictionary<Vector2Int, List<Site>>();
             // Places where a model took every spot: one rejected probe marks each, no nearer than its kind's spacing.
             var blocked = new Dictionary<Vector2Int, List<Site>>();
@@ -64,13 +65,13 @@ namespace SashaRX.UnityMeshLab
             {
                 if ((n & 0x3FF) == 0)
                     cancel.ThrowIfCancellationRequested();
-                var (span, kind) = order[n];
+                var (span, kind, why) = order[n];
                 var at = Position(surface, columnOf, span);
                 int side = ProbeOutdoorSurface.Side(surface.Spans[span]);
                 if (Taken(sites, bucket, at, side, Spacing(kind, settings), settings.LevelGap))
                     continue;
                 placed.Clear();
-                PlacePair(surface, geometry, settings, columnOf, span, Reason(kind, side), placed);
+                PlacePair(surface, geometry, settings, columnOf, span, why ?? Reason(kind, side), placed);
                 int accepted = placed.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted);
                 if (accepted == 0)
                 {
@@ -128,7 +129,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal static float Spacing(Kind kind, ProbeOutdoorSettings settings) =>
-            kind == Kind.Rim || kind == Kind.Fill ? settings.MaxSpacing : settings.EdgeSpacing;
+            kind == Kind.Corner ? CornerSpacing : kind == Kind.Rim || kind == Kind.Fill ? settings.MaxSpacing : settings.EdgeSpacing;
+
+        // The places of one corner stand apart by more than this; two corners' places nearer than it are one.
+        private const float CornerSpacing = 1f;
 
         private static string Reason(Kind kind, int side)
         {
@@ -146,6 +150,7 @@ namespace SashaRX.UnityMeshLab
         {
             switch (kind)
             {
+                case Kind.Corner: counts.Corners += probes; break;
                 case Kind.Entrance: counts.Entrances += probes; break;
                 case Kind.CoverEdge: counts.CoverEdges += probes; break;
                 case Kind.SunEdge: counts.SunEdges += probes; break;
@@ -155,19 +160,132 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Every place probes can go (reachable, outside the rooms) with its kind, in the order they are taken: by kind, then
-        // by a hash of where the place stands in the world.
-        private static List<(int span, Kind kind)> Order(ProbeOutdoorSurface surface, int[] columnOf, ProbeOutdoorSettings settings, CancellationToken cancel)
+        // by a hash of where the place stands in the world. The corners' places come after the doorsteps', each with its own
+        // reason; the points walked round the corners go to the surface (CornerPoints).
+        private static List<(int span, Kind kind, string reason)> Order(ProbeOutdoorSurface surface, int[] columnOf, ProbeGeometryIndex geometry,
+            ProbeOutdoorSettings settings, CancellationToken cancel)
         {
-            var order = new List<(int span, Kind kind, uint key)>();
+            var order = new List<(int span, Kind kind, uint key, string reason)>();
+            if (settings.Corners && settings.EdgeSpacing > 0f)
+                foreach (var (span, reason) in Corners(surface, columnOf, geometry, settings, cancel, surface.CornerPoints))
+                    order.Add((span, Kind.Corner, Key(surface, columnOf, span), reason));
             for (int span = 0; span < surface.Spans.Length; span++)
             {
                 if ((span & 0xFFF) == 0)
                     cancel.ThrowIfCancellationRequested();
                 if (ProbeOutdoorSurface.Open(surface.Spans[span]))
-                    order.Add((span, Classify(surface, columnOf, span, settings), Key(surface, columnOf, span)));
+                    order.Add((span, Classify(surface, columnOf, span, settings), Key(surface, columnOf, span), null));
             }
-            return order.OrderBy(entry => entry.kind).ThenBy(entry => entry.key).ThenBy(entry => entry.span).Select(entry => (entry.span, entry.kind)).ToList();
+            return order.OrderBy(entry => entry.kind).ThenBy(entry => entry.key).ThenBy(entry => entry.span)
+                .Select(entry => (entry.span, entry.kind, entry.reason)).ToList();
         }
+
+        internal const string OuterCornerPrefix = "Outer corner of a wall";
+        internal const string InnerCornerPrefix = "Inner corner of walls";
+
+        // The corners of the walls round the reached ground, read from its columns: at an outer corner a column has open
+        // columns of its level on two sides and none on the diagonal between them; at an inner corner it has none on two
+        // sides that meet. Each face must run MinCornerFace from the corner with open ground two columns deep in front of it,
+        // and a wall must stand at the face (geometry: a ray at the places' height meets it within two columns); a step down or
+        // the edge of the region is no wall. The places: an outer corner's on its bisector and on each face CornerReach back,
+        // an inner corner's on its bisector, each CornerOffset off the faces, at the corner's level. walk: the points a metre
+        // off the faces every half metre, from CornerReach and a metre past it round the corner, at the places' height.
+        internal static List<(int span, string reason)> Corners(ProbeOutdoorSurface surface, int[] columnOf, ProbeGeometryIndex geometry,
+            ProbeOutdoorSettings settings, CancellationToken cancel, List<(Vector3 point, int span)> walk = null)
+        {
+            var places = new List<(int span, string reason)>();
+            float size = surface.ColumnSize;
+            int run = Mathf.Max(1, Mathf.CeilToInt(settings.MinCornerFace / size - 1e-3f));
+            for (int span = 0; span < surface.Spans.Length; span++)
+            {
+                if ((span & 0xFFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                if (!ProbeOutdoorSurface.Open(surface.Spans[span]))
+                    continue;
+                int column = columnOf[span], x = column % surface.SizeX, z = column / surface.SizeX;
+                float floor = surface.Spans[span].floor;
+                foreach (var (dx, dz) in Diagonals)
+                {
+                    // Where the faces meet: half a column off, or where the walls are met.
+                    var vertex = surface.ColumnCenter(column) + new Vector3(dx, 0f, dz) * (size * .5f);
+                    vertex.y = floor;
+                    bool outer = Free(x + dx, z) && Free(x, z + dz) && Closed(x + dx, z + dz);
+                    bool inner = !outer && Closed(x + dx, z) && Closed(x, z + dz);
+                    if (outer)
+                    {
+                        bool faces = true;
+                        for (int k = 0; k < run && faces; k++)
+                            faces = Closed(x + dx, z + dz + k * dz) && Free(x, z + dz + k * dz) && Free(x - dx, z + dz + k * dz)
+                                && Closed(x + dx + k * dx, z + dz) && Free(x + dx + k * dx, z) && Free(x + dx + k * dx, z - dz);
+                        if (!faces || !Wall(x, z + dz, dx, 0, ref vertex.x) || !Wall(x + dx, z, 0, dz, ref vertex.z))
+                            continue;
+                        float o = settings.CornerOffset, reach = settings.CornerReach;
+                        Add(vertex + new Vector3(-dx * o, 0f, -dz * o), OuterCornerPrefix + ", at the turn");
+                        Add(vertex + new Vector3(-dx * o, 0f, dz * reach), OuterCornerPrefix + ", on one face before the turn");
+                        Add(vertex + new Vector3(dx * reach, 0f, -dz * o), OuterCornerPrefix + ", on the other face before the turn");
+                        // Along one face to the turn, round it and along the other.
+                        for (float along = reach + 1f; along >= -1e-3f; along -= .5f)
+                            Walk(vertex + new Vector3(-dx, 0f, dz * along));
+                        Walk(vertex + new Vector3(-dx, 0f, -dz) * .7071f);
+                        for (float along = 0f; along <= reach + 1f + 1e-3f; along += .5f)
+                            Walk(vertex + new Vector3(dx * along, 0f, -dz));
+                    }
+                    else if (inner)
+                    {
+                        bool faces = true;
+                        for (int k = 0; k < run && faces; k++)
+                            faces = Closed(x + dx, z - k * dz) && Free(x, z - k * dz) && Free(x - dx, z - k * dz)
+                                && Closed(x - k * dx, z + dz) && Free(x - k * dx, z) && Free(x - k * dx, z - dz);
+                        if (!faces || !Wall(x, z, dx, 0, ref vertex.x) || !Wall(x, z, 0, dz, ref vertex.z))
+                            continue;
+                        float o = settings.CornerOffset;
+                        Add(vertex + new Vector3(-dx * o, 0f, -dz * o), InnerCornerPrefix);
+                        for (float along = settings.CornerReach + 1f; along >= 1f - 1e-3f; along -= .5f)
+                            Walk(vertex + new Vector3(-dx, 0f, -dz * along));
+                        for (float along = 1.5f; along <= settings.CornerReach + 1f + 1e-3f; along += .5f)
+                            Walk(vertex + new Vector3(-dx * along, 0f, -dz));
+                    }
+                }
+
+                bool Inside(int cx, int cz) => cx >= 0 && cz >= 0 && cx < surface.SizeX && cz < surface.SizeZ;
+                bool Free(int cx, int cz) => Inside(cx, cz) && surface.OpenAtLevel(cz * surface.SizeX + cx, floor, settings.LevelGap) >= 0;
+                // No open place of the level in a column of the region: something stands there (the wall is checked apart).
+                bool Closed(int cx, int cz) => Inside(cx, cz) && surface.OpenAtLevel(cz * surface.SizeX + cx, floor, settings.LevelGap) < 0;
+                // A wall in front of the open column (cx, cz) towards (dx, dz), within two columns (the face may pass through the
+                // middle of the closed column), at the places' height; face: where it is met along the ray's axis.
+                bool Wall(int cx, int cz, int dx, int dz, ref float face)
+                {
+                    if (geometry == null)
+                        return true;
+                    var from = surface.ColumnCenter(cz * surface.SizeX + cx) + Vector3.up * (floor + settings.MeasureHeight);
+                    if (!geometry.Ray(from, new Vector3(dx, 0f, dz), size * 2f, out var hit))
+                        return false;
+                    face = dx != 0 ? hit.point.x : hit.point.z;
+                    return true;
+                }
+                void Add(Vector3 at, string reason)
+                {
+                    int place = surface.ColumnAt(at);
+                    int open = place < 0 ? -1 : surface.OpenAtLevel(place, floor, settings.LevelGap);
+                    if (open >= 0)
+                        places.Add((open, reason));
+                }
+                // A point of the walk where the ground of the corner's level is open under it, at the places' height over it.
+                void Walk(Vector3 at)
+                {
+                    int place = walk == null ? -1 : surface.ColumnAt(at);
+                    int open = place < 0 ? -1 : surface.OpenAtLevel(place, floor, settings.LevelGap);
+                    if (open < 0)
+                        return;
+                    var spot = surface.Spans[open];
+                    at.y = spot.floor + Mathf.Min(settings.MeasureHeight, (spot.ceiling - spot.floor) * .5f);
+                    walk.Add((at, open));
+                }
+            }
+            return places;
+        }
+
+        private static readonly (int dx, int dz)[] Diagonals = { (-1, -1), (1, -1), (-1, 1), (1, 1) };
 
         // What a place is: a doorstep; by the edge of what is overhead (a neighbour of its level is on the other side); on the
         // rim (a neighbour has no open place of its level); or open ground. EdgeSpacing 0: the light's changes are not looked for.
