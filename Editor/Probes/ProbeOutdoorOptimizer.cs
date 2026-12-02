@@ -474,37 +474,79 @@ namespace SashaRX.UnityMeshLab
 
         private const string TrimmedOut = "; taken out to keep to the budget: the places leant on it least";
 
-        // Probes over the budget, those the places lean on least taken out a few at a time (units PruneSpacing apart), each
-        // time measured again.
+        // Probes over the budget taken out a few at a time, those the places lean on least first (units PruneSpacing apart),
+        // each time measured again. As in Prune, a unit goes back when a place that leant on it fails now and passed, or fails
+        // worse, and is not tried again; when every unit has been tried, the least leant on go whatever they harm.
         private IEnumerable<string> Trim(List<ProbeCandidate> candidates)
         {
+            var tried = new HashSet<ProbeCandidate>();
             while (_settings.MaxProbes > 0)
             {
                 int over = Positions(candidates).Count - _settings.MaxProbes;
                 if (over <= 0)
                     yield break;
                 var lean = Leans();
+                var before = Places.ToDictionary(place => place, place => (score: place.score, corners: (Vector3[])place.corners.Clone()));
+                var picked = new List<List<ProbeCandidate>>();
                 var spaced = new SpatialSet(Enumerable.Empty<Vector3>(), _settings.PruneSpacing);
                 int taken = 0;
-                foreach (var unit in Units(candidates).OrderBy(unit => Lean(lean, unit)).ThenBy(unit => Hash(unit[0].position)))
+                var units = Units(candidates).OrderBy(unit => Lean(lean, unit)).ThenBy(unit => Hash(unit[0].position)).ToList();
+                foreach (var unit in units)
                 {
                     if (taken >= over)
                         break;
-                    if (spaced.Near(unit[0].position))
+                    if (tried.Contains(unit[0]) || spaced.Near(unit[0].position))
                         continue;
                     spaced.Add(unit[0].position);
+                    picked.Add(unit);
+                    taken += unit.Count;
+                }
+                bool force = picked.Count == 0;
+                if (force)
+                    foreach (var unit in units)
+                    {
+                        if (taken >= over)
+                            break;
+                        picked.Add(unit);
+                        taken += unit.Count;
+                    }
+                if (picked.Count == 0)
+                    yield break;
+                var unitOf = new Dictionary<Vector3, List<ProbeCandidate>>();
+                foreach (var unit in picked)
                     foreach (var probe in unit)
                     {
+                        unitOf[probe.position] = unit;
                         probe.status = ProbeCandidateStatus.Rejected;
-                        probe.reason += TrimmedOut;
                     }
-                    taken += unit.Count;
-                    Removed += unit.Count;
-                }
-                if (taken == 0)
-                    yield break;
                 foreach (string step in MeasureSteps(Positions(candidates), "keeping to the budget", Curve.Add))
                     yield return step;
+                var removed = new HashSet<List<ProbeCandidate>>(picked);
+                if (!force)
+                {
+                    var back = new HashSet<List<ProbeCandidate>>();
+                    foreach (var place in Places.Where(place => place.Fails && (before[place].score <= 1f + 1e-3f || place.score > before[place].score + _settings.PruneWorsen)))
+                        foreach (var corner in before[place].corners)
+                            if (unitOf.TryGetValue(corner, out var unit) && removed.Contains(unit))
+                                back.Add(unit);
+                    foreach (var unit in back)
+                    {
+                        removed.Remove(unit);
+                        foreach (var probe in unit)
+                            probe.status = ProbeCandidateStatus.Accepted;
+                    }
+                    foreach (var unit in picked)
+                        tried.Add(unit[0]);
+                    if (back.Count > 0)
+                        foreach (string step in MeasureSteps(Positions(candidates), "keeping to the budget", Curve.Add))
+                            yield return step;
+                }
+                foreach (var unit in removed)
+                {
+                    foreach (var probe in unit)
+                        probe.reason += TrimmedOut;
+                    Removed += unit.Count;
+                }
             }
         }
 
@@ -731,7 +773,8 @@ namespace SashaRX.UnityMeshLab
         {
             var now = Curve[Curve.Count - 1];
             // A place outside the probes takes whatever the hull's face gives it: none is left while a round can add.
-            if ((now.Bad == 0 || now.BadShare <= _settings.TargetBadShare) && now.Outside == 0 && UsersOutside == 0)
+            // A point walked round a corner that fails is held as one outside: rounds go on for it while the budget lasts.
+            if ((now.Bad == 0 || now.BadShare <= _settings.TargetBadShare) && now.Outside == 0 && UsersOutside == 0 && now.CornerBad == 0)
                 return false;
             if (Cap > 0 && now.Probes >= Cap)
                 return false;
@@ -759,7 +802,7 @@ namespace SashaRX.UnityMeshLab
             // The ground's target reached (a round runs on for an object outside the probes): no pairs for the ground.
             var now = Curve[Curve.Count - 1];
             bool groundDone = now.BadShare <= _settings.TargetBadShare && now.Outside == 0;
-            var failing = Places.Where(place => !groundDone && place.Fails && place.user == null).OrderByDescending(place => place.inside ? place.score : float.MaxValue).ToList();
+            var failing = Places.Where(place => (!groundDone || place.corner) && place.Fails && place.user == null).OrderByDescending(place => place.inside ? place.score : float.MaxValue).ToList();
             var wanted = new List<(int span, bool outside, float leak)>();
             var cause = new Dictionary<int, string>();
             foreach (var place in failing)

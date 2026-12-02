@@ -69,6 +69,15 @@ namespace SashaRX.UnityMeshLab.Tests
             };
         }
 
+        // Walks no place of the check stands on: half a metre further off the faces and at the height of a standing player's
+        // chest, with the hall behind the door.
+        internal static Dictionary<string, List<Vector3>> HeldOut() => new Dictionary<string, List<Vector3>>
+        {
+            ["outer corner, held out"] = Walk(1.6f, new Vector2(13f, 20.5f), new Vector2(21.5f, 20.5f), new Vector2(21.5f, 30f)),
+            ["wing corner, held out"] = Walk(1.6f, new Vector2(3f, 15.5f), new Vector2(13.5f, 16.5f), new Vector2(13.5f, 21f)),
+            ["hall"] = Walk(1.6f, new Vector2(5.5f, 2f), new Vector2(18.5f, 2f), new Vector2(18.5f, 8f), new Vector2(5.5f, 8f)),
+        };
+
         // The open space's probes as the tool makes them now: the start, then the choice by the error.
         internal static List<Vector3> Probes(ProbeTestGeometry scene, ProbeOutdoorSettings settings, out ProbeOutdoorOptimizer optimizer) =>
             Probes(scene, settings, out optimizer, out _);
@@ -76,11 +85,17 @@ namespace SashaRX.UnityMeshLab.Tests
         internal static List<Vector3> Probes(ProbeTestGeometry scene, ProbeOutdoorSettings settings, out ProbeOutdoorOptimizer optimizer,
             out List<ProbeCandidate> candidates)
         {
+            // As ProbeRun does it: the sparse start of the choice by the error, the corners' faces walls only.
             var geometry = scene.Build();
             var surface = ProbeOutdoorSurface.Build(geometry, Region, null, null, settings, CancellationToken.None);
             surface.MarkCover(geometry, settings, CancellationToken.None);
             surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
-            candidates = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _);
+            surface.Classify(geometry, scene.Sources, settings, CancellationToken.None);
+            var start = settings.Copy();
+            start.EdgeSpacing = 0f;
+            var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
+            candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out _,
+                source => ProbeLayout.Separates(scene.Sources[source], layout));
             optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
             foreach (string _ in optimizer.Run(candidates)) { }
             return candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList();
@@ -95,6 +110,11 @@ namespace SashaRX.UnityMeshLab.Tests
             var scene = Street(out _, out _, out _);
             var without = new ProbeOutdoorSettings { SunDirection = Sun, Corners = false };
             int budget = Probes(scene, without, out _).Count;
+            // One set of points for every layout: the places of the check with the corners (the open ground's and the corners'
+            // walks) and the held-out walks.
+            Probes(scene, new ProbeOutdoorSettings { SunDirection = Sun }, out var withCorners);
+            var common = withCorners.Places.Where(place => place.user == null).Select(place => place.position)
+                .Concat(HeldOut().Values.SelectMany(walk => walk)).ToList();
             var configs = new[]
             {
                 ("without the corners", without),
@@ -110,7 +130,13 @@ namespace SashaRX.UnityMeshLab.Tests
                 lines.Add($"{name}: {probes.Count} probes, {candidates.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.reason.Contains("corner"))} at the corners");
                 lines.Add("  rounds: " + string.Join(" | ", optimizer.Curve.Select(q => $"{q.Probes}p {q.Bad}/{q.Places} bad, corners {q.CornerBad}/{q.CornerPlaces}, leaking {q.Leaking}")));
                 lines.Add($"  over the budget {optimizer.OverBudget}, envelope {optimizer.EnvelopeProbes}, removed {candidates.Count(c => c.reason.Contains("taken out"))}");
-                foreach (var walk in Walks(settings))
+                var all = optimizer.MeasureRoute(common, probes);
+                var leaks = all.Where(place => place.inside).Select(place => place.leak).OrderBy(leak => leak).ToList();
+                lines.Add($"  on the {all.Count} common points: {all.Count(place => place.Fails)} fail, {all.Count(place => !place.inside)} outside, "
+                    + $"{all.Count(place => place.leak > settings.LeakTolerance * (1f + 1e-3f))} with weight from behind a wall over the tolerance "
+                    + $"(p95 {leaks[Mathf.Clamp(Mathf.CeilToInt(.95f * leaks.Count) - 1, 0, leaks.Count - 1)]:0.000}, max {leaks.LastOrDefault():0.000}), "
+                    + $"{all.Count(place => place.sunError > settings.SunTolerance * (1f + 1e-3f))} with the sun off, {all.Count(place => place.skyError > settings.SkyTolerance * (1f + 1e-3f))} the sky");
+                foreach (var walk in Walks(settings).Concat(HeldOut()))
                 {
                     var there = optimizer.MeasureRoute(walk.Value, probes);
                     var back = optimizer.MeasureRoute(Enumerable.Reverse(walk.Value).ToList(), probes);

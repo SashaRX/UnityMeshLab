@@ -465,7 +465,10 @@ namespace SashaRX.UnityMeshLab
                 var start = optimize ? settings.Copy() : settings;
                 if (optimize)
                     start.EdgeSpacing = 0f;
-                var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, token, out var placed);
+                var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
+                var sources = snapshot.Sources;
+                var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, token, out var placed,
+                    source => source >= 0 && source < sources.Count && ProbeLayout.Separates(sources[source], layout));
                 return (geometry: geometry, surface: surface, candidates: candidates, placed: placed);
             }, token);
             while (!work.IsCompleted)

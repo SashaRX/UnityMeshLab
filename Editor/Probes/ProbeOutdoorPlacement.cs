@@ -48,13 +48,14 @@ namespace SashaRX.UnityMeshLab
 
         // The surface must have its cover marked (MarkCover). geometry: what a probe must stay clear of (the scene's
         // triangles); null skips the check. A rejected candidate is kept where a place got the low probe of its pair only.
+        // walls: the sources a corner's faces may be (walls, not furniture or props); null: every triangle.
         public static List<ProbeCandidate> Place(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
-            CancellationToken cancel, out Counts counts)
+            CancellationToken cancel, out Counts counts, Func<int, bool> walls = null)
         {
             counts = default;
             var columnOf = surface.ColumnOfSpans();
             surface.CornerPoints.Clear();
-            var order = Order(surface, columnOf, geometry, settings, cancel);
+            var order = Order(surface, columnOf, geometry, settings, cancel, walls);
             var sites = new Dictionary<Vector2Int, List<Site>>();
             // Places where a model took every spot: one rejected probe marks each, no nearer than its kind's spacing.
             var blocked = new Dictionary<Vector2Int, List<Site>>();
@@ -163,11 +164,13 @@ namespace SashaRX.UnityMeshLab
         // by a hash of where the place stands in the world. The corners' places come after the doorsteps', each with its own
         // reason; the points walked round the corners go to the surface (CornerPoints).
         private static List<(int span, Kind kind, string reason)> Order(ProbeOutdoorSurface surface, int[] columnOf, ProbeGeometryIndex geometry,
-            ProbeOutdoorSettings settings, CancellationToken cancel)
+            ProbeOutdoorSettings settings, CancellationToken cancel, Func<int, bool> walls)
         {
             var order = new List<(int span, Kind kind, uint key, string reason)>();
-            if (settings.Corners && settings.EdgeSpacing > 0f)
-                foreach (var (span, reason) in Corners(surface, columnOf, geometry, settings, cancel, surface.CornerPoints))
+            // The corners go into the sparse start of the choice by the error too (EdgeSpacing 0): the error is not measured
+            // densely enough at a corner to find them.
+            if (settings.Corners)
+                foreach (var (span, reason) in Corners(surface, columnOf, geometry, settings, cancel, surface.CornerPoints, walls))
                     order.Add((span, Kind.Corner, Key(surface, columnOf, span), reason));
             for (int span = 0; span < surface.Spans.Length; span++)
             {
@@ -191,7 +194,7 @@ namespace SashaRX.UnityMeshLab
         // an inner corner's on its bisector, each CornerOffset off the faces, at the corner's level. walk: the points a metre
         // off the faces every half metre, from CornerReach and a metre past it round the corner, at the places' height.
         internal static List<(int span, string reason)> Corners(ProbeOutdoorSurface surface, int[] columnOf, ProbeGeometryIndex geometry,
-            ProbeOutdoorSettings settings, CancellationToken cancel, List<(Vector3 point, int span)> walk = null)
+            ProbeOutdoorSettings settings, CancellationToken cancel, List<(Vector3 point, int span)> walk = null, Func<int, bool> walls = null)
         {
             var places = new List<(int span, string reason)>();
             float size = surface.ColumnSize;
@@ -258,7 +261,7 @@ namespace SashaRX.UnityMeshLab
                     if (geometry == null)
                         return true;
                     var from = surface.ColumnCenter(cz * surface.SizeX + cx) + Vector3.up * (floor + settings.MeasureHeight);
-                    if (!geometry.Ray(from, new Vector3(dx, 0f, dz), size * 2f, out var hit))
+                    if (!geometry.Ray(from, new Vector3(dx, 0f, dz), size * 2f, out var hit, walls))
                         return false;
                     face = dx != 0 ? hit.point.x : hit.point.z;
                     return true;
