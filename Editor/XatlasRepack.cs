@@ -553,7 +553,7 @@ namespace SashaRX.UnityMeshLab
         /// inside its own footprint: a concave chart (a U-shaped frame face)
         /// pulls its inner edges into the hole xatlas filled with other charts.
         /// So a shrink is kept only where every moved triangle stays at least
-        /// <paramref name="margin"/> (the pack padding) from the charts around
+        /// the pack padding (the margin given) from the charts around
         /// it, or no closer than it already was; otherwise a smaller shrink is
         /// tried, then none. The atlas ends up with some gaps where shrunk
         /// shells used to be; this trades coverage for density uniformity,
@@ -561,9 +561,9 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         static int ApplyPostPackDensityCorrection(
             Vector2[] uv2, int[] tris, Vector3[] positions,
-            List<UvShell> shells, uint[] vertexChartIds, string meshLabel, float margin = 0f)
+            List<UvShell> shells, uint[] vertexChartIds, string meshLabel)
             => ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells,
-                vertexChartIds, meshLabel, 0d, margin);
+                vertexChartIds, meshLabel, 0d, 0f);
 
         /// <summary>The pack padding as a UV distance: what a post-pack edit must leave between charts.</summary>
         static float PackPaddingInUv(RepackOptions opts, uint resolution)
@@ -1838,7 +1838,7 @@ namespace SashaRX.UnityMeshLab
 
             if (opts.postPackDensityCorrection)
             {
-                ApplyPostPackDensityCorrection(uv2, tris, positions, shells, vertChartId, mesh.name,
+                ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells, vertChartId, mesh.name, 0d,
                     PackPaddingInUv(opts, result.resolution > 0 ? result.resolution : result.atlasWidth));
                 LogPostPackDensity(uv2, tris, positions, shells, mesh.name + " [postCorrection]");
             }

@@ -10,6 +10,7 @@
 
 using NUnit.Framework;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -481,6 +482,84 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, modified);
             Assert.That(Vector2.Distance(firstCentroid, (uv2[0] + uv2[1] + uv2[2]) / 3f), Is.LessThan(1e-5f));
             Assert.That(Vector2.Distance(secondCentroid, (uv2[3] + uv2[4] + uv2[5]) / 3f), Is.LessThan(1e-5f));
+        }
+
+        [Test]
+        public void PostPackDensityCorrection_DoesNotPullAConcaveChartOntoTheChartInItsHole()
+        {
+            var method = typeof(XatlasRepack).GetMethod(
+                "ApplyPostPackDensityCorrection",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            Assert.IsNotNull(method);
+
+            // A U-shaped chart (left bar, bottom bar, right bar) packed around two
+            // small squares, one of them close to the inner edge of its left bar.
+            // The U is twice as dense as the squares: shrunk around its centroid
+            // by 1/√2 its left bar would cross that square, by half as much it
+            // stays clear.
+            var uv = new List<Vector2>();
+            var tris = new List<int>();
+            void Quad(float x0, float y0, float x1, float y1)
+            {
+                int b = uv.Count;
+                uv.Add(new Vector2(x0, y0)); uv.Add(new Vector2(x1, y0));
+                uv.Add(new Vector2(x1, y1)); uv.Add(new Vector2(x0, y1));
+                tris.AddRange(new[] { b, b + 1, b + 2, b, b + 2, b + 3 });
+            }
+            Quad(0f, 0f, .2f, 1f);     // left bar
+            Quad(.2f, 0f, .8f, .2f);   // bottom bar
+            Quad(.8f, 0f, 1f, 1f);     // right bar
+            Quad(.26f, .5f, .36f, .6f); // the square near the left bar
+            Quad(.5f, .5f, .6f, .6f);   // a square in the middle of the hole
+            var positions = new Vector3[uv.Count];
+            for (int i = 0; i < 12; ++i) positions[i] = new Vector3(uv[i].x, uv[i].y, 0f) * Mathf.Sqrt(.5f);
+            for (int i = 12; i < 20; ++i) positions[i] = new Vector3(uv[i].x, uv[i].y, 0f);
+            var shells = new List<UvShell>
+            {
+                new UvShell { faceIndices = new List<int> { 0, 1, 2, 3, 4, 5 },
+                    vertexIndices = new HashSet<int>(Enumerable.Range(0, 12)) },
+                new UvShell { faceIndices = new List<int> { 6, 7 },
+                    vertexIndices = new HashSet<int>(Enumerable.Range(12, 4)) },
+                new UvShell { faceIndices = new List<int> { 8, 9 },
+                    vertexIndices = new HashSet<int>(Enumerable.Range(16, 4)) }
+            };
+            var chartIds = new uint[uv.Count];
+            for (int i = 12; i < 20; ++i) chartIds[i] = i < 16 ? 1u : 2u;
+            var uv2 = uv.ToArray();
+            var triangles = tris.ToArray();
+
+            method.Invoke(null, new object[] { uv2, triangles, positions, shells, chartIds, "concave-chart-test" });
+
+            Assert.That(uv2[0].x, Is.GreaterThan(.01f), "the U is still shrunk as far as the square leaves room");
+            Assert.That(uv2[12], Is.EqualTo(new Vector2(.26f, .5f)), "the square is at the target density and stays");
+            for (int u = 0; u < 6; ++u)
+                for (int q = 6; q < 10; ++q)
+                    Assert.That(UvChartClearance.Distance(
+                        uv2[triangles[u * 3]], uv2[triangles[u * 3 + 1]], uv2[triangles[u * 3 + 2]],
+                        uv2[triangles[q * 3]], uv2[triangles[q * 3 + 1]], uv2[triangles[q * 3 + 2]]),
+                        Is.GreaterThan(1e-4f), $"U triangle {u} overlaps the square triangle {q}");
+        }
+
+        [Test]
+        public void ChartClearance_RefusesAMoveCloserThanTheMargin_AndKeepsOneThatStaysClear()
+        {
+            var uv = new[]
+            {
+                new Vector2(0f, 0f), new Vector2(.1f, 0f), new Vector2(0f, .1f),
+                new Vector2(.2f, 0f), new Vector2(.3f, 0f), new Vector2(.2f, .1f)
+            };
+            var tris = new[] { 0, 1, 2, 3, 4, 5 };
+            var clearance = new UvChartClearance(uv, tris);
+            var moved = new List<int> { 0, 1, 2 };
+
+            Assert.IsFalse(clearance.TryMove(moved,
+                new[] { new Vector2(.09f, 0f), new Vector2(.19f, 0f), new Vector2(.09f, .1f) }, .02f));
+            Assert.AreEqual(new Vector2(.1f, 0f), uv[1], "a refused move puts the vertices back");
+
+            Assert.IsTrue(clearance.TryMove(moved,
+                new[] { new Vector2(.05f, 0f), new Vector2(.15f, 0f), new Vector2(.05f, .1f) }, .02f));
+            Assert.AreEqual(new Vector2(.15f, 0f), uv[1]);
+            Assert.That(UvChartClearance.Distance(uv[0], uv[1], uv[2], uv[3], uv[4], uv[5]), Is.EqualTo(.05f).Within(1e-5f));
         }
     }
 }
