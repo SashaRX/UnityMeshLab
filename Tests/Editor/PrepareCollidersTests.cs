@@ -1,7 +1,8 @@
 // PrepareCollidersTests.cs — the Colliders prepare step on scene objects: a MeshCollider on
 // every collision node, the largest on the root when it sits at the root's placement, the
-// nodes' renderers removed, the LOD fallback, a root with a MeshCollider left alone, and the
-// surface each collider gets from its part's name, its materials or the model's name.
+// nodes' renderers removed, the LOD fallback, a root with a MeshCollider left alone, a hull
+// (_COL_Hull{N}) made a convex collider or a BoxCollider, and the surface each collider gets
+// from its part's name, its materials or the model's name.
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
@@ -55,6 +56,38 @@ namespace SashaRX.UnityMeshLab.Tests
             return mesh;
         }
 
+        // A box along the axes, its centre off the mesh's origin.
+        Mesh Slab(string name, Vector3 center, Vector3 size)
+        {
+            var mesh = Box(name, 1);
+            mesh.vertices = mesh.vertices.Select(v => center + Vector3.Scale(v, size)).ToArray();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        Mesh Tetrahedron(string name)
+        {
+            var mesh = new Mesh
+            {
+                name = name,
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward },
+                triangles = new[] { 0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3 },
+            };
+            owned.Add(mesh);
+            return mesh;
+        }
+
+        static void AssertNear(Vector3 expected, Vector3 actual)
+            => Assert.Less(Vector3.Distance(expected, actual), 1e-5f, $"expected {expected:F5}, got {actual:F5}");
+
+        // The container a convex decomposition is written as: {key}_COL, its hulls under it.
+        static GameObject Hulls(GameObject root, string name)
+        {
+            var container = new GameObject(name);
+            container.transform.SetParent(root.transform, false);
+            return container;
+        }
+
         GameObject Root(string name)
         {
             var root = new GameObject(name);
@@ -99,6 +132,115 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotNull(root.transform.Find("Base_Concrete_LOD0").GetComponent<MeshRenderer>(), "render nodes keep theirs");
             Assert.AreEqual("Concrete", binding.bound["Bench"]);
             Assert.AreEqual("Wood", binding.bound["Seat_Wood_COL"]);
+        }
+
+        [Test]
+        public void Apply_MakesAHullAConvexColliderAndABoxHullABoxCollider()
+        {
+            var root = Root("Wall");
+            Node(root, "Wall_LOD0", Box("Wall", 2));
+            var hulls = Hulls(root, "Wall_COL");
+            var slab = Node(hulls, "Wall_COL_Hull0", Box("Wall_COL_Hull0", 2));
+            var wedge = Node(hulls, "Wall_COL_Hull1", Tetrahedron("Wall_COL_Hull1"));
+            var sill = Node(hulls, "Wall_COL_Hull2", Slab("Wall_COL_Hull2", new Vector3(0, 1.5f, .25f), new Vector3(2, .1f, .5f)));
+
+            var result = Apply(root, new ColliderStep());
+
+            Assert.IsTrue(result.Applied && result.Changes, result.ToString());
+            var main = root.GetComponent<BoxCollider>();
+            Assert.IsNotNull(main, "the largest hull is a box at the root's placement: " + result);
+            AssertNear(Vector3.zero, main.center);
+            AssertNear(Vector3.one * 2, main.size);
+            Assert.IsNull(root.GetComponent<MeshCollider>(), "one collider for the hull, not two");
+            Assert.IsTrue(slab == null, "the node whose collider went to the root is removed");
+            var convex = wedge.GetComponent<MeshCollider>();
+            Assert.IsTrue(convex.convex, "a hull collides as a convex shape");
+            Assert.AreEqual("Wall_COL_Hull1", convex.sharedMesh.name);
+            Assert.AreEqual(ColliderStep.DefaultCooking, convex.cookingOptions);
+            Assert.IsNull(wedge.GetComponent<BoxCollider>());
+            var box = sill.GetComponent<BoxCollider>();
+            Assert.IsNotNull(box, "a hull that is a box along its node's axes: " + result);
+            AssertNear(new Vector3(0, 1.5f, .25f), box.center);
+            AssertNear(new Vector3(2, .1f, .5f), box.size);
+            Assert.IsNull(sill.GetComponent<MeshCollider>());
+            Assert.IsTrue(sill.GetComponent<MeshFilter>() == null && wedge.GetComponent<MeshRenderer>() == null, "a collision node is not drawn");
+
+            var again = Apply(root, new ColliderStep());
+
+            Assert.IsFalse(again.Changes, again.ToString());
+            Assert.AreEqual(2, root.GetComponentsInChildren<BoxCollider>().Length);
+            Assert.AreEqual(1, root.GetComponentsInChildren<MeshCollider>().Length);
+            StringAssert.Contains("the root already has a BoxCollider", again.Steps.Single().Report.Lines.First(l => l.check == "Collider").message);
+        }
+
+        [Test]
+        public void Apply_GivesABoxHullItsSurfaceOnALaterRun()
+        {
+            var root = Root("Wall");
+            var hulls = Hulls(root, "Wall_COL");
+            Node(hulls, "Wall_Concrete_COL_Hull0", Box("Wall_Concrete_COL_Hull0", 2));
+            var sill = Node(hulls, "Sill_Wood_COL_Hull1", Slab("Sill_Wood_COL_Hull1", Vector3.up, new Vector3(1, .1f, 1)));
+            Apply(root, new ColliderStep());
+            var binding = new RecordingBinding();
+
+            Apply(root, new ColliderStep(binding));
+
+            Assert.AreEqual("Wood", binding.bound["Sill_Wood_COL_Hull1"], "a hull that collides as a box, its mesh gone, is still a collider of the model's");
+            Assert.AreEqual(1, sill.GetComponents<BoxCollider>().Length);
+        }
+
+        [Test]
+        public void Apply_KeepsABoxHullOffTheRootsPlacementAConvexMesh()
+        {
+            var root = Root("Wall");
+            var hulls = Hulls(root, "Wall_COL");
+            var moved = Node(hulls, "Wall_COL_Hull0", Box("Wall_COL_Hull0", 2), new Vector3(1, 0, 0));
+
+            var result = Apply(root, new ColliderStep());
+
+            Assert.IsNull(moved.GetComponent<BoxCollider>(), "its offset may yet be baked into its mesh, which a box would not follow: " + result);
+            Assert.IsTrue(moved.GetComponent<MeshCollider>().convex);
+            Assert.IsFalse(Apply(root, new ColliderStep()).Changes);
+        }
+
+        [Test]
+        public void Apply_MakesAHullsEarlierColliderConvex()
+        {
+            var root = Root("Wall");
+            var hulls = Hulls(root, "Wall_COL");
+            var hull = Node(hulls, "Wall_COL_Hull0", Tetrahedron("Wall_COL_Hull0"), Vector3.up);
+            var earlier = hull.AddComponent<MeshCollider>();
+            earlier.sharedMesh = hull.GetComponent<MeshFilter>().sharedMesh;
+            earlier.convex = false;
+
+            var result = Apply(root, new ColliderStep());
+
+            Assert.IsTrue(result.Changes, result.ToString());
+            Assert.AreSame(earlier, hull.GetComponent<MeshCollider>(), "the collider it has is kept");
+            Assert.IsTrue(earlier.convex);
+            Assert.AreEqual(1, hull.GetComponents<MeshCollider>().Length);
+            Assert.IsFalse(Apply(root, new ColliderStep()).Changes);
+        }
+
+        [Test]
+        public void Apply_LeavesAHullWithoutVolumeNonConvexAndSaysSo()
+        {
+            var root = Root("Wall");
+            var hulls = Hulls(root, "Wall_COL");
+            var sheet = new Mesh
+            {
+                name = "Wall_COL_Hull0",
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, new Vector3(1, 1, 0) },
+                triangles = new[] { 0, 2, 1, 1, 2, 3 },
+            };
+            owned.Add(sheet);
+            var hull = Node(hulls, "Wall_COL_Hull0", sheet, Vector3.up);
+
+            var result = Apply(root, new ColliderStep());
+
+            Assert.IsFalse(hull.GetComponent<MeshCollider>().convex, "no convex collider can be cooked from a sheet");
+            var warning = result.Steps.Single().Report.Lines.Single(l => l.check == "Collider" && l.level == PrepareLevel.Warning);
+            StringAssert.Contains("has no volume", warning.message);
         }
 
         [Test]
