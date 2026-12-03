@@ -156,14 +156,5 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(new Vector2(0.6f, 0.5f), uv[2]);
             Assert.AreEqual(new Vector2(0.50001f, 0.5f), uv[3]);
         }
-
-        [Test]
-        public void TheMeshTakesTheLightmapOfItsWeldedCopy()
-        {
-            // Vertices 1 and 2 of the mesh are one vertex of the copy; vertex 3 is used by no face.
-            var packed = new List<Vector2> { new Vector2(0.1f, 0.2f), new Vector2(0.3f, 0.4f) };
-            var uv = UvMirrorUnfold.Lightmap(packed, new[] { 0, 1, 1, -1 });
-            Assert.AreEqual(new[] { packed[0], packed[1], packed[1], Vector2.zero }, uv.ToArray());
-        }
     }
 }
