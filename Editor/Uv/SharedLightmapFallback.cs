@@ -10,7 +10,9 @@ namespace SashaRX.UnityMeshLab
     /// line (a rejected shell stays at (0,0)) reads one texel or one row of them,
     /// whatever lies there. Each of its faces takes instead the UV2 of the LOD0
     /// surface under it, within one LOD0 chart, and may overlap other faces lying
-    /// on that surface: under a shared lightmap they read the same light.
+    /// on that surface: under a shared lightmap they read the same light. So does a
+    /// face stretched from one LOD0 chart to another, which reads whatever is packed
+    /// between them.
     /// </summary>
     internal static class SharedLightmapFallback
     {
@@ -21,6 +23,8 @@ namespace SashaRX.UnityMeshLab
             public int shells;
             /// <summary>Their faces with 3D area.</summary>
             public int faces;
+            /// <summary>Faces of other shells with an edge stretched from one LOD0 chart to another.</summary>
+            public int across;
             /// <summary>Faces given the UV2 of the LOD0 surface under them.</summary>
             public int placed;
             /// <summary>Placed faces whose corners met at one point of their chart: they take the one point under their centre.</summary>
@@ -34,7 +38,9 @@ namespace SashaRX.UnityMeshLab
 
             public override string ToString()
             {
-                string text = $"{placed} of {faces} face(s) of {shells} shell(s) collapsed to a point or a line take the UV2 of the LOD0 surface under them";
+                string text = across == 0
+                    ? $"{placed} of {faces} face(s) of {shells} shell(s) collapsed to a point or a line take the UV2 of the LOD0 surface under them"
+                    : $"{placed} of {faces + across} face(s) ({faces} of {shells} shell(s) collapsed to a point or a line, {across} stretched from one LOD0 chart to another) take the UV2 of the LOD0 surface under them";
                 if (placed > 0) text += $" (farthest {farthest:G3}" + (atPoint > 0 ? $"; {atPoint} at the one point under their centre)" : ")");
                 if (withoutSurface > 0) text += $", {withoutSurface} without a LOD0 face facing their way";
                 return text;
@@ -51,12 +57,15 @@ namespace SashaRX.UnityMeshLab
             var positions = target.vertices; var triangles = target.triangles;
             if (uv2 == null || uv2.Length != positions.Length || vertexSources == null || vertexSources.Length != positions.Length) return default;
             var faces = CollapsedShellFaces(triangles, positions, uv2, report);
-            if (faces.Count == 0) return default;
 
             var sourcePositions = source.vertices; var sourceTriangles = source.triangles; var sourceUv2 = source.uv2;
             if (sourceUv2.Length != sourcePositions.Length) return default;
             var surface = new Surface(sourcePositions, sourceTriangles, sourceUv2, source.uv);
             if (surface.faces.Length == 0) { report.withoutSurface = faces.Count; return default; }
+            var across = FacesAcrossCharts(triangles, positions, uv2, surface).Except(faces).ToList();
+            report.across = across.Count;
+            if (across.Count > 0) { faces.AddRange(across); faces.Sort(); }
+            if (faces.Count == 0) return default;
 
             var cornerUv = triangles.Select(v => uv2[v]).ToArray();
             var cornerSources = triangles.Select(v => vertexSources[v]).ToArray();
@@ -108,6 +117,48 @@ namespace SashaRX.UnityMeshLab
             return faces;
         }
 
+        /// <summary>How many times the LOD0 texel density an edge is stretched before it is looked at.</summary>
+        const float Stretched = 2f;
+
+        /// <summary>The points along a stretched edge looked up on the LOD0 charts.</summary>
+        const int EdgeSamples = 64;
+
+        /// <summary>
+        /// The faces with 3D area that have an edge from one LOD0 chart to another: both its
+        /// ends on the LOD0 charts, a part of it between them on none, and its UV2 length over
+        /// <see cref="Stretched"/> times what its 3D length takes at the LOD0 texel density. A
+        /// target shell matched to several LOD0 charts (LOD0 cut where the LOD is not) has such
+        /// faces between them, drawn across whatever is packed there. An edge that only leaves
+        /// its chart a little (a simplified outline) is not stretched and stays.
+        /// </summary>
+        internal static List<int> FacesAcrossCharts(int[] triangles, Vector3[] positions, Vector2[] uv2, Surface surface)
+        {
+            var faces = new List<int>();
+            float density = surface.Density;
+            if (!(density > 0)) return faces;
+            for (int f = 0; f < triangles.Length / 3; ++f)
+            {
+                int t = f * 3;
+                if (!MeshGeometry.HasArea(positions[triangles[t]], positions[triangles[t + 1]], positions[triangles[t + 2]])) continue;
+                for (int k = 0; k < 3; ++k)
+                {
+                    int a = triangles[t + k], b = triangles[t + (k + 1) % 3];
+                    if (!((uv2[a] - uv2[b]).magnitude > Stretched * density * (positions[a] - positions[b]).magnitude)) continue;
+                    if (!surface.On(uv2[a]) || !surface.On(uv2[b]) || !LeavesCharts(uv2[a], uv2[b], surface)) continue;
+                    faces.Add(f);
+                    break;
+                }
+            }
+            return faces;
+        }
+
+        static bool LeavesCharts(Vector2 from, Vector2 to, Surface surface)
+        {
+            for (int i = 1; i < EdgeSamples; ++i)
+                if (!surface.On(Vector2.Lerp(from, to, i / (float)EdgeSamples))) return true;
+            return false;
+        }
+
         /// <summary>
         /// How many faces with 3D area of <paramref name="mesh"/> read one texel or one row in
         /// <paramref name="uv2"/>: those <see cref="CollapsedShellFaces"/> finds, and any other
@@ -141,6 +192,22 @@ namespace SashaRX.UnityMeshLab
             readonly Vector2[] uv2;
             readonly Vector2[] uvA, uvB, uvC;
             readonly Dictionary<int, Chart> charts = new Dictionary<int, Chart>();
+            TriangleBvh2D footprint;
+
+            /// <summary>UV2 length per model unit over the faces: the square root of their UV2 area over their 3D area.</summary>
+            internal float Density { get; }
+
+            /// <summary>The squared UV2 distance within which a point counts as on the charts: under a tenth of a texel of an 8K atlas.</summary>
+            const float OnCharts = 1e-10f;
+
+            /// <summary>Whether a UV2 point lies on a face of any chart.</summary>
+            internal bool On(Vector2 uv)
+            {
+                footprint ??= new TriangleBvh2D(uvA, uvB, uvC, faces);
+                var hit = footprint.FindNearest(uv);
+                return hit.faceIndex >= 0 && hit.distSq <= OnCharts;
+            }
+
             readonly Dictionary<int, List<int>> chartFaces = new Dictionary<int, List<int>>();
 
             internal sealed class Chart
@@ -165,12 +232,15 @@ namespace SashaRX.UnityMeshLab
                 foreach (var shell in UvShellExtractor.Extract(uv0.Length == positions.Length ? uv0 : uv2, triangles))
                     foreach (int f in shell.faceIndices) shellOf[f] = shell.shellId;
                 var valid = new List<int>();
+                double area = 0, uvArea = 0;
                 for (int f = 0; f < shellOf.Length; ++f)
                 {
                     int t = f * 3;
                     if (!MeshGeometry.HasArea(positions[triangles[t]], positions[triangles[t + 1]], positions[triangles[t + 2]])
                         || ForwardUvReference.Area(uv2[triangles[t]], uv2[triangles[t + 1]], uv2[triangles[t + 2]]) == 0) continue;
                     valid.Add(f);
+                    area += Vector3.Cross(positions[triangles[t + 1]] - positions[triangles[t]], positions[triangles[t + 2]] - positions[triangles[t]]).magnitude;
+                    uvArea += System.Math.Abs(Cross(uvB[f] - uvA[f], uvC[f] - uvA[f]));
                     if (!chartFaces.TryGetValue(shellOf[f], out var list))
                     {
                         list = new List<int>();
@@ -179,9 +249,12 @@ namespace SashaRX.UnityMeshLab
                     list.Add(f);
                 }
                 faces = valid.ToArray();
+                Density = area > 0 ? (float)System.Math.Sqrt(uvArea / area) : 0f;
                 normals = faces.Select(FaceNormal).ToArray();
                 all = new TriangleBvh(positions, Corners(faces));
             }
+
+            static double Cross(Vector2 a, Vector2 b) => (double)a.x * b.y - (double)a.y * b.x;
 
             Chart ChartFor(int shell)
             {
