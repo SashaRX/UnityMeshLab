@@ -385,6 +385,21 @@ point is left and counted. Whether the 69 pairs are these faces is not
 measured: the transfer does not run outside Unity. Not run in Unity when
 written.
 
+Faces smaller than their place (same option, later): `SM_Modern_DressingTable_A`
+`Frame_LOD1` kept overlaps after the fallback (6 → 17, then 25 → 21 on 1.2.202).
+Measured in the FBX saved by the 1.2.201 run (8 pairs, area 0.00134, the log's
+own numbers): 0.00128 of it is one pair, a triangle of the top's back edge
+(0.95 m long, 0.015 m², z = -0.2) lying in the middle of the back panel's chart
+(z = -0.189). UV0 is a colour swatch: the triangle's UV0 lies inside the
+panel's, and the transfer gave it the panel's source shell. The far-from-surface
+check finds such a face, but `Place` gave it one point (it does not fit one
+LOD0 chart whole) and the face was then left as it was ("1 more … left as they
+were"). `Place` now makes such a face smaller about the point under its centre
+(1/2 … 1/32) until `Covers` holds; one point is the last resort. The smaller
+face is inside the place the whole face would take on its own surface, which no
+other LOD face takes. Not measured: the 21 pairs of the 1.2.202 run (no file
+of that run here). Not run in Unity when written.
+
 Change, only with "LODs share the LOD0 lightmap" (Transfer stage, saved in
 the sidecar, off by default): after the donor-seam trial, every face with
 3D area of a target shell whose UV2 is under 1e-5 wide or high, or covers
