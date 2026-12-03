@@ -42,6 +42,7 @@ namespace SashaRX.UnityMeshLab
             internal int[] voxelSyntheticFaces;
             internal RemeshSyntheticFaces.Regions syntheticRegions;
             public RemeshNative.IndexedMesh voxel, simplified;
+            internal StructureProxyResult structureProxyReport;
             internal RemeshNative.IndexedMesh completeSimplified;
             internal int[] completeSyntheticFaces;
             internal TriangleBvh syntheticPickBvh;
@@ -119,6 +120,7 @@ namespace SashaRX.UnityMeshLab
         internal Color[] ClosureContourColors { get; private set; }
         internal string[] ClosureContourReasons { get; private set; }
         internal string ClosureSummary { get; private set; }
+        internal string StructureProxySummary { get; private set; }
         internal string ClosureSelectionWarning { get; private set; }
         internal string ClosureLoopRanges { get; private set; }
         internal string[] ClosureContourInfo { get; private set; }
@@ -148,6 +150,8 @@ namespace SashaRX.UnityMeshLab
             }
             return node.unfilteredSource ?? node.source;
         }
+        internal RemeshSource ProjectionSource(Node node, RemeshSettings settings)
+            => ProjectionSource(node, settings.UseUnfilteredBakeSource);
         public bool SourceHasColors => nodes.Exists(n => n.source != null && n.source.hasColors);
 
         // True only when EVERY node carries the stage's output: a keep-hierarchy run
@@ -195,15 +199,16 @@ namespace SashaRX.UnityMeshLab
             switch (stage) {
                 case Stage.Prepare: return $"{(source ? source.GetInstanceID() : 0)}|{s.lod0Only}|{s.keepHierarchy}|{s.sourceShape}|{s.shell}|" +
                     $"{s.minPartSize:R}|{s.minRodVoxels:R}|{s.voxelResolution}|{s.hullResolution}|{s.sourceBackfaces}|" +
-                    $"cap{RemeshPlanarCap.Revision}|{s.planarCap}|{s.planarCapLoops}|{s.planarCapLocalPlanes}|{s.closureMode}|{s.capPlaneTolerance:R}|{s.bridgeCapFallback}|{PreparationSourceKey(source, s.lod0Only)}";
+                    $"cap{RemeshPlanarCap.Revision}|{s.planarCap}|{s.planarCapLoops}|{s.planarCapLocalPlanes}|{s.closureMode}|{s.capPlaneTolerance:R}|{s.bridgeCapFallback}|{PreparationSourceKey(source, s.lod0Only)}" + s.StructureProxyKey + PersistentHierarchyKey(source, s);
                 case Stage.Remesh: return $"voxel{RemeshNative.VoxelRevision}|{(source ? source.GetInstanceID() : 0)}|{s.voxelResolution}|{s.solve}|{s.shell}|{s.lod0Only}|{s.keepHierarchy}|" +
                     $"{s.sourceShape}|{s.hullResolution}|{s.hullTriangles}|{s.minPartSize:R}|{s.minRodVoxels:R}|{s.voxelResolution}|{s.trimToSource}|{s.sourceBackfaces}|" +
-                    $"cap{RemeshPlanarCap.Revision}|{s.planarCap}|{s.planarCapLoops}|{s.planarCapLocalPlanes}|{s.closureMode}|{s.capPlaneTolerance:R}|{s.bridgeCapFallback}";
-                case Stage.Simplify: return $"fit{RemeshSurfaceRefine.Revision}|{s.simplify}|{s.targetTriangles}|{s.maximumError}|{s.regularize}|{s.preserveFolds}|{s.pruneSmallParts}";
+                    $"cap{RemeshPlanarCap.Revision}|{s.planarCap}|{s.planarCapLoops}|{s.planarCapLocalPlanes}|{s.closureMode}|{s.capPlaneTolerance:R}|{s.bridgeCapFallback}" + s.StructureProxyKey;
+                case Stage.Simplify: return s.sourceShape == RemeshShape.StructureProxy ? "structure-preserve" + s.StructureProxyKey :
+                    $"fit{RemeshSurfaceRefine.Revision}|{s.simplify}|{s.targetTriangles}|{s.maximumError}|{s.regularize}|{s.preserveFolds}|{s.pruneSmallParts}";
                 case Stage.Unwrap: return $"merge{UvChartMerge.Revision}|{s.hardEdges}|{s.normalCrease}|{s.normalSmoothing}|{s.normalWeighting}|{s.textureResolution}|{s.padding}|{s.chartMaxCost}|" +
                     $"{s.chartNormalDeviation}|{s.chartNormalSeam}|{s.chartStraightness}|{s.chartRoundness}|{s.chartIterations}|" +
                     $"{s.maxChartArea}|{s.maxChartBoundary}|{s.packRotate}|{s.packBlockAlign}|{s.packBruteForce}|{s.reduceUvFragmentation}|{s.mergeCharts}";
-                default: return $"{s.bakeMode}|{s.bakeFilteredParts}|{s.projectionDistance}|{s.cageSmoothing:F3}|{s.cageFit}|{s.bakeSamples}|{s.transferVertexColor}|{s.transferVertexAlpha}|{s.vertexColorTint}|{s.proxyDepth:F4}|{s.sourceBackfaces}|{s.bakeSourceAO}|{s.multiplySourceAO}|{s.sourceAO?.Key}|{s.dilationRadius}";
+                default: return $"{s.bakeMode}|{s.UseUnfilteredBakeSource}|{s.projectionDistance}|{s.cageSmoothing:F3}|{s.cageFit}|{s.bakeSamples}|{s.transferVertexColor}|{s.transferVertexAlpha}|{s.vertexColorTint}|{s.proxyDepth:F4}|{s.sourceBackfaces}|{s.bakeSourceAO}|{s.multiplySourceAO}|{s.sourceAO?.Key}|{s.dilationRadius}";
             }
         }
 
@@ -211,6 +216,22 @@ namespace SashaRX.UnityMeshLab
         // mesh assignments and LOD membership can change while that reference stays
         // the same. Hash capture inputs without reading vertex buffers on every GUI
         // repaint; dirty mesh assets and their layout/bounds also invalidate capture.
+        static string PersistentHierarchyKey(GameObject root, RemeshSettings settings)
+        {
+            if (settings.sourceShape != RemeshShape.StructureProxy ||
+                settings.structureProxy?.Algorithm != StructureProxyAlgorithm.PersistentEnvelope) return "";
+            var hash = new Hash128();
+            if (root) foreach (var renderer in RemeshSource.CollectRenderers(root, settings.lod0Only)) {
+                for (var node = renderer.transform; node; node = node == root.transform ? null : node.parent) {
+                    hash.Append(node.GetInstanceID());
+                    hash.Append(node.parent && node != root.transform ? node.parent.GetInstanceID() : 0);
+                    hash.Append(node.GetSiblingIndex());
+                    hash.Append(node.name);
+                }
+            }
+            return "|structure-hierarchy:" + hash;
+        }
+
         static string PreparationSourceKey(GameObject root, bool lod0Only)
         {
             var hash = new Hash128();
@@ -301,7 +322,8 @@ namespace SashaRX.UnityMeshLab
             bool locked = false;
             try {
                 live.Validate();
-                if (to >= Stage.Remesh) RemeshNative.CheckAvailable();
+                if (to >= Stage.Remesh && (live.sourceShape != RemeshShape.StructureProxy || to >= Stage.Unwrap))
+                    RemeshNative.CheckAvailable();
                 var options = JsonUtility.FromJson<RemeshSettings>(JsonUtility.ToJson(live));
                 if (from == Stage.Remesh && (!Has(Stage.Prepare) || IsStale(Stage.Prepare, options, source))) from = Stage.Prepare;
                 ClearFrom(from);
@@ -421,7 +443,7 @@ namespace SashaRX.UnityMeshLab
                 node.twoSided = captured.TwoSidedFaces(options.sourceBackfaces) != null;
                 Report($"Preparing closure {node.name} ({i + 1}/{captures.Count})…");
                 await Task.Run(() => {
-                    if (options.planarCap && shape != RemeshShape.BoundingBox && (shape == RemeshShape.Hull || !options.shell)) {
+                    if (options.planarCap && (shape == RemeshShape.Hull || shape == RemeshShape.LOD0 && !options.shell)) {
                         var capOwners = captured.FaceOwners();
                         try {
                             node.support = RemeshPlanarCap.Prepare(captured.positions, captured.indices, options.planarCapLoops, token, options.planarCapLocalPlanes, options.closureMode, options.capPlaneTolerance, capOwners,
@@ -463,12 +485,17 @@ namespace SashaRX.UnityMeshLab
             BuildSourcePreview(); BuildClosurePreview();
             ClosureSummary = $"{nodes.Count} node(s); " + ClosureCounts() +
                 (droppedSmall + droppedThin > 0 ? $"; filtered {droppedSmall} small, {droppedThin} thin parts" : "");
-            Report("Prepared: " + ClosureSummary + ". Inspect Cap / Bridge before Remesh.");
+            Report("Prepared: " + ClosureSummary + (shape == RemeshShape.StructureProxy
+                ? ". Structure Proxy uses the uncapped capture." : ". Inspect Cap / Bridge before Remesh."));
         }
 
         async Task RunRemesh(RemeshSettings options, CancellationToken token)
         {
             if (nodes.Count == 0) throw new InvalidOperationException("Prepare the source first.");
+            if (options.sourceShape == RemeshShape.StructureProxy) {
+                await RunStructureProxy(options, token);
+                return;
+            }
             var captures = nodes;
             var shape = options.sourceShape;
             long sourceTriangles = 0, resultTriangles = 0, trimmedFaces = 0, flippedFaces = 0, twoSidedFaces = 0;
@@ -572,6 +599,144 @@ namespace SashaRX.UnityMeshLab
                 (twoSidedFaces > 0 ? $"; {twoSidedFaces:N0} two-sided source face(s), the result renders both sides" : "") + "." +
                 (warnings > 0 ? $" {warnings} material warning(s), see Console." : "");
             UvtLog.Info(LogPrefix + Status);
+        }
+
+        // Build every candidate before publishing any mesh. A failed node or aggregate
+        // budget must not leave Has(Remesh) true for a partial or rejected result.
+        async Task RunStructureProxy(RemeshSettings options, CancellationToken token)
+        {
+            var pending = new RemeshNative.IndexedMesh[nodes.Count];
+            long sourceTriangles = 0, triangles = 0, omitted = 0, filled = 0;
+            int patches = 0;
+            int primaryPatches = 0, transitionPatches = 0, slabPatches = 0, exteriorSamples = 0, exactRecoveries = 0, joinVertices = 0;
+            int exactBoundaryDomains = 0, exactBoundaryTriangles = 0;
+            int boundedBoundaryDomains = 0, boundedBoundaryTriangles = 0;
+            float maximumBoundaryError = 0;
+            var coarseSummaries = new List<string>();
+            for (int i = 0; i < nodes.Count; ++i) {
+                var node = nodes[i]; var captured = node.source;
+                token.ThrowIfCancellationRequested();
+                Report($"Reconstructing structure {node.name} ({i + 1}/{nodes.Count}):");
+                StructureProxyResult report = null;
+                try {
+                    // Deliberately excludes Cap/Bridge support and voxelization.
+                    pending[i] = await Task.Run(() => ReconstructStructureProxy(captured,
+                        options.structureProxy, token, out report), token);
+                }
+                catch (InvalidOperationException failure) {
+                    node.structureProxyReport = report;
+                    var candidate = report == null ? null : new RemeshNative.IndexedMesh { positions = report.Positions, indices = report.Indices };
+                    RemeshGeometryDiagnostics.CaptureFailure(captured.positions, captured.indices, null, candidate,
+                        options, "Structure proxy", node.name, failure.Message, 0, 0, 0, null);
+                    throw;
+                }
+                node.structureProxyReport = report;
+                sourceTriangles += report.SourceTriangles; triangles += report.TriangleCount;
+                omitted += report.OmittedTriangles; filled += report.FilledHoles; patches += report.Patches.Length;
+                var evidence = report.PersistentEvidence;
+                if (evidence != null) {
+                    primaryPatches += evidence.PrimaryPatches; transitionPatches += evidence.RecoveredTransitionPatches;
+                    slabPatches += evidence.SlabPatches; exteriorSamples += evidence.ExteriorSamples;
+                    exactRecoveries += evidence.ExactContourRecoveries; joinVertices += evidence.AcceptedJoinVertices;
+                    exactBoundaryDomains += evidence.ExactBoundaryDomains; exactBoundaryTriangles += evidence.ExactBoundaryOutputTriangles;
+                    boundedBoundaryDomains += evidence.BoundedBoundaryDomains; boundedBoundaryTriangles += evidence.BoundedBoundaryOutputTriangles;
+                    maximumBoundaryError = Mathf.Max(maximumBoundaryError, evidence.MaximumBoundaryErrorBound);
+                    if (evidence.CoarseShellEvidence != null)
+                        coarseSummaries.Add(node.name + ":" + CoarseShellSummary(evidence.CoarseShellEvidence));
+                    if (evidence.Warnings != null) foreach (var warning in evidence.Warnings)
+                        UvtLog.Warn(LogPrefix + node.name + ": " + warning);
+                }
+                if (triangles > options.structureProxy.MaxTriangleCount)
+                    throw new InvalidOperationException($"Structure proxy aggregate budget exceeded: {triangles:N0} triangles across {i + 1} nodes, " +
+                        $"limit {options.structureProxy.MaxTriangleCount:N0}. No candidate published. Increase the budget or adjust reconstruction settings.");
+            }
+            token.ThrowIfCancellationRequested();
+            // Pick the preview and prepare its donor before publishing stage outputs.
+            int primaryIndex = 0;
+            for (int i = 1; i < nodes.Count; ++i)
+                if (pending[i].TriangleCount > pending[primaryIndex].TriangleCount) primaryIndex = i;
+            var primary = nodes[primaryIndex];
+            if (hierarchy) {
+                var toPreview = primary.LocalToRoot.inverse;
+                primary.unfilteredSource = await Task.Run(() => unfilteredRoot.InSpace(toPreview, primary.source.diagonal), token);
+                token.ThrowIfCancellationRequested();
+            }
+            for (int i = 0; i < nodes.Count; ++i) nodes[i].voxel = pending[i];
+            previewNode = primary;
+            BuildSourcePreview(); BuildClosurePreview();
+            voxelMesh = BuildMesh(ResultName + "_StructureProxy", primary.voxel.positions, primary.voxel.indices,
+                primary.voxel.normals, uv: primary.voxel.uv, draftUv: primary.voxel.draftUv);
+            StructureProxySummary = $"{patches:N0} plane patches; {filled:N0} bounded holes filled; {omitted:N0} source triangles omitted by policy or degenerate.";
+            if (options.structureProxy.Algorithm == StructureProxyAlgorithm.PersistentEnvelope)
+                StructureProxySummary += $" Envelope: {primaryPatches:N0} primary, {transitionPatches:N0} transitions, {slabPatches:N0} slab patches; " +
+                    $"{exteriorSamples:N0} exterior evidence samples; {exactBoundaryDomains:N0} exact source-boundary domains ({exactBoundaryTriangles:N0} triangles); " +
+                    $"{boundedBoundaryDomains:N0} bounded source-boundary domains ({boundedBoundaryTriangles:N0} triangles, error bound {maximumBoundaryError:G4} local units); " +
+                    $"{exactRecoveries:N0} exact-contour recoveries; {joinVertices:N0} joined vertices.";
+            if (coarseSummaries.Count != 0) StructureProxySummary += " " + string.Join(" ", coarseSummaries);
+            Status = $"Structure Proxy (experimental): {sourceTriangles:N0} -> {triangles:N0} triangles; " +
+                StructureProxySummary + " Inspect silhouettes, damage and the bake before use.";
+            UvtLog.Info(LogPrefix + Status);
+        }
+
+        internal static RemeshNative.IndexedMesh ReconstructStructureProxy(Vector3[] positions, int[] indices,
+            StructureProxySettings settings, CancellationToken token, out StructureProxyResult report)
+        {
+            if (settings != null && settings.Algorithm != StructureProxyAlgorithm.PlanarReconstruction)
+                throw new ArgumentException("Persistent envelope reconstruction requires captured source provenance.");
+            report = StructureProxyBuilder.Build(positions, indices, settings, token);
+            return PrepareStructureProxyCandidate(report, settings, token);
+        }
+
+        internal static RemeshNative.IndexedMesh ReconstructStructureProxy(RemeshSource source,
+            StructureProxySettings settings, CancellationToken token, out StructureProxyResult report)
+        {
+            if (settings?.Algorithm != StructureProxyAlgorithm.PersistentEnvelope)
+                return ReconstructStructureProxy(source.positions, source.indices, settings, token, out report);
+            var input = source.ToStructureProxyInput();
+            report = StructureProxyPersistentBuilder.Build(input, settings, token);
+            // Opt-in only: primary ownership, protected regions and exterior evidence are
+            // checked before supplementation. Publish only after the combined budget passes.
+            if (settings.Persistent.SupplementInstancePrimitives && !report.BudgetExceeded) {
+                var candidates = StructureProxyInstancePrimitives.Build(input, settings, token);
+                report = StructureProxyInstancePrimitiveAssembly.Supplement(input, report, candidates, settings, token).Result;
+            }
+            return PrepareStructureProxyCandidate(report, settings, token);
+        }
+
+        static RemeshNative.IndexedMesh PrepareStructureProxyCandidate(StructureProxyResult report,
+            StructureProxySettings settings, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (report.BudgetExceeded || report.TriangleCount > settings.MaxTriangleCount)
+                throw new InvalidOperationException($"Structure proxy budget exceeded: {report.TriangleCount:N0} triangles, " +
+                    $"limit {settings.MaxTriangleCount:N0}. No candidate published. Increase the budget or adjust reconstruction settings." +
+                    CoarseShellSummary(report.PersistentEvidence?.CoarseShellEvidence));
+            if (report.TriangleCount == 0)
+                throw new InvalidOperationException("Structure proxy produced no geometry. Inspect the source and exclusion settings.");
+            return new RemeshNative.IndexedMesh { positions = report.Positions, indices = report.Indices }.PrepareChannels(token);
+        }
+
+        static string CoarseShellSummary(StructureProxyCoarseShellAssemblyReport report)
+        {
+            if (report == null) return string.Empty;
+            string summary = $" Coarse shell: {report.AttemptedFamilies:N0} attempted families, {report.AcceptedFamilies:N0} certified replacements, " +
+                $"{report.ConflictedFamilies:N0} conflicts; candidate {report.BeforeTriangles:N0} -> {report.AfterTriangles:N0} triangles before supplementation; " +
+                $"{report.Work:N0} proof and assembly work.";
+            if (report.AcceptedFamilies != 0)
+                summary += $" Accepted-family interval bounds only, source-to-shell / shell-to-source: {report.MaximumSourceToShellUpperBound:G4} / " +
+                    $"{report.MaximumShellToSourceUpperBound:G4} capture-local units.";
+            else summary += " No coarse family passed certification.";
+            if (report.UnattemptedPatches != 0)
+                summary += $" {report.UnattemptedPatches:N0} patches unattempted after shared work exhaustion.";
+            var conflicts = new Dictionary<string, int>(StringComparer.Ordinal);
+            string dominant = null; int maximum = 0;
+            if (report.Families != null) foreach (var family in report.Families)
+                if (family.Decision != null && family.Decision.StartsWith("Conflict:", StringComparison.Ordinal)) {
+                    conflicts.TryGetValue(family.Decision, out int count); conflicts[family.Decision] = ++count;
+                    if (count > maximum) { dominant = family.Decision; maximum = count; }
+                }
+            if (dominant != null) summary += $" Most common coarse-shell conflict ({maximum:N0} families): " + dominant;
+            return summary;
         }
 
         void BuildSourcePreview()
@@ -712,7 +877,7 @@ namespace SashaRX.UnityMeshLab
                 var node = nodes[i];
                 token.ThrowIfCancellationRequested();
                 Report(hierarchy ? $"Simplifying {node.name} ({i + 1}/{nodes.Count})…" : "Simplifying…");
-                if (options.simplify) {
+                if (options.simplify && options.sourceShape != RemeshShape.StructureProxy) {
                     float error = 0;
                     var input = node.voxel;
                     try {
@@ -861,8 +1026,8 @@ namespace SashaRX.UnityMeshLab
                 Report(hierarchy ? $"Projecting {node.name} into its UV atlas ({i + 1}/{nodes.Count})…"
                     : beauty != null ? "Baking the lit view of the source into the atlas…" : "Projecting source materials into the new UV atlas…");
                 var nodeBeauty = beauty?.ForSpace(node.spaceToWorld, node.source.diagonal);
-                var source = options.bakeFilteredParts
-                    ? await Task.Run(() => ProjectionSource(node, true), token) : node.source;
+                var source = options.UseUnfilteredBakeSource
+                    ? await Task.Run(() => ProjectionSource(node, options), token) : node.source;
                 var target = node.geometry; var frame = node.tangents;
                 // The lightmap regions this node's faces use are read now, on the main
                 // thread, and dropped again after the bake — they are float readbacks
@@ -889,7 +1054,7 @@ namespace SashaRX.UnityMeshLab
             var primary = Primary;
             baseColorPreview = TextureAssets.FromPixels(primary.maps.color, primary.maps.size, primary.maps.size, linear: false);
             Status = (hierarchy ? $"{nodes.Count} node(s): " : "") + $"{sourceTriangles:N0} → {targetTriangles:N0} triangles. " +
-                (options.bakeFilteredParts ? "Full pre-filter source donors. " : "") +
+                (options.UseUnfilteredBakeSource ? "Full pre-filter source donors. " : "") +
                 (misses == 0 && partialMisses == 0 ? "All covered texels projected." :
                     $"{misses:N0} / {covered:N0} texels missed (magenta), {partialMisses:N0} partially projected. Check projection distance and rebake.") +
                 (empty > 0 ? $" {empty:N0} proxy texels see no geometry (alpha 0, filled from neighbours)." : "") +
@@ -982,7 +1147,8 @@ namespace SashaRX.UnityMeshLab
                 if (voxelMesh) Object.DestroyImmediate(voxelMesh);
                 if (trimMaskMesh) Object.DestroyImmediate(trimMaskMesh);
                 voxelMesh = null; trimMaskMesh = null; keys[(int)Stage.Remesh] = null;
-                foreach (var node in nodes) { node.voxel = node.voxelRaw = null; node.trimClasses = null; node.voxelSyntheticFaces = null; }
+                StructureProxySummary = null;
+                foreach (var node in nodes) { node.voxel = node.voxelRaw = null; node.trimClasses = null; node.voxelSyntheticFaces = null; node.structureProxyReport = null; }
             }
             if (stage <= Stage.Prepare) {
                 if (sourceMesh) Object.DestroyImmediate(sourceMesh);

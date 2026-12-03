@@ -67,16 +67,19 @@ namespace SashaRX.UnityMeshLab
     public enum RemeshShape
     {
         /// <summary>Voxelize the captured geometry (the default remesh).</summary>
-        LOD0,
+        LOD0 = 0,
         /// <summary>One box per captured renderer, aligned to that renderer's own axes
         /// (the mesh's authored bounds carried by its transform) — a far-LOD proxy;
         /// materials and lighting bake from the original geometry, projected onto the
         /// box faces.</summary>
-        BoundingBox,
+        BoundingBox = 1,
         /// <summary>A coarse blocky hull: the (filtered) capture voxelized at a low
         /// resolution without surface fitting and simplified to a small triangle
         /// budget, so L/T footprints, courtyards and roofs keep their silhouette.</summary>
-        Hull,
+        Hull = 2,
+        /// <summary>Experimental geometric plane and contour reconstruction. Small
+        /// apertures and slab depth use explicit policies; never a global voxel hull.</summary>
+        StructureProxy = 3,
     }
 
     [Serializable]
@@ -111,12 +114,15 @@ namespace SashaRX.UnityMeshLab
         // contribute LOD0 only).
         public bool lod0Only = true;
         // What the remesh stage builds from the capture: the voxelized geometry, one
-        // oriented box per renderer, or a coarse voxel hull.
+        // oriented box per renderer, a coarse voxel hull, or a structure proxy.
         public RemeshShape sourceShape = RemeshShape.LOD0;
         // Hull shape: voxel resolution of the coarse pass and the triangle budget the
         // strong-regularized simplification stops at.
         public int hullResolution = 24;
         public int hullTriangles = 120;
+        // Kept separate from Hull settings so existing presets retain their behavior.
+        [UnityEngine.SerializeField]
+        internal StructureProxySettings structureProxy = new StructureProxySettings();
         // Part filter, applied to the capture before any shape is built: connected
         // pieces whose extent is below minPartSize × capture diagonal (bolts, debris), or
         // whose cross-section — the two smaller principal extents — is under minRodVoxels
@@ -178,6 +184,9 @@ namespace SashaRX.UnityMeshLab
         // Project from the capture before the small-part/rod filter, including
         // fully filtered hierarchy nodes. Shape generation still uses the filter.
         public bool bakeFilteredParts;
+        // Structural geometry filtering must not erase window/detail appearance.
+        // The legacy preference remains unchanged when switching modes.
+        internal bool UseUnfilteredBakeSource => sourceShape == RemeshShape.StructureProxy || bakeFilteredParts;
         public float projectionDistance = 0.02f; // fraction of source bounds diagonal
         // Cage: Laplacian passes over the welded side directions (0 = raw averaged
         // normals), and whether each side's reach is fitted to where the source sits
@@ -185,7 +194,7 @@ namespace SashaRX.UnityMeshLab
         // the one global distance.
         public float cageSmoothing = 2f;
         public bool cageFit = true;
-        // Proxy shapes (boxes, hull): how deep behind a proxy face a texel looks for the
+        // Proxy shapes (boxes, hull, structure): how deep behind a proxy face a texel looks for the
         // source surface, as a fraction of the capture diagonal — the ray along the face
         // normal, then the nearest surface within the same reach. A full-depth look
         // sees the far side of a courtyard through the block and costs a whole BVH
@@ -247,6 +256,16 @@ namespace SashaRX.UnityMeshLab
                 restored.reduceUvFragmentation = true;
             if (restored != null && json.IndexOf("\"planarCapLoops\"", StringComparison.Ordinal) < 0)
                 restored.planarCapLoops = "all";
+            if (restored != null && json.IndexOf("\"structureProxy\"", StringComparison.Ordinal) < 0)
+                restored.structureProxy = new StructureProxySettings();
+            if (restored?.structureProxy != null && json.IndexOf("\"Persistent\"", StringComparison.Ordinal) < 0)
+                restored.structureProxy.Persistent = new StructureProxyPersistentSettings();
+            if (restored?.structureProxy?.Persistent != null &&
+                json.IndexOf("\"MaximumCoarseShellSurfaceError\"", StringComparison.Ordinal) < 0)
+                restored.structureProxy.Persistent.MaximumCoarseShellSurfaceError = StructureProxyPersistentSettings.DefaultMaximumCoarseShellSurfaceError;
+            if (restored?.structureProxy?.Persistent != null &&
+                json.IndexOf("\"MaximumBoundedBoundarySurfaceError\"", StringComparison.Ordinal) < 0)
+                restored.structureProxy.Persistent.MaximumBoundedBoundarySurfaceError = StructureProxyPersistentSettings.DefaultMaximumBoundedBoundarySurfaceError;
             // Replace the former shipped default; keep other authored tolerances,
             // including an explicit zero that selects only the relative allowance.
             // Match the stored default's representation, not a range that would
@@ -259,6 +278,15 @@ namespace SashaRX.UnityMeshLab
 
         public void Validate()
         {
+            if (sourceShape == RemeshShape.StructureProxy) {
+                if (structureProxy?.Algorithm == StructureProxyAlgorithm.PersistentEnvelope)
+                    StructureProxyPersistentBuilder.ValidateSettings(structureProxy);
+                else {
+                    if (structureProxy != null && structureProxy.Algorithm != StructureProxyAlgorithm.PlanarReconstruction)
+                        throw new ArgumentException("Unknown structure proxy algorithm.");
+                    StructureProxyBuilder.ValidateSettings(structureProxy);
+                }
+            }
             if (bakeSourceAO) {
                 if (sourceAO == null) throw new ArgumentException("Source AO settings are missing.");
                 sourceAO.Validate();
@@ -280,6 +308,38 @@ namespace SashaRX.UnityMeshLab
                 !Finite(minPartSize) || minPartSize < 0 || minPartSize > 0.5f ||
                 !Finite(minRodVoxels) || minRodVoxels < 0 || minRodVoxels > 16f)
                 throw new ArgumentException("Invalid remesh settings.");
+        }
+
+        // Round-trip floats avoid a slider change reusing geometry from a nearby value.
+        // Regions are ordered policy inputs, so include every bound and active flag.
+        internal string StructureProxyKey
+        {
+            get {
+                if (sourceShape != RemeshShape.StructureProxy) return "";
+                var s = structureProxy;
+                if (s == null) return $"|structure{StructureProxyBuilder.Revision}|missing";
+                var key = new System.Text.StringBuilder(FormattableString.Invariant(
+                    $"|structure{StructureProxyBuilder.Revision}|{s.CellSize:R}|{s.ContourTolerance:R}|{s.PlaneDistanceTolerance:R}|{s.PlaneAngleDegrees:R}|{s.MinimumComponentArea:R}|{s.FillSmallHoles}|{s.MaximumHoleArea:R}|{s.MaximumHoleDiameter:R}|{s.ExtrusionDepth:R}|{s.MaxGridCells}|{s.MaxTotalGridCells}|{s.MaxTriangleCount}|{s.MaxPlaneComparisons}|{s.SampleVisibility}|{s.CullOccludedPatches}|{s.MaximumThicknessProbe:R}"));
+                if (s.Algorithm != StructureProxyAlgorithm.PlanarReconstruction) {
+                    key.Append(FormattableString.Invariant($"|algorithm:{(int)s.Algorithm}|persistent{StructureProxyPersistentBuilder.Revision}"));
+                    var p = s.Persistent;
+                    if (p == null) key.Append("|persistent:missing");
+                    else key.Append(FormattableString.Invariant($"|{p.FlattenFacadeOpenings}|{p.DominantSpanFraction:R}|{p.MinimumAreaFraction:R}|{p.RequireExteriorEvidence}|{p.ExteriorSamplesPerPatch}|{p.PreserveSlabOwners}|{p.MaximumSlabThicknessRatio:R}|{p.RecoverSourceTransitions}|{p.EnableSharedPlaneJoins}|{p.MaximumJoinDistance:R}|{p.MaximumJoinResidual:R}|{p.ExactContourRecovery}|{p.SupplementInstancePrimitives}|{p.EnableCoarseShell}|{p.MaximumCoarseShellSurfaceError:R}|{p.EnableBoundedBoundaryCleanup}|{p.MaximumBoundedBoundarySurfaceError:R}"));
+                }
+                if (s.Algorithm == StructureProxyAlgorithm.PersistentEnvelope && s.Persistent != null && s.Persistent.EnableCoarseShell)
+                    key.Append(FormattableString.Invariant($"|coarse-shell:{StructureProxyCoarseShell.Revision}|coarse-shell-assembly:{StructureProxyCoarseShellAssembly.Revision}"));
+                if (s.Algorithm == StructureProxyAlgorithm.PersistentEnvelope && s.Persistent != null && s.Persistent.SupplementInstancePrimitives)
+                    key.Append(FormattableString.Invariant($"|instance-primitives:{StructureProxyInstancePrimitives.Revision}|instance-assembly:{StructureProxyInstancePrimitiveAssembly.Revision}"));
+                if (s.Regions == null) return key.Append("|regions:missing").ToString();
+                key.Append("|regions:").Append(s.Regions.Length);
+                foreach (var region in s.Regions) {
+                    var c = region.Bounds.center; var e = region.Bounds.extents;
+                    key.Append(FormattableString.Invariant($"|{c.x:R}|{c.y:R}|{c.z:R}|{e.x:R}|{e.y:R}|{e.z:R}|{region.ProtectOpenings}|{region.ExcludeGeometry}"));
+                    // A false additive flag keeps the prior planar cache identity intact.
+                    if (region.ProtectBoundary) key.Append("|protect-boundary");
+                }
+                return key.ToString();
+            }
         }
 
         static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);

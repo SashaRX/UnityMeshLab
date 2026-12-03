@@ -36,6 +36,7 @@ namespace SashaRX.UnityMeshLab
         bool highlightQueued;
         readonly bool[] folds = { true, true, true, true };
         bool chartFold;
+        bool structureProxyAdvanced;
         readonly RemeshPreview previews = new RemeshPreview();
         readonly RemeshPreview.Data previewData = new RemeshPreview.Data();
         string saveStatus;
@@ -423,7 +424,7 @@ namespace SashaRX.UnityMeshLab
             previewData.cageSmoothing = settings.cageSmoothing;
             previewData.cageFit = settings.cageFit && settings.sourceShape == RemeshShape.LOD0;
             previewData.sourceBackfaces = settings.sourceBackfaces;
-            previewData.source = pipeline.Primary != null ? pipeline.ProjectionSource(pipeline.Primary, settings.bakeFilteredParts) : null;
+            previewData.source = pipeline.Primary != null ? pipeline.ProjectionSource(pipeline.Primary, settings) : null;
             previewData.twoSided = pipeline.Primary?.twoSided ?? false;
             previewData.remeshReady = pipeline.Has(RemeshPipeline.Stage.Remesh);
             previewData.simplifyReady = pipeline.Has(RemeshPipeline.Stage.Simplify);
@@ -541,11 +542,13 @@ namespace SashaRX.UnityMeshLab
                     settings.sourceShape = (RemeshShape)EditorGUILayout.EnumPopup(new GUIContent("Shape",
                         "LOD0: voxelize the captured geometry. Bounding box: one box per renderer along the renderer's own axes — a far-LOD proxy; " +
                         "materials and lighting bake from the original geometry, projected onto the box faces. Hull: a coarse blocky voxel hull " +
-                        "simplified to a small triangle budget, keeping L/T footprints, courtyards and roof steps."), settings.sourceShape);
+                        "simplified to a small triangle budget, keeping L/T footprints, courtyards and roof steps. " +
+                        "Structure Proxy: experimental planar reconstruction with explicit aperture and slab policies, without global voxelization."), settings.sourceShape);
                     if (settings.sourceShape == RemeshShape.Hull) {
                         settings.hullResolution = EditorGUILayout.IntSlider(new GUIContent("Hull resolution", "Voxels along the longest axis of the coarse pass."), settings.hullResolution, 8, 64);
                         settings.hullTriangles = Mathf.Clamp(EditorGUILayout.IntField(new GUIContent("Hull triangles", "Triangle budget the hull is simplified to."), settings.hullTriangles), 12, 100000);
                     }
+                    if (settings.sourceShape == RemeshShape.StructureProxy) DrawStructureProxySettings();
                     settings.minPartSize = EditorGUILayout.Slider(new GUIContent("Exclude parts smaller than",
                         "Connected pieces whose bounds diagonal is below this fraction of the model's diagonal (bolts, railings, debris) are left out before any shape is built. 0 = keep everything."),
                         settings.minPartSize, 0, 0.2f);
@@ -558,6 +561,8 @@ namespace SashaRX.UnityMeshLab
                         "Capture ignores meshes named Name_LOD1 and higher; LODGroups already contribute LOD0 only."), settings.lod0Only);
                     settings.keepHierarchy = EditorGUILayout.Toggle(new GUIContent("Keep hierarchy",
                         "Remesh every renderer SEPARATELY and save the result as a hierarchy of meshes with per-node baked materials under one root, instead of welding everything into one mesh with one material."), settings.keepHierarchy);
+                    if (settings.sourceShape == RemeshShape.StructureProxy && settings.keepHierarchy)
+                        EditorGUILayout.HelpBox("Each renderer is reconstructed separately in its own local units. Planes cannot merge across renderers; the triangle budget still applies to the total output.", MessageType.Info);
                     DrawHighlightToggle();
                     using (new EditorGUI.DisabledScope(settings.sourceShape != RemeshShape.LOD0)) {
                         settings.voxelResolution = EditorGUILayout.IntSlider(new GUIContent("Voxel resolution",
@@ -570,7 +575,7 @@ namespace SashaRX.UnityMeshLab
                             "plane, a curtain) into a thin slab; its back side and rims have no source face nearby with an aligned normal and go. " +
                             "Closed sources are left whole. Turn off to keep the slab, e.g. with Two-sided shell."), settings.trimToSource);
                     }
-                    using (new EditorGUI.DisabledScope(settings.sourceShape == RemeshShape.BoundingBox ||
+                    using (new EditorGUI.DisabledScope(settings.sourceShape == RemeshShape.BoundingBox || settings.sourceShape == RemeshShape.StructureProxy ||
                         settings.sourceShape == RemeshShape.LOD0 && settings.shell)) {
                         settings.planarCap = EditorGUILayout.Toggle(new GUIContent("Close holes before remesh",
                             "Weld coincident positions in geometry-only support, then close selected loops using Caps, Bridge or Automatic. " +
@@ -604,17 +609,25 @@ namespace SashaRX.UnityMeshLab
                         "Whether the source's back faces count as surface. From materials: two-sided when a material's cull mode is Off or its double-sided " +
                         "switch is on (a Cull Off written into the shader itself is not detectable — use Always). The trim still keeps one sheet; the result " +
                         "material renders both sides instead, and the bake samples two-sided faces from either side. Never: only fronts count."), settings.sourceBackfaces);
-                    StageButton(RemeshPipeline.Stage.Prepare, "Prepare / inspect Cap & Bridge");
+                    StageButton(RemeshPipeline.Stage.Prepare, settings.sourceShape == RemeshShape.StructureProxy ? "Prepare source" : "Prepare / inspect Cap & Bridge");
                     if (pipeline.Has(RemeshPipeline.Stage.Prepare))
                         EditorGUILayout.LabelField(pipeline.ClosureSummary, EditorStyles.wordWrappedMiniLabel);
                     if (!string.IsNullOrEmpty(pipeline.ClosureSelectionWarning))
                         EditorGUILayout.HelpBox(pipeline.ClosureSelectionWarning, MessageType.Warning);
-                    EditorGUILayout.LabelField("Closes one contour (or one Bridge pair) at a time. Preparation stops before native Remesh; inspect the Cap / Bridge preview first.", EditorStyles.wordWrappedMiniLabel);
+                    EditorGUILayout.LabelField(settings.sourceShape == RemeshShape.StructureProxy
+                        ? "Common small-part and rod filters apply before reconstruction. Cap / Bridge is bypassed; the original uncapped geometry supplies the bake."
+                        : "Closes one contour (or one Bridge pair) at a time. Preparation stops before native Remesh; inspect the Cap / Bridge preview first.", EditorStyles.wordWrappedMiniLabel);
+                    if (settings.sourceShape == RemeshShape.StructureProxy && !string.IsNullOrEmpty(pipeline.StructureProxySummary))
+                        EditorGUILayout.LabelField(pipeline.StructureProxySummary, EditorStyles.wordWrappedMiniLabel);
                     StageButton(RemeshPipeline.Stage.Remesh, "Remesh");
                 }
                 if (StageHeader(RemeshPipeline.Stage.Simplify)) {
-                    settings.simplify = EditorGUILayout.Toggle("Simplify", settings.simplify);
-                    using (new EditorGUI.DisabledScope(!settings.simplify)) {
+                    bool preserveStructure = settings.sourceShape == RemeshShape.StructureProxy;
+                    if (preserveStructure)
+                        EditorGUILayout.HelpBox("Structure Proxy keeps the reconstructed contours unchanged. Generic simplification is bypassed; tune its triangle budget and reconstruction settings above.", MessageType.Info);
+                    using (new EditorGUI.DisabledScope(preserveStructure))
+                        settings.simplify = EditorGUILayout.Toggle("Simplify", settings.simplify);
+                    using (new EditorGUI.DisabledScope(!settings.simplify || preserveStructure)) {
                         settings.maximumError = EditorGUILayout.Slider(new GUIContent("Maximum error",
                             "Relative to the mesh size. Flat areas collapse first; raise it for fewer triangles."), settings.maximumError, 0, 0.2f);
                         using (new EditorGUILayout.HorizontalScope()) {
@@ -632,9 +645,9 @@ namespace SashaRX.UnityMeshLab
                         settings.preserveFolds = EditorGUILayout.Toggle("Preserve folds", settings.preserveFolds);
                         settings.pruneSmallParts = EditorGUILayout.Toggle("Remove small parts", settings.pruneSmallParts);
                     }
-                    if (pipeline.Has(RemeshPipeline.Stage.Simplify) && settings.simplify)
+                    if (pipeline.Has(RemeshPipeline.Stage.Simplify) && settings.simplify && !preserveStructure)
                         EditorGUILayout.LabelField($"Achieved error {pipeline.SimplifyError:0.#####}", EditorStyles.miniLabel);
-                    StageButton(RemeshPipeline.Stage.Simplify, "Simplify");
+                    StageButton(RemeshPipeline.Stage.Simplify, preserveStructure ? "Continue with reconstructed geometry" : "Simplify");
                 }
                 if (StageHeader(RemeshPipeline.Stage.Unwrap)) {
                     settings.hardEdges = (RemeshHardEdges)EditorGUILayout.EnumPopup(new GUIContent("Hard edges",
@@ -684,8 +697,10 @@ namespace SashaRX.UnityMeshLab
                     StageButton(RemeshPipeline.Stage.Unwrap, "Unwrap");
                 }
                 if (StageHeader(RemeshPipeline.Stage.Bake)) {
-                    settings.bakeFilteredParts = EditorGUILayout.Toggle(new GUIContent("Bake filtered-out parts",
-                        "Project materials, lighting, AO and vertex colors from the full captured source, including small and thin parts removed before Remesh. In Keep hierarchy, also includes fully filtered renderers. Only Bake needs to rerun; projection distance and backface rules still apply."), settings.bakeFilteredParts);
+                    if (settings.sourceShape == RemeshShape.StructureProxy)
+                        EditorGUILayout.HelpBox("Structure Proxy always bakes from the original captured source, including filtered-out windows and detail. The saved donor preference for other shapes is unchanged.", MessageType.Info);
+                    else settings.bakeFilteredParts = EditorGUILayout.Toggle(new GUIContent("Bake filtered-out parts",
+                            "Project materials, lighting, AO and vertex colors from the full captured source, including small and thin parts removed before Remesh. In Keep hierarchy, also includes fully filtered renderers. Only Bake needs to rerun; projection distance and backface rules still apply."), settings.bakeFilteredParts);
                     settings.bakeMode = (RemeshBakeMode)EditorGUILayout.EnumPopup(new GUIContent("Bake mode",
                         "Materials transfers the source maps. Beauty bakes the object as the player sees it — realtime/mixed light with ray shadows, " +
                         "lightmaps, ambient and reflection probes folded into one lit BaseColor texture; the saved material becomes Unlit. " +
@@ -726,11 +741,13 @@ namespace SashaRX.UnityMeshLab
                     settings.transferVertexAlpha = EditorGUILayout.Toggle("Vertex alpha", settings.transferVertexAlpha);
                     settings.vertexColorTint = EditorGUILayout.Toggle(new GUIContent("Vertex color tints albedo",
                         "Multiply the projected albedo by the source vertex color (RGB), the way vertex-tinting shaders read it. Meshes without vertex colors are unaffected; turn off for shaders that ignore the vertex color."), settings.vertexColorTint);
-                    if (pipeline.Has(RemeshPipeline.Stage.Remesh) && !pipeline.SourceHasColors && (settings.transferVertexColor || settings.transferVertexAlpha))
+                    if (pipeline.Has(RemeshPipeline.Stage.Remesh) && !settings.UseUnfilteredBakeSource && !pipeline.SourceHasColors && (settings.transferVertexColor || settings.transferVertexAlpha))
                         EditorGUILayout.HelpBox("The source has no vertex colors; the transfer writes white.", MessageType.None);
                     StageButton(RemeshPipeline.Stage.Bake, "Bake");
                 }
-                EditorGUILayout.HelpBox("Experimental voxel remesh. Thin details and small gaps may disappear.", MessageType.Info);
+                EditorGUILayout.HelpBox(settings.sourceShape == RemeshShape.StructureProxy
+                    ? "Experimental planar reconstruction. Verify silhouettes, real openings and projection quality. It does not automatically recognize building structure."
+                    : "Experimental voxel remesh. Thin details and small gaps may disappear.", MessageType.Info);
             }
             if (busy)
                 using (new EditorGUI.DisabledScope(!pipeline.CanCancel))
@@ -762,12 +779,103 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.LabelField("Save using the shared footer below (includes maps and prefab).", EditorStyles.wordWrappedMiniLabel);
         }
 
+        void DrawStructureProxySettings()
+        {
+            if (settings.structureProxy == null) settings.structureProxy = new StructureProxySettings();
+            var s = settings.structureProxy;
+            s.Algorithm = (StructureProxyAlgorithm)EditorGUILayout.EnumPopup("Structure algorithm", s.Algorithm);
+            bool persistent = s.Algorithm == StructureProxyAlgorithm.PersistentEnvelope;
+            EditorGUILayout.HelpBox(persistent
+                ? "Experimental persistent envelope. Uses captured structure and geometric evidence to select supported planes. Evidence can be incomplete; inspect every side, projections, courtyards and real damage. Distances and regions use capture-local units, not world metres."
+                : "Experimental planar reconstruction, not automatic building recognition. Distances and region bounds use capture-local units (not world metres). Inspect silhouettes and damage before using the result.", MessageType.Info);
+            if (persistent) DrawPersistentStructureSettings(s);
+            s.MaxTriangleCount = Mathf.Max(1, EditorGUILayout.IntField(new GUIContent("Structure triangle budget",
+                "Maximum triangles across the complete result. An oversized candidate is rejected, never silently decimated or exported as success."), s.MaxTriangleCount));
+            s.CellSize = EditorGUILayout.FloatField(new GUIContent("Contour cell size", "2D sampling spacing in capture-local units. Narrower features can alias; lower values need more memory."), s.CellSize);
+            s.ContourTolerance = EditorGUILayout.FloatField(new GUIContent("Contour reduction tolerance", "Maximum displacement from the sampled contour in capture-local units. 0 preserves raster edges exactly. Protected opening edges stay fixed; inspect damage and silhouettes after reduction."), s.ContourTolerance);
+            s.PlaneDistanceTolerance = EditorGUILayout.FloatField(new GUIContent("Plane distance tolerance", "Maximum source-vertex distance from its grouped plane in capture-local units."), s.PlaneDistanceTolerance);
+            s.PlaneAngleDegrees = EditorGUILayout.Slider(new GUIContent("Plane angle tolerance", "Maximum normal difference in degrees; damage contours still need inspection."), s.PlaneAngleDegrees, 0, 30);
+            s.FillSmallHoles = EditorGUILayout.Toggle(new GUIContent(persistent ? "Fill apertures on other planes" : "Flatten bounded apertures", "Fill enclosed plane holes only when both limits below are met. This does not identify windows semantically. Protect true passages and courtyard openings with regions."), s.FillSmallHoles);
+            bool facadeFill = persistent && s.Persistent != null && s.Persistent.FlattenFacadeOpenings;
+            if (s.FillSmallHoles || facadeFill) {
+                s.MaximumHoleArea = EditorGUILayout.FloatField(new GUIContent("Maximum aperture area", "Both area and diameter must be positive. Area is in squared capture-local units."), s.MaximumHoleArea);
+                s.MaximumHoleDiameter = EditorGUILayout.FloatField(new GUIContent("Maximum aperture diameter", "Maximum diameter in capture-local units. Larger openings and edge-connected damage stay open."), s.MaximumHoleDiameter);
+                EditorGUILayout.HelpBox("Windows and damage can be the same size. Both limits must be positive; zero disables facade filling. Protect real passages and courtyards with Keep enclosed openings. Protect boundary movement alone allows bounded windows to fill while freezing rupture contours. Filled windows use the original-source bake.", MessageType.Warning);
+            }
+            s.ExtrusionDepth = EditorGUILayout.FloatField(new GUIContent("Explicit slab depth", "0 keeps reconstructed surfaces. A positive capture-local depth adds a slab behind every reconstructed plane. This is an authored policy, not proven source thickness; slabs may overlap."), s.ExtrusionDepth);
+            s.MinimumComponentArea = EditorGUILayout.FloatField(new GUIContent("Minimum planar component area", "Remove disconnected planar components below this area in squared capture-local units. 0 keeps all components."), s.MinimumComponentArea);
+            settings.voxelResolution = EditorGUILayout.IntSlider(new GUIContent("Part-filter reference resolution", "Used only to size the common rod filter in this mode; reconstruction itself is not voxelized."), settings.voxelResolution, 4, RemeshSettings.MaxVoxelResolution);
+            structureProxyAdvanced = EditorGUILayout.Foldout(structureProxyAdvanced, "Regions, diagnostics and resource limits", true);
+            if (!structureProxyAdvanced) return;
+            s.SampleVisibility = EditorGUILayout.Toggle(new GUIContent("Sample visibility diagnostics", "Sparse normal-ray samples report exposure and thickness hints. They are not a proof of exterior visibility or a watertight volume."), s.SampleVisibility);
+            s.CullOccludedPatches = EditorGUILayout.Toggle(new GUIContent("Heuristic occlusion cull (risky)", "Opt-in removal using sparse face-centroid rays. Visible recesses or damage may be removed. Off by default."), s.CullOccludedPatches);
+            if (s.CullOccludedPatches) EditorGUILayout.HelpBox("Occlusion removal uses only sparse samples, not a visibility proof. It may remove visible structure. Inspect the result from all directions.", MessageType.Warning);
+            s.MaximumThicknessProbe = EditorGUILayout.FloatField(new GUIContent("Maximum thickness probe", "Diagnostic ray reach in capture-local units; never used as automatic slab depth."), s.MaximumThicknessProbe);
+            s.MaxGridCells = EditorGUILayout.IntField("Maximum cells per patch", s.MaxGridCells);
+            s.MaxTotalGridCells = EditorGUILayout.IntField("Maximum total cells", s.MaxTotalGridCells);
+            s.MaxPlaneComparisons = EditorGUILayout.IntField("Maximum plane comparisons", s.MaxPlaneComparisons);
+            var regions = s.Regions ?? Array.Empty<StructureProxyRegion>();
+            int count = Mathf.Clamp(EditorGUILayout.IntField("Policy region count", regions.Length), 0, 64);
+            if (count != regions.Length) Array.Resize(ref regions, count);
+            for (int i = 0; i < regions.Length; ++i) {
+                var region = regions[i];
+                region.Bounds = EditorGUILayout.BoundsField($"Region {i + 1} (local)", region.Bounds);
+                region.ProtectBoundary = EditorGUILayout.Toggle(new GUIContent("Protect boundary movement", "Freeze contour/join displacement in this region while permitting explicitly bounded enclosed-aperture filling. This does not force all small source details to remain."), region.ProtectBoundary);
+                region.ProtectOpenings = EditorGUILayout.Toggle(new GUIContent("Keep enclosed openings", "Preserve enclosed holes and their boundaries, including true passages and courtyards. This is the existing ProtectOpenings policy and also prevents window filling in this region."), region.ProtectOpenings);
+                region.ExcludeGeometry = EditorGUILayout.Toggle(new GUIContent("Exclude contained triangles", "Only source triangles wholly within this region are excluded. This affects geometry, not the original bake donor."), region.ExcludeGeometry);
+                regions[i] = region;
+            }
+            s.Regions = regions;
+        }
+
+        static void DrawPersistentStructureSettings(StructureProxySettings settings)
+        {
+            if (settings.Persistent == null) settings.Persistent = new StructureProxyPersistentSettings();
+            var p = settings.Persistent;
+            p.FlattenFacadeOpenings = EditorGUILayout.Toggle(new GUIContent("Opaque facade apertures",
+                "Explicit envelope policy for selected facade patches. Window appearance comes from the original source bake. This does not identify windows semantically; protect courtyards and real breaks with regions."), p.FlattenFacadeOpenings);
+            if (p.FlattenFacadeOpenings)
+                EditorGUILayout.HelpBox("Selected facades may cover enclosed apertures. Protect real openings and courtyards before reconstruction. Thin source details remain in the bake donor.", MessageType.Warning);
+            p.DominantSpanFraction = EditorGUILayout.FloatField(new GUIContent("Dominant span fraction", "Structural span relative to captured geometry size; not a fixed building height."), p.DominantSpanFraction);
+            p.MinimumAreaFraction = EditorGUILayout.FloatField(new GUIContent("Minimum area fraction", "Structural support area relative to squared captured geometry size."), p.MinimumAreaFraction);
+            p.RequireExteriorEvidence = EditorGUILayout.Toggle(new GUIContent("Require exterior evidence", "Source ray samples support patch selection but cannot prove exterior visibility."), p.RequireExteriorEvidence);
+            p.ExteriorSamplesPerPatch = EditorGUILayout.IntField("Exterior samples per patch", p.ExteriorSamplesPerPatch);
+            p.PreserveSlabOwners = EditorGUILayout.Toggle(new GUIContent("Retain supported slab owners", "Use owner bounds together with geometric support. Thin bounds alone are not proof of a slab."), p.PreserveSlabOwners);
+            p.MaximumSlabThicknessRatio = EditorGUILayout.FloatField("Maximum slab thickness ratio", p.MaximumSlabThicknessRatio);
+            p.RecoverSourceTransitions = EditorGUILayout.Toggle(new GUIContent("Recover source gaps (experimental)", "Recover connected source sheets supported by two distinct emitted primary-plane boundaries and missing sampled source coverage."), p.RecoverSourceTransitions);
+            if (p.RecoverSourceTransitions)
+                EditorGUILayout.HelpBox("Experimental gap recovery uses boundary contacts and sampled source coverage. Review the resulting seams and triangle count; this is not a completeness or watertightness guarantee. Disabled by default; existing saved choices remain unchanged.", MessageType.Warning);
+            p.EnableSharedPlaneJoins = EditorGUILayout.Toggle(new GUIContent("Bounded plane-edge joins", "Only finite neighboring edges may move within the limits. This is not global closure or watertight certification."), p.EnableSharedPlaneJoins);
+            if (p.EnableSharedPlaneJoins) {
+                p.MaximumJoinDistance = EditorGUILayout.FloatField("Maximum join displacement", p.MaximumJoinDistance);
+                p.MaximumJoinResidual = EditorGUILayout.FloatField("Maximum join plane residual", p.MaximumJoinResidual);
+            }
+            p.ExactContourRecovery = EditorGUILayout.Toggle(new GUIContent("Recover exact sampled contours", "If contour reduction is unsafe, retain the exact sampled boundary and report the recovery. The total triangle budget still applies."), p.ExactContourRecovery);
+            p.SupplementInstancePrimitives = EditorGUILayout.Toggle(new GUIContent("Supplement omitted structural owners", "Experimental opt-in: add measured supports/slabs or validated source-backed planar sheets after ownership, visibility, overlap and protection checks. Planar sheets also need visibility against the retained proxy. The combined triangle budget still applies."), p.SupplementInstancePrimitives);
+            p.EnableBoundedBoundaryCleanup = EditorGUILayout.Toggle(new GUIContent("Bound near-collinear boundary cleanup",
+                "Experimental, disabled by default. Reduce near-straight contours only with a per-plane displacement and topology certificate. Contacts with retained noncoplanar patches are not certified. Protected contours never move. Filled-hole domains use a separate certificate against the approved policy surface and retain original filled footprints. Removed-component domains keep their exact path."), p.EnableBoundedBoundaryCleanup);
+            if (p.EnableBoundedBoundaryCleanup) {
+                p.MaximumBoundedBoundarySurfaceError = EditorGUILayout.FloatField(new GUIContent("Maximum boundary-cleanup surface error",
+                    "Explicit two-way allowance in capture-local geometry units, including certified contour displacement and float rounding. Reports distinguish source-supported and approved policy surfaces. Plane and contour tolerances remain additional limits."), p.MaximumBoundedBoundarySurfaceError);
+                EditorGUILayout.HelpBox("Bounded cleanup changes geometry within an explicit allowance. Filled-hole domains are compared with their already-approved policy surface, not the original source. No global source-surface or cross-patch seam guarantee is implied. Inspect all silhouettes and damage; the triangle budget still applies.", MessageType.Warning);
+            }
+            p.EnableCoarseShell = EditorGUILayout.Toggle(new GUIContent("Rebuild certified coarse shell",
+                "Experimental, disabled by default. Replace admitted source-supported plane families with new simple geometry only after an independent error and boundary certificate. Failed proofs retain the prior family and report a conflict."), p.EnableCoarseShell);
+            if (p.EnableCoarseShell) {
+                p.MaximumCoarseShellSurfaceError = EditorGUILayout.FloatField(new GUIContent("Maximum coarse-shell surface error",
+                    "Explicit maximum source-to-shell and shell-to-source distance in capture-local geometry units, not pixels or world metres. Independent of grouping, contour and join tolerances. The triangle budget and protected boundaries still apply."), p.MaximumCoarseShellSurfaceError);
+                EditorGUILayout.HelpBox("Coarse-shell reconstruction requires an explicit geometric error allowance. The initial 0.055 capture-local units is not a visual quality guarantee. Unsupported replacements report a conflict; inspect every side before using a result.", MessageType.Warning);
+            }
+        }
+
         bool StageHeader(RemeshPipeline.Stage stage)
         {
             int i = (int)stage;
             string summary = pipeline.Summary(stage);
             bool stale = pipeline.IsStale(stage, settings, source);
-            string label = StageTitles[i] + (summary == null ? "" : "   —   " + summary + (stale ? " (settings changed)" : ""));
+            string title = stage == RemeshPipeline.Stage.Remesh && settings.sourceShape == RemeshShape.StructureProxy
+                ? "1 - Structure Proxy (experimental)" : StageTitles[i];
+            string label = title + (summary == null ? "" : "   -   " + summary + (stale ? " (settings changed)" : ""));
             EditorGUILayout.Space(3);
             folds[i] = EditorGUILayout.Foldout(folds[i], label, true, EditorStyles.foldoutHeader);
             return folds[i];

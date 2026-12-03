@@ -60,6 +60,13 @@ namespace SashaRX.UnityMeshLab
         public int[] vertexRenderer;
         public Matrix4x4[] rendererToSpace;
         public int[] rendererLayer;   // GameObject layer per captured renderer (light culling masks)
+        // Immutable provenance captured before filtering. Face IDs index the original
+        // captured triangle stream, not the compacted stream after small-part removal.
+        internal int[] sourceTriangleIds;
+        internal int[] faceLocalTriangleIds;
+        internal int sourceTriangleCount;
+        internal StructureProxySourceOwner[] structureOwners;
+        internal StructureProxySourceNode[] structureNodes;
 
         internal sealed class Image
         {
@@ -173,6 +180,22 @@ namespace SashaRX.UnityMeshLab
             var lightmapRefs = new List<LightmapRef>();
             var lightmapIds = new Dictionary<(Texture2D, Texture2D, Vector4), int>();
             var vertexRenderer = new List<int>(); var rendererToSpace = new List<Matrix4x4>(); var rendererLayer = new List<int>();
+            var faceLocalTriangleIds = new List<int>();
+            var geometrySignatures = new Dictionary<Mesh, string>();
+            var structureOwners = new List<StructureProxySourceOwner>();
+            var structureNodes = new List<StructureProxySourceNode>();
+            var nodeIds = new Dictionary<Transform, int>();
+            int CaptureNode(Transform node)
+            {
+                if (nodeIds.TryGetValue(node, out int existing)) return existing;
+                int parent = node != captureRoot && node.parent ? CaptureNode(node.parent) : -1;
+                int id = structureNodes.Count;
+                string segment = node.name + "[" + node.GetSiblingIndex() + "]";
+                structureNodes.Add(new StructureProxySourceNode { ParentId = parent, SiblingIndex = node.GetSiblingIndex(),
+                    RelativePath = parent < 0 ? segment : structureNodes[parent].RelativePath + "/" + segment });
+                nodeIds.Add(node, id);
+                return id;
+            }
             string[] warnings;
             Task textureReadbacks = Task.CompletedTask;
             using (var reader = new Reader(aoOnly ? aoReadbackSettings : null, asyncTextures)) {
@@ -182,6 +205,7 @@ namespace SashaRX.UnityMeshLab
                     // every renderer is isolated, and recoverable offenders degrade to
                     // a warning + skip.
                     Mesh mesh = null;
+                    Mesh authoredMesh = null;
                     // A renderer that fails halfway (a missing material on its second submesh)
                     // is rolled back to these marks, so a "skipped" renderer leaves no orphan
                     // vertices for the oriented boxes or stray faces for the remesh.
@@ -197,6 +221,7 @@ namespace SashaRX.UnityMeshLab
                         // scale, and the shared path below applies the transform exactly once,
                         // like a static mesh under the same node.
                         if (renderer is SkinnedMeshRenderer skin) {
+                            authoredMesh = skin.sharedMesh;
                             mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
                             BakePosed(skin, mesh);
                             MeshUvState.SetDraft(mesh, MeshUvState.IsDraft(skin.sharedMesh));
@@ -205,6 +230,7 @@ namespace SashaRX.UnityMeshLab
                         else if (renderer is MeshRenderer) {
                             var filter = renderer.GetComponent<MeshFilter>();
                             if (!filter || !filter.sharedMesh) continue;
+                            authoredMesh = filter.sharedMesh;
                             // An Instantiate clone of a Read/Write-disabled import carries no CPU data,
                             // but editor code can still read the imported asset; copy from that.
                             mesh = MeshAccess.ReadableCopy(filter.sharedMesh);
@@ -290,6 +316,7 @@ namespace SashaRX.UnityMeshLab
                         if (c.Length == p.Length) { colors.AddRange(c); hasColors = true; }
                         else for (int i = 0; i < p.Length; ++i) colors.Add(Color.white);
                         var shared = renderer.sharedMaterials;
+                        int localTriangleId = 0;
                         for (int sub = 0; sub < mesh.subMeshCount; ++sub) {
                             if (mesh.GetTopology(sub) != MeshTopology.Triangles || mesh.GetIndexCount(sub) == 0) continue;
                             int material = 0;
@@ -321,8 +348,23 @@ namespace SashaRX.UnityMeshLab
                                 indices.Add(first + tri[i + (sign < 0 ? 1 : 2)]);
                                 faces.Add(material);
                                 faceLightmaps.Add(lightmapId);
+                                faceLocalTriangleIds.Add(localTriangleId++);
                             }
                         }
+                        // Commit metadata only after all submeshes succeeded. Failed
+                        // renderers leave neither geometry nor orphan owner records.
+                        var localBounds = new Bounds(p.Length == 0 ? Vector3.zero : p[0], Vector3.zero);
+                        foreach (var point in p) localBounds.Encapsulate(point);
+                        // Reuse identity is local geometric evidence, not a decision
+                        // about any instance's exterior, protection or material bake.
+                        string signature;
+                        if (renderer is SkinnedMeshRenderer || !authoredMesh || !geometrySignatures.TryGetValue(authoredMesh, out signature)) {
+                            signature = GeometrySignature(p, mesh.triangles);
+                            if (authoredMesh && !(renderer is SkinnedMeshRenderer)) geometrySignatures[authoredMesh] = signature;
+                        }
+                        structureOwners.Add(new StructureProxySourceOwner { NodeId = CaptureNode(renderer.transform),
+                            LocalBounds = localBounds, LocalToCapture = transform,
+                            SourceMeshId = SourceMeshIdentity(authoredMesh), GeometrySignature = signature });
                     }
                     catch (InvalidOperationException e) {
                         reader.warnings.Add(renderer.name + ": " + e.Message + " Skipped.");
@@ -336,6 +378,7 @@ namespace SashaRX.UnityMeshLab
                         indices.RemoveRange(keepIndices, indices.Count - keepIndices);
                         faces.RemoveRange(keepIndices / 3, faces.Count - keepIndices / 3);
                         faceLightmaps.RemoveRange(keepIndices / 3, faceLightmaps.Count - keepIndices / 3);
+                        faceLocalTriangleIds.RemoveRange(keepIndices / 3, faceLocalTriangleIds.Count - keepIndices / 3);
                         rendererToSpace.RemoveRange(keepRenderers, rendererToSpace.Count - keepRenderers);
                         rendererLayer.RemoveRange(keepRenderers, rendererLayer.Count - keepRenderers);
                         hasColors = keepColors;
@@ -358,8 +401,41 @@ namespace SashaRX.UnityMeshLab
                 faceLightmaps = faceLightmaps.ToArray(), lightmapRefs = lightmapRefs.ToArray(), materials = materials.ToArray(),
                 diagonal = bounds.size.magnitude, groundNormal = worldToSpace.inverse.transpose.MultiplyVector(Vector3.up).normalized,
                 warnings = warnings, TextureReadbacks = textureReadbacks,
-                vertexRenderer = vertexRenderer.ToArray(), rendererToSpace = rendererToSpace.ToArray(), rendererLayer = rendererLayer.ToArray() };
+                vertexRenderer = vertexRenderer.ToArray(), rendererToSpace = rendererToSpace.ToArray(), rendererLayer = rendererLayer.ToArray(),
+                sourceTriangleIds = OriginalFaceIds(indices.Count / 3), sourceTriangleCount = indices.Count / 3,
+                faceLocalTriangleIds = faceLocalTriangleIds.ToArray(),
+                structureOwners = structureOwners.ToArray(), structureNodes = structureNodes.ToArray() };
         }
+
+        static int[] OriginalFaceIds(int count)
+        {
+            var result = new int[count];
+            for (int i = 0; i < count; ++i) result[i] = i;
+            return result;
+        }
+
+        static string SourceMeshIdentity(Mesh mesh)
+        {
+            if (!mesh) return "missing";
+            if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out string guid, out long localId) && !string.IsNullOrEmpty(guid))
+                return "asset:" + guid + ":" + localId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return "runtime:" + mesh.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        static string GeometrySignature(Vector3[] positions, int[] triangles)
+        {
+            var hash = new Hash128(); hash.Append("structure-local-geometry-1");
+            hash.Append(positions.Length); hash.Append(triangles.Length);
+            for (int i = 0; i < positions.Length; ++i) { var p = positions[i]; hash.Append(ref p); }
+            foreach (int index in triangles) hash.Append(index);
+            return hash.ToString();
+        }
+
+        internal StructureProxyInput ToStructureProxyInput() => new StructureProxyInput {
+            Positions = positions, Indices = indices, FaceOwners = FaceOwners(), FaceMaterials = faceMaterials,
+            SourceTriangleIds = sourceTriangleIds, FaceLocalTriangleIds = faceLocalTriangleIds,
+            Owners = structureOwners, Nodes = structureNodes, Up = groundNormal
+        };
 
         internal int[] FaceOwners()
         {
@@ -433,6 +509,8 @@ namespace SashaRX.UnityMeshLab
             var newIndices = new int[keptFaces.Count * 3];
             var newFaceMaterials = new int[keptFaces.Count];
             var newFaceLightmaps = new int[keptFaces.Count];
+            var newSourceTriangleIds = sourceTriangleIds == null ? null : new int[keptFaces.Count];
+            var newLocalTriangleIds = faceLocalTriangleIds == null ? null : new int[keptFaces.Count];
             for (int k = 0; k < keptFaces.Count; ++k) {
                 int f = keptFaces[k];
                 for (int c = 0; c < 3; ++c) {
@@ -442,6 +520,8 @@ namespace SashaRX.UnityMeshLab
                 }
                 newFaceMaterials[k] = faceMaterials[f];
                 newFaceLightmaps[k] = faceLightmaps[f];
+                if (newSourceTriangleIds != null) newSourceTriangleIds[k] = sourceTriangleIds[f];
+                if (newLocalTriangleIds != null) newLocalTriangleIds[k] = faceLocalTriangleIds[f];
             }
             T[] Compact<T>(T[] source) {
                 if (source == null) return null;
@@ -452,6 +532,8 @@ namespace SashaRX.UnityMeshLab
             positions = Compact(positions); normals = Compact(normals); tangents = Compact(tangents);
             uv = Compact(uv); uv2 = Compact(uv2); colors = Compact(colors); vertexRenderer = Compact(vertexRenderer);
             indices = newIndices; faceMaterials = newFaceMaterials; faceLightmaps = newFaceLightmaps;
+            sourceTriangleIds = newSourceTriangleIds;
+            faceLocalTriangleIds = newLocalTriangleIds;
             return true;
         }
 
@@ -504,6 +586,10 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             copy.rendererToSpace = Array.ConvertAll(rendererToSpace, matrix => transform * matrix);
+            if (structureOwners != null)
+                copy.structureOwners = Array.ConvertAll(structureOwners, owner => new StructureProxySourceOwner {
+                    NodeId = owner.NodeId, LocalBounds = owner.LocalBounds, LocalToCapture = transform * owner.LocalToCapture,
+                    SourceMeshId = owner.SourceMeshId, GeometrySignature = owner.GeometrySignature });
             copy.groundNormal = normalTransform.MultiplyVector(groundNormal).normalized;
             copy.diagonal = nodeDiagonal;
             return copy;
@@ -518,6 +604,13 @@ namespace SashaRX.UnityMeshLab
             var indices = new List<int>(); var faceMaterials = new List<int>(); var faceLightmaps = new List<int>();
             var materials = new List<Surface>(); var lightmaps = new List<LightmapRef>(); var warnings = new List<string>();
             var vertexRenderer = new List<int>(); var rendererToSpace = new List<Matrix4x4>(); var rendererLayer = new List<int>();
+            var originalIds = new List<int>();
+            var localIds = new List<int>();
+            var structureOwners = new List<StructureProxySourceOwner>();
+            var structureNodes = new List<StructureProxySourceNode>();
+            int originalFaceOffset = 0;
+            bool hasProvenance = true;
+            bool hasLocalIds = true;
             bool hasColors = false;
             foreach (var capture in captures) {
                 var part = capture.source.InSpace(capture.toRoot, capture.source.diagonal);
@@ -530,6 +623,22 @@ namespace SashaRX.UnityMeshLab
                 foreach (int renderer in part.vertexRenderer) vertexRenderer.Add(rendererOffset + renderer);
                 materials.AddRange(part.materials); lightmaps.AddRange(part.lightmapRefs); warnings.AddRange(part.warnings);
                 rendererToSpace.AddRange(part.rendererToSpace); rendererLayer.AddRange(part.rendererLayer);
+                if (part.sourceTriangleIds == null || part.structureOwners == null || part.structureNodes == null)
+                    hasProvenance = false;
+                else {
+                    foreach (int face in part.sourceTriangleIds) originalIds.Add(checked(originalFaceOffset + face));
+                    int nodeOffset = structureNodes.Count;
+                    foreach (var node in part.structureNodes)
+                        structureNodes.Add(new StructureProxySourceNode { ParentId = node.ParentId < 0 ? -1 : nodeOffset + node.ParentId,
+                            SiblingIndex = node.SiblingIndex, RelativePath = node.RelativePath });
+                    foreach (var owner in part.structureOwners)
+                        structureOwners.Add(new StructureProxySourceOwner { NodeId = nodeOffset + owner.NodeId,
+                            LocalBounds = owner.LocalBounds, LocalToCapture = owner.LocalToCapture,
+                            SourceMeshId = owner.SourceMeshId, GeometrySignature = owner.GeometrySignature });
+                }
+                if (part.faceLocalTriangleIds == null) hasLocalIds = false;
+                else localIds.AddRange(part.faceLocalTriangleIds);
+                originalFaceOffset = checked(originalFaceOffset + part.sourceTriangleCount);
             }
             if (indices.Count == 0) throw new InvalidOperationException("No source triangles found.");
             var bounds = new Bounds(positions[0], Vector3.zero);
@@ -539,7 +648,11 @@ namespace SashaRX.UnityMeshLab
                 faceMaterials = faceMaterials.ToArray(), faceLightmaps = faceLightmaps.ToArray(), materials = materials.ToArray(),
                 lightmapRefs = lightmaps.ToArray(), warnings = warnings.ToArray(), vertexRenderer = vertexRenderer.ToArray(),
                 rendererToSpace = rendererToSpace.ToArray(), rendererLayer = rendererLayer.ToArray(), diagonal = bounds.size.magnitude,
-                groundNormal = groundNormal };
+                groundNormal = groundNormal, sourceTriangleCount = originalFaceOffset,
+                sourceTriangleIds = hasProvenance ? originalIds.ToArray() : null,
+                faceLocalTriangleIds = hasLocalIds ? localIds.ToArray() : null,
+                structureOwners = hasProvenance ? structureOwners.ToArray() : null,
+                structureNodes = hasProvenance ? structureNodes.ToArray() : null };
         }
 
         public const byte PartKept = 0, PartSmall = 1, PartRod = 2;
