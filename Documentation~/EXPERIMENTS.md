@@ -1,5 +1,30 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Repack: a collapsed shell facing more than one way is cut first — 2026-12-03
+
+Ventilation_Cabinet_Hole_A LOD0 (v1.2.181 pipeline): the walls of the hole, a
+0.67 m square tube 0.12 m deep, have every vertex on one UV0 texel. Apart in
+the FBX, the pipeline's UV0 edge weld joins them at their corners into one
+shell (24 faces, two boundary loops). ARAP has no UV0 shape to start from and
+fails; `ProjectCollapsedShell` projects the tube onto its principal plane, the
+square's, where two of its walls fall to lines. The chart came out as a thin
+square outline with other charts packed inside it, at 0.064 of the median
+texel density (the [Density] pass cannot raise it: its long perimeter edges
+cap the uniform scale at ×2), with 2 overlap pairs.
+
+Change: before the repack the pipeline cuts such a shell
+(`UvCollapsedShellCuts`, next to the junction cuts): a shell whose UV0 is
+collapsed (`XatlasRepack.IsCollapsed`) is grown into pieces across shared
+edges from its largest face, each piece keeping the faces within 45° of that
+face's normal, every piece on vertices of its own. Each piece is then
+projected onto its own plane by the existing fallback. A collapsed shell that
+faces one way (a plate on one texel) and any shell with a UV0 are left alone.
+
+Hole_A LOD0 after the same weld, repack without → with the cut: charts 37 →
+43 (the walls in 7 pieces), charts under half the median density 1 (0.067) →
+0, overlap pairs 2 → 0. A plain repack of the unwelded LOD0 had no such chart
+either way: the defect needs the weld that joins the walls.
+
 ## Transfer: a claimed cross-LOD hint is not shared — 2026-12-02
 
 GarageDoor_B Frame LOD2 (v1.2.166 defaults) stacked pairs of one-face shells
