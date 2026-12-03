@@ -1606,8 +1606,11 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.EndHorizontal();
 
             GUI.backgroundColor = new Color(.7f, .55f, .95f);
-            if (GUILayout.Button("Optimize Mesh (meshopt)", GUILayout.Height(22)))
+            if (GUILayout.Button(new GUIContent("Optimize Mesh (meshopt)",
+                    "Reorders and merges the vertices of the scene's copy of each mesh. " + OptimizeKeptInSceneNote), GUILayout.Height(22)))
                 FixMeshOptimize();
+            if (ctx.MeshEntries != null && ctx.MeshEntries.Any(e => e.include && FromModelFile(e)))
+                EditorGUILayout.LabelField(OptimizeKeptInSceneNote, EditorStyles.wordWrappedMiniLabel);
 
             GUI.backgroundColor = bgc;
         }
@@ -1974,7 +1977,7 @@ namespace SashaRX.UnityMeshLab
             if (ctx.LodGroup == null || ctx.MeshEntries == null) return;
 
             using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Optimize Mesh");
-            int touched = 0;
+            int touched = 0, fromModelFile = 0;
             foreach (var e in ctx.MeshEntries)
             {
                 if (!e.include) continue;
@@ -1984,6 +1987,7 @@ namespace SashaRX.UnityMeshLab
                 if (result.ok)
                 {
                     touched++;
+                    if (FromModelFile(e)) fromModelFile++;
                     UvtLog.Info($"[Cleanup] Optimized {mesh.name}: {result.originalVertexCount} → {result.optimizedVertexCount} verts");
                 }
                 else if (!string.IsNullOrEmpty(result.error))
@@ -1992,7 +1996,23 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             UvtLog.Info($"Optimize Mesh: {touched} mesh(es).");
+            if (fromModelFile > 0)
+                UvtLog.Warn($"[Cleanup] Optimize Mesh changed {fromModelFile} mesh(es) of a model file in the scene only. {OptimizeKeptInSceneNote}");
             requestRepaint?.Invoke();
+        }
+
+        // A save of a model file writes its channels, not the vertex order and merged vertices
+        // Optimize Mesh makes: the scene keeps the result, the file keeps its own vertices.
+        const string OptimizeKeptInSceneNote = "Saving the FBX does not keep it: the file keeps its own vertices, and the "
+            + "renderer shows them again after the save. Optimize Mesh in the model's import settings does this on import.";
+
+        /// <summary>Whether an entry's mesh is imported from a model file (an FBX), whose save keeps its own vertices.</summary>
+        internal static bool FromModelFile(MeshEntry entry)
+        {
+            var imported = entry?.fbxMesh;
+            if (imported == null) return false;
+            string path = AssetDatabase.GetAssetPath(imported);
+            return !string.IsNullOrEmpty(path) && AssetImporter.GetAtPath(path) is ModelImporter;
         }
 
         void FixMeshStripUvs()
