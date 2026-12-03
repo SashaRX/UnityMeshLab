@@ -242,7 +242,11 @@ namespace SashaRX.UnityMeshLab
         /// than twice that: the scale is at most twice the least of the edges' scales, so one
         /// stretched edge (a spike out of a round shell) is held too. An edge far shorter in 3D
         /// than the shell's others (under a thousandth of the median: a face collapsed to a
-        /// point) is not measured, or a degenerate face would shrink its whole shell. There
+        /// point) is not measured, or a degenerate face would shrink its whole shell. An edge
+        /// under a hundredth of the shell's longest may end as long as that hundredth, not only
+        /// twice its own length: a 0.05 mm edge of a bevel 1.4 m long, drawn seven times too
+        /// long in UV0, held the whole bevel at a 25th of its size, 600 times under the
+        /// density, and the LOD faces on it had no lightmap area to take. There
         /// is no lower bound from the edges: the area already gives the density, and an edge
         /// bound above it would grow the shell past the coverage budget (a triangle with long
         /// edges and no width).
@@ -254,6 +258,10 @@ namespace SashaRX.UnityMeshLab
         /// alike and reaches the density, past any fixed clamp. The fixed clamp is kept only for
         /// a shell with no edge to measure.
         /// </summary>
+        /// <summary>The part of a shell's longest edge under which an edge is too short to
+        /// hold the shell's scale: it may end this long in UV whatever its own length.</summary>
+        const double NegligibleEdge = 0.01;
+
         internal static void ShellScaleRange(UvShell shell, float[] uvFlat, int[] tris, Vector3[] positions,
             double densityTarget, float scaleMin, float scaleMax, out float lo, out float hi)
         {
@@ -265,10 +273,17 @@ namespace SashaRX.UnityMeshLab
             var sorted = new List<double>(lengths);
             sorted.Sort();
             double shortest = sorted[sorted.Count / 2] * 1e-3;
+            double negligible = sorted[sorted.Count - 1] * NegligibleEdge;
             double least = double.MaxValue;
             for (int i = 0; i < ratios.Count; i++)
-                if (lengths[i] >= shortest && ratios[i] < least) least = ratios[i];
-            double upper = least * Math.Sqrt(densityTarget) * 2.0;
+            {
+                if (lengths[i] < shortest) continue;
+                // ratios[i] is length / UV length: the edge may end twice its own length, or
+                // the negligible length when that is longer.
+                double allowed = Math.Max(lengths[i] * 2.0, negligible) / lengths[i] * ratios[i];
+                if (allowed < least) least = allowed;
+            }
+            double upper = least * Math.Sqrt(densityTarget);
             if (!(upper > 0) || double.IsInfinity(upper)) return;
             hi = (float)Math.Min(upper, float.MaxValue);
             lo = 1e-30f;
