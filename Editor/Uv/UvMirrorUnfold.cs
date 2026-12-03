@@ -8,6 +8,14 @@
 // own mirrored neighbours next (four quadrants become one island). Nothing is joined where the
 // unfolded half would lie over the other, or where the edges two groups share do not fit one rigid move.
 // Only the repack's work copy changes: UV0 as authored comes back after the pack.
+//
+// Sew cut pieces: a wall cut into pieces for a texture atlas (no tiling) has every piece on the same part of
+// the texture, each its own shell, and the lightmap gets a seam at every cut. Two shells that meet along an
+// edge of the model in one plane on different UV0 are laid side by side the same way: one is moved (turned
+// over when it is mirrored) so the edge lies on its other side. Their vertices at the cut differ in UV0, so
+// they stay two in the mesh: the pack reads a welded copy and its lightmap UVs go back to the mesh as it was
+// (TakeLightmap), both vertices of a cut on one lightmap point. Shells of one hand on the same UV0 across an
+// edge were cut apart on purpose (junction cuts, Symmetry Split) and stay apart.
 
 using System;
 using System.Collections.Generic;
@@ -25,6 +33,16 @@ namespace SashaRX.UnityMeshLab
         /// <summary>How far an edge shared by two groups may miss after the move, as a share of the moved group's UV diagonal.</summary>
         const double SeamTolerance = 1e-4;
 
+        /// <summary>Which shells are joined.</summary>
+        [Flags]
+        internal enum Joins
+        {
+            /// <summary>Halves of opposite hand on the same UV0 along the edge: a mirror line.</summary>
+            Mirrored = 1,
+            /// <summary>Pieces on different UV0 along the edge: a surface cut apart for a texture atlas.</summary>
+            Cut = 2,
+        }
+
         internal sealed class Plan
         {
             /// <summary>Per vertex: its UV with the mirrored halves unfolded.</summary>
@@ -40,6 +58,11 @@ namespace SashaRX.UnityMeshLab
         {
             internal Mesh mesh;
             internal Vector2[] uv;
+            /// <summary>
+            /// Per vertex of the source, its vertex in <see cref="mesh"/>, when the copy only stands in for the
+            /// source during the pack (cut pieces: <see cref="TakeLightmap"/>); null when the copy replaces it.
+            /// </summary>
+            internal int[] vertex;
         }
 
         struct Seam
@@ -58,10 +81,10 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Which shells are turned over and joined. <paramref name="sameVertex"/>: two vertices at one
-        /// position carry the same data in every channel, so one can stand for both.
+        /// position carry the same data in every channel but UV0, so one can stand for both where their UV0 agree.
         /// </summary>
         internal static Plan Find(Vector3[] positions, Vector2[] uv, int[] triangles, Func<int, int, bool> sameVertex,
-            CancellationToken token = default)
+            Joins joins = Joins.Mirrored, CancellationToken token = default)
         {
             int faceCount = triangles.Length / 3;
             var plan = new Plan { uv = (Vector2[])uv.Clone(), vertex = Enumerable.Range(0, uv.Length).ToArray() };
@@ -75,7 +98,7 @@ namespace SashaRX.UnityMeshLab
             plan.shells = groups.Count;
             if (groups.Count < 2)
                 return plan;
-            var seams = Seams(positions, uv, triangles, shells, groups, sameVertex, token);
+            var seams = Seams(positions, uv, triangles, shells, groups, sameVertex, joins, token);
             if (seams.Count == 0)
                 return plan;
 
@@ -188,9 +211,9 @@ namespace SashaRX.UnityMeshLab
         static double Area(Vector2 a, Vector2 b, Vector2 c) =>
             ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)c.x - a.x) * ((double)b.y - a.y);
 
-        // The edges two shells of opposite hand share in one plane, on the same vertices; the longest first.
+        // The edges two shells share in one plane that the joins asked for cover; the longest first.
         static List<Seam> Seams(Vector3[] positions, Vector2[] uv, int[] triangles, DisjointSet shells,
-            Dictionary<int, Group> groups, Func<int, int, bool> sameVertex, CancellationToken token)
+            Dictionary<int, Group> groups, Func<int, int, bool> sameVertex, Joins joins, CancellationToken token)
         {
             var normals = MeshGeometry.FaceNormals(positions, triangles);
             var uses = EdgeUses(positions, triangles);
@@ -204,11 +227,16 @@ namespace SashaRX.UnityMeshLab
                 var (fa, a0, a1) = list[0];
                 var (fb, b0, b1) = list[1];
                 int ra = shells.Find(a0), rb = shells.Find(b0);
-                if (ra == rb || groups[ra].sign * groups[rb].sign != -1)
+                int hands = groups[ra].sign * groups[rb].sign;
+                if (ra == rb || hands == 0 || Vector3.Dot(normals[fa], normals[fb]) < cosine)
                     continue;
-                if (Vector3.Dot(normals[fa], normals[fb]) < cosine || !sameVertex(a0, b0) || !sameVertex(a1, b1))
-                    continue;
-                if (!uv[a0].Equals(uv[b0]) || !uv[a1].Equals(uv[b1]))
+                bool sameUv = uv[a0].Equals(uv[b0]) && uv[a1].Equals(uv[b1]);
+                // A mirror line: the two halves become one vertex there, so the vertices must be the same.
+                // A cut: the pieces lie elsewhere in UV0 and their vertices stay two, whatever they carry.
+                bool wanted = sameUv
+                    ? hands < 0 && (joins & Joins.Mirrored) != 0 && sameVertex(a0, b0) && sameVertex(a1, b1)
+                    : (joins & Joins.Cut) != 0;
+                if (!wanted)
                     continue;
                 seams.Add(new Seam { a0 = a0, a1 = a1, b0 = b0, b1 = b1, length = Vector3.Distance(positions[a0], positions[a1]) });
             }
@@ -315,11 +343,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// A copy of <paramref name="source"/> with its mirrored halves welded along the edges they
-        /// are joined at, and the UV0 the repack packs it from, in the metric given; null when
-        /// nothing is joined. The copy's own UV0 is the source's.
+        /// A copy of <paramref name="source"/> with the shells <paramref name="joins"/> asks for welded along
+        /// the edges they are joined at, and the UV0 the repack packs it from, in the metric given; null when
+        /// nothing is joined. The copy's own UV0 is the source's (at a cut, one of the two).
         /// </summary>
-        internal static Unfolded CopyForRepack(Mesh source, Vector2 metric, CancellationToken token = default)
+        internal static Unfolded CopyForRepack(Mesh source, Vector2 metric, Joins joins = Joins.Mirrored, CancellationToken token = default)
         {
             // A skinned mesh's vertices are not compared by their weights here, and a one-component UV0 has no layout to unfold.
             if (MeshAccess.IsDeformed(source) || source.GetVertexAttributeDimension(UnityEngine.Rendering.VertexAttribute.TexCoord0) < 2)
@@ -331,7 +359,7 @@ namespace SashaRX.UnityMeshLab
             if (uv.Length != source.vertexCount)
                 return null;
             var triangles = source.triangles;
-            var plan = Find(source.vertices, uv, triangles, SameVertex(source), token);
+            var plan = Find(source.vertices, uv, triangles, SameVertex(source), joins, token);
             if (plan.joined == 0)
                 return null;
             var welded = triangles.Select(v => plan.vertex[v]).ToArray();
@@ -341,15 +369,47 @@ namespace SashaRX.UnityMeshLab
             var unfolded = new Vector2[copy.vertexCount];
             for (int i = 0; i < corners.Length; ++i)
                 unfolded[corners[i]] = plan.uv[welded[i]];
+            // Vertices welded across a cut differ in UV0: the source keeps them, the copy only carries the pack.
+            int[] vertex = null;
+            if ((joins & Joins.Cut) != 0)
+            {
+                vertex = Enumerable.Repeat(-1, source.vertexCount).ToArray();
+                for (int i = 0; i < corners.Length; ++i)
+                    vertex[triangles[i]] = corners[i];
+            }
             string left = plan.overlapping + plan.misfit == 0 ? ""
                 : $"; {plan.overlapping + plan.misfit} pair(s) left apart ({plan.overlapping} would overlap, {plan.misfit} do not fit one move)";
-            UvtLog.Info(UvtLog.Category.Repack,
-                $"[MirrorUnfold] '{source.name}': {plan.joined} mirrored shell(s) unfolded across the edge they share in one plane: "
-                + $"{plan.shells} → {plan.shells - plan.joined} shells{left}. UV0 as authored is kept.");
-            return new Unfolded { mesh = copy, uv = unfolded };
+            UvtLog.Info(UvtLog.Category.Repack, (joins & Joins.Cut) != 0
+                ? $"[SewCuts] '{source.name}': {plan.joined} shell(s) laid against the neighbour they share an edge with in one plane: "
+                    + $"{plan.shells} → {plan.shells - plan.joined} shells{left}. UV0 and the mesh's vertices are kept."
+                : $"[MirrorUnfold] '{source.name}': {plan.joined} mirrored shell(s) unfolded across the edge they share in one plane: "
+                    + $"{plan.shells} → {plan.shells - plan.joined} shells{left}. UV0 as authored is kept.");
+            return new Unfolded { mesh = copy, uv = unfolded, vertex = vertex };
         }
 
-        // Whether two vertices carry the same data in every channel but the lightmap's, which the repack writes.
+        /// <summary>
+        /// The lightmap UVs packed on the welded copy, written to the mesh it stood in for: each vertex takes
+        /// its copy's, so the two vertices of a cut lie on one lightmap point.
+        /// </summary>
+        internal static void TakeLightmap(Mesh source, Mesh packed, int[] vertex)
+        {
+            var from = new List<Vector2>();
+            packed.GetUVs(1, from);
+            if (from.Count != packed.vertexCount)
+                throw new InvalidOperationException($"'{packed.name}' has no packed lightmap UVs to take.");
+            source.SetUVs(1, Lightmap(from, vertex));
+        }
+
+        internal static List<Vector2> Lightmap(IReadOnlyList<Vector2> packed, int[] vertex)
+        {
+            var uv = new List<Vector2>(vertex.Length);
+            foreach (int v in vertex)
+                uv.Add(v < 0 ? Vector2.zero : packed[v]);
+            return uv;
+        }
+
+        // Whether two vertices carry the same data in every channel but UV0, compared where it matters, and the
+        // lightmap's, which the repack writes.
         static Func<int, int, bool> SameVertex(Mesh mesh)
         {
             var normals = mesh.normals;
@@ -358,7 +418,7 @@ namespace SashaRX.UnityMeshLab
             var channels = new List<List<Vector4>>();
             for (int channel = 0; channel < 8; ++channel)
             {
-                if (channel == 1)
+                if (channel < 2)
                     continue;
                 var values = new List<Vector4>();
                 mesh.GetUVs(channel, values);

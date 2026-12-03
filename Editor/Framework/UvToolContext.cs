@@ -131,6 +131,8 @@ namespace SashaRX.UnityMeshLab
         public bool CutNarrowUvJunctions;
         /// <summary>Repack: the mirrored halves of a flat surface are unfolded into one island (<see cref="UvMirrorUnfold"/>).</summary>
         public bool UnfoldMirroredUvShells;
+        /// <summary>Repack: the pieces a flat surface was cut into for a texture atlas are packed as one island (<see cref="UvMirrorUnfold.Joins.Cut"/>).</summary>
+        public bool SewCutUvShells;
 
         internal bool CaptureNextTransfer;
         internal TransferCaseCapture DiagnosticCapture;

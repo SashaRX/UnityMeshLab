@@ -1,0 +1,136 @@
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    /// <summary>
+    /// A flat surface cut into pieces for a texture atlas (every piece on the same part of the
+    /// texture, each its own shell) becomes one island for the repack.
+    /// </summary>
+    public class UvCutSewTests
+    {
+        const UvMirrorUnfold.Joins Cut = UvMirrorUnfold.Joins.Cut;
+
+        // A wall of quads side by side along X, each on [0,1]² in UV0 with vertices of its own.
+        // Piece p has vertices p*4 .. p*4+3: near-left, near-right, far-right, far-left.
+        static void Wall(int pieces, out Vector3[] positions, out Vector2[] uv, out int[] triangles)
+        {
+            positions = new Vector3[pieces * 4];
+            uv = new Vector2[pieces * 4];
+            triangles = new int[pieces * 6];
+            int[] quad = { 0, 2, 1, 0, 3, 2 };
+            for (int p = 0; p < pieces; ++p)
+            {
+                for (int k = 0; k < 4; ++k)
+                {
+                    int cx = k == 1 || k == 2 ? 1 : 0, cz = k >= 2 ? 1 : 0;
+                    positions[p * 4 + k] = new Vector3(p + cx, 0, cz);
+                    uv[p * 4 + k] = new Vector2(cx, cz);
+                }
+                for (int i = 0; i < 6; ++i)
+                    triangles[p * 6 + i] = p * 4 + quad[i];
+            }
+        }
+
+        static void AssertNear(Vector2 expected, Vector2 actual) =>
+            Assert.Less((expected - actual).magnitude, 1e-5f, $"expected {expected}, got {actual}");
+
+        [Test]
+        public void APieceIsLaidNextToTheOneItWasCutFrom()
+        {
+            Wall(2, out var positions, out var uv, out var triangles);
+            // Vertices that differ in everything still join: they stay two in the mesh.
+            var plan = UvMirrorUnfold.Find(positions, uv, triangles, (a, b) => false, Cut);
+            Assert.AreEqual(2, plan.shells);
+            Assert.AreEqual(1, plan.joined);
+            // The second piece moves one tile along u; the first stays.
+            AssertNear(new Vector2(0, 0), plan.uv[0]);
+            AssertNear(new Vector2(1, 0), plan.uv[4]);
+            AssertNear(new Vector2(2, 0), plan.uv[5]);
+            AssertNear(new Vector2(2, 1), plan.uv[6]);
+            AssertNear(new Vector2(1, 1), plan.uv[7]);
+            // The cut's vertices are one for the pack.
+            Assert.AreEqual(1, plan.vertex[4]);
+            Assert.AreEqual(2, plan.vertex[7]);
+        }
+
+        [Test]
+        public void PiecesAreNotJoinedUnlessAskedFor()
+        {
+            Wall(2, out var positions, out var uv, out var triangles);
+            var plan = UvMirrorUnfold.Find(positions, uv, triangles, (a, b) => true);
+            Assert.AreEqual(0, plan.joined);
+        }
+
+        [Test]
+        public void ARowOfPiecesBecomesOneIsland()
+        {
+            Wall(4, out var positions, out var uv, out var triangles);
+            var plan = UvMirrorUnfold.Find(positions, uv, triangles, (a, b) => true, Cut);
+            Assert.AreEqual(3, plan.joined);
+            var size = new Vector2(plan.uv.Max(p => p.x) - plan.uv.Min(p => p.x), plan.uv.Max(p => p.y) - plan.uv.Min(p => p.y));
+            AssertNear(new Vector2(4, 1), size);
+            // Every vertex lies where the wall has it, up to one move of the whole island.
+            var offset = plan.uv[0] - new Vector2(positions[0].x, positions[0].z);
+            for (int v = 0; v < uv.Length; ++v)
+                AssertNear(new Vector2(positions[v].x, positions[v].z) + offset, plan.uv[v]);
+        }
+
+        [Test]
+        public void APieceMirroredInTheAtlasIsTurnedOver()
+        {
+            Wall(2, out var positions, out var uv, out var triangles);
+            // The second piece runs the other way along u, and its edge at the cut is at u = 0.3 of another strip.
+            for (int v = 4; v < 8; ++v)
+                uv[v] = new Vector2(1.3f - uv[v].x, uv[v].y + 2f);
+            var plan = UvMirrorUnfold.Find(positions, uv, triangles, (a, b) => true, Cut);
+            Assert.AreEqual(1, plan.joined);
+            AssertNear(new Vector2(1, 0), plan.uv[4]);
+            AssertNear(new Vector2(2, 0), plan.uv[5]);
+            AssertNear(new Vector2(2, 1), plan.uv[6]);
+        }
+
+        [Test]
+        public void PiecesOfAnotherTexelDensityStayApart()
+        {
+            Wall(2, out var positions, out var uv, out var triangles);
+            for (int v = 4; v < 8; ++v)
+                uv[v] *= 0.5f;
+            var plan = UvMirrorUnfold.Find(positions, uv, triangles, (a, b) => true, Cut);
+            Assert.AreEqual(0, plan.joined);
+            Assert.AreEqual(1, plan.misfit);
+        }
+
+        [Test]
+        public void ACutMadeOnPurposeStaysACut()
+        {
+            // The second piece continues the first in UV0 on vertices of its own: a junction cut or a symmetry split.
+            Wall(2, out var positions, out var uv, out var triangles);
+            for (int v = 4; v < 8; ++v)
+                uv[v].x += 1f;
+            var plan = UvMirrorUnfold.Find(positions, uv, triangles, (a, b) => true, Cut);
+            Assert.AreEqual(0, plan.joined);
+        }
+
+        [Test]
+        public void PiecesAroundACornerStayApart()
+        {
+            Wall(2, out var positions, out var uv, out var triangles);
+            positions[5] = new Vector3(1, 1, 0);
+            positions[6] = new Vector3(1, 1, 1);
+            var plan = UvMirrorUnfold.Find(positions, uv, triangles, (a, b) => true, Cut);
+            Assert.AreEqual(0, plan.joined);
+        }
+
+        [Test]
+        public void TheMeshTakesTheLightmapOfItsWeldedCopy()
+        {
+            // Vertices 1 and 2 of the mesh are one vertex of the copy; vertex 3 is used by no face.
+            var packed = new List<Vector2> { new Vector2(0.1f, 0.2f), new Vector2(0.3f, 0.4f) };
+            var uv = UvMirrorUnfold.Lightmap(packed, new[] { 0, 1, 1, -1 });
+            Assert.AreEqual(new[] { packed[0], packed[1], packed[1], Vector2.zero }, uv.ToArray());
+        }
+    }
+}
