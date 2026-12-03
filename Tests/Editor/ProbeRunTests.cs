@@ -209,13 +209,15 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // A moving door in a room's doorway, its collider and all: its probe stands at its centre, inside it, kept by every
         // check, filed under the room; the room's own probes are as without it. One outside every room is not the rooms'.
-        [Test]
-        public void AMovingObjectInARoomGetsAProbeAtItsCentre()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AMovingObjectInARoomGetsAProbeAtItsCentre(bool excludeChild)
         {
             var scene = Spawn(ProbeTestGeometry.Rooms(World));
             var door = MovingCube("Door_Test", World.MultiplyPoint3x4(new Vector3(1.95f, 1.05f, 3.1f)), new Vector3(.9f, 2.1f, .05f));
             MovingCube("Far_Test", World.MultiplyPoint3x4(new Vector3(40f, 1f, 40f)), Vector3.one);
             var rules = new ProbeSceneRules { centreComponents = new List<string> { nameof(AudioSource) } };
+            rules = WithExcludedMovingChild(rules, door, excludeChild);
             using (var run = new ProbeRun(scene, rules, Settings(), new[] { "Area_A" }, Lightmapping.Tetrahedralize))
             {
                 Pump(run);
@@ -224,6 +226,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 var centres = run.Result.Accepted.Where(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre).ToList();
                 Assert.AreEqual(1, centres.Count);
                 Assert.AreEqual(0f, (centres[0].position - door.position).magnitude, 1e-3f);
+                Assert.AreEqual(centres[0].position, door.GetComponent<BoxCollider>().ClosestPoint(centres[0].position));
                 Assert.AreEqual("Area_A", centres[0].zone);
                 Assert.IsTrue(run.Result.Layout.Notes.Any(note => note.StartsWith("Moving objects: 1")));
                 // In the door's collider and mesh on purpose: the draft's checks leave it be.
@@ -236,14 +239,16 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // On the street a moving object's probe is the open space's, fixed: the clearance and the budget leave it; one in a
         // room's box is the room's.
-        [Test]
-        public void AMovingObjectOnTheStreetGetsAProbeAtItsCentreInTheOpenSpace()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AMovingObjectOnTheStreetGetsAProbeAtItsCentreInTheOpenSpace(bool excludeChild)
         {
             OpenGround(out var hut);
             var origin = World.MultiplyPoint3x4(Vector3.zero);
             var kiosk = MovingCube("Kiosk_Test", origin + new Vector3(6f, 1f, 6f), new Vector3(1f, 2f, 1f));
             MovingCube("Inside_Test", hut.center, Vector3.one);
             var rules = new ProbeSceneRules { centreComponents = new List<string> { nameof(AudioSource) } };
+            rules = WithExcludedMovingChild(rules, kiosk, excludeChild);
             var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
             using (var run = ProbeRun.Outdoor(scene, rules, new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
             {
@@ -253,9 +258,24 @@ namespace SashaRX.UnityMeshLab.Tests
                 var centres = run.Result.Accepted.Where(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre).ToList();
                 Assert.AreEqual(1, centres.Count, string.Join("; ", centres.Select(centre => centre.reason)));
                 Assert.AreEqual(0f, (centres[0].position - kiosk.position).magnitude, 1e-3f);
+                Assert.AreEqual(centres[0].position, kiosk.GetComponent<BoxCollider>().ClosestPoint(centres[0].position));
                 Assert.IsTrue(string.IsNullOrEmpty(centres[0].zone));
                 Assert.IsTrue(ProbeDraft.OfOpenSpace(centres[0].purpose, centres[0].zone));
             }
+        }
+
+        private static ProbeSceneRules WithExcludedMovingChild(ProbeSceneRules rules, Transform owner, bool excludeChild)
+        {
+            if (!excludeChild)
+                return rules;
+            var child = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            child.name = "ExcludedMovingChild_Test";
+            child.transform.SetParent(owner, true);
+            child.transform.position = owner.position + Vector3.right * 10f;
+            var areas = new ProbeAreaScope();
+            areas.Excluded.Add(child.transform);
+            Physics.SyncTransforms();
+            return rules.WithAreas(areas);
         }
 
         private Transform MovingCube(string name, Vector3 at, Vector3 size)

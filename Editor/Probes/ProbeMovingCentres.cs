@@ -46,7 +46,10 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!renderer.enabled || !ProbeRun.UsesSpatialProbes(renderer.lightProbeUsage) || ProbeRun.Baked(renderer))
                     continue;
-                var owner = OwnerOf(renderer.transform);
+                var transform = renderer.transform;
+                if (reference != null && transform.IsChildOf(reference) || rules.IsIgnored(transform))
+                    continue;
+                var owner = OwnerOf(transform);
                 if (owner == null)
                     continue;
                 var bounds = renderer.bounds;
@@ -60,8 +63,6 @@ namespace SashaRX.UnityMeshLab
             var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), spacing);
             foreach (var owner in all.Where(boxes.ContainsKey))
             {
-                if (reference != null && owner.IsChildOf(reference) || rules.IsIgnored(owner))
-                    continue;
                 var box = boxes[owner];
                 float size = Mathf.Max(box.size.x, box.size.y, box.size.z);
                 if (size > MaxSize)
