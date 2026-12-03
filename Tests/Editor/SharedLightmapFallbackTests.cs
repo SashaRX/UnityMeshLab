@@ -5,6 +5,39 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
+    /// <summary>The fallback's searches on plain arrays, needing no mesh.</summary>
+    public class SharedLightmapAcrossChartsTests
+    {
+        /// <summary>
+        /// Two LOD0 charts with a gap between them in UV2. A face with an edge from one chart to
+        /// the other, far longer in UV2 than its 3D length takes, is drawn across the gap; a face
+        /// on one chart is not, however stretched, nor is one whose edge across is not stretched.
+        /// </summary>
+        [Test]
+        public void AFaceStretchedFromOneChartToAnotherIsFound()
+        {
+            var quad = new[] {Vector3.zero, Vector3.right, new Vector3(1, 1), Vector3.up};
+            var uv = new[] {Vector2.zero, Vector2.right, Vector2.one, Vector2.up};
+            var indices = new[] {0, 1, 2, 0, 2, 3};
+            var surface = new SharedLightmapFallback.Surface(
+                quad.Concat(quad.Select(p => p + Vector3.right * 3)).ToArray(),
+                indices.Concat(indices.Select(i => i + 4)).ToArray(),
+                uv.Select(p => p * .4f + Vector2.one * .05f)
+                    .Concat(uv.Select(p => Vector2.Scale(p, new Vector2(.4f, .2f)) + new Vector2(.55f, .05f))).ToArray(),
+                uv.Concat(uv.Select(p => p + Vector2.right * 3)).ToArray());
+            Assert.That(surface.Density, Is.EqualTo(Mathf.Sqrt(.12f)).Within(1e-5));
+
+            var positions = new[] {
+                new Vector3(.9f, 0), new Vector3(1, 0), new Vector3(1, .1f),   // across the gap, stretched
+                new Vector3(0, 0), new Vector3(.1f, 0), new Vector3(.1f, .1f), // stretched on one chart
+                new Vector3(1, 0), new Vector3(3, 0), new Vector3(3, 1)};      // across the gap at the charts' own density
+            var across = new[] {new Vector2(.45f, .05f), new Vector2(.55f, .05f), new Vector2(.55f, .25f)};
+            var uv2 = across.Concat(new[] {new Vector2(.05f, .05f), new Vector2(.45f, .05f), new Vector2(.45f, .45f)}).Concat(across).ToArray();
+            CollectionAssert.AreEqual(new[] {0},
+                SharedLightmapFallback.FacesAcrossCharts(Enumerable.Range(0, 9).ToArray(), positions, uv2, surface));
+        }
+    }
+
     public class SharedLightmapFallbackTests
     {
         Mesh source, target, output;

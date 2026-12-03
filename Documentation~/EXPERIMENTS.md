@@ -318,6 +318,18 @@ The entries below that refuse placements for new overlaps (#305, and
 "placing UV0-shifted LOD fragments by 3D") measure LODs that would bake
 apart; they still hold there.
 
+Faces across charts (same option, later): `Grandma_Cabinet_B_Panel_C` has
+LOD0 cut by junction cuts from 8 shells into 29 charts and LOD1 left at 8;
+one LOD1 shell of 22 faces was matched to several charts ("merged, all-source")
+and its faces between them were drawn across the atlas (overlaps 105, average
+stretch 33; the kept-face rescue refuses them for touching other faces). No
+shell is collapsed there, so the fallback did nothing. It now also takes every
+face with an edge whose ends lie on LOD0 charts, whose middle leaves them, and
+which is over twice as long in UV2 as its 3D length takes at the LOD0 density.
+Both conditions are needed: a simplified outline leaves its chart without being
+stretched, and a stretched edge on one chart is the chart's own distortion.
+Not run in Unity when written.
+
 Change, only with "LODs share the LOD0 lightmap" (Transfer stage, saved in
 the sidecar, off by default): after the donor-seam trial, every face with
 3D area of a target shell whose UV2 is under 1e-5 wide or high, or covers

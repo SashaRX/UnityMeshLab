@@ -2954,7 +2954,8 @@ namespace SashaRX.UnityMeshLab
 
             // Under a shared LOD0 lightmap a face reads the light of the LOD0 surface its UV2
             // lies on, so a shell collapsed to a point or a line reads one texel or one row.
-            // Its faces take the UV2 of the LOD0 surface under them, overlapping by design.
+            // Its faces take the UV2 of the LOD0 surface under them, overlapping by design; so do
+            // the faces stretched from one LOD0 chart to another.
             if (ctx.LodsShareLod0Lightmap)
             {
                 var fallback=new SharedLightmapFallback.Report();
@@ -2971,7 +2972,7 @@ namespace SashaRX.UnityMeshLab
                     // The reference records the rescue's corners, which the split no longer matches.
                     tgt.forwardUvReference=null;
                     tr=ReverseUvTransfer.DescribeForwardProjection(tgtMesh,srcMesh,placed.sources);
-                    // Only collapsed shells moved: the next LOD keeps this one's matches, and the
+                    // Only collapsed shells and faces across charts moved: the next LOD keeps this one's matches, and the
                     // published result keeps the matching's counters. Rejected shells now have UV2;
                     // those still unplaced count with the shells collapsed to a point.
                     tr.overlapHints=supersededResult.overlapHints;tr.matchHints=supersededResult.matchHints;
@@ -2984,7 +2985,7 @@ namespace SashaRX.UnityMeshLab
                         + $"{SharedLightmapFallback.CollapsedFaceCount(tgtMesh,tr.uv2)}, overlaps {finalQuality.overlapPairs} → {placedQuality.overlapPairs}.");
                     finalQuality=placedQuality;
                 }
-                else if (fallback.faces>0) UvtLog.Info($"[Transfer] '{tgt.renderer.name}': shared LOD0 lightmap: {fallback}.");
+                else if (fallback.faces>0 || fallback.across>0) UvtLog.Info($"[Transfer] '{tgt.renderer.name}': shared LOD0 lightmap: {fallback}.");
             }
 
             // Accumulate overlap hints for subsequent LODs
