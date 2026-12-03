@@ -459,7 +459,7 @@ namespace SashaRX.UnityMeshLab
                 "An object named as a zone under (or itself) an object with this name is the street, not a room: "
                 + "it is not offered as a room, and Open Space takes its ground."), "+ Container");
             DrawNames(rules.architectureContainers ?? (rules.architectureContainers = new List<string>()), new GUIContent("Shell Container",
-                "Renderers under an object with this name are the room's shell: walls, floors, ceilings. The rest is furniture."), "+ Container");
+                "Renderers on or under an object with this name are the room's shell: walls, floors, ceilings. The rest is furniture."), "+ Container");
             DrawNames(rules.objectContainers ?? (rules.objectContainers = new List<string>()), new GUIContent("Object Container",
                 "Each direct child of an object with this name is one object (a chair with all its parts). "
                 + "A renderer under none belongs to its scene root."), "+ Container");

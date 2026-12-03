@@ -16,7 +16,7 @@ namespace SashaRX.UnityMeshLab
         // An object named as a zone under (or itself) an object with one of these names is open ground, the street, not a room:
         // what lies under it is filed under no zone, and the open-space calculation takes it.
         public List<string> openGroundContainers = new List<string> { "OutdoorArea" };
-        // Renderers under an object with one of these names are the shell: walls, floors, ceilings.
+        // Renderers on or under an object with one of these names are the shell: walls, floors, ceilings.
         public List<string> architectureContainers = new List<string> { "StaticModules" };
         // A direct child of an object with one of these names is one object (a chair with its parts); elsewhere the scene root is.
         public List<string> objectContainers = new List<string> { "StaticModules", "StaticProps", "DynamicProps" };
@@ -120,10 +120,11 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
-        // Whether an object lies under an architecture container, looking no higher than stop (null: up to the scene root).
+        // Whether an object is an architecture container or lies under one, looking no higher than stop (null: up to the scene
+        // root). A container may hold its mesh itself: a garage's shell as one object of the zone (SM_GarageRoom_A_1_2).
         public bool IsArchitecture(Transform transform, Transform stop = null)
         {
-            for (var current = transform.parent; current != null && current != stop; current = current.parent)
+            for (var current = transform; current != null && current != stop; current = current.parent)
             {
                 if (Named(architectureContainers, current.name))
                     return true;
