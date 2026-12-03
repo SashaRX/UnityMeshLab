@@ -1759,7 +1759,7 @@ namespace SashaRX.UnityMeshLab
             var corners = SnapToVertices(CornerPositions(donor, tag, topology), donor.positions);
             return FbxCornerMatch.Match(topology.polygonSizes, corners, donor.positions, donor.faces, donor.faceSizes,
                 (c, v) => SignatureMatches(donor, tag, c, v),
-                (a, b) => SameWrittenValues(donor, a, b), tag.TriangleCorners());
+                (a, b) => SameWrittenValues(donor, a, b), tag.TriangleCorners(), WeldSnapTolerance);
         }
 
         // A weld keeps one of the vertices it merges, which may sit up to its tolerance (1e-5)

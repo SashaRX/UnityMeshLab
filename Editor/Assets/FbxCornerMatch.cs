@@ -144,16 +144,17 @@ namespace SashaRX.UnityMeshLab
         /// <param name="signatureMatches">(corner, vertex) → whether attributes the write leaves alone agree; null skips the check.</param>
         /// <param name="sameWrittenValues">(vertex, vertex) → whether two vertices carry the same values in every channel being written.</param>
         /// <param name="importedTriangles">Optional tagged-import triangle indices in FBX corner space, with Unity's imported winding.</param>
+        /// <param name="weldTolerance">How far a weld may have moved a corner's vertex; 0 pairs exact positions only.</param>
         internal static Result Match(int[] polygonSizes, float[] cornerPositions, float[] positions,
             int[] faceIndices, int[] faceSizes, Func<int, int, bool> signatureMatches, Func<int, int, bool> sameWrittenValues,
-            int[] importedTriangles = null)
+            int[] importedTriangles = null, float weldTolerance = 0f)
         {
             if (polygonSizes == null) throw new ArgumentNullException(nameof(polygonSizes));
             if (cornerPositions == null) throw new ArgumentNullException(nameof(cornerPositions));
             if (positions == null) throw new ArgumentNullException(nameof(positions));
             if (faceIndices == null || faceSizes == null) throw new ArgumentNullException(nameof(faceIndices));
             if (sameWrittenValues == null) throw new ArgumentNullException(nameof(sameWrittenValues));
-            return new Matcher(cornerPositions, positions, faceIndices, faceSizes, importedTriangles).Run(polygonSizes, signatureMatches, sameWrittenValues);
+            return new Matcher(cornerPositions, positions, faceIndices, faceSizes, importedTriangles, weldTolerance).Run(polygonSizes, signatureMatches, sameWrittenValues);
         }
 
         sealed class Matcher
@@ -173,12 +174,16 @@ namespace SashaRX.UnityMeshLab
             readonly List<int> distinct = new List<int>(4);
             readonly Dictionary<int, List<int>> importedFaces = new Dictionary<int, List<int>>();
             readonly int[] importedTriangles;
+            readonly float weldTolerance;
+            readonly List<int> bare = new List<int>(4);
             // Per polygon: how many polygons share its ring, and its place among them.
             int[] copyCount, copyRank;
 
             /// <summary>Indexes result faces and optional imported triangles without altering either input mesh.</summary>
-            public Matcher(float[] cornerPositions, float[] positions, int[] faceIndices, int[] faceSizes, int[] importedTriangles)
+            public Matcher(float[] cornerPositions, float[] positions, int[] faceIndices, int[] faceSizes, int[] importedTriangles,
+                float weldTolerance)
             {
+                this.weldTolerance = weldTolerance;
                 this.cornerPositions = cornerPositions;
                 this.positions = positions;
                 this.faceIndices = faceIndices;
@@ -366,8 +371,39 @@ namespace SashaRX.UnityMeshLab
                     if (orientation > 0) forward++;
                     else if (orientation < 0) backward++;
                 }
+                TakeWeldedCorners(start, size, nx, ny, nz);
                 if (forward == 0 && backward > 0) return -1;
                 return backward == 0 && forward > 0 ? 1 : 0;
+            }
+
+            // A weld across a sliver polygon joins the vertices of its two long sides while a
+            // neighbouring face keeps a vertex at the dropped position: that corner is not
+            // snapped, and no face of the polygon is at it any more. Such a corner takes the
+            // vertices of the polygon's own faces within the weld's reach.
+            void TakeWeldedCorners(int start, int size, double nx, double ny, double nz)
+            {
+                if (weldTolerance <= 0 || polygonFaces.Count == 0) return;
+                bare.Clear();
+                for (int c = start; c < start + size; c++)
+                    if (HasPosition(cornerPositions, c) && candidates[c] == null) bare.Add(c);
+                if (bare.Count == 0) return;
+                foreach (int face in polygonFaces)
+                {
+                    int orientation = Orientation(positions, faceIndices, faceStarts[face], faceSizes[face], nx, ny, nz);
+                    for (int j = 0; j < faceSizes[face]; j++)
+                    {
+                        int vertex = faceIndices[faceStarts[face] + j];
+                        foreach (int c in bare)
+                            if (Within(cornerPositions, c, positions, vertex, weldTolerance))
+                                (candidates[c] ??= new List<Candidate>(2)).Add(new Candidate(vertex, orientation, degenerateFaces[face]));
+                    }
+                }
+            }
+
+            static bool Within(float[] corners, int c, float[] vertices, int v, float reach)
+            {
+                double dx = corners[c * 3] - vertices[v * 3], dy = corners[c * 3 + 1] - vertices[v * 3 + 1], dz = corners[c * 3 + 2] - vertices[v * 3 + 2];
+                return dx * dx + dy * dy + dz * dz <= (double)reach * reach;
             }
 
             /// <summary>
