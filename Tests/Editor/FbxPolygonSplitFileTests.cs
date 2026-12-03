@@ -345,3 +345,33 @@ namespace SashaRX.UnityMeshLab.Tests
         }
     }
 }
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+    /// <summary>Which corners get a control point of their own for a nearby lightmap seam.</summary>
+    public class FbxUvPointIdentityTests
+    {
+        [Test]
+        public void ACornerOfADiscardedPolygonGetsNoPointOfItsOwn()
+        {
+            // Point 0 is used by three corners with three nearby UV values; the corners of the
+            // last two belong to polygons Unity's import discards.
+            var corners = new[] { 0, 1, 2, 0, 3, 4, 0, 5, 6 };
+            (double, double, double, double) Signature(int c) => c == 3 ? (0, 0, .001, 0) : c == 6 ? (0, 0, 0, .001) : (0, 0, 0, 0);
+            var discarded = new[] { false, false, false, true, true, true, true, true, true };
+
+            var all = FbxSourceDocument.PointUvGroups(corners, Signature);
+            Assert.AreEqual(3, all[0].Count);
+            var plan = FbxSourceDocument.SplitUvPointIdentities(7, corners, new HashSet<int> { 0 }, Signature);
+            Assert.AreEqual(9, plan.sources.Length, "without the mask each value gets a point");
+
+            var kept = FbxSourceDocument.PointUvGroups(corners, Signature, discarded);
+            Assert.AreEqual(1, kept[0].Count, "the discarded corners' values make no seam");
+            plan = FbxSourceDocument.SplitUvPointIdentities(7, corners, new HashSet<int> { 0 }, Signature, discarded);
+            Assert.AreEqual(7, plan.sources.Length);
+            CollectionAssert.AreEqual(corners, plan.corners);
+        }
+    }
+#endif
+}

@@ -282,18 +282,46 @@ namespace SashaRX.UnityMeshLab
             int primarySet = uvSet == 0 && sets.Count > 1 ? 1 : 0;
             var primary = FbxLayerChannels.ReadUv(sets[primarySet], topology);
             (double, double, double, double) Signature(int c) => (primary[c*2], primary[c*2+1], uv[c*2], uv[c*2+1]);
-            var groups = PointUvGroups(topology.cornerControlPoint, Signature);
+            // A corner of a polygon Unity's import discards has no vertex there: a point made
+            // for it alone comes back as an unused vertex and a weld candidate after every save.
+            var discarded = DiscardedCorners(mesh, topology);
+            var groups = PointUvGroups(topology.cornerControlPoint, Signature, discarded);
             // Unity can merge nearby UV values even with weld/compression off.
             // Distinct control-point identities preserve coordinates and seams.
             var split = groups.Where(g => HasNearbyUvSeam(g.Value)).Select(g => g.Key).ToHashSet();
-            return split.Count == 0 ? null : SplitUvPointIdentities(mesh.GetControlPointsCount(), topology.cornerControlPoint, split, Signature);
+            return split.Count == 0 ? null : SplitUvPointIdentities(mesh.GetControlPointsCount(), topology.cornerControlPoint, split, Signature, discarded);
         }
 
-        static Dictionary<int, HashSet<(double,double,double,double)>> PointUvGroups(int[] corners,
-            Func<int,(double,double,double,double)> signature)
+        // The corners of the polygons that cross themselves (MeshValidation.SelfIntersects).
+        static bool[] DiscardedCorners(FbxMesh mesh, FbxLayerChannels.Topology topology)
+        {
+            var discarded = new bool[topology.CornerCount];
+            var corners = new List<(double, double, double)>();
+            for (int c = 0; c < discarded.Length;)
+            {
+                int size = topology.polygonSizes[topology.cornerPolygon[c]];
+                if (size >= 5)
+                {
+                    corners.Clear();
+                    for (int k = 0; k < size; ++k)
+                    {
+                        var p = mesh.GetControlPointAt(topology.cornerControlPoint[c + k]);
+                        corners.Add((p.X, p.Y, p.Z));
+                    }
+                    if (MeshValidation.SelfIntersects(corners))
+                        for (int k = 0; k < size; ++k) discarded[c + k] = true;
+                }
+                c += Math.Max(1, size);
+            }
+            return discarded;
+        }
+
+        internal static Dictionary<int, HashSet<(double,double,double,double)>> PointUvGroups(int[] corners,
+            Func<int,(double,double,double,double)> signature, bool[] discarded = null)
         {
             var groups = new Dictionary<int, HashSet<(double,double,double,double)>>();
             for (int c = 0; c < corners.Length; ++c) {
+                if (discarded != null && discarded[c]) continue;
                 int point = corners[c];
                 if (!groups.TryGetValue(point, out var values)) {
                     values = new HashSet<(double,double,double,double)>(); groups.Add(point, values);
@@ -316,13 +344,14 @@ namespace SashaRX.UnityMeshLab
                 && Nearby(a.Item3,a.Item4,b.Item3,b.Item4)));
         }
 
-        static FbxUvPointSplit SplitUvPointIdentities(int oldCount, int[] original, HashSet<int> split,
-            Func<int,(double,double,double,double)> signature)
+        // A discarded corner takes no point of its own: it stays on the point it had.
+        internal static FbxUvPointSplit SplitUvPointIdentities(int oldCount, int[] original, HashSet<int> split,
+            Func<int,(double,double,double,double)> signature, bool[] discarded = null)
         {
             var sources = Enumerable.Range(0, oldCount).ToList(); var corners = (int[])original.Clone();
             var first = new HashSet<int>(); var assigned = new Dictionary<(int,(double,double,double,double)),int>();
             for (int c = 0; c < corners.Length; ++c) {
-                int point = corners[c]; if (!split.Contains(point)) continue;
+                int point = corners[c]; if (!split.Contains(point) || (discarded != null && discarded[c])) continue;
                 var key = (point, signature(c));
                 if (!assigned.TryGetValue(key, out int next)) {
                     next = first.Add(point) ? point : sources.Count;
