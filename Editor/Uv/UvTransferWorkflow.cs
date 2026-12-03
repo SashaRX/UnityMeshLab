@@ -1192,7 +1192,7 @@ namespace SashaRX.UnityMeshLab
         {
             ctx.CutNarrowUvJunctions = EditorGUILayout.ToggleLeft(
                 new GUIContent("Cut narrow UV junctions (experimental)",
-                    "Separate U/T/F/E/H/O/X/C branches and frame corners along paths of existing mesh edges before Repack or Reverse UV preparation. Requires a compactness improvement. Source UV0 and geometry are preserved."),
+                    "Separate U/T/F/E/H/O/X/C branches and frame corners along paths of existing mesh edges before Repack or Reverse UV preparation. Requires a compactness improvement. With mirrored halves unfolded or cut pieces sewn, the cuts are made in the joined islands. Source UV0 and geometry are preserved."),
                 ctx.CutNarrowUvJunctions);
             ctx.UnfoldMirroredUvShells = EditorGUILayout.ToggleLeft(
                 new GUIContent("Unfold mirrored halves (experimental)",
@@ -2426,7 +2426,7 @@ namespace SashaRX.UnityMeshLab
 
             var originalUv0 = new List<SourceTextureUvMetric.OriginalUv0>();
             // Per entry: the mesh a welded copy stands in for during the pack, and each of its vertices in that copy.
-            var standsFor = new (Mesh mesh, int[] vertex)[meshCopies.Count];
+            var standsFor = new Mesh[meshCopies.Count];
             RepackResult[] results;
             try {
                 try {
@@ -2442,31 +2442,30 @@ namespace SashaRX.UnityMeshLab
                             UnityEngine.Object.DestroyImmediate(meshCopies[i]);
                             meshCopies[i] = collapsed;
                         }
-                        if (ctx.CutNarrowUvJunctions)
+                        UvMirrorUnfold.Unfolded unfolded = null;
+                        var joins = (ctx.UnfoldMirroredUvShells ? UvMirrorUnfold.Joins.Mirrored : 0)
+                            | (ctx.SewCutUvShells ? UvMirrorUnfold.Joins.Cut : 0);
+                        var scale = ctx.CorrectSourceTextureAspect && !metric.conflictingAspects ? metric.uvScale : Vector2.one;
+                        if (joins != 0)
                         {
-                            var scale = ctx.CorrectSourceTextureAspect && !metric.conflictingAspects ? metric.uvScale : Vector2.one;
+                            // Narrow junctions are cut in the joined layout: sewn pieces show them only once they are one island.
+                            unfolded = UvMirrorUnfold.CopyForRepack(meshCopies[i], scale, joins, ctx.CutNarrowUvJunctions);
+                            if (unfolded != null)
+                            {
+                                // The mesh the copy stands in for waits for its lightmap; with mirror lines welded, that is the copy made so.
+                                if (unfolded.standsIn && !unfolded.kept) standsFor[i] = meshCopies[i];
+                                else UnityEngine.Object.DestroyImmediate(meshCopies[i]);
+                                if (unfolded.kept) standsFor[i] = unfolded.kept;
+                                meshCopies[i] = unfolded.mesh;
+                            }
+                        }
+                        if (unfolded == null && ctx.CutNarrowUvJunctions)
+                        {
                             var cut = UvJunctionCuts.CopyForRepack(meshCopies[i], scale);
                             if (cut)
                             {
                                 UnityEngine.Object.DestroyImmediate(meshCopies[i]);
                                 meshCopies[i] = cut;
-                            }
-                        }
-                        UvMirrorUnfold.Unfolded unfolded = null;
-                        var joins = (ctx.UnfoldMirroredUvShells ? UvMirrorUnfold.Joins.Mirrored : 0)
-                            | (ctx.SewCutUvShells ? UvMirrorUnfold.Joins.Cut : 0);
-                        if (joins != 0)
-                        {
-                            var scale = ctx.CorrectSourceTextureAspect && !metric.conflictingAspects ? metric.uvScale : Vector2.one;
-                            unfolded = UvMirrorUnfold.CopyForRepack(meshCopies[i], scale, joins);
-                            if (unfolded != null)
-                            {
-                                // Cut pieces keep their own vertices: the mesh waits for the copy's lightmap UVs.
-                                // With mirror lines welded as well, that mesh is the copy made with them welded.
-                                if (unfolded.vertex != null && !unfolded.kept) standsFor[i] = (meshCopies[i], unfolded.vertex);
-                                else UnityEngine.Object.DestroyImmediate(meshCopies[i]);
-                                if (unfolded.kept) standsFor[i] = (unfolded.kept, unfolded.vertex);
-                                meshCopies[i] = unfolded.mesh;
                             }
                         }
                         var saved = metric.PrepareTemporaryMesh(meshCopies[i], ctx.CorrectSourceTextureAspect);
@@ -2488,16 +2487,18 @@ namespace SashaRX.UnityMeshLab
                 // The lightmap packed on a welded copy goes to the mesh it stood in for, which is the result.
                 for (int i = 0; i < meshCopies.Count; ++i)
                 {
-                    if (!standsFor[i].mesh) continue;
-                    if (results[i].ok) UvMirrorUnfold.TakeLightmap(standsFor[i].mesh, meshCopies[i], standsFor[i].vertex);
+                    if (!standsFor[i]) continue;
+                    // A failed pack leaves the mesh as it was; the loop below drops it with its error.
+                    var taken = results[i].ok ? UvMirrorUnfold.TakeLightmap(standsFor[i], meshCopies[i]) : standsFor[i];
                     UnityEngine.Object.DestroyImmediate(meshCopies[i]);
-                    meshCopies[i] = standsFor[i].mesh;
-                    standsFor[i] = default;
+                    meshCopies[i] = taken;
+                    if (taken != standsFor[i]) UnityEngine.Object.DestroyImmediate(standsFor[i]);
+                    standsFor[i] = null;
                 }
             }
             catch {
                 foreach (var copy in meshCopies) if (copy) UnityEngine.Object.DestroyImmediate(copy);
-                foreach (var kept in standsFor) if (kept.mesh) UnityEngine.Object.DestroyImmediate(kept.mesh);
+                foreach (var kept in standsFor) if (kept) UnityEngine.Object.DestroyImmediate(kept);
                 throw;
             }
             uint packedResolution = 0;

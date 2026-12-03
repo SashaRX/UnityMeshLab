@@ -187,7 +187,15 @@ cuts, Symmetry Split) and stay apart; an edge split by a vertex on one side only
 not an edge the two share. The vertices at a cut differ in UV0, so they stay two:
 the pack runs on a welded copy and its lightmap UVs are written back to the mesh as
 it was, both vertices of a cut on one lightmap point. With both options on, a
-mirror line's vertices are welded in the mesh as before and only a cut's stay two. Index-based readers therefore
+mirror line's vertices are welded in the mesh as before and only a cut's stay two.
+
+With either option on, `Cut narrow UV junctions` runs after the joins, on the
+joined layout: a wall sewn from its pieces is a frame around a door only once it
+is one island, and the pieces alone have no junction to cut. The pack then runs on
+a copy with those cuts and the mesh takes its lightmap corner by corner
+(`UvMirrorUnfold.TakeLightmap`), so a vertex on a junction cut becomes two and the
+two vertices of a sewn cut share one lightmap point. Where nothing is joined the
+junctions are cut as before. Index-based readers therefore
 still see the pieces as separate UV2 shells that touch.
 
 `Unfold mirrored halves (experimental)` in Setup/Repack packs the mirrored halves
