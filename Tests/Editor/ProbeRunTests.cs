@@ -240,11 +240,13 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ColliderOnlyStreetStillClearsProbesBeforePublishing()
         {
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            bool hitTriggers = Physics.queriesHitTriggers;
+            var ground = new GameObject("Clearance test ground");
+            GameObject obstacle = null;
+            var scene = ground.scene;
             try
             {
-                var ground = new GameObject("Clearance test ground");
-                SceneManager.MoveGameObjectToScene(ground, scene);
+                Physics.queriesHitTriggers = true;
                 ground.transform.position = World.MultiplyPoint3x4(new Vector3(0f, -.5f, 0f));
                 ground.AddComponent<BoxCollider>().size = new Vector3(20f, 1f, 20f);
                 Physics.SyncTransforms();
@@ -257,8 +259,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsNotEmpty(before.Result.Accepted);
                 var from = before.Result.Accepted.First().position;
 
-                var obstacle = new GameObject("Clearance test trigger");
-                SceneManager.MoveGameObjectToScene(obstacle, scene);
+                obstacle = new GameObject("Clearance test trigger");
                 obstacle.transform.position = from;
                 var box = obstacle.AddComponent<BoxCollider>();
                 box.isTrigger = true;
@@ -270,11 +271,12 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsNotEmpty(after.Result.Accepted);
                 Assert.IsEmpty(after.Result.Layout.Points);
                 Assert.IsTrue(after.Result.Layout.Notes.Any(note => note.Contains("moved out")));
-                Assert.IsTrue(after.Result.Accepted.All(probe => Vector3.Distance(box.ClosestPoint(probe.position), probe.position) > .05f));
-            }
+                Assert.IsTrue(after.Result.Accepted.All(probe => Vector3.Distance(box.ClosestPoint(probe.position), probe.position) > .05f));            }
             finally
             {
-                EditorSceneManager.CloseScene(scene, true);
+                Physics.queriesHitTriggers = hitTriggers;
+                Object.DestroyImmediate(obstacle);
+                Object.DestroyImmediate(ground);
             }
         }
 

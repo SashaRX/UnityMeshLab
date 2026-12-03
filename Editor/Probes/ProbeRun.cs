@@ -641,13 +641,19 @@ namespace SashaRX.UnityMeshLab
                 report.Notes.Add(kinds);
         }
 
+        // Whether a probe touches a collider: the clearance's test and the final check of a written group are this one query,
+        // Physics.CheckSphere(point, ClearanceRadius) in the scene's own physics world: the default raycast layers (an effect's
+        // or a zone's volume on Ignore Raycast is no wall) and triggers as the project's Physics settings have them.
+        internal const float ClearanceRadius = .05f;
+        internal const int ClearanceLayers = Physics.DefaultRaycastLayers;
+
         // A single hit is sufficient. Reuse the slot for every query in this calculation.
         internal static Func<Vector3, bool> ColliderTest(Scene scene)
         {
             Physics.SyncTransforms();
             var physics = scene.GetPhysicsScene();
             var hit = new Collider[1];
-            return point => physics.OverlapSphere(point, .05f, hit, Physics.AllLayers, QueryTriggerInteraction.Collide) > 0;
+            return point => physics.OverlapSphere(point, ClearanceRadius, hit, ClearanceLayers, QueryTriggerInteraction.UseGlobal) > 0;
         }
 
         // Off and CustomProvided (its own SH) take nothing from the scene's probes.
@@ -806,7 +812,7 @@ namespace SashaRX.UnityMeshLab
         private static string ClearanceNote(ProbeOutdoorOptimizer optimizer)
         {
             return optimizer.Cleared + optimizer.ClearedOut > 0
-                ? $" In a collider (a 5 cm sphere, triggers included): {optimizer.Cleared} moved out, {optimizer.ClearedOut} with no free place near taken out."
+                ? $" In a collider (a 5 cm sphere on the default raycast layers, as the check of a written group): {optimizer.Cleared} moved out, {optimizer.ClearedOut} with no free place near taken out."
                 : "";
         }
 

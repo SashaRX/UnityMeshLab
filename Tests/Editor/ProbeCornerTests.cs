@@ -268,26 +268,25 @@ namespace SashaRX.UnityMeshLab.Tests
             return ProbeOutdoorSurface.Build(empty, region, null, null, new ProbeOutdoorSettings(), CancellationToken.None, excluded);
         }
 
-        [TestCase(0, true)]
-        [TestCase(2, false)] // Ignore Raycast
-        [TestCase(2, true)]
-        public void ClearanceMovesProbesOutOfRealCollidersAndRespectsExcludedDestinations(int layer, bool trigger)
+        // The clearance's test is the final check's query (Physics.CheckSphere of 5 cm): a box on the default layer, solid or a
+        // trigger the project's physics hits, moves the probe; never to an excluded place or next to a room's probe.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ClearanceMovesProbesOutOfAWallAndRespectsExcludedDestinations(bool trigger)
         {
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
             bool hitTriggers = Physics.queriesHitTriggers;
+            var obj = new GameObject("Probe clearance box");
             try
             {
-                Physics.queriesHitTriggers = false;
+                Physics.queriesHitTriggers = true;
                 var from = new Vector3(3010f, 3020f, 3030f);
-                var obj = new GameObject("Probe clearance box");
-                SceneManager.MoveGameObjectToScene(obj, scene);
                 obj.transform.position = from;
-                obj.layer = layer;
                 var box = obj.AddComponent<BoxCollider>();
                 box.size = Vector3.one * .12f;
                 box.isTrigger = trigger;
-                var solid = ProbeRun.ColliderTest(scene);
-                Assert.IsFalse(Physics.CheckSphere(from, .05f), "the old query misses this box");
+                var solid = ProbeRun.ColliderTest(obj.scene);
+                foreach (var at in new[] { from, from + Vector3.right * .10f, from + Vector3.right * .12f })
+                    Assert.AreEqual(Physics.CheckSphere(at, .05f), solid(at), "the clearance and the final check are one query");
                 Assert.IsTrue(solid(from + Vector3.right * .10f), "the probe sphere touches the box from outside");
                 Assert.IsFalse(solid(from + Vector3.right * .12f));
 
@@ -305,6 +304,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 {
                     Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);
                     Assert.Greater(Vector3.Distance(box.ClosestPoint(probe.position), probe.position), .05f);
+                    Assert.IsFalse(Physics.CheckSphere(probe.position, .05f));
                     Assert.IsFalse(surface.InExcluded(probe.position));
                     Assert.LessOrEqual(Vector3.Distance(probe.position, from), 2f);
                     Assert.GreaterOrEqual(Vector3.Distance(probe.position, room), settings.DuplicateDistance);
@@ -314,7 +314,54 @@ namespace SashaRX.UnityMeshLab.Tests
             finally
             {
                 Physics.queriesHitTriggers = hitTriggers;
-                EditorSceneManager.CloseScene(scene, true);
+                Object.DestroyImmediate(obj);
+            }
+        }
+
+        // Level_Plan's BlurZone: a render effect's volume, a solid box on Ignore Raycast over the whole street. A probe in it
+        // stays where it is; a probe in a wall within it moves out of the wall and stays in the volume.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ClearanceLeavesAProbeInAnEffectsVolumeAndMovesOneOutOfAWall(bool trigger)
+        {
+            bool hitTriggers = Physics.queriesHitTriggers;
+            var zone = new GameObject("BlurZone") { layer = 2 };
+            var wall = new GameObject("Wall");
+            try
+            {
+                Physics.queriesHitTriggers = true;
+                var centre = new Vector3(4010f, 4020f, 4030f);
+                zone.transform.position = centre;
+                var volume = zone.AddComponent<BoxCollider>();
+                volume.size = new Vector3(60f, 30f, 60f);
+                volume.isTrigger = trigger;
+                var inWall = centre + new Vector3(5f, 0f, 0f);
+                wall.transform.position = inWall;
+                wall.AddComponent<BoxCollider>().size = new Vector3(.3f, 3f, 3f);
+                var solid = ProbeRun.ColliderTest(zone.scene);
+                Assert.IsFalse(solid(centre), "an effect's volume is no wall");
+                Assert.IsTrue(solid(inWall));
+                foreach (var at in new[] { centre, inWall })
+                    Assert.AreEqual(Physics.CheckSphere(at, .05f), solid(at), "the clearance and the final check are one query");
+
+                var optimizer = new ProbeOutdoorOptimizer(ClearanceSurface(centre), null, null, new ProbeOutdoorSettings(), null, null, CancellationToken.None) { Solid = solid };
+                var free = new ProbeCandidate { position = centre };
+                var stuck = new ProbeCandidate { position = inWall };
+                foreach (string _ in optimizer.Clear(new List<ProbeCandidate> { free, stuck })) { }
+
+                Assert.AreEqual(ProbeCandidateStatus.Accepted, free.status);
+                Assert.AreEqual(centre, free.position, "the probe in the volume is not moved");
+                Assert.AreEqual(ProbeCandidateStatus.Accepted, stuck.status);
+                Assert.AreEqual(1, optimizer.Cleared);
+                Assert.AreEqual(0, optimizer.ClearedOut);
+                Assert.IsFalse(Physics.CheckSphere(stuck.position, .05f), "out of the wall");
+                Assert.IsTrue(volume.bounds.Contains(stuck.position), "still in the volume");
+            }
+            finally
+            {
+                Physics.queriesHitTriggers = hitTriggers;
+                Object.DestroyImmediate(zone);
+                Object.DestroyImmediate(wall);
             }
         }
 

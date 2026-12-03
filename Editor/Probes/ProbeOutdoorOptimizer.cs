@@ -452,8 +452,8 @@ namespace SashaRX.UnityMeshLab
 
         // The whole choice: rounds of pairs added at the worst places, then the probes no place needs taken out, then the
         // duplicates. candidates: the start (accepted ones are probes), probes added and removed in it. Steps named for progress.
-        // Where a probe may not stand: Unity's own check of a point (the run gives a 5 cm sphere against the scene's colliders,
-        // triggers included). Null: nothing is checked.
+        // Where a probe may not stand: Unity's own check of a point (the run gives ProbeRun.ColliderTest, Physics.CheckSphere of
+        // 5 cm on the default raycast layers, triggers as the project has them). Null: nothing is checked.
         public Func<Vector3, bool> Solid;
         // Of the last run: probes moved out of a collider, and those with no free place near that were taken out.
         public int Cleared { get; private set; }
