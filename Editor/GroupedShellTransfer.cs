@@ -1440,7 +1440,7 @@ namespace SashaRX.UnityMeshLab
                     srcShells[si].faceIndices, shellUv0Bvh[si], triUv0A, triUv0B, triUv0C);
                 return InteriorDistance(winner) > uvToleranceSq && InteriorDistance(alternative) <= uvToleranceSq
                     && ComputeUv0CoverageFraction(target, tUv0, srcShells[alternative].faceIndices,
-                        triUv0A, triUv0B, triUv0C, shellUv0Bvh[alternative], uvToleranceSq) == 1f;
+                        triUv0A, triUv0B, triUv0C, shellUv0Bvh[alternative], uvToleranceSq) >= 1f;
             }
             System.Func<UvShell, int, int, bool> onlyAlternativeCoversUv0 = OnlyAlternativeCoversUv0;
 
