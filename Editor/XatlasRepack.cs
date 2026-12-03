@@ -1664,7 +1664,7 @@ namespace SashaRX.UnityMeshLab
         /// millionth of the same ratio in 3D. A chart only scaled down (a trim-sheet texel) keeps
         /// its shape and is left to the density pass.
         /// </summary>
-        static bool IsCollapsed(UvShell shell, int[] tris, Vector3[] positions, float[] uvFlat)
+        internal static bool IsCollapsed(UvShell shell, int[] tris, Vector3[] positions, float[] uvFlat)
         {
             if (shell?.faceIndices == null || shell.vertexIndices == null || shell.vertexIndices.Count < 3) return false;
             ShellAreas(shell, tris, positions, uvFlat, out double area3D, out double areaUv);

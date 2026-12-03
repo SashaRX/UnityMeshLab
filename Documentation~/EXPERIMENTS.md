@@ -1,5 +1,30 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Repack: a collapsed shell facing more than one way is cut first — 2026-12-03
+
+Ventilation_Cabinet_Hole_A LOD0 (v1.2.181 pipeline): the walls of the hole, a
+0.67 m square tube 0.12 m deep, have every vertex on one UV0 texel. Apart in
+the FBX, the pipeline's UV0 edge weld joins them at their corners into one
+shell (24 faces, two boundary loops). ARAP has no UV0 shape to start from and
+fails; `ProjectCollapsedShell` projects the tube onto its principal plane, the
+square's, where two of its walls fall to lines. The chart came out as a thin
+square outline with other charts packed inside it, at 0.064 of the median
+texel density (the [Density] pass cannot raise it: its long perimeter edges
+cap the uniform scale at ×2), with 2 overlap pairs.
+
+Change: before the repack the pipeline cuts such a shell
+(`UvCollapsedShellCuts`, next to the junction cuts): a shell whose UV0 is
+collapsed (`XatlasRepack.IsCollapsed`) is grown into pieces across shared
+edges from its largest face, each piece keeping the faces within 45° of that
+face's normal, every piece on vertices of its own. Each piece is then
+projected onto its own plane by the existing fallback. A collapsed shell that
+faces one way (a plate on one texel) and any shell with a UV0 are left alone.
+
+Hole_A LOD0 after the same weld, repack without → with the cut: charts 37 →
+43 (the walls in 7 pieces), charts under half the median density 1 (0.067) →
+0, overlap pairs 2 → 0. A plain repack of the unwelded LOD0 had no such chart
+either way: the defect needs the weld that joins the walls.
+
 ## Transfer of a decimated panel's narrow side — 2026-12-02
 
 Base `36024015` includes #461, #464, #465 and #466. A one-metre panel has a
@@ -1596,7 +1621,6 @@ failure and finer comparative distortion remain unresolved. Other-model atlas
 placement changes; unchanged-source subpixel exceptions require complete family
 precision proofs. Passing these tests does not establish a complete contour
 solution for every contributing shell across the LOD chain.
-
 
 
 ## Shared UV points and adjacent whole-island correspondence — 2026-10-16
@@ -4864,7 +4888,6 @@ Fill candidates can still fail the precision/contact audit. Ordered overlap
 baking is unchanged and unfinished. Zero defects do not establish complete
 matching or optimal packing.
 
-
 ## Rejected forward seam subdivisions (2026-10-16)
 
 Forward projection could keep generated vertices and triangles after rejecting
@@ -4901,7 +4924,6 @@ findings with the existing complexity and loop rules enabled. The measured
 coverage selection includes the new regression suite and retains all existing
 required suites, including viewport checks.
 
-
 ## Preserve selected Forward reference when preparing the Reverse foundation
 
 Ordinary Transfer can rescue a formerly collapsed UV face with a projected donor while its healthy neighbors retain their prior coordinates. Treating the resulting UV islands independently can preserve a newly generated split on the coarsest Reverse foundation.
@@ -4920,7 +4942,6 @@ unchanged; only the captured current coordinates receive the same clamp. Exact
 prepared-mesh validation refuses stale provenance before this update. An actual
 workflow publication and detached Reverse-input regression covers clamped,
 unclamped and stale inputs without mutating the prepared mesh or selected record.
-
 
 ## Attach complete generated Reverse shells at compatible full edges (2026-10-17)
 
@@ -4971,7 +4992,6 @@ diagnostics are not part of this implementation.
 
 Necessary seams remain when compatible full-edge poses intersect the immutable
 main or fail the existing normal gate. Startup responsiveness remains separate.
-
 
 ### Remaining middle-LOD continuity defect (2026-10-17 follow-up)
 
