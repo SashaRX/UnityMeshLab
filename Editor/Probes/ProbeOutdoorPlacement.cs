@@ -200,9 +200,13 @@ namespace SashaRX.UnityMeshLab
         // the edge of the region is no wall. The places: an outer corner's on its bisector and on each face CornerReach back,
         // an inner corner's on its bisector, each CornerOffset off the faces, at the corner's level. walk: the points a metre
         // off the faces every half metre, from CornerReach and a metre past it round the corner, at the places' height.
+        // walkOff, walkHeight: the walk further off the faces or at another height (a walk no place of the check stands on);
+        // walkHeight below 0 is the places' height.
         internal static List<(int span, string reason)> Corners(ProbeOutdoorSurface surface, int[] columnOf, ProbeGeometryIndex geometry,
-            ProbeOutdoorSettings settings, CancellationToken cancel, List<(Vector3 point, int span)> walk = null, Func<int, bool> walls = null)
+            ProbeOutdoorSettings settings, CancellationToken cancel, List<(Vector3 point, int span)> walk = null, Func<int, bool> walls = null,
+            float walkOff = 1f, float walkHeight = -1f)
         {
+            float height = walkHeight < 0f ? settings.MeasureHeight : walkHeight;
             var places = new List<(int span, string reason)>();
             float size = surface.ColumnSize;
             int run = Mathf.Max(1, Mathf.CeilToInt(settings.MinCornerFace / size - 1e-3f));
@@ -235,10 +239,10 @@ namespace SashaRX.UnityMeshLab
                         Add(vertex + new Vector3(dx * reach, 0f, -dz * o), OuterCornerPrefix + ", on the other face before the turn");
                         // Along one face to the turn, round it and along the other.
                         for (float along = reach + 1f; along >= -1e-3f; along -= .5f)
-                            Walk(vertex + new Vector3(-dx, 0f, dz * along));
-                        Walk(vertex + new Vector3(-dx, 0f, -dz) * .7071f);
+                            Walk(vertex + new Vector3(-dx * walkOff, 0f, dz * along));
+                        Walk(vertex + new Vector3(-dx, 0f, -dz) * (.7071f * walkOff));
                         for (float along = 0f; along <= reach + 1f + 1e-3f; along += .5f)
-                            Walk(vertex + new Vector3(dx * along, 0f, -dz));
+                            Walk(vertex + new Vector3(dx * along, 0f, -dz * walkOff));
                     }
                     else if (inner)
                     {
@@ -251,9 +255,9 @@ namespace SashaRX.UnityMeshLab
                         float o = settings.CornerOffset;
                         Add(vertex + new Vector3(-dx * o, 0f, -dz * o), InnerCornerPrefix);
                         for (float along = settings.CornerReach + 1f; along >= 1f - 1e-3f; along -= .5f)
-                            Walk(vertex + new Vector3(-dx, 0f, -dz * along));
+                            Walk(vertex + new Vector3(-dx * walkOff, 0f, -dz * along));
                         for (float along = 1.5f; along <= settings.CornerReach + 1f + 1e-3f; along += .5f)
-                            Walk(vertex + new Vector3(-dx * along, 0f, -dz));
+                            Walk(vertex + new Vector3(-dx * along, 0f, -dz * walkOff));
                     }
                 }
 
@@ -288,7 +292,7 @@ namespace SashaRX.UnityMeshLab
                     if (open < 0)
                         return;
                     var spot = surface.Spans[open];
-                    at.y = spot.floor + Mathf.Min(settings.MeasureHeight, (spot.ceiling - spot.floor) * .5f);
+                    at.y = spot.floor + Mathf.Min(height, (spot.ceiling - spot.floor) * .5f);
                     walk.Add((at, open));
                 }
             }
