@@ -129,6 +129,8 @@ namespace SashaRX.UnityMeshLab
         public bool NormalizeTexelDensity = true;
         public bool CorrectSourceTextureAspect = true;
         public bool CutNarrowUvJunctions;
+        /// <summary>Repack: the mirrored halves of a flat surface are unfolded into one island (<see cref="UvMirrorUnfold"/>).</summary>
+        public bool UnfoldMirroredUvShells;
 
         internal bool CaptureNextTransfer;
         internal TransferCaseCapture DiagnosticCapture;

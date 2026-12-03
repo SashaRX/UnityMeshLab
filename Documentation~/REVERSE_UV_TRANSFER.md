@@ -173,6 +173,22 @@ metric and refusal of float placement collapse without source geometry changes.
 
 ## Current limits
 
+`Unfold mirrored halves (experimental)` in Setup/Repack packs the mirrored halves
+of a flat surface as one island (`Editor/Uv/UvMirrorUnfold.cs`). Two shells are
+joined where they meet along an edge of the model that only those two faces use,
+the faces across it lie within 5° of one plane, the shells have opposite UV
+handedness (one is a mirror of the other in UV0, separated by Symmetry Split) and
+the vertices on both sides of the edge are equal in every channel but the
+lightmap's. One half is turned over across the edge by a rigid move and its
+vertices there are welded to the other half's; a joined shell joins its own
+mirrored neighbours next, so four quadrants become one island. A pair stays apart
+when the unfolded half would lie over the other, or when the edges two groups
+share do not fit one rigid move. Only the repack's work copy changes: UV0 as
+authored is restored after the pack. Transfer and Reverse UV get the joined
+island like any other; Reverse UV itself never joins two islands of the donor, it
+only puts back together an island that came apart in the transfer. Skinned
+meshes and meshes with blend shapes are left as they are. Off by default.
+
 `Cut narrow UV junctions (experimental)` in Setup/Repack proposes cuts across
 U/T/F/E/H/O/X/C branches and frame corners along paths of existing triangle
 edges, including intermediate tessellation vertices. The shortest interior path
