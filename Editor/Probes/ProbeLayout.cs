@@ -953,6 +953,12 @@ namespace SashaRX.UnityMeshLab
             ProbeCandidate Make(Vector3 position, string where) =>
                 new ProbeCandidate { position = position, found = position, purpose = ProbeCandidatePurpose.Isolation, reason = reason + where };
 
+            // A slab between them (a ceiling, a floor): first a column on the point's side where the line crosses it, at the
+            // point's level, as the open space's support under a slab.
+            if (SlabColumn(point.position, hit.point, normal, at => ProbeCandidateGenerator.LocalFloorAndCeiling(space, at, out float f, out float c) ? (f, c) : ((float, float)?)null,
+                    settings.Offset, out var low, out var high))
+                yield return new[] { Make(low, ", under the slab where the line crosses it, bottom"), Make(high, ", under the slab where the line crosses it, top") };
+
             // §6.1 pair: the behind-the-wall probe mirrored onto this side of the wall, at the offset from this face, at its height.
             var mirror = target - normal * Vector3.Dot(target - hit.point, normal) + normal * settings.Offset;
             yield return new[] { Make(mirror, $", the pair of #{point.worst} through the wall") };
@@ -984,6 +990,27 @@ namespace SashaRX.UnityMeshLab
             var atWall = hit.point + normal * settings.Offset;
             foreach (var position in new[] { atWall, Vector3.Lerp(atWall, point.position, .5f), point.position })
                 yield return new[] { Make(position, "") };
+        }
+
+        // A face whose normal is up or down by more than this (about 45°) is a slab.
+        internal const float SlabFace = .7f;
+
+        // A slab (a floor, a ceiling) between a point and the probe behind it, met at `hit` with `normal` turned to the point:
+        // a column on the point's side at the crossing's plan position, at the point's level, low and high by that level's
+        // floor and ceiling there (floorAndCeiling at a point; null: none). False for a wall or with no floor and ceiling.
+        internal static bool SlabColumn(Vector3 point, Vector3 hit, Vector3 normal, Func<Vector3, (float floor, float ceiling)?> floorAndCeiling,
+            float offset, out Vector3 low, out Vector3 high)
+        {
+            low = high = default;
+            if (Mathf.Abs(normal.y) <= SlabFace)
+                return false;
+            var at = new Vector3(hit.x, point.y, hit.z);
+            var level = floorAndCeiling(at);
+            if (level == null || level.Value.ceiling - level.Value.floor <= 2f * offset)
+                return false;
+            low = new Vector3(at.x, level.Value.floor + offset, at.z);
+            high = new Vector3(at.x, level.Value.ceiling - offset, at.z);
+            return true;
         }
 
         private static bool TooClose(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidate probe, ProbeCandidateSettings settings) =>

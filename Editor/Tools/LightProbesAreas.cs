@@ -415,7 +415,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             Handles.BeginGUI();
             float width = 236f;
-            var area = new Rect(8f, sv.position.height - 182f, width, 150f);
+            var area = new Rect(8f, sv.position.height - 204f, width, 172f);
             GUILayout.BeginArea(area, EditorStyles.helpBox);
             GUILayout.Label(ShowsDraft ? $"Light Probes: the draft, {draft.probes.Count}" : result != null ? $"Light Probes: the result, {result.Accepted.Count()}" : "Light Probes",
                 EditorStyles.miniBoldLabel);
@@ -452,6 +452,7 @@ namespace SashaRX.UnityMeshLab
                     problemCursor++;
                 }
             }
+            DrawInspectToggle();
             GUILayout.EndArea();
             Handles.EndGUI();
         }

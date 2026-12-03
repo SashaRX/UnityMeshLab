@@ -16,7 +16,8 @@ namespace SashaRX.UnityMeshLab
         public string path;
         // The names from the scene root down to this node, joined by '/', as the Hierarchy would read them.
         public string label;
-        // The room's name when this object is a room, else null. A room may also hold rooms.
+        // The room's key (ProbeZoneKeys) when this object is a room, else null: its name, or its path when another room has the
+        // name. A room may also hold rooms.
         public string zone;
         public readonly List<ProbeZoneNode> children = new List<ProbeZoneNode>();
     }
@@ -26,11 +27,14 @@ namespace SashaRX.UnityMeshLab
         // Each room as the chain of objects from the scene root down to it, the last being the room itself, in the Hierarchy's
         // order. Each object comes with its name and its identity: a string no other object under the same parent has and that
         // stays with the object when its siblings move (the tab passes the object's GlobalObjectId).
-        public static List<ProbeZoneNode> Build(IEnumerable<IReadOnlyList<(string name, string identity)>> chains)
+        // keys: each room's key, in the order of the chains; null: a room is keyed by its name.
+        public static List<ProbeZoneNode> Build(IEnumerable<IReadOnlyList<(string name, string identity)>> chains, IReadOnlyList<string> keys = null)
         {
             var roots = new List<ProbeZoneNode>();
+            int index = -1;
             foreach (var chain in chains)
             {
+                index++;
                 var level = roots;
                 string path = null, label = null;
                 ProbeZoneNode node = null;
@@ -49,7 +53,7 @@ namespace SashaRX.UnityMeshLab
                     level = node.children;
                 }
                 if (node != null)
-                    node.zone = node.name;
+                    node.zone = keys != null ? keys[index] : node.name;
             }
             return roots;
         }

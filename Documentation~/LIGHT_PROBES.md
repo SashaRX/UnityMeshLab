@@ -28,6 +28,13 @@ A scene is read by its **Scene Rules** (the button next to Calculate, or
 | Reference root | `Probs` | Hand-placed probes under an object of this name are compared with the result |
 | Player layer | 3 | Colliders that collide with this layer stop the player |
 
+A room is the object, not its name. Where buildings repeat a module's room
+names, each room is known by its path in the Hierarchy
+(`BigBuildings/Univer/Area_0_0`); a room whose name is its own is known by the
+name. The room list shows where such a room is, a run and the draft use the
+path, and a draft of an earlier version is filed under the paths by where its
+probes stand.
+
 A room is the box around its renderers. The player's reach is found from the
 colliders that stop the player layer, so a room needs colliders on what the
 player cannot walk through: without them the whole room counts as reachable,
@@ -143,6 +150,37 @@ The result is drawn like the rooms' one and goes into the draft with **Take
 Result**. The draft keeps the two apart: a new lattice replaces the lattice, a
 new calculation of the rooms replaces the rooms' probes. Coverage and light from
 behind a wall are not measured for an open space.
+
+#### Corners of buildings
+
+Walking round the corner of a building, the player should not take the light of
+probes on the building's other side. Open Space reads the corners from the
+ground the player reaches: an outer corner (two open sides with the wall between
+them), an inner corner (two walls that meet). Each face must run 1.5 m with open
+ground in front of it and a wall must stand there at the player's height, so a
+seam between two meshes of one face, a gap of a few centimetres between two
+modules, a pilaster or a crate against a wall makes no corner. An outer corner
+gets probes on its bisector and on each face 2 m back from the turn, an inner
+corner one in its niche, all 0.75 m off the faces. The points a metre off the
+faces, from 3 m before the turn to 3 m after it, are measured with the open
+ground's places, and the check repairs a failing one on the near side of the
+wall it takes light through.
+
+With a budget (the most probes) the check spends it where it still gains: it may
+go a quarter over it while adding, then takes out the probes the places lean on
+least, measuring again each time, until the budget holds.
+
+#### Inspect a point
+
+**Inspect a point** in the Scene view's panel: a click on a floor picks the
+place a metre over it (a click on a wall, the place 0.3 m off it). The Scene
+view shows the tetrahedron of the probes that lights it, the weight of each of
+its four probes, a line to each (red when a wall stands between, with a cross
+where the line meets it) and the tetrahedron's edges (dotted where one crosses
+geometry); the panel names the walls. The probes are those shown: the draft,
+else the result, else every Light Probe Group of the scene that is on. With an
+open-space result the walls are the calculation's; otherwise every collider of
+the scene counts. Esc ends it.
 
 ### The result
 
