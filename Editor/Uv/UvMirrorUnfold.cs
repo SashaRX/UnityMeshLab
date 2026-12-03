@@ -53,6 +53,12 @@ namespace SashaRX.UnityMeshLab
             internal int[] kept;
             /// <summary>Shells turned over and joined; shells before; pairs left apart because the halves would overlap or do not fit.</summary>
             internal int joined, shells, overlapping, misfit;
+            /// <summary>
+            /// Why edges were not joins: edges two shells share that are joins; that bend; that lie on the same UV0
+            /// (a deliberate cut, or a mirror line not asked for); at a shell without one UV hand; and edges of
+            /// one face only (a border, or a neighbour whose vertices are not at the same positions) or of over two.
+            /// </summary>
+            internal int seams, bent, sameUv, unhanded, lone, crowded;
         }
 
         /// <summary>The unfolded copy of a mesh and its UV0 for the pack (in the metric the plan was made in).</summary>
@@ -105,7 +111,8 @@ namespace SashaRX.UnityMeshLab
             plan.shells = groups.Count;
             if (groups.Count < 2)
                 return plan;
-            var seams = Seams(positions, uv, triangles, shells, groups, sameVertex, joins, token);
+            var seams = Seams(positions, uv, triangles, shells, groups, sameVertex, joins, plan, token);
+            plan.seams = seams.Count;
             if (seams.Count == 0)
                 return plan;
 
@@ -225,7 +232,7 @@ namespace SashaRX.UnityMeshLab
 
         // The edges two shells share in one plane that the joins asked for cover; the longest first.
         static List<Seam> Seams(Vector3[] positions, Vector2[] uv, int[] triangles, DisjointSet shells,
-            Dictionary<int, Group> groups, Func<int, int, bool> sameVertex, Joins joins, CancellationToken token)
+            Dictionary<int, Group> groups, Func<int, int, bool> sameVertex, Joins joins, Plan plan, CancellationToken token)
         {
             var normals = MeshGeometry.FaceNormals(positions, triangles);
             var uses = EdgeUses(positions, triangles);
@@ -235,13 +242,23 @@ namespace SashaRX.UnityMeshLab
             {
                 token.ThrowIfCancellationRequested();
                 if (list.Count != 2)
+                {
+                    if (list.Count == 1) plan.lone++;
+                    else plan.crowded++;
                     continue;
+                }
                 var (fa, a0, a1) = list[0];
                 var (fb, b0, b1) = list[1];
                 int ra = shells.Find(a0), rb = shells.Find(b0);
-                int hands = groups[ra].sign * groups[rb].sign;
-                if (ra == rb || hands == 0 || Vector3.Dot(normals[fa], normals[fb]) < cosine)
+                if (ra == rb)
                     continue;
+                int hands = groups[ra].sign * groups[rb].sign;
+                if (hands == 0 || Vector3.Dot(normals[fa], normals[fb]) < cosine)
+                {
+                    if (hands == 0) plan.unhanded++;
+                    else plan.bent++;
+                    continue;
+                }
                 bool sameUv = uv[a0].Equals(uv[b0]) && uv[a1].Equals(uv[b1]);
                 // A mirror line: the two halves become one vertex there, so the vertices must be the same.
                 // A cut: the pieces lie elsewhere in UV0 and their vertices stay two, whatever they carry.
@@ -249,7 +266,10 @@ namespace SashaRX.UnityMeshLab
                     ? hands < 0 && (joins & Joins.Mirrored) != 0 && sameVertex(a0, b0) && sameVertex(a1, b1)
                     : (joins & Joins.Cut) != 0;
                 if (!wanted)
+                {
+                    plan.sameUv++;
                     continue;
+                }
                 seams.Add(new Seam { a0 = a0, a1 = a1, b0 = b0, b1 = b1, cut = !sameUv, length = Vector3.Distance(positions[a0], positions[a1]) });
             }
             return seams.OrderByDescending(seam => seam.length).ThenBy(seam => Math.Min(seam.a0, seam.b0)).ToList();
@@ -376,7 +396,15 @@ namespace SashaRX.UnityMeshLab
             var triangles = source.triangles;
             var plan = Find(source.vertices, uv, triangles, SameVertex(source), joins, token);
             if (plan.joined == 0)
+            {
+                // Sewing asked for and nothing sewn: say what the edges between the shells are, or the log shows nothing at all.
+                if ((joins & Joins.Cut) != 0 && plan.shells > 1)
+                    UvtLog.Info(UvtLog.Category.Repack, $"[SewCuts] '{source.name}': nothing sewn, {plan.shells} shells. Edges two shells share: "
+                        + $"{plan.seams} in one plane on different UV0 ({plan.overlapping} pair(s) would overlap, {plan.misfit} do not fit one move), "
+                        + $"{plan.bent} bent over {MaxAngle}°, {plan.sameUv} on the same UV0, {plan.unhanded} at a shell without one UV hand. "
+                        + $"Edges of one face only (a border, or a neighbour not at the same positions): {plan.lone}; of more than two faces: {plan.crowded}.");
                 return null;
+            }
             var welded = triangles.Select(v => plan.vertex[v]).ToArray();
             var copy = ReverseUvMesh.Copy(source, welded, new Vector2[welded.Length]);
             copy.name = source.name;
