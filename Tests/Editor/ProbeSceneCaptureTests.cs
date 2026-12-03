@@ -176,6 +176,27 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(zones.ContainsKey("Area_Empty"));
         }
 
+        // Level_Plan's garages: the shell is one mesh on an object of the zone named in the architecture containers
+        // (SM_GarageRoom_A_1_2), its renderer on that object itself, not under it.
+        [Test]
+        public void AnArchitectureContainerWithItsOwnRendererIsTheShell()
+        {
+            var zone = Node("Area_A_1_2", null);
+            var props = Node("StaticProps", zone);
+            Box("SM_GarageRoom_A_1_2", zone, Vector3.zero, new Vector3(5f, 2f, 3f), _opaque);
+            Box("Tyre", props, new Vector3(30f, 0f, 0f), Vector3.one, _opaque);
+            var rules = new ProbeSceneRules { architectureContainers = new List<string> { "StaticModules", "SM_GarageRoom_A_1_2" } };
+
+            var sources = Capture(zone, rules);
+            Assert.AreEqual(ProbeGeometryClass.Architecture, sources["Area_A_1_2/SM_GarageRoom_A_1_2"].kind);
+            Assert.AreEqual(ProbeGeometryClass.Furniture, sources["Area_A_1_2/StaticProps/Tyre"].kind);
+            var zones = ProbeSceneCapture.Zones(zone.gameObject.scene, rules);
+            Assert.AreEqual(5f, zones["Area_A_1_2"].size.x, 1e-3f, "the zone's box is the garage's shell, not its props");
+
+            // A name the rules do not list stays furniture.
+            Assert.AreEqual(ProbeGeometryClass.Furniture, Capture(zone, new ProbeSceneRules())["Area_A_1_2/SM_GarageRoom_A_1_2"].kind);
+        }
+
         [Test]
         public void ReferenceRootGivesItsSpheresAndStaysOutOfTheGeometry()
         {
