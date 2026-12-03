@@ -271,7 +271,6 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCase(0, true)]
         [TestCase(2, false)] // Ignore Raycast
         [TestCase(2, true)]
-        [NonParallelizable]
         public void ClearanceMovesProbesOutOfRealCollidersAndRespectsExcludedDestinations(int layer, bool trigger)
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
