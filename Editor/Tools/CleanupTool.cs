@@ -2009,9 +2009,11 @@ namespace SashaRX.UnityMeshLab
         // A save of an FBX writes its channels onto the file's own vertices: it joins points
         // only for a Weld that left the faces as they were, and never takes meshopt's order.
         // An edit it cannot take is released, and the renderer shows the file's mesh again.
+        // The import keeps the file's order too: a save turns the importer's Optimize Mesh and
+        // Weld Vertices off (Uv2AssetPostprocessor.PrepareImportSettings), so they are no way round.
         const string OptimizeFbxNote = "Saving the FBX is not sure to keep it: the file keeps its own vertex order, and an "
-            + "edit the save cannot take is released for the file's mesh. On import, the model's Optimize Mesh setting "
-            + "reorders and Weld Vertices merges vertices alike in every channel; neither is this button's result.";
+            + "edit the save cannot take is released for the file's mesh. The import gives the file's order again: "
+            + "Mesh Lab turns the importer's Optimize Mesh and Weld Vertices off on an FBX it saves.";
 
         bool optimizeFbxNote;
 
