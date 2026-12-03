@@ -515,14 +515,15 @@ namespace SashaRX.UnityMeshLab
             TriangleBvh[] shellBvh3D, int[][] shellBvh3DFaceMap,
             Vector3 tCentroid,
             int maxRetries,
-            HashSet<int> excludeSources,
-            out int chosenSrc, out float chosenDistSq, out float chosenAvg3D,
+            HashSet<int> excludeSources, System.Func<UvShell, int, int, bool> onlyAlternativeCoversUv0,
+            out int chosenSrc, out float chosenDistSq, out float chosenAvg3D, out int uncoveredSource,
             Vector3 tgtNormal = default, Vector3[] srcAvgNormal = null,
             TransferMatchTrace.Shell trace = null, string tracePhase = "match",
             Vector3 targetAreaNormal = default, Vector3[] sourceAreaNormals = null, float exactSurfaceToleranceSq = 0,
             int[] targetTriangles = null)
         {
             chosenSrc = -1;
+            uncoveredSource = -1;
             chosenDistSq = float.MaxValue;
             chosenAvg3D = float.MaxValue;
 
@@ -545,6 +546,7 @@ namespace SashaRX.UnityMeshLab
             float bestScore = float.MaxValue;
             float bestDot = 1f;
             float bestCompatibleScore = float.MaxValue;
+            float bestSurfaceSq = float.MaxValue, compatibleSurfaceSq = float.MaxValue;
             int compatibleSource = -1;
             float compatibleCentroidDistance = float.MaxValue, compatibleSurfaceDistance = float.MaxValue;
             int tries = Mathf.Min(maxRetries, ranked.Count);
@@ -598,6 +600,7 @@ namespace SashaRX.UnityMeshLab
                         hasBvh ? shellBvh3D[si] : null, triPosA, triPosB, triPosC);
                     score = Mathf.Max(score, interiorDistance);
                 }
+                float surfaceSq = score;
                 float candidateDot = 1f;
                 if (useNormal && si < srcAvgNormal.Length)
                 {
@@ -612,6 +615,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     bestScore = score;
                     bestDot = candidateDot;
+                    bestSurfaceSq = surfaceSq;
                     chosenSrc = si;
                     chosenDistSq = ranked[attempt].distSq;
                     chosenAvg3D = avgDist;
@@ -625,6 +629,7 @@ namespace SashaRX.UnityMeshLab
                     bestCompatibleScore = score; compatibleSource = si;
                     compatibleCentroidDistance = ranked[attempt].distSq;
                     compatibleSurfaceDistance = avgDist;
+                    compatibleSurfaceSq = surfaceSq;
                 }
                 // Centroid order is not a lower bound on surface distance. A nearby
                 // parallel chart can be "good enough" while a later candidate is exact.
@@ -637,7 +642,16 @@ namespace SashaRX.UnityMeshLab
                 && chosenSrc < sourceAreaNormals.Length && chosenAvg3D <= exactSurfaceToleranceSq
                 && targetAreaNormal.sqrMagnitude > .5f
                 && Vector3.Dot(targetAreaNormal, sourceAreaNormals[chosenSrc]) >= .3f;
-            if (compatibleSource >= 0 && bestDot < 0f && !exactAreaMatch) {
+            // Decimating a panel can move its side strip inboard. The panel can then
+            // win by distance even though bounded UV0 interpolation would project
+            // the strip onto its edge. Require a nearby, facing donor whose UV
+            // triangles cover the strip before overriding that geometric match.
+            bool coveredSide = compatibleSource >= 0 && bestDot >= 0f && bestDot < .3f
+                && bestSurfaceSq > exactSurfaceToleranceSq && compatibleSurfaceSq <= 4f * bestSurfaceSq
+                && sourceAreaNormals != null && Vector3.Dot(targetAreaNormal, sourceAreaNormals[compatibleSource]) >= .9f
+                && onlyAlternativeCoversUv0(tShell, chosenSrc, compatibleSource);
+            if (coveredSide) uncoveredSource = chosenSrc;
+            if ((compatibleSource >= 0 && bestDot < 0f && !exactAreaMatch) || coveredSide) {
                 chosenSrc = compatibleSource;
                 chosenDistSq = compatibleCentroidDistance;
                 chosenAvg3D = compatibleSurfaceDistance;
@@ -1418,6 +1432,18 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
+            bool OnlyAlternativeCoversUv0(UvShell target, int winner, int alternative)
+            {
+                if (tUv0.Length != tVerts.Length) return false;
+                const float uvToleranceSq = 1e-8f;
+                float InteriorDistance(int si) => SampleInteriorUv0Distance(target, tgtTris, tUv0,
+                    srcShells[si].faceIndices, shellUv0Bvh[si], triUv0A, triUv0B, triUv0C);
+                return InteriorDistance(winner) > uvToleranceSq && InteriorDistance(alternative) <= uvToleranceSq
+                    && ComputeUv0CoverageFraction(target, tUv0, srcShells[alternative].faceIndices,
+                        triUv0A, triUv0B, triUv0C, shellUv0Bvh[alternative], uvToleranceSq) >= 1f;
+            }
+            System.Func<UvShell, int, int, bool> onlyAlternativeCoversUv0 = OnlyAlternativeCoversUv0;
+
             float kRayMaxDist = Mathf.Max(meshDiagonal * 0.1f, 0.01f);
 
             // Adaptive thresholds
@@ -1592,11 +1618,16 @@ namespace SashaRX.UnityMeshLab
                     tgtExactAreaProtected[tsi] = FindBestSourceShell(tShell, tVerts, srcShells, srcCentroid3D,
                         triPosA, triPosB, triPosC,
                         shellBvh3D, shellBvh3DFaceMap,
-                        tCentroid, kMaxRetries, null,
-                        out chosenSrc, out chosenDistSq, out chosenAvg3D,
+                        tCentroid, kMaxRetries, null, onlyAlternativeCoversUv0,
+                        out chosenSrc, out chosenDistSq, out chosenAvg3D, out int uncoveredSource,
                         tgtAvgNormal[tsi], srcAvgNormal, shellTrace,
                         targetAreaNormal: tgtAreaNormal[tsi], sourceAreaNormals: srcAreaNormal,
                         exactSurfaceToleranceSq: meshDiagonal * meshDiagonal * 1e-10f, targetTriangles: tgtTris);
+                    // A previous LOD's bounding box cannot restore the panel we just
+                    // ruled out on this strip's actual UV0 triangles.
+                    if (uncoveredSource >= 0 && hintedSrc == uncoveredSource) hintedSrc = -1;
+                    if (uncoveredSource >= 0 && hintedSrc < 0 && shellTrace != null)
+                        shellTrace.initialReason = "Facing source covers side strip in UV0";
                     if (hintedSrc >= 0 && chosenSrc >= 0 && hintedSrc != chosenSrc) {
                         float hintInterior = SampleInteriorSurfaceDistance(tShell, tgtTris, tVerts,
                             srcShells[hintedSrc].faceIndices, shellBvh3D[hintedSrc], triPosA, triPosB, triPosC);
@@ -1887,8 +1918,8 @@ namespace SashaRX.UnityMeshLab
                                 triPosA, triPosB, triPosC,
                                 shellBvh3D, shellBvh3DFaceMap,
                                 result.targetShellCentroids[tsi],
-                                kMaxRetries * 3, claimed,
-                                out int newSrc, out float newDistSq, out float newAvg3D,
+                                kMaxRetries * 3, claimed, onlyAlternativeCoversUv0,
+                                out int newSrc, out float newDistSq, out float newAvg3D, out _,
                                 tgtAvgNormal[tsi], srcAvgNormal, trace?.ForShell(tsi), "dedup",
                                 targetAreaNormal: tgtAreaNormal[tsi], sourceAreaNormals: srcAreaNormal,
                                 exactSurfaceToleranceSq: meshDiagonal * meshDiagonal * 1e-10f, targetTriangles: tgtTris);
@@ -4650,14 +4681,18 @@ namespace SashaRX.UnityMeshLab
                     // Laplacian prediction
                     Vector2 predicted = Vector2.zero;
                     float totalW = 0f;
+                    bool hasAdjacentFace = vertexToFaces[vi].Count > 1;
                     foreach (int ni in neighbors)
                     {
+                        hasAdjacentFace = hasAdjacentFace || vertexToFaces[ni].Count > 1;
                         float len3D = (verts[vi] - verts[ni]).magnitude;
                         float w = 1f / Mathf.Max(len3D, 1e-6f);
                         predicted += uv2[ni] * w;
                         totalW += w;
                     }
-                    if (totalW < 1e-6f) continue;
+                    // An isolated triangle has no neighbouring face to identify a
+                    // displaced corner. Smoothing it slides a valid donor UV along the lip.
+                    if (!hasAdjacentFace || totalW < 1e-6f) continue;
                     predicted /= totalW;
 
                     float displacement = (actualUv - predicted).magnitude;

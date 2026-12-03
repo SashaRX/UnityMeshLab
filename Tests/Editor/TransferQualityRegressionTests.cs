@@ -1430,6 +1430,105 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(source); Object.DestroyImmediate(target); }
         }
 
+        // The diagonal strip lies outside the corner of the panel in UV0.
+        // Clamping its ends to different panel edges spans that corner in UV2.
+        static Vector2 LipUv(Vector2 corner, bool diagonal) => diagonal
+            ? new Vector2(.85f + .3f * corner.y, 1.17f - .3f * corner.y) + Vector2.one * (.0004f * corner.x)
+            : new Vector2(1.1f + .02f * corner.x, corner.y);
+
+        static void PanelWithLip(Mesh source, Mesh target, float lipDepth, float inset,
+            bool diagonal, float uvOffset, out Vector2[] expected)
+        {
+            var quad = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up };
+            Vector2 PanelAtlas(Vector2 q) => new Vector2(.1f + .4f * q.x + .06f * q.y, .1f + .4f * q.y);
+            Vector2 LipAtlas(Vector2 q) => new Vector2(.7f + .4f * lipDepth * q.x, .1f + .4f * q.y);
+            var panel = new[] { Vector2.zero, Vector2.up, new Vector2(.5f, 0), new Vector2(.5f, 1),
+                Vector2.right, Vector2.one };
+            source.vertices = panel.Select(q => (Vector3)q)
+                .Concat(quad.Select(q => new Vector3(1, q.y, -lipDepth * q.x))).ToArray();
+            source.uv = panel.Concat(quad.Select(q => LipUv(q, diagonal))).ToArray();
+            source.uv2 = panel.Select(PanelAtlas).Concat(quad.Select(LipAtlas)).ToArray();
+            source.triangles = new[] { 0,2,3, 0,3,1, 2,4,5, 2,5,3, 6,7,8, 6,8,9 };
+            source.RecalculateNormals();
+
+            // Simplification removes the middle edge, trims the ends and moves the
+            // panel seam inboard. The target side is 2 cm deep and leans out by 1 mm.
+            var lod = quad.Select(q => new Vector2(q.x, .02f + .96f * q.y)).ToArray();
+            target.vertices = lod.Select(q => new Vector3(q.x * (1 - inset), q.y, 0))
+                .Concat(lod.Select(q => new Vector3(1 - inset + .001f * q.x, q.y, -.02f * q.x))).ToArray();
+            target.uv = lod.Concat(lod.Select(q => LipUv(q, diagonal) + Vector2.one * uvOffset)).ToArray();
+            target.triangles = new[] { 0,1,2, 0,2,3, 4,5,6, 4,6,7 };
+            target.RecalculateNormals();
+            expected = lod.Select(PanelAtlas).Concat(lod.Select(LipAtlas)).ToArray();
+        }
+
+        [TestCase(.02f, true)]
+        [TestCase(.004f, true)]
+        [TestCase(.004f, false)]
+        public void InsetLodSideInheritsTheFacingLipOutsideThePanelUv(float lipDepth, bool diagonal)
+        {
+            var source = new Mesh();
+            var target = new Mesh();
+            try {
+                PanelWithLip(source, target, lipDepth, .021f, diagonal, 0, out var expected);
+                GroupedShellTransfer.TransferResult result = null;
+                for (int lod = 1; lod <= 2; ++lod) {
+                    // LOD2 retains one triangle of the LOD1 strip and uses its match hints.
+                    if (lod == 2) target.triangles = target.triangles.Take(9).ToArray();
+                    result = GroupedShellTransfer.Transfer(target, source, result?.overlapHints, result?.matchHints, 1024, 1024);
+                    var quality = TransferUvQuality.Measure(target, result.uv2, Vector2.one, Matrix4x4.identity);
+                    var reference = TransferUvQuality.Measure(target, expected, Vector2.one, Matrix4x4.identity);
+                    Assert.That(result.targetShellToSourceShell, Is.EqualTo(new[] { 0, 1 }));
+                    Assert.That(quality.overlapScanComplete, Is.True);
+                    Assert.That(quality.overlapPairs, Is.Zero);
+                    Assert.That(quality.invalidFaces + quality.degenerateFaces + quality.outOfBoundsVertices, Is.Zero);
+                    foreach (int i in target.triangles.Distinct())
+                        Assert.That(Vector2.Distance(result.uv2[i], expected[i]), Is.LessThan(1e-5f), $"LOD{lod} corner {i}");
+                    // Measure against the authored lip. Inheriting 4 mm of UV2 on
+                    // a 20 mm side necessarily compresses the transverse axis by 5.
+                    Assert.That(quality.worstAnisotropy, Is.EqualTo(reference.worstAnisotropy).Within(.001));
+                    Assert.That(result.targetShellStatus[1], Is.EqualTo(lipDepth < .02f
+                        ? GroupedShellTransfer.ShellStatus.Poor : GroupedShellTransfer.ShellStatus.Accepted));
+                }
+            }
+            finally { Object.DestroyImmediate(target); Object.DestroyImmediate(source); }
+        }
+
+        [Test]
+        public void AnEarlierPanelHintDoesNotPutTheSideBackOnThePanel()
+        {
+            var source = new Mesh();
+            var target = new Mesh();
+            try {
+                PanelWithLip(source, target, .02f, .021f, true, 0, out var expected);
+                var first = GroupedShellTransfer.Transfer(target, source, sourceAtlasWidth: 1024, sourceAtlasHeight: 1024);
+                var hint = first.matchHints.Single(h => h.uv0BoundsMax.x > 1f);
+                hint.sourceShellIndex = 0; // Same strip on a previous LOD, associated with the panel.
+                var trace = new TransferMatchTrace();
+                var result = GroupedShellTransfer.TransferWithDiagnostics(target, source, null,
+                    new List<GroupedShellTransfer.CrossLodMatchHint> { hint }, 1024, 1024, trace);
+                Assert.That(trace.shells[1].hintMatched, Is.False);
+                Assert.That(result.targetShellToSourceShell[1], Is.EqualTo(1));
+                for (int i = 4; i < expected.Length; ++i)
+                    Assert.That(Vector2.Distance(result.uv2[i], expected[i]), Is.LessThan(1e-5f));
+            }
+            finally { Object.DestroyImmediate(target); Object.DestroyImmediate(source); }
+        }
+
+        [TestCase(.12f, 0f)]     // The only UV-compatible lip is too far away.
+        [TestCase(.021f, .01f)]  // The UV boxes overlap but the diagonal triangles do not.
+        public void AnUnsupportedLipDoesNotDisplaceTheGeometricMatch(float inset, float uvOffset)
+        {
+            var source = new Mesh();
+            var target = new Mesh();
+            try {
+                PanelWithLip(source, target, .004f, inset, true, uvOffset, out _);
+                var result = GroupedShellTransfer.Transfer(target, source, sourceAtlasWidth: 1024, sourceAtlasHeight: 1024);
+                Assert.That(result.targetShellToSourceShell, Is.EqualTo(new[] { 0, 0 }));
+            }
+            finally { Object.DestroyImmediate(target); Object.DestroyImmediate(source); }
+        }
+
         [Test]
         public void PanelWhoseUv0FoldsOverItselfTakesEachHalfFromItsOwnSide()
         {
