@@ -8,6 +8,25 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     public class TransferQualityRegressionTests
     {
+        // The test that a lip covers a narrow side's sampled interiors needs every sample
+        // covered: an average lets one point in a hole of the lip's UV0 through.
+        [Test]
+        public void InteriorSamplingReportsTheWorstUncoveredPoint()
+        {
+            // Two target triangles; the donor covers the first and misses the second by 0.5 in U.
+            var uv = new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 1),
+                             new Vector2(1.5f, 0), new Vector2(2.5f, 0), new Vector2(1.5f, 1) };
+            var target = new UvShell { faceIndices = new List<int> { 0, 1 } };
+            var triangles = new[] { 0, 1, 2, 3, 4, 5 };
+            var a = new[] { new Vector2(-1, -1) }; var b = new[] { new Vector2(2, -1) }; var c = new[] { new Vector2(-1, 2) };
+            var method = typeof(GroupedShellTransfer).GetMethod("SampleInteriorUv0Distance", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.IsNotNull(method, "GroupedShellTransfer.SampleInteriorUv0Distance was renamed; update this test.");
+            float Sample(bool worst) => (float)method.Invoke(null, new object[] { target, triangles, uv, new List<int> { 0 }, null, a, b, c, worst });
+            float mean = Sample(false), worst = Sample(true);
+            Assert.Greater(worst, 0f, "the second triangle's centre lies outside the donor");
+            Assert.AreEqual(worst / 2f, mean, 1e-6f, "the mean halves it over two samples");
+        }
+
         /// <summary>Recovers the full strip while retaining mirrored or moderately stretched anchors and atomic cancellation.</summary>
         [TestCase(false, 1f)] [TestCase(true, 1f)] [TestCase(false, .2f)]
         public void BoundaryBevelRecoveryRetainsTheHealthyFaceAndUnfoldsTheCompleteStrip(bool mirrored, float width)

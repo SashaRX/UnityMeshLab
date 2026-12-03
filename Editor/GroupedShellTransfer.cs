@@ -701,7 +701,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         static float SampleInteriorUv0Distance(UvShell shell, int[] triangles, Vector2[] uv,
-            List<int> sourceFaces, TriangleBvh2D bvh, Vector2[] a, Vector2[] b, Vector2[] c)
+            List<int> sourceFaces, TriangleBvh2D bvh, Vector2[] a, Vector2[] b, Vector2[] c, bool worst = false)
         {
             int step = Mathf.Max(1, (shell.faceIndices.Count + kMaxSampleVerts - 1) / kMaxSampleVerts);
             double sum = 0; int count = 0;
@@ -713,9 +713,12 @@ namespace SashaRX.UnityMeshLab
                 else foreach (int sourceFace in sourceFaces) {
                     distance = Mathf.Min(distance, PointToTri2D(point, a[sourceFace], b[sourceFace], c[sourceFace], out _, out _, out _));
                 }
-                sum += distance; ++count;
+                // The worst sample, for a test that every sampled point is covered.
+                if (worst) sum = System.Math.Max(sum, distance); else sum += distance;
+                ++count;
             }
-            return count > 0 ? (float)(sum / count) : 0;
+            if (count == 0) return 0;
+            return worst ? (float)sum : (float)(sum / count);
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -1436,9 +1439,12 @@ namespace SashaRX.UnityMeshLab
             {
                 if (tUv0.Length != tVerts.Length) return false;
                 const float uvToleranceSq = 1e-8f;
-                float InteriorDistance(int si) => SampleInteriorUv0Distance(target, tgtTris, tUv0,
+                // The winner misses the interiors on average; the alternative covers every sampled one.
+                float MeanDistance(int si) => SampleInteriorUv0Distance(target, tgtTris, tUv0,
                     srcShells[si].faceIndices, shellUv0Bvh[si], triUv0A, triUv0B, triUv0C);
-                return InteriorDistance(winner) > uvToleranceSq && InteriorDistance(alternative) <= uvToleranceSq
+                float WorstDistance(int si) => SampleInteriorUv0Distance(target, tgtTris, tUv0,
+                    srcShells[si].faceIndices, shellUv0Bvh[si], triUv0A, triUv0B, triUv0C, worst: true);
+                return MeanDistance(winner) > uvToleranceSq && WorstDistance(alternative) <= uvToleranceSq
                     && ComputeUv0CoverageFraction(target, tUv0, srcShells[alternative].faceIndices,
                         triUv0A, triUv0B, triUv0C, shellUv0Bvh[alternative], uvToleranceSq) >= 1f;
             }
