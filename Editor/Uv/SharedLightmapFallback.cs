@@ -14,7 +14,9 @@ namespace SashaRX.UnityMeshLab
     /// face stretched from one LOD0 chart to another, which reads whatever is packed
     /// between them, and a face lying on a LOD0 face that faces the other way (the
     /// underside of a board whose UV0 the LOD mirrors onto its top), which reads
-    /// the light of the other side.
+    /// the light of the other side, a face lying on LOD0 surface farther from it
+    /// than its own size (another board of a shelf), and a single face squashed to no UV2 area
+    /// inside a shell that kept its size.
     /// </summary>
     internal static class SharedLightmapFallback
     {
@@ -29,6 +31,12 @@ namespace SashaRX.UnityMeshLab
             public int across;
             /// <summary>Faces of other shells lying in UV2 on a LOD0 face that faces the other way.</summary>
             public int otherSide;
+            /// <summary>Faces of other shells squashed to no UV2 area.</summary>
+            public int squashed;
+            /// <summary>Faces of other shells lying in UV2 on LOD0 surface farther from them than their own size, given the surface under them.</summary>
+            public int farAway;
+            /// <summary>Such faces left as they were: the surface under them gave them one point only.</summary>
+            public int farAwayKept;
             /// <summary>Faces given the UV2 of the LOD0 surface under them.</summary>
             public int placed;
             /// <summary>Placed faces whose corners met at one point of their chart: they take the one point under their centre.</summary>
@@ -43,16 +51,19 @@ namespace SashaRX.UnityMeshLab
             public override string ToString()
             {
                 string text;
-                if (across == 0 && otherSide == 0)
+                if (across == 0 && otherSide == 0 && squashed == 0 && farAway == 0)
                     text = $"{placed} of {faces} face(s) of {shells} shell(s) collapsed to a point or a line take the UV2 of the LOD0 surface under them";
                 else
                 {
                     var kinds = new List<string> {$"{faces} of {shells} shell(s) collapsed to a point or a line"};
                     if (across > 0) kinds.Add($"{across} stretched from one LOD0 chart to another");
                     if (otherSide > 0) kinds.Add($"{otherSide} on a LOD0 face that faces the other way");
-                    text = $"{placed} of {faces + across + otherSide} face(s) ({string.Join(", ", kinds)}) take the UV2 of the LOD0 surface under them";
+                    if (squashed > 0) kinds.Add($"{squashed} squashed to no area in a shell that kept its size");
+                    if (farAway > 0) kinds.Add($"{farAway} on LOD0 surface farther away than their own size");
+                    text = $"{placed} of {faces + across + otherSide + squashed + farAway} face(s) ({string.Join(", ", kinds)}) take the UV2 of the LOD0 surface under them";
                 }
                 if (placed > 0) text += $" (farthest {farthest:G3}" + (atPoint > 0 ? $"; {atPoint} at the one point under their centre)" : ")");
+                if (farAwayKept > 0) text += $", {farAwayKept} more on LOD0 surface far away left as they were (the surface under them gives one point)";
                 if (withoutSurface > 0) text += $", {withoutSurface} without a LOD0 face facing their way";
                 return text;
             }
@@ -79,6 +90,11 @@ namespace SashaRX.UnityMeshLab
             var otherSide = FacesOnTheOtherSide(triangles, positions, uv2, surface).Except(faces).ToList();
             report.otherSide = otherSide.Count;
             if (otherSide.Count > 0) { faces.AddRange(otherSide); faces.Sort(); }
+            var squashed = SquashedFaces(triangles, positions, uv2, surface.Density).Except(faces).ToList();
+            report.squashed = squashed.Count;
+            if (squashed.Count > 0) { faces.AddRange(squashed); faces.Sort(); }
+            var farAway = new HashSet<int>(FacesFarFromTheirSurface(triangles, positions, uv2, surface).Except(faces));
+            if (farAway.Count > 0) { faces.AddRange(farAway); faces.Sort(); }
             if (faces.Count == 0) return default;
 
             var cornerUv = triangles.Select(v => uv2[v]).ToArray();
@@ -86,7 +102,21 @@ namespace SashaRX.UnityMeshLab
             foreach (int f in faces)
             {
                 var corners = new[] {positions[triangles[f * 3]], positions[triangles[f * 3 + 1]], positions[triangles[f * 3 + 2]]};
-                if (!surface.Place(corners, report, out var placedUv, out int shell)) continue;
+                bool far = farAway.Contains(f);
+                int atPoint = report.atPoint, without = report.withoutSurface;
+                if (!surface.Place(corners, report, out var placedUv, out int shell))
+                {
+                    // A face found only for lying far away had a layout: it is not counted as lost.
+                    if (far) report.withoutSurface = without;
+                    continue;
+                }
+                if (far && report.atPoint > atPoint)
+                {
+                    // It has an area where it lies; one point of the right surface is not better.
+                    --report.atPoint; --report.placed; ++report.farAwayKept;
+                    continue;
+                }
+                if (far) ++report.farAway;
                 for (int k = 0; k < 3; ++k) { cornerUv[f * 3 + k] = placedUv[k]; cornerSources[f * 3 + k] = shell; }
             }
             if (report.placed == 0) return default;
@@ -186,6 +216,53 @@ namespace SashaRX.UnityMeshLab
             return faces;
         }
 
+        /// <summary>
+        /// The faces with 3D area whose UV2 centre lies on LOD0 surface farther from the face's
+        /// own centre than half its shortest edge (and a twentieth of its longest): it reads
+        /// the light of another place. Two LOD shells matched to one LOD0 shell (two boards of a
+        /// shelf with the same UV0) lie on one of them; a face a little off its surface, as a
+        /// simplified LOD is, stays.
+        /// </summary>
+        internal static List<int> FacesFarFromTheirSurface(int[] triangles, Vector3[] positions, Vector2[] uv2, Surface surface)
+        {
+            var faces = new List<int>();
+            for (int f = 0; f < triangles.Length / 3; ++f)
+            {
+                Vector3 a = positions[triangles[f * 3]], b = positions[triangles[f * 3 + 1]], c = positions[triangles[f * 3 + 2]];
+                if (!MeshGeometry.HasArea(a, b, c)) continue;
+                float ab = (b - a).magnitude, bc = (c - b).magnitude, ca = (a - c).magnitude;
+                float reach = Mathf.Max(Mathf.Min(ab, Mathf.Min(bc, ca)) * .5f, Mathf.Max(ab, Mathf.Max(bc, ca)) * .05f);
+                var uv = (uv2[triangles[f * 3]] + uv2[triangles[f * 3 + 1]] + uv2[triangles[f * 3 + 2]]) / 3f;
+                if (surface.PointAt(uv, out var point) && (point - (a + b + c) / 3f).magnitude > reach) faces.Add(f);
+            }
+            return faces;
+        }
+
+        /// <summary>The share of the UV2 area a face takes at the LOD0 texel density under which it counts as squashed.</summary>
+        const double Squashed = 1e-4;
+
+        /// <summary>
+        /// The faces with 3D area whose UV2 area is under <see cref="Squashed"/> of what their
+        /// 3D area takes at the LOD0 texel density (a hundredth of their size each way, or a
+        /// line): a face pressed onto an edge of its shell while the shell kept its size. It
+        /// reads a row of texels, as a face of a collapsed shell does.
+        /// </summary>
+        internal static List<int> SquashedFaces(int[] triangles, Vector3[] positions, Vector2[] uv2, float density)
+        {
+            var faces = new List<int>();
+            if (!(density > 0)) return faces;
+            for (int f = 0; f < triangles.Length / 3; ++f)
+            {
+                int a = triangles[f * 3], b = triangles[f * 3 + 1], c = triangles[f * 3 + 2];
+                if (!MeshGeometry.HasArea(positions[a], positions[b], positions[c])) continue;
+                double area = Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]).magnitude;
+                double uvArea = System.Math.Abs(((double)uv2[b].x - uv2[a].x) * ((double)uv2[c].y - uv2[a].y)
+                    - ((double)uv2[b].y - uv2[a].y) * ((double)uv2[c].x - uv2[a].x));
+                if (uvArea < Squashed * area * density * density) faces.Add(f);
+            }
+            return faces;
+        }
+
         static bool LeavesCharts(Vector2 from, Vector2 to, Surface surface)
         {
             for (int i = 1; i < EdgeSamples; ++i)
@@ -248,6 +325,18 @@ namespace SashaRX.UnityMeshLab
                 footprint ??= new TriangleBvh2D(uvA, uvB, uvC, faces);
                 var hit = footprint.FindNearest(uv);
                 return hit.faceIndex >= 0 && hit.distSq <= OnCharts && Vector3.Dot(FaceNormal(hit.faceIndex), normal) < 0;
+            }
+
+            /// <summary>The 3D point of the LOD0 face a UV2 point lies on; false off the charts.</summary>
+            internal bool PointAt(Vector2 uv, out Vector3 point)
+            {
+                point = default;
+                footprint ??= new TriangleBvh2D(uvA, uvB, uvC, faces);
+                var hit = footprint.FindNearest(uv);
+                if (hit.faceIndex < 0 || hit.distSq > OnCharts) return false;
+                int t = hit.faceIndex * 3;
+                point = positions[triangles[t]] * hit.u + positions[triangles[t + 1]] * hit.v + positions[triangles[t + 2]] * hit.w;
+                return true;
             }
 
             readonly Dictionary<int, List<int>> chartFaces = new Dictionary<int, List<int>>();
