@@ -79,9 +79,8 @@ namespace SashaRX.UnityMeshLab
             if (seams.Count == 0)
                 return plan;
 
-            var weld = new DisjointSet(uv.Length);
-            var refused = new HashSet<(int, int)>();
-            var test = new UvAtlasDiagnostics.IntersectionTest();
+            var state = new State { triangles = triangles, seams = seams, shells = shells, groups = groups, weld = new DisjointSet(uv.Length) };
+            var tried = new HashSet<(int, int)>();
             bool progress = true;
             while (progress)
             {
@@ -90,31 +89,71 @@ namespace SashaRX.UnityMeshLab
                 {
                     token.ThrowIfCancellationRequested();
                     int a = shells.Find(seam.a0), b = shells.Find(seam.b0);
-                    if (a == b || !refused.Add((Math.Min(a, b), Math.Max(a, b))))
-                        continue;
-                    // The smaller group moves; of two alike, the one that comes later in the mesh.
-                    bool moveB = groups[b].faces.Count < groups[a].faces.Count || groups[b].faces.Count == groups[a].faces.Count && b > a;
-                    int still = moveB ? a : b, moved = moveB ? b : a;
-                    var trial = Move(plan.uv, seams, shells, groups, still, moved);
-                    if (trial == null)
-                    {
-                        plan.misfit++;
-                        continue;
-                    }
-                    if (Overlap(trial, triangles, groups[still].faces, groups[moved].faces, test))
-                    {
-                        plan.overlapping++;
-                        continue;
-                    }
-                    plan.uv = trial;
-                    Join(seams, shells, weld, groups, still, moved);
-                    plan.joined++;
-                    progress = true;
+                    if (a != b && tried.Add((Math.Min(a, b), Math.Max(a, b))) && Attempt(plan, state, a, b))
+                        progress = true;
                 }
             }
             for (int v = 0; v < plan.vertex.Length; ++v)
-                plan.vertex[v] = weld.Find(v);
+                plan.vertex[v] = state.weld.Find(v);
             return plan;
+        }
+
+        sealed class State
+        {
+            public int[] triangles;
+            public List<Seam> seams;
+            public DisjointSet shells, weld;
+            public Dictionary<int, Group> groups;
+            public readonly UvAtlasDiagnostics.IntersectionTest test = new UvAtlasDiagnostics.IntersectionTest();
+        }
+
+        // One pair of groups: the smaller is laid against the other and joined to it, unless it does not fit or would overlap.
+        static bool Attempt(Plan plan, State state, int a, int b)
+        {
+            int countA = state.groups[a].faces.Count, countB = state.groups[b].faces.Count;
+            // Of two alike, the one that comes later in the mesh moves.
+            bool moveB = countB < countA || countB == countA && b > a;
+            int still = moveB ? a : b, moved = moveB ? b : a;
+            var pairs = Pairs(state.seams, state.shells, still, moved);
+            if (!Move(plan.uv, pairs, state.groups[still], state.groups[moved], out var trial))
+            {
+                plan.misfit++;
+                return false;
+            }
+            if (Overlap(trial, state.triangles, state.groups[still].faces, state.groups[moved].faces, state.test))
+            {
+                plan.overlapping++;
+                return false;
+            }
+            plan.uv = trial;
+            foreach (var (vertex, onto) in pairs)
+                state.weld.Union(vertex, onto);
+            var into = state.groups[still];
+            var from = state.groups[moved];
+            state.shells.Union(still, moved);
+            into.faces.AddRange(from.faces);
+            into.vertices.AddRange(from.vertices);
+            state.groups.Remove(still);
+            state.groups.Remove(moved);
+            state.groups.Add(state.shells.Find(still), into);
+            plan.joined++;
+            return true;
+        }
+
+        // The vertices of the moved group on the edges it shares with the still one, each with the vertex it lands on.
+        static List<(int vertex, int onto)> Pairs(List<Seam> seams, DisjointSet shells, int still, int moved)
+        {
+            var pairs = new List<(int, int)>();
+            foreach (var seam in seams)
+            {
+                int a = shells.Find(seam.a0), b = shells.Find(seam.b0);
+                bool forward = a == still && b == moved;
+                if (!forward && !(a == moved && b == still))
+                    continue;
+                pairs.Add(forward ? (seam.b0, seam.a0) : (seam.a0, seam.b0));
+                pairs.Add(forward ? (seam.b1, seam.a1) : (seam.a1, seam.b1));
+            }
+            return pairs;
         }
 
         // Each shell's faces, vertices and UV handedness (0: no UV area, or faces of both hands: not a shell to unfold).
@@ -154,23 +193,7 @@ namespace SashaRX.UnityMeshLab
             Dictionary<int, Group> groups, Func<int, int, bool> sameVertex, CancellationToken token)
         {
             var normals = MeshGeometry.FaceNormals(positions, triangles);
-            var uses = new Dictionary<(Vector3, Vector3), List<(int face, int low, int high)>>();
-            for (int f = 0; f < triangles.Length / 3; ++f)
-                for (int k = 0; k < 3; ++k)
-                {
-                    int v = triangles[f * 3 + k], w = triangles[f * 3 + (k + 1) % 3];
-                    if (positions[v].Equals(positions[w]))
-                        continue;
-                    bool ordered = Before(positions[v], positions[w]);
-                    int low = ordered ? v : w, high = ordered ? w : v;
-                    var key = (positions[low], positions[high]);
-                    if (!uses.TryGetValue(key, out var list))
-                    {
-                        list = new List<(int, int, int)>(2);
-                        uses.Add(key, list);
-                    }
-                    list.Add((f, low, high));
-                }
+            var uses = EdgeUses(positions, triangles);
             float cosine = Mathf.Cos(MaxAngle * Mathf.Deg2Rad);
             var seams = new List<Seam>();
             foreach (var list in uses.Values)
@@ -192,52 +215,59 @@ namespace SashaRX.UnityMeshLab
             return seams.OrderByDescending(seam => seam.length).ThenBy(seam => Math.Min(seam.a0, seam.b0)).ToList();
         }
 
+        // Every edge of the model by its two positions, with the faces that use it and their vertices at its ends.
+        static Dictionary<(Vector3, Vector3), List<(int face, int low, int high)>> EdgeUses(Vector3[] positions, int[] triangles)
+        {
+            var uses = new Dictionary<(Vector3, Vector3), List<(int face, int low, int high)>>();
+            for (int i = 0; i < triangles.Length; ++i)
+            {
+                int v = triangles[i], w = triangles[i - i % 3 + (i + 1) % 3];
+                if (positions[v].Equals(positions[w]))
+                    continue;
+                bool ordered = Before(positions[v], positions[w]);
+                int low = ordered ? v : w, high = ordered ? w : v;
+                var key = (positions[low], positions[high]);
+                if (!uses.TryGetValue(key, out var list))
+                {
+                    list = new List<(int, int, int)>(2);
+                    uses.Add(key, list);
+                }
+                list.Add((i / 3, low, high));
+            }
+            return uses;
+        }
+
         static bool Before(Vector3 a, Vector3 b)
         {
-            if (!a.x.Equals(b.x)) return a.x < b.x;
-            if (!a.y.Equals(b.y)) return a.y < b.y;
-            return a.z < b.z;
+            int order = a.x.CompareTo(b.x);
+            if (order == 0) order = a.y.CompareTo(b.y);
+            if (order == 0) order = a.z.CompareTo(b.z);
+            return order < 0;
         }
 
         // The UVs with the moved group laid against the still one: the rigid move (turned over when the two are of
-        // opposite hand now) that takes every edge they share onto its other side. Null when no such move fits them all.
-        static Vector2[] Move(Vector2[] uv, List<Seam> seams, DisjointSet shells, Dictionary<int, Group> groups, int still, int moved)
+        // opposite hand now) that takes every edge they share onto its other side. False when no such move fits them all.
+        static bool Move(Vector2[] uv, List<(int vertex, int onto)> pairs, Group still, Group moved, out Vector2[] trial)
         {
-            var from = new List<Vector2>();
-            var to = new List<Vector2>();
-            var snap = new List<(int vertex, int onto)>();
-            foreach (var seam in seams)
-            {
-                int a = shells.Find(seam.a0), b = shells.Find(seam.b0);
-                bool forward = a == still && b == moved;
-                if (!forward && !(a == moved && b == still))
-                    continue;
-                snap.Add(forward ? (seam.b0, seam.a0) : (seam.a0, seam.b0));
-                snap.Add(forward ? (seam.b1, seam.a1) : (seam.a1, seam.b1));
-            }
-            foreach (var (vertex, onto) in snap)
-            {
-                from.Add(uv[vertex]);
-                to.Add(uv[onto]);
-            }
-            bool flip = groups[still].sign != groups[moved].sign;
+            trial = uv;
+            bool flip = still.sign != moved.sign;
             double fx = 0, fy = 0, tx = 0, ty = 0;
-            for (int i = 0; i < from.Count; ++i)
+            foreach (var (vertex, onto) in pairs)
             {
-                fx += from[i].x; fy += Mirror(from[i].y, flip);
-                tx += to[i].x; ty += to[i].y;
+                fx += uv[vertex].x; fy += Mirror(uv[vertex].y, flip);
+                tx += uv[onto].x; ty += uv[onto].y;
             }
-            fx /= from.Count; fy /= from.Count; tx /= from.Count; ty /= from.Count;
+            fx /= pairs.Count; fy /= pairs.Count; tx /= pairs.Count; ty /= pairs.Count;
             double dot = 0, cross = 0;
-            for (int i = 0; i < from.Count; ++i)
+            foreach (var (vertex, onto) in pairs)
             {
-                double px = from[i].x - fx, py = Mirror(from[i].y, flip) - fy, qx = to[i].x - tx, qy = to[i].y - ty;
+                double px = uv[vertex].x - fx, py = Mirror(uv[vertex].y, flip) - fy, qx = uv[onto].x - tx, qy = uv[onto].y - ty;
                 dot += px * qx + py * qy;
                 cross += px * qy - py * qx;
             }
             double length = Math.Sqrt(dot * dot + cross * cross);
             if (!(length > 0))
-                return null;
+                return false;
             double cos = dot / length, sin = cross / length;
             Vector2 Placed(Vector2 p)
             {
@@ -247,22 +277,21 @@ namespace SashaRX.UnityMeshLab
 
             var min = new Vector2(float.MaxValue, float.MaxValue);
             var max = new Vector2(float.MinValue, float.MinValue);
-            foreach (int v in groups[moved].vertices)
+            foreach (int v in moved.vertices)
             {
                 min = Vector2.Min(min, uv[v]);
                 max = Vector2.Max(max, uv[v]);
             }
             double tolerance = (max - min).magnitude * SeamTolerance;
-            for (int i = 0; i < from.Count; ++i)
-                if ((Placed(from[i]) - to[i]).magnitude > tolerance)
-                    return null;
-            var trial = (Vector2[])uv.Clone();
-            foreach (int v in groups[moved].vertices)
+            if (pairs.Any(pair => (Placed(uv[pair.vertex]) - uv[pair.onto]).magnitude > tolerance))
+                return false;
+            trial = (Vector2[])uv.Clone();
+            foreach (int v in moved.vertices)
                 trial[v] = Placed(uv[v]);
             // The shared edges lie on the still group's exactly: their vertices become one.
-            foreach (var (vertex, onto) in snap)
+            foreach (var (vertex, onto) in pairs)
                 trial[vertex] = uv[onto];
-            return trial;
+            return true;
         }
 
         static double Mirror(double y, bool flip) => flip ? -y : y;
@@ -283,26 +312,6 @@ namespace SashaRX.UnityMeshLab
                     if (first[i].max >= span.min && test.OverlapsInAtlas(geometry, first[i].face, span.face))
                         return true;
             return false;
-        }
-
-        static void Join(List<Seam> seams, DisjointSet shells, DisjointSet weld, Dictionary<int, Group> groups, int still, int moved)
-        {
-            foreach (var seam in seams)
-            {
-                int a = shells.Find(seam.a0), b = shells.Find(seam.b0);
-                if (!(a == still && b == moved) && !(a == moved && b == still))
-                    continue;
-                weld.Union(seam.a0, seam.b0);
-                weld.Union(seam.a1, seam.b1);
-            }
-            var into = groups[still];
-            var from = groups[moved];
-            shells.Union(still, moved);
-            into.faces.AddRange(from.faces);
-            into.vertices.AddRange(from.vertices);
-            groups.Remove(still);
-            groups.Remove(moved);
-            groups.Add(shells.Find(still), into);
         }
 
         /// <summary>
