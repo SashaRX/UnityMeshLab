@@ -12,7 +12,9 @@ namespace SashaRX.UnityMeshLab
     /// surface under it, within one LOD0 chart, and may overlap other faces lying
     /// on that surface: under a shared lightmap they read the same light. So does a
     /// face stretched from one LOD0 chart to another, which reads whatever is packed
-    /// between them.
+    /// between them, and a face lying on a LOD0 face that faces the other way (the
+    /// underside of a board whose UV0 the LOD mirrors onto its top), which reads
+    /// the light of the other side.
     /// </summary>
     internal static class SharedLightmapFallback
     {
@@ -25,6 +27,8 @@ namespace SashaRX.UnityMeshLab
             public int faces;
             /// <summary>Faces of other shells with an edge stretched from one LOD0 chart to another.</summary>
             public int across;
+            /// <summary>Faces of other shells lying in UV2 on a LOD0 face that faces the other way.</summary>
+            public int otherSide;
             /// <summary>Faces given the UV2 of the LOD0 surface under them.</summary>
             public int placed;
             /// <summary>Placed faces whose corners met at one point of their chart: they take the one point under their centre.</summary>
@@ -38,9 +42,16 @@ namespace SashaRX.UnityMeshLab
 
             public override string ToString()
             {
-                string text = across == 0
-                    ? $"{placed} of {faces} face(s) of {shells} shell(s) collapsed to a point or a line take the UV2 of the LOD0 surface under them"
-                    : $"{placed} of {faces + across} face(s) ({faces} of {shells} shell(s) collapsed to a point or a line, {across} stretched from one LOD0 chart to another) take the UV2 of the LOD0 surface under them";
+                string text;
+                if (across == 0 && otherSide == 0)
+                    text = $"{placed} of {faces} face(s) of {shells} shell(s) collapsed to a point or a line take the UV2 of the LOD0 surface under them";
+                else
+                {
+                    var kinds = new List<string> {$"{faces} of {shells} shell(s) collapsed to a point or a line"};
+                    if (across > 0) kinds.Add($"{across} stretched from one LOD0 chart to another");
+                    if (otherSide > 0) kinds.Add($"{otherSide} on a LOD0 face that faces the other way");
+                    text = $"{placed} of {faces + across + otherSide} face(s) ({string.Join(", ", kinds)}) take the UV2 of the LOD0 surface under them";
+                }
                 if (placed > 0) text += $" (farthest {farthest:G3}" + (atPoint > 0 ? $"; {atPoint} at the one point under their centre)" : ")");
                 if (withoutSurface > 0) text += $", {withoutSurface} without a LOD0 face facing their way";
                 return text;
@@ -65,6 +76,9 @@ namespace SashaRX.UnityMeshLab
             var across = FacesAcrossCharts(triangles, positions, uv2, surface).Except(faces).ToList();
             report.across = across.Count;
             if (across.Count > 0) { faces.AddRange(across); faces.Sort(); }
+            var otherSide = FacesOnTheOtherSide(triangles, positions, uv2, surface).Except(faces).ToList();
+            report.otherSide = otherSide.Count;
+            if (otherSide.Count > 0) { faces.AddRange(otherSide); faces.Sort(); }
             if (faces.Count == 0) return default;
 
             var cornerUv = triangles.Select(v => uv2[v]).ToArray();
@@ -152,6 +166,26 @@ namespace SashaRX.UnityMeshLab
             return faces;
         }
 
+        /// <summary>
+        /// The faces with 3D area whose UV2 centre lies on a LOD0 face that faces the other way
+        /// (over 90° from the face's own orientation). A LOD that lays two sides of a part on
+        /// the same UV0, where LOD0 has them side by side (the underside of a board mirrored
+        /// onto its top), is transferred by UV0 onto one of them: the other side then reads
+        /// light that never falls on it, and the two overlap.
+        /// </summary>
+        internal static List<int> FacesOnTheOtherSide(int[] triangles, Vector3[] positions, Vector2[] uv2, Surface surface)
+        {
+            var faces = new List<int>();
+            for (int f = 0; f < triangles.Length / 3; ++f)
+            {
+                int a = triangles[f * 3], b = triangles[f * 3 + 1], c = triangles[f * 3 + 2];
+                if (!MeshGeometry.HasArea(positions[a], positions[b], positions[c])) continue;
+                var normal = Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]);
+                if (surface.FacesAway((uv2[a] + uv2[b] + uv2[c]) / 3f, normal)) faces.Add(f);
+            }
+            return faces;
+        }
+
         static bool LeavesCharts(Vector2 from, Vector2 to, Surface surface)
         {
             for (int i = 1; i < EdgeSamples; ++i)
@@ -206,6 +240,14 @@ namespace SashaRX.UnityMeshLab
                 footprint ??= new TriangleBvh2D(uvA, uvB, uvC, faces);
                 var hit = footprint.FindNearest(uv);
                 return hit.faceIndex >= 0 && hit.distSq <= OnCharts;
+            }
+
+            /// <summary>Whether a UV2 point lies on a LOD0 face whose normal is over 90° from <paramref name="normal"/>.</summary>
+            internal bool FacesAway(Vector2 uv, Vector3 normal)
+            {
+                footprint ??= new TriangleBvh2D(uvA, uvB, uvC, faces);
+                var hit = footprint.FindNearest(uv);
+                return hit.faceIndex >= 0 && hit.distSq <= OnCharts && Vector3.Dot(FaceNormal(hit.faceIndex), normal) < 0;
             }
 
             readonly Dictionary<int, List<int>> chartFaces = new Dictionary<int, List<int>>();

@@ -2985,7 +2985,7 @@ namespace SashaRX.UnityMeshLab
                         + $"{SharedLightmapFallback.CollapsedFaceCount(tgtMesh,tr.uv2)}, overlaps {finalQuality.overlapPairs} → {placedQuality.overlapPairs}.");
                     finalQuality=placedQuality;
                 }
-                else if (fallback.faces>0 || fallback.across>0) UvtLog.Info($"[Transfer] '{tgt.renderer.name}': shared LOD0 lightmap: {fallback}.");
+                else if (fallback.faces>0 || fallback.across>0 || fallback.otherSide>0) UvtLog.Info($"[Transfer] '{tgt.renderer.name}': shared LOD0 lightmap: {fallback}.");
             }
 
             // Accumulate overlap hints for subsequent LODs

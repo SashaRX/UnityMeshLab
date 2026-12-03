@@ -36,6 +36,35 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] {0},
                 SharedLightmapFallback.FacesAcrossCharts(Enumerable.Range(0, 9).ToArray(), positions, uv2, surface));
         }
+
+        /// <summary>
+        /// A LOD0 board: its top and its underside side by side in UV2. A LOD face of the
+        /// underside laid on the top's UV2 lies on a face that faces the other way; it is found
+        /// and placed on the underside's chart. A face of the top on the top's UV2 stays.
+        /// </summary>
+        [Test]
+        public void AFaceOnALod0FaceFacingTheOtherWayIsFoundAndPlaced()
+        {
+            var top = new[] {new Vector3(0, 0, 1), new Vector3(1, 0, 1), new Vector3(1, 1, 1), new Vector3(0, 1, 1)};
+            var under = new[] {new Vector3(0, 0, 0), new Vector3(0, 1, 0), new Vector3(1, 1, 0), new Vector3(1, 0, 0)};
+            var uv = new[] {Vector2.zero, Vector2.right, Vector2.one, Vector2.up};
+            var indices = new[] {0, 1, 2, 0, 2, 3};
+            var surface = new SharedLightmapFallback.Surface(
+                top.Concat(under).ToArray(),
+                indices.Concat(indices.Select(i => i + 4)).ToArray(),
+                uv.Select(p => p * .4f + Vector2.one * .05f).Concat(uv.Select(p => p * .4f + new Vector2(.55f, .05f))).ToArray(),
+                uv.Concat(uv.Select(p => p + Vector2.right * 3)).ToArray());
+
+            var onTop = new[] {new Vector2(.1f, .1f), new Vector2(.4f, .1f), new Vector2(.4f, .4f)};
+            var positions = new[] {under[0], under[1], under[2], top[0], top[1], top[2]};
+            CollectionAssert.AreEqual(new[] {0}, SharedLightmapFallback.FacesOnTheOtherSide(
+                Enumerable.Range(0, 6).ToArray(), positions, onTop.Concat(onTop).ToArray(), surface));
+
+            var report = new SharedLightmapFallback.Report();
+            Assert.That(surface.Place(new[] {under[0], under[1], under[2]}, report, out var placed, out _), Is.True);
+            Assert.That(report.atPoint, Is.EqualTo(0));
+            foreach (var p in placed) Assert.That(p.x, Is.InRange(.55f - 1e-5f, .95f + 1e-5f));
+        }
     }
 
     public class SharedLightmapFallbackTests
