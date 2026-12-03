@@ -51,7 +51,8 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < positions.Count; i++)
             {
                 var position = positions[i];
-                if (issues.ContainsKey(i) || !grid.TryCell(position, out _))
+                // A moving object's centre stands inside the object on purpose.
+                if (issues.ContainsKey(i) || !grid.TryCell(position, out _) || purposes != null && purposes[i] == ProbeCandidatePurpose.MovingCentre)
                     continue;
                 if (ProbeCandidateGenerator.InsideSolid(geometry, position, grid.Rotation))
                     issues.Add(i, Issue(ProbeDraftIssueKind.InsideModel, "inside a model"));

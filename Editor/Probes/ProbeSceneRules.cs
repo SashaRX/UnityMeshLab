@@ -26,6 +26,9 @@ namespace SashaRX.UnityMeshLab
         public bool transparentIsGlass = true;
         // Objects under a component from one of these namespaces are probe tooling, not scene geometry.
         public List<string> ignoredNamespaces = new List<string> { "MagicLightProbes" };
+        // An object with a component of one of these types (the class name, or with its namespace) is a moving one (a network
+        // door, a breakable pane): its renderers that are not baked into the lightmaps get a probe at their centre. Empty: none.
+        public List<string> centreComponents = new List<string>();
         // The scene root whose sphere colliders are probes placed by hand, to compare a result with. Empty: none.
         public string referenceRoot = "Probs";
         // The layer of the player's body: colliders that layer does not collide with do not stop the player.
@@ -185,6 +188,25 @@ namespace SashaRX.UnityMeshLab
                 // The namespace itself or one inside it, never a longer name that only starts the same.
                 if (space.StartsWith(name, StringComparison.Ordinal) && (space.Length == name.Length || space[name.Length] == '.'))
                     return true;
+            }
+            return false;
+        }
+
+        // Whether an object carries a component named in centreComponents. Missing scripts are no type.
+        public bool IsCentreObject(GameObject gameObject)
+        {
+            if (centreComponents == null || centreComponents.Count == 0)
+                return false;
+            foreach (var component in gameObject.GetComponents<Component>())
+            {
+                if (component == null)
+                    continue;
+                var type = component.GetType();
+                foreach (string name in centreComponents)
+                {
+                    if (!string.IsNullOrWhiteSpace(name) && (name.Trim() == type.Name || name.Trim() == type.FullName))
+                        return true;
+                }
             }
             return false;
         }

@@ -207,6 +207,68 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // A moving door in a room's doorway, its collider and all: its probe stands at its centre, inside it, kept by every
+        // check, filed under the room; the room's own probes are as without it. One outside every room is not the rooms'.
+        [Test]
+        public void AMovingObjectInARoomGetsAProbeAtItsCentre()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var door = MovingCube("Door_Test", World.MultiplyPoint3x4(new Vector3(1.95f, 1.05f, 3.1f)), new Vector3(.9f, 2.1f, .05f));
+            MovingCube("Far_Test", World.MultiplyPoint3x4(new Vector3(40f, 1f, 40f)), Vector3.one);
+            var rules = new ProbeSceneRules { centreComponents = new List<string> { nameof(AudioSource) } };
+            using (var run = new ProbeRun(scene, rules, Settings(), new[] { "Area_A" }, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var centres = run.Result.Accepted.Where(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre).ToList();
+                Assert.AreEqual(1, centres.Count);
+                Assert.AreEqual(0f, (centres[0].position - door.position).magnitude, 1e-3f);
+                Assert.AreEqual("Area_A", centres[0].zone);
+                Assert.IsTrue(run.Result.Layout.Notes.Any(note => note.StartsWith("Moving objects: 1")));
+                // In the door's collider and mesh on purpose: the draft's checks leave it be.
+                var accepted = run.Result.Accepted.ToList();
+                var issues = ProbeDraftChecks.Issues(accepted.Select(candidate => candidate.position).ToList(), run.Result.Analysis, run.Result.Geometry,
+                    accepted.Select(candidate => candidate.purpose).ToList());
+                Assert.IsFalse(issues.ContainsKey(accepted.IndexOf(centres[0])));
+            }
+        }
+
+        // On the street a moving object's probe is the open space's, fixed: the clearance and the budget leave it; one in a
+        // room's box is the room's.
+        [Test]
+        public void AMovingObjectOnTheStreetGetsAProbeAtItsCentreInTheOpenSpace()
+        {
+            OpenGround(out var hut);
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            var kiosk = MovingCube("Kiosk_Test", origin + new Vector3(6f, 1f, 6f), new Vector3(1f, 2f, 1f));
+            MovingCube("Inside_Test", hut.center, Vector3.one);
+            var rules = new ProbeSceneRules { centreComponents = new List<string> { nameof(AudioSource) } };
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            using (var run = ProbeRun.Outdoor(scene, rules, new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var centres = run.Result.Accepted.Where(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre).ToList();
+                Assert.AreEqual(1, centres.Count, string.Join("; ", centres.Select(centre => centre.reason)));
+                Assert.AreEqual(0f, (centres[0].position - kiosk.position).magnitude, 1e-3f);
+                Assert.IsTrue(string.IsNullOrEmpty(centres[0].zone));
+                Assert.IsTrue(ProbeDraft.OfOpenSpace(centres[0].purpose, centres[0].zone));
+            }
+        }
+
+        private Transform MovingCube(string name, Vector3 at, Vector3 size)
+        {
+            var cube = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            cube.name = name;
+            cube.transform.position = at;
+            cube.transform.localScale = size;
+            cube.AddComponent<AudioSource>();
+            Physics.SyncTransforms();
+            return cube.transform;
+        }
+
         [TestCase(ProbeOutdoorOptimizer.EnvelopeStage)]
         [TestCase(ProbeOutdoorOptimizer.ClearStage)]
         public void CancellingTheOutdoorRunLeavesNoResultAndTheNextRunFinishes(string stage)
