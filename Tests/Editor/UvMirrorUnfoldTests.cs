@@ -76,12 +76,16 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void VerticesThatDifferAcrossTheEdgeAreNotWelded()
+        public void VerticesThatDifferAcrossTheEdgeAreJoinedForThePackAndStayTwoInTheMesh()
         {
+            // An imported mesh: the tangent turns over with the UV hand, so the mirror line's vertices differ.
             Top(out var positions, out var uv, out var triangles);
             var plan = UvMirrorUnfold.Find(positions, uv, triangles, (a, b) => false);
-            Assert.AreEqual(0, plan.joined);
-            Assert.AreEqual(uv, plan.uv);
+            Assert.AreEqual(1, plan.joined);
+            AssertNear(new Vector2(2, 0), plan.uv[5]);
+            Assert.AreEqual(1, plan.vertex[4]);
+            Assert.AreEqual(2, plan.vertex[7]);
+            Assert.AreEqual(Enumerable.Range(0, 8).ToArray(), plan.kept);
         }
 
         [Test]
@@ -130,6 +134,70 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, centre.Length);
             var size = new Vector2(plan.uv.Max(p => p.x) - plan.uv.Min(p => p.x), plan.uv.Max(p => p.y) - plan.uv.Min(p => p.y));
             AssertNear(new Vector2(2, 2), size);
+        }
+
+        // The same top as one shell folded over itself: the halves share the two vertices of the mirror line.
+        static void FoldedTop(out Vector3[] positions, out Vector2[] uv, out int[] triangles)
+        {
+            positions = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(1, 0, 1), new Vector3(0, 0, 1),
+                new Vector3(2, 0, 0), new Vector3(2, 0, 1),
+            };
+            uv = new[]
+            {
+                new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1),
+                new Vector2(0, 0), new Vector2(0, 1),
+            };
+            triangles = new[] { 0, 2, 1, 0, 3, 2, 1, 5, 4, 1, 2, 5 };
+        }
+
+        [Test]
+        public void AShellFoldedOverItselfIsTwoParts()
+        {
+            FoldedTop(out _, out var uv, out var triangles);
+            var parts = UvMirrorUnfold.FoldParts(uv, triangles, out int folded);
+            Assert.AreEqual(1, folded);
+            Assert.AreEqual(new[] { 0, 0, 2, 2 }, parts);
+        }
+
+        [Test]
+        public void AShellOfOneHandIsNotFolded()
+        {
+            Top(out _, out var uv, out var triangles);
+            Assert.IsNull(UvMirrorUnfold.FoldParts(uv, triangles, out int folded));
+            Assert.AreEqual(0, folded);
+        }
+
+        [Test]
+        public void AFoldedShellTakenApartAlongTheFoldUnfoldsIntoOneIsland()
+        {
+            FoldedTop(out var positions, out var uv, out var triangles);
+            var parts = UvMirrorUnfold.FoldParts(uv, triangles, out _);
+            // What the repack copy does: a vertex used by two parts becomes one vertex in each.
+            var index = new System.Collections.Generic.Dictionary<(int, int), int>();
+            var origin = new System.Collections.Generic.List<int>();
+            var split = new int[triangles.Length];
+            for (int i = 0; i < triangles.Length; ++i)
+            {
+                var key = (triangles[i], parts[i / 3]);
+                if (!index.TryGetValue(key, out split[i]))
+                {
+                    index.Add(key, split[i] = origin.Count);
+                    origin.Add(triangles[i]);
+                }
+            }
+            Assert.AreEqual(8, origin.Count);
+            var plan = UvMirrorUnfold.Find(origin.Select(v => positions[v]).ToArray(), origin.Select(v => uv[v]).ToArray(), split,
+                (a, b) => origin[a] == origin[b]);
+            Assert.AreEqual(2, plan.shells);
+            Assert.AreEqual(1, plan.joined);
+            // The two copies of each vertex on the fold are one again, in the pack and in the mesh.
+            Assert.AreEqual(6, plan.vertex.Distinct().Count());
+            Assert.AreEqual(6, plan.kept.Distinct().Count());
+            var signs = Enumerable.Range(0, 4).Select(f => System.Math.Sign(Area(plan.uv, split, f))).Distinct().ToArray();
+            Assert.AreEqual(1, signs.Length);
+            Assert.AreEqual(4.0, Enumerable.Range(0, 4).Sum(f => System.Math.Abs(Area(plan.uv, split, f))), 1e-6);
         }
     }
 }

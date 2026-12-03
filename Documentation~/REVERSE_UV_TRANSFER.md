@@ -202,13 +202,19 @@ still see the pieces as separate UV2 shells that touch.
 of a flat surface as one island (`Editor/Uv/UvMirrorUnfold.cs`). Two shells are
 joined where they meet along an edge of the model that only those two faces use,
 the faces across it lie within 5° of one plane, the shells have opposite UV
-handedness (one is a mirror of the other in UV0, separated by Symmetry Split) and
-the vertices on both sides of the edge are equal in every channel but the
-lightmap's. One half is turned over across the edge by a rigid move and its
-vertices there are welded to the other half's; a joined shell joins its own
+handedness (one is a mirror of the other in UV0: the importer separates them
+where the tangent turns over, Symmetry Split otherwise). One half is turned over
+across the edge by a rigid move and laid against the other. Where the vertices on
+both sides are equal in every channel but the lightmap's they are welded in the
+mesh; where they differ (the tangent of an imported mesh) they stay two and share
+one lightmap point, as at a sewn cut (`TakeLightmap`, `CloseCuts` for the LODs); a joined shell joins its own
 mirrored neighbours next, so four quadrants become one island. A pair stays apart
 when the unfolded half would lie over the other, or when the edges two groups
-share do not fit one rigid move. Only the repack's work copy changes: UV0 as
+share do not fit one rigid move. A shell folded over itself, its halves on the
+same UV0 and on the same vertices along the mirror line, needs no Symmetry Split:
+its faces of each hand are taken apart along the fold first
+(`UvMirrorUnfold.FoldParts`) and the join makes the fold's vertices one again.
+Only the repack's work copy changes: UV0 as
 authored is restored after the pack. Transfer and Reverse UV get the joined
 island like any other; Reverse UV itself never joins two islands of the donor, it
 only puts back together an island that came apart in the transfer. Skinned
