@@ -122,10 +122,10 @@ namespace SashaRX.UnityMeshLab
 
         static string PathOf(Transform transform)
         {
-            string path = transform.name;
+            var path = new System.Text.StringBuilder(transform.name);
             for (var parent = transform.parent; parent != null; parent = parent.parent)
-                path = parent.name + "/" + path;
-            return path;
+                path.Insert(0, "/").Insert(0, parent.name);
+            return path.ToString();
         }
 
         void DrawInspected(SceneView sv)

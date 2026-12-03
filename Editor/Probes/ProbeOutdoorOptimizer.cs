@@ -397,7 +397,7 @@ namespace SashaRX.UnityMeshLab
                 yield return step;
             if (Solid == null || Clear(candidates) == 0)
                 yield break;
-            foreach (string step in MeasureSteps(Positions(candidates), "checking the final set", Curve.Add))
+            foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
                 yield return step;
         }
 
@@ -527,7 +527,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 // The rounds ran out right after an addition, or probes were taken out: the set as it is now is measured.
                 if (unmeasured)
-                    foreach (string step in MeasureSteps(Positions(candidates), "checking the final set", Curve.Add))
+                    foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
                         yield return step;
                 foreach (string step in Trim(candidates))
                     yield return step;
@@ -543,7 +543,7 @@ namespace SashaRX.UnityMeshLab
                         else if (candidate.status == ProbeCandidateStatus.Accepted)
                             ProbeCandidateGenerator.Reject(candidate, "Added by a later cycle that did not fail fewer places");
                     }
-                    foreach (string step in MeasureSteps(Positions(candidates), "checking the final set", Curve.Add))
+                    foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
                         yield return step;
                     break;
                 }
@@ -571,7 +571,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 foreach (var candidate in candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && !had.Contains(candidate)).ToList())
                     ProbeCandidateGenerator.Reject(candidate, "Added to spend the budget, failed no fewer places");
-                foreach (string step in MeasureSteps(Positions(candidates), "checking the final set", Curve.Add))
+                foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
                     yield return step;
                 break;
             }
@@ -587,6 +587,7 @@ namespace SashaRX.UnityMeshLab
         // The most probes the rounds may stand at: the budget and its headroom (0: no budget).
         private int Cap => _settings.MaxProbes > 0 ? _settings.MaxProbes + (_filling ? 0 : Mathf.FloorToInt(_settings.MaxProbes * Mathf.Max(0f, _settings.BudgetHeadroom))) : 0;
 
+        private const string FinalCheckStage = "checking the final set";
         private const string TrimmedOut = "; taken out to keep to the budget: the places leant on it least";
 
         // Probes over the budget taken out a few at a time, those the places lean on least first (units PruneSpacing apart),

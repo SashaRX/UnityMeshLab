@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab
         // Probes placed, by kind.
         internal struct Counts
         {
-            public int Corners, Entrances, CoverEdges, SunEdges, Rims, Fill;
+            public int AtCorners, Entrances, CoverEdges, SunEdges, Rims, Fill;
             // Added by the check, at points outside the probes or with light from behind a wall.
             public int Repaired;
         }
@@ -151,7 +151,7 @@ namespace SashaRX.UnityMeshLab
         {
             switch (kind)
             {
-                case Kind.Corner: counts.Corners += probes; break;
+                case Kind.Corner: counts.AtCorners += probes; break;
                 case Kind.Entrance: counts.Entrances += probes; break;
                 case Kind.CoverEdge: counts.CoverEdges += probes; break;
                 case Kind.SunEdge: counts.SunEdges += probes; break;
