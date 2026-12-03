@@ -78,6 +78,14 @@ existing rescore test expected initial donor 0 and got 1 in both builds
 (`OverlappingGeometricDonorCanRescoreWithoutReplacingSurfaceDistanceWithCentroidDistance`).
 Native Unity EditMode execution is pending.
 
+Follow-up (2026-12-03, a review of #477): the alternative's interior test took
+the mean squared distance over the sampled face centres. A lip covering every
+vertex and 31 of 32 centres, the last 0.0004 out in a hole of its UV0, averages
+5e-9, under the 1e-8 tolerance, and took the side. The alternative now has to
+cover every sampled centre (the worst sample, `AlternativeAloneCoversUv0`); the
+winner is still judged on the mean, and the cross-LOD hints keep the mean. The
+transfer regression suite (122 cases, the inset-side ones included) is unchanged.
+
 ## Transfer: a claimed cross-LOD hint is not shared — 2026-12-02
 
 GarageDoor_B Frame LOD2 (v1.2.166 defaults) stacked pairs of one-face shells

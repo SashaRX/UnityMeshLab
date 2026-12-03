@@ -701,7 +701,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         static float SampleInteriorUv0Distance(UvShell shell, int[] triangles, Vector2[] uv,
-            List<int> sourceFaces, TriangleBvh2D bvh, Vector2[] a, Vector2[] b, Vector2[] c)
+            List<int> sourceFaces, TriangleBvh2D bvh, Vector2[] a, Vector2[] b, Vector2[] c, bool worst = false)
         {
             int step = Mathf.Max(1, (shell.faceIndices.Count + kMaxSampleVerts - 1) / kMaxSampleVerts);
             double sum = 0; int count = 0;
@@ -713,9 +713,28 @@ namespace SashaRX.UnityMeshLab
                 else foreach (int sourceFace in sourceFaces) {
                     distance = Mathf.Min(distance, PointToTri2D(point, a[sourceFace], b[sourceFace], c[sourceFace], out _, out _, out _));
                 }
-                sum += distance; ++count;
+                // The worst sample, for a test that every sampled point is covered.
+                if (worst) sum = System.Math.Max(sum, distance); else sum += distance;
+                ++count;
             }
-            return count > 0 ? (float)(sum / count) : 0;
+            if (count == 0) return 0;
+            return worst ? (float)sum : (float)(sum / count);
+        }
+
+        /// <summary>
+        /// Whether an alternative donor's UV0 holds a narrow side the geometric winner's does not:
+        /// the winner misses the side's sampled interiors on average, the alternative covers every
+        /// sampled interior and every vertex. One sampled centre in a hole of the alternative's UV0
+        /// is enough to keep the winner (an average would let it through).
+        /// </summary>
+        internal static bool AlternativeAloneCoversUv0(UvShell target, int[] triangles, Vector2[] uv,
+            List<int> winnerFaces, TriangleBvh2D winnerBvh, List<int> alternativeFaces, TriangleBvh2D alternativeBvh,
+            Vector2[] a, Vector2[] b, Vector2[] c)
+        {
+            const float uvToleranceSq = 1e-8f;
+            return SampleInteriorUv0Distance(target, triangles, uv, winnerFaces, winnerBvh, a, b, c) > uvToleranceSq
+                && SampleInteriorUv0Distance(target, triangles, uv, alternativeFaces, alternativeBvh, a, b, c, worst: true) <= uvToleranceSq
+                && ComputeUv0CoverageFraction(target, uv, alternativeFaces, a, b, c, alternativeBvh, uvToleranceSq) >= 1f;
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -1433,15 +1452,9 @@ namespace SashaRX.UnityMeshLab
             }
 
             bool OnlyAlternativeCoversUv0(UvShell target, int winner, int alternative)
-            {
-                if (tUv0.Length != tVerts.Length) return false;
-                const float uvToleranceSq = 1e-8f;
-                float InteriorDistance(int si) => SampleInteriorUv0Distance(target, tgtTris, tUv0,
-                    srcShells[si].faceIndices, shellUv0Bvh[si], triUv0A, triUv0B, triUv0C);
-                return InteriorDistance(winner) > uvToleranceSq && InteriorDistance(alternative) <= uvToleranceSq
-                    && ComputeUv0CoverageFraction(target, tUv0, srcShells[alternative].faceIndices,
-                        triUv0A, triUv0B, triUv0C, shellUv0Bvh[alternative], uvToleranceSq) >= 1f;
-            }
+                => tUv0.Length == tVerts.Length && AlternativeAloneCoversUv0(target, tgtTris, tUv0,
+                    srcShells[winner].faceIndices, shellUv0Bvh[winner], srcShells[alternative].faceIndices,
+                    shellUv0Bvh[alternative], triUv0A, triUv0B, triUv0C);
             System.Func<UvShell, int, int, bool> onlyAlternativeCoversUv0 = OnlyAlternativeCoversUv0;
 
             float kRayMaxDist = Mathf.Max(meshDiagonal * 0.1f, 0.01f);

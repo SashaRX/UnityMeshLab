@@ -1606,8 +1606,16 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.EndHorizontal();
 
             GUI.backgroundColor = new Color(.7f, .55f, .95f);
-            if (GUILayout.Button("Optimize Mesh (meshopt)", GUILayout.Height(22)))
+            // Read on Layout only: Layout and Repaint draw the same controls, and the paths are
+            // not resolved for every mesh on every repaint.
+            if (Event.current.type == EventType.Layout)
+                optimizeFbxNote = ctx.MeshEntries != null && ctx.MeshEntries.Any(e => e.include && FromFbx(e));
+            if (GUILayout.Button(new GUIContent("Optimize Mesh (meshopt)",
+                    "Reorders and merges the vertices of the scene's copy of each mesh."
+                    + (optimizeFbxNote ? " " + OptimizeFbxNote : "")), GUILayout.Height(22)))
                 FixMeshOptimize();
+            if (optimizeFbxNote)
+                EditorGUILayout.LabelField(OptimizeFbxNote, EditorStyles.wordWrappedMiniLabel);
 
             GUI.backgroundColor = bgc;
         }
@@ -1974,7 +1982,7 @@ namespace SashaRX.UnityMeshLab
             if (ctx.LodGroup == null || ctx.MeshEntries == null) return;
 
             using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Optimize Mesh");
-            int touched = 0;
+            int touched = 0, fromFbx = 0;
             foreach (var e in ctx.MeshEntries)
             {
                 if (!e.include) continue;
@@ -1984,6 +1992,7 @@ namespace SashaRX.UnityMeshLab
                 if (result.ok)
                 {
                     touched++;
+                    if (FromFbx(e)) fromFbx++;
                     UvtLog.Info($"[Cleanup] Optimized {mesh.name}: {result.originalVertexCount} → {result.optimizedVertexCount} verts");
                 }
                 else if (!string.IsNullOrEmpty(result.error))
@@ -1992,7 +2001,25 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             UvtLog.Info($"Optimize Mesh: {touched} mesh(es).");
+            if (fromFbx > 0)
+                UvtLog.Warn($"[Cleanup] Optimize Mesh changed the scene's copy of {fromFbx} mesh(es) of an FBX. {OptimizeFbxNote}");
             requestRepaint?.Invoke();
+        }
+
+        // A save of an FBX writes its channels onto the file's own vertices: it joins points
+        // only for a Weld that left the faces as they were, and never takes meshopt's order.
+        // An edit it cannot take is released, and the renderer shows the file's mesh again.
+        const string OptimizeFbxNote = "Saving the FBX is not sure to keep it: the file keeps its own vertex order, and an "
+            + "edit the save cannot take is released for the file's mesh. On import, the model's Optimize Mesh setting "
+            + "reorders and Weld Vertices merges vertices alike in every channel; neither is this button's result.";
+
+        bool optimizeFbxNote;
+
+        /// <summary>Whether an entry's mesh is imported from an FBX, whose save keeps the file's own vertices.</summary>
+        internal static bool FromFbx(MeshEntry entry)
+        {
+            var imported = entry?.fbxMesh;
+            return imported != null && SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(imported));
         }
 
         void FixMeshStripUvs()
