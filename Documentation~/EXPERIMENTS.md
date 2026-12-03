@@ -341,6 +341,28 @@ LOD0 face over 90° from its own orientation. A sheet whose LOD is wound
 opposite to LOD0 is found too but has no LOD0 face facing its way, so it is
 counted "without a LOD0 face" and left as it was. Not run in Unity when written.
 
+Squashed faces (same option, later): `SM_Modern_DressingTable_A` Frame LOD1
+(1.2.200) ends with 13 faces without UV2 area, 12 of them single faces of two
+12-face shells that kept their size (0.44 × 0.19 of the atlas; "triangle
+anisotropy infinity"); the fallback placed 1, the face of the one collapsed
+shell, as it looked at whole shells only. Its UV0 is a colour swatch: every
+shell of the model lies on the same 0.23 × 0.10 of the texture, so the match
+by UV0 has little to go by. The fallback now also takes every face whose UV2
+area is under 1e-4 of what its 3D area takes at the LOD0 density. Not run in
+Unity when written.
+
+Faces far from their surface (same option, later): on 1.2.200 the other-side
+check placed 20 faces of `ModularShelf_Long` LOD2 (overlaps 96 → 69, 4 of them
+at one point). The 69 left go with "POST-DEDUP DUPLICATE": two LOD2 shells of
+two boards with the same UV0 take one LOD0 shell, so one lies on the other
+board's lightmap. The fallback now also takes every face whose UV2 centre lies
+on LOD0 surface farther from the face's centre than half its shortest edge
+(and a twentieth of its longest). Such a face has a layout, so it is replaced
+only when the surface under it gives it a triangle; one that would get a single
+point is left and counted. Whether the 69 pairs are these faces is not
+measured: the transfer does not run outside Unity. Not run in Unity when
+written.
+
 Change, only with "LODs share the LOD0 lightmap" (Transfer stage, saved in
 the sidecar, off by default): after the donor-seam trial, every face with
 3D area of a target shell whose UV2 is under 1e-5 wide or high, or covers

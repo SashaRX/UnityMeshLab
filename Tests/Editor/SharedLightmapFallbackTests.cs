@@ -65,6 +65,50 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(report.atPoint, Is.EqualTo(0));
             foreach (var p in placed) Assert.That(p.x, Is.InRange(.55f - 1e-5f, .95f + 1e-5f));
         }
+
+        /// <summary>
+        /// A face whose UV2 is a line, and one a ten-thousandth as wide as its 3D shape asks, are
+        /// squashed; a face at a tenth of its size each way is small, not squashed, and a face
+        /// with no 3D area is not looked at.
+        /// </summary>
+        [Test]
+        public void AFaceWithNoUv2AreaIsSquashed()
+        {
+            var corner = new[] {Vector3.zero, Vector3.right, Vector3.up};
+            var positions = corner.Concat(corner).Concat(corner).Concat(new[] {Vector3.zero, Vector3.right, Vector3.right * 2}).ToArray();
+            var uv2 = new[] {
+                Vector2.zero, new Vector2(.5f, 0), new Vector2(1, 0),
+                Vector2.zero, new Vector2(1, 0), new Vector2(0, 1e-5f),
+                Vector2.zero, new Vector2(.1f, 0), new Vector2(0, .1f),
+                Vector2.zero, new Vector2(.5f, 0), new Vector2(1, 0)};
+            CollectionAssert.AreEqual(new[] {0, 1},
+                SharedLightmapFallback.SquashedFaces(Enumerable.Range(0, 12).ToArray(), positions, uv2, 1f));
+        }
+
+        /// <summary>
+        /// Two LOD0 boards three units apart, each with its chart. A LOD face of the second
+        /// board laid on the first board's chart lies on surface three units away and is found;
+        /// the same face a little above its own board's chart is not.
+        /// </summary>
+        [Test]
+        public void AFaceOnLod0SurfaceFarAwayIsFound()
+        {
+            var quad = new[] {Vector3.zero, Vector3.right, new Vector3(1, 1), Vector3.up};
+            var uv = new[] {Vector2.zero, Vector2.right, Vector2.one, Vector2.up};
+            var indices = new[] {0, 1, 2, 0, 2, 3};
+            var surface = new SharedLightmapFallback.Surface(
+                quad.Concat(quad.Select(p => p + Vector3.right * 3)).ToArray(),
+                indices.Concat(indices.Select(i => i + 4)).ToArray(),
+                uv.Select(p => p * .4f + Vector2.one * .05f).Concat(uv.Select(p => p * .4f + new Vector2(.55f, .05f))).ToArray(),
+                uv.Concat(uv.Select(p => p + Vector2.right * 3)).ToArray());
+
+            var lift = new Vector3(3, 0, .02f);
+            var face = new[] {quad[0] + lift, quad[1] + lift, quad[2] + lift};
+            var onFirst = new[] {new Vector2(.05f, .05f), new Vector2(.45f, .05f), new Vector2(.45f, .45f)};
+            var onSecond = onFirst.Select(p => p + Vector2.right * .5f);
+            CollectionAssert.AreEqual(new[] {0}, SharedLightmapFallback.FacesFarFromTheirSurface(
+                Enumerable.Range(0, 6).ToArray(), face.Concat(face).ToArray(), onFirst.Concat(onSecond).ToArray(), surface));
+        }
     }
 
     public class SharedLightmapFallbackTests
