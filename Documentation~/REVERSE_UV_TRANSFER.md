@@ -186,7 +186,8 @@ Shells of one hand on the same UV0 across an edge were cut on purpose (junction
 cuts, Symmetry Split) and stay apart; an edge split by a vertex on one side only is
 not an edge the two share. The vertices at a cut differ in UV0, so they stay two:
 the pack runs on a welded copy and its lightmap UVs are written back to the mesh as
-it was, both vertices of a cut on one lightmap point. Index-based readers therefore
+it was, both vertices of a cut on one lightmap point. With both options on, a
+mirror line's vertices are welded in the mesh as before and only a cut's stay two. Index-based readers therefore
 still see the pieces as separate UV2 shells that touch.
 
 `Unfold mirrored halves (experimental)` in Setup/Repack packs the mirrored halves

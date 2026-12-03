@@ -2462,8 +2462,10 @@ namespace SashaRX.UnityMeshLab
                             if (unfolded != null)
                             {
                                 // Cut pieces keep their own vertices: the mesh waits for the copy's lightmap UVs.
-                                if (unfolded.vertex != null) standsFor[i] = (meshCopies[i], unfolded.vertex);
+                                // With mirror lines welded as well, that mesh is the copy made with them welded.
+                                if (unfolded.vertex != null && !unfolded.kept) standsFor[i] = (meshCopies[i], unfolded.vertex);
                                 else UnityEngine.Object.DestroyImmediate(meshCopies[i]);
+                                if (unfolded.kept) standsFor[i] = (unfolded.kept, unfolded.vertex);
                                 meshCopies[i] = unfolded.mesh;
                             }
                         }

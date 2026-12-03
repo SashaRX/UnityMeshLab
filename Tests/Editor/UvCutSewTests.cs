@@ -57,6 +57,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AMirrorLineIsWeldedInTheMeshAndACutIsNot()
+        {
+            // Three quads in a row: the second mirrors the first about their edge, the third is cut from the second.
+            Wall(3, out var positions, out var uv, out var triangles);
+            for (int v = 4; v < 8; ++v)
+                uv[v].x = 1f - uv[v].x;
+            // The third lies on another strip of the atlas.
+            for (int v = 8; v < 12; ++v)
+                uv[v].y += 2f;
+            var plan = UvMirrorUnfold.Find(positions, uv, triangles, (a, b) => true, Cut | UvMirrorUnfold.Joins.Mirrored);
+            Assert.AreEqual(2, plan.joined);
+            // One vertex for the pack on both edges; in the mesh only on the mirror line.
+            Assert.AreEqual(plan.vertex[1], plan.vertex[4]);
+            Assert.AreEqual(plan.vertex[5], plan.vertex[8]);
+            Assert.AreEqual(plan.kept[1], plan.kept[4]);
+            Assert.AreNotEqual(plan.kept[5], plan.kept[8]);
+            var size = new Vector2(plan.uv.Max(p => p.x) - plan.uv.Min(p => p.x), plan.uv.Max(p => p.y) - plan.uv.Min(p => p.y));
+            AssertNear(new Vector2(3, 1), size);
+        }
+
+        [Test]
         public void PiecesAreNotJoinedUnlessAskedFor()
         {
             Wall(2, out var positions, out var uv, out var triangles);
