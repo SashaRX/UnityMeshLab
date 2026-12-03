@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import shapely
+import shapely.geometry.polygon
 from scipy import ndimage
 from shapely.geometry import MultiPolygon, Polygon
 
@@ -182,18 +183,23 @@ def outline(mask, lo, cell):
     return shapely.union_all(boxes)
 
 
-def prism(poly, base, height_of):
-    """Triangles of an extruded polygon; height_of(x, z) gives the top height."""
+def prism(poly, base, height_of, cap_bottom=True, wall_hidden=None):
+    """Triangles of an extruded polygon; height_of(x, z) gives the top height.
+    cap_bottom=False drops the floor (a prism standing on the ground); wall_hidden
+    (x0, z0, x1, z1) -> bool drops walls a neighbouring prism covers."""
     tris = []
     for tri in shapely.constrained_delaunay_triangles(poly).geoms:
         pts = list(tri.exterior.coords)[:3]
         top = [(x, height_of(x, z), z) for x, z in pts]
         tris.append(top)
-        tris.append([(x, base, z) for x, z in pts][::-1])
+        if cap_bottom:
+            tris.append([(x, base, z) for x, z in pts][::-1])
     rings = [poly.exterior] + list(poly.interiors)
     for ring in rings:
         coords = list(ring.coords)
         for (x0, z0), (x1, z1) in zip(coords[:-1], coords[1:]):
+            if wall_hidden is not None and wall_hidden(x0, z0, x1, z1):
+                continue
             h0, h1 = height_of(x0, z0), height_of(x1, z1)
             tris.append([(x0, base, z0), (x1, base, z1), (x1, h1, z1)])
             tris.append([(x0, base, z0), (x1, h1, z1), (x0, h0, z0)])
@@ -216,6 +222,20 @@ def build(tris, cells=160, level_step=1.0, tolerance_px=1.0, pixels=64, roof_pla
     else:
         labels = regions(top, bottom, level_step, min_cells)
     out = []
+    tops, bases = {}, {}
+    for k in np.unique(labels):
+        if k:
+            m = labels == k
+            tops[k] = float(np.percentile(top[m], 10))
+            bases[k] = float(np.percentile(bottom[m], 10)) if use_bottom else lo[UP]
+    ground = lo[UP] + px * 0.5
+
+    def label_at(x, z):
+        i, j = int((x - lo[0]) / cell), int((z - lo[2]) / cell)
+        if 0 <= i < labels.shape[0] and 0 <= j < labels.shape[1]:
+            return labels[i, j]
+        return 0
+
     for k in np.unique(labels):
         if k == 0:
             continue
@@ -236,7 +256,21 @@ def build(tris, cells=160, level_step=1.0, tolerance_px=1.0, pixels=64, roof_pla
         for poly in polys:
             if poly.is_empty or poly.area < (px * px) * min_area_px:
                 continue
-            out += prism(poly.buffer(0), base, height_of)
+            poly = poly.buffer(0)
+            if poly.is_empty:
+                continue
+            if not poly.exterior.is_ccw:
+                poly = shapely.geometry.polygon.orient(poly, 1.0)
+
+            def hidden(x0, z0, x1, z1, k=k, base=base, hmax=float(heights.max())):
+                # Probe just outside the edge midpoint (exterior is CCW: outside is right).
+                dx, dz = x1 - x0, z1 - z0
+                length = max((dx * dx + dz * dz) ** .5, 1e-9)
+                ox, oz = dz / length * cell * 1.5, -dx / length * cell * 1.5
+                n = label_at((x0 + x1) / 2 + ox, (z0 + z1) / 2 + oz)
+                return n != 0 and n != k and tops[n] >= hmax - px * .5 and bases[n] <= base + px * .5
+
+            out += prism(poly, base, height_of, cap_bottom=base > ground, wall_hidden=hidden)
     return np.asarray(out, dtype=np.float64)
 
 

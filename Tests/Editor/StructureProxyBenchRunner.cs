@@ -28,19 +28,45 @@ namespace SashaRX.UnityMeshLab.Tests
         }
         [Serializable] public sealed class Report { public List<Row> rows = new List<Row>(); }
 
-        internal static readonly Dictionary<string, Action<RemeshSettings>> Variants = new Dictionary<string, Action<RemeshSettings>> {
-            ["hull-120"] = s => { s.sourceShape = RemeshShape.Hull; },
-            ["hull-300"] = s => { s.sourceShape = RemeshShape.Hull; s.hullResolution = 40; s.hullTriangles = 300; },
-            ["lod0-300"] = s => { s.sourceShape = RemeshShape.LOD0; s.voxelResolution = 96; s.trimToSource = false; s.targetTriangles = 300; s.maximumError = 1; },
-            ["sp-planar"] = s => Planar(s),
-            ["sp-planar-fill"] = s => { Planar(s); Fill(s, 4, 3); s.structureProxy.FillSmallHoles = true; },
-            ["sp-envelope"] = s => Envelope(s),
-            ["sp-envelope-fill"] = s => { Envelope(s); Fill(s, 4, 3); },
-            ["sp-envelope-fill-big"] = s => { Envelope(s); Fill(s, 12, 5); },
-            ["sp-envelope-fill-cell25"] = s => { Envelope(s); Fill(s, 4, 3); s.structureProxy.CellSize = .25f; },
-            ["sp-envelope-fill-coarse"] = s => { Envelope(s); Fill(s, 4, 3); s.structureProxy.Persistent.EnableCoarseShell = true; },
-            ["sp-envelope-fill-primitives"] = s => { Envelope(s); Fill(s, 4, 3); s.structureProxy.Persistent.SupplementInstancePrimitives = true; },
+        // px: one far-footprint pixel in capture units (largest source extent / 64), so
+        // tolerances scale with the model the way the 64-pixel view does.
+        internal static readonly Dictionary<string, Action<RemeshSettings, float>> Variants = new Dictionary<string, Action<RemeshSettings, float>> {
+            ["hull-120"] = (s, px) => { s.sourceShape = RemeshShape.Hull; },
+            ["hull-300"] = (s, px) => { s.sourceShape = RemeshShape.Hull; s.hullResolution = 40; s.hullTriangles = 300; },
+            ["lod0-300"] = (s, px) => { s.sourceShape = RemeshShape.LOD0; s.voxelResolution = 96; s.trimToSource = false; s.targetTriangles = 300; s.maximumError = 1; },
+            ["sp-planar"] = (s, px) => Planar(s),
+            ["sp-envelope"] = (s, px) => Envelope(s),
+            ["sp-envelope-fill-big"] = (s, px) => { Envelope(s); Fill(s, 12, 5); },
+            ["sp-planar-px1"] = (s, px) => { Planar(s); Pixel(s, px, 1); s.structureProxy.FillSmallHoles = true; },
+            ["sp-planar-px2"] = (s, px) => { Planar(s); Pixel(s, px, 2); s.structureProxy.FillSmallHoles = true; },
+            ["sp-envelope-px05"] = (s, px) => { Envelope(s); Pixel(s, px, .5f); },
+            ["sp-envelope-px1"] = (s, px) => { Envelope(s); Pixel(s, px, 1); },
+            ["sp-envelope-px2"] = (s, px) => { Envelope(s); Pixel(s, px, 2); },
+            ["sp-envelope-px1-cert"] = (s, px) => { Envelope(s); Pixel(s, px, 1); Certify(s, px); },
+            ["sp-envelope-px2-cert"] = (s, px) => { Envelope(s); Pixel(s, px, 2); Certify(s, px * 2); },
         };
+
+        // Every distance at k pixels: grid, contour simplification, plane merge, dropped
+        // parts, and openings up to a few metres (windows, doors) closed as facade.
+        static void Pixel(RemeshSettings s, float px, float k)
+        {
+            var p = s.structureProxy;
+            p.CellSize = px * k * .5f;
+            p.ContourTolerance = px * k;
+            p.PlaneDistanceTolerance = px * k * .25f;
+            p.PlaneAngleDegrees = 5 * k;
+            p.MinimumComponentArea = px * px * k * k;
+            Fill(s, 12, 5);
+        }
+
+        // The certified reductions (bounded boundary cleanup, coarse shell) at a pixel-scale
+        // surface error instead of the 55 mm default.
+        static void Certify(RemeshSettings s, float error)
+        {
+            var p = s.structureProxy.Persistent;
+            p.EnableBoundedBoundaryCleanup = true; p.MaximumBoundedBoundarySurfaceError = error;
+            p.EnableCoarseShell = true; p.MaximumCoarseShellSurfaceError = error;
+        }
 
         // Budget raised so the bench sees what each variant produces instead of a refusal.
         static void Planar(RemeshSettings s) { s.sourceShape = RemeshShape.StructureProxy; s.structureProxy.MaxTriangleCount = 200000; }
@@ -85,14 +111,17 @@ namespace SashaRX.UnityMeshLab.Tests
                     r.sharedMaterials = slots;
                 }
                 var all = root.GetComponentsInChildren<Renderer>(true);
+                var extent = new Bounds(); bool any = false;
+                foreach (var r in RemeshSource.CollectRenderers(root, true)) { if (any) extent.Encapsulate(r.bounds); else { extent = r.bounds; any = true; } }
+                float px = Mathf.Max(extent.size.x, Mathf.Max(extent.size.y, extent.size.z)) / 64f;
                 var captured = RemeshSource.CollectRenderers(root, true);
-                UnityEngine.Debug.Log($"[MeshLab bench] {model.name}: {all.Length} renderers, {captured.Count} captured, " +
+                UnityEngine.Debug.Log($"[MeshLab bench] {model.name}: px {px:F3}, {all.Length} renderers, {captured.Count} captured, " +
                     $"{root.GetComponentsInChildren<LODGroup>(true).Length} LODGroups; " + string.Join(", ", Array.ConvertAll(all, r =>
                         $"{r.name}({(r.enabled ? "" : "off ")}{(r.TryGetComponent<MeshFilter>(out var f) && f.sharedMesh ? f.sharedMesh.name + " " + f.sharedMesh.vertexCount : "no mesh")})")));
                 try {
                     foreach (var variant in variants) {
                         var settings = new RemeshSettings();
-                        Variants[variant](settings);
+                        Variants[variant](settings, px);
                         var row = new Row { model = model.name, variant = variant };
                         using var pipeline = new RemeshPipeline();
                         var clock = Stopwatch.StartNew();
