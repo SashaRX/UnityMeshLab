@@ -592,9 +592,19 @@ namespace SashaRX.UnityMeshLab
         // The last result or error; while a run goes on, the room and the stage it is at (the bar above counts).
         // Availability can change after Calculate (Take Result, Undo, scene or draft replacement).
         // The hint also for an empty draft (the warning in the draft panel is for one holding older probes).
-        internal string StatusText => !statusIsError && CanTakeResult && draft.takenResultId != result.Id
-            ? status + " Take Result applies this calculation to the draft."
-            : status;
+        internal string StatusText
+        {
+            get
+            {
+                if (statusIsError)
+                    return status;
+                if (result != null && sceneChanged)
+                    return status + " The scene changed. Calculate again before taking the result into the draft.";
+                return CanTakeResult && draft.takenResultId != result.Id
+                    ? status + " Take Result applies this calculation to the draft."
+                    : status;
+            }
+        }
 
         void DrawStatus(bool running)
         {
@@ -847,7 +857,7 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.Space(6f);
             if (sceneChanged)
                 EditorGUILayout.HelpBox("The scene was changed during or after this calculation: the result and the checks of the draft go by the geometry "
-                    + "as it was. Press Calculate to bring them up to date.", MessageType.Warning);
+                    + "as it was. Calculate again before taking the result into the draft.", MessageType.Warning);
             // Count and colours in one line; a role's full name is its tooltip.
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -1687,7 +1697,7 @@ namespace SashaRX.UnityMeshLab
         // A calculation came out after the draft last took one: what the draft shows is not what was just calculated.
         internal bool ResultNotTaken => CanTakeResult && draft.probes.Count > 0 && draft.takenResultId != result.Id;
 
-        bool CanTakeResult => run == null && result != null && draft != null && runScene == SceneManager.GetActiveScene()
+        bool CanTakeResult => !sceneChanged && run == null && result != null && draft != null && runScene == SceneManager.GetActiveScene()
             // An open space that came out empty is taken too: it clears the lattice of a calculation before it.
             && draftScene == runScene && draft.scenePath == runScene.path && (result.Outdoor != null || roleCounts.Any(count => count > 0));
 
