@@ -187,6 +187,7 @@ namespace SashaRX.UnityMeshLab
         // An open-space run: its settings and the objects whose colliders make the region (none: the scene outside the rooms).
         private ProbeOutdoorSettings _outdoor;
         private Vector3[] _roomProbes = Array.Empty<Vector3>();
+        private Vector3[] _openingProbes = Array.Empty<Vector3>();
         private bool _oneStreet;
         private Transform[] _within;
         private IEnumerator<string> _steps;
@@ -209,15 +210,23 @@ namespace SashaRX.UnityMeshLab
         // every collider outside the rooms. rooms: the probes of the rooms around (the draft's), measured with the open space's
         // as Unity will join them; null: none.
         // oneStreet: the run is of one street area the user picked (the rules hold it): its region, not the level's NavMesh.
+        // openings: of the rooms' probes, those at an opening (OpeningPurpose); points in the rooms by them are checked too.
         public static ProbeRun Outdoor(Scene scene, ProbeSceneRules rules, ProbeOutdoorSettings settings, IEnumerable<Transform> within,
-            ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms = null, bool oneStreet = false) =>
+            ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms = null, bool oneStreet = false, IEnumerable<Vector3> openings = null) =>
             new ProbeRun(scene, rules, new ProbeRunSettings(), Array.Empty<string>(), tetrahedralize)
             {
                 _oneStreet = oneStreet,
                 _outdoor = settings.Copy(),
                 _within = within != null ? within.ToArray() : Array.Empty<Transform>(),
                 _roomProbes = rooms != null ? rooms.Distinct().ToArray() : Array.Empty<Vector3>(),
+                _openingProbes = openings != null ? openings.Distinct().ToArray() : Array.Empty<Vector3>(),
             };
+
+        // A room's probe at an opening: a window's or a door's jambs, on the room's side or the outer face.
+        internal static bool OpeningPurpose(ProbeCandidatePurpose purpose) =>
+            purpose == ProbeCandidatePurpose.PortalLow || purpose == ProbeCandidatePurpose.PortalHigh
+            || purpose == ProbeCandidatePurpose.WindowLow || purpose == ProbeCandidatePurpose.WindowHigh
+            || purpose == ProbeCandidatePurpose.WindowOutsideLow || purpose == ProbeCandidatePurpose.WindowOutsideHigh;
 
         // Null once the run is over, whatever the worker wrote last.
         public string Stage => Finished ? null : _stage;
@@ -426,7 +435,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The open space: the scene is read here, the ground and the probes are worked out on a worker, the links between the
-        // probes come from Unity's tetrahedra. No coverage or leak check is made: the open space has no rooms to keep apart.
+        // probes come from Unity's tetrahedra. The lighting check needs render geometry; collider clearance always runs.
         private IEnumerable<string> OutdoorSteps()
         {
             yield return "reading the open space";
@@ -457,7 +466,7 @@ namespace SashaRX.UnityMeshLab
             {
                 _stage = TrianglesStage;
                 var triangles = snapshot.BuildTriangles(token);
-                // A scene of colliders alone has nothing a probe could be inside of.
+                // Only render geometry participates in the lighting check. Collider clearance runs in either case.
                 var geometry = triangles.Length > 0 ? new ProbeGeometryIndex(triangles, token) : null;
                 _stage = "the ground the player can stand on";
                 var surface = ProbeOutdoorSurface.Build(new ProbeGeometryIndex(colliders.Triangles, token), region, navMesh, scope.Interiors, settings, token, scope.Excluded);
@@ -474,7 +483,10 @@ namespace SashaRX.UnityMeshLab
                 var start = optimize ? settings.Copy() : settings;
                 if (optimize)
                     start.EdgeSpacing = 0f;
-                var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, token, out var placed);
+                var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
+                var sources = snapshot.Sources;
+                var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, token, out var placed,
+                    source => source >= 0 && source < sources.Count && ProbeLayout.Separates(sources[source], layout));
                 return (geometry: geometry, surface: surface, candidates: candidates, placed: placed);
             }, token);
             while (!work.IsCompleted)
@@ -603,13 +615,18 @@ namespace SashaRX.UnityMeshLab
         private IEnumerable<string> MeasureOutdoor(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
             ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, ProbeLayoutReport report)
         {
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, _roomProbes, _cancel.Token,
+                geometry != null && settings.CheckProbeUsers ? ProbeUsers(_scene, surface.Region, _rules) : null, _openingProbes)
+            {
+                Solid = ColliderTest(_scene),
+            };
             if (geometry == null)
             {
-                report.Notes.Add("Nothing seen in the region but colliders: the open space is not checked.");
+                foreach (string step in optimizer.Clear(candidates))
+                    yield return step;
+                report.Notes.Add("Nothing seen in the region but colliders: lighting is not checked." + ClearanceNote(optimizer));
                 yield break;
             }
-            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, _roomProbes, _cancel.Token,
-                settings.CheckProbeUsers ? ProbeUsers(_scene, surface.Region, _rules) : null);
             foreach (string step in optimizer.Run(candidates))
                 yield return step;
             var last = optimizer.Curve[optimizer.Curve.Count - 1];
@@ -622,6 +639,21 @@ namespace SashaRX.UnityMeshLab
             string kinds = KindsNote(optimizer);
             if (kinds != null)
                 report.Notes.Add(kinds);
+        }
+
+        // Whether a probe touches a collider: the clearance's test and the final check of a written group are this one query,
+        // Physics.CheckSphere(point, ClearanceRadius) in the scene's own physics world: the default raycast layers (an effect's
+        // or a zone's volume on Ignore Raycast is no wall) and triggers as the project's Physics settings have them.
+        internal const float ClearanceRadius = .05f;
+        internal const int ClearanceLayers = Physics.DefaultRaycastLayers;
+
+        // A single hit is sufficient. Reuse the slot for every query in this calculation.
+        internal static Func<Vector3, bool> ColliderTest(Scene scene)
+        {
+            Physics.SyncTransforms();
+            var physics = scene.GetPhysicsScene();
+            var hit = new Collider[1];
+            return point => physics.OverlapSphere(point, ClearanceRadius, hit, ClearanceLayers, QueryTriggerInteraction.UseGlobal) > 0;
         }
 
         // Off and CustomProvided (its own SH) take nothing from the scene's probes.
@@ -766,12 +798,22 @@ namespace SashaRX.UnityMeshLab
                 + $"Now {last.Probes} probes, {last.Tetrahedra} tetrahedra: failing {last.Bad} of {last.Places} ({last.BadShare:P1}); the sun off {last.SunBad}, the sky off "
                 + $"{last.SkyBad}, light from behind a wall {last.Leaking}, outside the probes {last.Outside} (at the start {first.Outside}); mean error of the sun "
                 + $"{last.SunMean:0.000}, of the sky {last.SkyMean:0.000}."
+                + (last.RoomPlaces > 0 ? $" Points in the rooms by their openings checked with them: {last.RoomPlaces}, failing {last.RoomBad}; pairs taken back for making one fail: {optimizer.TakenBackForRooms}." : "")
                 + (optimizer.Removed > 0 ? $" Taken out as no place needed them: {optimizer.Removed}." : "")
                 + (optimizer.EnvelopeProbes > 0 ? $" A shell over the level's outer bounds, {settings.EnvelopeSpacing:0} m apart over the player's places and up to {settings.EnvelopeFarSpacing:0} m away from them, low at its sides and {settings.EnvelopeMargin:0.#} m over the highest place: {optimizer.EnvelopeProbes} probes." : "")
                 + (optimizer.Users > 0 ? $" Objects lit by the probes checked: {optimizer.Users} points, outside the probes {Math.Max(0, optimizer.UsersOutsideFirst)} → {optimizer.UsersOutside}, probes added by them {optimizer.UsersAdded}; their light is not checked, and probes behind a wall weigh over {settings.LeakTolerance:0.##} at {optimizer.UsersLeaking} of them." : "")
                 + (optimizer.UsersLeftOut.Count > 0 ? $" Left out as far under or over the level's places: {optimizer.UsersLeftOut.Count} ({string.Join(", ", optimizer.UsersLeftOut.Take(5))}{(optimizer.UsersLeftOut.Count > 5 ? ", …" : "")})." : "")
                 + (optimizer.Duplicates > 0 ? $" Duplicates taken out: {optimizer.Duplicates}." : "")
-                + (optimizer.OverBudget > 0 ? $" The start had {optimizer.OverBudget} probes over the budget of {settings.MaxProbes}: taken out, the open ground's first." : "");
+                + (optimizer.KeptOverBudget > 0 ? $" Over the budget of {settings.MaxProbes} by {optimizer.KeptOverBudget}: what is left to take out stands at a corner, by a way into a room, supports a repair or is the shell; kept rather than taken out unchecked." : "")
+                + (optimizer.OverBudget > 0 ? $" The start had {optimizer.OverBudget} probes over the budget of {settings.MaxProbes}: taken out, the open ground's first." : "")
+                + ClearanceNote(optimizer);
+        }
+
+        private static string ClearanceNote(ProbeOutdoorOptimizer optimizer)
+        {
+            return optimizer.Cleared + optimizer.ClearedOut > 0
+                ? $" In a collider (a 5 cm sphere on the default raycast layers, as the check of a written group): {optimizer.Cleared} moved out, {optimizer.ClearedOut} with no free place near taken out."
+                : "";
         }
 
         private const string OutdoorZone = "Open space";

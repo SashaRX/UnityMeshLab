@@ -20,7 +20,7 @@ in SHIMS with the reason. Keep that list short: every entry is an API the real
 Unity build sees and this check cannot.
 
 The Unity Test Framework is a separate package, absent from Unity3D.SDK. Its
-UnityTest marker and LogAssert surface (Expect, ignoreFailingMessages) are stubbed only in the generated
+test markers, play-mode transitions and LogAssert surface (Expect, ignoreFailingMessages) are stubbed only in the generated
 compile-check sources; coroutine execution and log assertions are verified by the
 real Unity Test Runner.
 
@@ -111,6 +111,10 @@ namespace UnityEngine.TestTools
 {
     [System.AttributeUsage(System.AttributeTargets.Method)]
     public sealed class UnityTestAttribute : System.Attribute { }
+    [System.AttributeUsage(System.AttributeTargets.Method)]
+    public sealed class UnityTearDownAttribute : System.Attribute { }
+    public sealed class EnterPlayMode { }
+    public sealed class ExitPlayMode { }
     public static class LogAssert
     {
         public static void Expect(UnityEngine.LogType type, string message) { }
