@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
-    internal enum StructureProxyAlgorithm { PlanarReconstruction = 0, PersistentEnvelope = 1 }
+    internal enum StructureProxyAlgorithm { PlanarReconstruction = 0, PersistentEnvelope = 1, HierarchicalElements = 2 }
 
     [Serializable]
     internal sealed class StructureProxyPersistentSettings
@@ -33,11 +33,30 @@ namespace SashaRX.UnityMeshLab
     }
     /// <summary>Explicit reconstruction policy in the supplied, already-transformed coordinate frame.
     /// Distances are geometry units. Raster resolution is not an automatic screen-space guarantee.</summary>
+    // Element-wise proxy (StructureProxyHierarchy); sizes are bounds diagonals in capture units.
+    [Serializable]
+    internal sealed class StructureProxyHierarchySettings
+    {
+        public float DropSize = .25f;          // smaller elements vanish
+        public float ElementBoxSize = 1.5f;    // a unique compact element below this becomes a box
+        public float InstanceBoxSize = 4f;     // a repeated compact element below this becomes a box
+        public float MinimumBoxFill = .3f;     // source area / box area; sparser elements are not boxed
+        public float SparseDropSize = 2f;      // a sparse element (rail, grille) below this vanishes
+        public float ContactDistance = .1f;    // a box side this close to structure is omitted
+
+        internal void Validate()
+        {
+            foreach (float v in new[] { DropSize, ElementBoxSize, InstanceBoxSize, MinimumBoxFill, SparseDropSize, ContactDistance })
+                if (float.IsNaN(v) || float.IsInfinity(v) || v < 0) throw new ArgumentException("Invalid hierarchical proxy settings.");
+        }
+    }
+
     [Serializable]
     internal sealed class StructureProxySettings
     {
         public StructureProxyAlgorithm Algorithm;
         public StructureProxyPersistentSettings Persistent = new StructureProxyPersistentSettings();
+        public StructureProxyHierarchySettings Hierarchy = new StructureProxyHierarchySettings();
         public float CellSize = .1f;
         // Maximum contour displacement in the supplied coordinate frame; zero keeps raster edges exact.
         public float ContourTolerance;
@@ -56,7 +75,15 @@ namespace SashaRX.UnityMeshLab
         public bool SampleVisibility = true;
         public bool CullOccludedPatches;
         public float MaximumThicknessProbe = 2f;
+        // Screen-scale occupancy filter, applied per plane before component and hole policy:
+        // closing fills gaps narrower than MaximumGapWidth (window grids, cracks), opening then
+        // removes features narrower than MinimumFeatureWidth (reveals, pilaster sides, curbs).
+        // Zero keeps the raster unchanged.
+        public float MaximumGapWidth;
+        public float MinimumFeatureWidth;
         public StructureProxyRegion[] Regions = Array.Empty<StructureProxyRegion>();
+
+        internal StructureProxySettings Clone() => (StructureProxySettings)MemberwiseClone();
     }
 
     [Serializable]

@@ -72,3 +72,21 @@ fixture 2.15 %/356 against the approved 1.13 %/201.
 5. None reaches the approved level (≈1 % at ≈200 triangles) automatically yet.
 
 Raw outputs: `D:\Temp\UnityMeshLab-StructureProxy\bench\r1..r3` (not in git).
+
+## Rounds 4–6: planar fixes and element-wise hierarchy
+
+- A plane whose simplified contour crosses itself is retried at half the tolerance,
+  then at 0 (`EmitWithContourFallback`): planar failures 3/7 → 0/7.
+- Per-plane morphology (`MaximumGapWidth` closing, `MinimumFeatureWidth` opening):
+  px1 + 2 px closing + 1 px opening: 4.4 % at a median 436 triangles (px1 alone
+  1.8 % / 1 680). The triangle count drops a lot, but thin reveals and cornices go
+  with it, and the plane sheets still do not meet.
+- `HierarchicalElements` (`StructureProxyHierarchy`): the capture is split into the
+  connected pieces of each renderer; pieces under 1 px are dropped, compact pieces
+  under 6 px (12 px if repeated) become boxes with the sides against the structure
+  removed, and the rest goes through planar. Without morphology: 1.75 % at a median
+  3 099 triangles (planar 1.78 % / 1 680). Hundreds of boxes (138 – 713 per
+  building) cost more triangles than they save; the fire escape becomes a cloud of
+  boxes. As implemented it is not a win.
+- The bench runner now renders each mesh in Unity (`source.png`, `<variant>.png`);
+  `compose_renders.py` stacks them with triangle counts and errors.

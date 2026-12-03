@@ -12,7 +12,7 @@ namespace SashaRX.UnityMeshLab
     /// Features narrower than a cell can alias. Reports and independent silhouette QA are required.</summary>
     internal static class StructureProxyBuilder
     {
-        internal const int Revision = 4;
+        internal const int Revision = 5;
         internal sealed class Face
         {
             internal Vector3 A, B, C, Normal;
@@ -59,7 +59,7 @@ namespace SashaRX.UnityMeshLab
                     var grid = StructureProxyGridMesher.Rasterize(domain, settings, ref totalCells, token);
                     grid.ApplyPolicy(domain, settings, token);
                     int before = output.Indices.Count;
-                    grid.Emit(domain, settings, output, token);
+                    EmitWithContourFallback(grid, domain, settings, output, token);
                     report.OutputTriangles += (output.Indices.Count - before) / 3;
                     report.OccupiedCells += grid.OccupiedCount;
                     report.FilledHoles += grid.FilledHoles;
@@ -81,6 +81,25 @@ namespace SashaRX.UnityMeshLab
             };
         }
 
+        // A simplified contour that crosses itself refuses only its own plane: retry that
+        // plane at half the contour tolerance, then exact raster edges, instead of failing
+        // the whole proxy. Emit adds nothing to the output when it throws.
+        static void EmitWithContourFallback(StructureProxyGridMesher grid, Patch domain,
+            StructureProxySettings settings, StructureProxyGridMesher.Output output, CancellationToken token)
+        {
+            var attempt = settings;
+            while (true)
+            {
+                try { grid.Emit(domain, attempt, output, token); return; }
+                catch (InvalidOperationException error) when (attempt.ContourTolerance > 0 &&
+                    error.Message.Contains("contours intersect"))
+                {
+                    attempt = attempt.Clone();
+                    attempt.ContourTolerance = attempt.ContourTolerance > settings.CellSize * .25f ? attempt.ContourTolerance * .5f : 0;
+                }
+            }
+        }
+
         internal static void ValidateSettings(StructureProxySettings settings) =>
             Validate(Array.Empty<Vector3>(), Array.Empty<int>(), settings);
 
@@ -96,6 +115,8 @@ namespace SashaRX.UnityMeshLab
                 !Finite(s.MaximumHoleDiameter) || s.MaximumHoleDiameter < 0 ||
                 !Finite(s.ExtrusionDepth) || s.ExtrusionDepth < 0 ||
                 !Finite(s.MaximumThicknessProbe) || s.MaximumThicknessProbe < 0 ||
+                !Finite(s.MaximumGapWidth) || s.MaximumGapWidth < 0 ||
+                !Finite(s.MinimumFeatureWidth) || s.MinimumFeatureWidth < 0 ||
                 s.MaxGridCells < 1 || s.MaxTotalGridCells < 1 || s.MaxTriangleCount < 1 || s.MaxPlaneComparisons < 1)
                 throw new ArgumentException("Invalid structure proxy tolerances or resource limits.");
             foreach (var v in p) if (!Finite(v.x) || !Finite(v.y) || !Finite(v.z))

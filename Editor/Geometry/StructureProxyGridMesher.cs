@@ -44,10 +44,12 @@ namespace SashaRX.UnityMeshLab
             {
                 var q = Project(p, patch); min = Vector2.Min(min, q); max = Vector2.Max(max, q);
             }
-            double x0 = Math.Floor((double)min.x / settings.CellSize) - 1;
-            double y0 = Math.Floor((double)min.y / settings.CellSize) - 1;
-            double w = Math.Ceiling((double)max.x / settings.CellSize) - x0 + 1;
-            double h = Math.Ceiling((double)max.y / settings.CellSize) - y0 + 1;
+            // One empty cell of padding, plus room for a closing to grow before it shrinks.
+            int pad = 1 + MorphologyRadius(settings.MaximumGapWidth, settings.CellSize);
+            double x0 = Math.Floor((double)min.x / settings.CellSize) - pad;
+            double y0 = Math.Floor((double)min.y / settings.CellSize) - pad;
+            double w = Math.Ceiling((double)max.x / settings.CellSize) - x0 + pad;
+            double h = Math.Ceiling((double)max.y / settings.CellSize) - y0 + pad;
             if (w < 1 || h < 1 || w > int.MaxValue || h > int.MaxValue || w * h > settings.MaxGridCells ||
                 w * h + totalCells > settings.MaxTotalGridCells)
                 throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.InvariantCulture,
@@ -150,11 +152,44 @@ namespace SashaRX.UnityMeshLab
                         if (region.ProtectOpenings || region.ProtectBoundary) boundaryProtection[i] = true;
                     }
             }
+            int close = MorphologyRadius(settings.MaximumGapWidth, step), open = MorphologyRadius(settings.MinimumFeatureWidth, step);
+            if (close > 0) { Morph(close, true, protection, token); Morph(close, false, protection, token); }
+            if (open > 0) { Morph(open, false, boundaryProtection, token); Morph(open, true, boundaryProtection, token); }
             if (settings.MinimumComponentArea > 0)
                 ApplyComponents(true, boundaryProtection, settings, token);
             if (settings.FillSmallHoles && settings.MaximumHoleArea > 0 && settings.MaximumHoleDiameter > 0)
                 ApplyComponents(false, protection, settings, token);
             foreach (bool cell in occupied) if (cell) ++OccupiedCount;
+        }
+
+        // Half the structuring square, in cells: a width w is removed (opening) or bridged
+        // (closing) by a (2r+1)-cell square with 2r+1 > w / step.
+        internal static int MorphologyRadius(float width, float step) =>
+            width > 0 ? Math.Max(1, (int)Math.Ceiling(width / step * .5f - .5f)) : 0;
+
+        // Separable square dilation (grow) or erosion (shrink) by r cells; protected cells keep
+        // their state. Cells outside the grid count as empty.
+        void Morph(int r, bool grow, bool[] protection, CancellationToken token)
+        {
+            var source = (bool[])occupied.Clone(); var row = new bool[occupied.Length];
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                token.ThrowIfCancellationRequested();
+                var input = pass == 0 ? source : row; var output = pass == 0 ? row : occupied;
+                for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x)
+                {
+                    int i = y * width + x; bool result = !grow;
+                    for (int d = -r; d <= r; ++d)
+                    {
+                        int nx = pass == 0 ? x + d : x, ny = pass == 0 ? y : y + d;
+                        bool v = nx >= 0 && ny >= 0 && nx < width && ny < height && input[ny * width + nx];
+                        if (grow ? v : !v) { result = grow; break; }
+                    }
+                    output[i] = result;
+                }
+            }
+            for (int i = 0; i < occupied.Length; ++i) if (protection[i]) occupied[i] = source[i];
         }
 
         static Vector3 Abs(Vector3 p) => new Vector3(Mathf.Abs(p.x), Mathf.Abs(p.y), Mathf.Abs(p.z));

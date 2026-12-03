@@ -26,7 +26,7 @@ namespace SashaRX.UnityMeshLab
     }
 
     /// <summary>How face normals are weighted when the UV-split vertex normals are
-    /// regenerated — the Blender Weighted Normal modifier analog.</summary>
+    /// regenerated РІР‚вЂќ the Blender Weighted Normal modifier analog.</summary>
     public enum RemeshNormalWeighting
     {
         /// <summary>Face-area weighting (meshopt's own accumulation).</summary>
@@ -69,7 +69,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Voxelize the captured geometry (the default remesh).</summary>
         LOD0 = 0,
         /// <summary>One box per captured renderer, aligned to that renderer's own axes
-        /// (the mesh's authored bounds carried by its transform) — a far-LOD proxy;
+        /// (the mesh's authored bounds carried by its transform) РІР‚вЂќ a far-LOD proxy;
         /// materials and lighting bake from the original geometry, projected onto the
         /// box faces.</summary>
         BoundingBox = 1,
@@ -85,7 +85,7 @@ namespace SashaRX.UnityMeshLab
     [Serializable]
     public sealed class RemeshSettings
     {
-        // 1 · Voxel remesh
+        // 1 Р’В· Voxel remesh
         internal const int MaxVoxelResolution = 1024;
         internal const float DefaultCapPlaneTolerance = .01f;
         public int voxelResolution = 128;
@@ -124,8 +124,8 @@ namespace SashaRX.UnityMeshLab
         [UnityEngine.SerializeField]
         internal StructureProxySettings structureProxy = new StructureProxySettings();
         // Part filter, applied to the capture before any shape is built: connected
-        // pieces whose extent is below minPartSize × capture diagonal (bolts, debris), or
-        // whose cross-section — the two smaller principal extents — is under minRodVoxels
+        // pieces whose extent is below minPartSize Р“вЂ” capture diagonal (bolts, debris), or
+        // whose cross-section РІР‚вЂќ the two smaller principal extents РІР‚вЂќ is under minRodVoxels
         // voxel cells (pipes, cables, railings: a section the voxel grid cannot carry)
         // are excluded. Sheets of any thickness stay. 0 = off.
         public float minPartSize = 0.02f;
@@ -135,7 +135,7 @@ namespace SashaRX.UnityMeshLab
         // instead of welding everything into one _LOD0 mesh with one baked material.
         public bool keepHierarchy;
 
-        // 2 · Simplify
+        // 2 Р’В· Simplify
         public bool simplify = true;
         public int targetTriangles; // stop at this count; 0 = limited by maximumError only
         public float maximumError = 0.01f;
@@ -143,7 +143,7 @@ namespace SashaRX.UnityMeshLab
         public bool preserveFolds = true;
         public bool pruneSmallParts;
 
-        // 3 · Normals & UV
+        // 3 Р’В· Normals & UV
         // UV islands is the bake-oriented default: smooth inside every island,
         // hard only along island borders, and the normal map carries the detail.
         // Final shading settings run after unwrap. Intermediate geometry and
@@ -169,7 +169,7 @@ namespace SashaRX.UnityMeshLab
         public float chartStraightness = 6;
         public float chartNormalSeam = 4;
         public int chartIterations = 1;
-        public float maxChartArea;       // source units², 0 = no limit
+        public float maxChartArea;       // source unitsР’Р†, 0 = no limit
         public float maxChartBoundary;   // source units, 0 = no limit
         public bool packBruteForce;
         public bool packRotate = true;
@@ -177,7 +177,7 @@ namespace SashaRX.UnityMeshLab
         public int textureResolution = 2048;
         public int padding = 8;
 
-        // 4 · Bake
+        // 4 Р’В· Bake
         // Materials transfers the source maps; Beauty additionally folds the scene's
         // lighting into one BaseColor texture and the saved material becomes Unlit.
         public RemeshBakeMode bakeMode = RemeshBakeMode.Materials;
@@ -190,12 +190,12 @@ namespace SashaRX.UnityMeshLab
         public float projectionDistance = 0.02f; // fraction of source bounds diagonal
         // Cage: Laplacian passes over the welded side directions (0 = raw averaged
         // normals), and whether each side's reach is fitted to where the source sits
-        // along its ray (clamped between 1× and 8× the projection distance) instead of
+        // along its ray (clamped between 1Р“вЂ” and 8Р“вЂ” the projection distance) instead of
         // the one global distance.
         public float cageSmoothing = 2f;
         public bool cageFit = true;
         // Proxy shapes (boxes, hull, structure): how deep behind a proxy face a texel looks for the
-        // source surface, as a fraction of the capture diagonal — the ray along the face
+        // source surface, as a fraction of the capture diagonal РІР‚вЂќ the ray along the face
         // normal, then the nearest surface within the same reach. A full-depth look
         // sees the far side of a courtyard through the block and costs a whole BVH
         // traversal per empty texel; a short one keeps each face to what sits behind it.
@@ -212,7 +212,7 @@ namespace SashaRX.UnityMeshLab
         public SourceAoSettings sourceAO = new SourceAoSettings();
         public bool transferVertexColor;
         public bool transferVertexAlpha;
-        // Multiply the source albedo by the source vertex color (RGB) while projecting —
+        // Multiply the source albedo by the source vertex color (RGB) while projecting РІР‚вЂќ
         // the way vertex-tinting shaders read it. On by default; a mesh without colors
         // is unaffected.
         public bool vertexColorTint = true;
@@ -260,6 +260,8 @@ namespace SashaRX.UnityMeshLab
                 restored.structureProxy = new StructureProxySettings();
             if (restored?.structureProxy != null && json.IndexOf("\"Persistent\"", StringComparison.Ordinal) < 0)
                 restored.structureProxy.Persistent = new StructureProxyPersistentSettings();
+            if (restored?.structureProxy != null && json.IndexOf("\"Hierarchy\"", StringComparison.Ordinal) < 0)
+                restored.structureProxy.Hierarchy = new StructureProxyHierarchySettings();
             if (restored?.structureProxy?.Persistent != null &&
                 json.IndexOf("\"MaximumCoarseShellSurfaceError\"", StringComparison.Ordinal) < 0)
                 restored.structureProxy.Persistent.MaximumCoarseShellSurfaceError = StructureProxyPersistentSettings.DefaultMaximumCoarseShellSurfaceError;
@@ -281,6 +283,10 @@ namespace SashaRX.UnityMeshLab
             if (sourceShape == RemeshShape.StructureProxy) {
                 if (structureProxy?.Algorithm == StructureProxyAlgorithm.PersistentEnvelope)
                     StructureProxyPersistentBuilder.ValidateSettings(structureProxy);
+                else if (structureProxy?.Algorithm == StructureProxyAlgorithm.HierarchicalElements) {
+                    StructureProxyBuilder.ValidateSettings(structureProxy);
+                    (structureProxy.Hierarchy ?? new StructureProxyHierarchySettings()).Validate();
+                }
                 else {
                     if (structureProxy != null && structureProxy.Algorithm != StructureProxyAlgorithm.PlanarReconstruction)
                         throw new ArgumentException("Unknown structure proxy algorithm.");
@@ -320,11 +326,19 @@ namespace SashaRX.UnityMeshLab
                 if (s == null) return $"|structure{StructureProxyBuilder.Revision}|missing";
                 var key = new System.Text.StringBuilder(FormattableString.Invariant(
                     $"|structure{StructureProxyBuilder.Revision}|{s.CellSize:R}|{s.ContourTolerance:R}|{s.PlaneDistanceTolerance:R}|{s.PlaneAngleDegrees:R}|{s.MinimumComponentArea:R}|{s.FillSmallHoles}|{s.MaximumHoleArea:R}|{s.MaximumHoleDiameter:R}|{s.ExtrusionDepth:R}|{s.MaxGridCells}|{s.MaxTotalGridCells}|{s.MaxTriangleCount}|{s.MaxPlaneComparisons}|{s.SampleVisibility}|{s.CullOccludedPatches}|{s.MaximumThicknessProbe:R}"));
+                // Additive: zero filters keep the prior cache identity.
+                if (s.MaximumGapWidth != 0 || s.MinimumFeatureWidth != 0)
+                    key.Append(FormattableString.Invariant($"|morphology:{s.MaximumGapWidth:R}:{s.MinimumFeatureWidth:R}"));
                 if (s.Algorithm != StructureProxyAlgorithm.PlanarReconstruction) {
                     key.Append(FormattableString.Invariant($"|algorithm:{(int)s.Algorithm}|persistent{StructureProxyPersistentBuilder.Revision}"));
                     var p = s.Persistent;
                     if (p == null) key.Append("|persistent:missing");
                     else key.Append(FormattableString.Invariant($"|{p.FlattenFacadeOpenings}|{p.DominantSpanFraction:R}|{p.MinimumAreaFraction:R}|{p.RequireExteriorEvidence}|{p.ExteriorSamplesPerPatch}|{p.PreserveSlabOwners}|{p.MaximumSlabThicknessRatio:R}|{p.RecoverSourceTransitions}|{p.EnableSharedPlaneJoins}|{p.MaximumJoinDistance:R}|{p.MaximumJoinResidual:R}|{p.ExactContourRecovery}|{p.SupplementInstancePrimitives}|{p.EnableCoarseShell}|{p.MaximumCoarseShellSurfaceError:R}|{p.EnableBoundedBoundaryCleanup}|{p.MaximumBoundedBoundarySurfaceError:R}"));
+                }
+                if (s.Algorithm == StructureProxyAlgorithm.HierarchicalElements) {
+                    var h = s.Hierarchy;
+                    key.Append(h == null ? "|hierarchy:missing" : FormattableString.Invariant(
+                        $"|hierarchy{StructureProxyHierarchy.Revision}|{h.DropSize:R}|{h.ElementBoxSize:R}|{h.InstanceBoxSize:R}|{h.MinimumBoxFill:R}|{h.SparseDropSize:R}|{h.ContactDistance:R}"));
                 }
                 if (s.Algorithm == StructureProxyAlgorithm.PersistentEnvelope && s.Persistent != null && s.Persistent.EnableCoarseShell)
                     key.Append(FormattableString.Invariant($"|coarse-shell:{StructureProxyCoarseShell.Revision}|coarse-shell-assembly:{StructureProxyCoarseShellAssembly.Revision}"));
