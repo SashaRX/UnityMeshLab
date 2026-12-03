@@ -173,6 +173,23 @@ metric and refusal of float placement collapse without source geometry changes.
 
 ## Current limits
 
+`Sew pieces cut for the atlas (experimental)` in Setup/Repack packs a flat surface
+that was cut into pieces for a texture atlas (no tiling: every piece lies on the
+same part of the texture, each its own shell) as one island, by the same code as
+the mirrored halves below (`UvMirrorUnfold.Joins.Cut`). Two shells are joined where
+they meet along an edge of the model that only those two faces use, the faces
+across it lie within 5° of one plane and the edge lies on different UV0 on its two
+sides; one shell is moved (turned over when it is mirrored in the atlas) so the
+edge lies on its other side. A pair stays apart when the edges do not fit one rigid
+move (another UV0 scale on one side) or the moved piece would lie over the other.
+Shells of one hand on the same UV0 across an edge were cut on purpose (junction
+cuts, Symmetry Split) and stay apart; an edge split by a vertex on one side only is
+not an edge the two share. The vertices at a cut differ in UV0, so they stay two:
+the pack runs on a welded copy and its lightmap UVs are written back to the mesh as
+it was, both vertices of a cut on one lightmap point. With both options on, a
+mirror line's vertices are welded in the mesh as before and only a cut's stay two. Index-based readers therefore
+still see the pieces as separate UV2 shells that touch.
+
 `Unfold mirrored halves (experimental)` in Setup/Repack packs the mirrored halves
 of a flat surface as one island (`Editor/Uv/UvMirrorUnfold.cs`). Two shells are
 joined where they meet along an edge of the model that only those two faces use,

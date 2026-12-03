@@ -196,7 +196,7 @@ namespace SashaRX.UnityMeshLab
             Add(c.RepackResolutionMode); Add(c.LightmapDensity); Add(c.XatlasMaxChartSize); Add(c.XatlasBilinear);
             Add(c.XatlasBlockAlign); Add(c.XatlasBlockSize); Add(c.XatlasTexelsPerUnit); Add(c.XatlasBruteForce);
             Add(c.XatlasRotateCharts); Add(c.XatlasRotateChartsToAxis); Add(c.NormalizeTexelDensity);
-            Add(c.CorrectSourceTextureAspect); Add(c.CutNarrowUvJunctions); Add(c.UnfoldMirroredUvShells); Add(c.ReparameterizeStretchedShells);
+            Add(c.CorrectSourceTextureAspect); Add(c.CutNarrowUvJunctions); Add(c.UnfoldMirroredUvShells); Add(c.SewCutUvShells); Add(c.ReparameterizeStretchedShells);
             Add(c.StretchThreshold); Add(c.ArapIterations); Add(c.PostPackDensityCorrection);
             Add(c.InternalOversample); Add(c.TargetUvCoverage); Add(c.LodsShareLod0Lightmap);
             Add(w.SymmetrySplitMode); Add(w.splitTargetsInSymmetryStep); Add(w.skipSymmetrySplitStep);
@@ -325,7 +325,7 @@ namespace SashaRX.UnityMeshLab
             XatlasTexelsPerUnit=ctx.XatlasTexelsPerUnit, XatlasBruteForce=ctx.XatlasBruteForce,
             XatlasRotateCharts=ctx.XatlasRotateCharts, XatlasRotateChartsToAxis=ctx.XatlasRotateChartsToAxis,
             NormalizeTexelDensity=ctx.NormalizeTexelDensity, CorrectSourceTextureAspect=ctx.CorrectSourceTextureAspect,
-            CutNarrowUvJunctions=ctx.CutNarrowUvJunctions, UnfoldMirroredUvShells=ctx.UnfoldMirroredUvShells,
+            CutNarrowUvJunctions=ctx.CutNarrowUvJunctions, UnfoldMirroredUvShells=ctx.UnfoldMirroredUvShells, SewCutUvShells=ctx.SewCutUvShells,
             ReparameterizeStretchedShells=ctx.ReparameterizeStretchedShells,
             StretchThreshold=ctx.StretchThreshold, ArapIterations=ctx.ArapIterations,
             PostPackDensityCorrection=ctx.PostPackDensityCorrection,
