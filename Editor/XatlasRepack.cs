@@ -2323,134 +2323,93 @@ namespace SashaRX.UnityMeshLab
         }
 
         // ─────────────────────────────────────────────────────────────────
-        // Fix orphan vertices: xatlas assigned chartIndex=0xFFFFFFFF to
-        // vertices it couldn't place in any chart. These vertices get
-        // near-zero UV2, creating diagonal stretches across the atlas.
+        // Fix orphan vertices: xatlas gives chartIndex=0xFFFFFFFF and UV (0,0)
+        // to the vertices of the faces it could not chart (faces without
+        // area). Left there, every charted face that shares such a vertex
+        // is drawn out into a spike across the atlas to its corner.
         //
-        // For each triangle containing an orphan vertex:
-        //   - If 1 orphan: snap it to midpoint of the other 2 (valid) verts
-        //   - If 2 orphans: snap both to the 1 valid vert
-        //   - If 3 orphans: collapse to centroid (all near-zero anyway)
-        //
-        // Only snap if vertex is used in MORE orphan-tris than valid-tris,
-        // to avoid breaking vertices that are mostly correct.
+        // An orphan takes its place from the placed vertices of its faces:
+        // the mean of each face's placed corners, averaged over the faces.
+        // A face with no placed corner says nothing. Orphans placed in one
+        // pass place their neighbours in the next, until none is left that
+        // touches a placed vertex. A group of orphans joined to no chart
+        // stays at the corner: its faces have no area there either.
         // ─────────────────────────────────────────────────────────────────
         static void FixOrphanVertices(
             Vector2[] uv2, int[] tris, uint[] vertChartId,
             out int orphanVertCount, out int orphanTriCount, out int snappedCount)
         {
+            var isOrphan = new bool[uv2.Length];
             orphanVertCount = 0;
+            for (int v = 0; v < uv2.Length; v++)
+            {
+                if (vertChartId[v] != ORPHAN_CHART) continue;
+                isOrphan[v] = true;
+                orphanVertCount++;
+            }
             orphanTriCount = 0;
             snappedCount = 0;
-
-            int vertCount = uv2.Length;
-            int faceCount = tris.Length / 3;
-
-            // Count orphan vertices
-            bool[] isOrphan = new bool[vertCount];
-            for (int v = 0; v < vertCount; v++)
-            {
-                if (vertChartId[v] == ORPHAN_CHART)
-                {
-                    isOrphan[v] = true;
-                    orphanVertCount++;
-                }
-            }
-
             if (orphanVertCount == 0)
                 return;
 
-            // Find triangles with orphan vertices, track per-vertex usage
-            var orphanFaces = new List<int>();
-            int[] orphanTriUse = new int[vertCount]; // how many orphan-tris use this vert
-            int[] validTriUse  = new int[vertCount]; // how many valid-tris use this vert
-
-            for (int f = 0; f < faceCount; f++)
-            {
-                int i0 = tris[f * 3], i1 = tris[f * 3 + 1], i2 = tris[f * 3 + 2];
-                bool o0 = isOrphan[i0], o1 = isOrphan[i1], o2 = isOrphan[i2];
-
-                if (o0 || o1 || o2)
-                {
-                    orphanFaces.Add(f);
-                    orphanTriUse[i0]++; orphanTriUse[i1]++; orphanTriUse[i2]++;
-                }
-                else
-                {
-                    validTriUse[i0]++; validTriUse[i1]++; validTriUse[i2]++;
-                }
-            }
-
-            orphanTriCount = orphanFaces.Count;
-
-            // Snap orphan vertices
-            // Collect proposed snap targets (there may be multiple per vertex from different faces)
-            var snapTargets = new Dictionary<int, List<Vector2>>();
-
-            foreach (int f in orphanFaces)
-            {
-                int i0 = tris[f * 3], i1 = tris[f * 3 + 1], i2 = tris[f * 3 + 2];
-                bool o0 = isOrphan[i0], o1 = isOrphan[i1], o2 = isOrphan[i2];
-
-                int orphans = (o0 ? 1 : 0) + (o1 ? 1 : 0) + (o2 ? 1 : 0);
-
-                if (orphans == 1)
-                {
-                    // 1 orphan → snap to midpoint of 2 valid
-                    int ov = o0 ? i0 : (o1 ? i1 : i2);
-                    Vector2 anchor;
-                    if (o0) anchor = (uv2[i1] + uv2[i2]) * 0.5f;
-                    else if (o1) anchor = (uv2[i0] + uv2[i2]) * 0.5f;
-                    else anchor = (uv2[i0] + uv2[i1]) * 0.5f;
-
-                    AddSnapTarget(snapTargets, ov, anchor);
-                }
-                else if (orphans == 2)
-                {
-                    // 2 orphans → snap both to the 1 valid vertex
-                    if (!o0) { AddSnapTarget(snapTargets, i1, uv2[i0]); AddSnapTarget(snapTargets, i2, uv2[i0]); }
-                    else if (!o1) { AddSnapTarget(snapTargets, i0, uv2[i1]); AddSnapTarget(snapTargets, i2, uv2[i1]); }
-                    else { AddSnapTarget(snapTargets, i0, uv2[i2]); AddSnapTarget(snapTargets, i1, uv2[i2]); }
-                }
-                else // 3 orphans
-                {
-                    Vector2 centroid = (uv2[i0] + uv2[i1] + uv2[i2]) / 3f;
-                    AddSnapTarget(snapTargets, i0, centroid);
-                    AddSnapTarget(snapTargets, i1, centroid);
-                    AddSnapTarget(snapTargets, i2, centroid);
-                }
-            }
-
-            // Apply snaps: average all proposed targets for each vertex
-            foreach (var kv in snapTargets)
-            {
-                int v = kv.Key;
-
-                // Only snap if vertex appears more in orphan tris than valid tris
-                if (orphanTriUse[v] < validTriUse[v])
-                    continue;
-
-                var targets = kv.Value;
-                Vector2 avg = Vector2.zero;
-                for (int i = 0; i < targets.Count; i++)
-                    avg += targets[i];
-                avg /= targets.Count;
-
-                uv2[v] = avg;
-                snappedCount++;
-            }
-
-            UvtLog.Verbose($"[xatlas] Post-process: snapped {snappedCount}/{orphanVertCount} orphan vertices");
+            snappedCount = PlaceOrphans(uv2, tris, isOrphan, out orphanTriCount);
+            UvtLog.Info(UvtLog.Category.Repack,
+                $"[xatlas] {orphanVertCount} vertex(es) of {orphanTriCount} face(s) without area got no chart: "
+                + $"{snappedCount} placed at their neighbours in a chart, {orphanVertCount - snappedCount} joined to no chart left at the atlas corner");
         }
 
-        static void AddSnapTarget(Dictionary<int, List<Vector2>> dict, int vertIdx, Vector2 target)
+        /// <summary>
+        /// Moves each orphan vertex to the placed vertices of its faces, pass by pass outwards
+        /// from the charts. Returns how many were placed; <paramref name="orphanFaceCount"/> is
+        /// the number of faces with an orphan corner.
+        /// </summary>
+        internal static int PlaceOrphans(Vector2[] uv2, int[] tris, bool[] isOrphan, out int orphanFaceCount)
         {
-            if (!dict.TryGetValue(vertIdx, out var list))
+            var open = new List<int>();
+            for (int f = 0; f + 2 < tris.Length; f += 3)
+                if (isOrphan[tris[f]] || isOrphan[tris[f + 1]] || isOrphan[tris[f + 2]])
+                    open.Add(f);
+            orphanFaceCount = open.Count;
+
+            var placed = new bool[uv2.Length];
+            for (int v = 0; v < uv2.Length; v++)
+                placed[v] = !isOrphan[v];
+            var sum = new Dictionary<int, Vector2>();
+            var count = new Dictionary<int, int>();
+            int total = 0;
+            while (true)
             {
-                list = new List<Vector2>(4);
-                dict[vertIdx] = list;
+                sum.Clear();
+                count.Clear();
+                foreach (int f in open)
+                {
+                    int known = 0;
+                    var mean = Vector2.zero;
+                    for (int k = 0; k < 3; k++)
+                    {
+                        if (!placed[tris[f + k]]) continue;
+                        mean += uv2[tris[f + k]];
+                        known++;
+                    }
+                    if (known == 0 || known == 3) continue;
+                    mean /= known;
+                    for (int k = 0; k < 3; k++)
+                    {
+                        int v = tris[f + k];
+                        if (placed[v]) continue;
+                        sum[v] = sum.TryGetValue(v, out var was) ? was + mean : mean;
+                        count[v] = count.TryGetValue(v, out int n) ? n + 1 : 1;
+                    }
+                }
+                if (sum.Count == 0)
+                    return total;
+                foreach (var pair in sum)
+                {
+                    uv2[pair.Key] = pair.Value / count[pair.Key];
+                    placed[pair.Key] = true;
+                }
+                total += sum.Count;
             }
-            list.Add(target);
         }
 
         // ─────────────────────────────────────────────────────────────────
@@ -2588,7 +2547,7 @@ namespace SashaRX.UnityMeshLab
         // ─────────────────────────────────────────────────────────────────
         // UV2 assignment: majority vote per original vertex
         // ─────────────────────────────────────────────────────────────────
-        static void AssignUv2(
+        internal static void AssignUv2(
             int vertCount, int faceCount, int[] tris,
             int outVertCount, uint[] outXref, float[] outUV, uint[] outChart,
             int outIndexCount, uint[] outIdx,
@@ -2654,15 +2613,15 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 conflictCount++;
+                // A chart wins over no chart whatever the face counts: the faces xatlas left
+                // out have no area, and their (0,0) would draw the charted faces to the corner.
                 int bestIdx = 0;
-                int bestCount = list[0].triCount;
                 for (int j = 1; j < list.Count; j++)
                 {
-                    if (list[j].triCount > bestCount)
-                    {
-                        bestCount = list[j].triCount;
+                    bool chartedBest = list[bestIdx].chartId != ORPHAN_CHART;
+                    bool charted = list[j].chartId != ORPHAN_CHART;
+                    if (charted != chartedBest ? charted : list[j].triCount > list[bestIdx].triCount)
                         bestIdx = j;
-                    }
                 }
                 uv2[v] = list[bestIdx].uv;
                 vertChartId[v] = list[bestIdx].chartId;
