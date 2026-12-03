@@ -83,11 +83,11 @@ namespace SashaRX.UnityMeshLab.Tests
             Probes(scene, settings, out optimizer, out _);
 
         internal static List<Vector3> Probes(ProbeTestGeometry scene, ProbeOutdoorSettings settings, out ProbeOutdoorOptimizer optimizer,
-            out List<ProbeCandidate> candidates, System.Func<Vector3, bool> solid = null)
+            out List<ProbeCandidate> candidates, System.Func<Vector3, bool> solid = null, List<Vector3> rooms = null, List<Vector3> openings = null, IReadOnlyList<ProbeBox> interiors = null)
         {
             // As ProbeRun does it: the sparse start of the choice by the error, the corners' faces walls only.
             var geometry = scene.Build();
-            var surface = ProbeOutdoorSurface.Build(geometry, Region, null, null, settings, CancellationToken.None);
+            var surface = ProbeOutdoorSurface.Build(geometry, Region, null, interiors, settings, CancellationToken.None);
             surface.MarkCover(geometry, settings, CancellationToken.None);
             surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
             surface.Classify(geometry, scene.Sources, settings, CancellationToken.None);
@@ -96,7 +96,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
             candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out _,
                 source => ProbeLayout.Separates(scene.Sources[source], layout));
-            optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None)
+            optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, rooms, CancellationToken.None, null, openings)
             {
                 Solid = solid,
             };
@@ -287,6 +287,35 @@ namespace SashaRX.UnityMeshLab.Tests
                 var route = ProbeRoute.Of(optimizer.MeasureRoute(back ? Enumerable.Reverse(walk).ToList() : walk, probes), settings.LeakTolerance);
                 Assert.AreEqual(0, route.Leaking, $"outer corner{(back ? ", back" : "")}: {route}");
             }
+        }
+
+        // The hall's probes by its door (the jambs inside, low and high, and the outer face), as the rooms' placement leaves
+        // them, with the open space's at the budget: the points checked by the door stand in the hall, and no more of them
+        // fail than when the open space is placed without them.
+        [Test]
+        public void TheStreetsProbesFailNoMorePointsInTheHallByItsDoor()
+        {
+            var scene = Street(out _, out _, out _);
+            var openings = new List<Vector3>();
+            foreach (float x in new[] { 14.2f, 15.3f })
+                foreach (float y in new[] { .5f, 1.9f })
+                {
+                    openings.Add(new Vector3(x, y, 9.4f));
+                    openings.Add(new Vector3(x, y, 10.3f));
+                }
+            var rooms = openings.Concat(new[] { new Vector3(5f, .5f, 1f), new Vector3(19f, .5f, 1f), new Vector3(5f, 3.5f, 9f), new Vector3(19f, 3.5f, 9f), new Vector3(12f, 3.5f, 5f) }).ToList();
+            var settings = AtTheBudgetWithoutCorners(scene, out _);
+            var interiors = new[] { new ProbeBox(new Vector3(4f, 0f, 0f), new Vector3(20f, 4.3f, 10f)) };
+            var probes = Probes(scene, settings, out var optimizer, out _, null, rooms, openings, interiors);
+            Assert.IsNotEmpty(optimizer.RoomChecks);
+            // The hall and its doorway, to the wall's outer face and the threshold over it.
+            var hall = new Bounds(new Vector3(12f, 2f, 5.15f), new Vector3(15.4f, 4f, 10.3f));
+            var astray = optimizer.RoomChecks.Where(check => !hall.Contains(check.position)).Select(check => check.position.ToString()).ToList();
+            Assert.IsEmpty(astray, string.Join(", ", astray));
+            var blindProbes = Probes(scene, settings, out _, out _, null, rooms, null, interiors);
+            int failing = optimizer.MeasureRoute(optimizer.RoomChecks.Select(check => check.position).ToList(), probes).Count(place => place.Fails);
+            int failingBlind = optimizer.MeasureRoute(optimizer.RoomChecks.Select(check => check.position).ToList(), blindProbes).Count(place => place.Fails);
+            Assert.LessOrEqual(failing, failingBlind, $"{optimizer.RoomChecks.Count} points by the door; taken back {optimizer.TakenBackForRooms}");
         }
 
         // The settings with the corners, at most as many probes as the street gets without them.

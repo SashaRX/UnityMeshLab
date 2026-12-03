@@ -187,6 +187,7 @@ namespace SashaRX.UnityMeshLab
         // An open-space run: its settings and the objects whose colliders make the region (none: the scene outside the rooms).
         private ProbeOutdoorSettings _outdoor;
         private Vector3[] _roomProbes = Array.Empty<Vector3>();
+        private Vector3[] _openingProbes = Array.Empty<Vector3>();
         private bool _oneStreet;
         private Transform[] _within;
         private IEnumerator<string> _steps;
@@ -209,15 +210,23 @@ namespace SashaRX.UnityMeshLab
         // every collider outside the rooms. rooms: the probes of the rooms around (the draft's), measured with the open space's
         // as Unity will join them; null: none.
         // oneStreet: the run is of one street area the user picked (the rules hold it): its region, not the level's NavMesh.
+        // openings: of the rooms' probes, those at an opening (OpeningPurpose); points in the rooms by them are checked too.
         public static ProbeRun Outdoor(Scene scene, ProbeSceneRules rules, ProbeOutdoorSettings settings, IEnumerable<Transform> within,
-            ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms = null, bool oneStreet = false) =>
+            ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms = null, bool oneStreet = false, IEnumerable<Vector3> openings = null) =>
             new ProbeRun(scene, rules, new ProbeRunSettings(), Array.Empty<string>(), tetrahedralize)
             {
                 _oneStreet = oneStreet,
                 _outdoor = settings.Copy(),
                 _within = within != null ? within.ToArray() : Array.Empty<Transform>(),
                 _roomProbes = rooms != null ? rooms.Distinct().ToArray() : Array.Empty<Vector3>(),
+                _openingProbes = openings != null ? openings.Distinct().ToArray() : Array.Empty<Vector3>(),
             };
+
+        // A room's probe at an opening: a window's or a door's jambs, on the room's side or the outer face.
+        internal static bool OpeningPurpose(ProbeCandidatePurpose purpose) =>
+            purpose == ProbeCandidatePurpose.PortalLow || purpose == ProbeCandidatePurpose.PortalHigh
+            || purpose == ProbeCandidatePurpose.WindowLow || purpose == ProbeCandidatePurpose.WindowHigh
+            || purpose == ProbeCandidatePurpose.WindowOutsideLow || purpose == ProbeCandidatePurpose.WindowOutsideHigh;
 
         // Null once the run is over, whatever the worker wrote last.
         public string Stage => Finished ? null : _stage;
@@ -612,7 +621,7 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             }
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, _roomProbes, _cancel.Token,
-                settings.CheckProbeUsers ? ProbeUsers(_scene, surface.Region, _rules) : null);
+                settings.CheckProbeUsers ? ProbeUsers(_scene, surface.Region, _rules) : null, _openingProbes);
             // Unity's own check of a probe: a 5 cm sphere against the scene's colliders, as a test of the written group does it.
             optimizer.Solid = point => Physics.CheckSphere(point, .05f);
             foreach (string step in optimizer.Run(candidates))
@@ -771,6 +780,7 @@ namespace SashaRX.UnityMeshLab
                 + $"Now {last.Probes} probes, {last.Tetrahedra} tetrahedra: failing {last.Bad} of {last.Places} ({last.BadShare:P1}); the sun off {last.SunBad}, the sky off "
                 + $"{last.SkyBad}, light from behind a wall {last.Leaking}, outside the probes {last.Outside} (at the start {first.Outside}); mean error of the sun "
                 + $"{last.SunMean:0.000}, of the sky {last.SkyMean:0.000}."
+                + (last.RoomPlaces > 0 ? $" Points in the rooms by their openings checked with them: {last.RoomPlaces}, failing {last.RoomBad}; pairs taken back for making one fail: {optimizer.TakenBackForRooms}." : "")
                 + (optimizer.Removed > 0 ? $" Taken out as no place needed them: {optimizer.Removed}." : "")
                 + (optimizer.EnvelopeProbes > 0 ? $" A shell over the level's outer bounds, {settings.EnvelopeSpacing:0} m apart over the player's places and up to {settings.EnvelopeFarSpacing:0} m away from them, low at its sides and {settings.EnvelopeMargin:0.#} m over the highest place: {optimizer.EnvelopeProbes} probes." : "")
                 + (optimizer.Users > 0 ? $" Objects lit by the probes checked: {optimizer.Users} points, outside the probes {Math.Max(0, optimizer.UsersOutsideFirst)} → {optimizer.UsersOutside}, probes added by them {optimizer.UsersAdded}; their light is not checked, and probes behind a wall weigh over {settings.LeakTolerance:0.##} at {optimizer.UsersLeaking} of them." : "")

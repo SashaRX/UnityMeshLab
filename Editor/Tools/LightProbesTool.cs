@@ -361,7 +361,8 @@ namespace SashaRX.UnityMeshLab
             var within = street < 0 ? Selection.transforms.Where(transform => transform.gameObject.scene == scene) : Enumerable.Empty<Transform>();
             // The rooms' probes of the draft join the open space's in the check, as Unity will join them.
             var rooms = draft != null ? draft.probes.Where(probe => ProbeResultSummary.RoleOf(probe.purpose) != ProbeRole.Outdoor).Select(probe => probe.position) : null;
-            run = ProbeRun.Outdoor(scene, rules, outdoor, within, Lightmapping.Tetrahedralize, rooms, street >= 0);
+            var openings = draft != null ? draft.probes.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position) : null;
+            run = ProbeRun.Outdoor(scene, rules, outdoor, within, Lightmapping.Tetrahedralize, rooms, street >= 0, openings);
             Updates(Tick, true);
         }
 

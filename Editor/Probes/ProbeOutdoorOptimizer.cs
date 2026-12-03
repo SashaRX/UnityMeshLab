@@ -26,6 +26,8 @@ namespace SashaRX.UnityMeshLab
             public int Probes, Tetrahedra, Places, Outside, Leaking, SunBad, SkyBad, Bad;
             // Of the places, the points walked round the corners of the walls, and how many of them fail.
             public int CornerPlaces, CornerBad;
+            // Points in the rooms by their openings (RoomChecks), not among Places or Bad, and how many of them fail.
+            public int RoomPlaces, RoomBad;
             // Points of the objects lit by the probes outside them (not among Places, Outside or Bad).
             public int UsersOutside;
             public float SunMean, SkyMean;
@@ -65,6 +67,8 @@ namespace SashaRX.UnityMeshLab
         private readonly ProbeOutdoorSettings _settings;
         private readonly ProbeLayout.Tetrahedralizer _tetrahedralize;
         private readonly Vector3[] _rooms;
+        // The rooms' probes at their openings (a window's or a door's jambs, inside and on the outer face).
+        private readonly Vector3[] _openings;
         private readonly CancellationToken _cancel;
         private readonly Func<int, bool> _casts, _barrier;
         private readonly Vector3[] _sunRays, _skyRays;
@@ -72,6 +76,14 @@ namespace SashaRX.UnityMeshLab
         private readonly Dictionary<Vector3, (float sun, float sky)> _light = new Dictionary<Vector3, (float, float)>();
 
         public List<Place> Places { get; private set; } = new List<Place>();
+        // Points in the rooms by their openings, measured as the places are: the open space's probes stand in their
+        // tetrahedra through the opening. They are not the open space's places (not in Places, Quality.Bad or the curve's
+        // share); a pair added that makes one of them fail is taken back, and taking a probe out that makes one fail puts it
+        // back, as for a place.
+        public List<Place> RoomChecks { get; private set; } = new List<Place>();
+        // Pairs taken back for a room's point by its opening.
+        public int TakenBackForRooms { get; private set; }
+        private IEnumerable<Place> Checked => Places.Concat(RoomChecks);
         public List<Quality> Curve { get; } = new List<Quality>();
         public int Removed { get; private set; }
         // Objects lit by the probes (ProbeRun.ProbeUsers): outside the probes at the first measure and at the last, probes added near them.
@@ -94,9 +106,10 @@ namespace SashaRX.UnityMeshLab
         // the probes (its anchor or its bounds' middle, a proxy volume's corners).
         public ProbeOutdoorOptimizer(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
             ProbeOutdoorSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms, CancellationToken cancel,
-            IEnumerable<(Vector3 point, string what)> users = null)
+            IEnumerable<(Vector3 point, string what)> users = null, IEnumerable<Vector3> openings = null)
         {
             _users = (users ?? Enumerable.Empty<(Vector3, string)>()).ToArray();
+            _openings = (openings ?? Enumerable.Empty<Vector3>()).Distinct().ToArray();
             _surface = surface;
             _geometry = geometry;
             _settings = settings;
@@ -173,6 +186,52 @@ namespace SashaRX.UnityMeshLab
                 }
                 Places.Add(new Place { position = point, span = -1, user = what, sun = 1f, sunLow = 1f, sunHigh = 1f, sky = 1f });
             }
+            RoomChecks = ReadRoomChecks();
+        }
+
+        // Around each probe of an opening, level with it, RoomCheckReach off in eight directions: the points the probe sees
+        // with no wall between, free of the geometry, that stand in a room (no open ground of the player's at their level
+        // under them), RoomCheckSpacing apart.
+        private const float RoomCheckSpacing = .75f;
+        private static readonly float[] RoomCheckReach = { 1f, 2f };
+
+        private List<Place> ReadRoomChecks()
+        {
+            var checks = new List<Place>();
+            if (_openings.Length == 0 || _surface == null)
+                return checks;
+            var kept = new SpatialSet(Enumerable.Empty<Vector3>(), RoomCheckSpacing, _cancel);
+            foreach (var opening in _openings)
+            {
+                _cancel.ThrowIfCancellationRequested();
+                foreach (var direction in RoomCheckDirections)
+                    foreach (float reach in RoomCheckReach)
+                    {
+                        var point = opening + direction * reach;
+                        if (kept.Near(point) || !InRoom(point))
+                            continue;
+                        if (_geometry != null && (!_geometry.IsFree(point, _settings.MinClearance) || _geometry.Ray(opening, direction, reach, out _, _barrier)))
+                            continue;
+                        kept.Add(point);
+                        checks.Add(PlaceAt(point, -1));
+                    }
+            }
+            return checks;
+        }
+
+        private static readonly Vector3[] RoomCheckDirections =
+        {
+            Vector3.forward, Vector3.back, Vector3.left, Vector3.right,
+            new Vector3(1f, 0f, 1f).normalized, new Vector3(-1f, 0f, 1f).normalized, new Vector3(1f, 0f, -1f).normalized, new Vector3(-1f, 0f, -1f).normalized,
+        };
+
+        // In a room: the floor under the point (within a storey) has no open ground of the player's at its level.
+        private bool InRoom(Vector3 point)
+        {
+            if (_geometry == null || !_geometry.Ray(point, Vector3.down, 4f, out var floor, null))
+                return false;
+            int column = _surface.ColumnAt(point);
+            return column < 0 || _surface.OpenAtLevel(column, floor.point.y, _settings.LevelGap) < 0;
         }
 
         // One place of the player and its true light: the sun over a body's width (the middle and four points BodyRadius off).
@@ -242,12 +301,13 @@ namespace SashaRX.UnityMeshLab
             var quality = new Quality { Probes = own, Places = Places.Count - Users };
             if (all < 4 || indices == null)
             {
-                foreach (var place in Places)
+                foreach (var place in Checked)
                 {
                     place.inside = false;
                     place.score = float.PositiveInfinity;
                 }
                 quality.Outside = quality.Bad = quality.Places;
+                quality.RoomPlaces = quality.RoomBad = RoomChecks.Count;
                 quality.UsersOutside = UsersOutside = Users;
                 if (UsersOutsideFirst < 0)
                     UsersOutsideFirst = UsersOutside;
@@ -287,6 +347,12 @@ namespace SashaRX.UnityMeshLab
                     quality.CornerPlaces++;
                     if (place.Fails) quality.CornerBad++;
                 }
+            }
+            foreach (var check in RoomChecks)
+            {
+                MeasurePlace(check, indices, positions, lookup);
+                quality.RoomPlaces++;
+                if (check.Fails) quality.RoomBad++;
             }
             UsersOutside = quality.UsersOutside = usersOutside;
             UsersLeaking = usersLeaking;
@@ -509,17 +575,17 @@ namespace SashaRX.UnityMeshLab
                 bool unmeasured = false;
                 for (int round = 0; round < Math.Max(1, _settings.MaxRounds); round++)
                 {
-                    // A later cycle starts from the measure that ended the one before.
-                    if (cycle == 0 || round > 0)
-                    {
-                        string stage = round == 0 ? "checking where the player stands" : $"adding probes where the error is worst, round {round}";
-                        foreach (string step in MeasureSteps(Positions(candidates), stage, Curve.Add))
+                    // A later cycle starts from the measure that ended the one before; an addition is measured as it is made.
+                    if (cycle == 0 && round == 0)
+                        foreach (string step in MeasureSteps(Positions(candidates), "checking where the player stands", Curve.Add))
                             yield return step;
-                    }
-                    unmeasured = false;
-                    if (!Worth(round) || Add(candidates) == 0)
+                    if (!Worth(round))
                         break;
-                    unmeasured = true;
+                    int added = 0;
+                    foreach (string step in AddChecked(candidates, $"adding probes where the error is worst, round {round + 1}", n => added = n))
+                        yield return step;
+                    if (added == 0)
+                        break;
                 }
                 if (_settings.Prune)
                 {
@@ -568,10 +634,11 @@ namespace SashaRX.UnityMeshLab
                 if (before.Bad == 0 || Positions(candidates).Count >= _settings.MaxProbes)
                     break;
                 var had = new HashSet<ProbeCandidate>(candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted));
-                if (Add(candidates) == 0)
-                    break;
-                foreach (string step in MeasureSteps(Positions(candidates), $"spending the rest of the budget, round {round}", Curve.Add))
+                int added = 0;
+                foreach (string step in AddChecked(candidates, $"spending the rest of the budget, round {round}", n => added = n))
                     yield return step;
+                if (added == 0)
+                    break;
                 if (Curve[Curve.Count - 1].Bad < before.Bad)
                     continue;
                 foreach (var candidate in candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && !had.Contains(candidate)).ToList())
@@ -615,7 +682,7 @@ namespace SashaRX.UnityMeshLab
                 if (over <= 0)
                     yield break;
                 var lean = Leans();
-                var before = Places.ToDictionary(place => place, place => (score: place.score, corners: (Vector3[])place.corners.Clone()));
+                var before = Checked.ToDictionary(place => place, place => (score: place.score, corners: (Vector3[])place.corners.Clone()));
                 var picked = new List<List<ProbeCandidate>>();
                 var spaced = new SpatialSet(Enumerable.Empty<Vector3>(), _settings.PruneSpacing);
                 int taken = 0;
@@ -658,7 +725,7 @@ namespace SashaRX.UnityMeshLab
                 if (!force)
                 {
                     var back = new HashSet<List<ProbeCandidate>>();
-                    foreach (var place in Places.Where(place => place.Fails && (before[place].score <= 1f + 1e-3f || place.score > before[place].score + _settings.PruneWorsen)))
+                    foreach (var place in Checked.Where(place => place.Fails && (before[place].score <= 1f + 1e-3f || place.score > before[place].score + _settings.PruneWorsen)))
                         foreach (var corner in before[place].corners)
                             if (unitOf.TryGetValue(corner, out var unit) && removed.Contains(unit))
                                 back.Add(unit);
@@ -923,6 +990,59 @@ namespace SashaRX.UnityMeshLab
         private static List<Vector3> Positions(List<ProbeCandidate> candidates) =>
             candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList();
 
+        private const string TakenBackForRoom = "Taken back: a point in a room by its opening failed with it";
+
+        // Add, then the set measured (one point of Curve): a probe added that stands among the probes of a room's point by
+        // its opening that passed and fails now goes back out with the rest of its pair, its place not tried again
+        // (RoomCheckSpacing round it), and the set is measured again. added: the probes the round added and kept.
+        private IEnumerable<string> AddChecked(List<ProbeCandidate> candidates, string stage, Action<int> added)
+        {
+            var passed = RoomChecks.Where(check => !check.Fails).ToList();
+            var had = new HashSet<ProbeCandidate>(candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted));
+            int count = Add(candidates);
+            if (count == 0)
+            {
+                added(0);
+                yield break;
+            }
+            bool vetoes = passed.Count > 0;
+            Quality measured = default;
+            foreach (string step in MeasureSteps(Positions(candidates), stage, quality => measured = quality))
+                yield return step;
+            var fresh = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && !had.Contains(candidate)).ToList();
+            var byPosition = new Dictionary<Vector3, ProbeCandidate>();
+            foreach (var probe in fresh)
+                byPosition[probe.position] = probe;
+            var back = new HashSet<ProbeCandidate>();
+            if (vetoes)
+                foreach (var check in passed.Where(check => check.Fails))
+                    foreach (var corner in check.corners)
+                        if (byPosition.TryGetValue(corner, out var probe))
+                            back.Add(probe);
+            if (back.Count == 0)
+            {
+                Curve.Add(measured);
+                added(count);
+                yield break;
+            }
+            // The pair of a probe taken back: the fresh probes of its column.
+            var columns = new HashSet<(int, int)>(back.Select(probe => Column(probe.position)));
+            foreach (var probe in fresh.Where(probe => columns.Contains(Column(probe.position))))
+            {
+                ProbeCandidateGenerator.Reject(probe, TakenBackForRoom);
+                _takenBack.Add(probe.position);
+                TakenBackForRooms++;
+                count--;
+            }
+            foreach (string step in MeasureSteps(Positions(candidates), stage, Curve.Add))
+                yield return step;
+            added(Math.Max(0, count));
+        }
+
+        private static (int, int) Column(Vector3 position) => (Mathf.RoundToInt(position.x * 100f), Mathf.RoundToInt(position.z * 100f));
+
+        private SpatialSet _takenBack = new SpatialSet(Enumerable.Empty<Vector3>(), RoomCheckSpacing);
+
         // A round's pairs: at the failing places, the worst first. Where the sun's error leads, at the nearest edge of the
         // sun's shadow, one pair on each side of it. None closer than DuplicateDistance to a probe there already.
         private int Add(List<ProbeCandidate> candidates)
@@ -965,9 +1085,9 @@ namespace SashaRX.UnityMeshLab
             // A place whose own pair stands already gets the nearest free place of its side instead: no site is held for
             // a pair that would only repeat one there.
             foreach (var probe in ProbeOutdoorPlacement.Repair(_surface, _geometry, _settings, wanted, _cancel,
-                span => cause.TryGetValue(span, out string reason) ? reason : null, existing.Near))
+                span => cause.TryGetValue(span, out string reason) ? reason : null, point => existing.Near(point) || _takenBack.Near(point)))
             {
-                if (probe.status == ProbeCandidateStatus.Accepted && (added >= budget || existing.Near(probe.position)))
+                if (probe.status == ProbeCandidateStatus.Accepted && (added >= budget || existing.Near(probe.position) || _takenBack.Near(probe.position)))
                     continue;
                 candidates.Add(probe);
                 if (probe.status != ProbeCandidateStatus.Accepted)
@@ -1093,7 +1213,7 @@ namespace SashaRX.UnityMeshLab
             for (int round = 0; round < _settings.PruneRounds; round++)
             {
                 string stage = $"taking out the probes no place needs, round {round + 1}";
-                var before = Places.ToDictionary(place => place, place => (score: place.score, corners: (Vector3[])place.corners.Clone()));
+                var before = Checked.ToDictionary(place => place, place => (score: place.score, corners: (Vector3[])place.corners.Clone()));
                 var lean = Leans();
                 var picked = new List<List<ProbeCandidate>>();
                 var spaced = new SpatialSet(Enumerable.Empty<Vector3>(), _settings.PruneSpacing);
@@ -1119,7 +1239,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     foreach (string step in MeasureSteps(Positions(candidates), stage, _ => { }))
                         yield return step;
-                    var harmed = Places.Where(place => place.Fails && (before[place].score <= 1f + 1e-3f || place.score > before[place].score + _settings.PruneWorsen)).ToList();
+                    var harmed = Checked.Where(place => place.Fails && (before[place].score <= 1f + 1e-3f || place.score > before[place].score + _settings.PruneWorsen)).ToList();
                     if (harmed.Count == 0)
                         break;
                     if (pass >= _settings.PrunePutBacks)
