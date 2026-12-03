@@ -3115,6 +3115,13 @@ namespace SashaRX.UnityMeshLab
             // Build output mesh with UV2 applied
             var om = UnityEngine.Object.Instantiate(tgtMesh);
             om.name = tgtMesh.name + "_uvTransfer";
+            if (ctx.SewCutUvShells)
+            {
+                // Sewn pieces arrive each from its own piece of the source: a quarter of a texel apart is one point.
+                int closed = UvMirrorUnfold.CloseCuts(tgtMesh.vertices, tr.uv2, 0.25f / Mathf.Max(1u, atlasSide));
+                if (closed > 0)
+                    UvtLog.Info(UvtLog.Category.Match, $"[SewCuts] '{tgt.renderer.name}' LOD{tLod}: {closed} vertex(es) at a cut put on the lightmap point of the vertex across it.");
+            }
             int clamped = XatlasRepack.ClampUvsToUnit(tr.uv2, out float overshoot);
             if (clamped > 0)
             {
