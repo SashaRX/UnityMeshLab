@@ -34,6 +34,9 @@ namespace SashaRX.UnityMeshLab
         // room's. Pairs with the room's jamb probe; in free air, not where the player is.
         WindowOutsideLow,
         WindowOutsideHigh,
+        // The centre of a moving object (ProbeMovingCentres): a network door, a breakable pane. Inside the object on purpose,
+        // never moved or removed.
+        MovingCentre,
     }
 
     internal enum ProbeCandidateStatus

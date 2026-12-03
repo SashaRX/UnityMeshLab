@@ -31,10 +31,10 @@ namespace SashaRX.UnityMeshLab
         static readonly string[] RoleNames =
         {
             "At openings (both sides of a door)", "Wall corners and protrusions", "Over and by furniture", "Added by the checks (coverage, isolation)", "Placed by hand",
-            "Open space (where the light changes, the rim, sparse between)",
+            "Open space (where the light changes, the rim, sparse between)", "At the centres of moving objects (network doors, breakable panes)",
         };
-        static readonly string[] RoleShort = { "openings", "corners", "furniture", "added", "by hand", "open space" };
-        static readonly Color[] RoleColors = { new Color(.25f, .9f, .35f), new Color(1f, .6f, .1f), new Color(.35f, .75f, 1f), Color.white, new Color(1f, .35f, 1f), new Color(.95f, .9f, .3f) };
+        static readonly string[] RoleShort = { "openings", "corners", "furniture", "added", "by hand", "open space", "moving" };
+        static readonly Color[] RoleColors = { new Color(.25f, .9f, .35f), new Color(1f, .6f, .1f), new Color(.35f, .75f, 1f), Color.white, new Color(1f, .35f, 1f), new Color(.95f, .9f, .3f), new Color(.2f, .95f, .95f) };
 
         const string PreferencesSection = "LightProbes";
         const float RowHeight = 20f;
@@ -360,7 +360,7 @@ namespace SashaRX.UnityMeshLab
             var rules = street < 0 ? Rules : ProjectRules.WithAreas(streetScope);
             var within = street < 0 ? Selection.transforms.Where(transform => transform.gameObject.scene == scene) : Enumerable.Empty<Transform>();
             // The rooms' probes of the draft join the open space's in the check, as Unity will join them.
-            var rooms = draft != null ? draft.probes.Where(probe => ProbeResultSummary.RoleOf(probe.purpose) != ProbeRole.Outdoor).Select(probe => probe.position) : null;
+            var rooms = draft != null ? draft.probes.Where(probe => !ProbeDraft.OfOpenSpace(probe.purpose, probe.zone)).Select(probe => probe.position) : null;
             var openings = draft != null ? draft.probes.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position) : null;
             run = ProbeRun.Outdoor(scene, rules, outdoor, within, Lightmapping.Tetrahedralize, rooms, street >= 0, openings);
             Updates(Tick, true);

@@ -469,6 +469,9 @@ namespace SashaRX.UnityMeshLab
                 "A material drawn after the opaque geometry (render queue above 2500) is glass too."), rules.transparentIsGlass);
             DrawNames(rules.ignoredNamespaces ?? (rules.ignoredNamespaces = new List<string>()), new GUIContent("Ignored Namespace",
                 "Objects under a component from this namespace (another probe tool's helpers, say) are left out of the geometry."), "+ Namespace");
+            DrawNames(rules.centreComponents ?? (rules.centreComponents = new List<string>()), new GUIContent("Probe at Centre",
+                "An object with a component of this type (the class name, or with its namespace: a network object, a breakable pane) "
+                + "gets a probe at the centre of its renderers that are not baked into the lightmaps. The probe is kept whatever the checks say."), "+ Component");
             rules.referenceRoot = EditorGUILayout.TextField(new GUIContent("Reference Root",
                 "The scene root whose sphere colliders mark probes placed by hand, to compare a result with; it is left out of the geometry. "
                 + "Empty: none."), rules.referenceRoot ?? "");

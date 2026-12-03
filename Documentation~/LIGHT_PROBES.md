@@ -25,6 +25,7 @@ A scene is read by its **Scene Rules** (the button next to Calculate, or
 | Glass words | `glass` | A material with one of these in its name is glass |
 | Transparent is glass | on | A transparent material is glass too |
 | Ignored namespaces | `MagicLightProbes` | Objects carrying components of these namespaces are skipped |
+| Probe at centre | none | An object carrying a component of one of these types (class name, or with its namespace) gets a probe at the centre of its moving renderers (below) |
 | Reference root | `Probs` | Hand-placed probes under an object of this name are compared with the result |
 | Player layer | 3 | Colliders that collide with this layer stop the player |
 
@@ -48,6 +49,17 @@ baked into the lighting (no Contribute GI flag) moves, so it closes no opening a
 the probes go on both sides of it; and one object larger than 6 m across (a
 level's networks or pipes as one prefab) is read as its children, so it is no
 single piece of furniture that closes every opening it touches.
+
+A moving object (a network door, a breakable pane, a loot crate: an object whose
+component is named in **Probe at Centre**) gets one probe at the centre of its
+renderers that are not baked into the lightmaps; baked parts (a frame) do not
+count, and a moving object under another (a pane in a door) gets its own. The
+probe stands inside the object on purpose: no check moves or removes it, and the
+draft's checks leave it be. A flat one (a mark on the floor) gets it 0.5 m over
+it; one wider than 6 m holds many objects and gets none. One in a room's box is
+the room's calculation's; one outside every room is Open Space's, fixed as the
+rooms' probes are and outside its probe budget. Probes closer than the minimum
+spacing are one.
 
 **Calculate** is for enclosed rooms. A room open to the outside is reported as
 not enclosed (see below) and gets fewer useful probes. The ground outside the
@@ -205,6 +217,7 @@ Probes are shown in the Scene view, coloured by role:
 | Blue | Over and by furniture |
 | White | Added by the checks (coverage, isolation) |
 | Magenta | Placed by hand |
+| Cyan | At the centre of a moving object (Probe at Centre) |
 
 Click a probe to read why it is there and how it was checked. **Links** draws the
 lines between the probes Unity blends light between, as a `LightProbeGroup` shows

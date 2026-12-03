@@ -68,6 +68,11 @@ namespace SashaRX.UnityMeshLab
         public int Count(ProbeDraftOrigin origin) => probes.Count(probe => probe.origin == origin);
 
         // Returns how many generated probes came in.
+        // Whether a probe is the open space's calculation's: its places, and the centre of a moving object outside the rooms
+        // (filed under no room; one in a room is the room's).
+        internal static bool OfOpenSpace(ProbeCandidatePurpose purpose, string zone) => ProbeResultSummary.RoleOf(purpose) == ProbeRole.Outdoor
+            || purpose == ProbeCandidatePurpose.MovingCentre && string.IsNullOrEmpty(zone);
+
         // The rooms' result and the open space's are two calculations over one draft: each replaces its own probes only.
         // rooms: the rooms the calculation took, each with the box it was calculated in. Only their generated probes are replaced: a
         // room calculated alone leaves the others, and so does another room of the same name elsewhere (outside the box). Null:
@@ -85,7 +90,7 @@ namespace SashaRX.UnityMeshLab
             string OwnerOf(ProbeDraftEntry probe) => resolveZone == null ? probe.sourceRoom : resolveZone(probe.sourceRoom, probe.sourceRoomPoint);
             bool InCalculatedRoom(string room, Vector3 point) => room != null && taken.Any(calculated => calculated.room == room && calculated.box.Contains(point));
             var kept = probes.Where(probe => probe.origin != ProbeDraftOrigin.Generated || probe.pinned
-                || (ProbeResultSummary.RoleOf(probe.purpose) == ProbeRole.Outdoor) != openSpace
+                || OfOpenSpace(probe.purpose, probe.zone) != openSpace
                 || taken != null && !(ProbeCandidateGenerator.IsOutside(probe.purpose)
                     ? InCalculatedRoom(OwnerOf(probe), probe.sourceRoomPoint)
                     : InCalculatedRoom(RoomOf(probe), probe.position))).ToList();

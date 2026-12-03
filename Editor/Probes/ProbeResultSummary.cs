@@ -16,6 +16,7 @@ namespace SashaRX.UnityMeshLab
         Added,
         Manual,
         Outdoor,
+        Moving,
     }
 
     // One room's problem places: use points outside the probes, and those whose light mixes with light from behind a wall.
@@ -60,6 +61,8 @@ namespace SashaRX.UnityMeshLab
                 case ProbeCandidatePurpose.OutdoorLow:
                 case ProbeCandidatePurpose.OutdoorHigh:
                     return ProbeRole.Outdoor;
+                case ProbeCandidatePurpose.MovingCentre:
+                    return ProbeRole.Moving;
                 default:
                     return ProbeRole.Wall;
             }

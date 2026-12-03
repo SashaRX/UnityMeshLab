@@ -106,6 +106,7 @@ namespace SashaRX.UnityMeshLab
                 case ProbeCandidatePurpose.WindowOutsideHigh: return new Color(.4f, .7f, .9f);
                 case ProbeCandidatePurpose.OutdoorLow: return new Color(.95f, .9f, .3f);
                 case ProbeCandidatePurpose.OutdoorHigh: return new Color(1f, 1f, .65f);
+                case ProbeCandidatePurpose.MovingCentre: return new Color(.2f, .95f, .95f);
                 case ProbeCandidatePurpose.Coverage: return Color.white;
                 case ProbeCandidatePurpose.Isolation: return new Color(1f, .3f, .6f);
                 default: return new Color(.8f, .8f, .8f);

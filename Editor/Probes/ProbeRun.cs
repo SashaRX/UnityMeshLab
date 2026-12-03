@@ -432,6 +432,30 @@ namespace SashaRX.UnityMeshLab
             if (failure != null)
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
             Result = run.ToResult(_scene.path, _zones);
+            AddRoomCentres(Result.Candidates, Result.Layout);
+        }
+
+        // The moving objects' probes of the rooms calculated (ProbeMovingCentres), each filed under the first of the rooms whose
+        // box holds it. Added to the result as it is: no check moves or removes them.
+        private void AddRoomCentres(List<ProbeCandidate> candidates, ProbeLayoutReport layout)
+        {
+            if (candidates == null || layout == null)
+                return;
+            var centres = ProbeMovingCentres.Find(_scene, _rules, _settings.MinSpacing);
+            if (centres.Count == 0)
+                return;
+            var zones = ProbeSceneCapture.Zones(_scene, _rules);
+            int added = 0;
+            foreach (var centre in centres)
+            {
+                string zone = _zones.FirstOrDefault(name => zones.TryGetValue(name, out var box) && box.Contains(centre.position));
+                if (zone == null)
+                    continue;
+                candidates.Add(ProbeMovingCentres.Candidate(centre, zone));
+                added++;
+            }
+            if (added > 0)
+                layout.Notes.Add($"Moving objects: {added} probes at the centres of their renderers that are not baked (network doors, breakable panes), kept whatever the checks say.");
         }
 
         // The open space: the scene is read here, the ground and the probes are worked out on a worker, the links between the
@@ -461,6 +485,11 @@ namespace SashaRX.UnityMeshLab
                 built = navMesh.Count > 0;
             }
             var region = new ProbeBox(scope.Region.min, scope.Region.max);
+            // The moving objects over the region and in no room's box: theirs is the open space's; fixed, as the rooms' probes.
+            var centres = ProbeMovingCentres.Find(_scene, _rules, new ProbeCandidateSettings().MinSpacing)
+                .Where(centre => region.ContainsXZ(centre.position) && !scope.Interiors.Any(box => box.ContainsXZ(centre.position)
+                    && centre.position.y >= box.min.y && centre.position.y <= box.max.y)).ToList();
+            var fixedProbes = _roomProbes.Concat(centres.Select(centre => centre.position)).Distinct().ToArray();
             var token = _cancel.Token;
             var work = Task.Run(() =>
             {
@@ -493,8 +522,12 @@ namespace SashaRX.UnityMeshLab
                 yield return null;
             var found = work.GetAwaiter().GetResult();
             var measured = new ProbeLayoutReport();
-            foreach (string step in MeasureOutdoor(found.surface, found.geometry, snapshot.Sources, settings, found.candidates, measured))
+            foreach (string step in MeasureOutdoor(found.surface, found.geometry, snapshot.Sources, settings, found.candidates, measured, fixedProbes))
                 yield return step;
+            found.candidates.AddRange(centres.Select(centre => ProbeMovingCentres.Candidate(centre, null)));
+            if (centres.Count > 0)
+                measured.Notes.Add($"Moving objects: {centres.Count} probes at the centres of their renderers that are not baked (network doors, breakable panes), "
+                    + "kept whatever the checks say and outside the probe budget.");
             found.placed.Repaired = found.candidates.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted
                 && candidate.reason.StartsWith(ProbeOutdoorPlacement.RepairPrefix, StringComparison.Ordinal));
 
@@ -613,9 +646,9 @@ namespace SashaRX.UnityMeshLab
         // together as Unity will. With Optimize, the probes are chosen by the error the player would see (ProbeOutdoorOptimizer):
         // added where it is worst, taken out where no place needs them, duplicates merged. The last measure goes into `report`.
         private IEnumerable<string> MeasureOutdoor(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
-            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, ProbeLayoutReport report)
+            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, ProbeLayoutReport report, Vector3[] fixedProbes)
         {
-            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, _roomProbes, _cancel.Token,
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, fixedProbes, _cancel.Token,
                 geometry != null && settings.CheckProbeUsers ? ProbeUsers(_scene, surface.Region, _rules) : null, _openingProbes)
             {
                 Solid = ColliderTest(_scene),
@@ -656,6 +689,11 @@ namespace SashaRX.UnityMeshLab
             return point => physics.OverlapSphere(point, ClearanceRadius, hit, ClearanceLayers, QueryTriggerInteraction.UseGlobal) > 0;
         }
 
+        // Whether a renderer is baked into the lightmaps (Contribute GI, Receive GI from the lightmaps). Only a mesh renderer is
+        // lightmapped: a skinned or particle one takes the probes whatever its static flags.
+        internal static bool Baked(Renderer renderer) => renderer is MeshRenderer mesh && mesh.receiveGI != ReceiveGI.LightProbes
+            && GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
+
         // Off and CustomProvided (its own SH) take nothing from the scene's probes.
         internal static bool UsesSpatialProbes(LightProbeUsage usage) =>
             usage == LightProbeUsage.BlendProbes || usage == LightProbeUsage.UseProxyVolume;
@@ -681,10 +719,7 @@ namespace SashaRX.UnityMeshLab
                 var transform = renderer.transform;
                 if (reference != null && transform.IsChildOf(reference) || rules.IsIgnored(transform) || areas != null && areas.IsExcluded(transform))
                     continue;
-                // Only a mesh renderer is lightmapped: a skinned or particle one takes the probes whatever its static flags.
-                bool baked = renderer is MeshRenderer mesh && mesh.receiveGI != ReceiveGI.LightProbes
-                    && GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
-                if (baked)
+                if (Baked(renderer))
                     continue;
                 if (usage == LightProbeUsage.UseProxyVolume)
                 {
@@ -1016,6 +1051,8 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
                 result.Layout = Combined(rooms, result.RoomDuplicates);
+                if (!stopped)
+                    AddRoomCentres(result.Candidates, result.Layout);
                 Result = result;
                 if (stopped)
                     throw new OperationCanceledException();
