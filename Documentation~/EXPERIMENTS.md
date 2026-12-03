@@ -330,6 +330,17 @@ Both conditions are needed: a simplified outline leaves its chart without being
 stretched, and a stretched edge on one chart is the chart's own distortion.
 Not run in Unity when written.
 
+Faces on the other side (same option, later): `ModularShelf_Long` LOD2 lays the
+underside of each board on the same UV0 as its top, mirrored; LOD0 has the two
+side by side in one shell. The transfer goes by UV0 inside the matched shell,
+so the underside gets the top's UV2: it reads the top's light and overlaps it
+(1.2.198: overlaps 96 after the kept-face rescue; 16 of 152 faces, 38% of the
+LOD's area, measured from the FBX outside Unity). No such face is collapsed or
+stretched. The fallback now also takes every face whose UV2 centre lies on a
+LOD0 face over 90° from its own orientation. A sheet whose LOD is wound
+opposite to LOD0 is found too but has no LOD0 face facing its way, so it is
+counted "without a LOD0 face" and left as it was. Not run in Unity when written.
+
 Change, only with "LODs share the LOD0 lightmap" (Transfer stage, saved in
 the sidecar, off by default): after the donor-seam trial, every face with
 3D area of a target shell whose UV2 is under 1e-5 wide or high, or covers
