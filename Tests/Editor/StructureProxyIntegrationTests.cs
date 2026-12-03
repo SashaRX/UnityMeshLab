@@ -115,6 +115,7 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var field in typeof(StructureProxySettings).GetFields(BindingFlags.Instance | BindingFlags.Public)) {
                 var settings = Settings();
                 if (field.Name == "Persistent") settings.structureProxy.Algorithm = StructureProxyAlgorithm.PersistentEnvelope;
+                if (field.Name == "Hierarchy") settings.structureProxy.Algorithm = StructureProxyAlgorithm.HierarchicalElements;
                 string prepare = RemeshPipeline.Key(RemeshPipeline.Stage.Prepare, settings, null);
                 string remesh = RemeshPipeline.Key(RemeshPipeline.Stage.Remesh, settings, null);
                 string simplify = RemeshPipeline.Key(RemeshPipeline.Stage.Simplify, settings, null);

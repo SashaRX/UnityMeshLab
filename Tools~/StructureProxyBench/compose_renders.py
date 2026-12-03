@@ -28,7 +28,8 @@ def main():
     entries = []
     for name in ['source'] + args.variants:
         png = folder / f'{name}.png'
-        if not png.exists():
+        # A reused folder can hold a picture from an earlier run: only show what this run made.
+        if not png.exists() or (name != 'source' and rows.get((args.model, name), {}).get('status') != 'ok'):
             continue
         image = Image.open(png).convert('RGB')
         image = image.resize((int(image.width * args.scale), int(image.height * args.scale)), Image.LANCZOS)

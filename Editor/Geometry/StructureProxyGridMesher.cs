@@ -45,7 +45,7 @@ namespace SashaRX.UnityMeshLab
                 var q = Project(p, patch); min = Vector2.Min(min, q); max = Vector2.Max(max, q);
             }
             // One empty cell of padding, plus room for a closing to grow before it shrinks.
-            int pad = 1 + MorphologyRadius(settings.MaximumGapWidth, settings.CellSize);
+            int pad = 1 + ClosingRadius(settings.MaximumGapWidth, settings.CellSize);
             double x0 = Math.Floor((double)min.x / settings.CellSize) - pad;
             double y0 = Math.Floor((double)min.y / settings.CellSize) - pad;
             double w = Math.Ceiling((double)max.x / settings.CellSize) - x0 + pad;
@@ -152,8 +152,9 @@ namespace SashaRX.UnityMeshLab
                         if (region.ProtectOpenings || region.ProtectBoundary) boundaryProtection[i] = true;
                     }
             }
-            int close = MorphologyRadius(settings.MaximumGapWidth, step), open = MorphologyRadius(settings.MinimumFeatureWidth, step);
-            if (close > 0) { Morph(close, true, protection, token); Morph(close, false, protection, token); }
+            // Closing and opening both move exterior contours, so both keep every protected cell.
+            int close = ClosingRadius(settings.MaximumGapWidth, step), open = OpeningRadius(settings.MinimumFeatureWidth, step);
+            if (close > 0) { Morph(close, true, boundaryProtection, token); Morph(close, false, boundaryProtection, token); }
             if (open > 0) { Morph(open, false, boundaryProtection, token); Morph(open, true, boundaryProtection, token); }
             if (settings.MinimumComponentArea > 0)
                 ApplyComponents(true, boundaryProtection, settings, token);
@@ -162,31 +163,43 @@ namespace SashaRX.UnityMeshLab
             foreach (bool cell in occupied) if (cell) ++OccupiedCount;
         }
 
-        // Half the structuring square, in cells: a width w is removed (opening) or bridged
-        // (closing) by a (2r+1)-cell square with 2r+1 > w / step.
-        internal static int MorphologyRadius(float width, float step) =>
-            width > 0 ? Math.Max(1, (int)Math.Ceiling(width / step * .5f - .5f)) : 0;
+        // Half the structuring square, in cells. A (2r+1)-cell closing bridges gaps of at most
+        // 2r cells and an opening removes features of at most 2r cells, so neither may exceed
+        // the requested width; a width too small to change a cell gives 0. The radius is also
+        // capped by the grid, beyond which a larger square changes nothing.
+        internal static int ClosingRadius(float width, float step) =>
+            width > 0 ? Math.Min(MaxRadius, (int)Math.Floor(width / step * .5f)) : 0;
+        internal static int OpeningRadius(float width, float step) =>
+            width > step ? Math.Min(MaxRadius, (int)Math.Floor((width / step - 1) * .5f)) : 0;
+        const int MaxRadius = 1 << 20;
 
-        // Separable square dilation (grow) or erosion (shrink) by r cells; protected cells keep
-        // their state. Cells outside the grid count as empty.
+        // Separable square dilation (grow) or erosion (shrink) by r cells with a sliding count
+        // per row and column, so the cost does not depend on r; protected cells keep their
+        // state. Cells outside the grid count as empty.
         void Morph(int r, bool grow, bool[] protection, CancellationToken token)
         {
             var source = (bool[])occupied.Clone(); var row = new bool[occupied.Length];
             for (int pass = 0; pass < 2; ++pass)
             {
-                token.ThrowIfCancellationRequested();
                 var input = pass == 0 ? source : row; var output = pass == 0 ? row : occupied;
-                for (int y = 0; y < height; ++y)
-                for (int x = 0; x < width; ++x)
+                int lines = pass == 0 ? height : width, length = pass == 0 ? width : height;
+                int stride = pass == 0 ? 1 : width;
+                for (int line = 0; line < lines; ++line)
                 {
-                    int i = y * width + x; bool result = !grow;
-                    for (int d = -r; d <= r; ++d)
+                    if ((line & 63) == 0) token.ThrowIfCancellationRequested();
+                    int start = pass == 0 ? line * width : line;
+                    // Occupied cells in the window [k - r, k + r], clipped to the line.
+                    int count = 0;
+                    for (int k = 0; k <= Math.Min(r, length - 1); ++k) if (input[start + k * stride]) ++count;
+                    for (int k = 0; k < length; ++k)
                     {
-                        int nx = pass == 0 ? x + d : x, ny = pass == 0 ? y : y + d;
-                        bool v = nx >= 0 && ny >= 0 && nx < width && ny < height && input[ny * width + nx];
-                        if (grow ? v : !v) { result = grow; break; }
+                        int window = Math.Min(k + r, length - 1) - Math.Max(k - r, 0) + 1;
+                        bool outside = k - r < 0 || k + r >= length;
+                        output[start + k * stride] = grow ? count > 0 : count == window && !outside;
+                        int enter = k + r + 1, leave = k - r;
+                        if (enter < length && input[start + enter * stride]) ++count;
+                        if (leave >= 0 && input[start + leave * stride]) --count;
                     }
-                    output[i] = result;
                 }
             }
             for (int i = 0; i < occupied.Length; ++i) if (protection[i]) occupied[i] = source[i];

@@ -198,6 +198,7 @@ namespace SashaRX.UnityMeshLab
             {
                 object value=field.GetValue(original);
                 if(value is StructureProxyPersistentSettings persistent)value=Snapshot(persistent);
+                else if(value is StructureProxyHierarchySettings hierarchy)value=Snapshot(hierarchy);
                 else if(value is Array array)
                 {
                     var element=array.GetType().GetElementType();

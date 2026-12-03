@@ -12,7 +12,13 @@ namespace SashaRX.UnityMeshLab
     /// Sizes are in capture units; the bench scales them to the far footprint's pixel.</summary>
     internal static class StructureProxyHierarchy
     {
-        internal const int Revision = 2;
+        internal const int Revision = 4;
+
+        // Every box triangle carries this patch id; its report counts the boxes in RemovedComponents
+        // (pieces replaced), their source faces and the triangles they emit.
+        internal const string BoxPatchId = "element-boxes";
+        // The planar emitter's ceiling, applied while boxes are appended.
+        const int HardTriangleLimit = 2000000;
 
         internal enum ElementKind { Structure, Box, Dropped }
 
@@ -73,17 +79,29 @@ namespace SashaRX.UnityMeshLab
             var positions = new List<Vector3>(planar.Positions); var indices = new List<int>(planar.Indices);
             var patchIds = new List<string>(planar.TrianglePatchIds ?? Array.Empty<string>());
             var contact = structureIndices.Length > 0 ? new TriangleBvh(input.Positions, structureIndices, token) : null;
-            int boxes = 0;
+            int boxes = 0, boxSourceFaces = 0, planarTriangles = indices.Count / 3;
             for (int i = 0; i < elements.Count; ++i)
             {
                 token.ThrowIfCancellationRequested();
                 var e = elements[i];
                 if (e.Kind != ElementKind.Box) continue;
-                ++boxes;
-                EmitBox(input.Owners[e.Owner].LocalToCapture, e.Local, contact, h.ContactDistance, positions, indices, patchIds, "element-box:" + i);
+                var sides = BoxSides(input.Owners[e.Owner].LocalToCapture, e.Local, contact, h.ContactDistance);
+                // Relief: a piece standing off its wall, roof or floor by less than the limit is
+                // left to the bake, like a window frame or a flat panel.
+                bool relief = false;
+                foreach (var side in sides) if (side.Contact && side.Depth < h.MinimumProtrusion) relief = true;
+                if (relief) { e.Kind = ElementKind.Dropped; omitted += e.Faces.Count; continue; }
+                ++boxes; boxSourceFaces += e.Faces.Count;
+                foreach (var side in sides)
+                {
+                    if (side.Contact) continue;
+                    if (indices.Count / 3 + 2 > HardTriangleLimit) throw new InvalidOperationException("Hard reconstruction output limit exceeded.");
+                    EmitSide(side, positions, indices, patchIds, BoxPatchId);
+                }
             }
             var patches = new List<StructureProxyPatchReport>(planar.Patches ?? Array.Empty<StructureProxyPatchReport>());
-            patches.Add(new StructureProxyPatchReport { Id = "element-boxes", GeometryKind = "ElementBoxes", SourceTriangles = boxes });
+            patches.Add(new StructureProxyPatchReport { Id = BoxPatchId, GeometryKind = "ElementBoxes",
+                SourceTriangles = boxSourceFaces, OutputTriangles = indices.Count / 3 - planarTriangles, RemovedComponents = boxes });
             return new StructureProxyResult
             {
                 Positions = positions.ToArray(), Indices = indices.ToArray(), TrianglePatchIds = patchIds.ToArray(),
@@ -152,12 +170,15 @@ namespace SashaRX.UnityMeshLab
 
         static float BoxArea(Vector3 e) => 2 * (e.x * e.y + e.y * e.z + e.z * e.x);
 
-        // The owner's local bounds as a box in capture space. A face whose inset sample points
+        struct Side { internal Vector3[] Corners; internal Vector3 Normal; internal float Depth; internal bool Contact; }
+
+        // The piece's local bounds as a box in capture space. A side whose inset sample points
         // mostly find structure within contactDistance straight outward lies against a wall,
-        // roof or floor and is omitted (the back of an air conditioner, the bottom of a vent).
-        static void EmitBox(Matrix4x4 m, Bounds b, TriangleBvh contact, float contactDistance,
-            List<Vector3> positions, List<int> indices, List<string> patchIds, string id)
+        // roof or floor (the back of an air conditioner, the bottom of a vent); Depth is the
+        // box's size along the side's normal.
+        static List<Side> BoxSides(Matrix4x4 m, Bounds b, TriangleBvh contact, float contactDistance)
         {
+            var sides = new List<Side>(6);
             var center = m.MultiplyPoint3x4(b.center);
             for (int axis = 0; axis < 3; ++axis)
             for (int sign = -1; sign <= 1; sign += 2)
@@ -177,16 +198,22 @@ namespace SashaRX.UnityMeshLab
                 if (normal.sqrMagnitude < 1e-12f) continue; // flat element: this side has no area
                 normal.Normalize();
                 if (Vector3.Dot(normal, faceCenter - center) < 0) { normal = -normal; Array.Reverse(corners); }
+                int hits = 0;
                 if (contact != null && contactDistance > 0)
-                {
-                    int hits = 0;
                     for (int k = -1; k < 4; ++k)
                     {
                         var p = k < 0 ? faceCenter : Vector3.Lerp(faceCenter, corners[k], .7f);
                         if (contact.Raycast(p - normal * (contactDistance * .05f), normal, contactDistance * 1.05f).triangleIndex >= 0) ++hits;
                     }
-                    if (hits >= 3) continue;
-                }
+                sides.Add(new Side { Corners = corners, Normal = normal, Depth = 2 * Vector3.Dot(faceCenter - center, normal), Contact = hits >= 3 });
+            }
+            return sides;
+        }
+
+        static void EmitSide(Side side, List<Vector3> positions, List<int> indices, List<string> patchIds, string id)
+        {
+            var corners = side.Corners; var normal = side.Normal;
+            {
                 int first = positions.Count;
                 positions.AddRange(corners);
                 // Corners run around the face; wind both triangles to face along the outward normal.

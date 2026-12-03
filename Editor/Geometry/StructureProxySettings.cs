@@ -43,10 +43,11 @@ namespace SashaRX.UnityMeshLab
         public float MinimumBoxFill = .3f;     // source area / box area; sparser elements are not boxed
         public float SparseDropSize = 2f;      // a sparse element (rail, grille) below this vanishes
         public float ContactDistance = .1f;    // a box side this close to structure is omitted
+        public float MinimumProtrusion;        // a box standing less than this off its support vanishes
 
         internal void Validate()
         {
-            foreach (float v in new[] { DropSize, ElementBoxSize, InstanceBoxSize, MinimumBoxFill, SparseDropSize, ContactDistance })
+            foreach (float v in new[] { DropSize, ElementBoxSize, InstanceBoxSize, MinimumBoxFill, SparseDropSize, ContactDistance, MinimumProtrusion })
                 if (float.IsNaN(v) || float.IsInfinity(v) || v < 0) throw new ArgumentException("Invalid hierarchical proxy settings.");
         }
     }

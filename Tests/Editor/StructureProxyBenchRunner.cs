@@ -13,7 +13,7 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     // Far-LOD proxy bench, never part of a normal run: -meshlabStructureProxyBench CASES.json
     // names imported model assets; every case runs each proxy variant through RemeshPipeline
-    // (Remesh в†’ Simplify, the path the tool takes) and writes the source and each candidate
+    // (Remesh → Simplify, the path the tool takes) and writes the source and each candidate
     // as raw .bin in the same capture space, plus report.json with counts, times and
     // failures. Tools~/StructureProxyBench/silhouette.py scores the candidates.
     public sealed class StructureProxyBenchRunner
@@ -46,6 +46,9 @@ namespace SashaRX.UnityMeshLab.Tests
             ["sp-hier-px1"] = (s, px) => { Hier(s, px); Pixel(s, px, 1); s.structureProxy.FillSmallHoles = true; Morph(s, px, 2, 1); },
             ["sp-hier-px2"] = (s, px) => { Hier(s, px); Pixel(s, px, 2); s.structureProxy.FillSmallHoles = true; Morph(s, px, 2, 2); },
             ["sp-hier-px1-plain"] = (s, px) => { Hier(s, px); Pixel(s, px, 1); s.structureProxy.FillSmallHoles = true; },
+            ["sp-hier-px1-p1"] = (s, px) => { Hier(s, px); Pixel(s, px, 1); s.structureProxy.FillSmallHoles = true; Protrude(s, px, 1); },
+            ["sp-hier-px1-p2"] = (s, px) => { Hier(s, px); Pixel(s, px, 1); s.structureProxy.FillSmallHoles = true; Protrude(s, px, 2); },
+            ["sp-hier-px1-p2-m"] = (s, px) => { Hier(s, px); Pixel(s, px, 1); s.structureProxy.FillSmallHoles = true; Protrude(s, px, 2); Morph(s, px, 2, 1); },
             ["sp-hier-px1-big"] = (s, px) => { Hier(s, px, 3); Pixel(s, px, 1); s.structureProxy.FillSmallHoles = true; Morph(s, px, 2, 1); },
             ["sp-envelope-px05"] = (s, px) => { Envelope(s); Pixel(s, px, .5f); },
             ["sp-envelope-px1"] = (s, px) => { Envelope(s); Pixel(s, px, 1); },
@@ -75,6 +78,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var h = s.structureProxy.Hierarchy;
             h.DropSize = px; h.ElementBoxSize = px * 6 * scale; h.InstanceBoxSize = px * 12 * scale;
             h.SparseDropSize = px * 4 * scale; h.ContactDistance = px * .5f;
+        }
+
+        static void Protrude(RemeshSettings s, float px, float k)
+        {
+            s.structureProxy.Hierarchy.MinimumProtrusion = px * k;
+            s.structureProxy.Hierarchy.ContactDistance = px;
         }
 
         static void Morph(RemeshSettings s, float px, float gap, float feature)
@@ -167,8 +176,8 @@ namespace SashaRX.UnityMeshLab.Tests
                             var result = node.simplified ?? node.voxel;
                             if (ok && result != null) {
                                 row.triangles = result.TriangleCount;
-                                var boxes = node.structureProxyReport?.Patches == null ? null : Array.Find(node.structureProxyReport.Patches, x => x.Id == "element-boxes");
-                                if (boxes != null) row.error = $"boxes {boxes.SourceTriangles}, omitted source faces {node.structureProxyReport.OmittedTriangles}";
+                                var boxes = node.structureProxyReport?.Patches == null ? null : Array.Find(node.structureProxyReport.Patches, x => x.Id == StructureProxyHierarchy.BoxPatchId);
+                                if (boxes != null) row.error = $"boxes {boxes.RemovedComponents} ({boxes.OutputTriangles} tris), omitted source faces {node.structureProxyReport.OmittedTriangles}";
                                 Write(Path.Combine(folder, variant + ".bin"), result.positions, result.indices);
                                 Render(result.positions, result.indices, frame, Path.Combine(folder, variant + ".png"));
                             }
@@ -204,24 +213,32 @@ namespace SashaRX.UnityMeshLab.Tests
                     vertices[count + i + k] = positions[indices[i + 2 - k]];
                     triangles[i + k] = i + k; triangles[count + i + k] = count + i + k;
                 }
-            var mesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32, vertices = vertices, triangles = triangles };
-            mesh.RecalculateNormals(); mesh.RecalculateBounds();
-            var material = new Material(Shader.Find("Standard")) { color = new Color(.8f, .78f, .74f) };
-            material.SetFloat("_Glossiness", 0);
-            var go = new GameObject("bench-render") { layer = RenderLayer, hideFlags = HideFlags.HideAndDontSave };
-            go.AddComponent<MeshFilter>().sharedMesh = mesh; go.AddComponent<MeshRenderer>().sharedMaterial = material;
-            var lightGo = new GameObject("bench-light") { hideFlags = HideFlags.HideAndDontSave };
-            var light = lightGo.AddComponent<Light>(); light.type = LightType.Directional; light.intensity = 1.1f;
-            lightGo.transform.rotation = Quaternion.Euler(50, -40, 0);
-            var cameraGo = new GameObject("bench-camera") { hideFlags = HideFlags.HideAndDontSave };
-            var camera = cameraGo.AddComponent<Camera>();
-            camera.orthographic = true; camera.cullingMask = 1 << RenderLayer;
-            camera.clearFlags = CameraClearFlags.SolidColor; camera.backgroundColor = new Color(.96f, .96f, .96f);
+            // Geometry results do not depend on a picture: without a graphics device, or in a
+            // render pipeline the built-in Standard shader does not draw in, skip it.
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null ||
+                UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline != null) return;
+            var shader = Shader.Find("Standard");
+            if (shader == null || !shader.isSupported) return;
+            Mesh mesh = null; Material material = null; GameObject go = null, lightGo = null, cameraGo = null;
+            RenderTexture target = null; Texture2D sheet = null;
             var ambient = RenderSettings.ambientLight; var mode = RenderSettings.ambientMode;
-            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat; RenderSettings.ambientLight = new Color(.45f, .47f, .5f);
-            var target = new RenderTexture(RenderSize, RenderSize, 24) { antiAliasing = 4 };
-            var sheet = new Texture2D(RenderSize * Views.Length, RenderSize, TextureFormat.RGB24, false);
             try {
+                mesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32, vertices = vertices, triangles = triangles };
+                mesh.RecalculateNormals(); mesh.RecalculateBounds();
+                material = new Material(shader) { color = new Color(.8f, .78f, .74f) };
+                material.SetFloat("_Glossiness", 0);
+                go = new GameObject("bench-render") { layer = RenderLayer, hideFlags = HideFlags.HideAndDontSave };
+                go.AddComponent<MeshFilter>().sharedMesh = mesh; go.AddComponent<MeshRenderer>().sharedMaterial = material;
+                lightGo = new GameObject("bench-light") { hideFlags = HideFlags.HideAndDontSave };
+                var light = lightGo.AddComponent<Light>(); light.type = LightType.Directional; light.intensity = 1.1f;
+                lightGo.transform.rotation = Quaternion.Euler(50, -40, 0);
+                cameraGo = new GameObject("bench-camera") { hideFlags = HideFlags.HideAndDontSave };
+                var camera = cameraGo.AddComponent<Camera>();
+                camera.orthographic = true; camera.cullingMask = 1 << RenderLayer;
+                camera.clearFlags = CameraClearFlags.SolidColor; camera.backgroundColor = new Color(.96f, .96f, .96f);
+                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat; RenderSettings.ambientLight = new Color(.45f, .47f, .5f);
+                target = new RenderTexture(RenderSize, RenderSize, 24) { antiAliasing = 4 };
+                sheet = new Texture2D(RenderSize * Views.Length, RenderSize, TextureFormat.RGB24, false);
                 float radius = frame.extents.magnitude;
                 for (int v = 0; v < Views.Length; ++v) {
                     var rotation = Quaternion.Euler(Views[v].elevation, Views[v].azimuth, 0);
@@ -234,11 +251,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 sheet.Apply(); File.WriteAllBytes(path, sheet.EncodeToPNG());
             }
             finally {
-                RenderTexture.active = null; camera.targetTexture = null;
+                RenderTexture.active = null;
                 RenderSettings.ambientLight = ambient; RenderSettings.ambientMode = mode;
-                Object.DestroyImmediate(cameraGo); Object.DestroyImmediate(lightGo); Object.DestroyImmediate(go);
-                Object.DestroyImmediate(mesh); Object.DestroyImmediate(material); Object.DestroyImmediate(sheet);
-                target.Release(); Object.DestroyImmediate(target);
+                foreach (Object o in new Object[] { cameraGo, lightGo, go, mesh, material, sheet })
+                    if (o) Object.DestroyImmediate(o);
+                if (target) { target.Release(); Object.DestroyImmediate(target); }
             }
         }
 

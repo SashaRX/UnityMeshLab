@@ -10,8 +10,8 @@ using Object = UnityEngine.Object;
 namespace SashaRX.UnityMeshLab
 {
     /// <summary>
-    /// The Remesh &amp; Bake stage machine: capture в†’ voxel remesh в†’ simplify в†’ normals &amp; UV
-    /// в†’ bake, each stage re-runnable on its own with everything after it cleared.
+    /// The Remesh &amp; Bake stage machine: capture → voxel remesh → simplify → normals &amp; UV
+    /// → bake, each stage re-runnable on its own with everything after it cleared.
     /// The work unit is a <see cref="Node"/>; the weld is one node in root space,
     /// keep-hierarchy is one node per renderer in its own space, and every stage runs
     /// the same loop over the list. Owns every Unity object it creates (preview meshes,
@@ -29,7 +29,7 @@ namespace SashaRX.UnityMeshLab
         {
             public string name;
             // Placement relative to the source root; identity for the weld. The capture
-            // space is root Г— TRS(these), so a sheared renderer matrix folds its residual
+            // space is root × TRS(these), so a sheared renderer matrix folds its residual
             // into the captured geometry instead of being dropped from the saved transform.
             public Vector3 localPosition = Vector3.zero;
             public Quaternion localRotation = Quaternion.identity;
@@ -309,7 +309,7 @@ namespace SashaRX.UnityMeshLab
         public void Cancel()
         {
             cancellation?.Cancel();
-            Status = "Cancelling after the current phaseвЂ¦";
+            Status = "Cancelling after the current phase…";
         }
 
         /// <summary>Runs stages from..to on a copy of the settings. Returns false when a
@@ -357,12 +357,12 @@ namespace SashaRX.UnityMeshLab
 
         void Report(string message) { Status = message; Changed?.Invoke(); }
 
-        // в”Ђв”Ђ stages в”Ђв”Ђ
+        // ── stages ──
 
         async Task RunPreparation(GameObject root, RemeshSettings options, CancellationToken token)
         {
             if (!root) throw new InvalidOperationException("Select a source root.");
-            Report("Reading source geometry and texturesвЂ¦");
+            Report("Reading source geometry and textures…");
             await Task.Yield(); token.ThrowIfCancellationRequested();
             var renderers = RemeshSource.CollectRenderers(root, options.lod0Only);
             if (renderers.Count == 0) throw new InvalidOperationException("No remeshable renderers under the root.");
@@ -383,7 +383,7 @@ namespace SashaRX.UnityMeshLab
                     await Task.Yield();
                     var renderer = renderers[i];
                     token.ThrowIfCancellationRequested();
-                    Report($"Reading {renderer.name} ({i + 1}/{renderers.Count})вЂ¦");
+                    Report($"Reading {renderer.name} ({i + 1}/{renderers.Count})…");
                     // Build the authored relative placement directly. Cancelling
                     // world matrices leaks roundoff into an otherwise identity root.
                     var toRoot = PreviewSpace.LocalToRoot(renderer.transform, root.transform);
@@ -398,7 +398,7 @@ namespace SashaRX.UnityMeshLab
                 if (captures.Count == 0) throw new InvalidOperationException("Every captured node was empty; nothing to remesh.");
             }
             int droppedSmall = 0, droppedThin = 0;
-            Report("Reading source texturesвЂ¦");
+            Report("Reading source textures…");
             // Drain submitted GPU reads before cancellation releases the capture.
             // The editor keeps ticking instead of blocking in Texture2D.ReadPixels.
             foreach (var node in captures) await node.source.TextureReadbacks;
@@ -418,7 +418,7 @@ namespace SashaRX.UnityMeshLab
                 if (!hierarchy) node.unfilteredSource = node.source;
                 node.source = node.source.CopyForFiltering();
                 int gridResolution = shape == RemeshShape.Hull ? options.hullResolution : options.voxelResolution;
-                Report($"Filtering parts of {node.name}вЂ¦");
+                Report($"Filtering parts of {node.name}…");
                 var filtered = await Task.Run(() => {
                     token.ThrowIfCancellationRequested();
                     bool keep = node.source.FilterSmallParts(options.minPartSize, options.minRodVoxels, gridResolution, out int small, out int thin);
@@ -441,7 +441,7 @@ namespace SashaRX.UnityMeshLab
                 var node = captures[i]; var captured = node.source;
                 foreach (var warning in captured.warnings) UvtLog.Warn(LogPrefix + warning);
                 node.twoSided = captured.TwoSidedFaces(options.sourceBackfaces) != null;
-                Report($"Preparing closure {node.name} ({i + 1}/{captures.Count})вЂ¦");
+                Report($"Preparing closure {node.name} ({i + 1}/{captures.Count})…");
                 await Task.Run(() => {
                     if (options.planarCap && (shape == RemeshShape.Hull || shape == RemeshShape.LOD0 && !options.shell)) {
                         var capOwners = captured.FaceOwners();
@@ -505,7 +505,7 @@ namespace SashaRX.UnityMeshLab
                 warnings += node.source.warnings.Length;
                 token.ThrowIfCancellationRequested();
                 string verb = shape == RemeshShape.LOD0 ? "Voxel remeshing" : shape == RemeshShape.BoundingBox ? "Boxing" : "Hulling";
-                Report(hierarchy ? $"{verb} {node.name} ({i + 1}/{captures.Count})вЂ¦" : verb + "вЂ¦");
+                Report(hierarchy ? $"{verb} {node.name} ({i + 1}/{captures.Count})…" : verb + "…");
                 var captured = node.source;
                 // The proxy shapes replace the voxelizer: one oriented box per renderer,
                 // or a coarse voxel hull; materials and lighting still bake from the
@@ -592,7 +592,7 @@ namespace SashaRX.UnityMeshLab
             voxelMesh = BuildMesh(ResultName + "_Voxel", primary.voxel.positions, primary.voxel.indices, primary.voxel.normals, uv: primary.voxel.uv, draftUv: primary.voxel.draftUv);
             trimMaskMesh = primary.trimClasses != null ? BuildTrimMask(ResultName + "_TrimMask", primary.voxelRaw, primary.trimClasses) : null;
             Status = (hierarchy ? $"Remesh: {nodes.Count} node(s), " : "Remesh: ") +
-                $"{sourceTriangles:N0} в†’ {resultTriangles:N0} triangles" +
+                $"{sourceTriangles:N0} → {resultTriangles:N0} triangles" +
                 (shape == RemeshShape.BoundingBox ? $" ({resultTriangles / 12:N0} oriented boxes)" : shape == RemeshShape.Hull ? " (hull)" : "") +
                 (trimmedFaces > 0 ? $"; trimmed {trimmedFaces:N0} face(s) the source has no surface for" : options.trimToSource && shape == RemeshShape.LOD0 ? "; nothing to trim" : "") +
                 (flippedFaces > 0 ? $"; re-wound {flippedFaces:N0} face(s) to one orientation" : "") +
@@ -816,7 +816,7 @@ namespace SashaRX.UnityMeshLab
                         rimIndices.Add(rims.Count); rims.Add(pairs[k * 2 + 1]);
                         rimColors.Add(rimColor); rimColors.Add(rimColor);
                     }
-                    string state = refused ? " вЂ” REFUSED" : bridged ? $" вЂ” BRIDGE to {partner}" : fallback ? " вЂ” CAP FALLBACK" : "";
+                    string state = refused ? " — REFUSED" : bridged ? $" — BRIDGE to {partner}" : fallback ? " — CAP FALLBACK" : "";
                     contourNames.Add($"{node.name} / loop {loopId} ({loop.Length} edges){state}"); contourEdges.Add(pairs);
                     contourColors.Add(rimColor); contourReasons.Add(reason);
                 }
@@ -880,7 +880,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < nodes.Count; ++i) {
                 var node = nodes[i];
                 token.ThrowIfCancellationRequested();
-                Report(hierarchy ? $"Simplifying {node.name} ({i + 1}/{nodes.Count})вЂ¦" : "SimplifyingвЂ¦");
+                Report(hierarchy ? $"Simplifying {node.name} ({i + 1}/{nodes.Count})…" : "Simplifying…");
                 if (options.simplify && options.sourceShape != RemeshShape.StructureProxy) {
                     float error = 0;
                     var input = node.voxel;
@@ -919,7 +919,7 @@ namespace SashaRX.UnityMeshLab
             var primary = Primary;
             simplifiedMesh = BuildMesh(ResultName + "_Simplified", primary.simplified.positions, primary.simplified.indices, primary.simplified.normals, uv: primary.simplified.uv, draftUv: primary.simplified.draftUv);
             RebuildSyntheticPreview();
-            Status = (hierarchy ? $"Simplify: {nodes.Count} node(s), " : "Simplify: ") + $"{before:N0} в†’ {after:N0} triangles.";
+            Status = (hierarchy ? $"Simplify: {nodes.Count} node(s), " : "Simplify: ") + $"{before:N0} → {after:N0} triangles.";
         }
 
         public float SimplifyError => Primary?.simplifyError ?? 0f;
@@ -993,7 +993,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < nodes.Count; ++i) {
                 var node = nodes[i];
                 token.ThrowIfCancellationRequested();
-                Report(hierarchy ? $"Generating normals and unwrapping UVs on {node.name} ({i + 1}/{nodes.Count})вЂ¦" : "Generating normals and unwrapping UVsвЂ¦");
+                Report(hierarchy ? $"Generating normals and unwrapping UVs on {node.name} ({i + 1}/{nodes.Count})…" : "Generating normals and unwrapping UVs…");
                 var input = node.simplified;
                 node.geometry = await Task.Run(() => RemeshNative.Unwrap(input, options, token), token);
                 if (node.mesh) Object.DestroyImmediate(node.mesh);
@@ -1004,8 +1004,8 @@ namespace SashaRX.UnityMeshLab
             }
             token.ThrowIfCancellationRequested();
             Status = (hierarchy ? $"Unwrap: {nodes.Count} node(s), " : "Unwrap: ") +
-                (charts < originalCharts ? $"{originalCharts:N0} в†’ {charts:N0} islands" : $"{charts:N0} islands") +
-                (smallCharts < originalSmallCharts ? $", small (в‰¤8 tris): {originalSmallCharts:N0} в†’ {smallCharts:N0}" : $", {smallCharts:N0} small (в‰¤8 tris)") +
+                (charts < originalCharts ? $"{originalCharts:N0} → {charts:N0} islands" : $"{charts:N0} islands") +
+                (smallCharts < originalSmallCharts ? $", small (≤8 tris): {originalSmallCharts:N0} → {smallCharts:N0}" : $", {smallCharts:N0} small (≤8 tris)") +
                 $", {vertices:N0} vertices.";
         }
 
@@ -1017,7 +1017,7 @@ namespace SashaRX.UnityMeshLab
             // into each node's capture space.
             RemeshBeauty beauty = null;
             if (options.bakeMode == RemeshBakeMode.Beauty) {
-                Report("Capturing scene lightingвЂ¦");
+                Report("Capturing scene lighting…");
                 if (!root) throw new InvalidOperationException("The source root is gone; reselect it and rerun the remesh stage.");
                 beauty = new RemeshBeauty(root, SourceDiagonal);
                 if (!string.IsNullOrEmpty(beauty.occluderSummary)) UvtLog.Info("[Remesh] Beauty shadows also test " + beauty.occluderSummary + ".");
@@ -1027,16 +1027,16 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < nodes.Count; ++i) {
                 var node = nodes[i];
                 token.ThrowIfCancellationRequested();
-                Report(hierarchy ? $"Projecting {node.name} into its UV atlas ({i + 1}/{nodes.Count})вЂ¦"
-                    : beauty != null ? "Baking the lit view of the source into the atlasвЂ¦" : "Projecting source materials into the new UV atlasвЂ¦");
+                Report(hierarchy ? $"Projecting {node.name} into its UV atlas ({i + 1}/{nodes.Count})…"
+                    : beauty != null ? "Baking the lit view of the source into the atlas…" : "Projecting source materials into the new UV atlas…");
                 var nodeBeauty = beauty?.ForSpace(node.spaceToWorld, node.source.diagonal);
                 var source = options.UseUnfilteredBakeSource
                     ? await Task.Run(() => ProjectionSource(node, options), token) : node.source;
                 var target = node.geometry; var frame = node.tangents;
                 // The lightmap regions this node's faces use are read now, on the main
-                // thread, and dropped again after the bake вЂ” they are float readbacks
+                // thread, and dropped again after the bake — they are float readbacks
                 // and only Beauty needs them.
-                if (nodeBeauty != null) { Report($"Reading lightmaps for {node.name}вЂ¦"); source.ReadLightmaps(); }
+                if (nodeBeauty != null) { Report($"Reading lightmaps for {node.name}…"); source.ReadLightmaps(); }
                 try {
                     // GPU: the band loop is driven from here (main thread) so the compute
                     // dispatches are legal; CPU: the whole bake on a worker.
@@ -1057,7 +1057,7 @@ namespace SashaRX.UnityMeshLab
             token.ThrowIfCancellationRequested();
             var primary = Primary;
             baseColorPreview = TextureAssets.FromPixels(primary.maps.color, primary.maps.size, primary.maps.size, linear: false);
-            Status = (hierarchy ? $"{nodes.Count} node(s): " : "") + $"{sourceTriangles:N0} в†’ {targetTriangles:N0} triangles. " +
+            Status = (hierarchy ? $"{nodes.Count} node(s): " : "") + $"{sourceTriangles:N0} → {targetTriangles:N0} triangles. " +
                 (options.UseUnfilteredBakeSource ? "Full pre-filter source donors. " : "") +
                 (misses == 0 && partialMisses == 0 ? "All covered texels projected." :
                     $"{misses:N0} / {covered:N0} texels missed (magenta), {partialMisses:N0} partially projected. Check projection distance and rebake.") +
@@ -1075,7 +1075,7 @@ namespace SashaRX.UnityMeshLab
                 node.geometry.positions, node.geometry.indices.Length / 3, shape));
         }
 
-        // в”Ђв”Ђ meshes в”Ђв”Ђ
+        // ── meshes ──
 
         // Builds the result Mesh from unwrapped geometry. The tangent frame comes from
         // meshoptimizer over the final UV layout (MikkT-compatible, the same basis the
