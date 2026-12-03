@@ -81,7 +81,7 @@ namespace SashaRX.UnityMeshLab
             // The same edge of the model in two shells: a0-a1 in one, b0-b1 in the other (a0 and b0 at one position).
             public int a0, a1, b0, b1;
             public float length;
-            // The two sides lie on different UV0: their vertices cannot be one in the mesh.
+            // The two sides differ (in UV0 at a cut, in another channel on a mirror line): their vertices cannot be one in the mesh.
             public bool cut;
         }
 
@@ -260,17 +260,21 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 }
                 bool sameUv = uv[a0].Equals(uv[b0]) && uv[a1].Equals(uv[b1]);
-                // A mirror line: the two halves become one vertex there, so the vertices must be the same.
-                // A cut: the pieces lie elsewhere in UV0 and their vertices stay two, whatever they carry.
+                // A mirror line or a cut. Halves of opposite hand on the same UV0 are a mirror line; pieces
+                // elsewhere in UV0 are a cut.
                 bool wanted = sameUv
-                    ? hands < 0 && (joins & Joins.Mirrored) != 0 && sameVertex(a0, b0) && sameVertex(a1, b1)
+                    ? hands < 0 && (joins & Joins.Mirrored) != 0
                     : (joins & Joins.Cut) != 0;
                 if (!wanted)
                 {
                     plan.sameUv++;
                     continue;
                 }
-                seams.Add(new Seam { a0 = a0, a1 = a1, b0 = b0, b1 = b1, cut = !sameUv, length = Vector3.Distance(positions[a0], positions[a1]) });
+                // The two sides become one vertex in the mesh only where they are the same vertex. An imported
+                // mesh's are not on a mirror line: the tangent turns over with the UV hand, so they stay two
+                // there, as at a cut, and only share their lightmap point.
+                bool apart = !sameUv || !sameVertex(a0, b0) || !sameVertex(a1, b1);
+                seams.Add(new Seam { a0 = a0, a1 = a1, b0 = b0, b1 = b1, cut = apart, length = Vector3.Distance(positions[a0], positions[a1]) });
             }
             return seams.OrderByDescending(seam => seam.length).ThenBy(seam => Math.Min(seam.a0, seam.b0)).ToList();
         }
@@ -390,6 +394,74 @@ namespace SashaRX.UnityMeshLab
             for (int sub = 0; sub < source.subMeshCount; ++sub)
                 if (source.GetTopology(sub) != MeshTopology.Triangles)
                     return null;
+            // A shell folded over itself has its halves on one set of vertices along the fold: they are taken apart
+            // there first, each half a shell of its own, and the mirror join below makes them one vertex again.
+            Mesh split = null;
+            int folded = 0;
+            var triangles = source.triangles;
+            var parts = (joins & Joins.Mirrored) != 0 && source.uv.Length == source.vertexCount ? FoldParts(source.uv, triangles, out folded) : null;
+            if (parts != null)
+            {
+                split = ReverseUvMesh.Copy(source, triangles, triangles.Select((_, i) => new Vector2(parts[i / 3], 0)).ToArray());
+                split.name = source.name;
+            }
+            try
+            {
+                return Joined(split ? split : source, metric, joins, cutJunctions, folded, token);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(split);
+            }
+        }
+
+        /// <summary>
+        /// Per face, the part of its shell it belongs to (the smallest face of the part): faces of one UV hand
+        /// joined through the edges they share. A shell mirrored onto itself (a table top whose two halves lie on
+        /// the same UV0 and share the vertices of the mirror line) is two parts. Null when no shell is folded;
+        /// <paramref name="folded"/>: the shells that are.
+        /// </summary>
+        internal static int[] FoldParts(Vector2[] uv, int[] triangles, out int folded)
+        {
+            int faceCount = triangles.Length / 3;
+            var hand = new int[faceCount];
+            var shells = new DisjointSet(uv.Length);
+            for (int f = 0; f < faceCount; ++f)
+            {
+                hand[f] = Math.Sign(Area(uv[triangles[f * 3]], uv[triangles[f * 3 + 1]], uv[triangles[f * 3 + 2]]));
+                shells.Union(triangles[f * 3], triangles[f * 3 + 1]);
+                shells.Union(triangles[f * 3], triangles[f * 3 + 2]);
+            }
+            var parts = new DisjointSet(faceCount);
+            var first = new Dictionary<(int, int), int>();
+            for (int i = 0; i < triangles.Length; ++i)
+            {
+                int v = triangles[i], w = triangles[i - i % 3 + (i + 1) % 3], f = i / 3;
+                var edge = (Math.Min(v, w), Math.Max(v, w));
+                if (!first.TryGetValue(edge, out int other))
+                    first.Add(edge, f);
+                // A face without UV area has no hand and stays with whichever neighbour it has.
+                else if (hand[f] * hand[other] >= 0)
+                    parts.Union(f, other);
+            }
+            var partOf = new Dictionary<int, int>();
+            var foldedShells = new HashSet<int>();
+            var result = new int[faceCount];
+            for (int f = 0; f < faceCount; ++f)
+            {
+                result[f] = parts.Find(f);
+                int shell = shells.Find(triangles[f * 3]);
+                if (!partOf.TryGetValue(shell, out int part))
+                    partOf.Add(shell, result[f]);
+                else if (part != result[f])
+                    foldedShells.Add(shell);
+            }
+            folded = foldedShells.Count;
+            return folded == 0 ? null : result;
+        }
+
+        static Unfolded Joined(Mesh source, Vector2 metric, Joins joins, bool cutJunctions, int folded, CancellationToken token)
+        {
             var uv = source.uv.Select(p => Vector2.Scale(p, metric)).ToArray();
             if (uv.Length != source.vertexCount)
                 return null;
@@ -412,9 +484,10 @@ namespace SashaRX.UnityMeshLab
             var unfolded = new Vector2[copy.vertexCount];
             for (int i = 0; i < corners.Length; ++i)
                 unfolded[corners[i]] = plan.uv[welded[i]];
-            // Vertices welded across a cut differ in UV0: the mesh keeps them two, the copy only carries the pack.
-            // A mirror line's vertices are the same on both sides and are one in the mesh as well.
-            bool standsIn = (joins & Joins.Cut) != 0;
+            // Vertices welded for the pack that differ (in UV0 across a cut, in the tangent across a mirror line of an
+            // imported mesh) stay two in the mesh: the copy only carries the pack. Where every join is of the same
+            // vertices the copy is the mesh.
+            bool standsIn = plan.vertex.Where((v, i) => v != plan.kept[i]).Any();
             Mesh kept = null;
             try
             {
@@ -453,6 +526,8 @@ namespace SashaRX.UnityMeshLab
             }
             string left = plan.overlapping + plan.misfit == 0 ? ""
                 : $"; {plan.overlapping + plan.misfit} pair(s) left apart ({plan.overlapping} would overlap, {plan.misfit} do not fit one move)";
+            if (folded > 0)
+                left += $"; {folded} shell(s) folded over themselves were taken apart along the fold first";
             UvtLog.Info(UvtLog.Category.Repack, (joins & Joins.Cut) != 0
                 ? $"[SewCuts] '{source.name}': {plan.joined} shell(s) laid against the neighbour they share an edge with in one plane: "
                     + $"{plan.shells} → {plan.shells - plan.joined} shells{left}. UV0 and the mesh's vertices are kept."

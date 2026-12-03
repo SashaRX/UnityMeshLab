@@ -1196,7 +1196,7 @@ namespace SashaRX.UnityMeshLab
                 ctx.CutNarrowUvJunctions);
             ctx.UnfoldMirroredUvShells = EditorGUILayout.ToggleLeft(
                 new GUIContent("Unfold mirrored halves (experimental)",
-                    "Two shells mirrored in UV0 that meet along an edge of the model in one plane (a table top mirrored down its middle) are packed as one island: one half is turned over across the shared edge and welded to the other, so the lightmap has no seam and no padding there. Needs Symmetry Split to have separated the halves. Nothing is joined where the unfolded half would overlap. Source UV0 is preserved."),
+                    "Two shells mirrored in UV0 that meet along an edge of the model in one plane (a table top mirrored down its middle) are packed as one island: one half is turned over across the shared edge and laid against the other, so the lightmap has no seam and no padding there. The mesh's vertices on the mirror line stay as they are unless they are the same on both sides. A shell folded over itself (both halves on the vertices of the mirror line) is unfolded the same way, with or without Symmetry Split. Nothing is joined where the unfolded half would overlap. Source UV0 is preserved."),
                 ctx.UnfoldMirroredUvShells);
             ctx.SewCutUvShells = EditorGUILayout.ToggleLeft(
                 new GUIContent("Sew pieces cut for the atlas (experimental)",
@@ -3116,7 +3116,7 @@ namespace SashaRX.UnityMeshLab
             // Build output mesh with UV2 applied
             var om = UnityEngine.Object.Instantiate(tgtMesh);
             om.name = tgtMesh.name + "_uvTransfer";
-            if (ctx.SewCutUvShells)
+            if (ctx.SewCutUvShells || ctx.UnfoldMirroredUvShells)
             {
                 // Sewn pieces arrive each from its own piece of the source: a quarter of a texel apart is one point.
                 int closed = UvMirrorUnfold.CloseCuts(tgtMesh.vertices, tr.uv2, 0.25f / Mathf.Max(1u, atlasSide));
