@@ -1194,6 +1194,10 @@ namespace SashaRX.UnityMeshLab
                 new GUIContent("Cut narrow UV junctions (experimental)",
                     "Separate U/T/F/E/H/O/X/C branches and frame corners along paths of existing mesh edges before Repack or Reverse UV preparation. Requires a compactness improvement. Source UV0 and geometry are preserved."),
                 ctx.CutNarrowUvJunctions);
+            ctx.UnfoldMirroredUvShells = EditorGUILayout.ToggleLeft(
+                new GUIContent("Unfold mirrored halves (experimental)",
+                    "Two shells mirrored in UV0 that meet along an edge of the model in one plane (a table top mirrored down its middle) are packed as one island: one half is turned over across the shared edge and welded to the other, so the lightmap has no seam and no padding there. Needs Symmetry Split to have separated the halves. Nothing is joined where the unfolded half would overlap. Source UV0 is preserved."),
+                ctx.UnfoldMirroredUvShells);
         }
 
         void DrawRepackDensityControls()
@@ -2442,7 +2446,25 @@ namespace SashaRX.UnityMeshLab
                                 meshCopies[i] = cut;
                             }
                         }
-                        originalUv0.Add(metric.PrepareTemporaryMesh(meshCopies[i], ctx.CorrectSourceTextureAspect));
+                        UvMirrorUnfold.Unfolded unfolded = null;
+                        if (ctx.UnfoldMirroredUvShells)
+                        {
+                            var scale = ctx.CorrectSourceTextureAspect && !metric.conflictingAspects ? metric.uvScale : Vector2.one;
+                            unfolded = UvMirrorUnfold.CopyForRepack(meshCopies[i], scale);
+                            if (unfolded != null)
+                            {
+                                UnityEngine.Object.DestroyImmediate(meshCopies[i]);
+                                meshCopies[i] = unfolded.mesh;
+                            }
+                        }
+                        var saved = metric.PrepareTemporaryMesh(meshCopies[i], ctx.CorrectSourceTextureAspect);
+                        originalUv0.Add(saved);
+                        // The pack reads the unfolded layout; UV0 as authored comes back with the rest in finally.
+                        if (unfolded != null && saved.Dimension >= 2)
+                        {
+                            saved.modified = true;
+                            meshCopies[i].uv = unfolded.uv;
+                        }
                     }
                     results = await RepackMeshes(meshCopies.ToArray(), opts, useAsync);
                     ThrowIfDropped(validEntries);
