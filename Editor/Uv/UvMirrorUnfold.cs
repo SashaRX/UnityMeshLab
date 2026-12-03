@@ -428,6 +428,35 @@ namespace SashaRX.UnityMeshLab
             source.SetUVs(1, Lightmap(from, vertex));
         }
 
+        /// <summary>
+        /// A mesh that took its lightmap UVs from a sewn one (a LOD, by Transfer) has the two vertices of a cut
+        /// on almost one point: each side was read from its own piece. Vertices at one position whose UVs lie
+        /// within <paramref name="tolerance"/> of each other take one value, so the pieces are one island for
+        /// whoever reads the layout by its coordinates (Reverse UV). Returns the vertices moved.
+        /// </summary>
+        internal static int CloseCuts(Vector3[] positions, Vector2[] uv, float tolerance)
+        {
+            var places = new Dictionary<Vector3, List<int>>();
+            int moved = 0;
+            for (int v = 0; v < uv.Length && v < positions.Length; ++v)
+            {
+                if (!places.TryGetValue(positions[v], out var kept))
+                {
+                    kept = new List<int>(2);
+                    places.Add(positions[v], kept);
+                }
+                int near = kept.FindIndex(k => (uv[k] - uv[v]).magnitude <= tolerance);
+                if (near < 0)
+                    kept.Add(v);
+                else if (!uv[v].Equals(uv[kept[near]]))
+                {
+                    uv[v] = uv[kept[near]];
+                    ++moved;
+                }
+            }
+            return moved;
+        }
+
         internal static List<Vector2> Lightmap(IReadOnlyList<Vector2> packed, int[] vertex)
         {
             var uv = new List<Vector2>(vertex.Length);

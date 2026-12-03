@@ -146,6 +146,18 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ALodsVerticesAtACutTakeOneLightmapPoint()
+        {
+            // Vertices 0 and 1 are the two sides of a cut, read a rounding apart; vertex 2 is there on another chart.
+            var positions = new[] { Vector3.one, Vector3.one, Vector3.one, Vector3.zero };
+            var uv = new[] { new Vector2(0.5f, 0.5f), new Vector2(0.50001f, 0.5f), new Vector2(0.6f, 0.5f), new Vector2(0.50001f, 0.5f) };
+            Assert.AreEqual(1, UvMirrorUnfold.CloseCuts(positions, uv, 0.25f / 1024f));
+            Assert.AreEqual(uv[0], uv[1]);
+            Assert.AreEqual(new Vector2(0.6f, 0.5f), uv[2]);
+            Assert.AreEqual(new Vector2(0.50001f, 0.5f), uv[3]);
+        }
+
+        [Test]
         public void TheMeshTakesTheLightmapOfItsWeldedCopy()
         {
             // Vertices 1 and 2 of the mesh are one vertex of the copy; vertex 3 is used by no face.
