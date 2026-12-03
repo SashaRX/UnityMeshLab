@@ -1041,7 +1041,7 @@ namespace SashaRX.UnityMeshLab
 
         private static (int, int) Column(Vector3 position) => (Mathf.RoundToInt(position.x * 100f), Mathf.RoundToInt(position.z * 100f));
 
-        private SpatialSet _takenBack = new SpatialSet(Enumerable.Empty<Vector3>(), RoomCheckSpacing);
+        private readonly SpatialSet _takenBack = new SpatialSet(Enumerable.Empty<Vector3>(), RoomCheckSpacing);
 
         // A round's pairs: at the failing places, the worst first. Where the sun's error leads, at the nearest edge of the
         // sun's shadow, one pair on each side of it. None closer than DuplicateDistance to a probe there already.
