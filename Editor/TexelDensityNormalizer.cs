@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab
                 totalArea3D += area3D;
                 totalAreaUV += areaUV;
             }
-            if (totalArea3D < 1e-12 || totalAreaUV < 1e-12) return 0;
+            if (totalArea3D < 1e-12 || !(totalAreaUV > 0)) return 0;
             double density = (targetCoverage > 0f && targetCoverage < 1f
                 ? targetCoverage : totalAreaUV) / totalArea3D;
             int modified = 0;
@@ -55,8 +55,9 @@ namespace SashaRX.UnityMeshLab
         /// <param name="shells">Per-mesh shells (read-only).</param>
         /// <param name="tris">Mesh triangle index buffer.</param>
         /// <param name="positions">Mesh vertex positions in mesh-local space.</param>
-        /// <param name="scaleMin">Safety clamp on the per-shell scale. Default 0.1.</param>
-        /// <param name="scaleMax">Safety clamp on the per-shell scale. Default 10.</param>
+        /// <param name="scaleMin">Clamp on the per-shell scale for a shell with no edge to measure. Default 0.1.
+        /// Other shells take their range from their edges (<see cref="ShellScaleRange"/>).</param>
+        /// <param name="scaleMax">Clamp on the per-shell scale for a shell with no edge to measure. Default 10.</param>
         /// <param name="medianDensity">When true the density target is the median per-shell density (robust
         /// against outliers); when false it's the area-weighted average. Default false.</param>
         /// <param name="targetCoverage">After per-shell density normalisation, total UV area is rescaled
@@ -92,7 +93,9 @@ namespace SashaRX.UnityMeshLab
             MeasureAreas(uvFlat, shells, tris, positions, out var area3DPerShell,
                 out var areaUVPerShell, out double sumArea3D, out double sumAreaUV);
 
-            if (sumArea3D < 1e-12 || sumAreaUV < 1e-12) return 0;
+            // Any UV area is kept: a shell collapsed to a speck has a UV area far under 1e-12
+            // and is the shell that needs the density most (ShellScaleRange).
+            if (sumArea3D < 1e-12 || !(sumAreaUV > 0)) return 0;
 
             double densityTarget;
             bool hasSharedDensity = sharedDensity > 0d && !double.IsInfinity(sharedDensity);
@@ -107,7 +110,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     double a3 = area3DPerShell[si];
                     double au = areaUVPerShell[si];
-                    if (a3 > 1e-12 && au > 1e-12)
+                    if (a3 > 1e-12 && au > 0)
                         densities.Add(au / a3);
                 }
                 if (densities.Count == 0) return 0;
@@ -118,12 +121,13 @@ namespace SashaRX.UnityMeshLab
             {
                 densityTarget = sumAreaUV / sumArea3D;
             }
-            if (densityTarget < 1e-12) return 0;
-
             // Coverage budget: scale density target so total post-normalize UV
             // area equals targetCoverage fraction of [0,1]².
             if (!hasSharedDensity && targetCoverage > 0f && targetCoverage < 1f && sumArea3D > 1e-12)
                 densityTarget = targetCoverage / sumArea3D;
+            // Checked after the budget: a mesh whose every shell is collapsed has a tiny
+            // density of its own, and the budget is what gives it its size.
+            if (!(densityTarget > 0) || double.IsInfinity(densityTarget)) return 0;
 
             // ── Diagnostics: pre-normalize density distribution ──
             // Density (au/a3) ratio across shells before normalisation. A
@@ -137,7 +141,7 @@ namespace SashaRX.UnityMeshLab
             {
                 double a3 = area3DPerShell[si];
                 double au = areaUVPerShell[si];
-                if (a3 < 1e-12 || au < 1e-12) continue;
+                if (a3 < 1e-12 || !(au > 0)) continue;
                 double d = au / a3;
                 if (d < preMin) preMin = d;
                 if (d > preMax) preMax = d;
@@ -159,14 +163,16 @@ namespace SashaRX.UnityMeshLab
             {
                 double a3 = area3DPerShell[si];
                 double au = areaUVPerShell[si];
-                if (a3 < 1e-12 || au < 1e-12) continue;
+                if (a3 < 1e-12 || !(au > 0)) continue;
 
                 double desired = a3 * densityTarget;
                 double scaleSq = desired / au;
                 if (double.IsNaN(scaleSq) || double.IsInfinity(scaleSq) || scaleSq <= 0.0) continue;
                 float scale = (float)Math.Sqrt(scaleSq);
                 if (float.IsNaN(scale) || float.IsInfinity(scale)) continue;
-                scale = Mathf.Clamp(scale, scaleMin, scaleMax);
+                ShellScaleRange(shells[si], uvFlat, tris, positions, densityTarget, scaleMin, scaleMax,
+                    out float lo, out float hi);
+                scale = Mathf.Clamp(scale, lo, hi);
 
                 // Track distribution before the early-skip (so a uniform-input
                 // run reports scale≈1 spread, proving it was a no-op rather
@@ -227,6 +233,72 @@ namespace SashaRX.UnityMeshLab
                 $"scale: min={scaleMinSeen:F3} max={scaleMaxSeen:F3} spread={scaleSpread:F2}x");
 
             return modifiedDensity;
+        }
+
+        /// <summary>
+        /// The scale a shell may take, from its edges. Each triangle edge has a ratio of its 3D
+        /// length to its UV length; times the square root of the density that ratio is the scale
+        /// at which the edge is as long in UV as the density asks. No UV edge should end longer
+        /// than twice that: the scale is at most twice the least of the edges' scales, so one
+        /// stretched edge (a spike out of a round shell) is held too. An edge far shorter in 3D
+        /// than the shell's others (under a thousandth of the median: a face collapsed to a
+        /// point) is not measured, or a degenerate face would shrink its whole shell. There
+        /// is no lower bound from the edges: the area already gives the density, and an edge
+        /// bound above it would grow the shell past the coverage budget (a triangle with long
+        /// edges and no width).
+        /// A UV sliver (no width, a length) would otherwise grow until its area reaches the
+        /// density and its length runs past the atlas (a strip three UV units long grown ×10 made
+        /// a chart 30 atlas widths long); it now ends at most twice its 3D length. A shell with
+        /// no 3D width shrinks with its area, as it covers none. A shell whose UV0 is uniformly too
+        /// small or too large (UV0 collapsed onto one texel of a trim sheet) has all its edges
+        /// alike and reaches the density, past any fixed clamp. The fixed clamp is kept only for
+        /// a shell with no edge to measure.
+        /// </summary>
+        internal static void ShellScaleRange(UvShell shell, float[] uvFlat, int[] tris, Vector3[] positions,
+            double densityTarget, float scaleMin, float scaleMax, out float lo, out float hi)
+        {
+            lo = scaleMin;
+            hi = scaleMax;
+            if (shell?.faceIndices == null || shell.faceIndices.Count == 0 || !(densityTarget > 0)) return;
+            EdgeRatios(shell, uvFlat, tris, positions, out var lengths, out var ratios);
+            if (ratios.Count == 0) return;
+            var sorted = new List<double>(lengths);
+            sorted.Sort();
+            double shortest = sorted[sorted.Count / 2] * 1e-3;
+            double least = double.MaxValue;
+            for (int i = 0; i < ratios.Count; i++)
+                if (lengths[i] >= shortest && ratios[i] < least) least = ratios[i];
+            double upper = least * Math.Sqrt(densityTarget) * 2.0;
+            if (!(upper > 0) || double.IsInfinity(upper)) return;
+            hi = (float)Math.Min(upper, float.MaxValue);
+            lo = 1e-30f;
+        }
+
+        /// <summary>Each measurable edge of a shell: its 3D length and the ratio of that to its UV length.</summary>
+        static void EdgeRatios(UvShell shell, float[] uvFlat, int[] tris, Vector3[] positions,
+            out List<double> lengths, out List<double> ratios)
+        {
+            lengths = new List<double>(shell.faceIndices.Count * 3);
+            ratios = new List<double>(shell.faceIndices.Count * 3);
+            foreach (int f in shell.faceIndices)
+            {
+                int t = f * 3;
+                if ((uint)(t + 2) >= (uint)tris.Length) continue;
+                for (int e = 0; e < 3; e++)
+                {
+                    int a = tris[t + e], b = tris[t + (e + 1) % 3];
+                    if ((uint)a >= (uint)positions.Length || (uint)b >= (uint)positions.Length ||
+                        (uint)(a * 2 + 1) >= (uint)uvFlat.Length || (uint)(b * 2 + 1) >= (uint)uvFlat.Length) continue;
+                    double length3D = (positions[a] - positions[b]).magnitude;
+                    double du = (double)uvFlat[a * 2] - uvFlat[b * 2], dv = (double)uvFlat[a * 2 + 1] - uvFlat[b * 2 + 1];
+                    double lengthUv = Math.Sqrt(du * du + dv * dv);
+                    if (!(length3D > 1e-12) || !(lengthUv > 0)) continue;
+                    double ratio = length3D / lengthUv;
+                    if (double.IsInfinity(ratio)) continue;
+                    lengths.Add(length3D);
+                    ratios.Add(ratio);
+                }
+            }
         }
 
         static void MeasureAreas(float[] uvFlat, List<UvShell> shells, int[] tris, Vector3[] positions,

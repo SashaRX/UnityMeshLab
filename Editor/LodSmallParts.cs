@@ -56,7 +56,27 @@ namespace SashaRX.UnityMeshLab
                 }
                 return true;
             }
-            internal bool SameParts(Analysis other) => source.faces.Count == other.source.faces.Count &&
+            Mesh recentMesh;
+            double recentAt;
+            bool recentResult;
+
+            /// <summary>
+            /// <see cref="Matches"/>, asked at most twice a second: for drawing code, which runs on
+            /// every GUI event and would otherwise copy and compare the whole mesh each time. An
+            /// edit shows within half a second; Generate checks exactly.
+            /// </summary>
+            internal bool MatchesRecently(Mesh mesh)
+            {
+                if (!mesh) return false;
+                double now = UnityEditor.EditorApplication.timeSinceStartup;
+                if (ReferenceEquals(recentMesh, mesh) && now - recentAt < .5) return recentResult;
+                recentMesh = mesh;
+                recentAt = now;
+                recentResult = Matches(mesh);
+                return recentResult;
+            }
+
+            internal bool SameParts(Analysis other) => ReferenceEquals(this, other) || source.faces.Count == other.source.faces.Count &&
                 source.faces.Zip(other.source.faces,(a,b) => a.submesh == b.submesh && a.points.SequenceEqual(b.points) &&
                     a.vertices.SequenceEqual(b.vertices) && a.triangles.SequenceEqual(b.triangles)).All(equal => equal);
         }
@@ -193,7 +213,9 @@ namespace SashaRX.UnityMeshLab
             return diameter/Mathf.Max(groupWorldSize,1e-8f)*entryHeight*screenHeight;
         }
 
-        internal static Plan Select(Analysis analysis,Settings settings,int lod,float entryHeight,Matrix4x4 matrix,float groupWorldSize)
+        /// <param name="protectionChecked">The caller has just checked that the protection's analysis
+        /// still matches its mesh (a preview drawn on every GUI event); Generate leaves it false.</param>
+        internal static Plan Select(Analysis analysis,Settings settings,int lod,float entryHeight,Matrix4x4 matrix,float groupWorldSize,bool protectionChecked = false)
         {
             var plan = new Plan();
             if (!settings.enabled || lod < settings.firstLod) return plan;
@@ -204,7 +226,8 @@ namespace SashaRX.UnityMeshLab
             HashSet<int> protectedIds = null;
             if (settings.protection != null && settings.protection.TryGetValue(analysis.source.data.source,out var protection))
             {
-                if (!protection.analysis.Matches(analysis.source.data.source) || !protection.analysis.SameParts(analysis))
+                bool matches = protectionChecked || protection.analysis.Matches(analysis.source.data.source);
+                if (!matches || !protection.analysis.SameParts(analysis))
                 { plan.note = "Small parts retained: preview geometry changed; analyze again."; return plan; }
                 protectedIds = protection.ids;
             }

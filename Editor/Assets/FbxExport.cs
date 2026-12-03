@@ -20,6 +20,27 @@ using Autodesk.Fbx;
 
 namespace SashaRX.UnityMeshLab
 {
+    /// <summary>
+    /// What a save into an FBX came to. A caller that keeps records of the file (a sidecar, the
+    /// objects placed by its meshes) follows the file: both <see cref="Written"/> and
+    /// <see cref="WrittenUnconfigured"/> changed it.
+    /// </summary>
+    internal enum FbxWriteOutcome
+    {
+        /// <summary>The file is as it was: the save was refused, or had nothing to write (logged either way).</summary>
+        NotWritten,
+        /// <summary>The file is as it was: it already holds what the save would write.</summary>
+        Unchanged,
+        /// <summary>Written and imported with the import settings it needs.</summary>
+        Written,
+        /// <summary>
+        /// Written and imported, but an import setting it needs could not be set (a read-only
+        /// .meta, say; logged): the import may not show what was written (a UV1 the importer
+        /// still regenerates, a material not remapped) until the setting is set and it is saved again.
+        /// </summary>
+        WrittenUnconfigured,
+    }
+
     internal static class FbxExport
     {
         const string MetaExtension = ".meta";
@@ -604,6 +625,38 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// Writes a model's repairs into the FBX at <paramref name="fbxPath"/> in one save and
+        /// reimports it: the UV1 of <paramref name="uv1Entries"/> (only its changed corners) and
+        /// the geometry of <paramref name="reshaped"/>, each replacing the FBX mesh of its name
+        /// whole (node, transform and materials kept). The objects that show the file's meshes
+        /// take the reimported ones. A refusal is logged and comes back as
+        /// <see cref="FbxWriteOutcome.NotWritten"/>.
+        /// </summary>
+        internal static FbxWriteOutcome WriteRepairs(string fbxPath, IReadOnlyList<MeshEntry> uv1Entries, IReadOnlyList<Mesh> reshaped)
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (string.IsNullOrEmpty(fbxPath)) return FbxWriteOutcome.NotWritten;
+            uv1Entries = uv1Entries ?? Array.Empty<MeshEntry>();
+            using var plan = new FbxStructurePlan();
+            foreach (var mesh in reshaped ?? Array.Empty<Mesh>()) plan.reshaped.Add((mesh.name, mesh));
+            if (uv1Entries.Count == 0 && plan.IsEmpty) return FbxWriteOutcome.Unchanged;
+            var intent = uv1Entries.Count > 0 ? FbxExportIntent.UV1 : FbxExportIntent.None;
+            var bindings = CaptureSceneMeshReferences(fbxPath, uv1Entries);
+            // A PostCommitException passes through: the file is written.
+            try { return FbxChannelWrite.WriteOutcome(fbxPath, uv1Entries, intent, null, null, plan); }
+            catch (Exception ex) when (!(ex is PostCommitException))
+            {
+                UvtLog.Error($"[FBX Export] '{fbxPath}' was not written: {ex.Message}");
+                UvtLog.Verbose(ex.ToString());
+                return FbxWriteOutcome.NotWritten;
+            }
+            finally { bindings?.Relink(fbxPath); }
+#else
+            return FbxWriteOutcome.NotWritten;
+#endif
+        }
+
+        /// <summary>
         /// Re-saves the FBX at <paramref name="sourceFbxPath"/> (or writes a new file at
         /// <paramref name="outputFbxPath"/>) overwriting only the channels in
         /// <paramref name="intent"/>; everything else comes from the source FBX on disk.
@@ -616,7 +669,8 @@ namespace SashaRX.UnityMeshLab
         /// locks), clone and overwrite, atomic write, reimport and relink of
         /// <paramref name="sceneRoot"/>'s references (source re-save only). The caller
         /// restores its previews before and its working meshes after. Returns true when
-        /// the file was written.
+        /// the file was written with the import settings it needs;
+        /// <see cref="WriteChannelsOutcome"/> tells a file written without them from one not written.
         /// </summary>
         /// <param name="collisionMaterial">The material `_COL` renderers get when the intent includes Materials; null destroys their renderers.</param>
         internal static bool WriteChannels(
@@ -627,9 +681,24 @@ namespace SashaRX.UnityMeshLab
             Material collisionMaterial,
             LODGroup sceneRoot,
             ShadingSelection shadingSelection = null)
+            => WriteChannelsOutcome(sourceFbxPath, entries, intent, outputFbxPath, collisionMaterial, sceneRoot, shadingSelection) == FbxWriteOutcome.Written;
+
+        /// <summary>
+        /// <see cref="WriteChannels"/> with what the save came to. A caller that keeps records
+        /// of the file (the sidecar) follows it for <see cref="FbxWriteOutcome.WrittenUnconfigured"/>
+        /// too: the file holds what was written. The clone path answers written or not.
+        /// </summary>
+        internal static FbxWriteOutcome WriteChannelsOutcome(
+            string sourceFbxPath,
+            IEnumerable<MeshEntry> entries,
+            FbxExportIntent intent,
+            string outputFbxPath,
+            Material collisionMaterial,
+            LODGroup sceneRoot,
+            ShadingSelection shadingSelection = null)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (string.IsNullOrEmpty(sourceFbxPath) || entries == null) return false;
+            if (string.IsNullOrEmpty(sourceFbxPath) || entries == null) return FbxWriteOutcome.NotWritten;
 
             // UV sets and vertex colours are written into the FBX document itself; nothing
             // else in the file is rebuilt (see FbxChannelWrite).
@@ -637,15 +706,28 @@ namespace SashaRX.UnityMeshLab
             {
                 // A PostCommitException passes through: the file is written, and the caller
                 // decides what of its own follow-up (sidecar, scene) still applies.
-                try { return FbxChannelWrite.Write(sourceFbxPath, entries, intent, outputFbxPath, sceneRoot, shadingSelection: shadingSelection); }
+                try { return FbxChannelWrite.WriteOutcome(sourceFbxPath, entries, intent, outputFbxPath, sceneRoot, shadingSelection: shadingSelection); }
                 catch (Exception ex) when (!(ex is PostCommitException))
                 {
                     string outcome = shadingSelection?.allowSourceOverwrite == true ? "overwrite did not complete" : "was not written";
                     UvtLog.Error($"[FBX Export] '{sourceFbxPath}' {outcome}: {ex.Message}");
                     UvtLog.Verbose(ex.ToString());
-                    return false;
+                    return FbxWriteOutcome.NotWritten;
                 }
             }
+            return WriteByClone(sourceFbxPath, entries, intent, outputFbxPath, collisionMaterial, sceneRoot)
+                ? FbxWriteOutcome.Written : FbxWriteOutcome.NotWritten;
+#else
+            UvtLog.Error("[FBX Export] FBX Exporter package not installed.");
+            return FbxWriteOutcome.NotWritten;
+#endif
+        }
+
+        // Hierarchy, material and collision intents: the file is re-exported from a clone of its import.
+        static bool WriteByClone(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent, string outputFbxPath,
+            Material collisionMaterial, LODGroup sceneRoot)
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
 
             // Hierarchy, material and collision intents (Prefab Builder's explicit rebuild)
             // still re-export the file through Unity's FBX Exporter (polygons are rebuilt
@@ -757,7 +839,7 @@ namespace SashaRX.UnityMeshLab
                 // write triggers — otherwise an isolated UV2 export would be overwritten by
                 // stale sidecar data at once.
                 Uv2AssetPostprocessor.fbxOverwritePaths.Add(targetFbxPath);
-                WriteAtomic(targetFbxPath, tempRoot, (intent & FbxExportIntent.Hierarchy) != 0);
+                WriteAtomic(targetFbxPath, tempRoot, (intent & FbxExportIntent.Hierarchy) != 0, polygonsOf: sourceFbxPath, renames: renameMap);
                 UvtLog.Info($"[FBX Export] Isolated channels {intent} ({updated} updates) -> {targetFbxPath}");
                 exported = true;
             }
@@ -958,19 +1040,90 @@ namespace SashaRX.UnityMeshLab
         /// as it was. If the exporter throws or writes an empty file the target on disk is
         /// untouched. Throws on failure after removing the temp file.
         /// </summary>
-        internal static void WriteAtomic(string targetFbxPath, GameObject root, bool normalizedTransforms = false, Action committed = null)
+        /// <param name="polygonsOf">
+        /// The FBX whose meshes the export rebuilds (the target itself for an overwrite, a
+        /// variant's source): the written file is compared with it, mesh by mesh, to warn of the
+        /// quads and n-gons that became triangles. Null for new geometry, which is compared with nothing.
+        /// </param>
+        /// <param name="renames">The names the export gives the meshes of <paramref name="polygonsOf"/> (a hierarchy normalisation's), old to new; they are matched under the new ones.</param>
+        internal static void WriteAtomic(string targetFbxPath, GameObject root, bool normalizedTransforms = false, Action committed = null,
+            string polygonsOf = null, Dictionary<string, string> renames = null)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             var settings = FbxWriteSettings.FromProject();
-            ReplaceAtomically(targetFbxPath, tmpRelPath =>
+            // A re-export builds every polygon from Unity's mesh: the quads and n-gons the file had
+            // are counted before it is replaced, to say afterwards which of them are triangles now.
+            var before = polygonsOf != null ? RenamedCounts(LargePolygonsOrNull(polygonsOf), renames) : null;
+            Dictionary<string, (int quads, int ngons)> after = null;
+            // Said once the file is the target's: on a failure after that, in the finally.
+            bool replaced = false;
+            try
             {
-                ExportFile(tmpRelPath, root, settings, normalizedTransforms);
-                if (normalizedTransforms) ConvertNormalizedFile(Path.GetFullPath(tmpRelPath), settings);
-            }, committed);
+                ReplaceAtomically(targetFbxPath, tmpRelPath =>
+                {
+                    ExportFile(tmpRelPath, root, settings, normalizedTransforms);
+                    if (normalizedTransforms) ConvertNormalizedFile(Path.GetFullPath(tmpRelPath), settings);
+                    if (before != null) after = LargePolygonsOrNull(tmpRelPath);
+                }, committed);
+                replaced = true;
+            }
+            catch (PostCommitException) { replaced = true; throw; }
+            finally { if (replaced) WarnOfTriangulation(targetFbxPath, before, after); }
 #else
             throw new InvalidOperationException("FBX Exporter package not installed.");
 #endif
         }
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        // The count is only for a warning: a file that is not there or cannot be read gives none.
+        internal static Dictionary<string, (int quads, int ngons)> LargePolygonsOrNull(string fbxPath)
+        {
+            try
+            {
+                string full = AssetFilePath.Physical(fbxPath);
+                if (!File.Exists(full)) return null;
+                return FbxPolygonChecks.LargePolygons(full);
+            }
+            catch (Exception ex)
+            {
+                UvtLog.Verbose($"[FBX Export] '{fbxPath}': its polygons could not be counted: {ex.Message}");
+                return null;
+            }
+        }
+
+        // The source's counts under the names the export gives its meshes.
+        static Dictionary<string, (int quads, int ngons)> RenamedCounts(Dictionary<string, (int quads, int ngons)> counts,
+            Dictionary<string, string> renames)
+        {
+            if (counts == null || renames == null || renames.Count == 0) return counts;
+            var result = new Dictionary<string, (int quads, int ngons)>(StringComparer.Ordinal);
+            foreach (var mesh in counts)
+            {
+                string name = renames.TryGetValue(mesh.Key, out string renamed) ? renamed : mesh.Key;
+                result.TryGetValue(name, out var sum);
+                result[name] = (sum.quads + mesh.Value.quads, sum.ngons + mesh.Value.ngons);
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Warns of the quads and n-gons a rebuild of <paramref name="before"/>'s meshes turned
+        /// into triangles in the file now at <paramref name="targetFbxPath"/>; nothing when either
+        /// count is missing.
+        /// </summary>
+        internal static void WarnOfTriangulation(string targetFbxPath, Dictionary<string, (int quads, int ngons)> before)
+            => WarnOfTriangulation(targetFbxPath, before, before != null ? LargePolygonsOrNull(targetFbxPath) : null);
+
+        static void WarnOfTriangulation(string targetFbxPath, Dictionary<string, (int quads, int ngons)> before,
+            Dictionary<string, (int quads, int ngons)> after)
+        {
+            if (before == null || after == null) return;
+            string lost = FbxPolygonChecks.Triangulated(before, after);
+            if (lost != null)
+                UvtLog.Warn($"[FBX Export] '{Path.GetFileName(targetFbxPath)}' is re-exported from Unity's meshes: {lost} of the file became triangles. " +
+                    "Unity's import triangulates them (quads stay with Keep Quads on the importer; n-gons never do).");
+        }
+#endif
 
         /// <summary>
         /// Thrown by <see cref="ReplaceAtomically"/> for a failure after the target was replaced

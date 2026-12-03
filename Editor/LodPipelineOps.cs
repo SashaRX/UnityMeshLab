@@ -261,7 +261,14 @@ namespace SashaRX.UnityMeshLab
                 if (replaceGenerated) LodGroupUtility.ClearGeneratedLods(ctx, refreshContext: false);
                 UvToolContext.CompactLodArray(ctx.LodGroup, removeEmptySlots: true);
                 var newLods = new List<LOD>(ctx.LodGroup.GetLODs());
+                // Where the model is culled today: the last appended level takes it over.
+                int existingLods = newLods.Count;
+                float cullHeight = existingLods > 0 ? newLods[existingLods - 1].screenRelativeTransitionHeight : 0;
                 LodGroupUtility.NormalizeSingleLodTransitionForGeneration(newLods, startLod);
+                RefuseForeignRenderers(newLods, startLod, opts.count);
+                // The heights the group ends with, known before any level is made: a level's
+                // size on screen where it starts to show is the height of the level before it.
+                var plannedHeights = PlannedTransitions(newLods, cullHeight, startLod, opts.count);
                 for (int lodIdx = 0; lodIdx < opts.count; lodIdx++)
                 {
                     CheckGenerationCancellation(cancelled);
@@ -305,7 +312,7 @@ namespace SashaRX.UnityMeshLab
                         var reductionSettings = settings;
                         if (partAnalyses.TryGetValue(srcMesh,out var analysis))
                         {
-                            float entryHeight = lodLevel > 0 && lodLevel-1 < newLods.Count ? newLods[lodLevel-1].screenRelativeTransitionHeight : 1;
+                            float entryHeight = EntryHeight(plannedHeights, lodLevel);
                             if (levelOptions.screenGuidedSelection)
                                 entryHeight = Mathf.Min(entryHeight,(float)levelOptions.screenObjectPixels/opts.smallParts.screenHeight);
                             float worldSize = ctx.LodGroup.size;
@@ -462,23 +469,10 @@ namespace SashaRX.UnityMeshLab
 
                             Transform srcParent = entry.renderer.transform.parent;
                             Transform lodGroupTransform = ctx.LodGroup.transform;
-
-                            if (srcParent != lodGroupTransform && srcParent != null)
-                            {
-                                if (parentToContainer.TryGetValue(srcParent, out var container))
-                                    go.transform.SetParent(container, false);
-                                else
-                                    go.transform.SetParent(lodGroupTransform, false);
-                            }
-                            else
-                            {
-                                go.transform.SetParent(lodGroupTransform, false);
-                            }
-
+                            Transform lodParent = srcParent != null && srcParent != lodGroupTransform
+                                && parentToContainer.TryGetValue(srcParent, out var container) ? container : lodGroupTransform;
+                            PlaceLikeSource(go.transform, entry.renderer.transform, lodParent);
                             parentToContainer[entry.renderer.transform] = go.transform;
-                            go.transform.localPosition = entry.renderer.transform.localPosition;
-                            go.transform.localRotation = entry.renderer.transform.localRotation;
-                            go.transform.localScale    = entry.renderer.transform.localScale;
                             Undo.RegisterCreatedObjectUndo(r.simplifiedMesh, "Generate LOD Mesh");
                             ctx.GeneratedLodMeshes[go] = r.simplifiedMesh;
                             var mf = go.AddComponent<MeshFilter>();
@@ -494,6 +488,9 @@ namespace SashaRX.UnityMeshLab
 
                             GameObjectUtility.SetStaticEditorFlags(go,
                                 GameObjectUtility.GetStaticEditorFlags(entry.renderer.gameObject));
+                            // A level renders, collides and is found by tag like its source.
+                            go.layer = entry.renderer.gameObject.layer;
+                            go.tag = entry.renderer.gameObject.tag;
                             result.generatedObjects.Add(go);
                             lodRenderers.Add(mr);
                         }
@@ -520,6 +517,16 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 CheckGenerationCancellation(cancelled);
+                int appendedLods = newLods.Count - existingLods;
+                if (appendedLods > 0)
+                {
+                    var existingHeights = new float[existingLods];
+                    for (int i = 0; i < existingLods; i++) existingHeights[i] = newLods[i].screenRelativeTransitionHeight;
+                    var heights = LodGroupUtility.AppendedTransitions(existingHeights, cullHeight, appendedLods);
+                    // Levels before the one that was last keep their heights: only its and the appended ones change.
+                    for (int i = Mathf.Max(0, existingLods - 1); i < newLods.Count; i++)
+                        newLods[i] = new LOD(heights[i], newLods[i].renderers) { fadeTransitionWidth = newLods[i].fadeTransitionWidth };
+                }
                 ctx.LodGroup = LodGroupUtility.Rebuild(ctx.LodGroup.gameObject, newLods.ToArray());
                 AssetDatabase.SaveAssets();
                 committed = true;
@@ -571,9 +578,66 @@ namespace SashaRX.UnityMeshLab
             ctx.GeneratedLodObjects.RemoveAll(go => go == null);
             ctx.GeneratedLodObjects.AddRange(result.generatedObjects);
             ctx.ClearAllCaches();
+            // The entries already list the new levels. Told so, the hub does not find the
+            // LODGroup changed behind it and refresh the context, which would rebuild every
+            // entry, destroy the source levels' repacked and transferred meshes and make the
+            // tab drop the report of this run.
+            ctx.NotifyMeshEntriesChanged();
             Undo.CollapseUndoOperations(generationUndoGroup);
             result.ok = true;
             return result;
+        }
+
+        /// <summary>
+        /// The transition heights a run ends with, from the levels it keeps: see
+        /// <see cref="LodGroupUtility.AppendedTransitions"/>. Levels the run replaces in place keep theirs.
+        /// </summary>
+        internal static float[] PlannedTransitions(List<LOD> existing, float cull, int startLod, int count)
+        {
+            var heights = new float[existing.Count];
+            for (int i = 0; i < heights.Length; i++) heights[i] = existing[i].screenRelativeTransitionHeight;
+            return LodGroupUtility.AppendedTransitions(heights, cull, Mathf.Max(0, startLod + count - heights.Length));
+        }
+
+        /// <summary>
+        /// The share of the screen's height at which a level starts to show: the transition
+        /// height of the level before it, 1 for the first. Small-part removal sizes a part there.
+        /// </summary>
+        internal static float EntryHeight(float[] plannedHeights, int lodLevel)
+            => lodLevel > 0 && lodLevel - 1 < plannedHeights.Length ? plannedHeights[lodLevel - 1] : 1;
+
+        /// <summary>
+        /// A slot a run writes to is emptied first: its objects are destroyed. The context lists
+        /// only renderers with a MeshFilter, so a level made of skinned meshes or billboards looks
+        /// free to the tab; destroying it would lose what the tab cannot generate again.
+        /// </summary>
+        static void RefuseForeignRenderers(List<LOD> lods, int startLod, int count)
+        {
+            for (int level = startLod; level < startLod + count && level < lods.Count; level++)
+            {
+                if (level < 0 || lods[level].renderers == null) continue;
+                foreach (var renderer in lods[level].renderers)
+                    if (renderer != null && renderer.GetComponent<MeshFilter>() == null)
+                        throw new System.InvalidOperationException($"LOD{level} holds '{renderer.name}' ({renderer.GetType().Name}), which has no MeshFilter: " +
+                            "this tab generates static meshes only and would destroy it. Remove that level from the LODGroup or generate fewer levels.");
+            }
+        }
+
+        /// <summary>
+        /// Puts a generated object under <paramref name="parent"/> where its source stands.
+        /// The source's local position, rotation and scale are relative to its own parent, so
+        /// they are taken there first and the object is then moved keeping its place: copied
+        /// straight under the LODGroup's object they applied that object's transform twice
+        /// when the source is the LODGroup's own object, and lost a container's transform
+        /// when the source sits under one.
+        /// </summary>
+        internal static void PlaceLikeSource(Transform generated, Transform source, Transform parent)
+        {
+            generated.SetParent(source.parent, false);
+            generated.localPosition = source.localPosition;
+            generated.localRotation = source.localRotation;
+            generated.localScale = source.localScale;
+            if (generated.parent != parent) generated.SetParent(parent, true);
         }
 
         static void CheckGenerationCancellation(System.Func<bool> cancelled)

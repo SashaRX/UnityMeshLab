@@ -1,0 +1,126 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    public sealed class ProbeRunReportTests
+    {
+        [Test]
+        public void TheReportNamesTheSceneTheRoomsAndEveryCandidate()
+        {
+            var result = Result(out _);
+            var lines = ProbeRunReport.Lines(result, new ProbeRunSettings());
+
+            StringAssert.EndsWith("Assets/Flat.unity", lines[0]);
+            Assert.AreEqual("rooms: Area_A", lines[1]);
+            Assert.IsTrue(lines.Any(line => line.StartsWith("asked for: ")));
+            Assert.IsTrue(lines.Any(line => line.StartsWith("Grid ")));
+            Assert.IsTrue(lines.Any(line => line.StartsWith("grid origin ")));
+            Assert.IsTrue(lines.Any(line => line.StartsWith("colliders that stop the player: ")));
+            Assert.AreEqual(result.Candidates.Count, lines.Count(line => line.StartsWith("#")));
+            StringAssert.StartsWith($"#{result.Candidates.Count - 1} ", lines[lines.Count - 1]);
+            Assert.IsFalse(lines.Any(line => line.StartsWith("the scene was changed")));
+        }
+
+        [Test]
+        public void AStaleOrInterruptedRunSaysSo()
+        {
+            var result = Result(out _);
+            result.Interrupted = true;
+            var lines = ProbeRunReport.Lines(result, null, default, true);
+
+            Assert.IsTrue(lines.Any(line => line.StartsWith("the scene was changed")));
+            Assert.IsTrue(lines.Any(line => line.StartsWith("the run was stopped part-way")));
+            Assert.IsFalse(lines.Any(line => line.StartsWith("asked for: ")));
+        }
+
+        [Test]
+        public void ARunByRoomsLeavesOutTheLastRoomsSpace()
+        {
+            var result = Result(out _);
+            result.Rooms = new List<ProbeRoomRun> { new ProbeRoomRun { Zone = "Area_A", Result = result.Candidates } };
+            var lines = ProbeRunReport.Lines(result, null);
+
+            Assert.IsFalse(lines.Any(line => line.StartsWith("grid origin ") || line.StartsWith("colliders that stop") || line.StartsWith("not enclosed: ")), string.Join("\n", lines));
+            Assert.AreEqual(result.Candidates.Count, lines.Count(line => line.StartsWith("#")));
+        }
+
+        [Test]
+        public void AnOpeningWithoutAWayThroughIsListedWithTheCollidersInIt()
+        {
+            var result = Result(out var scene);
+            var space = result.Analysis;
+            Assert.That(space.ShellPortals, Is.Not.Empty);
+            // The doorway between the two rooms is walked through: it is not reported.
+            Assert.That(space.Portals, Is.Not.Empty);
+            Assert.That(ProbeRunReport.BlockedOpenings(space, result.Colliders).Count, Is.LessThan(space.ShellPortals.Count));
+
+            // No way through any of them: each wall opening is reported, with what stands in it.
+            space.Portals.Clear();
+            var blocked = ProbeRunReport.BlockedOpenings(space, result.Colliders);
+            Assert.AreEqual(space.ShellPortals.Count, blocked.Count);
+            Assert.IsTrue(blocked.All(line => line.Contains(" ↔ ") && line.Contains("colliders in it: ")));
+            Assert.IsTrue(ProbeRunReport.Lines(result, null).Any(line => line.StartsWith("opening closed to the player: ")));
+            Assert.IsTrue(ProbeRunReport.BlockedOpenings(space, null).All(line => line.Contains("none (")));
+        }
+
+        [Test]
+        public void CollidersNearABoxAreNamedOnce()
+        {
+            var colliders = new ProbeColliderCapture.Result
+            {
+                Triangles = new[]
+                {
+                    new ProbeTriangle(new Vector3(0f, 0f, 0f), new Vector3(1f, 0f, 0f), new Vector3(0f, 1f, 0f), Vector3.forward, 0, false),
+                    new ProbeTriangle(new Vector3(1f, 0f, 0f), new Vector3(1f, 1f, 0f), new Vector3(0f, 1f, 0f), Vector3.forward, 0, false),
+                    new ProbeTriangle(new Vector3(9f, 0f, 0f), new Vector3(10f, 0f, 0f), new Vector3(9f, 1f, 0f), Vector3.forward, 1, false),
+                },
+                Names = new List<string> { "Door", "Far" },
+            };
+            var box = new Bounds(new Vector3(.5f, .5f, .2f), new Vector3(1f, 1f, .2f));
+
+            CollectionAssert.AreEqual(new[] { "Door" }, ProbeRunReport.CollidersNear(colliders, box, .3f, 6));
+            CollectionAssert.AreEqual(new[] { "Door", "Far" }, ProbeRunReport.CollidersNear(colliders, box, 20f, 6));
+            CollectionAssert.AreEqual(new[] { "Door" }, ProbeRunReport.CollidersNear(colliders, box, 20f, 1));
+            Assert.IsEmpty(ProbeRunReport.CollidersNear(null, box, 20f, 6));
+        }
+
+        [Test]
+        public void TheReportIsWrittenAsOneFilePerScene()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "MeshLabProbeReportTests-" + System.Guid.NewGuid().ToString("N"));
+            try
+            {
+                string first = ProbeRunReport.Write(folder, "Assets/A/B.unity", new[] { "one", "two" });
+                string second = ProbeRunReport.Write(folder, "Assets/A_B.unity", new[] { "three" });
+
+                Assert.AreNotEqual(first, second);
+                StringAssert.EndsWith(".txt", first);
+                CollectionAssert.AreEqual(new[] { "one", "two" }, File.ReadAllLines(first));
+                Assert.AreEqual(first, ProbeRunReport.Write(folder, "Assets/A/B.unity", new[] { "again" }));
+                CollectionAssert.AreEqual(new[] { "again" }, File.ReadAllLines(first));
+            }
+            finally
+            {
+                if (Directory.Exists(folder))
+                    Directory.Delete(folder, true);
+            }
+        }
+
+        private static ProbeRunResult Result(out ProbeTestGeometry scene)
+        {
+            scene = ProbeTestGeometry.Rooms(Matrix4x4.identity);
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f), ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var candidates = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None, out _);
+            return new ProbeRunResult
+            {
+                ScenePath = "Assets/Flat.unity", Zones = new[] { "Area_A" }, Analysis = space, Candidates = candidates, Sources = scene.Sources,
+                Colliders = new ProbeColliderCapture.Result { Triangles = scene.Triangles, Names = scene.Sources.Select(source => source.path).ToList() },
+            };
+        }
+    }
+}

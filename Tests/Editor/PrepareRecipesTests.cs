@@ -96,12 +96,13 @@ namespace SashaRX.UnityMeshLab.Tests
             var result = PrepareRunner.Preview(target, chain);
 
             Assert.AreSame(recipe, chain.Recipe);
-            CollectionAssert.AreEqual(new[] { ValidateStep.StepName, PresetStep.StepName, MaterialStep.StepName, ColliderStep.StepName, PrefabStep.StepName },
+            CollectionAssert.AreEqual(new[] { ValidateStep.StepName, FixStep.StepName, PresetStep.StepName, MaterialStep.StepName, ColliderStep.StepName, PrefabStep.StepName },
                 result.Steps.Select(s => s.Step.Name));
             Assert.IsNull(result.Steps[0].Skipped, "Validate checks a scene object");
-            StringAssert.Contains("prepare the FBX", result.Steps[1].Skipped, "the preset is the model's, not a scene object's");
-            Assert.AreEqual("off in the recipe 'Bench only'", result.Steps[2].Skipped, result.ToString());
-            Assert.IsNull(result.Steps[3].Skipped, "Colliders acts on a scene object");
+            StringAssert.Contains("not made from a model", result.Steps[1].Skipped, "there is no file to fix");
+            StringAssert.Contains("not made from a model", result.Steps[2].Skipped, "the preset is a model's: this object is made from none");
+            Assert.AreEqual("off in the recipe 'Bench only'", result.Steps[3].Skipped, result.ToString());
+            Assert.IsNull(result.Steps[4].Skipped, "Colliders acts on a scene object");
             StringAssert.Contains("Recipe 'Bench only': the name 'SM_Bench'", result.ToString());
             StringAssert.Contains("matches 'SM_*'", result.ToString());
         }
@@ -116,7 +117,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var result = PrepareRunner.Apply(target, chain);
 
             Assert.IsNull(chain.Recipe);
-            Assert.AreEqual(5, result.Steps.Count);
+            Assert.AreEqual(6, result.Steps.Count);
             Assert.IsTrue(result.Steps.All(s => s.Skipped == "no recipe matches 'Rock'"), result.ToString());
             Assert.IsFalse(result.Changes, result.ToString());
             StringAssert.Contains("No recipe: the name 'Rock'", result.ToString());
@@ -134,9 +135,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreSame(recipe, run.Recipe);
             Assert.AreEqual(chain.Match, run.Match);
             Assert.IsNotInstanceOf<SkippedStep>(run.Steps[0], "Validate runs");
-            Assert.AreEqual("off in the recipe 'Bench only'", ((SkippedStep)run.Steps[2]).Reason, "a step the recipe turns off keeps its reason");
-            Assert.AreEqual("off for this run", ((SkippedStep)run.Steps[3]).Reason);
-            Assert.IsInstanceOf<ColliderStep>(((SkippedStep)run.Steps[3]).Step);
+            Assert.AreEqual("off in the recipe 'Bench only'", ((SkippedStep)run.Steps[3]).Reason, "a step the recipe turns off keeps its reason");
+            Assert.AreEqual("off for this run", ((SkippedStep)run.Steps[4]).Reason);
+            Assert.IsInstanceOf<ColliderStep>(((SkippedStep)run.Steps[4]).Step);
             Assert.AreSame(chain, chain.Without(new string[0], "off for this run"), "nothing left out: the same chain");
         }
 
@@ -178,6 +179,84 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void Prefab_GivesASceneObjectThePrefabsNameAndMarksItStatic()
+        {
+            var root = Root("SM_Old Bench");
+            var child = new GameObject("Seat_LOD0");
+            child.transform.SetParent(root.transform, false);
+            // One flag makes isStatic true; Static is every flag.
+            UnityEditor.GameObjectUtility.SetStaticEditorFlags(child, UnityEditor.StaticEditorFlags.BatchingStatic);
+            var target = PrepareTarget.ForSceneObject(root);
+
+            var plan = PrepareRunner.Preview(target, new IPrepareStep[] { new PrefabStep(true) });
+            Assert.AreEqual("SM_Old Bench", root.name, "a preview changes nothing");
+            Assert.AreEqual(2, plan.Steps.Single().Report.Count(PrepareLevel.Changed), plan.ToString());
+
+            var result = PrepareRunner.Apply(target, new IPrepareStep[] { new PrefabStep(true) });
+
+            Assert.IsTrue(result.Applied, result.ToString());
+            Assert.AreEqual("Old_Bench", root.name, "no class prefix, spaces as underscores");
+            foreach (var go in new[] { root, child })
+                Assert.AreEqual(PrefabStep.AllStatic, UnityEditor.GameObjectUtility.GetStaticEditorFlags(go) & PrefabStep.AllStatic,
+                    $"{go.name}: every flag, on the whole hierarchy, a partly static object too");
+            Assert.AreNotEqual((UnityEditor.StaticEditorFlags)0, PrefabStep.AllStatic & UnityEditor.StaticEditorFlags.ContributeGI);
+            Assert.IsFalse(PrepareRunner.Apply(target, new IPrepareStep[] { new PrefabStep(true) }).Changes, "a second run changes nothing");
+        }
+
+        [Test]
+        public void Prefab_GivesEachLodGroupTheListedComponentsOnce()
+        {
+            var root = Root("Bench");
+            var plain = Root("Crate");
+            root.AddComponent<LODGroup>();
+            var names = new[] { typeof(PrepareTestSurface).FullName, "No.Such.Type" };
+
+            var result = PrepareRunner.Apply(PrepareTarget.ForSceneObject(root), new IPrepareStep[] { new PrefabStep(false, names) });
+
+            Assert.IsNotNull(root.GetComponent<PrepareTestSurface>(), result.ToString());
+            var missing = result.Steps.Single().Report.Lines.Single(l => l.level == PrepareLevel.Warning);
+            StringAssert.Contains("no component type 'No.Such.Type'", missing.message);
+            Assert.IsFalse(PrepareRunner.Apply(PrepareTarget.ForSceneObject(root), new IPrepareStep[] { new PrefabStep(false, names) }).Changes, "a second run adds nothing");
+            Assert.AreEqual(1, root.GetComponents<PrepareTestSurface>().Length);
+
+            Assert.IsFalse(PrepareRunner.Apply(PrepareTarget.ForSceneObject(plain), new IPrepareStep[] { new PrefabStep(false, names) }).Changes, "no LODs, no component");
+            Assert.IsNull(plain.GetComponent<PrepareTestSurface>());
+        }
+
+        [Test]
+        public void Prefab_LeavesTheStaticFlagsWhenTheRecipeDoesNotAsk()
+        {
+            var root = Root("Bench");
+
+            var result = PrepareRunner.Apply(PrepareTarget.ForSceneObject(root), new IPrepareStep[] { new PrefabStep() });
+
+            Assert.IsFalse(result.Changes, result.ToString());
+            Assert.IsFalse(root.isStatic);
+        }
+
+        [Test]
+        public void Settings_GiveARecipeFromBeforeFixTheStepOnce()
+        {
+            var settings = ScriptableObject.CreateInstance<MeshLabProjectSettings>();
+            owned.Add(settings);
+            var recipe = settings.recipes[0];
+            recipe.fix = false;                              // as a recipe saved before the field loads
+            recipe.fixLightmapClamp = 0f;
+            recipe.prefabStatic = false;
+            recipe.prefabLodComponents = false;
+
+            Assert.IsTrue(settings.MigrateRecipes());
+
+            Assert.IsTrue(recipe.fix, "Fix on, as in a new recipe");
+            Assert.AreEqual(FixStep.DefaultMaxClamp, recipe.fixLightmapClamp);
+            Assert.IsTrue(recipe.prefabStatic, "the Prefab step's Static on, as in a new recipe");
+            Assert.IsTrue(recipe.prefabLodComponents, "and its LOD components");
+            recipe.fix = false;
+            Assert.IsFalse(settings.MigrateRecipes(), "once only");
+            Assert.IsFalse(recipe.fix, "a later choice is kept");
+        }
+
+        [Test]
         public void Batch_ReadsItsArguments()
         {
             var options = PrepareBatch.Parse(new[] { "Unity", "-batchmode", "-PREPAREFOLDERS", "Assets/Art; Assets/Props/", "-preparePreview", "-prepareReport", "out.txt" });
@@ -201,10 +280,11 @@ namespace SashaRX.UnityMeshLab.Tests
             var steps = recipe.Steps();
 
             Assert.IsInstanceOf<ValidateStep>(steps[0]);
-            Assert.IsInstanceOf<PresetStep>(steps[1]);
-            Assert.IsInstanceOf<MaterialStep>(steps[2]);
-            Assert.AreEqual(1, ((ColliderStep)steps[3]).FallbackLod);
-            Assert.IsInstanceOf<PrefabStep>(steps[4]);
+            Assert.IsInstanceOf<FixStep>(steps[1]);
+            Assert.IsInstanceOf<PresetStep>(steps[2]);
+            Assert.IsInstanceOf<MaterialStep>(steps[3]);
+            Assert.AreEqual(1, ((ColliderStep)steps[4]).FallbackLod);
+            Assert.IsInstanceOf<PrefabStep>(steps[5]);
             Assert.IsInstanceOf<SkippedStep>(new PrepareRecipe { validate = false }.Steps()[0], "Validate can be turned off");
         }
     }

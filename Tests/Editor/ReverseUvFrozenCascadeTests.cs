@@ -188,6 +188,16 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void RepairedIslandLogListsTheIslandsLargestFirstAndCountsThoseLeftInPieces()
+        {
+            var line=ReverseUvTransfer.DescribeRepairedIslands("Wall_LOD1",1,7,new[] {(12,1,"12 faces: a"),(292,3,"292 faces: b")});
+            Assert.AreEqual("[ReverseUV] LOD1 'Wall_LOD1': 2 of 7 ordinary island(s) repaired whole, 1 left in pieces. "
+                +"Largest: 292 faces: b | 12 faces: a.",line);
+            var many=ReverseUvTransfer.DescribeRepairedIslands("Bed",2,20,Enumerable.Range(1,8).Select(i=>(i,1,"r"+i)));
+            StringAssert.EndsWith("0 left in pieces. Largest: r8 | r7 | r6 | r5 | r4 | r3 | 2 more.",many);
+        }
+
+        [Test]
         public void RelaxedWholeIslandFitStillRejectsSiblingOverlap()
         {
             var coarse=Quad();var a=Quad(.1f,.1f,.6f);var b=Quad(.2f,.2f,.6f);

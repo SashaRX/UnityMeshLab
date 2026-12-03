@@ -1,10 +1,12 @@
 // PrepareCollidersTests.cs — the Colliders prepare step on scene objects: a MeshCollider on
 // every collision node, the largest on the root when it sits at the root's placement, the
-// nodes' renderers removed, the LOD fallback, a root with a MeshCollider left alone, and the
-// surface each collider gets from its part's name, its materials or the model's name.
+// nodes' renderers removed, the LOD fallback, a root with a MeshCollider left alone, a hull
+// (_COL_Hull{N}) made a convex collider or a BoxCollider, and the surface each collider gets
+// from its part's name, its materials or the model's name.
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 
@@ -54,6 +56,38 @@ namespace SashaRX.UnityMeshLab.Tests
             return mesh;
         }
 
+        // A box along the axes, its centre off the mesh's origin.
+        Mesh Slab(string name, Vector3 center, Vector3 size)
+        {
+            var mesh = Box(name, 1);
+            mesh.vertices = mesh.vertices.Select(v => center + Vector3.Scale(v, size)).ToArray();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        Mesh Tetrahedron(string name)
+        {
+            var mesh = new Mesh
+            {
+                name = name,
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward },
+                triangles = new[] { 0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3 },
+            };
+            owned.Add(mesh);
+            return mesh;
+        }
+
+        static void AssertNear(Vector3 expected, Vector3 actual)
+            => Assert.Less(Vector3.Distance(expected, actual), 1e-5f, $"expected {expected:F5}, got {actual:F5}");
+
+        // The container a convex decomposition is written as: {key}_COL, its hulls under it.
+        static GameObject Hulls(GameObject root, string name)
+        {
+            var container = new GameObject(name);
+            container.transform.SetParent(root.transform, false);
+            return container;
+        }
+
         GameObject Root(string name)
         {
             var root = new GameObject(name);
@@ -92,13 +126,121 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Base_Concrete_COL", main.sharedMesh.name);
             Assert.IsFalse(main.convex);
             Assert.AreEqual(ColliderStep.DefaultCooking, main.cookingOptions);
-            Assert.IsNull(baseCol.GetComponent<MeshCollider>());
+            Assert.IsTrue(baseCol == null, "the node whose collider went to the root is removed");
             Assert.AreEqual("Seat_Wood_COL", seatCol.GetComponent<MeshCollider>().sharedMesh.name, "the others stay on their nodes");
-            foreach (var col in new[] { baseCol, seatCol })
-                Assert.IsTrue(col.GetComponent<MeshRenderer>() == null && col.GetComponent<MeshFilter>() == null, $"{col.name} keeps a renderer");
+            Assert.IsTrue(seatCol.GetComponent<MeshRenderer>() == null && seatCol.GetComponent<MeshFilter>() == null, "Seat_Wood_COL keeps a renderer");
             Assert.IsNotNull(root.transform.Find("Base_Concrete_LOD0").GetComponent<MeshRenderer>(), "render nodes keep theirs");
             Assert.AreEqual("Concrete", binding.bound["Bench"]);
             Assert.AreEqual("Wood", binding.bound["Seat_Wood_COL"]);
+        }
+
+        [Test]
+        public void Apply_MakesAHullAConvexColliderAndABoxHullABoxCollider()
+        {
+            var root = Root("Wall");
+            Node(root, "Wall_LOD0", Box("Wall", 2));
+            var hulls = Hulls(root, "Wall_COL");
+            var slab = Node(hulls, "Wall_COL_Hull0", Box("Wall_COL_Hull0", 2));
+            var wedge = Node(hulls, "Wall_COL_Hull1", Tetrahedron("Wall_COL_Hull1"));
+            var sill = Node(hulls, "Wall_COL_Hull2", Slab("Wall_COL_Hull2", new Vector3(0, 1.5f, .25f), new Vector3(2, .1f, .5f)));
+
+            var result = Apply(root, new ColliderStep());
+
+            Assert.IsTrue(result.Applied && result.Changes, result.ToString());
+            var main = root.GetComponent<BoxCollider>();
+            Assert.IsNotNull(main, "the largest hull is a box at the root's placement: " + result);
+            AssertNear(Vector3.zero, main.center);
+            AssertNear(Vector3.one * 2, main.size);
+            Assert.IsNull(root.GetComponent<MeshCollider>(), "one collider for the hull, not two");
+            Assert.IsTrue(slab == null, "the node whose collider went to the root is removed");
+            var convex = wedge.GetComponent<MeshCollider>();
+            Assert.IsTrue(convex.convex, "a hull collides as a convex shape");
+            Assert.AreEqual("Wall_COL_Hull1", convex.sharedMesh.name);
+            Assert.AreEqual(ColliderStep.DefaultCooking, convex.cookingOptions);
+            Assert.IsNull(wedge.GetComponent<BoxCollider>());
+            var box = sill.GetComponent<BoxCollider>();
+            Assert.IsNotNull(box, "a hull that is a box along its node's axes: " + result);
+            AssertNear(new Vector3(0, 1.5f, .25f), box.center);
+            AssertNear(new Vector3(2, .1f, .5f), box.size);
+            Assert.IsNull(sill.GetComponent<MeshCollider>());
+            Assert.IsTrue(sill.GetComponent<MeshFilter>() == null && wedge.GetComponent<MeshRenderer>() == null, "a collision node is not drawn");
+
+            var again = Apply(root, new ColliderStep());
+
+            Assert.IsFalse(again.Changes, again.ToString());
+            Assert.AreEqual(2, root.GetComponentsInChildren<BoxCollider>().Length);
+            Assert.AreEqual(1, root.GetComponentsInChildren<MeshCollider>().Length);
+            StringAssert.Contains("the root already has a BoxCollider", again.Steps.Single().Report.Lines.First(l => l.check == "Collider").message);
+        }
+
+        [Test]
+        public void Apply_GivesABoxHullItsSurfaceOnALaterRun()
+        {
+            var root = Root("Wall");
+            var hulls = Hulls(root, "Wall_COL");
+            Node(hulls, "Wall_Concrete_COL_Hull0", Box("Wall_Concrete_COL_Hull0", 2));
+            var sill = Node(hulls, "Sill_Wood_COL_Hull1", Slab("Sill_Wood_COL_Hull1", Vector3.up, new Vector3(1, .1f, 1)));
+            Apply(root, new ColliderStep());
+            var binding = new RecordingBinding();
+
+            Apply(root, new ColliderStep(binding));
+
+            Assert.AreEqual("Wood", binding.bound["Sill_Wood_COL_Hull1"], "a hull that collides as a box, its mesh gone, is still a collider of the model's");
+            Assert.AreEqual(1, sill.GetComponents<BoxCollider>().Length);
+        }
+
+        [Test]
+        public void Apply_KeepsABoxHullOffTheRootsPlacementAConvexMesh()
+        {
+            var root = Root("Wall");
+            var hulls = Hulls(root, "Wall_COL");
+            var moved = Node(hulls, "Wall_COL_Hull0", Box("Wall_COL_Hull0", 2), new Vector3(1, 0, 0));
+
+            var result = Apply(root, new ColliderStep());
+
+            Assert.IsNull(moved.GetComponent<BoxCollider>(), "its offset may yet be baked into its mesh, which a box would not follow: " + result);
+            Assert.IsTrue(moved.GetComponent<MeshCollider>().convex);
+            Assert.IsFalse(Apply(root, new ColliderStep()).Changes);
+        }
+
+        [Test]
+        public void Apply_MakesAHullsEarlierColliderConvex()
+        {
+            var root = Root("Wall");
+            var hulls = Hulls(root, "Wall_COL");
+            var hull = Node(hulls, "Wall_COL_Hull0", Tetrahedron("Wall_COL_Hull0"), Vector3.up);
+            var earlier = hull.AddComponent<MeshCollider>();
+            earlier.sharedMesh = hull.GetComponent<MeshFilter>().sharedMesh;
+            earlier.convex = false;
+
+            var result = Apply(root, new ColliderStep());
+
+            Assert.IsTrue(result.Changes, result.ToString());
+            Assert.AreSame(earlier, hull.GetComponent<MeshCollider>(), "the collider it has is kept");
+            Assert.IsTrue(earlier.convex);
+            Assert.AreEqual(1, hull.GetComponents<MeshCollider>().Length);
+            Assert.IsFalse(Apply(root, new ColliderStep()).Changes);
+        }
+
+        [Test]
+        public void Apply_LeavesAHullWithoutVolumeNonConvexAndSaysSo()
+        {
+            var root = Root("Wall");
+            var hulls = Hulls(root, "Wall_COL");
+            var sheet = new Mesh
+            {
+                name = "Wall_COL_Hull0",
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, new Vector3(1, 1, 0) },
+                triangles = new[] { 0, 2, 1, 1, 2, 3 },
+            };
+            owned.Add(sheet);
+            var hull = Node(hulls, "Wall_COL_Hull0", sheet, Vector3.up);
+
+            var result = Apply(root, new ColliderStep());
+
+            Assert.IsFalse(hull.GetComponent<MeshCollider>().convex, "no convex collider can be cooked from a sheet");
+            var warning = result.Steps.Single().Report.Lines.Single(l => l.check == "Collider" && l.level == PrepareLevel.Warning);
+            StringAssert.Contains("has no volume", warning.message);
         }
 
         [Test]
@@ -124,7 +266,21 @@ namespace SashaRX.UnityMeshLab.Tests
             Apply(root, new ColliderStep());
 
             Assert.AreEqual("Base_Concrete_COL", root.GetComponent<MeshCollider>().sharedMesh.name);
-            Assert.IsNull(baseCol.GetComponent<MeshCollider>(), "one collider for the mesh, not two");
+            Assert.IsTrue(baseCol == null, "one collider for the mesh, not two: the node is removed");
+        }
+
+        [Test]
+        public void Apply_KeepsTheMainNodeThatHoldsMoreThanItsCollision()
+        {
+            var root = Root("Bench");
+            var baseCol = Node(root, "Base_Concrete_COL", Box("Base_Concrete_COL", 2));
+            Node(baseCol, "Marker", Box("Marker", .1f));
+
+            var result = Apply(root, new ColliderStep());
+
+            Assert.AreEqual("Base_Concrete_COL", root.GetComponent<MeshCollider>().sharedMesh.name);
+            Assert.IsTrue(baseCol != null, "it has a child: " + result);
+            Assert.IsNull(baseCol.GetComponent<MeshRenderer>(), "a collision node is not drawn");
         }
 
         [Test]
@@ -174,18 +330,49 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void Apply_LeavesAModelWhoseRootHasAMeshColliderAsItIs()
+        public void Apply_KeepsTheRootsMeshColliderAndGivesTheOtherCollisionNodesTheirs()
         {
             var root = Root("TrashCan");
-            root.AddComponent<MeshCollider>().sharedMesh = Box("Own", 1);
+            var own = Box("Own", 4);
+            root.AddComponent<MeshCollider>().sharedMesh = own;
+            // Smaller than the root's and at its placement: it still stays on its node.
             var col = Node(root, "Can_Metal_COL", Box("Can_Metal_COL", 1));
+            var binding = new RecordingBinding();
 
-            var result = Apply(root, new ColliderStep(new RecordingBinding()));
+            var result = Apply(root, new ColliderStep(binding));
 
-            Assert.IsFalse(result.Changes);
-            Assert.IsNotNull(col.GetComponent<MeshRenderer>());
-            Assert.IsNull(col.GetComponent<MeshCollider>());
-            StringAssert.Contains("left as it is", result.Steps.Single().Report.Lines.Single().message);
+            Assert.IsTrue(result.Applied && result.Changes, result.ToString());
+            Assert.AreSame(own, root.GetComponent<MeshCollider>().sharedMesh, "the root's collider stays the main one");
+            Assert.AreEqual(1, root.GetComponents<MeshCollider>().Length);
+            Assert.AreEqual("Can_Metal_COL", col.GetComponent<MeshCollider>().sharedMesh.name, "a node added since collides on its node");
+            Assert.IsNull(col.GetComponent<MeshRenderer>());
+            Assert.AreEqual("Metal", binding.bound["Can_Metal_COL"]);
+            StringAssert.Contains("stays the main collider", result.Steps.Single().Report.Lines.First(l => l.check == "Collider" && l.level == PrepareLevel.Unchanged).message);
+            Assert.IsFalse(Apply(root, new ColliderStep(binding)).Changes, "a second run changes nothing");
+        }
+
+        [Test]
+        public void Apply_GivesARootThatHasItsMeshColliderItsSurface()
+        {
+            var concrete = ScriptableObject.CreateInstance<PrepareTestSurfaceData>();
+            concrete.name = "Concrete";
+            owned.Add(concrete);
+            var settings = new SurfaceBindingSettings
+            {
+                componentType = typeof(PrepareTestSurface).FullName, field = "_material", dataType = nameof(PrepareTestSurfaceData),
+            };
+            var binding = new ComponentSurfaceBinding(settings, (type, name, near) => name == "Concrete" ? concrete : null);
+            var root = Root("Column");
+            root.AddComponent<MeshCollider>().sharedMesh = Box("Column_Concrete_COL", 1);
+            var col = Node(root, "Column_Concrete_COL", Box("Other", 1));
+
+            var result = Apply(root, new ColliderStep(binding));
+
+            Assert.IsTrue(result.Applied && result.Changes, result.ToString());
+            Assert.AreSame(concrete, root.GetComponent<PrepareTestSurface>().Material, "from the name of the root collider's mesh");
+            Assert.IsNotNull(col.GetComponent<MeshRenderer>(), "the nodes stay as they are");
+            Assert.AreEqual(1, root.GetComponentsInChildren<MeshCollider>().Length);
+            Assert.IsFalse(Apply(root, new ColliderStep(binding)).Changes, "a second run changes nothing");
         }
 
         [Test]
@@ -229,6 +416,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Wood", SurfaceBinding.Resolve("Seat_COL", new[] { "M_Building_Atlas_01", "M_Wood_Oak" }, "SM_Glass", words).surface);
             Assert.AreEqual("Glass", SurfaceBinding.Resolve("Seat_COL", new[] { "M_Atlas" }, "SM_Glass_Door", words).surface);
             Assert.IsNull(SurfaceBinding.Resolve("Seat_COL", null, "Bench", words).surface);
+            Assert.AreEqual("Wood", SurfaceBinding.Resolve("Seat_COL", new[] { "M_Wood", "M_Metal" }, "Bench", words).surface,
+                "a node of several materials gets one surface: the first one a material names");
+            Assert.AreEqual("Metal", SurfaceBinding.Resolve("Seat_COL", new[] { "M_Metal", "M_Wood" }, "Bench", words).surface);
         }
 
         [Test]
@@ -308,6 +498,127 @@ namespace SashaRX.UnityMeshLab.Tests
                 componentType = nameof(PrepareTestSurface), field = "_missing", dataType = nameof(PrepareTestSurfaceData),
             };
             StringAssert.Contains("no serialized field", new ComponentSurfaceBinding(wrongField).Unavailable);
+        }
+
+        PrepareTestSurfaceData Surface(string name)
+        {
+            var asset = ScriptableObject.CreateInstance<PrepareTestSurfaceData>();
+            asset.name = name;
+            owned.Add(asset);
+            return asset;
+        }
+
+        Material RenderMaterial(string name)
+        {
+            var material = new Material(Shader.Find("Standard")) { name = name };
+            owned.Add(material);
+            return material;
+        }
+
+        static SurfaceBindingSettings BindingSettings() => new SurfaceBindingSettings
+        {
+            componentType = typeof(PrepareTestSurface).FullName,
+            field = "_material",
+            dataType = typeof(PrepareTestSurfaceData).FullName,
+        };
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ComponentBinding_ReadsTheCollisionNodesOwnMaterialBeforeItsRendererGoes(bool onRoot)
+        {
+            var wood = Surface("Wood");
+            var root = Root("Bench");
+            var node = Node(root, "Seat_COL", Box("Seat_COL", 1), onRoot ? Vector3.zero : Vector3.up, RenderMaterial("M_Wood_Oak"));
+            var host = onRoot ? root : node;
+            var binding = new ComponentSurfaceBinding(BindingSettings(), (type, name, near) => name == "Wood" ? wood : null);
+            var step = new ColliderStep(binding);
+
+            var preview = PrepareRunner.Preview(PrepareTarget.ForSceneObject(root), new[] { step });
+
+            Assert.IsNull(host.GetComponent<PrepareTestSurface>(), "Preview adds no component");
+            Assert.IsNotNull(node.GetComponent<MeshRenderer>());
+            var planned = preview.Steps.Single().Report.Lines.Single(l => l.check == ComponentSurfaceBinding.Check);
+            Assert.AreEqual(PrepareLevel.Changed, planned.level, preview.ToString());
+
+            var applied = Apply(root, step);
+
+            Assert.AreSame(wood, host.GetComponent<PrepareTestSurface>()?.Material, applied.ToString());
+            // On the root, the emptied node is removed whole; off it, the node stays without its renderer.
+            if (onRoot) Assert.IsTrue(node == null, "the node the root collides for is removed");
+            else Assert.IsNull(node.GetComponent<MeshRenderer>());
+            Assert.AreEqual(planned.message, applied.Steps.Single().Report.Lines.Single(l => l.check == ComponentSurfaceBinding.Check).message);
+            Assert.IsFalse(Apply(root, step).Changes, "a bound collider is stable on a second Apply");
+            Assert.AreEqual(1, host.GetComponents<PrepareTestSurface>().Length);
+        }
+
+        [TestCase("Seat_COL", "M_Wood_Oak", "Wood")]
+        [TestCase("Seat_COL", "M_Atlas", "Metal")]
+        [TestCase("Seat_Glass_COL", "M_Wood_Oak", "Glass")]
+        public void ComponentBinding_ReadsTheNameThenTheNodesOwnMaterialsThenItsRenderParts(string part, string ownMaterial, string expected)
+        {
+            var asset = Surface(expected);
+            var root = Root("Bench");
+            var node = Node(root, part, Box(part, 1), Vector3.up, RenderMaterial(ownMaterial));
+            Node(root, MeshNaming.GroupKey(part) + "_LOD0", Box("Render", 1), Vector3.up, RenderMaterial("M_Metal"));
+            var binding = new ComponentSurfaceBinding(BindingSettings(), (type, name, near) => name == expected ? asset : null);
+
+            var result = Apply(root, new ColliderStep(binding));
+
+            Assert.AreSame(asset, node.GetComponent<PrepareTestSurface>()?.Material, result.ToString());
+        }
+
+        [Test]
+        public void ComponentBinding_KeepsADifferentSurfaceAlreadySetWithoutLookingAnAssetUp()
+        {
+            var original = Surface("CustomSurface");
+            var root = Root("Bench");
+            var node = Node(root, "Seat_Wood_COL", Box("Seat_Wood_COL", 1), Vector3.up);
+            var component = node.AddComponent<PrepareTestSurface>();
+            using (var serialized = new SerializedObject(component))
+            {
+                serialized.FindProperty("_material").objectReferenceValue = original;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+            int lookups = 0;
+            var binding = new ComponentSurfaceBinding(BindingSettings(), (type, name, near) => { lookups++; return null; });
+
+            Apply(root, new ColliderStep(binding));
+            var again = Apply(root, new ColliderStep(binding));
+
+            Assert.AreSame(original, component.Material);
+            Assert.AreEqual(0, lookups, "a surface set by hand stays even when the one its name says has no asset");
+            Assert.AreEqual(1, node.GetComponents<PrepareTestSurface>().Length);
+            Assert.IsFalse(again.Changes, again.ToString());
+        }
+
+        [Test]
+        public void ComponentBinding_WithoutTheAssetAddsNoComponentAndBindsOnceItExists()
+        {
+            var root = Root("Bench");
+            var node = Node(root, "Seat_Wood_COL", Box("Seat_Wood_COL", 1), Vector3.up);
+            PrepareTestSurfaceData available = null;
+            var binding = new ComponentSurfaceBinding(BindingSettings(), (type, name, near) => available);
+
+            var first = Apply(root, new ColliderStep(binding));
+
+            Assert.IsNull(node.GetComponent<PrepareTestSurface>());
+            Assert.IsNotNull(node.GetComponent<MeshCollider>());
+            Assert.IsTrue(first.Steps.Single().Report.Lines.Any(l => l.check == ComponentSurfaceBinding.Check && l.level == PrepareLevel.Warning));
+            available = Surface("Wood");
+            Apply(root, new ColliderStep(binding));
+
+            Assert.AreSame(available, node.GetComponent<PrepareTestSurface>()?.Material);
+            Assert.AreEqual(1, node.GetComponents<MeshCollider>().Length);
+            Assert.IsFalse(Apply(root, new ColliderStep(binding)).Changes);
+        }
+
+        [Test]
+        public void ComponentBinding_RefusesAnAssetTypeTheFieldDoesNotTake()
+        {
+            var settings = BindingSettings();
+            settings.dataType = typeof(Material).FullName;
+
+            StringAssert.Contains("does not take", new ComponentSurfaceBinding(settings).Unavailable);
         }
     }
 }

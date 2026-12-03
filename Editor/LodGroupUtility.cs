@@ -166,6 +166,45 @@ namespace SashaRX.UnityMeshLab
             lods[0] = new LOD(0.5f, lods[0].renderers);
         }
 
+        /// <summary>
+        /// The transition heights after <paramref name="added"/> levels are appended to a
+        /// LODGroup. A LODGroup's last height is where the model is culled, so the last
+        /// appended level takes <paramref name="cull"/>, the group's last height before the
+        /// run; left at half the level before it, the model disappeared at that size (0.5 /
+        /// 0.25 / 0.125: gone under an eighth of the screen). The level that was last becomes
+        /// a switch between levels: at least half the height before it, or the new level
+        /// shows only below the old cull. Levels in between halve. A single existing level is
+        /// taken as given (<see cref="NormalizeSingleLodTransitionForGeneration"/> sets it).
+        /// </summary>
+        internal static float[] AppendedTransitions(float[] existing, float cull, int added)
+        {
+            int count = existing.Length;
+            var heights = new float[count + Mathf.Max(0, added)];
+            System.Array.Copy(existing, heights, count);
+            if (added <= 0) return heights;
+            if (count > 1) heights[count - 1] = Mathf.Max(existing[count - 1], existing[count - 2] * 0.5f);
+            for (int i = count; i < heights.Length; i++)
+                heights[i] = i == 0 ? 0.5f : heights[i - 1] * 0.5f;
+            if (count > 0 && cull > 0) heights[heights.Length - 1] = Mathf.Min(heights[heights.Length - 1], cull);
+            return heights;
+        }
+
+        /// <summary>
+        /// The transition heights of the levels kept when others are removed. When the last
+        /// level goes, the last one kept takes its height: that was where the model is
+        /// culled, and the kept level's own height was only a switch to the level removed.
+        /// </summary>
+        internal static float[] TransitionsAfterRemoval(float[] heights, bool[] kept)
+        {
+            var remaining = new List<float>();
+            for (int i = 0; i < heights.Length; i++)
+                if (kept[i]) remaining.Add(heights[i]);
+            int last = heights.Length - 1;
+            if (remaining.Count > 0 && last >= 0 && !kept[last])
+                remaining[remaining.Count - 1] = Mathf.Min(remaining[remaining.Count - 1], heights[last]);
+            return remaining.ToArray();
+        }
+
         internal static LODGroup CreateLodGroupFromRenderers(GameObject root)
             => LodHierarchy.CreateFromRenderers(root, 0.01f, requireRenderers: true, out _);
 
@@ -294,13 +333,22 @@ namespace SashaRX.UnityMeshLab
             foreach (var go in ctx.GeneratedLodObjects)
                 if (go != null) generatedSet.Add(go);
             if (generatedSet.Count == 0) return;
-            var cleanedLods = new List<LOD>();
-            foreach (var lod in ctx.LodGroup.GetLODs())
+            var lods = ctx.LodGroup.GetLODs();
+            var heights = new float[lods.Length];
+            var kept = new bool[lods.Length];
+            var remaining = new List<Renderer>[lods.Length];
+            for (int i = 0; i < lods.Length; i++)
             {
-                var remaining = RemainingLodRenderers(lod, generatedSet);
-                if (remaining.Count > 0)
-                    cleanedLods.Add(new LOD(lod.screenRelativeTransitionHeight, remaining.ToArray()) { fadeTransitionWidth = lod.fadeTransitionWidth });
+                heights[i] = lods[i].screenRelativeTransitionHeight;
+                remaining[i] = RemainingLodRenderers(lods[i], generatedSet);
+                kept[i] = remaining[i].Count > 0;
             }
+            // The last level's height is where the model is culled: it stays with the group.
+            var keptHeights = TransitionsAfterRemoval(heights, kept);
+            var cleanedLods = new List<LOD>();
+            for (int i = 0; i < lods.Length; i++)
+                if (kept[i])
+                    cleanedLods.Add(new LOD(keptHeights[cleanedLods.Count], remaining[i].ToArray()) { fadeTransitionWidth = lods[i].fadeTransitionWidth });
             Undo.RecordObject(ctx.LodGroup, "Clear Generated LODs");
             ctx.LodGroup.SetLODs(cleanedLods.ToArray());
             if (PrefabUtility.IsPartOfPrefabInstance(ctx.LodGroup))

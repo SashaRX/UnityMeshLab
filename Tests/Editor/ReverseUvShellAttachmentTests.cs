@@ -246,6 +246,56 @@ namespace SashaRX.UnityMeshLab.Tests
             var reference=Reference().Concat(new[] {Vector2.zero,Vector2.right,Vector2.up}).ToArray();
             Assert.AreSame(before,Run(points,reference,before,out int count));Assert.AreEqual(0,count);
         }
+        static ReverseUvShellRepairTrace Traced(Vector3[] points,Vector2[] reference,Vector2[] before,out int count,
+            long budget=2000000,bool withScope=true)
+        {
+            var frames=Enumerable.Range(0,points.Length/3).Select(f=>TransferUvQuality.WorldFrame(points[f*3],points[f*3+1],points[f*3+2],Matrix4x4.identity)).ToArray();
+            var trace=new ReverseUvShellRepairTrace();
+            ReverseUvTransfer.AttachPreparedShells(points,reference,before,frames,
+                new ReverseUvTransfer.Options {comparisonBudget=budget,repairTrace=trace},default,out count,
+                withScope?DetachedScope(points,reference,default):null);
+            return trace;
+        }
+        [Test] public void TraceCountsAJoinAndForgetsThePassesBeforeIt()
+        {
+            var trace=Traced(Points,Reference(),Current(),out int count);
+            Assert.AreEqual(1,count);Assert.AreEqual(1,trace.joined);
+            Assert.IsNull(trace.Refusals(),"One piece is left: no seam stayed open.");
+        }
+        [Test] public void TraceNamesWhyAnOpenSeamWasNotJoined()
+        {
+            var seam=Reference();seam[6]+=Vector2.one;
+            var trace=Traced(Points,seam,Current(),out int count);
+            Assert.AreEqual(0,count);Assert.AreEqual(0,trace.joined);
+            Assert.AreEqual("1 × "+ReverseUvShellRepairTrace.OrdinarySeam,trace.Refusals());
+            var sharp=(Vector3[])Points.Clone();sharp[7]=new Vector3(1,0,1);
+            Assert.AreEqual("1 × "+ReverseUvShellRepairTrace.NormalLimit,Traced(sharp,Reference(),Current(),out _).Refusals());
+            var blocked=Current();blocked[7]=new Vector2(10,10);
+            Assert.AreEqual("1 × "+ReverseUvShellRepairTrace.Overlap,Traced(Points,Reference(),blocked,out _).Refusals());
+            Assert.AreEqual("1 × "+ReverseUvShellRepairTrace.Budget,Traced(Points,Reference(),Current(),out _,0).Refusals());
+            Assert.AreEqual("1 × "+ReverseUvShellRepairTrace.NoReference,Traced(Points,Reference(),Current(),out _,withScope:false).Refusals());
+        }
+        [Test] public void TraceDescribesTheRepairAndThePiecesItLeft()
+        {
+            var trace=new ReverseUvShellRepairTrace();
+            trace.Keep(ReverseUvShellRepairTrace.Native,5);trace.joined=2;
+            trace.Refuse(ReverseUvShellRepairTrace.NormalLimit);
+            trace.Refuse(ReverseUvShellRepairTrace.Overlap);trace.Refuse(ReverseUvShellRepairTrace.Overlap);
+            Assert.AreEqual("292 faces (1 face over anisotropy 4, worst 113): native charts, 5 pieces, 2 joined, left in 3 pieces of 253 + 37 + 2 faces; "
+                +"open seam edges: 2 × "+ReverseUvShellRepairTrace.Overlap+", 1 × "+ReverseUvShellRepairTrace.NormalLimit,
+                trace.Describe(292,ReverseUvTransfer.DescribeShellDefect(1,113,4,0,0,0),new[] {2,253,37}));
+            StringAssert.EndsWith("left in 8 pieces of 8 + 7 + 6 + 5 + 4 + 3 + 2 smaller faces",
+                new ReverseUvShellRepairTrace().Describe(36,"d",Enumerable.Range(1,8)));
+            trace.KeepRim();
+            Assert.AreEqual("12 faces (3 overlapping face pairs, 2 collapsed, 1 invalid): rim rebuilt",
+                trace.Describe(12,ReverseUvTransfer.DescribeShellDefect(0,0,4,3,2,1),new[] {12}));
+            Assert.AreEqual("overlap scan incomplete",ReverseUvTransfer.DescribeShellDefect(0,0,4,-1,0,0));
+        }
+        [Test] public void ShellPiecesCountsFacesJoinedAcrossWholeUvEdges()
+        {
+            CollectionAssert.AreEquivalent(new[] {2,1},ReverseUvTransfer.ShellPieces(Points,Current()));
+            CollectionAssert.AreEqual(new[] {3},ReverseUvTransfer.ShellPieces(Points,Reference()));
+        }
         [Test] public void BudgetExhaustionPublishesNoPartialMerge()
         {
             var before=Current();Assert.AreSame(before,Run(Points,Reference(),before,out int count,0));Assert.AreEqual(0,count);

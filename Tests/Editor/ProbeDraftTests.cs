@@ -1,0 +1,513 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    public sealed class ProbeDraftTests
+    {
+        private readonly List<Object> _created = new List<Object>();
+        private string _folder;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _folder = Path.Combine(Path.GetTempPath(), "MeshLabProbeDraft_" + System.Guid.NewGuid().ToString("N"));
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            foreach (var created in _created.Where(created => created != null))
+                Object.DestroyImmediate(created);
+            _created.Clear();
+            if (Directory.Exists(_folder))
+                Directory.Delete(_folder, true);
+        }
+
+        [Test]
+        public void TheDraftRemembersTheCalculationItTookUntilItIsClearedOrLoadedFromAGroup()
+        {
+            var draft = Draft();
+            Assert.IsTrue(string.IsNullOrEmpty(draft.takenResultId));
+            draft.TakeResult(new[] { At(0f), At(1f) }, resultId: "result A");
+            Assert.AreEqual("result A", draft.takenResultId);
+
+            var group = new GameObject("Group_TakenTest").AddComponent<LightProbeGroup>();
+            _created.Add(group.gameObject);
+            group.probePositions = new[] { Vector3.zero, Vector3.one };
+            draft.Import(group);
+            Assert.IsTrue(string.IsNullOrEmpty(draft.takenResultId), "Loaded from a group: no calculation's probes");
+
+            draft.TakeResult(new[] { At(0f) }, resultId: "result B");
+            draft.Clear();
+            Assert.IsTrue(string.IsNullOrEmpty(draft.takenResultId));
+        }
+
+        [Test]
+        public void ARecalculationReplacesOnlyUntouchedGeneratedProbes()
+        {
+            var draft = Draft();
+            Assert.AreEqual(4, draft.TakeResult(new[] { At(0f), At(1f), At(2f), At(3f) }));
+
+            draft.Move(new[] { 1 }, new Vector3(0f, 0f, 5f));
+            draft.TogglePin(new[] { 2 });
+            int added = draft.Add(new Vector3(9f, 0f, 0f), "Area_A");
+            draft.Delete(new[] { 3 });
+
+            // The same places again and one new: 0 is replaced, 1 stays moved, 2 stays pinned, 3 stays empty, 4 comes in.
+            Assert.AreEqual(2, draft.TakeResult(new[] { At(0f), At(1f), At(2f), At(3f), At(4f) }));
+
+            Assert.AreEqual(5, draft.probes.Count);
+            Assert.AreEqual(1, draft.Count(ProbeDraftOrigin.Moved));
+            Assert.AreEqual(1, draft.Count(ProbeDraftOrigin.Added));
+            Assert.AreEqual(3, draft.Count(ProbeDraftOrigin.Generated));
+            Assert.AreEqual(new Vector3(1f, 0f, 5f), draft.probes.Single(probe => probe.origin == ProbeDraftOrigin.Moved).position);
+            Assert.IsTrue(draft.probes.Single(probe => probe.position == new Vector3(2f, 0f, 0f)).pinned);
+            Assert.IsFalse(draft.probes.Any(probe => probe.position == new Vector3(3f, 0f, 0f)));
+            Assert.IsTrue(draft.probes.Any(probe => probe.position == new Vector3(4f, 0f, 0f)));
+            Assert.IsTrue(draft.probes.Any(probe => probe.position == new Vector3(9f, 0f, 0f) && probe.pinned));
+            Assert.AreEqual(4, added);
+        }
+
+        [Test]
+        public void TheRoomsAndTheOpenSpaceReplaceOnlyTheirOwnProbes()
+        {
+            var draft = Draft();
+            ProbeCandidate Open(float x) => new ProbeCandidate { position = new Vector3(x, 0f, 50f), purpose = ProbeCandidatePurpose.OutdoorLow };
+            draft.TakeResult(new[] { At(0f), At(1f) });
+            Assert.AreEqual(2, draft.TakeResult(new[] { Open(0f), Open(8f) }, true));
+            Assert.AreEqual(4, draft.probes.Count);
+
+            // A new lattice leaves the rooms' probes, a new calculation of the rooms leaves the lattice.
+            Assert.AreEqual(1, draft.TakeResult(new[] { Open(16f) }, true));
+            Assert.AreEqual(3, draft.probes.Count);
+            Assert.AreEqual(1, draft.TakeResult(new[] { At(5f) }));
+            Assert.AreEqual(2, draft.probes.Count);
+            Assert.IsTrue(draft.probes.Any(probe => probe.position == new Vector3(16f, 0f, 50f)));
+            Assert.IsTrue(draft.probes.Any(probe => probe.position == new Vector3(5f, 0f, 0f)));
+        }
+
+        [Test]
+        public void MovingThenClosingOneWindowRefreshesItsOuterFaceAndKeepsTheNeighbour()
+        {
+            var draft = Draft();
+            var both = new[] { "Area_A", "Area_B" };
+            var justA = new[] { "Area_A" };
+            var boxA = ("Area_A", new Bounds(new Vector3(2f, 1.35f, 1.5f), new Vector3(4.4f, 3.1f, 3.4f)));
+            var boxB = ("Area_B", new Bounds(new Vector3(2f, 1.35f, 4.8f), new Vector3(4.4f, 3.1f, 3.2f)));
+            draft.TakeResult(Calculate(true, 1f, both), rooms: new[] { boxA, boxB });
+            var oldA = OuterFace().Where(probe => probe.position.z < 0f).Select(probe => probe.position).ToList();
+            var neighbour = NeighbourSnapshot();
+            Assert.IsNotEmpty(oldA);
+            Assert.IsTrue(OuterFace().Any(InB));
+
+            var moved = Calculate(true, 2.25f, justA);
+            var newA = moved.Where(probe => ProbeCandidateGenerator.IsOutside(probe.purpose) && probe.position.z < 0f)
+                .Select(probe => probe.position).ToList();
+            Assert.IsNotEmpty(newA);
+            Assert.IsFalse(newA.Any(point => oldA.Any(old => Vector3.Distance(old, point) < ProbeDraft.SameSpot)));
+            draft.TakeResult(moved, rooms: new[] { boxA });
+            var takenA = OuterFace().Where(probe => probe.position.z < 0f).Select(probe => probe.position).ToList();
+            TestContext.WriteLine($"A outer face: {oldA.Count} original, {newA.Count} requested, {takenA.Count} in draft, {oldA.Intersect(takenA).Count()} stale. B: {neighbour.Length} probes.");
+            CollectionAssert.AreEquivalent(newA, takenA);
+            CollectionAssert.AreEquivalent(neighbour, NeighbourSnapshot());
+
+            draft.TakeResult(Calculate(false, 0f, justA), rooms: new[] { boxA });
+            Assert.IsFalse(OuterFace().Any(probe => probe.position.z < 0f));
+            CollectionAssert.AreEquivalent(neighbour, NeighbourSnapshot());
+            Assert.IsTrue(OuterFace().All(probe => string.IsNullOrEmpty(probe.zone)));
+            TestContext.WriteLine($"After closing A: 0 outer-face probes in A, {draft.probes.Count(InB)} probes in B.");
+
+            IEnumerable<ProbeDraftEntry> OuterFace() => draft.probes.Where(probe => ProbeCandidateGenerator.IsOutside(probe.purpose));
+            string[] NeighbourSnapshot() => draft.probes.Where(InB).Select(probe => JsonUtility.ToJson(probe)).ToArray();
+            bool InB(ProbeDraftEntry probe) => probe.zone == "Area_B" || probe.position.z > 6.4f;
+
+            List<ProbeCandidate> Calculate(bool window, float jamb, string[] rooms)
+            {
+                var scene = ProbeTestGeometry.Rooms(Matrix4x4.identity, window: window, windowX: jamb, neighbourWindow: true);
+                var token = System.Threading.CancellationToken.None;
+                var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, rooms, scene.WorldBounds(.3f), ProbeSpaceSettings.Prone(), token);
+                var settings = new ProbeCandidateSettings();
+                var candidates = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, settings, token, out var geometry);
+                ProbeLayout.Run(space, geometry, scene.Sources, candidates, settings, new ProbeLayoutSettings(), Lightmapping.Tetrahedralize);
+                return candidates.Where(probe => probe.status == ProbeCandidateStatus.Accepted).ToList();
+            }
+        }
+
+        [Test]
+        public void TakingOuterFacesPreservesEditsDeletedSpotsAndOpenSpace()
+        {
+            var draft = Draft();
+            draft.probes.Add(new ProbeDraftEntry { position = Vector3.left, purpose = ProbeCandidatePurpose.Manual, origin = ProbeDraftOrigin.Imported });
+            draft.TakeResult(new[] { Outside(1f), Outside(2f), Outside(3f), Outside(4f), Outside(10f, "B") });
+            draft.TogglePin(new[] { 1 });
+            draft.Move(new[] { 2 }, Vector3.up);
+            draft.Delete(new[] { 3 });
+            draft.Add(Vector3.zero, null);
+            draft.TakeResult(new[] { new ProbeCandidate { position = Vector3.forward, purpose = ProbeCandidatePurpose.OutdoorLow } }, openSpace: true);
+            var kept = draft.probes.Where(probe => probe.position.x != 4f).ToArray();
+
+            int taken = draft.TakeResult(new[] { Outside(1f), Outside(2f), Outside(3f), Outside(5f), Outside(11f, "B") }, rooms: new[] { Room("A", 2f) });
+            Assert.AreEqual(1, taken);
+            CollectionAssert.IsSubsetOf(kept, draft.probes);
+            Assert.AreEqual(kept.Length + 1, draft.probes.Count);
+            Assert.IsTrue(draft.probes.Any(probe => probe.position.x == 5f));
+            Assert.AreEqual(ProbeDraftOrigin.Moved, draft.probes.Single(probe => probe.position.y == 1f).origin);
+            Assert.IsTrue(draft.probes.Single(probe => probe.position.x == 1f).pinned);
+            draft.TakeResult(System.Array.Empty<ProbeCandidate>(), rooms: new[] { Room("A", 2f) });
+            CollectionAssert.AreEquivalent(kept, draft.probes);
+        }
+
+        [Test]
+        public void AssembledOuterFaceOwnershipSurvivesSavingUndoAndRedo()
+        {
+            var draft = Track(ProbeDraft.Create("Assets/TwoRooms.unity"));
+            var assembled = ProbeAssembly.Merge(new (string, IReadOnlyList<ProbeCandidate>)[]
+            {
+                ("A", new[] { Outside(1f) }), ("B", new[] { Outside(9f, "B") }),
+            }, out _);
+            draft.TakeResult(assembled, resultId: "first", rooms: new[] { Room("A", 2f), Room("B", 9f) });
+            draft.Save(_folder);
+            var loaded = Track(ProbeDraft.Load(_folder, draft.scenePath));
+            AssertState(1f, "first");
+
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(loaded, "Take room A");
+            loaded.TakeResult(new[] { Outside(2f) }, resultId: "second", rooms: new[] { Room("A", 2f) });
+            Undo.FlushUndoRecordObjects();
+            AssertState(2f, "second");
+            Undo.PerformUndo();
+            AssertState(1f, "first");
+            Undo.PerformRedo();
+            AssertState(2f, "second");
+
+            void AssertState(float a, string id)
+            {
+                Assert.AreEqual(id, loaded.takenResultId);
+                CollectionAssert.AreEquivalent(new[] { ("A", a), ("B", 9f) }, loaded.probes.Select(probe => (probe.sourceRoom, probe.position.x)));
+                Assert.IsTrue(loaded.probes.All(probe => string.IsNullOrEmpty(probe.zone)));
+            }
+        }
+
+        [TestCase("Glazed window", "sill")]
+        [TestCase("Glazed door", "bottom")]
+        [TestCase("Window to the outside or into a part of the scene that is switched off", "lintel")]
+        [TestCase("Opening to the outside or into a part of the scene that is switched off", "bottom")]
+        public void LegacyOuterFacesWithKnownOwnersMigrateAndUnknownOwnersStay(string prefix, string jamb)
+        {
+            const string scene = "Assets/LegacyWindows.unity";
+            const string room = "Area_A (West)";
+            string path = ProbeDraft.PathFor(_folder, scene);
+            Directory.CreateDirectory(_folder);
+            string Entry(int x, string reason) =>
+                $"{{\"position\":{{\"x\":{x}}},\"purpose\":{(int)ProbeCandidatePurpose.WindowOutsideHigh},\"reason\":\"{reason}\"}}";
+            var entries = new[] { Entry(1, $"{prefix} ({room}), 1,00×2,00 m: jamb, {jamb}, the outer face"),
+                Entry(7, $"{prefix} (B), 1.00×2.00 m: jamb, {jamb}, the outer face"), Entry(9, "unknown") };
+            File.WriteAllText(path, "{\"probes\":[" + string.Join(",", entries) + "],\"deleted\":[]}");
+            var loaded = Track(ProbeDraft.Load(_folder, scene));
+            Assert.AreEqual(1, loaded.TakeResult(new[] { Outside(3f, room) }, rooms: new[] { Room(room, 2f) }));
+            CollectionAssert.AreEquivalent(new[] { 3f, 7f, 9f }, loaded.probes.Select(probe => probe.position.x));
+            Assert.AreEqual("B", loaded.probes.Single(probe => probe.position.x == 7f).sourceRoom);
+            Assert.IsTrue(string.IsNullOrEmpty(loaded.probes.Single(probe => probe.position.x == 9f).sourceRoom));
+        }
+
+        [Test]
+        public void LegacyDeepRevealUsesTheOriginalJambOfAMovedProbe()
+        {
+            var draft = Track(ProbeDraft.Create("Assets/TwoHalls.unity"));
+            const string jamb = "Glazed door (Hall), 1.00×2.00 m: jamb, bottom";
+            draft.TakeResult(new[]
+            {
+                new ProbeCandidate { position = Vector3.right * 3.9f, zone = "Hall", purpose = ProbeCandidatePurpose.WindowLow, reason = jamb },
+                new ProbeCandidate { position = Vector3.right * 5f, purpose = ProbeCandidatePurpose.WindowOutsideLow, reason = jamb + ", the outer face" },
+            });
+            draft.Move(new[] { 0 }, Vector3.right * 30f);
+            draft.Save(_folder);
+            var loaded = Track(ProbeDraft.Load(_folder, draft.scenePath));
+            loaded.TakeResult(System.Array.Empty<ProbeCandidate>(), rooms: new[] { Room("Hall", 0f) });
+            Assert.AreEqual(ProbeDraftOrigin.Moved, loaded.probes.Single().origin);
+        }
+
+        [Test]
+        public void AResultReplacesOnlyRoomsThatFinishedCalculation()
+        {
+            var draft = Draft();
+            var boxes = new List<(string room, Bounds box)> { Room("A", 1f), Room("B", 5f), Room("C", 9f) };
+            var result = new ProbeRunResult { RoomBoxes = boxes };
+            draft.TakeResult(new[] { Outside(1f), Outside(5f, "B"), Outside(9f, "C") }, rooms: result.CompletedRoomBoxes(boxes));
+            result.Rooms = new List<ProbeRoomRun> { new ProbeRoomRun { Zone = "A" }, new ProbeRoomRun { Zone = "B", Error = "Failed" } };
+            result.Interrupted = true;
+            draft.TakeResult(new[] { Outside(2f) }, rooms: result.CompletedRoomBoxes(boxes));
+            CollectionAssert.AreEquivalent(new[] { 2f, 5f, 9f }, draft.probes.Select(probe => probe.position.x));
+        }
+
+        [Test]
+        public void DeepRevealsOfSameNamedRoomsUseTheJambInsideEachRoom()
+        {
+            var draft = Draft();
+            draft.TakeResult(new[] { Outside(5f, "Hall", 3.9f), Outside(5.5f, "Hall", 6.1f) });
+            var west = Room("Hall", 0f);
+            Assert.AreEqual(1, draft.TakeResult(new[] { Outside(5.1f, "Hall", 3.8f), Outside(5.8f, "Hall", 6.2f) }, rooms: new[] { west }));
+            CollectionAssert.AreEquivalent(new[] { 5.1f, 5.5f }, draft.probes.Select(probe => probe.position.x));
+        }
+
+        private static (string room, Bounds box) Room(string name, float x) =>
+            (name, new Bounds(Vector3.right * x, Vector3.one * 8f));
+
+        private static ProbeCandidate Outside(float x, string room = "A", float? jambX = null) => new ProbeCandidate
+        {
+            position = new Vector3(x, 0f, 0f), purpose = ProbeCandidatePurpose.WindowOutsideLow, sourceRoom = room, sourceRoomPoint = Vector3.right * (jambX ?? x),
+        };
+
+        [Test]
+        public void ADeletedProbeLeavesEveryPlaceItStoodEmpty()
+        {
+            var draft = Draft();
+            draft.TakeResult(new[] { At(0f) });
+            draft.Move(new[] { 0 }, new Vector3(0f, 2f, 0f));
+            draft.Delete(new[] { 0 });
+
+            Assert.AreEqual(0, draft.TakeResult(new[] { At(0f), new ProbeCandidate { position = new Vector3(0f, 2.05f, 0f) } }));
+            Assert.IsEmpty(draft.probes);
+
+            draft.Clear();
+            Assert.AreEqual(1, draft.TakeResult(new[] { At(0f) }));
+        }
+
+        [Test]
+        public void PinTogglesTheChosenProbesTogether()
+        {
+            var draft = Draft();
+            draft.TakeResult(new[] { At(0f), At(1f) });
+            int version = draft.version;
+
+            draft.TogglePin(new[] { 0 });
+            draft.TogglePin(new[] { 0, 1 });
+            Assert.IsTrue(draft.probes.All(probe => probe.pinned));
+            draft.TogglePin(new[] { 0, 1 });
+            Assert.IsTrue(draft.probes.All(probe => !probe.pinned));
+            Assert.AreEqual(version + 3, draft.version);
+        }
+
+        [Test]
+        public void TheDraftIsWrittenToANewGroupInOneUndoStep()
+        {
+            var draft = Draft();
+            draft.TakeResult(new[] { At(0f), At(1f), At(2f) });
+
+            string line = draft.Write("Probes_Test", out var written);
+            _created.Add(written.gameObject);
+
+            Assert.AreEqual("Probes_Test", written.name);
+            StringAssert.Contains("3 probes", line);
+            CollectionAssert.AreEqual(draft.probes.Select(probe => probe.position).ToArray(), World(written));
+
+            Undo.PerformUndo();
+            Assert.IsTrue(written == null);
+            Assert.IsTrue(draft.writeTarget == null);
+            Undo.PerformRedo();
+            Assert.IsTrue(draft.writeTarget != null);
+            _created.Add(draft.writeTarget.gameObject);
+            CollectionAssert.AreEqual(draft.probes.Select(probe => probe.position), World(draft.writeTarget));
+        }
+
+        [Test]
+        public void AnExistingGroupTakesTheDraftInItsOwnSpace()
+        {
+            var group = Group("Probes_Old", new Vector3(100f, 0f, 0f), new[] { Vector3.zero, Vector3.up });
+            var draft = Draft();
+            draft.Import(group);
+            Assert.AreEqual(2, draft.Count(ProbeDraftOrigin.Imported));
+            Assert.AreEqual(new Vector3(100f, 1f, 0f), draft.probes[1].position);
+
+            draft.Add(new Vector3(100f, 2f, 0f), null);
+            draft.Write(null, out var written);
+
+            Assert.AreSame(group, written);
+            Assert.AreEqual(3, group.probePositions.Length);
+            Assert.AreEqual(new Vector3(0f, 2f, 0f), group.probePositions[2]);
+
+            Undo.PerformUndo();
+            Assert.AreEqual(2, group.probePositions.Length);
+        }
+
+        [Test]
+        public void AnEmptyDraftOrAnotherScenesDraftIsNotWritten()
+        {
+            var group = Group("Probes_Old", Vector3.zero, new[] { Vector3.zero });
+            var empty = Draft();
+            empty.writeTarget = group;
+            Assert.Throws<System.InvalidOperationException>(() => empty.Write(null, out _));
+
+            var other = Track(ProbeDraft.Create("Assets/Somewhere/Else.unity"));
+            other.Add(Vector3.zero, null);
+            Assert.IsNotNull(other.WriteTargetError(group));
+            Assert.IsNotNull(other.WriteTargetError(null));
+            other.writeTarget = group;
+            Assert.Throws<System.InvalidOperationException>(() => other.Write(null, out _));
+            Assert.AreEqual(1, group.probePositions.Length);
+        }
+
+        [Test]
+        public void GroupsWithProbesInsideTheAreaAreFound()
+        {
+            var inside = Group("Probes_Inside", new Vector3(7001f, 0f, 0f), new[] { Vector3.zero });
+            var target = Group("Probes_Target", new Vector3(7001f, 0f, 0f), new[] { Vector3.zero });
+            Group("Probes_Far", new Vector3(7100f, 0f, 0f), new[] { Vector3.zero });
+            var switchedOff = Group("Probes_Off", new Vector3(7001f, 0f, 0f), new[] { Vector3.zero });
+            switchedOff.gameObject.SetActive(false);
+
+            var draft = Draft();
+            draft.TakeResult(new[] { new ProbeCandidate { position = new Vector3(7000f, 0f, 0f) }, new ProbeCandidate { position = new Vector3(7002f, 0f, 0f) } });
+
+            var found = ProbeDraft.Overlapping(SceneManager.GetActiveScene(), draft.Area(), target);
+            CollectionAssert.AreEqual(new[] { inside }, found);
+        }
+
+        [Test]
+        public void TheDraftSurvivesASaveAndALoad()
+        {
+            var draft = Track(ProbeDraft.Create("Assets/Scenes/Level: one.unity"));
+            draft.TakeResult(new[] { new ProbeCandidate { position = new Vector3(1f, 2f, 3f), purpose = ProbeCandidatePurpose.PortalLow, zone = "Area_A", reason = "door" }, At(5f) });
+            draft.Move(new[] { 0 }, Vector3.up);
+            draft.Delete(new[] { 1 });
+            draft.Save(_folder);
+            draft.Save(_folder);
+
+            var loaded = Track(ProbeDraft.Load(_folder, draft.scenePath));
+
+            Assert.AreEqual(draft.scenePath, loaded.scenePath);
+            Assert.AreEqual(1, loaded.probes.Count);
+            Assert.AreEqual(new Vector3(1f, 3f, 3f), loaded.probes[0].position);
+            Assert.AreEqual(new Vector3(1f, 2f, 3f), loaded.probes[0].generatedAt);
+            Assert.AreEqual(ProbeCandidatePurpose.PortalLow, loaded.probes[0].purpose);
+            Assert.AreEqual(ProbeDraftOrigin.Moved, loaded.probes[0].origin);
+            Assert.AreEqual("Area_A", loaded.probes[0].zone);
+            Assert.AreEqual("door", loaded.probes[0].reason);
+            CollectionAssert.AreEqual(draft.deleted, loaded.deleted);
+            Assert.AreEqual(1, Directory.GetFiles(_folder).Length);
+        }
+
+        [TestCase("")]
+        [TestCase("\"takenResult\":638900000000000000,")]
+        public void OlderDraftsKeepTheirProbesWithoutClaimingTheNextRun(string oldMarker)
+        {
+            const string scene = "Assets/Scenes/Legacy.unity";
+            Directory.CreateDirectory(_folder);
+            File.WriteAllText(ProbeDraft.PathFor(_folder, scene), "{" + oldMarker
+                + "\"probes\":[{\"position\":{\"x\":3,\"y\":0,\"z\":0},\"origin\":2,\"pinned\":true}],\"deleted\":[{\"x\":0,\"y\":1,\"z\":0}]}");
+            var draft = Track(ProbeDraft.Load(_folder, scene));
+            Assert.IsTrue(string.IsNullOrEmpty(draft.takenResultId));
+            var probe = draft.probes.Single();
+            Assert.AreEqual(ProbeDraftOrigin.Moved, probe.origin);
+            Assert.AreEqual(Vector3.right * 3, probe.position);
+            Assert.IsTrue(probe.pinned);
+            CollectionAssert.AreEqual(new[] { Vector3.up }, draft.deleted);
+        }
+
+        [Test]
+        public void ASceneWithoutASavedDraftStartsEmpty()
+        {
+            var loaded = Track(ProbeDraft.Load(_folder, "Assets/Scenes/New.unity"));
+
+            Assert.IsEmpty(loaded.probes);
+            Assert.IsEmpty(loaded.deleted);
+            Assert.AreEqual("Assets/Scenes/New.unity", loaded.scenePath);
+        }
+
+        [Test]
+        public void ADamagedFileIsSetAsideAndTheDraftStartsEmpty()
+        {
+            const string scene = "Assets/Scenes/Broken.unity";
+            string path = ProbeDraft.PathFor(_folder, scene);
+            Directory.CreateDirectory(_folder);
+            File.WriteAllText(path, "{ \"probes\": 5 }");
+
+            var loaded = Track(ProbeDraft.Load(_folder, scene));
+
+            Assert.IsEmpty(loaded.probes);
+            Assert.IsFalse(File.Exists(path));
+            Assert.IsTrue(File.Exists(path + ".corrupt"));
+        }
+
+        [Test]
+        public void ScenesWhosePathsDifferOnlyBySeparatorsKeepSeparateDrafts()
+        {
+            Assert.AreNotEqual(ProbeDraft.PathFor(_folder, "Assets/A/B.unity"), ProbeDraft.PathFor(_folder, "Assets/A_B.unity"));
+            Assert.AreEqual(ProbeDraft.PathFor(_folder, "Assets/A/B.unity"), ProbeDraft.PathFor(_folder, "Assets/A/B.unity"));
+            Assert.AreEqual(_folder, Path.GetDirectoryName(ProbeDraft.PathFor(_folder, "Assets/A/B: c?.unity")));
+        }
+
+        [Test]
+        public void AFileThatCouldNotBeReadIsKeptAsideByTheFirstSave()
+        {
+            if (Application.platform != RuntimePlatform.WindowsEditor)
+                Assert.Ignore("An open file stops a read only on Windows.");
+            const string scene = "Assets/Scenes/Held.unity";
+            var saved = Track(ProbeDraft.Create(scene));
+            saved.Add(new Vector3(1f, 2f, 3f), null);
+            saved.Save(_folder);
+            string path = ProbeDraft.PathFor(_folder, scene);
+
+            ProbeDraft loaded;
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("could not read"));
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                loaded = Track(ProbeDraft.Load(_folder, scene));
+            Assert.IsEmpty(loaded.probes);
+
+            loaded.Add(Vector3.zero, null);
+            loaded.Save(_folder);
+            loaded.Save(_folder);
+
+            Assert.AreEqual(1, Track(ProbeDraft.Load(_folder, scene)).probes.Count);
+            var kept = Directory.GetFiles(_folder, "*.unread");
+            Assert.AreEqual(1, kept.Length);
+            StringAssert.Contains("\"x\": 1.0", File.ReadAllText(kept[0]));
+        }
+
+        [Test]
+        public void AnArrayFieldIsRequiredWhereverItStands()
+        {
+            Assert.DoesNotThrow(() => ProbeJsonFile.RequireArray("{ \"name\": \"probes\", \"probes\" :\n [ ] }", "probes"));
+            Assert.Throws<InvalidDataException>(() => ProbeJsonFile.RequireArray("{ \"probes\": 5 }", "probes"));
+            Assert.Throws<InvalidDataException>(() => ProbeJsonFile.RequireArray("{ \"deleted\": [] }", "probes"));
+        }
+
+        [Test]
+        public void AnUnsavedScenesDraftIsNotKeptOnDisk()
+        {
+            var draft = Track(ProbeDraft.Create(""));
+            draft.Add(Vector3.one, null);
+            draft.Save(_folder);
+
+            Assert.IsFalse(Directory.Exists(_folder));
+            Assert.IsEmpty(Track(ProbeDraft.Load(_folder, "")).probes);
+        }
+
+        private ProbeDraft Draft() => Track(ProbeDraft.Create(SceneManager.GetActiveScene().path));
+
+        private static ProbeCandidate At(float x) => new ProbeCandidate { position = new Vector3(x, 0f, 0f), purpose = ProbeCandidatePurpose.Corner };
+
+        private static Vector3[] World(LightProbeGroup group) => group.probePositions.Select(local => group.transform.TransformPoint(local)).ToArray();
+
+        private LightProbeGroup Group(string name, Vector3 position, Vector3[] probes)
+        {
+            var gameObject = Track(new GameObject(name));
+            gameObject.transform.position = position;
+            var group = gameObject.AddComponent<LightProbeGroup>();
+            group.probePositions = probes;
+            return group;
+        }
+
+        private T Track<T>(T created) where T : Object
+        {
+            _created.Add(created);
+            return created;
+        }
+    }
+}

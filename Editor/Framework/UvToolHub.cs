@@ -228,6 +228,15 @@ namespace SashaRX.UnityMeshLab
             inspectionEntries.Clear();
             VertexChannels.Changed -= meshInvalidated; meshInvalidated = null;
 
+            // An operation still in flight is asked to stop, and what it hands to the entries
+            // after this point is released when it ends: no window is left to do it later.
+            if (tools != null)
+                foreach (var tool in tools)
+                    if (tool is IUvToolBusy busy && busy.Busy)
+                    {
+                        UvProgress.RequestCancel();
+                        busy.WhenIdle(RestoreWorkingMeshes);
+                    }
             RestoreWorkingMeshes();
         }
 
@@ -272,9 +281,28 @@ namespace SashaRX.UnityMeshLab
             return count;
         }
 
+        // A selection change that arrived while a tool's operation was in flight; taken when it ends.
+        bool selectionChangePending;
+
+        /// <summary>
+        /// A tool's operation is in flight between editor frames. It reads and writes the
+        /// context's entries, so nothing the hub does on its own may rebuild them meanwhile.
+        /// </summary>
+        bool ToolBusy()
+        {
+            if (tools == null) return false;
+            foreach (var tool in tools)
+                if (tool is IUvToolBusy busy && busy.Busy) return true;
+            return false;
+        }
+
         void OnSelectionChange()
         {
             if (ctx == null) return;
+            // Selecting another model while a pipeline awaits its native pack used to refresh the
+            // context: the run then published its meshes onto entries nothing releases any more.
+            if (ToolBusy()) { selectionChangePending = true; return; }
+            selectionChangePending = false;
 
             var go = Selection.activeGameObject;
             if (go != null)
@@ -366,7 +394,7 @@ namespace SashaRX.UnityMeshLab
 
         void RefreshLodStructure()
         {
-            if (!ctx.LodGroup) return;
+            if (!ctx.LodGroup || ToolBusy()) return;
             int rendererCount = CountValidRenderers(ctx.LodGroup);
             if (ctx.LodCount == _cachedLodCount && rendererCount == _cachedRendererCount
                 && LodRendererKey(ctx.LodGroup) == cachedLodRendererKey) return;
@@ -417,6 +445,9 @@ namespace SashaRX.UnityMeshLab
             if (reloadModules) { reloadModules = false; ConfigureModules(); }
             if (tools == null || tools.Count == 0)
                 EditorGUILayout.HelpBox("No tools enabled. Mesh inspection remains available; enable tools and their required libraries in Project Settings > Mesh Lab.", MessageType.Info);
+
+            // The selection that changed during a tool's operation, now that it is over.
+            if (selectionChangePending && !ToolBusy()) OnSelectionChange();
 
             // Detect LODGroup structural changes (e.g. LOD deleted externally, renderer removed)
             RefreshLodStructure();
@@ -1738,9 +1769,21 @@ namespace SashaRX.UnityMeshLab
         void SwitchTool(int index)
         {
             if (index == activeToolIndex) return;
+            // The scene preview the user picked stays on across tabs. The deactivation takes it
+            // off the renderers; the next frame applies it to what the new tab shows, falling
+            // back to a channel those meshes have. A tab that sets its own mode keeps it.
+            var mode = canvas != null ? canvas.CurrentPreviewMode : UvCanvasView.PreviewMode.Off;
             DeactivateTool();
             activeToolIndex = index;
             ActivateTool();
+            if (canvas != null && ActiveTool != null && mode != UvCanvasView.PreviewMode.Off
+                && canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Off)
+            {
+                // During an asset write the deactivation parked Off as the mode to come back to: park the picked one.
+                if (suspendedPreviewMode.HasValue) suspendedPreviewMode = mode;
+                canvas.CurrentPreviewMode = mode;
+                reapplyPreview = true;
+            }
             Repaint();
         }
 
@@ -1766,7 +1809,6 @@ namespace SashaRX.UnityMeshLab
         void DrawSidebarFooter()
         {
             var previewExport = ActiveTool as IUvToolFbxExport;
-            var meshExport = ActiveTool as IUvToolMeshExport;
             bool hasMeshEntries = ctx != null && ctx.MeshEntries != null && ctx.MeshEntries.Count > 0;
             bool hasFbxWorkflow = previewExport != null || ctx != null && !string.IsNullOrEmpty(ctx.SourceFbxPath);
             if ((!hasMeshEntries && previewExport == null) || modules.LibraryUnavailableReason(MeshLabLibraries.Assets) != null) return;
@@ -1776,19 +1818,11 @@ namespace SashaRX.UnityMeshLab
             EditorGUI.DrawRect(r, new Color(.3f, .3f, .3f));
             EditorGUILayout.Space(2);
 
-            using (new EditorGUI.DisabledScope(UvProgress.IsActive || (meshExport != null && !meshExport.CanSaveMeshAssets)))
-                if ((meshExport != null || hasMeshEntries && previewExport == null)
-                    && GUILayout.Button("Save Mesh Assets", EditorStyles.miniButton))
-                {
-                    if (meshExport == null) ctx.Assets.SaveAllPublic();
-                    else
-                    {
-                        try { BeforeAssetWrite(); meshExport.SaveMeshAssets(); }
-                        finally { FinishAssetWrite(); }
-                    }
-                }
-
-            if (!hasFbxWorkflow) return;
+            if (!hasFbxWorkflow)
+            {
+                EditorGUILayout.HelpBox("No source FBX: this edit stays in the open session only. Mesh Lab saves results into FBX files.", MessageType.Info);
+                return;
+            }
 
             EditorGUILayout.Space(4);
 
@@ -1826,11 +1860,6 @@ namespace SashaRX.UnityMeshLab
 #else
             EditorGUILayout.HelpBox("Install com.unity.formats.fbx for FBX export.", MessageType.Info);
 #endif
-
-            if (previewExport == null && hasMeshEntries && !UvProgress.IsActive && GUILayout.Button("Apply UV2 (sidecar)", EditorStyles.miniButton))
-            {
-                ctx.Assets.ApplyUv2Public();
-            }
 
             if (previewExport == null && ctx != null && !string.IsNullOrEmpty(ctx.SourceFbxPath)
                 && GUILayout.Button("Backup from main", EditorStyles.miniButton))
@@ -2036,7 +2065,7 @@ namespace SashaRX.UnityMeshLab
             public Material tempMat;
         }
         readonly List<LightmapBackup> lightmapBackups = new List<LightmapBackup>();
-        Material lightmapPreviewMat;
+        Shader lightmapPreviewShader;
 
         /// <summary>
         /// Resolves checker, shell and lightmap layers across open windows without altering the live preview.
@@ -2186,7 +2215,14 @@ namespace SashaRX.UnityMeshLab
 
         void ApplyLightmapPreview()
         {
-            foreach (var e in ctx.ForLod(ctx.PreviewLod)) ApplyLightmapPreviewEntry(e);
+            try {
+                foreach (var e in ctx.ForLod(ctx.PreviewLod)) ApplyLightmapPreviewEntry(e);
+            }
+            catch {
+                // Roll back this window and turn the failed mode off before the next canvas update.
+                RestoreLightmapPreviewSafe();
+                throw;
+            }
             if (lightmapBackups.Count == 0) UvtLog.Warn("[Lightmap] No lightmapped meshes found.");
         }
 
@@ -2205,15 +2241,11 @@ namespace SashaRX.UnityMeshLab
             if (lmIdx < 0 || lmIdx >= LightmapSettings.lightmaps.Length) return;
             var lmData = LightmapSettings.lightmaps[lmIdx];
             if (lmData.lightmapColor == null) return;
-            if (lightmapPreviewMat == null)
-            {
-                var shader = Shader.Find("Unlit/Texture");
-                if (shader == null) return;
-                lightmapPreviewMat = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
-            }
+            if (lightmapPreviewShader == null) lightmapPreviewShader = Shader.Find("Unlit/Texture");
+            if (lightmapPreviewShader == null) return;
             Mesh tempMesh = CreateLightmapPreviewMesh(ctx.DMesh(e), e.renderer.lightmapScaleOffset);
             if (tempMesh == null) return;
-            var mat = new Material(lightmapPreviewMat) { hideFlags = HideFlags.HideAndDontSave };
+            var mat = new Material(lightmapPreviewShader) { hideFlags = HideFlags.HideAndDontSave };
             mat.mainTexture = lmData.lightmapColor;
             mat.mainTextureScale = Vector2.one;
             mat.mainTextureOffset = Vector2.zero;
@@ -2277,9 +2309,14 @@ namespace SashaRX.UnityMeshLab
             {
                 var b = lightmapBackups[i];
                 PreviewSafetyGuard.RemoveLightmapPreviewLayer();
-                if (b.renderer != null) b.renderer.sharedMaterials = b.origMaterials;
+                if (b.renderer != null)
+                {
+                    b.renderer.sharedMaterials = b.origMaterials;
+                    CheckerTexturePreview.ReleasePreviewOverrides(b.renderer, b.tempMat);
+                }
                 if (b.meshFilter != null && b.origMesh != null && b.meshFilter.sharedMesh == b.tempMesh)
                     b.meshFilter.sharedMesh = b.origMesh;
+                CheckerTexturePreview.ReleasePreviewMeshOverride(b.meshFilter, b.tempMesh);
                 if (b.tempMesh != null) DestroyImmediate(b.tempMesh);
                 if (b.tempMat != null) DestroyImmediate(b.tempMat);
             }

@@ -1,0 +1,947 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    // The number of the open space's probes and their places, chosen by the error the player would see. At the check's places
+    // (ProbeOutdoorSurface.MeasurePoints, MeasureHeight over the ground the player reaches) the true light is read by rays:
+    // how much of the sun is seen, over a body's width (the probes hold the sun's occlusion when it is baked or mixed in
+    // Shadowmask), and how much of the sky (the indirect light). The probes hold the same at their own places; a place gets the
+    // blend of its tetrahedron's four. A place fails when the blend is off by more than a tolerance (for the sun: outside what
+    // the body's width sees, so a body astride a shadow's edge takes any blend between its lit and its shaded side), when it is
+    // outside the probes, or when probes behind a wall weigh in it.
+    //
+    // From a sparse start, pairs of probes are added at the worst places, round after round (at a shadow's edge, on both sides
+    // of it), until the share of failing places reaches the target, the budget is spent, or a round gains too little. Probes
+    // whose removal fails no place are then taken out, and probes closer than DuplicateDistance to another are one. Each round
+    // is a point of Curve: probes against quality. The rooms' probes take part, as Unity joins them, and are not changed.
+    internal sealed class ProbeOutdoorOptimizer
+    {
+        internal struct Quality
+        {
+            public int Probes, Tetrahedra, Places, Outside, Leaking, SunBad, SkyBad, Bad;
+            // Points of the objects lit by the probes outside them (not among Places, Outside or Bad).
+            public int UsersOutside;
+            public float SunMean, SkyMean;
+
+            public float BadShare => Places > 0 ? Bad / (float)Places : 0f;
+        }
+
+        internal sealed class Place
+        {
+            public Vector3 position;
+            // -1: no place of the ground; an object lit by the probes (user), checked for being inside them only.
+            public int span;
+            // The sun over the body's width: the mean, the least and the most of its points; the sky.
+            public float sun, sunLow, sunHigh, sky;
+            public string user;
+            // Of the last measure; corners: the probes of the place's tetrahedron.
+            public bool inside;
+            public float sunError, skyError, leak, score;
+            // The probes' blend of the sun there, and the probes of the place's tetrahedron.
+            public float sunBlend;
+            public readonly Vector3[] corners = new Vector3[4];
+
+            // Over the tolerances. A little slack: a blend at a tolerance exactly (a place a quarter of the way between a
+            // pair's probes) passes, whatever the float's last bit says.
+            public bool Fails => score > 1f + 1e-3f;
+        }
+
+        private const float LookupCell = 4f;
+
+        private readonly ProbeOutdoorSurface _surface;
+        private readonly ProbeGeometryIndex _geometry;
+        private readonly ProbeOutdoorSettings _settings;
+        private readonly ProbeLayout.Tetrahedralizer _tetrahedralize;
+        private readonly Vector3[] _rooms;
+        private readonly CancellationToken _cancel;
+        private readonly Func<int, bool> _casts, _barrier;
+        private readonly Vector3[] _sunRays, _skyRays;
+        private readonly bool _sun;
+        private readonly Dictionary<Vector3, (float sun, float sky)> _light = new Dictionary<Vector3, (float, float)>();
+
+        public List<Place> Places { get; private set; } = new List<Place>();
+        public List<Quality> Curve { get; } = new List<Quality>();
+        public int Removed { get; private set; }
+        // Objects lit by the probes (ProbeRun.ProbeUsers): outside the probes at the first measure and at the last, probes added near them.
+        public int UsersOutsideFirst { get; private set; } = -1;
+        public int UsersOutside { get; private set; }
+        public int UsersAdded { get; private set; }
+        public int Users => Places.Count(place => place.user != null);
+        // Objects lit by the probes inside them whose probes behind a wall weigh over LeakTolerance (their light is not
+        // checked, only that they are inside), and the objects left out as far under or over the level's places.
+        public int UsersLeaking { get; private set; }
+        public List<string> UsersLeftOut { get; } = new List<string>();
+        public int Duplicates { get; private set; }
+
+        // sources: as the geometry's triangles name them (null: every triangle casts shadows and is a wall).
+        public ProbeOutdoorSurface Surface => _surface;
+
+        private readonly (Vector3 point, string what)[] _users;
+
+        // users: the objects lit by the probes, anywhere in the level's volume, on or off the NavMesh: each must be inside
+        // the probes (its anchor or its bounds' middle, a proxy volume's corners).
+        public ProbeOutdoorOptimizer(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
+            ProbeOutdoorSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms, CancellationToken cancel,
+            IEnumerable<(Vector3 point, string what)> users = null)
+        {
+            _users = (users ?? Enumerable.Empty<(Vector3, string)>()).ToArray();
+            _surface = surface;
+            _geometry = geometry;
+            _settings = settings;
+            _tetrahedralize = tetrahedralize;
+            _rooms = (rooms ?? Enumerable.Empty<Vector3>()).Distinct().ToArray();
+            _cancel = cancel;
+            var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
+            _casts = sources == null ? (Func<int, bool>)null
+                : source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves;
+            _barrier = sources == null ? (Func<int, bool>)null
+                : source => source >= 0 && source < sources.Count && ProbeLayout.Separates(sources[source], layout);
+            _sun = settings.SunDirection.sqrMagnitude > 1e-6f;
+            _sunRays = _sun ? ProbeOutdoorSurface.SunRays(settings.SunDirection.normalized, settings.SunAngle) : Array.Empty<Vector3>();
+            _skyRays = SkyRays(Mathf.Max(4, settings.SkyRays));
+        }
+
+        // Directions over the upper half, denser towards the zenith (cosine-weighted), on a golden spiral.
+        internal static Vector3[] SkyRays(int count) => Enumerable.Range(0, count).Select(i =>
+        {
+            float u = (i + .5f) / count, phi = i * 2.39996323f, r = Mathf.Sqrt(u);
+            return new Vector3(r * Mathf.Cos(phi), Mathf.Sqrt(1f - u), r * Mathf.Sin(phi)).normalized;
+        }).ToArray();
+
+        private bool Blocked(Vector3 from, Vector3 direction, float distance, Func<int, bool> filter) =>
+            _geometry != null && _geometry.Ray(from, direction, distance, out _, filter);
+
+        // How much of the sun a point sees (1 with no sun to look at), and of the sky.
+        internal float Sun(Vector3 point) => _sun ? _sunRays.Count(ray => !Blocked(point, ray, _settings.SunReach, _casts)) / (float)_sunRays.Length : 1f;
+
+        internal float Sky(Vector3 point) => _skyRays.Count(ray => !Blocked(point, ray, _settings.SkyReach, _casts)) / (float)_skyRays.Length;
+
+        private (float sun, float sky) Light(Vector3 probe)
+        {
+            if (!_light.TryGetValue(probe, out var light))
+                _light[probe] = light = (Sun(probe), Sky(probe));
+            return light;
+        }
+
+        // The places and their true light: the sun over a body's width (the middle and four points BodyRadius off).
+        public void ReadPlaces()
+        {
+            float r = _settings.BodyRadius;
+            var body = new[] { Vector3.zero, new Vector3(r, 0f, 0f), new Vector3(-r, 0f, 0f), new Vector3(0f, 0f, r), new Vector3(0f, 0f, -r) };
+            Places = new List<Place>();
+            foreach (var (point, span) in _surface.MeasurePoints(_settings))
+            {
+                if ((Places.Count & 0xFF) == 0)
+                    _cancel.ThrowIfCancellationRequested();
+                if (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
+                    continue;
+                float sun = 1f, low = 1f, high = 1f;
+                if (_sun)
+                {
+                    var seen = body.Select(offset => Sun(point + offset)).ToArray();
+                    sun = seen.Average();
+                    low = seen.Min();
+                    high = seen.Max();
+                }
+                Places.Add(new Place { position = point, span = span, sun = sun, sunLow = low, sunHigh = high, sky = Sky(point) });
+            }
+            // Objects far under or over every place of the ground (a model parked out of sight) are not the player's: left out.
+            float lowest = float.PositiveInfinity, highest = float.NegativeInfinity;
+            foreach (var place in Places)
+            {
+                lowest = Mathf.Min(lowest, place.position.y);
+                highest = Mathf.Max(highest, place.position.y);
+            }
+            UsersLeftOut.Clear();
+            bool ground = Places.Count > 0;
+            foreach (var (point, what) in _users)
+            {
+                if (ground && (point.y < lowest - _settings.UsersBelow || point.y > highest + _settings.UsersAbove))
+                {
+                    UsersLeftOut.Add($"{what} at Y {point.y:0.#}");
+                    continue;
+                }
+                Places.Add(new Place { position = point, span = -1, user = what, sun = 1f, sunLow = 1f, sunHigh = 1f, sky = 1f });
+            }
+        }
+
+        // Every place against the probes (with the rooms'); the places get their errors, the quality is returned.
+        public Quality Measure(IReadOnlyCollection<Vector3> probes)
+        {
+            var all = Tetrahedralize(probes, out var indices, out var positions);
+            return Evaluate(probes.Count, all, indices, positions);
+        }
+
+        // The same as steps: Unity's tetrahedralization on the main thread, the places on a worker; the editor stays alive
+        // and the run can be cancelled while it measures.
+        private IEnumerable<string> MeasureSteps(IReadOnlyCollection<Vector3> probes, string stage, Action<Quality> done)
+        {
+            int all = Tetrahedralize(probes, out var indices, out var positions);
+            var work = Task.Run(() => Evaluate(probes.Count, all, indices, positions), _cancel);
+            while (!work.IsCompleted)
+                yield return stage;
+            done(work.GetAwaiter().GetResult());
+        }
+
+        private int Tetrahedralize(IReadOnlyCollection<Vector3> probes, out int[] indices, out Vector3[] positions)
+        {
+            var all = probes.Concat(_rooms).Distinct().ToArray();
+            indices = null;
+            positions = null;
+            if (all.Length >= 4)
+                _tetrahedralize(all, out indices, out positions);
+            return all.Length;
+        }
+
+        private Quality Evaluate(int own, int all, int[] indices, Vector3[] positions)
+        {
+            var quality = new Quality { Probes = own, Places = Places.Count - Users };
+            if (all < 4 || indices == null)
+            {
+                foreach (var place in Places)
+                {
+                    place.inside = false;
+                    place.score = float.PositiveInfinity;
+                }
+                quality.Outside = quality.Bad = quality.Places;
+                quality.UsersOutside = UsersOutside = Users;
+                if (UsersOutsideFirst < 0)
+                    UsersOutsideFirst = UsersOutside;
+                return quality;
+            }
+            quality.Tetrahedra = indices.Length / 4;
+            var lookup = Lookup(indices, positions);
+            double sunSum = 0, skySum = 0;
+            int usersOutside = 0, usersLeaking = 0;
+            for (int i = 0; i < Places.Count; i++)
+            {
+                if ((i & 0xFF) == 0)
+                    _cancel.ThrowIfCancellationRequested();
+                var place = Places[i];
+                MeasurePlace(place, indices, positions, lookup);
+                if (place.user != null)
+                {
+                    place.score = place.inside ? 0f : float.PositiveInfinity;
+                    usersOutside += place.inside ? 0 : 1;
+                    usersLeaking += place.inside && place.leak > _settings.LeakTolerance ? 1 : 0;
+                    continue;
+                }
+                if (!place.inside)
+                {
+                    quality.Outside++;
+                    quality.Bad++;
+                    continue;
+                }
+                sunSum += place.sunError;
+                skySum += place.skyError;
+                if (place.sunError > _settings.SunTolerance * (1f + 1e-3f)) quality.SunBad++;
+                if (place.skyError > _settings.SkyTolerance * (1f + 1e-3f)) quality.SkyBad++;
+                if (place.leak > _settings.LeakTolerance * (1f + 1e-3f)) quality.Leaking++;
+                if (place.Fails) quality.Bad++;
+            }
+            UsersOutside = quality.UsersOutside = usersOutside;
+            UsersLeaking = usersLeaking;
+            if (UsersOutsideFirst < 0)
+                UsersOutsideFirst = usersOutside;
+            quality.Places = Places.Count - Users;
+            int inside = quality.Places - quality.Outside;
+            quality.SunMean = inside > 0 ? (float)(sunSum / inside) : 0f;
+            quality.SkyMean = inside > 0 ? (float)(skySum / inside) : 0f;
+            return quality;
+        }
+
+        // A tetrahedron over more cells than this is not spread over them: it is checked for every place (BigCell).
+        private const int MaxCellsPerTetrahedron = 4096;
+        private static readonly Vector3Int BigCell = new Vector3Int(int.MinValue, int.MinValue, int.MinValue);
+
+        private Dictionary<Vector3Int, List<int>> Lookup(int[] indices, Vector3[] positions)
+        {
+            var lookup = new Dictionary<Vector3Int, List<int>> { [BigCell] = new List<int>() };
+            // Each box grown a little: a point the weights' tolerance takes may lie just past it.
+            var grow = Vector3.one * .01f;
+            for (int t = 0; t + 3 < indices.Length; t += 4)
+            {
+                if ((t & 0x3FF) == 0)
+                    _cancel.ThrowIfCancellationRequested();
+                Vector3 a = positions[indices[t]], b = positions[indices[t + 1]], c = positions[indices[t + 2]], d = positions[indices[t + 3]];
+                var min = Vector3Int.FloorToInt((Vector3.Min(Vector3.Min(a, b), Vector3.Min(c, d)) - grow) / LookupCell);
+                var max = Vector3Int.FloorToInt((Vector3.Max(Vector3.Max(a, b), Vector3.Max(c, d)) + grow) / LookupCell);
+                long cells = (long)(max.x - min.x + 1) * (max.y - min.y + 1) * (max.z - min.z + 1);
+                if (cells > MaxCellsPerTetrahedron)
+                {
+                    lookup[BigCell].Add(t);
+                    continue;
+                }
+                for (int x = min.x; x <= max.x; x++)
+                    for (int y = min.y; y <= max.y; y++)
+                        for (int z = min.z; z <= max.z; z++)
+                        {
+                            var key = new Vector3Int(x, y, z);
+                            if (!lookup.TryGetValue(key, out var list))
+                                lookup[key] = list = new List<int>();
+                            list.Add(t);
+                        }
+            }
+            return lookup;
+        }
+
+        private void MeasurePlace(Place place, int[] indices, Vector3[] positions, Dictionary<Vector3Int, List<int>> lookup)
+        {
+            place.inside = false;
+            place.score = float.PositiveInfinity;
+            lookup.TryGetValue(Vector3Int.FloorToInt(place.position / LookupCell), out var list);
+            var corners = new Vector3[4];
+            foreach (int t in (list ?? Enumerable.Empty<int>()).Concat(lookup[BigCell]))
+            {
+                for (int k = 0; k < 4; k++)
+                    corners[k] = positions[indices[t + k]];
+                if (!ProbeLayout.Barycentric(corners, place.position, out var weights))
+                    continue;
+                place.inside = true;
+                float sun = 0f, sky = 0f, leak = 0f;
+                for (int k = 0; k < 4; k++)
+                {
+                    var light = Light(corners[k]);
+                    sun += weights[k] * light.sun;
+                    sky += weights[k] * light.sky;
+                    var direction = corners[k] - place.position;
+                    if (direction.sqrMagnitude > 1e-6f && Blocked(place.position, direction.normalized, direction.magnitude, _barrier))
+                        leak += weights[k];
+                }
+                // The sun: how far the blend is outside what the body's points see.
+                place.sunError = Mathf.Max(0f, Mathf.Max(place.sunLow - sun, sun - place.sunHigh));
+                place.sunBlend = sun;
+                for (int k = 0; k < 4; k++)
+                    place.corners[k] = corners[k];
+                place.skyError = Mathf.Abs(sky - place.sky);
+                place.leak = leak;
+                place.score = Mathf.Max(place.sunError / _settings.SunTolerance, place.skyError / _settings.SkyTolerance, leak / _settings.LeakTolerance);
+                return;
+            }
+        }
+
+        // The whole choice: rounds of pairs added at the worst places, then the probes no place needs taken out, then the
+        // duplicates. candidates: the start (accepted ones are probes), probes added and removed in it. Steps named for progress.
+        public IEnumerable<string> Run(List<ProbeCandidate> candidates)
+        {
+            const string reading = "measuring the light at the player's places";
+            yield return reading;
+            var read = Task.Run(ReadPlaces, _cancel);
+            while (!read.IsCompleted)
+                yield return reading;
+            read.GetAwaiter().GetResult();
+            if (!_settings.Optimize || Places.Count == 0)
+            {
+                foreach (string step in MeasureSteps(Positions(candidates), "checking where the player stands", Curve.Add))
+                    yield return step;
+                yield break;
+            }
+            Duplicates += RemoveDuplicates(candidates);
+            // The shell on the worker too (the editor stays alive, the run can be cancelled); the main thread waits.
+            if (_settings.Envelope)
+            {
+                var shell = Task.Run(() => BuildEnvelope(candidates), _cancel);
+                do
+                {
+                    yield return EnvelopeStage;
+                } while (!shell.IsCompleted);
+                var envelope = shell.GetAwaiter().GetResult();
+                _cancel.ThrowIfCancellationRequested();
+                candidates.AddRange(envelope);
+                EnvelopeProbes += envelope.Count;
+            }
+            OverBudget += EnforceBudget(candidates);
+            bool unmeasured = false;
+            for (int round = 0; round < Math.Max(1, _settings.MaxRounds); round++)
+            {
+                string stage = round == 0 ? "checking where the player stands" : $"adding probes where the error is worst, round {round}";
+                foreach (string step in MeasureSteps(Positions(candidates), stage, Curve.Add))
+                    yield return step;
+                unmeasured = false;
+                if (!Worth(round) || Add(candidates) == 0)
+                    break;
+                unmeasured = true;
+            }
+            // The rounds ran out right after an addition: the set as it is now is measured.
+            if (unmeasured && !_settings.Prune)
+                foreach (string step in MeasureSteps(Positions(candidates), "checking the final set", Curve.Add))
+                    yield return step;
+            if (_settings.Prune)
+            {
+                foreach (string step in Prune(candidates))
+                    yield return step;
+                foreach (string step in MeasureSteps(Positions(candidates), "checking the final set", Curve.Add))
+                    yield return step;
+            }
+        }
+
+        // Probes the start has over MaxProbes: the open ground's first, then the rim's, in an order fixed by where they stand.
+        // The number taken out.
+        private int EnforceBudget(List<ProbeCandidate> candidates)
+        {
+            if (_settings.MaxProbes <= 0)
+                return 0;
+            int over = Positions(candidates).Count - _settings.MaxProbes, removed = 0;
+            if (over <= 0)
+                return 0;
+            foreach (var unit in Units(candidates).OrderBy(unit => unit[0].reason.StartsWith(ProbeOutdoorPlacement.FillPrefix, StringComparison.Ordinal) ? 0 : 1)
+                .ThenBy(unit => Hash(unit[0].position)))
+            {
+                if (removed >= over)
+                    break;
+                foreach (var probe in unit)
+                    ProbeCandidateGenerator.Reject(probe, $"Over the budget of {_settings.MaxProbes} probes");
+                removed += unit.Count;
+            }
+            return removed;
+        }
+
+        public int OverBudget { get; private set; }
+        public int EnvelopeProbes { get; private set; }
+
+        internal const string EnvelopeStage = "laying the shell over the level";
+        internal const string EnvelopeReason = "Envelope of the level's volume";
+
+        private static bool IsEnvelope(ProbeCandidate probe) => probe.reason != null && probe.reason.StartsWith(EnvelopeReason, StringComparison.Ordinal);
+
+        // The shell (Envelope): points on the region's sides at the lowest ground and over the highest place, and on its top.
+        // Laid on a grid of EnvelopeSpacing and thinned by distance from the player's places: a point is left out when another
+        // of its layer stands within its spacing, which grows away from them (the corners first, then the nearest to the
+        // places). One inside a model or on a probe already there is left out. Only the finished shell is published by Run.
+        private List<ProbeCandidate> BuildEnvelope(List<ProbeCandidate> candidates)
+        {
+            // Only ground places set the height. A sign high on a pole does not lift the whole shell.
+            var ground = new List<Vector2>();
+            float lowest = float.PositiveInfinity, highest = float.NegativeInfinity;
+            foreach (var place in Places)
+            {
+                _cancel.ThrowIfCancellationRequested();
+                if (place.user != null)
+                    continue;
+                ground.Add(new Vector2(place.position.x, place.position.z));
+                lowest = Mathf.Min(lowest, place.position.y);
+                highest = Mathf.Max(highest, place.position.y);
+            }
+            if (ground.Count == 0)
+                return new List<ProbeCandidate>();
+            float bottom = lowest - _settings.MeasureHeight + _settings.LowHeight;
+            float top = highest - _settings.MeasureHeight + _settings.HighHeight + _settings.EnvelopeMargin;
+            var grid = EnvelopeGrid(ground, bottom, top);
+            return SelectEnvelope(grid, bottom, candidates);
+        }
+
+        internal List<ProbeCandidate> SelectEnvelope(IEnumerable<(Vector3 point, bool corner, float distance)> grid,
+            float bottom, List<ProbeCandidate> candidates)
+        {
+            var existing = new SpatialSet(_rooms, _settings.DuplicateDistance, _cancel);
+            foreach (var candidate in candidates)
+            {
+                _cancel.ThrowIfCancellationRequested();
+                if (candidate.status == ProbeCandidateStatus.Accepted)
+                    existing.Add(candidate.position);
+            }
+            var kept = new Dictionary<Vector3Int, List<Vector3>>();
+            float far = Mathf.Max(_settings.EnvelopeFarSpacing, _settings.EnvelopeSpacing);
+            Vector3Int Cell(Vector3 point) => new Vector3Int(Mathf.FloorToInt(point.x / far), Mathf.RoundToInt(point.y), Mathf.FloorToInt(point.z / far));
+            bool Crowded(Vector3 point, float spacing)
+            {
+                var cell = Cell(point);
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dz = -1; dz <= 1; dz++)
+                        if (kept.TryGetValue(cell + new Vector3Int(dx, 0, dz), out var list) && AnyNear(list, point, spacing * spacing * .99f, _cancel))
+                            return true;
+                return false;
+            }
+            var envelope = new List<ProbeCandidate>();
+            foreach (var (point, corner, distance) in grid)
+            {
+                _cancel.ThrowIfCancellationRequested();
+                float spacing = Mathf.Min(_settings.EnvelopeFarSpacing, _settings.EnvelopeSpacing + _settings.EnvelopeGrowth * distance);
+                if (!corner && Crowded(point, spacing))
+                    continue;
+                if (existing.Near(point) || _surface != null && _surface.InExcluded(point) || _geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
+                    continue;
+                envelope.Add(new ProbeCandidate
+                {
+                    position = point, found = point, purpose = ProbeCandidatePurpose.OutdoorHigh, status = ProbeCandidateStatus.Accepted,
+                    reason = point.y > bottom + 1f ? EnvelopeReason + ", over the highest place" : EnvelopeReason + ", low at its side",
+                });
+                existing.Add(point);
+                if (!kept.TryGetValue(Cell(point), out var cellPoints))
+                    kept[Cell(point)] = cellPoints = new List<Vector3>();
+                cellPoints.Add(point);
+            }
+            _cancel.ThrowIfCancellationRequested();
+            return envelope;
+        }
+
+        // The shell's grid: the top at every node, the bottom along the rim; each with whether it is a corner of the region and
+        // its distance in plan from the nearest place of the player.
+        private IEnumerable<(Vector3 point, bool corner, float distance)> EnvelopeGrid(List<Vector2> ground, float bottom, float top)
+        {
+            var region = _surface.Region;
+            float step = Mathf.Max(2f, _settings.EnvelopeSpacing);
+            int nx = Mathf.Max(1, Mathf.CeilToInt((region.max.x - region.min.x) / step)), nz = Mathf.Max(1, Mathf.CeilToInt((region.max.z - region.min.z) / step));
+            // Order each node as it is generated, so cancellation never waits for a whole-grid sort.
+            // The insertion index preserves grid order when corner, distance and hash all tie.
+            var grid = new SortedDictionary<(bool nonCorner, float distance, uint hash, int order), Vector3>();
+            void Insert(Vector3 point, bool corner, float distance) =>
+                grid.Add((!corner, distance, Hash(point), grid.Count), point);
+            var nearest = new PlanIndex(ground, step, _cancel);
+            for (int i = 0; i <= nx; i++)
+            {
+                _cancel.ThrowIfCancellationRequested();
+                for (int j = 0; j <= nz; j++)
+                {
+                    float x = Mathf.Lerp(region.min.x, region.max.x, i / (float)nx), z = Mathf.Lerp(region.min.z, region.max.z, j / (float)nz);
+                    bool corner = (i == 0 || i == nx) && (j == 0 || j == nz);
+                    float distance = nearest.Distance(new Vector2(x, z), _cancel);
+                    Insert(new Vector3(x, top, z), corner, distance);
+                    if (i == 0 || j == 0 || i == nx || j == nz)
+                        Insert(new Vector3(x, bottom, z), corner, distance);
+                }
+            }
+            return grid.Select(entry => (entry.Value, !entry.Key.nonCorner, entry.Key.distance));
+        }
+
+        // Points in plan by square cells, for the distance to the nearest: ring by ring out from the asked point's cell,
+        // stopping once a ring can hold nothing nearer than what was found.
+        internal sealed class PlanIndex
+        {
+            private readonly float _cell;
+            private readonly Dictionary<Vector2Int, List<Vector2>> _cells = new Dictionary<Vector2Int, List<Vector2>>();
+            private Vector2Int _min = new Vector2Int(int.MaxValue, int.MaxValue), _max = new Vector2Int(int.MinValue, int.MinValue);
+
+            public PlanIndex(IEnumerable<Vector2> points, float cell, CancellationToken cancel = default)
+            {
+                _cell = Mathf.Max(.1f, cell);
+                foreach (var point in points)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    var key = Key(point);
+                    if (!_cells.TryGetValue(key, out var list))
+                        _cells[key] = list = new List<Vector2>();
+                    list.Add(point);
+                    _min = Vector2Int.Min(_min, key);
+                    _max = Vector2Int.Max(_max, key);
+                }
+            }
+
+            private Vector2Int Key(Vector2 point) => Vector2Int.FloorToInt(point / _cell);
+
+            public float Distance(Vector2 point, CancellationToken cancel)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (_cells.Count == 0)
+                    return float.PositiveInfinity;
+                var center = Key(point);
+                int last = Mathf.Max(Mathf.Max(Mathf.Abs(center.x - _min.x), Mathf.Abs(center.x - _max.x)), Mathf.Max(Mathf.Abs(center.y - _min.y), Mathf.Abs(center.y - _max.y)));
+                float best = float.PositiveInfinity;
+                for (int ring = 0; ring <= last; ring++)
+                {
+                    float near = (ring - 1) * _cell;
+                    if (near > 0f && best <= near * near)
+                        break;
+                    // The ring's own cells only: its top and bottom rows, then its sides between them.
+                    foreach (var offset in Ring(ring))
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        if (!_cells.TryGetValue(center + offset, out var list))
+                            continue;
+                        foreach (var other in list)
+                            best = Mathf.Min(best, (other - point).sqrMagnitude);
+                    }
+                }
+                return Mathf.Sqrt(best);
+            }
+
+            private static IEnumerable<Vector2Int> Ring(int ring)
+            {
+                if (ring == 0)
+                {
+                    yield return Vector2Int.zero;
+                    yield break;
+                }
+                for (int dx = -ring; dx <= ring; dx++)
+                {
+                    yield return new Vector2Int(dx, -ring);
+                    yield return new Vector2Int(dx, ring);
+                }
+                for (int dz = -ring + 1; dz < ring; dz++)
+                {
+                    yield return new Vector2Int(-ring, dz);
+                    yield return new Vector2Int(ring, dz);
+                }
+            }
+        }
+
+        // Another round: the target not reached or a place outside the probes, the budget not spent, and the last round gained
+        // enough for its probes.
+        private bool Worth(int round)
+        {
+            var now = Curve[Curve.Count - 1];
+            // A place outside the probes takes whatever the hull's face gives it: none is left while a round can add.
+            if ((now.Bad == 0 || now.BadShare <= _settings.TargetBadShare) && now.Outside == 0 && UsersOutside == 0)
+                return false;
+            if (_settings.MaxProbes > 0 && now.Probes >= _settings.MaxProbes)
+                return false;
+            if (round == 0)
+                return true;
+            var before = Curve[Curve.Count - 2];
+            int added = now.Probes - before.Probes;
+            return added > 0 && (before.Bad + before.UsersOutside - now.Bad - now.UsersOutside) >= _settings.MinGainPerProbe * added;
+        }
+
+        private static List<Vector3> Positions(List<ProbeCandidate> candidates) =>
+            candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList();
+
+        // A round's pairs: at the failing places, the worst first. Where the sun's error leads, at the nearest edge of the
+        // sun's shadow, one pair on each side of it. None closer than DuplicateDistance to a probe there already.
+        private int Add(List<ProbeCandidate> candidates)
+        {
+            int budget = _settings.PairsPerRound * 2;
+            if (_settings.MaxProbes > 0)
+                budget = Math.Min(budget, _settings.MaxProbes - Positions(candidates).Count);
+            if (budget <= 0)
+                return 0;
+            int nearUsers = AddNearUsers(candidates, budget);
+            budget -= nearUsers;
+            // The ground's target reached (a round runs on for an object outside the probes): no pairs for the ground.
+            var now = Curve[Curve.Count - 1];
+            bool groundDone = now.BadShare <= _settings.TargetBadShare && now.Outside == 0;
+            var failing = Places.Where(place => !groundDone && place.Fails && place.user == null).OrderByDescending(place => place.inside ? place.score : float.MaxValue).ToList();
+            var wanted = new List<(int span, bool outside, float leak)>();
+            var cause = new Dictionary<int, string>();
+            foreach (var place in failing)
+            {
+                cause[place.span] = Cause(place);
+                bool sunLeads = place.inside && place.sunError / _settings.SunTolerance >= place.score - 1e-4f;
+                if (sunLeads && _settings.SunEdgeReach > 0f && SunEdge(place.span, out int lit, out int shaded))
+                {
+                    cause[lit] = cause[shaded] = cause[place.span];
+                    wanted.Add((lit, false, place.score));
+                    wanted.Add((shaded, false, place.score));
+                }
+                else
+                    wanted.Add((place.span, !place.inside, place.score));
+            }
+            if (budget <= 0)
+                return nearUsers;
+            var existing = new SpatialSet(Positions(candidates).Concat(_rooms), _settings.DuplicateDistance);
+            int added = 0;
+            // A place whose own pair stands already gets the nearest free place of its side instead: no site is held for
+            // a pair that would only repeat one there.
+            foreach (var probe in ProbeOutdoorPlacement.Repair(_surface, _geometry, _settings, wanted, _cancel,
+                span => cause.TryGetValue(span, out string reason) ? reason : null, existing.Near))
+            {
+                if (probe.status == ProbeCandidateStatus.Accepted && (added >= budget || existing.Near(probe.position)))
+                    continue;
+                candidates.Add(probe);
+                if (probe.status != ProbeCandidateStatus.Accepted)
+                    continue;
+                existing.Add(probe.position);
+                added++;
+            }
+            return added + nearUsers;
+        }
+
+        // A probe by each object lit by the probes that is outside them: the first free place a little past it, away from the
+        // probes' middle (so their hull grows over it), else above, below or beside it. The number added.
+        private int AddNearUsers(List<ProbeCandidate> candidates, int budget)
+        {
+            var outside = Places.Where(place => place.user != null && !place.inside).ToList();
+            if (outside.Count == 0)
+                return 0;
+            var existing = new SpatialSet(Positions(candidates).Concat(_rooms), _settings.DuplicateDistance);
+            // The middle of the probes: a probe a little past the object, away from it, puts the object inside the hull.
+            var probes = Positions(candidates).Concat(_rooms).ToList();
+            var middle = probes.Count > 0 ? probes.Aggregate((sum, p) => sum + p) / probes.Count : Vector3.zero;
+            int added = 0;
+            foreach (var place in outside)
+            {
+                if (added >= budget)
+                    break;
+                var away = place.position - middle;
+                away = away.sqrMagnitude > 1e-4f ? away.normalized : Vector3.up;
+                var directions = new[] { away, Vector3.up, Vector3.down, Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
+                foreach (float distance in new[] { .75f, 1.5f, 3f })
+                {
+                    var spot = directions.Select(direction => place.position + direction * distance)
+                        .FirstOrDefault(point => !existing.Near(point) && !(_surface != null && _surface.InExcluded(point)) && (_geometry == null || _geometry.IsFree(point, _settings.MinClearance)));
+                    if (spot == default)
+                        continue;
+                    candidates.Add(new ProbeCandidate
+                    {
+                        position = spot, found = spot, purpose = ProbeCandidatePurpose.OutdoorHigh, status = ProbeCandidateStatus.Accepted,
+                        reason = ProbeOutdoorPlacement.RepairPrefix + $"{place.user} was outside the probes",
+                    });
+                    existing.Add(spot);
+                    added++;
+                    break;
+                }
+            }
+            UsersAdded += added;
+            return added;
+        }
+
+        // What failed at a place, the worst first, as the reason of the pair added there.
+        private string Cause(Place place)
+        {
+            if (!place.inside)
+                return ProbeOutdoorPlacement.RepairPrefix + "the place was outside the probes";
+            float sun = place.sunError / _settings.SunTolerance, sky = place.skyError / _settings.SkyTolerance, leak = place.leak / _settings.LeakTolerance;
+            if (sun >= sky && sun >= leak)
+                return ProbeOutdoorPlacement.RepairPrefix + $"the sun's shadow was off by {place.sunError:0.00}";
+            return sky >= leak ? ProbeOutdoorPlacement.RepairPrefix + $"the sky's light was off by {place.skyError:0.00}"
+                : ProbeOutdoorPlacement.RepairPrefix + $"the place took light from behind a wall ({place.leak:0.00})";
+        }
+
+        // The nearest edge of the sun's shadow within SunEdgeReach of a place, at its level: an open place in the sun next to
+        // one in the shadow.
+        private bool SunEdge(int span, out int lit, out int shaded)
+        {
+            lit = shaded = -1;
+            var columnOf = _columnOf ?? (_columnOf = _surface.ColumnOfSpans());
+            int column = columnOf[span], x0 = column % _surface.SizeX, z0 = column / _surface.SizeX;
+            int reach = Mathf.CeilToInt(_settings.SunEdgeReach / _surface.ColumnSize);
+            float floor = _surface.Spans[span].floor, best = float.MaxValue;
+            var next = new int[4];
+            for (int z = Math.Max(0, z0 - reach); z <= Math.Min(_surface.SizeZ - 1, z0 + reach); z++)
+                for (int x = Math.Max(0, x0 - reach); x <= Math.Min(_surface.SizeX - 1, x0 + reach); x++)
+                {
+                    int here = _surface.OpenAtLevel(z * _surface.SizeX + x, floor, _settings.LevelGap);
+                    if (here < 0 || _surface.Spans[here].covered)
+                        continue;
+                    float distance = (x - x0) * (x - x0) + (z - z0) * (z - z0);
+                    if (distance >= best)
+                        continue;
+                    _surface.Neighbours(here, z * _surface.SizeX + x, _settings.LevelGap, next);
+                    foreach (int other in next)
+                    {
+                        if (other < 0 || _surface.Spans[other].covered || _surface.Spans[other].shaded == _surface.Spans[here].shaded)
+                            continue;
+                        best = distance;
+                        lit = _surface.Spans[here].shaded ? other : here;
+                        shaded = _surface.Spans[here].shaded ? here : other;
+                        break;
+                    }
+                }
+            return lit >= 0;
+        }
+
+        private int[] _columnOf;
+
+        private const string TakenOut = "; taken out: no place needed it";
+
+        // Probes no place needs, taken out a few at a time: units (the pair of one place on one floor, or a probe alone)
+        // PruneSpacing apart, those the places lean on least first. After a measure a unit goes back when a place that had
+        // it among its tetrahedron's probes (or, with none of them, the nearest place) fails now and passed, or fails worse
+        // than it did. What still fails after a few such put-backs puts the round back. A unit that went back is not tried
+        // again; PruneRounds rounds.
+        private IEnumerable<string> Prune(List<ProbeCandidate> candidates)
+        {
+            var tried = new HashSet<ProbeCandidate>();
+            foreach (string step in MeasureSteps(Positions(candidates), "taking out the probes no place needs", _ => { }))
+                yield return step;
+            for (int round = 0; round < _settings.PruneRounds; round++)
+            {
+                string stage = $"taking out the probes no place needs, round {round + 1}";
+                var before = Places.ToDictionary(place => place, place => (score: place.score, corners: (Vector3[])place.corners.Clone()));
+                // How much the places lean on each probe: the worst score of those with it among their corners.
+                var lean = new Dictionary<Vector3, float>();
+                foreach (var place in Places)
+                {
+                    if (!place.inside)
+                        continue;
+                    foreach (var corner in place.corners)
+                        lean[corner] = Mathf.Max(lean.TryGetValue(corner, out float worst) ? worst : 0f, Mathf.Min(place.score, 10f));
+                }
+                float Lean(List<ProbeCandidate> unit) => unit.Max(probe => lean.TryGetValue(probe.position, out float worst) ? worst : 0f);
+                var picked = new List<List<ProbeCandidate>>();
+                var spaced = new SpatialSet(Enumerable.Empty<Vector3>(), _settings.PruneSpacing);
+                foreach (var unit in Units(candidates).Where(unit => !tried.Contains(unit[0])).OrderBy(Lean).ThenBy(unit => Hash(unit[0].position)))
+                {
+                    if (spaced.Near(unit[0].position))
+                        continue;
+                    spaced.Add(unit[0].position);
+                    picked.Add(unit);
+                }
+                if (picked.Count == 0)
+                    yield break;
+                var unitOf = new Dictionary<Vector3, List<ProbeCandidate>>();
+                foreach (var unit in picked)
+                    foreach (var probe in unit)
+                    {
+                        unitOf[probe.position] = unit;
+                        probe.status = ProbeCandidateStatus.Rejected;
+                    }
+                var removed = new HashSet<List<ProbeCandidate>>(picked);
+                int pass = 0;
+                while (true)
+                {
+                    foreach (string step in MeasureSteps(Positions(candidates), stage, _ => { }))
+                        yield return step;
+                    var harmed = Places.Where(place => place.Fails && (before[place].score <= 1f + 1e-3f || place.score > before[place].score + _settings.PruneWorsen)).ToList();
+                    if (harmed.Count == 0)
+                        break;
+                    if (pass >= _settings.PrunePutBacks)
+                    {
+                        foreach (var unit in removed)
+                            foreach (var probe in unit)
+                                probe.status = ProbeCandidateStatus.Accepted;
+                        foreach (var unit in removed)
+                            tried.Add(unit[0]);
+                        removed.Clear();
+                        foreach (string step in MeasureSteps(Positions(candidates), stage, _ => { }))
+                            yield return step;
+                        break;
+                    }
+                    var back = new HashSet<List<ProbeCandidate>>();
+                    foreach (var place in harmed)
+                    {
+                        bool blamed = false;
+                        foreach (var corner in before[place].corners)
+                            if (unitOf.TryGetValue(corner, out var unit) && removed.Contains(unit))
+                            {
+                                back.Add(unit);
+                                blamed = true;
+                            }
+                        if (blamed)
+                            continue;
+                        var nearest = removed.OrderBy(unit => (unit[0].position - place.position).sqrMagnitude).FirstOrDefault();
+                        if (nearest != null)
+                            back.Add(nearest);
+                    }
+                    foreach (var unit in back)
+                    {
+                        removed.Remove(unit);
+                        tried.Add(unit[0]);
+                        foreach (var probe in unit)
+                            probe.status = ProbeCandidateStatus.Accepted;
+                    }
+                    pass++;
+                }
+                foreach (var unit in removed)
+                {
+                    foreach (var probe in unit)
+                        probe.reason += TakenOut;
+                    Removed += unit.Count;
+                }
+                foreach (var unit in picked)
+                    tried.Add(unit[0]);
+            }
+        }
+
+        // The open space's own probes as units: the pair of one place (a low probe and the high one over it within the pair's
+        // own gap), or a probe alone. Storeys of a column, however close, are units of their own.
+        private List<List<ProbeCandidate>> Units(List<ProbeCandidate> candidates)
+        {
+            float gap = _settings.HighHeight - _settings.LowHeight + .5f;
+            var units = new List<List<ProbeCandidate>>();
+            foreach (var column in candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && !IsEnvelope(candidate))
+                .GroupBy(candidate => (Mathf.RoundToInt(candidate.position.x * 100f), Mathf.RoundToInt(candidate.position.z * 100f))))
+            {
+                List<ProbeCandidate> unit = null;
+                foreach (var probe in column.OrderBy(probe => probe.position.y))
+                {
+                    var low = unit != null && unit.Count == 1 && unit[0].purpose == ProbeCandidatePurpose.OutdoorLow ? unit[0] : null;
+                    bool pairsUp = low != null && probe.purpose == ProbeCandidatePurpose.OutdoorHigh && probe.position.y - low.position.y <= gap;
+                    if (!pairsUp)
+                    {
+                        unit = new List<ProbeCandidate>();
+                        units.Add(unit);
+                    }
+                    unit.Add(probe);
+                }
+            }
+            return units;
+        }
+
+        private static uint Hash(Vector3 position)
+        {
+            unchecked
+            {
+                uint h = (uint)Mathf.RoundToInt(position.x * 10f) * 73856093u ^ (uint)Mathf.RoundToInt(position.z * 10f) * 19349663u ^ (uint)Mathf.RoundToInt(position.y * 10f) * 83492791u;
+                h ^= h >> 16;
+                h *= 0x7FEB352Du;
+                h ^= h >> 15;
+                return h;
+            }
+        }
+
+        // Accepted probes closer than DuplicateDistance to one before them: rejected. The number taken out.
+        internal int RemoveDuplicates(List<ProbeCandidate> candidates)
+        {
+            var seen = new SpatialSet(_rooms, _settings.DuplicateDistance);
+            int removed = 0;
+            foreach (var candidate in candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted))
+            {
+                if (seen.Near(candidate.position))
+                {
+                    ProbeCandidateGenerator.Reject(candidate, $"A duplicate: another probe within {_settings.DuplicateDistance:0.##} m");
+                    removed++;
+                    continue;
+                }
+                seen.Add(candidate.position);
+            }
+            return removed;
+        }
+
+        private static bool AnyNear(List<Vector3> points, Vector3 point, float squaredDistance, CancellationToken cancel)
+        {
+            foreach (var other in points)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if ((other - point).sqrMagnitude < squaredDistance)
+                    return true;
+            }
+            return false;
+        }
+
+        // Points by cells of a size, asked whether one is closer than it.
+        internal sealed class SpatialSet
+        {
+            private readonly float _size;
+            private readonly CancellationToken _cancel;
+            private readonly Dictionary<Vector3Int, List<Vector3>> _cells = new Dictionary<Vector3Int, List<Vector3>>();
+
+            public SpatialSet(IEnumerable<Vector3> points, float size, CancellationToken cancel = default)
+            {
+                _cancel = cancel;
+                _size = Mathf.Max(1e-3f, size);
+                foreach (var point in points)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    Add(point);
+                }
+            }
+
+            private Vector3Int Cell(Vector3 point) => Vector3Int.FloorToInt(point / _size);
+
+            public void Add(Vector3 point)
+            {
+                var cell = Cell(point);
+                if (!_cells.TryGetValue(cell, out var list))
+                    _cells[cell] = list = new List<Vector3>();
+                list.Add(point);
+            }
+
+            public bool Near(Vector3 point)
+            {
+                var cell = Cell(point);
+                float limit = _size * _size;
+                for (int x = -1; x <= 1; x++)
+                    for (int y = -1; y <= 1; y++)
+                        for (int z = -1; z <= 1; z++)
+                            if (_cells.TryGetValue(cell + new Vector3Int(x, y, z), out var list) && AnyNear(list, point, limit, _cancel))
+                                return true;
+                return false;
+            }
+        }
+    }
+}

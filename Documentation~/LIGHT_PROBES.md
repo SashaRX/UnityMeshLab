@@ -1,0 +1,285 @@
+# Light Probes
+
+Open **Tools → Mesh Lab → Open Mesh Lab → Light Probes**. The tab calculates where
+light probes belong in an interior, lets you edit the result, and writes it to a
+`LightProbeGroup`. Calculating and editing change nothing in the scene: the only
+change is **Write**, one Undo step.
+
+The tab works in steps, the buttons at its top: **Areas** (optional: which parts
+of the scene are street, rooms or left out), **Calculate** the rooms and the open
+space, take the result into the **Draft** and edit it in the Scene view, **Write**
+the draft to a group, and **After Bake** **Find Dark Probes** points at the probes
+that came out black. A panel in the Scene view holds the legend, the toggles for
+links, problem places and dark probes, and **Next problem ›**.
+
+## What the calculation needs from a scene
+
+A scene is read by its **Scene Rules** (the button next to Calculate, or
+**Edit → Project Settings → Mesh Lab**). One set of rules serves the whole project:
+
+| Rule | Default | Meaning |
+|---|---|---|
+| Zone prefix | `Area_` | An object whose name starts with it, with renderers under it, is a room |
+| Architecture containers | `StaticModules` | Children of a room holding its walls, floors, ceilings |
+| Object containers | `StaticModules`, `StaticProps`, `DynamicProps` | Children of a room holding what stands in it |
+| Glass words | `glass` | A material with one of these in its name is glass |
+| Transparent is glass | on | A transparent material is glass too |
+| Ignored namespaces | `MagicLightProbes` | Objects carrying components of these namespaces are skipped |
+| Reference root | `Probs` | Hand-placed probes under an object of this name are compared with the result |
+| Player layer | 3 | Colliders that collide with this layer stop the player |
+
+A room is the object, not its name. Where buildings repeat a module's room
+names, each room is known by its path in the Hierarchy
+(`BigBuildings/Univer/Area_0_0`); a room whose name is its own is known by the
+name. The room list shows where such a room is, a run and the draft use the
+path, and a draft of an earlier version is filed under the paths by where its
+probes stand.
+
+A room is the box around its renderers. The player's reach is found from the
+colliders that stop the player layer, so a room needs colliders on what the
+player cannot walk through: without them the whole room counts as reachable,
+furniture included.
+
+A probe tool's own helper objects are not the only thing a scene may hold that
+the rules get wrong; the **Areas** step (below) corrects them per scene.
+
+Two kinds of openings are read as well as walls: a door or window leaf that is not
+baked into the lighting (no Contribute GI flag) moves, so it closes no opening and
+the probes go on both sides of it; and one object larger than 6 m across (a
+level's networks or pipes as one prefab) is read as its children, so it is no
+single piece of furniture that closes every opening it touches.
+
+**Calculate** is for enclosed rooms. A room open to the outside is reported as
+not enclosed (see below) and gets fewer useful probes. The ground outside the
+rooms has its own calculation, **Open Space** (below).
+
+## Areas
+
+An area is a part of the open scene picked by hand, kept per scene under
+`Library/MeshLab/ProbeAreas` (never in the scene or in git). **+ Street**,
+**+ Rooms** and **+ Exclude** add one; each picks the union of:
+
+* objects dragged in from the Hierarchy (found again after a rename or a move; a
+  lost one is listed as missing),
+* a rule: name prefix, tag and layer, every field that is set must match; the
+  highest matching object is picked with all under it,
+* boxes, drawn and moved in the Scene view.
+
+| Kind | What it does |
+|---|---|
+| Street | Open ground wherever it is filed: Open Space takes its colliders as the region when nothing is selected, and a zone under it is no room |
+| Rooms | An object holding zones names them as a group; an object holding none is a room itself |
+| Exclude | Its objects are not read at all, and the open space puts no probe in its boxes |
+
+An area can be switched off without deleting it. With no areas the project's
+scene rules alone apply.
+
+## Calculate
+
+Tick the rooms in the list (Search, **All shown**, **None**, and **Only rooms with
+hand-placed probes** narrow it) and press **Calculate**. The list is a tree like the
+Hierarchy: each room under the objects that hold it. A group's tick ticks every room
+under it (mixed when only some are ticked); folded groups are remembered, and a search
+unfolds everything it keeps. Drag the line under the list to make it taller or shorter;
+the height is kept between sessions. The editor is not blocked;
+the status line names the stage, and **Cancel** stops the run. Rooms too large for
+one voxel grid are calculated one at a time and put together.
+
+Settings:
+
+* **Player pose**: Prone, Crouch, Stand or Custom radius and height. It decides
+  where the player can get; prone gets into the most places.
+* **Small objects as boxes, up to m**: objects smaller than this are taken as
+  their boxes.
+* **Min probe distance, m**: probes of one room in line of sight closer than this
+  are redundant.
+* **Redundancy threshold**: how much the light at the places the player can be at
+  may change when a probe is removed.
+* **Voxel size, m**: precision of the space calculation. Half the size is about
+  eight times slower.
+* **Margin around rooms, m**: how far past a room's box the space is looked at.
+* **Open space: probe step, m**: metres between the nodes of the open space's
+  lattice.
+* **Open space: where light changes**: more probes at the edge of what is
+  overhead and by the ways into rooms (on by default).
+* **Glass separates light**: on, a glazed opening is a wall to the layout and
+  gets no probes on its outer side. Off, for clear windows the light goes
+  through: probes on both sides are blended across it.
+
+**Defaults** restores them.
+
+### Open Space
+
+**Open Space** calculates the probes outside the rooms: a lattice over the ground
+the player can stand on. It reads the scene by the same rules.
+
+* The region is the box around the colliders that stop the player and are filed
+  under no room. With objects selected in the Hierarchy it is the box around
+  their colliders instead, so a part of a large scene can be calculated alone.
+* The rooms in the region are left to **Calculate**: no probe of the open space
+  is put inside a room's box. A room that is selected (or holds a selected
+  object) is taken as open space, for a yard filed as a room.
+* The ground is found by rays down through the colliders, every 0.5 m: a place
+  with 1.7 m of free height over a surface no steeper than 45°. A bridge over a
+  road is two floors.
+* Where the player gets to is spread from the scene's baked NavMesh over steps
+  and slopes, never through a wall or a fence. Without a baked NavMesh in the
+  region one is built for the player (their height, step and slope, a 0.2 m
+  body) from the colliders that stop the player, read and dropped again: the
+  scene and its NavMesh are unchanged. Pieces of it smaller than a tenth of the
+  largest (a kiosk's roof, a wall's top) are left out, and a note says the
+  NavMesh was built. With the AI module switched off in the project the ground is
+  what a player walks over without a break: the largest such piece and every
+  piece of at least a tenth of it. A roof no stairs lead to, the top of a kiosk
+  or a ledge is a piece of its own, and one smaller than that tenth gets no
+  probes (a roof larger than it is kept); a note counts what was left out.
+* A street filed like a room (an object named as a zone, `Area_0_0` under
+  `OutdoorArea`) is open ground, not a room: Project Settings ▸ Mesh Lab ▸ Light
+  Probes: Scene ▸ **Open Ground Container** names the objects whose zones are
+  streets. Such a zone is not offered as a room either.
+* A node every 8 m (the step above) on the world's grid gets a probe 0.5 m over
+  the ground and one 2.5 m over it, lower under a canopy, per floor. A probe that
+  would stand inside a model moves to the nearest free place of its cell.
+
+* Where the light changes within a step the lattice is made finer, a node every
+  2 m: on both sides of the edge of what is overhead (a canopy, a roof, a
+  bridge, a crown; anything seen within 30 m straight up), and on the doorstep
+  of a room, where the rooms' own probes begin. A note counts both.
+
+The result is drawn like the rooms' one and goes into the draft with **Take
+Result**. The draft keeps the two apart: a new lattice replaces the lattice, a
+new calculation of the rooms replaces the rooms' probes. Coverage and light from
+behind a wall are not measured for an open space.
+
+### The result
+
+Probes are shown in the Scene view, coloured by role:
+
+| Colour | Role |
+|---|---|
+| Green | At openings, on both sides of a door; a window without glass (or with glass, when glass does not separate light) also gets a pair on its outer face, and a door into a part of the scene filed under no room gets its room side |
+| Orange | Wall corners and protrusions |
+| Blue | Over and by furniture |
+| White | Added by the checks (coverage, isolation) |
+| Magenta | Placed by hand |
+
+Click a probe to read why it is there and how it was checked. **Links** draws the
+lines between the probes Unity blends light between, as a `LightProbeGroup` shows
+them. **Hand-placed** compares with the probes under the reference root: a circle
+is a hand-placed probe, a cross is one with no calculated probe near it.
+
+**Problems** lists, by room, the places the player can be at that are outside
+the probes or get light from behind a wall; **Show ›** walks the camera through a
+room's places. Room remarks follow: a room that is not enclosed, glazed openings,
+door leaves taken as walls, and the ways out into a part of the scene filed under
+no room (a stairwell, a corridor without a zone). A probe is never put outside
+its own room's box: a corner found further out is turned down. A room the calculation could not
+start in (no floor of its own with room over it inside its box) gets no probes and a
+note saying so: its floor is usually filed under another room, or has no collider.
+
+If the scene's geometry, colliders or hierarchy change during or after the
+calculation, a warning says the result is out of date. Editing a light probe
+group or a light does not count. Press Calculate again to bring it up to date.
+
+### Save Report
+
+**Save Report** writes the calculation as a text file under
+`Library/MeshLab/ProbeReports` (one per scene, the last one saved) and shows it in
+the file browser. It holds what was asked for, the time and the numbers, the
+places a room is not enclosed with the renderers and colliders next to each,
+glazed openings, the openings between rooms the player has no way through with
+the colliders standing in them, the layout's notes and problem places, the
+hand-placed probes without a match, and every probe with its reason and check.
+A run made room by room lists its probes and numbers without the space part.
+The notes end with the time of each phase of the run (Unity's tetrahedralization,
+the lookup of the tetrahedra, the predictor of thinning, the use points, the
+edges through walls, the rooms' space) and the memory it took.
+
+Read it when a room gets odd probes: "not enclosed" lines name the hole and what
+is next to it (a renderer that is inactive, disabled or not read by the run is
+the usual cause), and "opening closed to the player" lines name the collider
+standing in a doorway.
+
+## Draft
+
+The draft is the set of probes between a result and a group. It is kept per
+scene under `Library/` and survives closing the editor.
+
+* **Take Result** puts the calculated probes into the draft. Probes you added,
+  moved or pinned stay, and a place you deleted a probe from stays empty.
+* **Load** brings in the probes of the `LightProbeGroup` selected in the
+  Hierarchy, to edit them and write them back.
+* **Clear** empties the draft (Undo brings it back).
+
+With **Editing in Scene** on: click selects a probe, Shift+click adds to the
+selection, the arrows move it, Ctrl+click on a surface puts a new probe 15 cm off
+it, Delete removes, P pins (a pinned probe survives a recalculation), Esc clears
+the selection. Undo works.
+
+The draft's probes are checked as you edit. Duplicates are always looked for.
+A probe inside a model, too close to a surface, or where the player cannot be
+is found only after a Calculate of these rooms in this scene, made on one grid:
+with no calculation, one from another scene, or one made room by room, the
+panel says that only duplicates are looked for. **Measure the Draft's Coverage**
+needs the same calculation and runs its own check on the draft: is every place
+the player can be at inside the probes, and is light from behind a wall mixed
+in. It goes by the geometry of that Calculate and adds or removes nothing.
+
+### Write
+
+**Write to** is the `LightProbeGroup` whose probes the draft replaces; empty
+makes a new group at the root of the scene. Writing is one Undo step. Other probe
+groups of the scene are listed with a warning: they stay and are blended with
+the new one, and the tab does not touch them, so switch off or delete the ones
+no longer needed yourself.
+
+## After a bake
+
+**Find Dark Probes** reads the baked probes and lists the ones that are black or
+much darker than their neighbours, usually a probe inside a model or behind a
+wall. A dark probe is one whose average light (the constant term of its
+spherical harmonics, as luminance) is at most 0.001, or is lower than the median
+of its neighbours (the probes it shares a tetrahedron edge with, the ones Unity
+blends it with) divided by **Darker than neighbours, times** (5 by default; the
+slider changes the list at once, without reading the bake again).
+
+Three kinds are told apart, each with its own ring colour in the Scene view and
+picked by **Kind**: **exactly 0 0 0** (magenta: every coefficient is zero,
+nothing reached the probe or it was never baked), **black** (red: almost no
+light, but not nothing) and **darker than neighbours** (orange: lit, but many
+times darker than the probes around it).
+
+**Room** narrows the list and the marks to the dark probes inside one room's box
+(the smallest box when rooms nest), or to those outside every room. **Mark**
+turns the black spheres in the Scene view off and on; **Clear** forgets the
+findings. **Show** frames one, **To Draft** loads its group into the draft with
+the probe selected, to move or delete it and write the group back.
+
+After a group is written, the tab warns that the baked probes are the ones from
+before the write, until the next bake. The mark is kept only while the editor
+runs: after a restart or a script reload there is no warning, though the bake
+is still the old one.
+
+## Debug view
+
+With **Project Settings → Mesh Lab → Developer → Show Debug UI** on, the result
+gains **Debug: the voxel grid, every candidate, the run's numbers**: a slice of
+the voxel grid at a chosen layer (geometry, free space, where the player can be,
+not enclosed, openings), the candidates the run rejected with their reasons, and
+the problem places. A run made room by room has no one grid to show.
+
+## Limits
+
+* An open space is refined only at the edge of what is straight overhead and
+  at doorsteps: the shadow a wall or a tree throws sideways is not looked for,
+  and coverage is not measured against the rooms' probes next to it.
+* A doorstep is found through the colliders: a door closed by a collider is a
+  wall.
+* A room's box is the box around its walls in world axes: next to a room turned
+  to the axes the lattice keeps a little further away than the walls are.
+* Terrain colliders are not read: ground made of a Terrain is missing, and a
+  note counts the colliders left out.
+* The player's reach depends on colliders; a room without them is reachable
+  everywhere.
+* A result is of the scene at the moment of Calculate; the checks of the draft
+  go by the same geometry until the next one.

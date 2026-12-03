@@ -19,6 +19,7 @@ Open the window with **Tools → Mesh Lab → Open Mesh Lab**. The toolbar selec
 | **Prefab Builder** | Hierarchy, LOD levels, split / merge by material and collision of a prefab in one place, with edge and problem previews in the 3D view |
 | **Cleanup** | Scan and fix mesh, material, collider and scene hygiene after UV, LOD, collision and FBX operations |
 | **Prepare** | Prepare FBX models, prefabs and scene objects for the game through their recipe: validate, importer preset, materials, colliders with surfaces, prefab variant; Preview, then Apply |
+| **Light Probes** | Light probe placement for interiors: calculate the rooms, edit the draft in the Scene view, write it to a LightProbeGroup; dark probes after a bake, a text report of a calculation |
 | **Vertex Color Baking** | Vertex AO (GPU hemisphere depth sampling) and Solid Color batch export with FBX + prefab variants |
 | **Texture Packer** | Albedo, MRCA and Normal textures assembled from whole RGB images or selected source channels, with shared dimensions and TGA RLE export |
 | **Diagnostics** | Parameter sweep, multi-model benchmark, log filters, hierarchical probe, FBX metrics (debug UI only) |
@@ -128,7 +129,7 @@ One tab for assembling a prefab: **Hierarchy** (rebuild the LODGroup from `_LOD{
 
 ## Prepare
 
-Runs the prepare chain on what is selected in the Project window or a scene: **Validate** (the recipe's requirements; an error blocks Apply), **Preset** (the recipe's importer preset, except remaps, mesh IDs, the avatar description and LOD percentages), **Materials** (each unremapped slot to the project's material of that name), **Colliders** (a MeshCollider per `_COL`, the largest on the root, renderers removed, each collider's surface) and **Prefab** (an FBX's Prefab Variant next to it). Each target takes the first recipe its name and folder match (Project Settings ▸ Mesh Lab ▸ Prepare: Recipes); a step's card can leave it out of one run. **Preview** changes nothing; **Apply** makes the changes, and the **Result** page shows each target's steps and their findings.
+Runs the prepare chain on what is selected in the Project window or a scene: **Validate** (the recipe's requirements; an error blocks Apply), **Preset** (the recipe's importer preset, except remaps, mesh IDs, the avatar description and LOD percentages), **Materials** (each unremapped slot to the project's material of that name), **Colliders** (a collider per `_COL`: a non-convex MeshCollider, and for a hull `_COL_Hull{N}` a convex one, or a BoxCollider when the hull is a box along its node's axes; the largest on the root, renderers removed, each collider's surface) and **Prefab** (an FBX's Prefab Variant next to it). Each target takes the first recipe its name and folder match (Project Settings ▸ Mesh Lab ▸ Prepare: Recipes); a step's card can leave it out of one run. **Preview** changes nothing; **Apply** makes the changes, and the **Result** page shows each target's steps and their findings.
 
 A recipe can also run by itself: with **Run on Import** on (off by default) a model it matches is prepared the first time it is imported. For a whole project or folder from the command line:
 
@@ -137,6 +138,8 @@ Unity -batchmode -quit -projectPath <project> -executeMethod SashaRX.UnityMeshLa
 ```
 
 The exit code is 1 when a model was not applied (with `-preparePreview`: would be refused), else 0.
+
+For a game's surface component on the colliders, see [surface binding: configuration and limits](Documentation~/PREPARE_SURFACE_BINDING.md): mixed materials, surfaces already set, a root that already has its collider.
 
 ## Cleanup
 
@@ -289,6 +292,7 @@ Requirements: CMake 3.20+, C++17 compiler. xatlas and V-HACD are vendored in `Na
 * [Remesh & Bake](Documentation~/REMESH_AND_BAKE.md) — workflow, architecture, limits, validation checklist
 * [Solid voxel recovery](Documentation~/REMESH_SOLID_RECOVERY.md) — singular thin-feature output, occupancy fallback, native and capture tests
 * [Transfer pipeline experiments](Documentation~/EXPERIMENTS.md) and [benchmark protocol](Documentation~/TRANSFER_BENCHMARK.md)
+* [Light Probes](Documentation~/LIGHT_PROBES.md) — scene rules, calculation, draft, report, limits
 * [FBX pipeline checklist](Documentation~/FBX_PIPELINE_CHECKLIST.md)
 * [Vertex Color Baking architecture](Documentation~/VERTEX_COLOR_BAKING_ARCHITECTURE.md)
 * [CHANGELOG](CHANGELOG.md)

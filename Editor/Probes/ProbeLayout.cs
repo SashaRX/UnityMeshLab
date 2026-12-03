@@ -1,0 +1,1076 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    // Stage 5 parameters (spec §8–10).
+    internal sealed class ProbeLayoutSettings
+    {
+        // Compatible supports (same zone, in sight, close in height) closer than this in plan merge into the higher-priority one.
+        public float MergeRadius = .6f;
+        public float MergeHeightBand = .35f;
+        // Isolation: weight of probes behind a wall allowed at a use point (§9.1).
+        public float LeakThreshold = .1f;
+        // Glass separates light like a wall (a tinted or frosted pane); off: clear glass, the light on both sides is one, so
+        // a probe behind it is no light from behind a wall and needs no column of its own.
+        public bool GlassIsolates = true;
+        public float[] UseHeights = { .5f, 1f, 1.5f };
+        public float UseSpacing = .5f;
+        // The prone pose radius: closer to a surface a capsule centre cannot be.
+        public float UseClearance = .2f;
+        public int Iterations = 5;
+        public int FixesPerIteration = 8;
+        public float FixSeparation = 1f;
+        // Isolation columns along a wall stand in slots of this step (§10), half of it where a slot is already taken.
+        public float WallPairStep = 1.5f;
+        public int MaxAdded = 40;
+        // An isolation fix stays only if it lowered its point's behind-the-wall weight by at least this share (or below the
+        // threshold); otherwise it is taken back and the point is reported, not walled in by more columns.
+        public float MinFixGain = .25f;
+        // In the final set an isolation probe whose removal raises no use point's behind-the-wall weight by more than this (and
+        // takes none out of the hull) did nothing and goes.
+        public float PruneTolerance = .005f;
+        // Side of the cells the tetrahedra are looked up by: about their size (the rooms' are small, the open space's metres).
+        public float HullBucket = 1f;
+        // Final optimisation (the user: probes must not stand in rows or crowd together): a probe with another of its zone in
+        // sight closer than ClusterRadius, or lying within LineTolerance of the segment between two others of its zone at
+        // about its height (LineHeightBand) no longer than LineLength, goes if the others predict it (OptimizeError, the same
+        // measure as thinning) and coverage and isolation do not get worse. Only what the checks added and furniture floor corners
+        // and edge middles go; corners, protrusions, furniture tops, opening pairs and hand-placed probes stay.
+        public float ClusterRadius = .6f;
+        public float LineTolerance = .12f;
+        public float LineHeightBand = .15f;
+        public float LineLength = 3f;
+        public float OptimizeError = .2f;
+        // Diagnostics: a tetrahedron whose longest edge is this many times its inradius is reported as stretched (regular ≈ 4.9).
+        public float StretchedRatio = 20f;
+        // Redundancy (§8): a probe whose SH L2 openness the others predict within this RMS error (over the sphere) is removable.
+        public float RedundancyError = .2f;
+        public int DescriptorRays = 64;
+        public float DescriptorRange = 2f;
+    }
+
+    [Serializable]
+    internal sealed class ProbeUsePoint
+    {
+        public Vector3 position;
+        public string zone;
+        public bool inside;
+        public float leak;
+        public int worst = -1;
+    }
+
+    internal sealed class ProbeLayoutReport
+    {
+        public int Merged;
+        public int Thinned;
+        public int Optimized;
+        public int Context;
+        // Room-by-room assembly, pass 2: own-zone probes of other runs outside the room's reachable volume, dropped.
+        public int Foreign;
+        // Furniture groups taken as barriers because they fill an opening closed for the player.
+        public List<string> DoorLeaves = new List<string>();
+        public int AddedCoverage;
+        public int AddedIsolation;
+        public int Tetrahedra;
+        public int Stretched;
+        public int EdgesThroughWalls;
+        public int Outside;
+        public int Leaking;
+        public float MaxLeak;
+        public float MeanLeak;
+        public int Iterations;
+        public List<ProbeUsePoint> Points = new List<ProbeUsePoint>();
+        // Unique edges of the final tetrahedralization (result and context probes), for the preview.
+        public List<(Vector3 a, Vector3 b)> Edges = new List<(Vector3 a, Vector3 b)>();
+        public List<string> Notes = new List<string>();
+        // The last set this report's checks tetrahedralized and its lookup: the same set checked again reuses them. Not a result.
+        internal ProbeLayout.HullMemo Hulls;
+    }
+
+    // Stage 5: thinning of compatible supports (§8), then coverage and isolation measured on Unity's own tetrahedralization
+    // at the points where dynamic objects are lit (§9), adding a probe only for a concrete problem. Runs on the main thread:
+    // Lightmapping.Tetrahedralize is an editor call (passed in, so tests can use the same one).
+    internal static class ProbeLayout
+    {
+        public delegate void Tetrahedralizer(Vector3[] positions, out int[] indices, out Vector3[] outPositions);
+
+        // For tests: the lookup as it was before it was made lazy and reused (every cell of every tetrahedron's box filled on
+        // each build, nothing kept between checks), to compare the results of the faster one with.
+        internal static bool ReferenceLookup { get; set; }
+
+        // A probe set and its hull. Unity gives the same tetrahedra for the same input (the same positions in the same order), so
+        // a check made again on an unchanged set (an attempt taken back, the next step starting where the last ended) reuses them.
+        internal sealed class HullMemo
+        {
+            private ProbeCandidate[] _probes;
+            private Vector3[] _positions;
+            private float _bucket;
+            private Tetrahedralizer _tetrahedralize;
+            private Hull _hull;
+
+            public Hull Get(List<ProbeCandidate> probes, Tetrahedralizer tetrahedralize, float bucket)
+            {
+                if (ReferenceLookup)
+                    return Hull.Build(probes, tetrahedralize, bucket, eager: true);
+                if (_hull != null && Mathf.Approximately(_bucket, bucket) && _tetrahedralize == tetrahedralize && Same(_probes, _positions, probes))
+                    return _hull;
+                _hull = Hull.Build(probes, tetrahedralize, bucket);
+                _probes = probes.ToArray();
+                _positions = probes.Select(probe => probe.position).ToArray();
+                _bucket = bucket;
+                _tetrahedralize = tetrahedralize;
+                return _hull;
+            }
+        }
+
+        // The same probes in the same order at the same places.
+        private static bool Same(ProbeCandidate[] probes, Vector3[] positions, List<ProbeCandidate> other)
+        {
+            if (probes == null || probes.Length != other.Count)
+                return false;
+            for (int i = 0; i < probes.Length; i++)
+            {
+                if (!ReferenceEquals(probes[i], other[i]) || !positions[i].Equals(other[i].position))
+                    return false;
+            }
+            return true;
+        }
+
+        // One set measured in many rooms, the final check of an assembly: Unity's tetrahedra, their lookup, their edges and the
+        // stretched ones are the same for every room; only the rooms' use points and walls differ. Made once, not per room.
+        internal sealed class Prepared
+        {
+            public List<ProbeCandidate> Probes;
+            public Hull Lookup;
+            public List<(Vector3 a, Vector3 b)> UniqueEdges;
+            public int Stretched;
+        }
+
+        public static Prepared Prepare(List<ProbeCandidate> probes, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
+        {
+            var accepted = probes.Where(InHull).ToList();
+            var hull = accepted.Count < 4 ? null : Hull.Build(accepted, tetrahedralize, settings.HullBucket, eager: ReferenceLookup);
+            var tetrahedra = hull != null ? hull.Tetrahedra : new List<Vector3[]>();
+            return new Prepared { Probes = probes, Lookup = hull, UniqueEdges = Edges(tetrahedra, settings, out int stretched), Stretched = stretched };
+        }
+
+        public static ProbeLayoutReport Run(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, List<ProbeCandidate> candidates,
+            ProbeCandidateSettings candidateSettings, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
+        {
+            var report = new ProbeLayoutReport();
+            foreach (string _ in Steps(space, geometry, sources, candidates, candidateSettings, settings, tetrahedralize, report))
+            {
+                // The steps do the work as they are enumerated; their progress text has no reader here.
+            }
+            return report;
+        }
+
+        // spec §9 on a given set (an edited draft): coverage and isolation at the use points, nothing added or removed. probes:
+        // the set as Accepted candidates, plus the neighbours' Context ones from the calculation.
+        public static ProbeLayoutReport Measure(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, List<ProbeCandidate> probes,
+            ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
+        {
+            var report = new ProbeLayoutReport();
+            var barrier = Barrier(space, sources, report, settings);
+            report.Points = UsePoints(space, geometry, settings);
+            Evaluate(geometry, barrier, probes, report, settings, tetrahedralize, out var tetrahedra);
+            Diagnose(geometry, barrier, tetrahedra, report, settings);
+            return report;
+        }
+
+        // §9 at given use points with only the geometry: the final check of an assembled set, where the room's space was
+        // analysed in an earlier pass and only its use points and door leaves were kept. Probes are taken as they are.
+        public static ProbeLayoutReport MeasureAt(IEnumerable<ProbeUsePoint> points, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ICollection<string> doorLeaves,
+            List<ProbeCandidate> probes, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
+        {
+            var report = new ProbeLayoutReport
+            {
+                Points = points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone }).ToList(),
+                DoorLeaves = doorLeaves.ToList(),
+            };
+            // A leaf that moves stays out, as in the layout's own barrier: only the fixed part of a door group stands.
+            Func<int, bool> barrier = source => Separates(sources[source], settings) || (sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].moves
+                && doorLeaves.Contains(sources[source].group));
+            Evaluate(geometry, barrier, probes, report, settings, tetrahedralize, out var tetrahedra);
+            Diagnose(geometry, barrier, tetrahedra, report, settings);
+            return report;
+        }
+
+        // The same on a set prepared once for every room (see Prepared): the same report as with the probes themselves.
+        public static ProbeLayoutReport MeasureAt(IEnumerable<ProbeUsePoint> points, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ICollection<string> doorLeaves,
+            Prepared set, ProbeLayoutSettings settings)
+        {
+            var report = new ProbeLayoutReport
+            {
+                Points = points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone }).ToList(),
+                DoorLeaves = doorLeaves.ToList(),
+            };
+            Func<int, bool> barrier = source => Separates(sources[source], settings) || (sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].moves
+                && doorLeaves.Contains(sources[source].group));
+            using (ProbeTimings.Measure(ProbeTimings.Evaluate))
+                Evaluate(geometry, barrier, set.Probes, set.Lookup, report, settings, out _);
+            Diagnose(geometry, barrier, set.UniqueEdges, set.Stretched, report);
+            return report;
+        }
+
+        // §9.1: the shell and glass, and whatever fills an opening closed for the player (a door leaf that is furniture is
+        // furniture by class, but it separates the rooms like a wall).
+        private static Func<int, bool> Barrier(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeLayoutReport report, ProbeLayoutSettings settings)
+        {
+            var closed = space.ShellPortals.Where(shell => !space.Portals.Any(portal => portal.MatchesOpening(shell, space.Grid.CellSize)))
+                .Select(shell => { var bounds = shell.bounds; bounds.Expand(.1f); return bounds; }).ToList();
+            var leaves = new HashSet<int>(Enumerable.Range(0, sources.Count)
+                .Where(source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].moves && closed.Any(bounds => bounds.Intersects(sources[source].groupBounds))));
+            report.DoorLeaves = leaves.Select(source => sources[source].group).Distinct().ToList();
+            return source => Separates(sources[source], settings) || leaves.Contains(source);
+        }
+
+        // The shell separates light, and glass unless the settings take it as clear.
+        internal static bool Separates(ProbeGeometrySource source, ProbeLayoutSettings settings) =>
+            source.kind == ProbeGeometryClass.Architecture || source.kind == ProbeGeometryClass.Glass && settings.GlassIsolates;
+
+        // The same work as short steps on the main thread (each about one tetrahedralization and its checks), named for progress.
+        // The window yields to the editor between them, so the editor stays responsive and the run can be cancelled; the
+        // number of steps is bounded (iterations, added probes, removable candidates).
+        public static IEnumerable<string> Steps(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, List<ProbeCandidate> candidates,
+            ProbeCandidateSettings candidateSettings, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize, ProbeLayoutReport report)
+        {
+            var barrier = Barrier(space, sources, report, settings);
+            var selected = new HashSet<string>(space.Zones.Where(zone => zone.selected).Select(zone => zone.name));
+            // The far side of an opening of a selected zone belongs to the result (§6.1); everything else outside them is context.
+            bool Outside(ProbeCandidate candidate) => !selected.Contains(candidate.zone) && (candidate.pair < 0 || !selected.Contains(candidates[candidate.pair].zone));
+            foreach (var candidate in candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && Outside(candidate)))
+            {
+                candidate.status = ProbeCandidateStatus.Context;
+                candidate.check = "A neighbouring zone: takes part in the tetrahedra check in place of its future probes, not part of the result";
+                report.Context++;
+            }
+            report.Merged = Merge(geometry, candidates, settings);
+            report.Points = UsePoints(space, geometry, settings);
+            yield return "Use points";
+
+            int added = 0;
+            var pending = new List<(ProbeUsePoint point, float before, List<ProbeCandidate> probes)>();
+            var givenUp = new List<ProbeUsePoint>();
+            for (report.Iterations = 1; report.Iterations <= settings.Iterations; report.Iterations++)
+            {
+                var problems = Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+                if (TakeBackUseless(pending, givenUp, report, settings))
+                    problems = Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+                // Next to a point given up the cause is the same wall: no new columns there either.
+                problems = problems.Where(problem => givenUp.All(point => (point.position - problem.point.position).magnitude >= settings.FixSeparation)).ToList();
+                yield return $"Coverage and isolation, pass {report.Iterations}: problem points {problems.Count}";
+                if (problems.Count == 0 || added >= settings.MaxAdded)
+                    break;
+                int fixedNow = 0;
+                string lastRefusal = null;
+                foreach (var (point, isolation) in Spread(problems, settings))
+                {
+                    if (added >= settings.MaxAdded)
+                        break;
+                    var groups = isolation
+                        ? IsolationProbes(space, geometry, barrier, candidates, point, candidateSettings, settings)
+                        : new[] { new[] { new ProbeCandidate { position = point.position, found = point.position, purpose = ProbeCandidatePurpose.Coverage, reason = "Coverage: a use point outside the hull of the probes" } } };
+                    // The first group that places anything wins: a wall column (low and high), else a single fallback probe.
+                    foreach (var group in groups)
+                    {
+                        int placed = 0;
+                        var kept = new List<ProbeCandidate>();
+                        foreach (var probe in group)
+                        {
+                            ProbeCandidateGenerator.Check(space, geometry, probe, candidateSettings);
+                            if (probe.status != ProbeCandidateStatus.Accepted)
+                            {
+                                lastRefusal = $"{point.position:F2}: {probe.check}";
+                                continue;
+                            }
+                            if (TooClose(geometry, candidates, probe, candidateSettings))
+                            {
+                                lastRefusal = $"{point.position:F2}: closer than {candidateSettings.MinSpacing:0.00} m to an accepted probe";
+                                continue;
+                            }
+                            candidates.Add(probe);
+                            kept.Add(probe);
+                            placed++;
+                            if (isolation) report.AddedIsolation++;
+                            else report.AddedCoverage++;
+                        }
+                        added += placed;
+                        fixedNow += placed;
+                        if (isolation && placed > 0)
+                            pending.Add((point, point.leak, kept));
+                        if (placed > 0)
+                            break;
+                    }
+                }
+                if (fixedNow == 0)
+                {
+                    report.Notes.Add("Problems are left that adding a probe cannot fix (no valid place nearby)" + (lastRefusal != null ? $"; the last refusal: {lastRefusal}." : "."));
+                    break;
+                }
+            }
+            if (pending.Count > 0)
+            {
+                Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+                TakeBackUseless(pending, givenUp, report, settings);
+            }
+            if (givenUp.Count > 0)
+                report.Notes.Add($"Isolation is not fixed by probes at {givenUp.Count} points: the added probes hardly lowered the weight from behind the wall and were removed (the points are in the list of problems).");
+            if (added >= settings.MaxAdded)
+                report.Notes.Add($"The limit of added probes is reached ({settings.MaxAdded}); the problems left are reported, not met with new probes.");
+
+            foreach (string step in Thin(space, geometry, barrier, candidates, report, settings, tetrahedralize))
+                yield return step;
+            foreach (string step in PruneIsolation(geometry, barrier, candidates, report, settings, tetrahedralize))
+                yield return step;
+            foreach (string step in Optimize(space, geometry, barrier, candidates, report, settings, tetrahedralize))
+                yield return step;
+            Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out var tetrahedra);
+            Diagnose(geometry, barrier, tetrahedra, report, settings);
+            yield return "Final check";
+        }
+
+        // spec §8: only a removable probe goes (a mid-edge probe or one added by the checks), for an earlier accepted one that
+        // sees it, in one zone and at a similar height. Supports of elements — corners, openings, protrusions — all stay.
+        private static int Merge(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeLayoutSettings settings)
+        {
+            int merged = 0;
+            for (int j = 0; j < candidates.Count; j++)
+            {
+                var candidate = candidates[j];
+                if (candidate.status != ProbeCandidateStatus.Accepted || !Removable(candidate))
+                    continue;
+                for (int i = 0; i < j; i++)
+                {
+                    var kept = candidates[i];
+                    if (kept.status != ProbeCandidateStatus.Accepted || kept.zone != candidate.zone)
+                        continue;
+                    var delta = candidate.position - kept.position;
+                    if (Mathf.Abs(delta.y) > settings.MergeHeightBand || new Vector2(delta.x, delta.z).magnitude > settings.MergeRadius)
+                        continue;
+                    if (!geometry.Visible(kept.position, candidate.position))
+                        continue;
+                    ProbeCandidateGenerator.Reject(candidate, $"Merged with #{i} ({kept.purpose}, {delta.magnitude:0.00} m): the same zone, in sight, at its height");
+                    merged++;
+                    break;
+                }
+            }
+            return merged;
+        }
+
+        // Centres of the player capsule over reachable standing cells of the selected zones, on a coarse plan grid, at a few heights.
+        // Only where a capsule centre can be: at least the pose radius from any visible surface (a standing cell without a collider
+        // can sit against a wall or a rack, where no probe at the offset could ever enclose it), and not in unenclosed space.
+        private static List<ProbeUsePoint> UsePoints(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeLayoutSettings settings)
+        {
+            var grid = space.Grid;
+            int step = Mathf.Max(1, Mathf.RoundToInt(settings.UseSpacing / grid.CellSize));
+            var anchor = grid.AnchorCell;
+            var points = new List<ProbeUsePoint>();
+            for (int index = 0; index < grid.Count; index++)
+            {
+                if (!space.Has(index, ProbeCellStates.ReachableStanding))
+                    continue;
+                grid.Coordinates(index, out int x, out _, out int z);
+                int zone = space.ReachZone[index];
+                // The lattice counts from the rooms' corner (the grid's anchor), not from the region's.
+                if ((x - anchor.x) % step != 0 || (z - anchor.z) % step != 0 || zone < 0 || !space.Zones[zone].selected)
+                    continue;
+                float floor = grid.Center(index).y - grid.CellSize * .5f;
+                foreach (float height in settings.UseHeights)
+                {
+                    var point = grid.Center(index);
+                    point.y = floor + height;
+                    if (grid.TryCell(point, out int cell) && space.Has(cell, ProbeCellStates.Reachable) && !space.Has(cell, ProbeCellStates.Leak)
+                        && !geometry.Nearest(point, settings.UseClearance, out _) && !NearOutside(space, point, settings.UseClearance))
+                        points.Add(new ProbeUsePoint { position = point, zone = space.Zones[zone].name });
+                }
+            }
+            return points;
+        }
+
+        // Within the reach of unenclosed space (an opening to the outside: a capsule there stands in the reveal, in front of
+        // which the room's probes are) or of the grid's edge, in eight directions in the grid's axes.
+        private static bool NearOutside(ProbeSpaceAnalysis space, Vector3 point, float reach)
+        {
+            var grid = space.Grid;
+            for (int i = 0; i < 8; i++)
+            {
+                float angle = i * Mathf.PI / 4f;
+                var direction = grid.ToWorldDirection(new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)));
+                // Cell by cell: the leak is one cell thick; a wall first closes the direction.
+                for (float along = grid.CellSize; along <= reach + 1e-4f; along += grid.CellSize)
+                {
+                    if (!grid.TryCell(point + direction * along, out int cell))
+                        return true;
+                    if (space.Blocked(cell))
+                        break;
+                    if (space.Has(cell, ProbeCellStates.Leak) || !space.Has(cell, ProbeCellStates.Free))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        // Tetrahedralizes the accepted probes and measures every use point; returns the problems (point, isolation?).
+        private static List<(ProbeUsePoint point, bool isolation)> Evaluate(ProbeGeometryIndex geometry, Func<int, bool> barrier, List<ProbeCandidate> candidates,
+            ProbeLayoutReport report, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize, out List<Vector3[]> tetrahedra)
+        {
+            using var timing = ProbeTimings.Measure(ProbeTimings.Evaluate);
+            var accepted = candidates.Where(InHull).ToList();
+            var hull = accepted.Count < 4 ? null : (report.Hulls ??= new HullMemo()).Get(accepted, tetrahedralize, settings.HullBucket);
+            return Evaluate(geometry, barrier, candidates, hull, report, settings, out tetrahedra);
+        }
+
+        // The check on a given hull of the candidates' Accepted and Context probes (null: fewer than four of them).
+        private static List<(ProbeUsePoint point, bool isolation)> Evaluate(ProbeGeometryIndex geometry, Func<int, bool> barrier, List<ProbeCandidate> candidates,
+            Hull hull, ProbeLayoutReport report, ProbeLayoutSettings settings, out List<Vector3[]> tetrahedra)
+        {
+            tetrahedra = new List<Vector3[]>();
+            var problems = new List<(ProbeUsePoint, bool)>();
+            report.Outside = report.Leaking = 0;
+            report.MaxLeak = report.MeanLeak = 0f;
+            if (hull == null)
+            {
+                report.Notes.Add("Fewer than four probes: no tetrahedra.");
+                foreach (var point in report.Points)
+                {
+                    point.inside = false;
+                    problems.Add((point, false));
+                }
+                report.Outside = report.Points.Count;
+                return problems;
+            }
+
+            tetrahedra = hull.Tetrahedra;
+            var indexOf = new Dictionary<ProbeCandidate, int>();
+            for (int i = 0; i < candidates.Count; i++)
+                indexOf[candidates[i]] = i;
+            report.Tetrahedra = tetrahedra.Count;
+
+            float sum = 0f;
+            foreach (var point in report.Points)
+            {
+                point.leak = 0f;
+                point.worst = -1;
+                int found = hull.Find(point.position, out var weights);
+                point.inside = found >= 0;
+                if (!point.inside)
+                {
+                    report.Outside++;
+                    problems.Add((point, false));
+                    continue;
+                }
+
+                float worstWeight = 0f;
+                for (int k = 0; k < 4; k++)
+                {
+                    var probe = hull.Vertices[found][k];
+                    var direction = probe.position - point.position;
+                    if (direction.sqrMagnitude < 1e-8f || !geometry.Ray(point.position, direction.normalized, direction.magnitude, out _, barrier))
+                        continue;
+                    point.leak += weights[k];
+                    if (weights[k] > worstWeight)
+                    {
+                        worstWeight = weights[k];
+                        point.worst = indexOf[probe];
+                    }
+                }
+                sum += point.leak;
+                report.MaxLeak = Mathf.Max(report.MaxLeak, point.leak);
+                if (point.leak > settings.LeakThreshold)
+                {
+                    report.Leaking++;
+                    problems.Add((point, true));
+                }
+            }
+            report.MeanLeak = report.Points.Count > 0 ? sum / report.Points.Count : 0f;
+            return problems;
+        }
+
+        // spec §8, second step: a probe is redundant when the others already predict it. Its descriptor (distance to geometry in
+        // fixed directions, a cheap stand-in for how light changes around it) interpolated over Unity's tetrahedralization of the
+        // remaining probes must be close to its own, and without it no use point may fall outside the hull or above the
+        // behind-the-wall threshold. Only removable probes are considered (§8: a needed support never goes). Least error
+        // first, ties by candidate order: deterministic.
+        private static IEnumerable<string> Thin(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, Func<int, bool> barrier, List<ProbeCandidate> candidates, ProbeLayoutReport report,
+            ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
+        {
+            var predictor = new Predictor(space, geometry, settings, tetrahedralize);
+            float Error(ProbeCandidate candidate) => predictor.Error(candidate, candidates);
+
+            Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+            int outside = report.Outside, leaking = report.Leaking;
+            int thinned = 0, blocked = 0;
+            bool removed = true, first = true;
+            while (removed)
+            {
+                removed = false;
+                var errors = candidates
+                    .Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && Removable(candidate))
+                    .Select(candidate => (candidate, error: Error(candidate))).ToList();
+                if (first)
+                {
+                    var sorted = errors.Select(entry => entry.error).OrderBy(error => error).ToList();
+                    report.Notes.Add($"Prediction error before thinning ({sorted.Count} probes): 25% ≤ {Percentile(sorted, .25f):0.000}, 50% ≤ {Percentile(sorted, .5f):0.000}, " +
+                        $"75% ≤ {Percentile(sorted, .75f):0.000}; outside the hull of the others {sorted.Count(float.IsPositiveInfinity)}.");
+                }
+                var order = errors
+                    .Where(entry => entry.error <= settings.RedundancyError)
+                    .OrderBy(entry => entry.error).ThenBy(entry => candidates.IndexOf(entry.candidate))
+                    .Select(entry => entry.candidate).ToList();
+                for (int attempt = 0; attempt < order.Count; attempt++)
+                {
+                    var candidate = order[attempt];
+                    yield return $"Thinning: probe {attempt + 1} of {order.Count}";
+                    float error = Error(candidate);
+                    if (error > settings.RedundancyError)
+                        continue;
+                    candidate.status = ProbeCandidateStatus.Rejected;
+                    Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+                    if (report.Outside > outside || report.Leaking > leaking)
+                    {
+                        candidate.status = ProbeCandidateStatus.Accepted;
+                        blocked++;
+                        continue;
+                    }
+                    ProbeCandidateGenerator.Reject(candidate, $"Redundant: the other probes predict its surroundings (error {error:0.000}), coverage and isolation do not get worse");
+                    thinned++;
+                    removed = true;
+                }
+                first = false;
+            }
+            if (blocked > 0)
+                report.Notes.Add($"Removing a redundant probe was undone {blocked} times: use points left the hull or went over the threshold of weight from behind a wall.");
+            report.Thinned = thinned;
+        }
+
+        // How well the other probes predict one (spec §8): its openness descriptor against the one interpolated over Unity's
+        // tetrahedralization of the others. Descriptors are cached per probe.
+        private sealed class Predictor
+        {
+            private readonly ProbeGeometryIndex _geometry;
+            private readonly ProbeLayoutSettings _settings;
+            private readonly Tetrahedralizer _tetrahedralize;
+            private readonly Vector3[] _directions;
+            private readonly Dictionary<ProbeCandidate, float[]> _descriptors = new Dictionary<ProbeCandidate, float[]>();
+            // The errors on the set they were worked out on: asked again before the set changes (the list of errors, then the
+            // first attempt; an attempt taken back), a probe's error is known.
+            private readonly Dictionary<ProbeCandidate, float> _errors = new Dictionary<ProbeCandidate, float>();
+            private ProbeCandidate[] _setProbes;
+            private Vector3[] _setPositions;
+
+            public Predictor(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
+            {
+                _geometry = geometry;
+                _settings = settings;
+                _tetrahedralize = tetrahedralize;
+                // Turned with the grid: the same room turned in the world is sampled the same way.
+                _directions = Fibonacci(settings.DescriptorRays).Select(direction => space.Grid.Rotation * direction).ToArray();
+            }
+
+            private float[] Descriptor(ProbeCandidate candidate)
+            {
+                if (!_descriptors.TryGetValue(candidate, out var descriptor))
+                    _descriptors[candidate] = descriptor = Describe(_geometry, candidate.position, _directions, _settings.DescriptorRange);
+                return descriptor;
+            }
+
+            public float Error(ProbeCandidate candidate, List<ProbeCandidate> candidates)
+            {
+                using var timing = ProbeTimings.Measure(ProbeTimings.Predictor);
+                var set = candidates.Where(InHull).ToList();
+                if (ReferenceLookup)
+                    return Compute(candidate, set);
+                if (!Same(_setProbes, _setPositions, set))
+                {
+                    _setProbes = set.ToArray();
+                    _setPositions = set.Select(probe => probe.position).ToArray();
+                    _errors.Clear();
+                }
+                if (!_errors.TryGetValue(candidate, out float error))
+                    _errors[candidate] = error = Compute(candidate, set);
+                return error;
+            }
+
+            private float Compute(ProbeCandidate candidate, List<ProbeCandidate> set)
+            {
+                var others = set.Where(other => other != candidate).ToList();
+                if (others.Count < 4)
+                    return float.PositiveInfinity;
+                var hull = Hull.Build(others, _tetrahedralize, eager: ReferenceLookup);
+                int found = hull.Find(candidate.position, out var weights);
+                if (found < 0)
+                    return float.PositiveInfinity;
+                var own = Descriptor(candidate);
+                float error = 0f;
+                for (int d = 0; d < own.Length; d++)
+                {
+                    float predicted = 0f;
+                    for (int k = 0; k < 4; k++)
+                        predicted += weights[k] * Descriptor(hull.Vertices[found][k])[d];
+                    error += (predicted - own[d]) * (predicted - own[d]);
+                }
+                return Mathf.Sqrt(error);
+            }
+
+            // Openness (distance to any geometry, capped at the range and normalised) projected on SH L2 like the probes themselves:
+            // only the low-frequency shape a probe can store is compared. Scaled so that the RMS of the coefficient difference
+            // equals the RMS of the reconstructed openness difference over the sphere (Parseval).
+            private static float[] Describe(ProbeGeometryIndex geometry, Vector3 position, Vector3[] directions, float range)
+            {
+                var coefficients = new float[9];
+                float scale = Mathf.Sqrt(4f * Mathf.PI) / directions.Length;
+                foreach (var direction in directions)
+                {
+                    float openness = geometry.Ray(position, direction, range, out var hit) ? hit.distance / range : 1f;
+                    float x = direction.x, y = direction.y, z = direction.z;
+                    coefficients[0] += openness * .282095f;
+                    coefficients[1] += openness * .488603f * y;
+                    coefficients[2] += openness * .488603f * z;
+                    coefficients[3] += openness * .488603f * x;
+                    coefficients[4] += openness * 1.092548f * x * y;
+                    coefficients[5] += openness * 1.092548f * y * z;
+                    coefficients[6] += openness * .315392f * (3f * z * z - 1f);
+                    coefficients[7] += openness * 1.092548f * x * z;
+                    coefficients[8] += openness * .546274f * (x * x - y * y);
+                }
+                for (int i = 0; i < coefficients.Length; i++)
+                    coefficients[i] *= scale;
+                return coefficients;
+            }
+
+            private static Vector3[] Fibonacci(int count)
+            {
+                var directions = new Vector3[count];
+                float golden = Mathf.PI * (3f - Mathf.Sqrt(5f));
+                for (int i = 0; i < count; i++)
+                {
+                    float y = 1f - 2f * (i + .5f) / count;
+                    float radius = Mathf.Sqrt(1f - y * y);
+                    directions[i] = new Vector3(Mathf.Cos(golden * i) * radius, y, Mathf.Sin(golden * i) * radius);
+                }
+                return directions;
+            }
+        }
+
+        // Rows and crowds of the selected zones' probes (see ProbeLayoutSettings.ClusterRadius), least important first, each removed
+        // only if the others predict it and no use point gets worse. Repeats while anything goes: a removal can end a row.
+        private static IEnumerable<string> Optimize(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, Func<int, bool> barrier, List<ProbeCandidate> candidates,
+            ProbeLayoutReport report, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
+        {
+            var selected = new HashSet<string>(space.Zones.Where(zone => zone.selected).Select(zone => zone.name));
+            var predictor = new Predictor(space, geometry, settings, tetrahedralize);
+            Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+            int outside = report.Outside, leaking = report.Leaking;
+            var tried = new HashSet<ProbeCandidate>();
+            for (bool removed = true; removed;)
+            {
+                removed = false;
+                var own = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && selected.Contains(candidate.zone)).ToList();
+                // A row or crowd member of what lines up along walls; or a support standing by another at least as important
+                // (two marks of one spot: a wardrobe's top corner under a ceiling corner, a door frame's corner by the door's pair).
+                var order = own.Where(candidate => Rank(candidate.purpose) < Never && !tried.Contains(candidate))
+                    .Select(candidate => (candidate, why: !Fixed(candidate.purpose) ? Crowding(candidate, own, geometry, settings) : Covered(candidate, own, geometry, settings)))
+                    .Where(entry => entry.why != null)
+                    .OrderBy(entry => Rank(entry.candidate.purpose)).ThenBy(entry => candidates.IndexOf(entry.candidate)).ToList();
+                for (int i = 0; i < order.Count; i++)
+                {
+                    var (candidate, why) = order[i];
+                    yield return $"Optimisation of rows and clusters: {i + 1} of {order.Count}";
+                    tried.Add(candidate);
+                    float error = predictor.Error(candidate, candidates);
+                    if (error > settings.OptimizeError)
+                        continue;
+                    candidate.status = ProbeCandidateStatus.Rejected;
+                    Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+                    if (report.Outside > outside || report.Leaking > leaking)
+                    {
+                        candidate.status = ProbeCandidateStatus.Accepted;
+                        continue;
+                    }
+                    ProbeCandidateGenerator.Reject(candidate, $"Optimisation: {why}; the other probes predict its surroundings (error {error:0.000}), coverage and isolation do not get worse");
+                    if (candidate.purpose == ProbeCandidatePurpose.Isolation)
+                        report.AddedIsolation--;
+                    else if (candidate.purpose == ProbeCandidatePurpose.Coverage)
+                        report.AddedCoverage--;
+                    report.Optimized++;
+                    removed = true;
+                    break;
+                }
+            }
+            if (report.Optimized > 0)
+                report.Notes.Add($"Optimisation: {report.Optimized} probes removed from rows and clusters.");
+
+            // The supports the user asked for (corners of the room, protrusions, furniture top corners) never go for standing in a
+            // row, only when another support at least as important marks the same spot. What lines up along walls is the rest:
+            // wall columns and coverage added by the checks, furniture floor corners and edge middles.
+            static bool Fixed(ProbeCandidatePurpose purpose) => Rank(purpose) >= Rank(ProbeCandidatePurpose.FurnitureTop);
+
+            // A support covered by another of at least its importance within the cluster radius, in sight.
+            static string Covered(ProbeCandidate probe, List<ProbeCandidate> zone, ProbeGeometryIndex geometry, ProbeLayoutSettings settings)
+            {
+                var keeper = zone.Where(other => other != probe && other.zone == probe.zone && Rank(other.purpose) >= Rank(probe.purpose)
+                        && (other.position - probe.position).magnitude < settings.ClusterRadius && geometry.Visible(probe.position, other.position))
+                    .OrderByDescending(other => Rank(other.purpose)).FirstOrDefault();
+                return keeper == null ? null : $"the same place is marked by {keeper.purpose} {(keeper.position - probe.position).magnitude:0.00} m away";
+            }
+        }
+
+        // How much a probe matters, low first: the order the optimisation may remove them in. Opening pairs, windows and
+        // hand-placed probes never go.
+        private const int Never = 9;
+
+        private static int Rank(ProbeCandidatePurpose purpose) => purpose switch
+        {
+            ProbeCandidatePurpose.Coverage => 2,
+            ProbeCandidatePurpose.Isolation => 3,
+            ProbeCandidatePurpose.FurnitureEdge => 4,
+            ProbeCandidatePurpose.FurnitureLow => 5,
+            ProbeCandidatePurpose.FurnitureTop => 6,
+            ProbeCandidatePurpose.ProtrusionLow or ProbeCandidatePurpose.ProtrusionHigh => 7,
+            ProbeCandidatePurpose.CornerLow or ProbeCandidatePurpose.CornerHigh or ProbeCandidatePurpose.Corner => 8,
+            _ => Never,
+        };
+
+        // Why a probe crowds: another of its zone in sight too close, or the middle of a row of three at about one height.
+        private static string Crowding(ProbeCandidate probe, List<ProbeCandidate> zone, ProbeGeometryIndex geometry, ProbeLayoutSettings settings)
+        {
+            var p = probe.position;
+            var near = zone.Where(other => other != probe && other.zone == probe.zone && (other.position - p).sqrMagnitude <= settings.LineLength * settings.LineLength).ToList();
+            var close = near.FirstOrDefault(other => (other.position - p).magnitude < settings.ClusterRadius && geometry.Visible(p, other.position));
+            if (close != null)
+                return $"a cluster, closer than {settings.ClusterRadius:0.00} m to another probe ({(close.position - p).magnitude:0.00} m)";
+            var level = near.Where(other => Mathf.Abs(other.position.y - p.y) <= settings.LineHeightBand).ToList();
+            for (int a = 0; a < level.Count; a++)
+                for (int c = a + 1; c < level.Count; c++)
+                {
+                    var from = level[a].position;
+                    var to = level[c].position;
+                    var segment = to - from;
+                    if (segment.sqrMagnitude > settings.LineLength * settings.LineLength)
+                        continue;
+                    float t = Vector3.Dot(p - from, segment) / segment.sqrMagnitude;
+                    if (t < .15f || t > .85f || (from + segment * t - p).magnitude > settings.LineTolerance)
+                        continue;
+                    if (geometry.Visible(from, p) && geometry.Visible(p, to))
+                        return "in a row at one height between two others";
+                }
+            return null;
+        }
+
+        private static float Percentile(List<float> sorted, float fraction) =>
+            sorted.Count == 0 ? 0f : sorted[Mathf.Clamp(Mathf.CeilToInt(fraction * sorted.Count) - 1, 0, sorted.Count - 1)];
+
+        // Unity's tetrahedralization of a probe set with each tetrahedron's vertices mapped back to their candidates.
+        internal sealed class Hull
+        {
+            public readonly List<Vector3[]> Tetrahedra = new List<Vector3[]>();
+            public readonly List<ProbeCandidate[]> Vertices = new List<ProbeCandidate[]>();
+
+            // Tetrahedra by the cells of a coarse grid their boxes touch, in increasing index: Find returns the same first match
+            // as a scan of all of them, without the scan. A cell's list is made when a point first falls in it: one room's points
+            // need a few hundred cells, while the boxes of the whole level's tetrahedra (some span it) touch hundreds of
+            // thousands, 17 million entries on Level_Plan.
+            private float _bucketSize = 1f;
+            private readonly List<(Vector3Int from, Vector3Int to)> _boxes = new List<(Vector3Int, Vector3Int)>();
+            private readonly Dictionary<Vector3Int, int[]> _buckets = new Dictionary<Vector3Int, int[]>();
+
+            // eager: every cell of every box filled at once, as before; the reference the tests compare the lookup with.
+            public static Hull Build(List<ProbeCandidate> probes, Tetrahedralizer tetrahedralize, float bucketSize = 1f, bool eager = false)
+            {
+                int[] indices;
+                Vector3[] positions;
+                using (ProbeTimings.Measure(ProbeTimings.Tetrahedralize))
+                    tetrahedralize(probes.Select(probe => probe.position).ToArray(), out indices, out positions);
+                using var timing = ProbeTimings.Measure(ProbeTimings.HullBuild);
+                // Unity returns the input positions; the nearest probe only where one does not match exactly.
+                var byPosition = new Dictionary<Vector3, ProbeCandidate>();
+                foreach (var probe in probes)
+                    byPosition.TryAdd(probe.position, probe);
+                var owner = positions.Select(position => byPosition.TryGetValue(position, out var probe)
+                    ? probe : probes.OrderBy(other => (other.position - position).sqrMagnitude).First()).ToArray();
+                var hull = new Hull { _bucketSize = Mathf.Max(.25f, bucketSize) };
+                var lists = eager ? new Dictionary<Vector3Int, List<int>>() : null;
+                for (int t = 0; t + 3 < indices.Length; t += 4)
+                {
+                    var tetrahedron = new[] { positions[indices[t]], positions[indices[t + 1]], positions[indices[t + 2]], positions[indices[t + 3]] };
+                    int index = hull.Tetrahedra.Count;
+                    hull.Tetrahedra.Add(tetrahedron);
+                    hull.Vertices.Add(new[] { owner[indices[t]], owner[indices[t + 1]], owner[indices[t + 2]], owner[indices[t + 3]] });
+                    var min = Vector3.Min(Vector3.Min(tetrahedron[0], tetrahedron[1]), Vector3.Min(tetrahedron[2], tetrahedron[3]));
+                    var max = Vector3.Max(Vector3.Max(tetrahedron[0], tetrahedron[1]), Vector3.Max(tetrahedron[2], tetrahedron[3]));
+                    var from = hull.Bucket(min);
+                    var to = hull.Bucket(max);
+                    hull._boxes.Add((from, to));
+                    if (lists == null)
+                        continue;
+                    for (int x = from.x; x <= to.x; x++)
+                        for (int y = from.y; y <= to.y; y++)
+                            for (int z = from.z; z <= to.z; z++)
+                            {
+                                var key = new Vector3Int(x, y, z);
+                                if (!lists.TryGetValue(key, out var list))
+                                    lists[key] = list = new List<int>();
+                                list.Add(index);
+                            }
+                }
+                if (lists != null)
+                    foreach (var entry in lists)
+                        hull._buckets[entry.Key] = entry.Value.ToArray();
+                hull._eager = eager;
+                return hull;
+            }
+
+            private bool _eager;
+
+            // Cells looked up so far: how much of the grid the queries needed.
+            public int Cells => _buckets.Count;
+
+            private Vector3Int Bucket(Vector3 point) => Vector3Int.FloorToInt(point / _bucketSize);
+
+            public int Find(Vector3 point, out Vector4 weights)
+            {
+                weights = default;
+                var key = Bucket(point);
+                if (!_buckets.TryGetValue(key, out var list))
+                {
+                    if (_eager)
+                        return -1;
+                    _buckets[key] = list = Collect(key);
+                }
+                foreach (int t in list)
+                {
+                    if (Barycentric(Tetrahedra[t], point, out weights))
+                        return t;
+                }
+                return -1;
+            }
+
+            // The tetrahedra whose boxes touch the cell, in increasing index: the list the eager build makes for it.
+            private int[] Collect(Vector3Int key)
+            {
+                using var timing = ProbeTimings.Measure(ProbeTimings.HullCells);
+                var list = new List<int>();
+                for (int t = 0; t < _boxes.Count; t++)
+                {
+                    var (from, to) = _boxes[t];
+                    if (key.x >= from.x && key.x <= to.x && key.y >= from.y && key.y <= to.y && key.z >= from.z && key.z <= to.z)
+                        list.Add(t);
+                }
+                return list.Count == 0 ? Array.Empty<int>() : list.ToArray();
+            }
+        }
+
+        // Each isolation probe left after thinning, taken out alone and measured again on the final set: a fix of an early round
+        // can be made pointless by later ones. One by one, so two that cover for each other do not both go.
+        private static IEnumerable<string> PruneIsolation(ProbeGeometryIndex geometry, Func<int, bool> barrier, List<ProbeCandidate> candidates, ProbeLayoutReport report,
+            ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
+        {
+            var isolation = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.purpose == ProbeCandidatePurpose.Isolation).ToList();
+            if (isolation.Count == 0)
+                yield break;
+            Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+            var before = report.Points.Select(point => (point.inside, point.leak)).ToArray();
+            for (int i = 0; i < isolation.Count; i++)
+            {
+                var probe = isolation[i];
+                probe.status = ProbeCandidateStatus.Rejected;
+                Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+                bool useless = report.Points.Select((point, k) => (point, k))
+                    .All(entry => (entry.point.inside || !before[entry.k].inside) && entry.point.leak <= before[entry.k].leak + settings.PruneTolerance);
+                if (useless)
+                {
+                    probe.check = "Not needed in the final set: without it the weight of probes from behind a wall grows at no use point";
+                    report.AddedIsolation--;
+                    before = report.Points.Select(point => (point.inside, point.leak)).ToArray();
+                }
+                else
+                {
+                    probe.status = ProbeCandidateStatus.Accepted;
+                }
+                yield return $"Checking the isolation probes: {i + 1} of {isolation.Count}";
+            }
+        }
+
+        // Isolation fixes of the last round measured at their points: one that did not lower the weight by `MinFixGain` (and left
+        // it above the threshold) is taken back; its point is given up. True when anything was taken back.
+        private static bool TakeBackUseless(List<(ProbeUsePoint point, float before, List<ProbeCandidate> probes)> pending, List<ProbeUsePoint> givenUp, ProbeLayoutReport report,
+            ProbeLayoutSettings settings)
+        {
+            bool any = false;
+            foreach (var (point, before, probes) in pending)
+            {
+                if (!point.inside || point.leak <= settings.LeakThreshold || point.leak <= before * (1f - settings.MinFixGain))
+                    continue;
+                foreach (var probe in probes)
+                {
+                    probe.status = ProbeCandidateStatus.Rejected;
+                    probe.check = $"Did not help: the weight of probes from behind the wall at {point.position:F2} was {before:0.00}, became {point.leak:0.00}";
+                    report.AddedIsolation--;
+                }
+                givenUp.Add(point);
+                any = true;
+            }
+            pending.Clear();
+            return any;
+        }
+
+        // Worst problems first, at most a few per round and not two close together: one probe usually fixes a neighbourhood.
+        private static IEnumerable<(ProbeUsePoint point, bool isolation)> Spread(List<(ProbeUsePoint point, bool isolation)> problems, ProbeLayoutSettings settings)
+        {
+            var chosen = new List<(ProbeUsePoint point, bool isolation)>();
+            foreach (var problem in problems.OrderBy(problem => problem.isolation ? 1 : 0).ThenByDescending(problem => problem.point.leak))
+            {
+                if (chosen.Count >= settings.FixesPerIteration)
+                    break;
+                if (chosen.Any(other => (other.point.position - problem.point.position).magnitude < settings.FixSeparation))
+                    continue;
+                chosen.Add(problem);
+            }
+            return chosen;
+        }
+
+        // On the use point's side of the wall that separates it from the probe with the largest behind-the-wall weight, narrowing
+        // the mixing layer where it matters (§9.1). First the pair of that probe (§6.1: mirrored through the wall, same height
+        // and plan position). Else a column at the offset from a vertical wall, low and high by the local floor and ceiling, in a
+        // slot along the wall — never at the heights where rays happened to cross it. Not a vertical wall: at the crossing,
+        // halfway back to the use point, then the use point itself.
+        private static IEnumerable<ProbeCandidate[]> IsolationProbes(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, Func<int, bool> barrier, List<ProbeCandidate> candidates,
+            ProbeUsePoint point, ProbeCandidateSettings settings, ProbeLayoutSettings layout)
+        {
+            if (point.worst < 0)
+                yield break;
+            var target = candidates[point.worst].position;
+            var direction = (target - point.position).normalized;
+            if (!geometry.Ray(point.position, direction, (target - point.position).magnitude, out var hit, barrier))
+                yield break;
+            var normal = Vector3.Dot(hit.normal, direction) > 0f ? -hit.normal : hit.normal;
+            var reason = $"Isolation: at {point.position:F2} the weight of probes from behind the wall is {point.leak:0.00} (most of it from #{point.worst})";
+            ProbeCandidate Make(Vector3 position, string where) =>
+                new ProbeCandidate { position = position, found = position, purpose = ProbeCandidatePurpose.Isolation, reason = reason + where };
+
+            // §6.1 pair: the behind-the-wall probe mirrored onto this side of the wall, at the offset from this face, at its height.
+            var mirror = target - normal * Vector3.Dot(target - hit.point, normal) + normal * settings.Offset;
+            yield return new[] { Make(mirror, $", the pair of #{point.worst} through the wall") };
+
+            // A vertical wall: columns in slots along it (the step, then half of it where the slot is taken), at the offset,
+            // nearest to the use point. Neighbouring problems land in the same slot instead of a column each.
+            var horizontal = new Vector3(normal.x, 0f, normal.z);
+            if (horizontal.sqrMagnitude > .8f)
+            {
+                horizontal.Normalize();
+                var tangent = Vector3.Cross(horizontal, Vector3.up);
+                var plan = point.position - horizontal * Vector3.Dot(point.position - hit.point, horizontal) + horizontal * settings.Offset;
+                // Slots count from the rooms' corner in the grid's axes, not from the world origin.
+                float along = Vector3.Dot(space.Grid.ToLocal(plan) - space.Grid.Anchor, space.Grid.Inverse * tangent);
+                foreach (float step in new[] { layout.WallPairStep, layout.WallPairStep * .5f })
+                {
+                    // Half up with a tolerance: use points on their lattice often fall exactly between two slots, where
+                    // float noise would otherwise pick a different one for the same room turned in the world.
+                    var slot = plan + tangent * (Mathf.Floor(along / step + .5f + 1e-3f) * step - along);
+                    if (ProbeCandidateGenerator.LocalFloorAndCeiling(space, slot, out float floor, out float ceiling))
+                        yield return new[]
+                        {
+                            Make(new Vector3(slot.x, floor + settings.Offset, slot.z), ", at the wall, bottom"),
+                            Make(new Vector3(slot.x, ceiling - settings.Offset, slot.z), ", at the wall, top"),
+                        };
+                }
+                yield break;
+            }
+            var atWall = hit.point + normal * settings.Offset;
+            foreach (var position in new[] { atWall, Vector3.Lerp(atWall, point.position, .5f), point.position })
+                yield return new[] { Make(position, "") };
+        }
+
+        private static bool TooClose(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidate probe, ProbeCandidateSettings settings) =>
+            candidates.Any(candidate => InHull(candidate) && candidate.zone == probe.zone
+                && (candidate.position - probe.position).magnitude < settings.MinSpacing && geometry.Visible(candidate.position, probe.position));
+
+        // Isolation probes stay: each was added for a measured problem and stands in a wall column with its pair.
+        private static bool Removable(ProbeCandidate candidate) => candidate.purpose is ProbeCandidatePurpose.FurnitureEdge or ProbeCandidatePurpose.Coverage;
+
+        // Probes the tetrahedralization is built from: the result plus the neighbours' context.
+        private static bool InHull(ProbeCandidate candidate) =>
+            candidate.status == ProbeCandidateStatus.Accepted || candidate.status == ProbeCandidateStatus.Context;
+
+        private static void Diagnose(ProbeGeometryIndex geometry, Func<int, bool> barrier, List<Vector3[]> tetrahedra, ProbeLayoutReport report, ProbeLayoutSettings settings) =>
+            Diagnose(geometry, barrier, Edges(tetrahedra, settings, out int stretched), stretched, report);
+
+        // The edges against this geometry's walls.
+        private static void Diagnose(ProbeGeometryIndex geometry, Func<int, bool> barrier, List<(Vector3 a, Vector3 b)> edges, int stretched, ProbeLayoutReport report)
+        {
+            using var timing = ProbeTimings.Measure(ProbeTimings.Diagnose);
+            foreach (var edge in edges)
+            {
+                report.Edges.Add(edge);
+                var direction = edge.b - edge.a;
+                if (direction.sqrMagnitude > 1e-8f && geometry.Ray(edge.a, direction.normalized, direction.magnitude, out _, barrier))
+                    report.EdgesThroughWalls++;
+            }
+            report.Stretched += stretched;
+        }
+
+        // The unique edges of the tetrahedra in the order they first come, and how many tetrahedra are stretched.
+        private static List<(Vector3 a, Vector3 b)> Edges(List<Vector3[]> tetrahedra, ProbeLayoutSettings settings, out int stretched)
+        {
+            var unique = new List<(Vector3 a, Vector3 b)>();
+            var edges = new HashSet<(Vector3, Vector3)>();
+            stretched = 0;
+            foreach (var tetrahedron in tetrahedra)
+            {
+                float longest = 0f;
+                for (int i = 0; i < 4; i++)
+                    for (int j = i + 1; j < 4; j++)
+                    {
+                        longest = Mathf.Max(longest, (tetrahedron[i] - tetrahedron[j]).magnitude);
+                        var a = tetrahedron[i]; var b = tetrahedron[j];
+                        var edge = Compare(a, b) <= 0 ? (a, b) : (b, a);
+                        if (edges.Add(edge))
+                            unique.Add(edge);
+                    }
+                float inradius = Inradius(tetrahedron);
+                if (inradius <= 1e-6f || longest / inradius > settings.StretchedRatio)
+                    stretched++;
+            }
+            return unique;
+        }
+
+        private static int Compare(Vector3 a, Vector3 b)
+        {
+            int order = a.x.CompareTo(b.x);
+            if (order == 0)
+                order = a.y.CompareTo(b.y);
+            return order != 0 ? order : a.z.CompareTo(b.z);
+        }
+
+        private static float Inradius(Vector3[] t)
+        {
+            float volume = Mathf.Abs(Vector3.Dot(t[1] - t[0], Vector3.Cross(t[2] - t[0], t[3] - t[0]))) / 6f;
+            float area = Area(t[0], t[1], t[2]) + Area(t[0], t[1], t[3]) + Area(t[0], t[2], t[3]) + Area(t[1], t[2], t[3]);
+            return area > 0f ? 3f * volume / area : 0f;
+        }
+
+        private static float Area(Vector3 a, Vector3 b, Vector3 c) => Vector3.Cross(b - a, c - a).magnitude * .5f;
+
+        // Barycentric weights of p in the tetrahedron; true when p is inside (with a small tolerance on the faces).
+        public static bool Barycentric(Vector3[] t, Vector3 p, out Vector4 weights)
+        {
+            weights = default;
+            float total = Determinant(t[0], t[1], t[2], t[3]);
+            if (Mathf.Abs(total) < 1e-9f)
+                return false;
+            weights.x = Determinant(p, t[1], t[2], t[3]) / total;
+            weights.y = Determinant(t[0], p, t[2], t[3]) / total;
+            weights.z = Determinant(t[0], t[1], p, t[3]) / total;
+            weights.w = Determinant(t[0], t[1], t[2], p) / total;
+            const float tolerance = -1e-4f;
+            return weights.x >= tolerance && weights.y >= tolerance && weights.z >= tolerance && weights.w >= tolerance;
+        }
+
+        private static float Determinant(Vector3 a, Vector3 b, Vector3 c, Vector3 d) => Vector3.Dot(b - a, Vector3.Cross(c - a, d - a));
+    }
+}

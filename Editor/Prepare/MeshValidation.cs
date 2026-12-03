@@ -5,6 +5,7 @@
 // reads a readable mesh (the caller supplies a readable copy and destroys it).
 
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -48,35 +49,43 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Edges, by vertex position, that more than two faces share. Faces with a repeated position are left out.</summary>
         internal static int NonManifoldEdges(Vector3[] positions, int[] triangles)
+            => NonManifoldEdgeList(positions, triangles).Count;
+
+        /// <summary>The edges <see cref="NonManifoldEdges"/> counts, each as the two vertices of one of its faces.</summary>
+        internal static List<(int a, int b)> NonManifoldEdgeList(Vector3[] positions, int[] triangles)
         {
             var slots = MeshGeometry.WeldPositions(positions, out _);
             var faces = new Dictionary<long, int>();
+            var first = new Dictionary<long, (int a, int b)>();
             for (int t = 0; t + 2 < triangles.Length; t += 3)
             {
                 int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
                 if (!InRange(i0, positions) || !InRange(i1, positions) || !InRange(i2, positions)) continue;
                 int a = slots[i0], b = slots[i1], c = slots[i2];
                 if (a == b || b == c || a == c) continue;
-                Count(faces, a, b); Count(faces, b, c); Count(faces, c, a);
+                Count(faces, first, a, b, i0, i1); Count(faces, first, b, c, i1, i2); Count(faces, first, c, a, i2, i0);
             }
-            return faces.Values.Count(n => n > 2);
+            return faces.Where(kv => kv.Value > 2).Select(kv => first[kv.Key]).ToList();
         }
 
         /// <summary>Faces with area whose three vertex normals all point against the winding's normal.</summary>
         internal static int FlippedFaces(Vector3[] positions, Vector3[] normals, int[] triangles)
+            => FlippedFaceMask(positions, normals, triangles).Count(flipped => flipped);
+
+        /// <summary>The faces (in triangle order) <see cref="FlippedFaces"/> counts; none without normals.</summary>
+        internal static bool[] FlippedFaceMask(Vector3[] positions, Vector3[] normals, int[] triangles)
         {
-            if (normals == null || normals.Length != positions.Length) return 0;
-            int flipped = 0;
-            for (int t = 0; t + 2 < triangles.Length; t += 3)
+            var mask = new bool[triangles.Length / 3];
+            if (normals == null || normals.Length != positions.Length) return mask;
+            for (int f = 0; f < mask.Length; ++f)
             {
-                int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
+                int i0 = triangles[f * 3], i1 = triangles[f * 3 + 1], i2 = triangles[f * 3 + 2];
                 if (!InRange(i0, positions) || !InRange(i1, positions) || !InRange(i2, positions)) continue;
                 Vector3 face = Vector3.Cross(positions[i1] - positions[i0], positions[i2] - positions[i0]);
                 if (!(face.sqrMagnitude > 0f)) continue;
-                if (Vector3.Dot(face, normals[i0]) < 0f && Vector3.Dot(face, normals[i1]) < 0f && Vector3.Dot(face, normals[i2]) < 0f)
-                    ++flipped;
+                mask[f] = Vector3.Dot(face, normals[i0]) < 0f && Vector3.Dot(face, normals[i1]) < 0f && Vector3.Dot(face, normals[i2]) < 0f;
             }
-            return flipped;
+            return mask;
         }
 
         /// <summary>Vertices no face uses.</summary>
@@ -170,14 +179,14 @@ namespace SashaRX.UnityMeshLab
                     if (small[f] && !Degenerate(positions, triangles, f * 3)) ++count;
                 if (count > 0)
                     report.Add(requirements.smallFaces, subject, "Tiny faces",
-                        $"{Plural(count, "face", "faces")} with an area of at most {requirements.maxFaceArea:G3} m²");
+                        $"{Plural(count, "face", "faces")} with an area of at most {Number(requirements.maxFaceArea, "G3")} m²");
             }
             if (requirements.shortEdges != RequirementLevel.Off)
             {
                 var (edges, zero, _) = ShortEdges(positions, triangles, requirements.maxEdgeLength);
                 if (edges > 0)
                     report.Add(requirements.shortEdges, subject, "Short edges",
-                        $"{Plural(edges, "edge", "edges")} at most {requirements.maxEdgeLength:G3} m long ({zero} of zero length)");
+                        $"{Plural(edges, "edge", "edges")} at most {Number(requirements.maxEdgeLength, "G3")} m long ({zero} of zero length)");
             }
         }
 
@@ -288,7 +297,7 @@ namespace SashaRX.UnityMeshLab
             var (outside, min, max) = OutsideUnit(uv, LightmapTolerance);
             if (outside > 0)
                 report.Add(requirements.lightmapInsideUnit, subject, "Lightmap UV",
-                    $"{Plural(outside, "UV1 vertex lies", "UV1 vertices lie")} outside [0,1] (U {min.x:F3}..{max.x:F3}, V {min.y:F3}..{max.y:F3}); they sample other charts' texels");
+                    $"{Plural(outside, "UV1 vertex lies", "UV1 vertices lie")} outside [0,1] (U {Number(min.x, "F3")}..{Number(max.x, "F3")}, V {Number(min.y, "F3")}..{Number(max.y, "F3")}); they sample other charts' texels");
         }
 
         /// <summary>Vertices with a non-finite value in any stream, and the streams that have one.</summary>
@@ -336,11 +345,13 @@ namespace SashaRX.UnityMeshLab
             return all.ToArray();
         }
 
-        static void Count(Dictionary<long, int> faces, int a, int b)
+        // One more face on the edge of slots a, b; its first face's own vertices are kept to draw it by.
+        static void Count(Dictionary<long, int> faces, Dictionary<long, (int a, int b)> first, int a, int b, int va, int vb)
         {
             long key = a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
             faces.TryGetValue(key, out int n);
             faces[key] = n + 1;
+            if (n == 0) first[key] = (va, vb);
         }
 
         static bool InRange(int index, Vector3[] positions) => index >= 0 && index < positions.Length;
@@ -364,5 +375,9 @@ namespace SashaRX.UnityMeshLab
         static bool Finite(Vector4 v) => Finite(v.x) && Finite(v.y) && Finite(v.z) && Finite(v.w);
 
         internal static string Plural(int count, string one, string many) => $"{count} {(count == 1 ? one : many)}";
+
+        // A report reads the same on every machine: a decimal point whatever the system's culture
+        // (a decimal comma next to the commas of a list reads as more values).
+        static string Number(float value, string format) => value.ToString(format, CultureInfo.InvariantCulture);
     }
 }

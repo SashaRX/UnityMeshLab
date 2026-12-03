@@ -12,7 +12,7 @@ namespace SashaRX.UnityMeshLab
     /// <see cref="RemeshPipeline"/>, the export in <see cref="RemeshExporter"/>.
     /// </summary>
     [MeshLabTool("remesh_bake", MeshLabLibraries.Remesh, MeshLabLibraries.Baking, MeshLabLibraries.Assets)]
-    public sealed class RemeshBakeTool : IUvTool, IUvToolRightSidebar, IUvTool3D, IUvTool3DInput, IUvToolUvContent, IUvToolWindowPreferences, IUvToolFbxExport, IUvToolMeshExport
+    public sealed class RemeshBakeTool : IUvTool, IUvToolRightSidebar, IUvTool3D, IUvTool3DInput, IUvToolUvContent, IUvToolWindowPreferences, IUvToolFbxExport
     {
         public string ToolName => "Remesh & Bake";
         public string ToolId => "remesh_bake";
@@ -918,9 +918,7 @@ namespace SashaRX.UnityMeshLab
             RequestRepaint?.Invoke();
         }
 
-        public bool CanSaveMeshAssets => !pipeline.IsRunning && !UvProgress.IsActive && pipeline.Has(RemeshPipeline.Stage.Bake);
-        public bool CanExportFbx => CanSaveMeshAssets;
-        public void SaveMeshAssets() => Save(meshAssetsOnly: true);
+        public bool CanExportFbx => !pipeline.IsRunning && !UvProgress.IsActive && pipeline.Has(RemeshPipeline.Stage.Bake);
 
         internal static string SourceFbx(GameObject capturedSource) => MeshAssetOperations.ResolveModelFbx(capturedSource);
 
@@ -939,12 +937,12 @@ namespace SashaRX.UnityMeshLab
             Save(outputFbxPath: target);
         }
 
-        void Save(string outputFbxPath = null, bool meshAssetsOnly = false)
+        void Save(string outputFbxPath = null)
         {
             string parent = (pipeline.CapturedFbxPath != null ? RemeshExporter.ResolveDefaultFolder(pipeline.CapturedFbxPath)
                 : RemeshExporter.ResolveDefaultFolder(pipeline.CapturedSource)) ?? RemeshExporter.PickFolder(out saveStatus);
             if (parent == null) return;
-            try { saveStatus = RemeshExporter.Export(pipeline, settings, parent, outputFbxPath, meshAssetsOnly, fbxModel: !meshAssetsOnly); }
+            try { saveStatus = RemeshExporter.Export(pipeline, settings, parent, outputFbxPath, fbxModel: true); }
             catch (Exception e) { saveStatus = e.Message; }
             RequestRepaint?.Invoke();
         }

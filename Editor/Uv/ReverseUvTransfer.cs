@@ -31,6 +31,8 @@ namespace SashaRX.UnityMeshLab
             internal FrozenShellPlacement frozenPlacement;
             internal Action<Result> beforeFinalPacking;
             internal TransferPerformanceProfile performance;
+            // Set around one whole-island repair by the caller that logs it; null otherwise.
+            internal ReverseUvShellRepairTrace repairTrace;
             internal bool cachePackingFootprints = true;
             internal bool cacheNativeCharts = true;
             internal bool indexFootprintSearch = true;

@@ -1,0 +1,136 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab
+{
+    // What an open-space calculation takes from a scene's hierarchy, by the project's scene rules: the region (the box around
+    // the colliders that stop the player and are filed under no room (open ground named as a zone is no room), or around the colliders of the objects asked for) and
+    // the rooms in it, which are left to the interior calculation. Main thread; the scene is not changed.
+    internal sealed class ProbeOutdoorScope
+    {
+        public Bounds Region;
+        // The boxes of the rooms the open space gives no probes in.
+        public List<ProbeBox> Interiors = new List<ProbeBox>();
+        public List<string> InteriorNames = new List<string>();
+        // The Exclude areas' boxes among the interiors: never opened as open space.
+        public List<ProbeBox> Excluded = new List<ProbeBox>();
+        // Where the region came from, in words.
+        public string From;
+        public int Colliders;
+
+        // within: the objects whose colliders make the region (a selection); none: the streets of the scene's areas (their
+        // objects' colliders and the colliders in their boxes) when it has any, else every collider outside the rooms. A room
+        // asked for by name, or by an object under it, is open space: its box keeps no probes out. The boxes of room and
+        // excluded areas keep probes out like rooms.
+        // level: the level's own NavMesh (ProbeNavMeshCapture.CaptureLevel), with where it was read from. When it has triangles and
+        // nothing is asked for, the open space is the NavMesh less the rooms: the region is its box, the street areas are not
+        // needed (room and excluded areas still keep probes out).
+        public static ProbeOutdoorScope Read(Scene scene, ProbeSceneRules rules, IReadOnlyList<Transform> within, ProbeOutdoorSettings settings,
+            IReadOnlyList<ProbeTriangle> level = null, string levelSource = null)
+        {
+            var asked = (within ?? Array.Empty<Transform>()).Where(transform => transform != null && transform.gameObject.scene == scene).ToList();
+            var excluded = ProbeSceneCapture.ReferenceRoot(scene, rules);
+            var areas = rules.Areas;
+            bool streets = asked.Count == 0 && areas != null && areas.HasStreets;
+            Bounds outside = default, everywhere = default;
+            int outsideCount = 0, everywhereCount = 0, streetsExcluded = 0;
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                foreach (var collider in root.GetComponentsInChildren<Collider>(false))
+                {
+                    if (!ProbeColliderCapture.StopsPlayer(collider, excluded, rules.playerLayer))
+                        continue;
+                    if (areas != null && areas.IsExcluded(collider.transform))
+                    {
+                        // A street takes a collider by its objects or by its boxes: either way the exclusion took it.
+                        if (streets && (areas.InStreet(collider.transform) || areas.InStreetBox(collider.bounds)))
+                            streetsExcluded++;
+                        continue;
+                    }
+                    var transform = collider.transform;
+                    Add(ref everywhere, ref everywhereCount, collider.bounds);
+                    bool taken = asked.Count > 0 ? asked.Any(parent => transform.IsChildOf(parent))
+                        : streets ? areas.InStreet(transform) || areas.InStreetBox(collider.bounds)
+                        : rules.ZoneOf(transform) == null;
+                    if (taken)
+                        Add(ref outside, ref outsideCount, collider.bounds);
+                }
+            }
+
+            var scope = new ProbeOutdoorScope();
+            if (asked.Count == 0 && level != null && level.Count > 0)
+            {
+                outside = new Bounds(level[0].Bounds.min, Vector3.zero);
+                foreach (var triangle in level)
+                {
+                    outside.Encapsulate(triangle.Bounds.min);
+                    outside.Encapsulate(triangle.Bounds.max);
+                }
+                outsideCount = everywhereCount;
+                scope.From = $"the level's NavMesh ({levelSource}, {level.Count} triangles) less the rooms";
+            }
+            else if (asked.Count > 0)
+            {
+                if (outsideCount == 0)
+                    throw new InvalidOperationException("The selected objects have no collider that stops the player: there is no ground to stand on.");
+                scope.From = $"the colliders of the selected objects ({string.Join(", ", asked.Take(4).Select(transform => transform.name))}{(asked.Count > 4 ? ", …" : "")})";
+            }
+            else if (streets)
+            {
+                if (outsideCount == 0)
+                    throw new InvalidOperationException(streetsExcluded > 0
+                        ? $"The street areas have no collider left: an Exclude area also takes their objects ({streetsExcluded} colliders), and Exclude wins. Take the street's objects out of the Exclude area."
+                        : "The street areas have no collider that stops the player: there is no ground to stand on.");
+                scope.From = "the colliders of the street areas";
+            }
+            else if (outsideCount > 0)
+                scope.From = "every collider that stops the player and is under no room";
+            else if (everywhereCount > 0)
+            {
+                // A scene with everything filed under rooms: the region is the scene, and the rooms' boxes still keep probes out.
+                outside = everywhere;
+                outsideCount = everywhereCount;
+                scope.From = "every collider that stops the player (all of them are under rooms)";
+            }
+            else
+                throw new InvalidOperationException("The scene has no collider that stops the player: there is no ground to stand on.");
+
+            scope.Colliders = outsideCount;
+            // Room over the top collider for the high probes and for what hangs over them.
+            outside.max += Vector3.up * (settings.HighHeight + settings.PoseHeight);
+            scope.Region = outside;
+
+            // By the zone's object, not its name: two buildings may each hold a zone of one name.
+            var open = new HashSet<Transform>(asked.Select(transform => rules.ZoneRootOf(transform)).Where(zone => zone != null));
+            foreach (var (zone, bounds) in ProbeSceneCapture.ZoneBoxes(scene, rules).OrderBy(zone => zone.zone.name, StringComparer.Ordinal))
+            {
+                if (open.Contains(zone) || !bounds.Intersects(outside))
+                    continue;
+                scope.Interiors.Add(new ProbeBox(bounds.min, bounds.max));
+                scope.InteriorNames.Add(zone.name);
+            }
+            if (areas != null)
+            {
+                foreach (var (box, name) in areas.RoomBoxes.Select(box => (box, "a room area's box")).Concat(areas.ExcludedBoxes.Select(box => (box, "an excluded box"))))
+                {
+                    if (!box.Intersects(outside))
+                        continue;
+                    scope.Interiors.Add(new ProbeBox(box.min, box.max));
+                    scope.InteriorNames.Add(name);
+                    if (name == "an excluded box")
+                        scope.Excluded.Add(new ProbeBox(box.min, box.max));
+                }
+            }
+            return scope;
+        }
+
+        private static void Add(ref Bounds bounds, ref int count, Bounds added)
+        {
+            if (count++ == 0) bounds = added;
+            else bounds.Encapsulate(added);
+        }
+    }
+}

@@ -34,21 +34,29 @@ namespace SashaRX.UnityMeshLab
         // What the Colliders step gives each collider's object so a game knows its surface
         // (a component by type name, its asset field, the asset type) and the surface words.
         [SerializeField] internal SurfaceBindingSettings surfaceBinding = new SurfaceBindingSettings();
+        // The components the Prefab step puts on each object with a LODGroup (a lightmapper's LOD
+        // sharing, say), by full or short type name; the package names none itself.
+        [SerializeField] internal List<string> lodGroupComponents = new List<string>();
         // Which steps a target takes and with what settings: the first recipe whose name and
         // folder patterns match it (PrepareRecipe); one for SM_ models to begin with.
         [SerializeField] internal List<PrepareRecipe> recipes = new List<PrepareRecipe> { PrepareRecipe.StaticMeshes() };
         // The recipes' format, so a recipe saved before a field existed gets that field's default
-        // once (MigrateRecipes); 1 added Validate and its requirements.
-        const int RecipesVersion = 1;
+        // once (MigrateRecipes); 1 added Validate and its requirements, 2 Fix and its clamp limit,
+        // 3 the Prefab step's Static, 4 its LOD group components.
+        const int RecipesVersion = 4;
         [SerializeField] int recipesVersion;
         // The importer preset before recipes (1.2.112): read once, moved into a recipe (MoveLegacyPreset).
         [SerializeField] internal UnityEditor.Presets.Preset importerPreset;
         [SerializeField] internal bool presetLodScreenPercentages;
 
+        // ── Light probes ──
+        // How the project's scenes are laid out for light probe placement: zones, the shell, objects, glass, the player's layer.
+        [SerializeField] internal ProbeSceneRules probeScene = new ProbeSceneRules();
+
         // ── Developer UI ──
         // When true, the UV2 Transfer tool exposes diagnostic / benchmarking
         // sections (Parameter Sweep, Log Filters, UV0 Analysis & Fix, the
-        // SymSplit "Apply to target LODs (advanced)" toggle, Skip SymSplit
+        // SymSplit "Split the other LODs too (debug)" toggle, Skip SymSplit
         // diagnostic). Off by default — keeps the day-to-day UI minimal for
         // production users. Toggleable per project from Project Settings ▸
         // Mesh Lab ▸ Developer.
@@ -90,15 +98,26 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Brings recipes saved in an older format up to date, once: each recipe from before
         /// Validate has it on with the default requirements (fields its file lacked, which load
-        /// unset). Whether anything changed; a recipe's later choice is kept.
+        /// unset), and each from before Fix has it on with the default clamp limit. Whether anything
+        /// changed; a recipe's later choice is kept.
         /// </summary>
         internal bool MigrateRecipes()
         {
             if (recipesVersion >= RecipesVersion) return false;
             foreach (var recipe in (recipes ?? new List<PrepareRecipe>()).Where(r => r != null))
             {
-                recipe.validate = true;
-                recipe.requirements = new ModelRequirements();
+                if (recipesVersion < 1)
+                {
+                    recipe.validate = true;
+                    recipe.requirements = new ModelRequirements();
+                }
+                if (recipesVersion < 2)
+                {
+                    recipe.fix = true;
+                    recipe.fixLightmapClamp = FixStep.DefaultMaxClamp;
+                }
+                if (recipesVersion < 3) recipe.prefabStatic = true;
+                recipe.prefabLodComponents = true;
             }
             recipesVersion = RecipesVersion;
             return true;
@@ -140,7 +159,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     "mesh", "lab", "atlas", "repack", "padding",
                     "uv", "sidecar", "ao", "vertex", "lightmap", "fbx", "binary", "textures",
-                    "prepare", "collider", "surface", "preset", "recipe"
+                    "prepare", "collider", "surface", "preset", "recipe",
+                    "probe", "light", "zone", "glass"
                 }
             };
         }
@@ -220,6 +240,14 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.LabelField("Prepare: Collider Surfaces", EditorStyles.boldLabel);
             DrawSurfaceBinding(inst.surfaceBinding ?? (inst.surfaceBinding = new SurfaceBindingSettings()));
 
+            EditorGUILayout.Space(12);
+            EditorGUILayout.LabelField("Prepare: LOD Group Components", EditorStyles.boldLabel);
+            DrawLodGroupComponents(inst.lodGroupComponents ?? (inst.lodGroupComponents = new List<string>()));
+
+            EditorGUILayout.Space(12);
+            EditorGUILayout.LabelField("Light Probes: Scene", EditorStyles.boldLabel);
+            DrawProbeScene(inst.probeScene ?? (inst.probeScene = new ProbeSceneRules()));
+
             if (EditorGUI.EndChangeCheck())
             {
                 Save();
@@ -252,7 +280,7 @@ namespace SashaRX.UnityMeshLab
                 if (GUILayout.Button(
                         new GUIContent("Reset to defaults",
                             "Reset every Mesh Lab project setting (Repack defaults, Output path, FBX export, "
-                            + "Sidecar mode, Vertex AO defaults, prepare recipes and collider surfaces, Show Debug UI) back to its built-in "
+                            + "Sidecar mode, Vertex AO defaults, prepare recipes and collider surfaces, light probe scene rules, Show Debug UI) back to its built-in "
                             + "default value. Does NOT touch existing sidecar files or scene state."),
                         GUILayout.Height(22), GUILayout.MaxWidth(180)))
                 {
@@ -319,7 +347,15 @@ namespace SashaRX.UnityMeshLab
                     EditorGUILayout.PropertyField(requirements, new GUIContent("Requirements",
                         "Each check Off, a Warning (shown) or an Error (blocks Apply), with its thresholds."), true);
             }
-            recipe.preset = EditorGUILayout.ToggleLeft(new GUIContent("2  " + PresetStep.StepName, new PresetStep(null).Purpose), recipe.preset);
+            recipe.fix = EditorGUILayout.ToggleLeft(new GUIContent("2  " + FixStep.StepName, new FixStep().Purpose), recipe.fix);
+            using (new EditorGUI.DisabledScope(!recipe.fix))
+            using (new EditorGUI.IndentLevelScope())
+            {
+                recipe.fixLightmapClamp = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Lightmap UV Clamp",
+                    "How far outside [0,1] a lightmap UV may lie and still be clamped onto the edge, in UV units (0.02: 2% of the lightmap). "
+                    + "Farther out its faces would be squashed there: it stays Validate's error, for a repack."), recipe.fixLightmapClamp));
+            }
+            recipe.preset = EditorGUILayout.ToggleLeft(new GUIContent("3  " + PresetStep.StepName, new PresetStep(null).Purpose), recipe.preset);
             using (new EditorGUI.DisabledScope(!recipe.preset))
             using (new EditorGUI.IndentLevelScope())
             {
@@ -328,8 +364,8 @@ namespace SashaRX.UnityMeshLab
                 recipe.presetLodScreenPercentages = EditorGUILayout.Toggle(new GUIContent("Apply LOD Percentages",
                     "Also apply the preset's LOD screen percentages (off: each model keeps its own)."), recipe.presetLodScreenPercentages);
             }
-            recipe.materials = EditorGUILayout.ToggleLeft(new GUIContent("3  " + MaterialStep.StepName, new MaterialStep().Purpose), recipe.materials);
-            recipe.colliders = EditorGUILayout.ToggleLeft(new GUIContent("4  " + ColliderStep.StepName, new ColliderStep().Purpose), recipe.colliders);
+            recipe.materials = EditorGUILayout.ToggleLeft(new GUIContent("4  " + MaterialStep.StepName, new MaterialStep().Purpose), recipe.materials);
+            recipe.colliders = EditorGUILayout.ToggleLeft(new GUIContent("5  " + ColliderStep.StepName, new ColliderStep().Purpose), recipe.colliders);
             using (new EditorGUI.DisabledScope(!recipe.colliders))
             using (new EditorGUI.IndentLevelScope())
             {
@@ -338,8 +374,16 @@ namespace SashaRX.UnityMeshLab
                 recipe.colliderFallbackLod = EditorGUILayout.IntField(new GUIContent("Fallback LOD",
                     "The LOD level a model without _COL nodes collides with; -1: its coarsest."), recipe.colliderFallbackLod);
             }
-            recipe.prefab = EditorGUILayout.ToggleLeft(new GUIContent("5  " + PrefabStep.StepName,
+            recipe.prefab = EditorGUILayout.ToggleLeft(new GUIContent("6  " + PrefabStep.StepName,
                 new PrefabStep().Purpose + " Off: a model's own hierarchy is left as it is, so its Colliders step is skipped."), recipe.prefab);
+            using (new EditorGUI.DisabledScope(!recipe.prefab))
+            using (new EditorGUI.IndentLevelScope())
+            {
+                recipe.prefabStatic = EditorGUILayout.Toggle(new GUIContent("Static",
+                    "Mark the whole hierarchy Static (every static flag), as a static prop is placed."), recipe.prefabStatic);
+                recipe.prefabLodComponents = EditorGUILayout.Toggle(new GUIContent("LOD Components",
+                    "A model with LODs gets, on the object with its LODGroup, the components listed in Prepare: LOD Group Components below."), recipe.prefabLodComponents);
+            }
         }
 
         static void DrawSurfaceBinding(SurfaceBindingSettings binding)
@@ -376,6 +420,80 @@ namespace SashaRX.UnityMeshLab
             {
                 GUILayout.Space(EditorGUIUtility.labelWidth);
                 if (GUILayout.Button("+ Surface word", GUILayout.Width(120))) binding.rules.Add(new SurfaceRule("", ""));
+            }
+        }
+
+        // A component per row, by type name, with whether the project has such a type.
+        static void DrawLodGroupComponents(List<string> components)
+        {
+            EditorGUILayout.LabelField(" ", "The Prefab step adds each to the object that holds a model's LODGroup (a lightmapper's LOD sharing component, say), "
+                + "by type name, full or short. A model without LODs gets none.", EditorStyles.wordWrappedMiniLabel);
+            int remove = -1;
+            for (int i = 0; i < components.Count; i++)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    components[i] = EditorGUILayout.TextField(new GUIContent("Component"), components[i] ?? "");
+                    if (GUILayout.Button("−", GUILayout.Width(22))) remove = i;
+                }
+                if (string.IsNullOrWhiteSpace(components[i])) continue;
+                var type = ComponentSurfaceBinding.FindType(components[i], typeof(Component));
+                EditorGUILayout.LabelField(" ", type != null ? $"{type.FullName}" : $"there is no component type '{components[i].Trim()}' in this project",
+                    EditorStyles.wordWrappedMiniLabel);
+            }
+            if (remove >= 0) components.RemoveAt(remove);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Space(EditorGUIUtility.labelWidth);
+                if (GUILayout.Button("+ Component", GUILayout.Width(120))) components.Add("");
+            }
+        }
+
+        static void DrawProbeScene(ProbeSceneRules rules)
+        {
+            EditorGUILayout.LabelField(" ", "How light probe placement reads a scene: which objects are rooms, which hold the walls, "
+                + "what one piece of furniture is. Object names are matched exactly, case included.", EditorStyles.wordWrappedMiniLabel);
+            rules.zonePrefix = EditorGUILayout.TextField(new GUIContent("Zone Prefix",
+                "An object whose name starts with this is a room (a zone), named as the object. Empty: the scene has no zones."), rules.zonePrefix ?? "");
+            DrawNames(rules.openGroundContainers ?? (rules.openGroundContainers = new List<string>()), new GUIContent("Open Ground Container",
+                "An object named as a zone under (or itself) an object with this name is the street, not a room: "
+                + "it is not offered as a room, and Open Space takes its ground."), "+ Container");
+            DrawNames(rules.architectureContainers ?? (rules.architectureContainers = new List<string>()), new GUIContent("Shell Container",
+                "Renderers under an object with this name are the room's shell: walls, floors, ceilings. The rest is furniture."), "+ Container");
+            DrawNames(rules.objectContainers ?? (rules.objectContainers = new List<string>()), new GUIContent("Object Container",
+                "Each direct child of an object with this name is one object (a chair with all its parts). "
+                + "A renderer under none belongs to its scene root."), "+ Container");
+            DrawNames(rules.glassWords ?? (rules.glassWords = new List<string>()), new GUIContent("Glass Word",
+                "A material whose name holds this word is glass: it stops light leaks but is told apart for windows. Case is ignored."), "+ Word");
+            rules.transparentIsGlass = EditorGUILayout.Toggle(new GUIContent("Transparent Is Glass",
+                "A material drawn after the opaque geometry (render queue above 2500) is glass too."), rules.transparentIsGlass);
+            DrawNames(rules.ignoredNamespaces ?? (rules.ignoredNamespaces = new List<string>()), new GUIContent("Ignored Namespace",
+                "Objects under a component from this namespace (another probe tool's helpers, say) are left out of the geometry."), "+ Namespace");
+            rules.referenceRoot = EditorGUILayout.TextField(new GUIContent("Reference Root",
+                "The scene root whose sphere colliders mark probes placed by hand, to compare a result with; it is left out of the geometry. "
+                + "Empty: none."), rules.referenceRoot ?? "");
+            rules.playerLayer = EditorGUILayout.LayerField(new GUIContent("Player Layer",
+                "The layer of the player's body. A collider on a layer this one does not collide with (Physics settings) does not stop the player."),
+                Mathf.Clamp(rules.playerLayer, 0, 31));
+        }
+
+        // A list of names, one row each, with a button to add one.
+        static void DrawNames(List<string> names, GUIContent label, string add)
+        {
+            int remove = -1;
+            for (int i = 0; i < names.Count; i++)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    names[i] = EditorGUILayout.TextField(label, names[i] ?? "");
+                    if (GUILayout.Button("−", GUILayout.Width(22))) remove = i;
+                }
+            }
+            if (remove >= 0) names.RemoveAt(remove);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Space(EditorGUIUtility.labelWidth);
+                if (GUILayout.Button(add, GUILayout.Width(120))) names.Add("");
             }
         }
 
@@ -443,7 +561,9 @@ namespace SashaRX.UnityMeshLab
                 inst.disabledToolIds = fresh.disabledToolIds;
                 inst.disabledLibraryIds = fresh.disabledLibraryIds;
                 inst.surfaceBinding  = fresh.surfaceBinding;
+                inst.lodGroupComponents = fresh.lodGroupComponents;
                 inst.recipes         = fresh.recipes;
+                inst.probeScene      = fresh.probeScene;
                 ModulesChanged?.Invoke();
                 Save();
             }

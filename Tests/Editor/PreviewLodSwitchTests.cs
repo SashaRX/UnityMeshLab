@@ -9,6 +9,8 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -1147,6 +1149,156 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void LightmapReadFailureOnTabReapplyRestoresTheWholeLod()
+        {
+            var group = Group(true, out var first, out var second);
+            var renderers = new[] { first, second };
+            group.SetLODs(new[] { new LOD(.1f, renderers) });
+            var other = Standalone("Other window");
+            var meshes = renderers.Select(r => r.GetComponent<MeshFilter>().sharedMesh).ToArray();
+            first.sharedMaterials = new[] { first.sharedMaterial, null, second.sharedMaterial };
+            var materials = renderers.Select(r => r.sharedMaterials).ToArray();
+            var previousLightmaps = LightmapSettings.lightmaps;
+            var activeScene = SceneManager.GetActiveScene();
+            string folder = "Assets/__LightmapRollback_" + System.Guid.NewGuid().ToString("N");
+            Scene scene = default;
+            UvToolHub otherHub = null;
+            try {
+                AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
+                // The test runner's own scene is untitled and usually changed, and the editor refuses a second untitled
+                // scene beside it: the scene starts as an empty file and opens additively.
+                string path = folder + "/rollback.unity";
+                System.IO.File.WriteAllText(path, "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
+                AssetDatabase.ImportAsset(path);
+                scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+                SceneManager.MoveGameObjectToScene(group.gameObject, scene);
+                for (int i = 0; i < renderers.Length; ++i) {
+                    AssetDatabase.CreateAsset(meshes[i], $"{folder}/mesh{i}.asset");
+                    owned.Remove(meshes[i]);
+                    AssetDatabase.CreateAsset(materials[i][0], $"{folder}/material{i}.mat");
+                    owned.Remove(materials[i][0]);
+                }
+
+                var ctx = Open(group);
+                var canvas = Get<UvCanvasView>(hub, "canvas");
+                Assume.That(Get<List<IUvTool>>(hub, "tools").Any(t => t is CleanupTool), Is.True, "the Cleanup tab must be enabled");
+                otherHub = ScriptableObject.CreateInstance<UvToolHub>();
+                otherHub.DiagnosticContext.RefreshStandalone(other);
+                AssignLightmap(first, second, other);
+                var otherAuthoredMesh = other.GetComponent<MeshFilter>().sharedMesh;
+                var otherAuthoredMaterial = other.sharedMaterial;
+                Call(otherHub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Lightmap);
+                var otherMesh = other.GetComponent<MeshFilter>().sharedMesh;
+                var otherMaterial = other.sharedMaterial;
+                Assert.AreNotSame(otherAuthoredMesh, otherMesh);
+                Assert.AreNotSame(otherAuthoredMaterial, otherMaterial);
+
+                var previewShader = Shader.Find("Unlit/Texture");
+                Material[] LightmapMaterials() => Resources.FindObjectsOfTypeAll<Material>()
+                    .Where(m => m.shader == previewShader && m.hideFlags == HideFlags.HideAndDontSave).ToArray();
+                var liveMaterials = LightmapMaterials();
+                Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Lightmap);
+                for (int i = 0; i < renderers.Length; ++i) {
+                    Assert.AreNotSame(meshes[i], renderers[i].GetComponent<MeshFilter>().sharedMesh);
+                    Assert.AreNotSame(materials[i][0], renderers[i].sharedMaterial);
+                }
+                Call(hub, "SelectToolById", "cleanup");
+                CollectionAssert.AreEqual(renderers, ctx.ForLod(ctx.PreviewLod).Select(e => e.renderer));
+                Assert.AreSame(meshes[0], first.GetComponent<MeshFilter>().sharedMesh);
+                Assert.AreEqual(UvCanvasView.PreviewMode.Lightmap, canvas.CurrentPreviewMode);
+
+                // Only the working input for the second renderer is invalid. Its authored mesh stays on the filter.
+                var bad = new Mesh { name = "Broken lightmap input" };
+                owned.Add(bad);
+                bad.SetVertexBufferParams(3, new UnityEngine.Rendering.VertexAttributeDescriptor(UnityEngine.Rendering.VertexAttribute.Normal));
+                ctx.MeshEntries.Find(e => e.renderer == second).repackedMesh = bad;
+                var liveMeshes = Resources.FindObjectsOfTypeAll<Mesh>();
+
+                var error = Assert.Throws<TargetInvocationException>(() => Call(hub, "CollectCanvasEntries")).InnerException;
+                Assert.IsInstanceOf<System.InvalidOperationException>(error);
+                StringAssert.Contains("Broken lightmap input", error.Message);
+                StringAssert.Contains("no Position", error.Message);
+                Assert.AreEqual(UvCanvasView.PreviewMode.Off, canvas.CurrentPreviewMode);
+                AssertAuthoredReferences(renderers, meshes, materials);
+                CollectionAssert.AreEquivalent(liveMeshes, Resources.FindObjectsOfTypeAll<Mesh>());
+                CollectionAssert.AreEquivalent(liveMaterials, LightmapMaterials());
+
+                // The bad input is still present. Ordinary canvas updates must finish without another attempt.
+                for (int frame = 0; frame < 3; ++frame) Call(hub, "CollectCanvasEntries");
+                Assert.IsTrue(otherMesh && otherMaterial);
+                Assert.AreSame(otherMesh, other.GetComponent<MeshFilter>().sharedMesh);
+                Assert.AreSame(otherMaterial, other.sharedMaterial);
+                Assert.IsTrue(PreviewSafetyGuard.HasLightmapPreviewLayers);
+
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene, path));
+                Assert.IsFalse(PreviewSafetyGuard.HasLightmapPreviewLayers, "Saving releases the other window's remaining layer.");
+                Assert.AreSame(otherAuthoredMesh, other.GetComponent<MeshFilter>().sharedMesh);
+                Assert.AreSame(otherAuthoredMaterial, other.sharedMaterial);
+                Assert.IsTrue(EditorSceneManager.CloseScene(scene, true));
+                scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+                var saved = scene.GetRootGameObjects().Single().GetComponent<LODGroup>().GetLODs()[0].renderers;
+                AssertAuthoredReferences(saved, meshes, materials);
+            }
+            finally {
+                if (otherHub) Object.DestroyImmediate(otherHub);
+                if (hub) Object.DestroyImmediate(hub);
+                if (activeScene.isLoaded) SceneManager.SetActiveScene(activeScene);
+                if (scene.IsValid() && scene.isLoaded) EditorSceneManager.CloseScene(scene, true);
+                LightmapSettings.lightmaps = previousLightmaps;
+                if (AssetDatabase.IsValidFolder(folder)) AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
+        public void LightmapCanBeEnabledAgainAfterTheFirstMeshReadFails()
+        {
+            var ctx = Open(Group(true, out var renderer, out _));
+            var canvas = Get<UvCanvasView>(hub, "canvas");
+            var filter = renderer.GetComponent<MeshFilter>();
+            var authoredMesh = filter.sharedMesh;
+            var authoredMaterial = renderer.sharedMaterial;
+            var entry = ctx.MeshEntries.Single(e => e.renderer == renderer);
+            var broken = new Mesh { name = "Missing positions" };
+            owned.Add(broken);
+            broken.SetVertexBufferParams(3, new UnityEngine.Rendering.VertexAttributeDescriptor(UnityEngine.Rendering.VertexAttribute.Normal));
+
+            var previousLightmaps = LightmapSettings.lightmaps;
+            try {
+                AssignLightmap(renderer);
+                entry.repackedMesh = broken;
+                Assert.AreSame(broken, ctx.DMesh(entry), "The malformed mesh must be the selected preview input.");
+                var error = Assert.Throws<TargetInvocationException>(() => Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Lightmap));
+                Assert.IsInstanceOf<System.InvalidOperationException>(error.InnerException);
+                StringAssert.Contains("no Position", error.InnerException.Message);
+                Assert.AreEqual(UvCanvasView.PreviewMode.Off, canvas.CurrentPreviewMode);
+                Assert.AreSame(authoredMesh, filter.sharedMesh);
+                Assert.AreSame(authoredMaterial, renderer.sharedMaterial);
+                Assert.IsFalse(PreviewSafetyGuard.HasLightmapPreviewLayers);
+
+                entry.repackedMesh = null;
+                Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Lightmap);
+                Assert.AreEqual(UvCanvasView.PreviewMode.Lightmap, canvas.CurrentPreviewMode);
+                Assert.AreNotSame(authoredMesh, filter.sharedMesh);
+                Assert.AreSame(LightmapSettings.lightmaps[0].lightmapColor, renderer.sharedMaterial.mainTexture);
+
+                Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Off);
+                Assert.AreSame(authoredMesh, filter.sharedMesh);
+                Assert.AreSame(authoredMaterial, renderer.sharedMaterial);
+                Assert.IsFalse(PreviewSafetyGuard.HasLightmapPreviewLayers);
+            }
+            finally { LightmapSettings.lightmaps = previousLightmaps; }
+        }
+
+        static void AssertAuthoredReferences(Renderer[] renderers, Mesh[] meshes, Material[][] materials)
+        {
+            Assert.AreEqual(meshes.Length, renderers.Length);
+            for (int i = 0; i < renderers.Length; ++i) {
+                Assert.AreSame(meshes[i], renderers[i].GetComponent<MeshFilter>().sharedMesh);
+                CollectionAssert.AreEqual(materials[i], renderers[i].sharedMaterials);
+            }
+        }
+
+        [Test]
         public void TransferWorkflowCollectsOnlyTheRequestedLightmapLayer()
         {
             Group(true, out var renderer, out var other);
@@ -1536,6 +1688,157 @@ namespace SashaRX.UnityMeshLab.Tests
             SwitchLod(0);
             Assert.That(ShowsChecker(lod0), Is.True);
             Assert.That(ShowsChecker(lod1), Is.False);
+        }
+
+        [Test]
+        public void CheckerStaysOnTheRenderersAcrossATabSwitch()
+        {
+            var group = Group(lod1HasUv1: true, out var lod0, out _);
+            Open(group);
+            var canvas = Get<UvCanvasView>(hub, "canvas");
+            Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Checker);
+            Assert.That(ShowsChecker(lod0), Is.True);
+
+            var tools = Get<List<IUvTool>>(hub, "tools");
+            int cleanup = tools.FindIndex(t => t is CleanupTool);
+            Assume.That(cleanup, Is.GreaterThanOrEqualTo(0), "the Cleanup tab must be enabled");
+            Call(hub, "SwitchTool", cleanup);
+            Call(hub, "CollectCanvasEntries");
+
+            Assert.That(canvas.CurrentPreviewMode, Is.EqualTo(UvCanvasView.PreviewMode.Checker), "the picked mode survives the tab switch");
+            Assert.That(ShowsChecker(lod0), Is.True, "the next frame puts the checker back on the renderers the new tab shows");
+        }
+
+        [Test]
+        public void CheckerMovesToTheNewTabContentAndFallsBackToItsUvChannel()
+        {
+            Open(Group(lod1HasUv1: false, out var lod0, out var lod1));
+            var authoredLod0Material = lod0.sharedMaterial;
+            var canvas = Get<UvCanvasView>(hub, "canvas");
+            // Simulate a tab that opens on different content than the outgoing tab.
+            int nextTab = AddPreviewTab((ctx, _) => ctx.PreviewLod = 1);
+            Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Checker);
+            Assert.That(ShowsChecker(lod0), Is.True);
+
+            Call(hub, "SwitchTool", nextTab);
+            Assert.AreSame(authoredLod0Material, lod0.sharedMaterial, "Switching tabs removes the outgoing preview immediately.");
+            Assert.That(ShowsChecker(lod1), Is.False, "The incoming preview waits for the next canvas update.");
+            Call(hub, "CollectCanvasEntries");
+
+            Assert.AreEqual(UvCanvasView.PreviewMode.Checker, canvas.CurrentPreviewMode);
+            Assert.AreEqual(0, hub.DiagnosticContext.PreviewUvChannel, "The new content has UV0 but no UV1.");
+            Assert.AreSame(authoredLod0Material, lod0.sharedMaterial);
+            Assert.That(ShowsChecker(lod1), Is.True);
+        }
+
+        [Test]
+        public void IncomingTabKeepsTheModeItChoosesOnActivation()
+        {
+            Open(Group(true, out var renderer, out _));
+            var authoredMaterial = renderer.sharedMaterial;
+            var canvas = Get<UvCanvasView>(hub, "canvas");
+            int nextTab = AddPreviewTab((_, view) => view.CurrentPreviewMode = UvCanvasView.PreviewMode.Lightmap);
+            Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Checker);
+            Assert.That(ShowsChecker(renderer), Is.True);
+
+            Call(hub, "SwitchTool", nextTab);
+
+            Assert.AreEqual(UvCanvasView.PreviewMode.Lightmap, canvas.CurrentPreviewMode);
+            Assert.AreSame(authoredMaterial, renderer.sharedMaterial);
+        }
+
+        [Test]
+        public void TabSwitchDuringAnAssetWriteKeepsThePickedPreviewMode()
+        {
+            Open(Group(true, out var renderer, out _));
+            var canvas = Get<UvCanvasView>(hub, "canvas");
+            int nextTab = AddPreviewTab((_, __) => { });
+            Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Checker);
+            Assert.That(ShowsChecker(renderer), Is.True);
+
+            Call(hub, "BeforeAssetWrite");
+            Call(hub, "SwitchTool", nextTab);
+            Call(hub, "FinishAssetWrite");
+
+            Assert.AreEqual(UvCanvasView.PreviewMode.Checker, canvas.CurrentPreviewMode, "the write must give back the mode picked before it");
+            Call(hub, "CollectCanvasEntries");
+            Assert.That(ShowsChecker(renderer), Is.True);
+        }
+
+        [Test]
+        public void SwitchingToNoActiveTabLeavesThePreviewOffAfterCanvasUpdate()
+        {
+            Open(Group(true, out var renderer, out _));
+            var authoredMaterial = renderer.sharedMaterial;
+            var canvas = Get<UvCanvasView>(hub, "canvas");
+            Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Checker);
+            Assert.That(ShowsChecker(renderer), Is.True);
+
+            Call(hub, "SwitchTool", -1);
+            Call(hub, "CollectCanvasEntries");
+
+            Assert.AreEqual(UvCanvasView.PreviewMode.Off, canvas.CurrentPreviewMode);
+            Assert.AreSame(authoredMaterial, renderer.sharedMaterial);
+        }
+
+        [Test]
+        public void LightmapTabSwitchReleasesTheOldPreviewAndCreatesAFreshOne()
+        {
+            Open(Group(true, out var renderer, out _));
+            var filter = renderer.GetComponent<MeshFilter>();
+            var authoredMesh = filter.sharedMesh;
+            var authoredMaterial = renderer.sharedMaterial;
+            var canvas = Get<UvCanvasView>(hub, "canvas");
+            int nextTab = AddPreviewTab((_, __) => { });
+            var previousLightmaps = LightmapSettings.lightmaps;
+            try {
+                AssignLightmap(renderer);
+                Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Lightmap);
+                var oldPreviewMesh = filter.sharedMesh;
+                var oldPreviewMaterial = renderer.sharedMaterial;
+                Assert.AreNotSame(authoredMesh, oldPreviewMesh);
+                Assert.AreNotSame(authoredMaterial, oldPreviewMaterial);
+
+                Call(hub, "SwitchTool", nextTab);
+                Assert.AreSame(authoredMesh, filter.sharedMesh);
+                Assert.AreSame(authoredMaterial, renderer.sharedMaterial);
+                Assert.That(oldPreviewMesh == null, Is.True, "The outgoing preview mesh is destroyed.");
+                Assert.That(oldPreviewMaterial == null, Is.True, "The outgoing preview material is destroyed.");
+                Call(hub, "CollectCanvasEntries");
+
+                Assert.AreEqual(UvCanvasView.PreviewMode.Lightmap, canvas.CurrentPreviewMode);
+                Assert.AreNotSame(authoredMesh, filter.sharedMesh);
+                Assert.AreNotSame(authoredMaterial, renderer.sharedMaterial);
+                Assert.AreSame(LightmapSettings.lightmaps[0].lightmapColor, renderer.sharedMaterial.mainTexture);
+            }
+            finally { LightmapSettings.lightmaps = previousLightmaps; }
+        }
+
+        int AddPreviewTab(System.Action<UvToolContext, UvCanvasView> activate)
+        {
+            var tools = Get<List<IUvTool>>(hub, "tools");
+            tools.Add(new PreviewTab(activate));
+            return tools.Count - 1;
+        }
+
+        sealed class PreviewTab : IUvTool
+        {
+            readonly System.Action<UvToolContext, UvCanvasView> activate;
+
+            public PreviewTab(System.Action<UvToolContext, UvCanvasView> activate) => this.activate = activate;
+            public string ToolName => "Preview test";
+            public string ToolId => "preview_test";
+            public int ToolOrder => 0;
+            public System.Action RequestRepaint { private get; set; }
+            public void OnActivate(UvToolContext ctx, UvCanvasView canvas) => activate(ctx, canvas);
+            public void OnDeactivate() { }
+            public void OnRefresh() { }
+            public void OnDrawSidebar() { }
+            public void OnDrawToolbarExtra() { }
+            public void OnDrawStatusBar() { }
+            public void OnDrawCanvasOverlay(UvCanvasView canvas, float cx, float cy, float sz) { }
+            public IEnumerable<UvCanvasView.FillModeEntry> GetFillModes() => System.Array.Empty<UvCanvasView.FillModeEntry>();
+            public void OnSceneGUI(SceneView sv) { }
         }
 
         [UnityTest]
@@ -2780,23 +3083,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 Call(hub, "CollectCanvasEntries"); AssertFreshPreview(ctx, ctx.MeshEntries.Find(e => e.renderer == renderer), mode);
             }
             finally { LightmapSettings.lightmaps = previousLightmaps; }
-        }
-
-        [Test]
-        public void PreviewSurvivesSavingMeshAssets(
-            [Values(UvCanvasView.PreviewMode.Checker, UvCanvasView.PreviewMode.Shells3D, UvCanvasView.PreviewMode.Lightmap)] UvCanvasView.PreviewMode mode)
-        {
-            var ctx = Open(Group(true, out var renderer, out _));
-            var previousLightmaps = LightmapSettings.lightmaps;
-            string folder = "Assets/PreviewWriteRegression_" + System.Guid.NewGuid().ToString("N");
-            try {
-                if (mode == UvCanvasView.PreviewMode.Lightmap) AssignLightmap(renderer);
-                ctx.PipeSettings.savePath = folder; SetPreviewFrame(); Call(hub, "ApplyPreviewMode", mode);
-                ctx.Assets.SaveAllPublic();
-                Assert.AreEqual(2, UnityEditor.AssetDatabase.FindAssets("t:Mesh", new[] { folder }).Length);
-                Call(hub, "CollectCanvasEntries"); AssertFreshPreview(ctx, ctx.MeshEntries.Find(e => e.renderer == renderer), mode); AssertPreviewFrame();
-            }
-            finally { UnityEditor.AssetDatabase.DeleteAsset(folder); LightmapSettings.lightmaps = previousLightmaps; }
         }
 
         [Test]

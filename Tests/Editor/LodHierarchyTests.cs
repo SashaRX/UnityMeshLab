@@ -33,6 +33,18 @@ namespace SashaRX.UnityMeshLab.Tests
             return m;
         }
 
+        // A tetrahedron: a convex collider needs a mesh with volume.
+        Mesh Solid()
+        {
+            var m = new Mesh
+            {
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward },
+                triangles = new[] { 0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3 },
+            };
+            scratch.Add(m);
+            return m;
+        }
+
         GameObject Node(string name, Transform parent, Mesh mesh = null)
         {
             var go = new GameObject(name);
@@ -242,6 +254,57 @@ namespace SashaRX.UnityMeshLab.Tests
             var other = Tris(1);
             Assert.AreSame(other, LodHierarchy.AssignCollider(root, other).sharedMesh);
             Assert.IsNull(LodHierarchy.AddColliderFromCollisionMesh(Node("Bare", null)));
+        }
+
+        [Test]
+        public void EveryHullOfAContainerGetsAConvexCollider()
+        {
+            var root = Node("Wall", null);
+            var container = Node("Wall_COL", root.transform);
+            var first = Node("Wall_COL_Hull0", container.transform, Solid());
+            var second = Node("Wall_COL_Hull1", container.transform, Solid());
+            var other = Node("Door_COL", root.transform, Tris(1));
+
+            var collider = LodHierarchy.AddColliderFromCollisionMesh(root);
+
+            Assert.AreSame(root, collider.gameObject, "the first hull, at the root's placement, collides on the root");
+            Assert.AreSame(first.GetComponent<MeshFilter>().sharedMesh, collider.sharedMesh);
+            Assert.IsTrue(collider.convex, "a hull collides as a convex shape");
+            var next = second.GetComponent<MeshCollider>();
+            Assert.IsNotNull(next, "one hull alone leaves the rest of the model open");
+            Assert.IsTrue(next.convex);
+            Assert.IsFalse(second.GetComponent<MeshRenderer>().enabled);
+            Assert.IsNull(other.GetComponent<MeshCollider>(), "another part's collision mesh is left as before");
+            Assert.IsNull(LodHierarchy.AddColliderFromCollisionMesh(root), "a second call adds nothing");
+        }
+
+        [Test]
+        public void ACollisionMeshThatIsNoHullStaysNonConvex()
+        {
+            var root = Node("Chair", null);
+            Node("Chair_COL", root.transform, Solid());
+            Assert.IsFalse(LodHierarchy.AddColliderFromCollisionMesh(root).convex);
+        }
+
+        [Test]
+        public void ABoxColliderCountsAsTheModelsCollider()
+        {
+            var root = Node("Wall", null);
+            var hull = Node("Wall_COL_Hull0", Node("Wall_COL", root.transform).transform);
+            Assert.IsFalse(LodHierarchy.HasCollisionCollider(root));
+            var box = hull.AddComponent<BoxCollider>();
+            Assert.IsTrue(LodHierarchy.HasCollisionCollider(root), "a hull that is a box collides as a BoxCollider");
+            box.isTrigger = true;
+            Assert.IsFalse(LodHierarchy.HasCollisionCollider(root), "a trigger stops nothing");
+            box.isTrigger = false;
+            box.enabled = false;
+            Assert.IsFalse(LodHierarchy.HasCollisionCollider(root));
+
+            var solid = Node("Crate", null);
+            Node("Crate_COL", solid.transform, Tris(1));
+            solid.AddComponent<BoxCollider>();
+            Assert.IsTrue(LodHierarchy.HasCollisionCollider(solid), "on the root too");
+            Assert.IsNull(LodHierarchy.AddColliderFromCollisionMesh(solid), "it is not doubled with a MeshCollider");
         }
 
         [Test]

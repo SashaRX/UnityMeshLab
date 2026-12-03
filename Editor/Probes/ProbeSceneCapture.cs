@@ -1,0 +1,296 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab
+{
+    // Reads a scene by its ProbeSceneRules without changing it: no temporary objects, colliders or physics queries. Main thread.
+    internal static class ProbeSceneCapture
+    {
+        public const long MaxTriangles = 8_000_000;
+
+        // The scene's visible geometry inside region as a snapshot, each submesh with its role, zone and object.
+        // proxyMaxSize > 0: furniture objects whose bounds are at most this size on every axis are captured as their bounding box
+        // (closed, so no free space between chair legs or inside small props). Only for space analysis; exact checks use real meshes.
+        public static ProbeGeometrySnapshot Capture(Scene scene, Bounds region, ProbeSceneRules rules, float proxyMaxSize = 0f)
+        {
+            var roots = scene.GetRootGameObjects();
+            var excluded = ReferenceRoot(scene, rules);
+            var secondaryLods = CollectSecondaryLods(roots);
+            var snapshot = new ProbeGeometrySnapshot();
+            var meshIndices = new Dictionary<Mesh, int>();
+            var objects = new Dictionary<Transform, SceneObject>();
+            var entries = new List<(int mesh, Matrix4x4 matrix, ProbeGeometrySource[] sources, SceneObject owner)>();
+            var extents = new Dictionary<Transform, float>();
+
+            foreach (var root in roots)
+            {
+                // Inactive objects stay out: the geometry is taken as it is in the scene right now.
+                foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>(false))
+                {
+                    if (!renderer.enabled || secondaryLods.Contains(renderer) || !region.Intersects(renderer.bounds))
+                        continue;
+                    var transform = renderer.transform;
+                    if ((excluded != null && transform.IsChildOf(excluded)) || rules.IsIgnored(transform))
+                        continue;
+
+                    var filter = renderer.GetComponent<MeshFilter>();
+                    var mesh = filter != null ? filter.sharedMesh : null;
+                    if (mesh == null)
+                        continue;
+
+                    if (!meshIndices.TryGetValue(mesh, out int meshIndex))
+                    {
+                        var (vertices, submeshes) = ProbeMeshReader.Read(mesh);
+                        meshIndex = snapshot.AddMesh(vertices, submeshes);
+                        meshIndices.Add(mesh, meshIndex);
+                    }
+
+                    var group = ObjectOf(transform, rules, extents);
+                    if (!objects.TryGetValue(group, out var owner))
+                    {
+                        owner = new SceneObject { Bounds = renderer.bounds };
+                        objects.Add(group, owner);
+                    }
+                    var sources = Sources(renderer, mesh, rules, group.name);
+                    owner.Add(renderer, mesh, sources);
+                    entries.Add((meshIndex, transform.localToWorldMatrix, sources, owner));
+                }
+            }
+
+            var boxed = new HashSet<SceneObject>();
+            foreach (var entry in entries)
+            {
+                if (IsProxy(entry.sources, entry.owner.Bounds, proxyMaxSize))
+                {
+                    if (boxed.Add(entry.owner))
+                        snapshot.AddBox(entry.owner.Bounds, entry.sources[0]);
+                    continue;
+                }
+                snapshot.AddInstance(entry.mesh, entry.matrix, entry.sources);
+                if (snapshot.TriangleCount > MaxTriangles)
+                    throw new InvalidOperationException($"Geometry snapshot exceeds {MaxTriangles} triangles. Narrow the region.");
+            }
+
+            foreach (var pair in objects)
+                pair.Value.Describe(pair.Key);
+            return snapshot;
+        }
+
+        // An object by the rules larger than this on some axis is a group of objects, not one: a level's doors, counters and
+        // stairs gathered under one root, props filed under no object container (the scene root is then the object).
+        public const float MaxObjectSize = 6f;
+
+        // The object a renderer belongs to (ProbeSceneRules.ObjectOf); when that is larger than MaxObjectSize, its child on the
+        // way down to the renderer, and so on until one fits or the renderer itself is reached.
+        public static Transform ObjectOf(Transform transform, ProbeSceneRules rules, Dictionary<Transform, float> extents)
+        {
+            var group = rules.ObjectOf(transform);
+            while (group != transform && Extent(group, extents) > MaxObjectSize)
+            {
+                var child = transform;
+                while (child.parent != group)
+                    child = child.parent;
+                group = child;
+            }
+            return group;
+        }
+
+        // The longest side of the box around an object's enabled renderers.
+        private static float Extent(Transform group, Dictionary<Transform, float> extents)
+        {
+            if (extents.TryGetValue(group, out float extent))
+                return extent;
+            var renderers = group.GetComponentsInChildren<MeshRenderer>(false).Where(renderer => renderer.enabled).ToArray();
+            if (renderers.Length > 0)
+            {
+                var bounds = renderers[0].bounds;
+                foreach (var renderer in renderers)
+                    bounds.Encapsulate(renderer.bounds);
+                extent = Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z));
+            }
+            extents[group] = extent;
+            return extent;
+        }
+
+        // Zones of the scene by their keys (ProbeZoneKeys) with the bounds of their enabled architecture renderers: props filed
+        // under a zone can sit far from the room. All renderers only for a zone without architecture; a zone without renderers
+        // is left out.
+        public static Dictionary<string, Bounds> Zones(Scene scene, ProbeSceneRules rules)
+        {
+            var keyed = rules.ForScene(scene);
+            var zones = new Dictionary<string, Bounds>();
+            foreach (var (zone, bounds) in ZoneBoxes(scene, rules))
+                zones[keyed.KeyOf(zone)] = bounds;
+            return zones;
+        }
+
+        // The same per zone object: two buildings may each hold a zone of one name, and each has its own box.
+        public static List<(Transform zone, Bounds bounds)> ZoneBoxes(Scene scene, ProbeSceneRules rules)
+        {
+            var zones = new List<(Transform zone, Bounds bounds)>();
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                foreach (var transform in root.GetComponentsInChildren<Transform>(false))
+                {
+                    if (!rules.IsZone(transform))
+                        continue;
+                    var all = transform.GetComponentsInChildren<MeshRenderer>(false).Where(renderer => renderer.enabled).ToArray();
+                    var shell = all.Where(renderer => rules.IsArchitecture(renderer.transform, transform)).ToArray();
+                    var renderers = shell.Length > 0 ? shell : all;
+                    if (renderers.Length == 0)
+                        continue;
+                    var bounds = renderers[0].bounds;
+                    foreach (var renderer in renderers)
+                        bounds.Encapsulate(renderer.bounds);
+                    zones.Add((transform, bounds));
+                }
+            }
+            return zones;
+        }
+
+        // The root that holds the probes placed by hand; it is kept out of the geometry. Null when the scene has none.
+        public static Transform ReferenceRoot(Scene scene, ProbeSceneRules rules)
+        {
+            if (string.IsNullOrEmpty(rules.referenceRoot))
+                return null;
+            var root = scene.GetRootGameObjects().FirstOrDefault(candidate => candidate.name == rules.referenceRoot);
+            return root != null ? root.transform : null;
+        }
+
+        // Positions of the probes placed by hand: the sphere colliders under the reference root.
+        public static List<Vector3> ReferencePoints(Scene scene, ProbeSceneRules rules)
+        {
+            var root = ReferenceRoot(scene, rules);
+            return root != null
+                ? root.GetComponentsInChildren<SphereCollider>(true).Select(sphere => sphere.transform.position).ToList()
+                : new List<Vector3>();
+        }
+
+        public static bool IsProxy(IReadOnlyList<ProbeGeometrySource> sources, Bounds groupBounds, float proxyMaxSize) =>
+            proxyMaxSize > 0f
+            && sources.All(source => source.kind == ProbeGeometryClass.Furniture)
+            && groupBounds.size.x <= proxyMaxSize && groupBounds.size.y <= proxyMaxSize && groupBounds.size.z <= proxyMaxSize;
+
+        // Box around the points in the axes of the object (yaw only, so the box stays upright); a tilted object uses world axes.
+        public static (Vector3 center, Quaternion rotation, Vector3 extents) OrientedBox(Transform group, List<Vector3> points)
+        {
+            var rotation = Vector3.Dot(group.up, Vector3.up) > .95f
+                ? Quaternion.Euler(0f, group.rotation.eulerAngles.y, 0f)
+                : Quaternion.identity;
+            var inverse = Quaternion.Inverse(rotation);
+            var min = Vector3.positiveInfinity;
+            var max = Vector3.negativeInfinity;
+            foreach (var point in points)
+            {
+                var local = inverse * point;
+                min = Vector3.Min(min, local);
+                max = Vector3.Max(max, local);
+            }
+            return (rotation * ((min + max) * .5f), rotation, (max - min) * .5f);
+        }
+
+        public static string PathOf(Transform transform) =>
+            transform.parent == null ? transform.name : PathOf(transform.parent) + "/" + transform.name;
+
+        private static ProbeGeometrySource[] Sources(MeshRenderer renderer, Mesh mesh, ProbeSceneRules rules, string group)
+        {
+            var transform = renderer.transform;
+            string path = PathOf(transform);
+            string area = rules.ZoneOf(transform);
+            bool architecture = rules.IsArchitecture(transform);
+            bool moves = !GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
+            bool castsShadows = renderer.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off;
+            var materials = renderer.sharedMaterials;
+            var sources = new ProbeGeometrySource[mesh.subMeshCount];
+            for (int submesh = 0; submesh < sources.Length; submesh++)
+            {
+                bool transparent = rules.IsGlass(submesh < materials.Length ? materials[submesh] : null);
+                sources[submesh] = new ProbeGeometrySource
+                {
+                    path = path,
+                    kind = Kind(transparent, architecture),
+                    area = area,
+                    group = group,
+                    architecture = architecture,
+                    transparent = transparent,
+                    moves = moves,
+                    castsShadows = castsShadows,
+                };
+            }
+            return sources;
+        }
+
+        private static ProbeGeometryClass Kind(bool transparent, bool architecture)
+        {
+            if (transparent)
+                return ProbeGeometryClass.Glass;
+            return architecture ? ProbeGeometryClass.Architecture : ProbeGeometryClass.Furniture;
+        }
+
+        // One object of the scene (ProbeSceneRules.ObjectOf) gathered from its renderers.
+        private sealed class SceneObject
+        {
+            public Bounds Bounds;
+            private float _thickness;
+            private readonly List<Vector3> _corners = new List<Vector3>();
+            private readonly List<ProbeGeometrySource> _sources = new List<ProbeGeometrySource>();
+
+            public void Add(MeshRenderer renderer, Mesh mesh, ProbeGeometrySource[] sources)
+            {
+                Bounds.Encapsulate(renderer.bounds);
+                // Thickness and corners from the mesh's own box, so a poster on a rotated wall stays thin.
+                var local = mesh.bounds;
+                var scaled = Vector3.Scale(local.size, Abs(renderer.transform.lossyScale));
+                _thickness = Mathf.Max(_thickness, Mathf.Min(scaled.x, Mathf.Min(scaled.y, scaled.z)));
+                var matrix = renderer.transform.localToWorldMatrix;
+                for (int i = 0; i < 8; i++)
+                {
+                    var sign = new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1);
+                    _corners.Add(matrix.MultiplyPoint3x4(local.center + Vector3.Scale(local.extents, sign)));
+                }
+                _sources.AddRange(sources);
+            }
+
+            public void Describe(Transform group)
+            {
+                var size = Bounds.size;
+                var (center, rotation, extents) = OrientedBox(group, _corners);
+                foreach (var source in _sources)
+                {
+                    source.groupBounds = Bounds;
+                    source.groupSize = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
+                    source.groupThickness = _thickness;
+                    source.groupCenter = center;
+                    source.groupRotation = rotation;
+                    source.groupExtents = extents;
+                }
+            }
+
+            private static Vector3 Abs(Vector3 value) => new Vector3(Mathf.Abs(value.x), Mathf.Abs(value.y), Mathf.Abs(value.z));
+        }
+
+        private static HashSet<Renderer> CollectSecondaryLods(GameObject[] roots)
+        {
+            var primary = new HashSet<Renderer>();
+            var secondary = new HashSet<Renderer>();
+            foreach (var root in roots)
+            {
+                foreach (var lodGroup in root.GetComponentsInChildren<LODGroup>(true))
+                {
+                    var lods = lodGroup.GetLODs();
+                    for (int lod = 0; lod < lods.Length; lod++)
+                    {
+                        foreach (var renderer in lods[lod].renderers.Where(renderer => renderer != null))
+                            (lod == 0 ? primary : secondary).Add(renderer);
+                    }
+                }
+            }
+            secondary.ExceptWith(primary);
+            return secondary;
+        }
+    }
+}

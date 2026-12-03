@@ -1,0 +1,718 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.TestTools;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // The test rooms as scene objects, laid out by the default scene rules, far from the origin in whatever scene is open.
+    public sealed class ProbeRunTests
+    {
+        private static readonly Matrix4x4 World = Matrix4x4.Translate(new Vector3(7000f, 7000f, 7000f));
+
+        private readonly List<Object> _created = new List<Object>();
+        private Material _material;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _material = Track(new Material(Shader.Find("Hidden/Internal-Colored")) { name = "M_Plaster", renderQueue = 2000 });
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            foreach (var created in _created.Where(created => created != null))
+                Object.DestroyImmediate(created);
+            _created.Clear();
+        }
+
+        [Test]
+        public void OneZoneIsCalculatedOnOneGrid()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            using (var run = new ProbeRun(scene, new ProbeSceneRules(), Settings(), new[] { "Area_A" }, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                Assert.IsFalse(run.Cancelled);
+                var result = run.Result;
+                Assert.IsNotNull(result);
+                Assert.IsNull(result.Rooms);
+                Assert.IsNotEmpty(result.Accepted);
+                Assert.IsNotEmpty(result.Layout.Points);
+                Assert.IsNotNull(result.Analysis);
+                Assert.IsTrue(result.Analysis.Zones.Any(zone => zone.name == "Area_A" && zone.selected));
+                // Every link drawn joins two probes of the result.
+                var positions = new HashSet<Vector3>(result.Accepted.Select(candidate => candidate.position));
+                Assert.IsTrue(result.Edges.All(edge => positions.Contains(edge.a) && positions.Contains(edge.b)));
+                Assert.Greater(result.Seconds, 0.0);
+            }
+        }
+
+        [Test]
+        public void ZonesTooLargeForOneGridGoRoomByRoom()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var settings = Settings();
+            var zones = ProbeSceneCapture.Zones(scene, new ProbeSceneRules());
+            // A limit one room fits and the two together do not.
+            settings.Space.MaxCells = 1_500_000;
+            Assert.IsTrue(ProbeRun.FitTogether(zones, new[] { "Area_A" }, settings));
+            Assert.IsTrue(ProbeRun.FitTogether(zones, new[] { "Area_B" }, settings));
+            Assert.IsFalse(ProbeRun.FitTogether(zones, new[] { "Area_A", "Area_B" }, settings));
+
+            using (var run = new ProbeRun(scene, new ProbeSceneRules(), settings, new[] { "Area_A", "Area_B" }, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var result = run.Result;
+                Assert.IsNotNull(result);
+                Assert.IsFalse(result.Interrupted);
+                Assert.AreEqual(2, result.Rooms.Count);
+                foreach (var room in result.Rooms)
+                {
+                    Assert.IsNull(room.Error, room.Error);
+                    Assert.IsNotNull(room.Refined, room.Zone);
+                    Assert.IsNotNull(room.Final, room.Zone);
+                }
+                Assert.IsNotEmpty(result.Candidates);
+                Assert.IsTrue(result.Candidates.All(candidate => candidate.status == ProbeCandidateStatus.Accepted));
+                Assert.IsTrue(result.Candidates.Any(candidate => candidate.zone == "Area_A"));
+                Assert.IsTrue(result.Candidates.Any(candidate => candidate.zone == "Area_B"));
+                // No probe twice: the far side of the door comes from both rooms' runs.
+                Assert.IsEmpty(ProbeAssembly.Duplicates(result.Candidates.Select(candidate => candidate.position).ToList()));
+                Assert.AreEqual(result.Rooms.Sum(room => room.Final.Points.Count), result.Layout.Points.Count);
+            }
+        }
+
+        [Test]
+        public void CancelStopsTheRunWithoutAResult()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            using (var run = new ProbeRun(scene, new ProbeSceneRules(), Settings(), new[] { "Area_A" }, Lightmapping.Tetrahedralize))
+            {
+                Assert.IsTrue(run.Advance());
+                run.Cancel();
+                Pump(run);
+
+                Assert.IsTrue(run.Finished);
+                Assert.IsTrue(run.Cancelled);
+                Assert.IsNull(run.Error);
+                Assert.IsNull(run.Result);
+                Assert.IsNull(run.Stage);
+                Assert.IsFalse(run.Advance());
+                // A second Dispose (the using block's is the third) is ignored.
+                run.Dispose();
+                run.Dispose();
+            }
+        }
+
+        [Test]
+        public void AZoneTheSceneDoesNotHaveIsAnError()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("Area_Nowhere"));
+            using (var run = new ProbeRun(scene, new ProbeSceneRules(), Settings(), new[] { "Area_Nowhere" }, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsTrue(run.Finished);
+                Assert.IsFalse(run.Cancelled);
+                StringAssert.Contains("Area_Nowhere", run.Error);
+                Assert.IsNull(run.Result);
+            }
+        }
+
+        // Ground 37 m wide (a collider alone, under no room) and a hut 6 m wide filed as a room, in the middle of it.
+        // Neither has an edge on a column's centre line.
+        private GameObject _ground;
+
+        private Transform OpenGround(out Bounds hut)
+        {
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            var ground = Track(new GameObject("Ground_Test"));
+            ground.transform.position = origin + new Vector3(20f, -.5f, 20f);
+            ground.AddComponent<BoxCollider>().size = new Vector3(37.2f, 1f, 37.2f);
+            _ground = ground;
+
+            var zone = Track(new GameObject("Area_Hut"));
+            var shell = new GameObject("StaticModules");
+            shell.transform.SetParent(zone.transform, false);
+            var walls = new GameObject("Hut");
+            walls.transform.SetParent(shell.transform, false);
+            walls.transform.position = origin + new Vector3(16.1f, 1.5f, 16.1f);
+            var size = new Vector3(6f, 3f, 6f);
+            var mesh = Track(new Mesh { name = "Hut" });
+            var corners = Enumerable.Range(0, 8).Select(i => Vector3.Scale(size * .5f, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1))).ToList();
+            mesh.SetVertices(corners);
+            mesh.SetTriangles(new[] { 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6 }, 0);
+            mesh.RecalculateBounds();
+            walls.AddComponent<MeshFilter>().sharedMesh = mesh;
+            walls.AddComponent<MeshRenderer>().sharedMaterial = _material;
+            walls.AddComponent<BoxCollider>().size = size;
+            Physics.SyncTransforms();
+            hut = new Bounds(walls.transform.position, size);
+            return zone.transform;
+        }
+
+        [Test]
+        public void OpenSpaceIsTheGroundOutsideTheRoomsWithALatticeOverIt()
+        {
+            OpenGround(out var hut);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            using (var run = ProbeRun.Outdoor(scene, new ProbeSceneRules(), new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var result = run.Result;
+                Assert.IsNotNull(result);
+                Assert.IsNull(result.Analysis);
+                Assert.IsNull(result.Rooms);
+                Assert.IsNotNull(result.Outdoor);
+                CollectionAssert.AreEqual(new[] { "Area_Hut" }, result.Outdoor.Scope.InteriorNames);
+                StringAssert.Contains("under no room", result.Outdoor.Scope.From);
+                // No lattice: the rim of the ground, the hut's walls and the open ground between get a pair at most 12 m apart, a
+                // low and a high probe each, and none in the room's box.
+                var accepted = result.Accepted.ToList();
+                Assert.IsTrue(accepted.All(candidate => ProbeResultSummary.RoleOf(candidate.purpose) == ProbeRole.Outdoor));
+                var inside = hut;
+                inside.Expand(.01f);
+                Assert.IsFalse(accepted.Any(candidate => inside.Contains(candidate.position)));
+                float ground = World.MultiplyPoint3x4(Vector3.zero).y;
+                Assert.That(accepted.Count(candidate => candidate.position.y < ground + 3f), Is.InRange(12, 120));
+                Assert.IsNotEmpty(result.Edges);
+                // Checked as the rooms are: places 1 m over the ground every 2 m, none left outside the probes after the repairs.
+                Assert.Greater(result.Layout.Points.Count, 200);
+                Assert.IsTrue(result.Layout.Points.All(point => point.zone == "Open space"));
+                Assert.AreEqual(0, result.Layout.Outside, string.Join("; ", result.Layout.Notes));
+                Assert.IsTrue(result.Layout.Notes.Any(note => note.StartsWith("Checked at")));
+                Assert.IsNotEmpty(result.Layout.Notes);
+                StringAssert.StartsWith("Open space: checked only", ProbeResultSummary.Unchecked(result));
+                // Measured nowhere: said as not checked, not as checked at a height and a step.
+                var unmeasured = new ProbeRunResult { Outdoor = new ProbeOutdoorRun { Settings = new ProbeOutdoorSettings() }, Layout = new ProbeLayoutReport() };
+                StringAssert.StartsWith("Open space: not checked", ProbeResultSummary.Unchecked(unmeasured));
+                // The report and the numbers word a result without rooms.
+                Assert.IsTrue(ProbeRunReport.Lines(result, null).Any(line => line.StartsWith("open space")));
+                Assert.IsTrue(ProbeDebugView.Stats(result).Any(line => line.StartsWith("Columns")));
+            }
+        }
+
+        [Test]
+        public void CancellingTheOutdoorShellLeavesNoResultAndTheNextRunFinishes()
+        {
+            OpenGround(out _);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var settings = new ProbeOutdoorSettings { BuildNavMesh = false, MaxProbes = 1, MaxRounds = 1 };
+            ProbeRun Start() => ProbeRun.Outdoor(scene, new ProbeSceneRules(), settings, null, Lightmapping.Tetrahedralize);
+            using (var run = Start())
+            {
+                Pump(run, () =>
+                {
+                    if (run.Stage == ProbeOutdoorOptimizer.EnvelopeStage)
+                        run.Cancel();
+                });
+                Assert.IsTrue(run.Cancelled);
+                Assert.IsNull(run.Error);
+                Assert.IsNull(run.Result);
+            }
+            using (var retry = Start())
+            {
+                Pump(retry);
+                Assert.IsNull(retry.Error);
+                Assert.IsNotNull(retry.Result);
+                var kept = retry.Result.Accepted.ToList();
+                Assert.Greater(kept.Count, settings.MaxProbes, "the shell is protected even if it alone exceeds the budget");
+                Assert.IsTrue(kept.All(p => p.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)));
+            }
+        }
+
+        // A level's street filed as a zone of its own under an open-ground container, as rooms are filed under buildings, and
+        // two buildings each with a zone of one name.
+        [Test]
+        public void OpenSpaceTakesTheStreetFiledAsAZoneAndKeepsOutOfEveryRoomOfOneName()
+        {
+            var zone = OpenGround(out var hut);
+            var street = Track(new GameObject("OutdoorArea"));
+            var area = new GameObject("Area_0_0");
+            area.transform.SetParent(street.transform, false);
+            var ground = _ground;
+            ground.transform.SetParent(area.transform, true);
+            // The street is seen as well: as a room its box would be the whole ground.
+            var road = new GameObject("Road");
+            road.transform.SetParent(ground.transform, false);
+            road.transform.localScale = new Vector3(6f, .05f, 6f);
+            road.AddComponent<MeshFilter>().sharedMesh = zone.GetComponentInChildren<MeshFilter>().sharedMesh;
+            road.AddComponent<MeshRenderer>().sharedMaterial = _material;
+            var second = Track(Object.Instantiate(zone.gameObject));
+            second.name = zone.name;
+            second.transform.position += new Vector3(16f, 0f, 0f);
+            Physics.SyncTransforms();
+            var other = new Bounds(hut.center + new Vector3(16f, 0f, 0f), hut.size);
+
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var rules = new ProbeSceneRules();
+            Assert.IsNull(rules.ZoneOf(ground.transform));
+            // The same inside a level filed as a zone of its own.
+            var level = Track(new GameObject("Area_Level"));
+            street.transform.SetParent(level.transform, true);
+            Assert.IsNull(rules.ZoneOf(ground.transform));
+            Assert.AreEqual("Area_Level", rules.ZoneOf(level.transform));
+            street.transform.SetParent(null, true);
+            Assert.IsFalse(ProbeSceneCapture.Zones(scene, rules).ContainsKey("Area_0_0"));
+            using (var run = ProbeRun.Outdoor(scene, rules, new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var scope = run.Result.Outdoor.Scope;
+                CollectionAssert.AreEqual(new[] { "Area_Hut", "Area_Hut" }, scope.InteriorNames);
+                StringAssert.Contains("under no room", scope.From);
+                var accepted = run.Result.Accepted.ToList();
+                float floor = World.MultiplyPoint3x4(Vector3.zero).y;
+                Assert.Greater(accepted.Count(candidate => candidate.position.y < floor + 3f), 10);
+                hut.Expand(.01f);
+                other.Expand(.01f);
+                Assert.IsFalse(accepted.Any(candidate => hut.Contains(candidate.position) || other.Contains(candidate.position)));
+                // No NavMesh: the huts' roofs are not ground.
+                // The shell over the level's bounds aside.
+                Assert.IsFalse(accepted.Any(candidate => candidate.position.y > hut.max.y && !candidate.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)));
+            }
+        }
+
+        // The level's own NavMesh, when it has one, is the open space: its box is the region, the rooms in it are left out.
+        [Test]
+        public void TheLevelsNavMeshLessTheRoomsIsTheOpenSpace()
+        {
+            OpenGround(out var hut);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            // A NavMesh over x, z 2..30 of the ground (two triangles), as a level's bots would walk.
+            Vector3 a = origin + new Vector3(2f, 0f, 2f), b = origin + new Vector3(2f, 0f, 30f), c = origin + new Vector3(30f, 0f, 30f), d = origin + new Vector3(30f, 0f, 2f);
+            var level = new List<ProbeTriangle> { new ProbeTriangle(a, b, c, Vector3.up, 0, false), new ProbeTriangle(a, c, d, Vector3.up, 0, false) };
+            var scope = ProbeOutdoorScope.Read(scene, new ProbeSceneRules(), null, new ProbeOutdoorSettings(), level, "a test NavMesh");
+            StringAssert.Contains("NavMesh (a test NavMesh, 2 triangles)", scope.From);
+            Assert.AreEqual(a.x, scope.Region.min.x, .01f);
+            Assert.AreEqual(c.x, scope.Region.max.x, .01f);
+            Assert.AreEqual(c.z, scope.Region.max.z, .01f);
+            CollectionAssert.AreEqual(new[] { "Area_Hut" }, scope.InteriorNames);
+            // Without one, the colliders under no room as before.
+            StringAssert.Contains("under no room", ProbeOutdoorScope.Read(scene, new ProbeSceneRules(), null, new ProbeOutdoorSettings()).From);
+        }
+
+        [Test]
+        public void ALevelWithoutAPathfindingGraphHasNoNavMeshOfIt()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            Assert.IsEmpty(ProbeAstarCapture.Capture(scene, out string source));
+            Assert.IsNull(source);
+        }
+
+        [Test]
+        public void OpenSpaceOfTheSelectedObjectsTakesARoomAsOpen()
+        {
+            var zone = OpenGround(out var hut);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            using (var run = ProbeRun.Outdoor(scene, new ProbeSceneRules(), new ProbeOutdoorSettings(), new[] { zone }, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var scope = run.Result.Outdoor.Scope;
+                StringAssert.Contains("selected", scope.From);
+                Assert.IsEmpty(scope.InteriorNames);
+                Assert.AreEqual(hut.size.x, scope.Region.size.x, .01f);
+                // The hut's roof is the only ground of the region, 6 m wide: one place gets its pair, and the check, finding the
+                // roof outside two probes, adds pairs until it is inside them.
+                Assert.GreaterOrEqual(run.Result.Accepted.Count(), 8);
+                Assert.AreEqual(0, run.Result.Layout.Outside);
+                // The hut is not static: lit by the probes, it gets a probe by it if it is outside them; the rest stand on its roof.
+                Assert.IsTrue(run.Result.Accepted.Where(candidate => !candidate.reason.Contains("Hut was outside the probes")).All(candidate => candidate.position.y > hut.max.y));
+            }
+        }
+
+        // The sun's shadow is looked at for a sun whose light is baked into the probes, not for a realtime one.
+        [Test]
+        public void TheSunsShadowIsLookedAtOnlyForASunInTheProbes()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var light = Track(new GameObject("Sun_Test")).AddComponent<Light>();
+            light.type = LightType.Directional;
+            light.intensity = 50f;
+            light.shadowAngle = 2f;
+            light.transform.rotation = Quaternion.Euler(45f, 90f, 0f);
+            light.shadows = LightShadows.Soft;
+            var settings = new ProbeOutdoorSettings();
+            // The open scene's own sun would be taken first.
+            var previousSun = RenderSettings.sun;
+            RenderSettings.sun = light;
+            try
+            {
+                CheckSun(scene, light, settings);
+            }
+            finally
+            {
+                RenderSettings.sun = previousSun;
+            }
+        }
+
+        private static void CheckSun(UnityEngine.SceneManagement.Scene scene, Light light, ProbeOutdoorSettings settings)
+        {
+
+            light.lightmapBakeType = LightmapBakeType.Realtime;
+            StringAssert.Contains("realtime", ProbeRun.Sun(scene, settings));
+            Assert.AreEqual(Vector3.zero, settings.SunDirection);
+
+            light.lightmapBakeType = LightmapBakeType.Baked;
+            StringAssert.Contains("Sun_Test", ProbeRun.Sun(scene, settings));
+            Assert.Less(Vector3.Angle(-light.transform.forward, settings.SunDirection), .01f);
+            Assert.AreEqual(2f, settings.SunAngle);
+
+            light.shadows = LightShadows.Hard;
+            ProbeRun.Sun(scene, settings);
+            Assert.AreEqual(0f, settings.SunAngle, "hard shadows bake no penumbra");
+            var region = new Bounds(Vector3.zero, new Vector3(10f, 10f, 10f));
+            var wider = ProbeRun.SunRegion(region, settings);
+            Assert.IsTrue(wider.Contains(region.center + settings.SunDirection.normalized * (settings.SunFetch - 1f)), "read towards the sun");
+            Assert.AreEqual(region.max.x, wider.max.x, 1e-3f, "not away from it");
+
+            light.shadows = LightShadows.None;
+            StringAssert.Contains("casts no shadows", ProbeRun.Sun(scene, settings));
+            Assert.AreEqual(Vector3.zero, settings.SunDirection);
+            Assert.AreEqual(region, ProbeRun.SunRegion(region, settings), "no sun: the region as it is");
+
+            light.shadows = LightShadows.Soft;
+            settings.EdgeSpacing = 0f;
+            ProbeRun.Sun(scene, settings);
+            Assert.AreEqual(Vector3.zero, settings.SunDirection, "the light's changes are off");
+        }
+
+        // The objects lit by the probes over the region's footprint at any height; the hand-placed probes' root and an Exclude
+        // area's objects are left out.
+        [Test]
+        public void ProbeUsersAreTakenAtAnyHeightAndExclusionsAreHonoured()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            GameObject Lit(string name, Vector3 at)
+            {
+                var go = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+                go.name = name;
+                go.transform.position = origin + at;
+                return go;
+            }
+            Lit("Sign_UserTest", new Vector3(10f, 30f, 10f));
+            Lit("Custom_UserTest", new Vector3(8f, 1f, 8f)).GetComponent<Renderer>().lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
+            var excluded = Lit("Excluded_UserTest", new Vector3(12f, 1f, 12f));
+            var probes = Track(new GameObject("Probs"));
+            Lit("Reference_UserTest", new Vector3(14f, 1f, 14f)).transform.SetParent(probes.transform, true);
+            var areas = new ProbeAreaScope();
+            areas.Excluded.Add(excluded.transform);
+            var rules = new ProbeSceneRules().WithAreas(areas);
+            var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
+            var users = ProbeRun.ProbeUsers(scene, box, rules).Select(user => user.what).ToList();
+            CollectionAssert.Contains(users, "Sign_UserTest", "30 m up, over the footprint");
+            CollectionAssert.DoesNotContain(users, "Excluded_UserTest");
+            CollectionAssert.DoesNotContain(users, "Reference_UserTest");
+            CollectionAssert.DoesNotContain(users, "Custom_UserTest", "its probe data is its own");
+            // A skinned renderer marked Contribute GI is no lightmapped one: it takes the probes.
+            var skinned = Track(new GameObject("Skinned_UserTest"));
+            skinned.transform.position = origin + new Vector3(6f, 1f, 6f);
+            var skin = skinned.AddComponent<SkinnedMeshRenderer>();
+            skin.sharedMesh = Track(new Mesh { name = "Skinned_UserTest", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } });
+            skin.localBounds = new Bounds(Vector3.zero, Vector3.one);
+            UnityEditor.GameObjectUtility.SetStaticEditorFlags(skinned, UnityEditor.StaticEditorFlags.ContributeGI);
+            CollectionAssert.Contains(ProbeRun.ProbeUsers(scene, box, rules).Select(user => user.what).ToList(), "Skinned_UserTest");
+        }
+
+        [Test]
+        public void OnlySpatialProbeUsersAreCollectedAboveCoverage()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            MeshRenderer RendererAt(LightProbeUsage usage, int x)
+            {
+                var go = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+                go.name = "UsageTest_" + usage;
+                go.transform.position = origin + new Vector3(x, 30f, 5f);
+                var renderer = go.GetComponent<MeshRenderer>();
+                renderer.lightProbeUsage = usage;
+                return renderer;
+            }
+
+            RendererAt(LightProbeUsage.Off, 2);
+            RendererAt(LightProbeUsage.CustomProvided, 6);
+            var blend = RendererAt(LightProbeUsage.BlendProbes, 10);
+            var anchor = Track(new GameObject("UsageTest_Anchor")).transform;
+            anchor.position = blend.bounds.center + Vector3.forward;
+            blend.probeAnchor = anchor;
+            var proxy = RendererAt(LightProbeUsage.UseProxyVolume, 14);
+            var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
+            var rules = new ProbeSceneRules();
+            List<(Vector3 point, string what)> Points() => ProbeRun.ProbeUsers(scene, box, rules)
+                .Where(user => user.what.Contains("UsageTest_")).ToList();
+
+            // A renderer without a proxy component falls back to its anchor or bounds.
+            CollectionAssert.AreEquivalent(new[] { (anchor.position, blend.name), (proxy.bounds.center, proxy.name) }, Points());
+            var volume = proxy.gameObject.AddComponent<LightProbeProxyVolume>();
+            volume.boundingBoxMode = LightProbeProxyVolume.BoundingBoxMode.Custom;
+            volume.originCustom = -Vector3.one * 2f;
+            volume.sizeCustom = Vector3.one * 4f;
+            // boundsGlobal is filled only once the volume renders: the box from its own settings.
+            var bounds = new Bounds(proxy.transform.TransformPoint(volume.originCustom), Vector3.Scale(proxy.transform.lossyScale, volume.sizeCustom));
+            Assert.AreEqual(bounds.center, ProbeRun.ProxyCorners(volume, proxy)[8]);
+            var expected = new List<Vector3> { bounds.center };
+            foreach (float x in new[] { bounds.min.x, bounds.max.x })
+                foreach (float y in new[] { bounds.min.y, bounds.max.y })
+                    foreach (float z in new[] { bounds.min.z, bounds.max.z })
+                        expected.Add(new Vector3(x, y, z));
+            CollectionAssert.AreEquivalent(expected, Points().Where(user => user.what == "the proxy volume of " + proxy.name).Select(user => user.point));
+        }
+
+        // Automatic Local: the box of the renderer and of every renderer under it set to Use Proxy Volume, turned with the
+        // volume; as in Unity, a child pointed at another volume is in it too.
+        [Test]
+        public void AnAutomaticLocalProxyVolumeKeepsItsTurnAndTakesItsRenderers()
+        {
+            var root = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            root.transform.SetPositionAndRotation(new Vector3(50f, 2f, 50f), Quaternion.Euler(0f, 45f, 0f));
+            var renderer = root.GetComponent<MeshRenderer>();
+            renderer.lightProbeUsage = LightProbeUsage.UseProxyVolume;
+            var volume = root.AddComponent<LightProbeProxyVolume>();
+            volume.boundingBoxMode = LightProbeProxyVolume.BoundingBoxMode.AutomaticLocal;
+            var child = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            child.transform.SetParent(root.transform, false);
+            child.transform.localPosition = new Vector3(1f, 0f, 0f);
+            child.GetComponent<MeshRenderer>().lightProbeUsage = LightProbeUsage.UseProxyVolume;
+            var other = Track(new GameObject("OtherVolume_Test"));
+            other.AddComponent<LightProbeProxyVolume>();
+            var stranger = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            stranger.transform.SetParent(root.transform, false);
+            stranger.transform.localPosition = new Vector3(0f, 0f, 10f);
+            var strangerRenderer = stranger.GetComponent<MeshRenderer>();
+            strangerRenderer.lightProbeUsage = LightProbeUsage.UseProxyVolume;
+            strangerRenderer.lightProbeProxyVolumeOverride = other;
+
+            var corners = ProbeRun.ProxyCorners(volume, renderer);
+            var local = corners.Select(corner => root.transform.InverseTransformPoint(corner)).ToArray();
+            // The box in the volume's space: x -.5..1.5, y -.5...5, z -.5..10.5.
+            Assert.AreEqual(-.5f, local.Min(p => p.x), 1e-4f);
+            Assert.AreEqual(1.5f, local.Max(p => p.x), 1e-4f);
+            Assert.AreEqual(-.5f, local.Min(p => p.z), 1e-4f);
+            Assert.AreEqual(10.5f, local.Max(p => p.z), 1e-4f);
+            Assert.AreEqual(.5f, local.Max(p => p.y), 1e-4f);
+            Assert.AreEqual(root.transform.TransformPoint(new Vector3(.5f, 0f, 5f)).x, corners[8].x, 1e-4f);
+        }
+
+        // The ground filed as a room (a yard under a zone): a street area makes it open ground, wherever it lies.
+        [Test]
+        public void StreetAreaIsTheOpenSpaceWhereverItIsFiled()
+        {
+            OpenGround(out var hut);
+            var yard = Track(new GameObject("Area_Yard"));
+            _ground.transform.SetParent(yard.transform, true);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var areas = new ProbeAreaScope();
+            areas.Streets.Add(yard.transform);
+            var rules = new ProbeSceneRules().WithAreas(areas);
+            Assert.IsNull(rules.ZoneOf(_ground.transform), "A street is no room");
+            Assert.AreEqual("Area_Yard", new ProbeSceneRules().ZoneOf(_ground.transform));
+            using (var run = ProbeRun.Outdoor(scene, rules, new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var scope = run.Result.Outdoor.Scope;
+                StringAssert.Contains("street areas", scope.From);
+                CollectionAssert.AreEqual(new[] { "Area_Hut" }, scope.InteriorNames);
+                Assert.Greater(run.Result.Accepted.Count(), 10);
+                hut.Expand(.01f);
+                Assert.IsFalse(run.Result.Accepted.Any(candidate => hut.Contains(candidate.position)));
+            }
+        }
+
+        // An excluded box keeps the open space's probes out like a room; an excluded object is not read at all.
+        [Test]
+        public void ExcludedAreaKeepsProbesOutAndIsNotRead()
+        {
+            OpenGround(out _);
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var areas = new ProbeAreaScope();
+            var box = new Bounds(origin + new Vector3(30f, 1f, 30f), new Vector3(8f, 6f, 8f));
+            areas.ExcludedBoxes.Add(box);
+            var rules = new ProbeSceneRules().WithAreas(areas);
+            using (var run = ProbeRun.Outdoor(scene, rules, new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                Assert.Contains("an excluded box", run.Result.Outdoor.Scope.InteriorNames);
+                Assert.IsFalse(run.Result.Accepted.Any(candidate => box.Contains(candidate.position)));
+            }
+            areas.Excluded.Add(_ground.transform);
+            Assert.IsTrue(rules.WithAreas(areas).IsIgnored(_ground.transform));
+            // A place on the ground away from the hut, whose walls would otherwise be counted.
+            var away = origin + new Vector3(32f, 0f, 32f);
+            var spot = new ProbeBox(away - Vector3.one, away + Vector3.one);
+            Assert.Greater(ProbeColliderCapture.Capture(scene, new Bounds(_ground.transform.position, Vector3.one * 50f), new ProbeSceneRules()).Triangles
+                .Count(triangle => triangle.Bounds.Intersects(spot)), 0);
+            Assert.AreEqual(0, ProbeColliderCapture.Capture(scene, new Bounds(_ground.transform.position, Vector3.one * 50f), rules.WithAreas(areas)).Triangles
+                .Count(triangle => triangle.Bounds.Intersects(spot)));
+        }
+
+        // A room area: an object holding no zone is a room of its own; one holding zones names a group of rooms.
+        [Test]
+        public void RoomAreaMakesAnObjectARoomUnlessItHoldsRooms()
+        {
+            var shop = Track(new GameObject("Shop_Test"));
+            var counter = new GameObject("Counter");
+            counter.transform.SetParent(shop.transform, false);
+            var block = Track(new GameObject("Block_Test"));
+            var flat = new GameObject("Area_Flat");
+            flat.transform.SetParent(block.transform, false);
+            var areas = new ProbeAreaScope();
+            areas.Rooms.Add(shop.transform);
+            areas.Rooms.Add(block.transform);
+            var rules = new ProbeSceneRules().WithAreas(areas);
+            Assert.AreEqual("Shop_Test", rules.ZoneOf(counter.transform));
+            Assert.IsFalse(rules.IsZone(block.transform));
+            Assert.AreEqual("Area_Flat", rules.ZoneOf(flat.transform));
+            Assert.IsNull(new ProbeSceneRules().ZoneOf(counter.transform), "Without the area the shop is no room");
+        }
+
+        // Without a baked NavMesh one is built from the colliders, for the player, and its pieces on roofs are left out.
+        [Test]
+        public void OpenSpaceWithoutABakedNavMeshBuildsOne()
+        {
+            if (!ProbeNavMeshCapture.Available)
+                Assert.Ignore("No AI module in this project.");
+            OpenGround(out var hut);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            using (var run = ProbeRun.Outdoor(scene, new ProbeSceneRules(), new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var outdoor = run.Result.Outdoor;
+                Assert.IsTrue(outdoor.NavMeshBuilt);
+                Assert.Greater(outdoor.NavMeshTriangles, 0);
+                Assert.IsTrue(run.Result.Layout.Notes.Any(note => note.Contains("built from the colliders")), string.Join("\n", run.Result.Layout.Notes));
+                Assert.IsTrue(outdoor.Surface.Seeded);
+                Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.position.y > hut.max.y && !candidate.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)),
+                    "The hut's roof is a piece of its own");
+            }
+            // Dropped again: the scene keeps no NavMesh of the run.
+            Assert.AreEqual(0, ProbeNavMeshCapture.Capture(new Bounds(_ground.transform.position, Vector3.one * 40f)).Count);
+        }
+
+        [Test]
+        public void OpenSpaceWithoutACollisionToStandOnIsAnError()
+        {
+            var empty = Track(new GameObject("Nothing_Test"));
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("no collider"));
+            using (var run = ProbeRun.Outdoor(scene, new ProbeSceneRules(), new ProbeOutdoorSettings(), new[] { empty.transform }, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                StringAssert.Contains("no collider", run.Error);
+                Assert.IsNull(run.Result);
+            }
+        }
+
+        [Test]
+        public void AGridOverTheLimitSaysSoByItsType()
+        {
+            // What a run with several zones takes as "go room by room" when its size estimate let the shared grid through.
+            var bounds = new Bounds(Vector3.zero, Vector3.one);
+            Assert.Throws<ProbeGridTooLargeException>(() => new ProbeVoxelGrid(bounds, .05f, 10));
+            Assert.DoesNotThrow(() => new ProbeVoxelGrid(bounds, .05f, 10_000));
+        }
+
+        [Test]
+        public void SettingsAreCopiedWhenTheRunStarts()
+        {
+            var settings = Settings();
+            var copy = settings.Copy();
+            settings.Space.CellSize = 1f;
+            settings.Margin = 9f;
+
+            Assert.AreEqual(.05f, copy.Space.CellSize);
+            Assert.AreEqual(.3f, copy.Margin);
+            Assert.AreEqual(settings.Space.PoseHeight, copy.Space.PoseHeight);
+        }
+
+        private static ProbeRunSettings Settings() => new ProbeRunSettings { Margin = .3f, ProxyMaxSize = 0f };
+
+        private static void Pump(ProbeRun run, System.Action afterStep = null)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            while (run.Advance())
+            {
+                afterStep?.Invoke();
+                Assert.Less(watch.Elapsed.TotalSeconds, 300.0, "the run did not finish: " + run.Stage);
+                Thread.Sleep(1);
+            }
+        }
+
+        // One object per source: zone / container / object, a mesh of its triangles in world space and a collider of the same.
+        private UnityEngine.SceneManagement.Scene Spawn(ProbeTestGeometry geometry)
+        {
+            var triangles = geometry.Triangles;
+            var zones = new Dictionary<string, Transform>();
+            var containers = new Dictionary<(Transform, bool), Transform>();
+            for (int source = 0; source < geometry.Sources.Count; source++)
+            {
+                var described = geometry.Sources[source];
+                string zoneName = described.area ?? "Outside_Test";
+                if (!zones.TryGetValue(zoneName, out var zone))
+                {
+                    zone = Track(new GameObject(zoneName)).transform;
+                    zones.Add(zoneName, zone);
+                }
+                if (!containers.TryGetValue((zone, described.architecture), out var container))
+                {
+                    container = new GameObject(described.architecture ? "StaticModules" : "StaticProps").transform;
+                    container.SetParent(zone, false);
+                    containers.Add((zone, described.architecture), container);
+                }
+
+                var vertices = new List<Vector3>();
+                foreach (var triangle in triangles.Where(triangle => triangle.source == source))
+                {
+                    bool flipped = Vector3.Dot(Vector3.Cross(triangle.b - triangle.a, triangle.c - triangle.a), triangle.normal) < 0f;
+                    vertices.Add(triangle.a);
+                    vertices.Add(flipped ? triangle.c : triangle.b);
+                    vertices.Add(flipped ? triangle.b : triangle.c);
+                }
+                if (vertices.Count == 0)
+                    continue;
+                var mesh = Track(new Mesh { name = described.group });
+                mesh.SetVertices(vertices);
+                mesh.SetTriangles(Enumerable.Range(0, vertices.Count).ToArray(), 0);
+                mesh.RecalculateBounds();
+
+                var node = new GameObject(described.group);
+                node.transform.SetParent(container, false);
+                node.AddComponent<MeshFilter>().sharedMesh = mesh;
+                node.AddComponent<MeshRenderer>().sharedMaterial = _material;
+                node.AddComponent<MeshCollider>().sharedMesh = mesh;
+            }
+            return zones.Values.First().gameObject.scene;
+        }
+
+        private T Track<T>(T created) where T : Object
+        {
+            _created.Add(created);
+            return created;
+        }
+    }
+}

@@ -987,7 +987,7 @@ namespace SashaRX.UnityMeshLab
                             }
                         }
 
-                        if (issue.mesh.isReadable)
+                        if (issue.mesh.isReadable && !EditorUtility.IsPersistent(issue.mesh))
                         {
                             Undo.RecordObject(issue.mesh, "Strip Collider Attributes");
                             var pos = issue.mesh.vertices;
@@ -1005,8 +1005,10 @@ namespace SashaRX.UnityMeshLab
 
                             // Positions and triangles only, read through MeshData whatever the
                             // import's Read/Write flag says: no importer flip, no reimport.
-                            Mesh fresh = mf != null ? mf.sharedMesh : (mc != null ? mc.sharedMesh : null);
-                            if (fresh != null)
+                            Mesh fresh = issue.mesh;
+                            if (mf != null && mf.sharedMesh != fresh) mf = null;
+                            if (mc != null && mc.sharedMesh != fresh) mc = null;
+                            if (fresh != null && (mf != null || mc != null))
                             {
                                 var readable = MeshAccess.ReadableCopy(fresh);
                                 var clone = new Mesh { name = fresh.name, indexFormat = readable.indexFormat };
@@ -1017,12 +1019,18 @@ namespace SashaRX.UnityMeshLab
                                 if (mf != null)
                                 {
                                     Undo.RecordObject(mf, "Strip Collider Attributes");
+                                    var source = SceneEditRegistry.TryGetImported(mf, mf.sharedMesh, out var imported)
+                                        ? imported : mf.sharedMesh;
                                     mf.sharedMesh = clone;
+                                    SceneEditRegistry.Register(mf, source, clone);
+                                    PrefabUtility.RecordPrefabInstancePropertyModifications(mf);
                                 }
                                 if (mc != null)
                                 {
                                     Undo.RecordObject(mc, "Strip Collider Attributes");
+                                    FbxSceneSaveGuard.TrackCollider(mc, mc.sharedMesh, clone);
                                     mc.sharedMesh = clone;
+                                    PrefabUtility.RecordPrefabInstancePropertyModifications(mc);
                                 }
                                 UvtLog.Info($"Stripped extra attributes from {issue.gameObject.name}");
                             }
@@ -1045,7 +1053,17 @@ namespace SashaRX.UnityMeshLab
                         if (existingMc == null && issue.mesh != null)
                         {
                             var mc = Undo.AddComponent<MeshCollider>(issue.gameObject);
-                            mc.sharedMesh = issue.mesh;
+                            // A Strip Collider Attributes fix earlier in this pass leaves the
+                            // cleaned working copy on the MeshFilter; the collider takes that
+                            // copy, and a scene save puts the imported mesh back on both.
+                            var filter = issue.gameObject.GetComponent<MeshFilter>();
+                            var colliderMesh = filter != null && filter.sharedMesh != null ? filter.sharedMesh : issue.mesh;
+                            // The issue may already name that copy: the file's mesh is then the
+                            // one the registry holds for it.
+                            var fileMesh = filter != null && SceneEditRegistry.TryGetImported(filter, colliderMesh, out var imported) ? imported : issue.mesh;
+                            if (colliderMesh != fileMesh) FbxSceneSaveGuard.TrackCollider(mc, fileMesh, colliderMesh);
+                            mc.sharedMesh = colliderMesh;
+                            PrefabUtility.RecordPrefabInstancePropertyModifications(mc);
                             UvtLog.Info($"Added MeshCollider to {issue.gameObject.name}");
                         }
 
@@ -1244,14 +1262,14 @@ namespace SashaRX.UnityMeshLab
             }
 
             // Check if collision mesh exists but neither the root nor a collision node has a
-            // MeshCollider (a collision node off the root's placement carries its own)
+            // collider (a collision node off the root's placement carries its own, and so does a hull)
             if (colObjects.Count > 0 && !LodHierarchy.HasCollisionCollider(root.gameObject))
             {
                 sceneIssues.Add(new SceneIssue
                 {
                     kind = SceneIssue.Kind.MissingCollider,
                     gameObject = root.gameObject,
-                    description = $"{root.name}: has collision mesh but no MeshCollider"
+                    description = $"{root.name}: has collision mesh but no collider"
                 });
             }
 
@@ -1440,6 +1458,7 @@ namespace SashaRX.UnityMeshLab
             if (GUILayout.Button("Scan Mesh", GUILayout.Height(22)))
                 ScanMesh();
             GUI.backgroundColor = bgc;
+            DrawWeldMode();
 
             if (meshReport == null) return;
 
@@ -1463,8 +1482,9 @@ namespace SashaRX.UnityMeshLab
             if (meshReport.weldCandidates.Count > 0)
             {
                 EditorGUILayout.Space(4);
-                EditorGUILayout.HelpBox(
-                    $"{meshReport.weldCandidates.Count} mesh(es) with false seams (weld candidates).",
+                EditorGUILayout.HelpBox(WeldSettings.Mode == WeldMode.Strict
+                    ? $"{meshReport.weldCandidates.Count} mesh(es) with false seams (weld candidates)."
+                    : $"{meshReport.weldCandidates.Count} mesh(es) with vertices to weld by position; their UVs follow the kept vertex.",
                     MessageType.Info);
 
                 GUI.backgroundColor = new Color(.4f, .8f, .4f);
@@ -1736,12 +1756,34 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        static readonly GUIContent WeldModeLabel = new GUIContent("Weld",
+            "Strict: only false seams, where every UV, tangent, colour and normal agrees.\n" +
+            "By Position: every vertex at one position with one normal, whatever its UVs; the kept vertex's UVs win. " +
+            "Hard edges (two normals) stay split. Overwrite FBX joins the points either way; Strict keeps them apart " +
+            "where an edge setting (smoothing, crease) differs, By Position keeps the hard edge.");
+
+        // The Weld mode, for the scan and Batch Weld; a change asks for a new scan.
+        void DrawWeldMode()
+        {
+            var mode = (WeldMode)EditorGUILayout.EnumPopup(WeldModeLabel, WeldSettings.Mode);
+            if (mode == WeldSettings.Mode) return;
+            WeldSettings.Mode = mode;
+            meshReport = null;
+            requestRepaint?.Invoke();
+        }
+
+        // The scan's weld check: strict, only false seams; a triangle with no UV0 area is no weld
+        // candidate, a weld leaves it as it is. By position, every vertex that would merge.
+        internal static bool IsWeldCandidate(Mesh mesh) => IsWeldCandidate(mesh, WeldSettings.Mode);
+
+        internal static bool IsWeldCandidate(Mesh mesh, WeldMode mode) => mode == WeldMode.Strict
+            ? Uv0Analyzer.Analyze(mesh).HasFalseSeams
+            : Uv0Analyzer.WeldPairs(mesh, mode) > 0;
+
         // The vertex-data checks of one entry's mesh, which is readable.
         void CheckMeshData(MeshEntry e, Mesh mesh, bool hasBlendShapes, List<Vector2> tmpUv)
         {
-            // Weld check
-            var report = Uv0Analyzer.Analyze(mesh);
-            if (report.HasIssues)
+            if (IsWeldCandidate(mesh))
                 meshReport.weldCandidates.Add(e);
 
             // Empty UV channels
@@ -1821,11 +1863,14 @@ namespace SashaRX.UnityMeshLab
                 if (!MeshHygieneUtility.PrepareWritable(e, "Batch Weld", out var mesh))
                     continue;
 
-                if (Uv0Analyzer.WeldInPlace(mesh))
+                int before = mesh.vertexCount;
+                if (Uv0Analyzer.WeldInPlace(mesh, WeldSettings.Mode))
                 {
+                    // The optimizer's own line compares its input with its output, both after the weld.
+                    int after = mesh.vertexCount;
                     MeshOptimizer.Optimize(mesh);
                     welded++;
-                    UvtLog.Info($"Welded: {mesh.name}");
+                    UvtLog.Info($"Welded: {mesh.name} ({before} → {after} verts)");
                 }
             }
 

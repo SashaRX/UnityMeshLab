@@ -10,7 +10,7 @@ using UnityEditor;
 
 namespace SashaRX.UnityMeshLab
 {
-    public partial class UvTransferWorkflow : IBenchmarkHost
+    public partial class UvTransferWorkflow : IBenchmarkHost, IUvToolBusy
     {
         const string CancelButton = "Cancel";
         const string AutoTuneMeshCopiesTiming = "Forward auto-tune mesh copies";
@@ -169,6 +169,46 @@ namespace SashaRX.UnityMeshLab
         // FireAndForget helper short-circuits if it's already set, so even
         // a stale event reaching the click path can't double-trigger.
         bool _pipelineInFlight;
+        readonly List<System.Action> whenIdle = new List<System.Action>();
+
+        bool IUvToolBusy.Busy => _pipelineInFlight;
+
+        void IUvToolBusy.WhenIdle(System.Action action)
+        {
+            if (_pipelineInFlight) whenIdle.Add(action);
+            else action();
+        }
+
+        /// <summary>
+        /// The end of every fire-and-forget operation, whichever way it ended: the gate
+        /// opens, script reloads are allowed again and whoever waited for the end is told.
+        /// </summary>
+        void EndPipelineOperation()
+        {
+            _pipelineInFlight = false;
+            EditorApplication.UnlockReloadAssemblies();
+            var waiting = whenIdle.ToArray();
+            whenIdle.Clear();
+            foreach (var action in waiting)
+            {
+                try { action(); }
+                catch (System.Exception ex) { UvtLog.Error("[Pipeline] Cleanup after the operation failed: " + ex.Message); }
+            }
+        }
+
+        /// <summary>
+        /// After an await: the entries an operation started with must still be the context's.
+        /// The hub holds the context still while an operation runs, but a refresh from elsewhere
+        /// or a closed window can drop them, and every release walks the context's entries: a
+        /// mesh handed to a dropped entry would never be destroyed. Thrown as a cancellation, so
+        /// the operation's own cleanup releases what it has not handed over.
+        /// </summary>
+        void ThrowIfDropped(IEnumerable<MeshEntry> entries)
+        {
+            foreach (var entry in entries)
+                if (!ctx.MeshEntries.Contains(entry))
+                    throw new System.OperationCanceledException("The model in Mesh Lab changed while the operation ran; its results were discarded.");
+        }
 
         internal void RunCapturedPipeline()
         {
@@ -193,6 +233,10 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             _pipelineInFlight = true;
+            // The operation awaits native packs on worker threads and holds meshes it has not
+            // handed over yet. A script reload in the middle unloads the domain under them: the
+            // copies and the native atlas are orphaned and nothing after the await ever runs.
+            EditorApplication.LockReloadAssemblies();
             try
             {
                 var task = action();
@@ -204,7 +248,7 @@ namespace SashaRX.UnityMeshLab
                 // useAsync=false would land here).
                 task.ContinueWith(t =>
                 {
-                    _pipelineInFlight = false;
+                    EndPipelineOperation();
                     if (t.IsFaulted)
                     {
                         var ex = t.Exception?.GetBaseException();
@@ -221,7 +265,7 @@ namespace SashaRX.UnityMeshLab
             catch (System.Exception ex)
             {
                 // Synchronous throw before the Task even starts.
-                _pipelineInFlight = false;
+                EndPipelineOperation();
                 UvtLog.Error($"[Pipeline] '{label}' failed to start: {ex.Message}");
                 if (UvProgress.IsActive) UvProgress.Fail(ex.Message);
                 RequestRepaint?.Invoke();
@@ -309,6 +353,7 @@ namespace SashaRX.UnityMeshLab
         public void OnDeactivate()
         {
             RestoreAllPreviews();
+            DestroySpotMaterials();
         }
 
         internal void InvalidateTransferSource(Mesh mesh)
@@ -453,15 +498,6 @@ namespace SashaRX.UnityMeshLab
 
             EditorGUILayout.Space(6);
             DrawPipelineSection();
-
-            // ── Output (always visible, production setting) ──
-            EditorGUILayout.Space(8);
-            H("Output");
-            EditorGUI.indentLevel++;
-            ctx.PipeSettings.saveNewMeshAssets = EditorGUILayout.Toggle("Save Assets", ctx.PipeSettings.saveNewMeshAssets);
-            if (ctx.PipeSettings.saveNewMeshAssets)
-                ctx.PipeSettings.savePath = EditorGUILayout.TextField("Path", ctx.PipeSettings.savePath);
-            EditorGUI.indentLevel--;
 
             // ── Debug / diagnostics ──
             // Hidden by default — toggleable from Project Settings ▸ Mesh Lab
@@ -699,11 +735,12 @@ namespace SashaRX.UnityMeshLab
         {
             EditorGUI.BeginChangeCheck();
             bool share = EditorGUILayout.ToggleLeft(
-                new GUIContent("LODs share the LOD0 lightmap",
-                    "The LODs read LOD0's lightmap (one atlas and scale/offset for the LODGroup, as in Bakery). "
+                new GUIContent("One lightmap for all LODs (LOD0's)",
+                    "On: the model is baked once, for LOD0, and every other LOD reads that same lightmap, so its UV2 must lie over "
+                    + "LOD0's (one atlas and scale/offset for the LODGroup, as Bakery's shared LOD UVs). Off: each LOD is baked into a lightmap of its own. "
                     + "A target shell collapsed to a point or a line (a rejected shell stays at 0,0) would read one texel; "
-                    + "its faces take the UV2 of the LOD0 surface under them instead, overlapping other faces there. "
-                    + "Reverse UV: an island of a coarser LOD that continues on no LOD0 face does the same and takes no atlas space. "
+                    + "its faces take the UV2 of the source LOD's surface under them instead (LOD0 unless Source LOD is set to another), overlapping other faces there. "
+                    + "Reverse UV: an island of a coarser LOD that continues on no LOD0 face takes the UV2 of the LOD0 surface under it, and no atlas space. "
                     + "Leave off when each LOD bakes into a lightmap of its own. Saved in the sidecar."),
                 ctx.LodsShareLod0Lightmap);
             if (!EditorGUI.EndChangeCheck()) return;
@@ -735,8 +772,9 @@ namespace SashaRX.UnityMeshLab
             if (DebugUi.Enabled)
             {
                 splitTargetsInSymmetryStep = EditorGUILayout.ToggleLeft(
-                    new GUIContent("Apply to target LODs (advanced)",
-                        "Run SymSplit on every included LOD instead of only the source. "
+                    new GUIContent("Split the other LODs too (debug)",
+                        "Off: only the source LOD's mirrored shells are split; the other LODs take their UV2 from it in Transfer. "
+                        + "On: the split is also run on every included LOD's own mesh. "
                         + "Coordinated across LODs so each surface keeps its identity."),
                     splitTargetsInSymmetryStep);
             }
@@ -1828,6 +1866,7 @@ namespace SashaRX.UnityMeshLab
             string version = UnityEditor.PackageManager.PackageInfo
                 .FindForAssembly(typeof(UvTransferWorkflow).Assembly)?.version ?? "0.0.0";
             UvtLog.Info($"[Pipeline] Starting full pipeline... (v{version})");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
 
             // Reset per-stage outcome state — fresh run, fresh icons.
             for (int i = 0; i < stageOutcome.Length; i++) stageOutcome[i] = StageStatus.Idle;
@@ -1886,7 +1925,7 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Info($"[Pipeline] Auto-tune: selected config #{best.ConfigIndex} " +
                     $"(sep={separationConfigs[best.ConfigIndex]:P0})");
 
-            UvtLog.Info("[Pipeline] Complete.");
+            UvtLog.Info($"[Pipeline] Complete in {clock.Elapsed.TotalSeconds:F1} s.");
             RequestRepaint?.Invoke();
             return true;
         }
@@ -2010,6 +2049,13 @@ namespace SashaRX.UnityMeshLab
             foreach (var kv in savedMeshes)
             {
                 ReleaseAttemptMeshes(kv.Key);
+                // An entry the context dropped while the run awaited is released by nothing any
+                // more: its attempt meshes go, and it gets no working copy back.
+                if (!ctx.MeshEntries.Contains(kv.Key))
+                {
+                    kv.Key.originalMesh = kv.Key.Baseline;
+                    continue;
+                }
                 kv.Key.originalMesh = UnityEngine.Object.Instantiate(kv.Value);
                 kv.Key.originalMesh.name = kv.Value.name;
                 kv.Key.wasSymmetrySplit = false;
@@ -2391,6 +2437,7 @@ namespace SashaRX.UnityMeshLab
                         originalUv0.Add(metric.PrepareTemporaryMesh(meshCopies[i], ctx.CorrectSourceTextureAspect));
                     }
                     results = await RepackMeshes(meshCopies.ToArray(), opts, useAsync);
+                    ThrowIfDropped(validEntries);
                 }
                 finally {
                     for (int i = 0; i < originalUv0.Count; ++i)
@@ -2402,27 +2449,41 @@ namespace SashaRX.UnityMeshLab
                 throw;
             }
             uint packedResolution = 0;
-            for (int i = 0; i < validEntries.Count; i++)
+            // Copies below this index belong to an entry or are destroyed; the rest are still this method's.
+            int handedOver = 0;
+            try
             {
-                if (!results[i].ok)
+                for (int i = 0; i < validEntries.Count; i++)
                 {
-                    // A cancel request is the user's choice, not a failure of the pack.
-                    if (results[i].cancelled) UvtLog.Warn("[Repack] " + validEntries[i].renderer.name + ": cancelled");
-                    else UvtLog.Error("[Repack] " + validEntries[i].renderer.name + ": " + results[i].error);
-                    UnityEngine.Object.DestroyImmediate(meshCopies[i]);
-                    validEntries[i].repackedAtlasWidth = 0;
-                    validEntries[i].repackedAtlasHeight = 0;
-                    continue;
+                    if (!results[i].ok)
+                    {
+                        // A cancel request is the user's choice, not a failure of the pack.
+                        if (results[i].cancelled) UvtLog.Warn("[Repack] " + validEntries[i].renderer.name + ": cancelled");
+                        else UvtLog.Error("[Repack] " + validEntries[i].renderer.name + ": " + results[i].error);
+                        UnityEngine.Object.DestroyImmediate(meshCopies[i]);
+                        handedOver = i + 1;
+                        validEntries[i].repackedAtlasWidth = 0;
+                        validEntries[i].repackedAtlasHeight = 0;
+                        continue;
+                    }
+                    validEntries[i].repackedMesh = meshCopies[i];
+                    handedOver = i + 1;
+                    uint side = SourceTextureUvMetric.NormalizePackedLightmap(meshCopies[i], results[i].atlasWidth, results[i].atlasHeight);
+                    uint atlas = results[i].resolution > 0 ? results[i].resolution : resolvedResolution;
+                    packedResolution = Math.Max(packedResolution, atlas);
+                    XatlasRepack.ApplyBorderInset(meshCopies[i], safeBorderPadding, atlas > 0 ? atlas : side);
+                    validEntries[i].diagnosticPackedAtlasWidth = results[i].atlasWidth;
+                    validEntries[i].diagnosticPackedAtlasHeight = results[i].atlasHeight;
+                    validEntries[i].repackedAtlasWidth = side;
+                    validEntries[i].repackedAtlasHeight = side;
                 }
-                validEntries[i].repackedMesh = meshCopies[i];
-                uint side = SourceTextureUvMetric.NormalizePackedLightmap(meshCopies[i], results[i].atlasWidth, results[i].atlasHeight);
-                uint atlas = results[i].resolution > 0 ? results[i].resolution : resolvedResolution;
-                packedResolution = Math.Max(packedResolution, atlas);
-                XatlasRepack.ApplyBorderInset(meshCopies[i], safeBorderPadding, atlas > 0 ? atlas : side);
-                validEntries[i].diagnosticPackedAtlasWidth = results[i].atlasWidth;
-                validEntries[i].diagnosticPackedAtlasHeight = results[i].atlasHeight;
-                validEntries[i].repackedAtlasWidth = side;
-                validEntries[i].repackedAtlasHeight = side;
+            }
+            catch
+            {
+                // A copy that failed while it was finished stays with its entry; the ones after it have no owner yet.
+                for (int i = handedOver; i < meshCopies.Count; i++)
+                    if (meshCopies[i]) UnityEngine.Object.DestroyImmediate(meshCopies[i]);
+                throw;
             }
             BenchmarkRecorder.Current?.SetResolvedAtlasResolution((int)packedResolution);
 
@@ -3031,7 +3092,6 @@ namespace SashaRX.UnityMeshLab
         public void ExportFbxPublic(bool overwriteSource) => ctx.Assets.ExportFbxPublic(overwriteSource);
         public void ExportFbxPublic(bool overwriteSource, FbxExportIntent intent) => ctx.Assets.ExportFbxPublic(overwriteSource, intent);
         public void ApplyUv2Public() => ctx.Assets.ApplyUv2Public();
-        public void SaveAllPublic() => ctx.Assets.SaveAllPublic();
         public void ExportVertexColorsToFbx() => ctx.Assets.ExportVertexColorsToFbx();
         public void ExportVertexColorsToFbx(string path, IEnumerable<MeshEntry> entries, int uvChannelOverride = -1)
             => ctx.Assets.ExportVertexColorsToFbx(path, entries, uvChannelOverride);
@@ -3459,6 +3519,14 @@ namespace SashaRX.UnityMeshLab
         }
 
         Material spotMat, shellOverlayMat;
+
+        // Hidden materials are never collected: the Scene view overlay makes them on its
+        // first draw, so they go when the tab does and come back with the next draw.
+        void DestroySpotMaterials()
+        {
+            if (spotMat != null) { UnityEngine.Object.DestroyImmediate(spotMat); spotMat = null; }
+            if (shellOverlayMat != null) { UnityEngine.Object.DestroyImmediate(shellOverlayMat); shellOverlayMat = null; }
+        }
 
         void DrawSpotProjectionInScene(Vector2 projUv, MeshEntry limitEntry = null)
         {
