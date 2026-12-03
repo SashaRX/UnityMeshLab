@@ -269,6 +269,53 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
+        /// <summary>
+        /// Whether a polygon (its corners in order, five or more) crosses itself: two of its
+        /// edges that share no corner cross in the polygon's plane (Newell's). Unity's import
+        /// discards such a polygon ("is self-intersecting and has been discarded"), so its
+        /// corners have no vertex in the imported mesh. A quad is split along a diagonal
+        /// without that test and is never reported.
+        /// </summary>
+        internal static bool SelfIntersects(IReadOnlyList<(double x, double y, double z)> corners)
+        {
+            int n = corners.Count;
+            if (n < 5) return false;
+            double nx = 0, ny = 0, nz = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                var c = corners[i]; var d = corners[(i + 1) % n];
+                nx += (c.y - d.y) * (c.z + d.z);
+                ny += (c.z - d.z) * (c.x + d.x);
+                nz += (c.x - d.x) * (c.y + d.y);
+            }
+            double length = System.Math.Sqrt(nx * nx + ny * ny + nz * nz);
+            if (!(length > 0)) return false;
+            nx /= length; ny /= length; nz /= length;
+            // Two axes of the plane: the first from the world axis the normal leans on least.
+            double ax, ay, az;
+            if (System.Math.Abs(nx) <= System.Math.Abs(ny) && System.Math.Abs(nx) <= System.Math.Abs(nz)) { ax = 0; ay = -nz; az = ny; }
+            else if (System.Math.Abs(ny) <= System.Math.Abs(nz)) { ax = nz; ay = 0; az = -nx; }
+            else { ax = -ny; ay = nx; az = 0; }
+            double bx = ny * az - nz * ay, by = nz * ax - nx * az, bz = nx * ay - ny * ax;
+            var u = new double[n]; var v = new double[n];
+            for (int i = 0; i < n; ++i)
+            {
+                var c = corners[i];
+                u[i] = c.x * ax + c.y * ay + c.z * az;
+                v[i] = c.x * bx + c.y * by + c.z * bz;
+            }
+            double Side(int a, int b, int c) => (u[b] - u[a]) * (v[c] - v[a]) - (v[b] - v[a]) * (u[c] - u[a]);
+            for (int i = 0; i < n; ++i)
+                for (int j = i + 2; j < n; ++j)
+                {
+                    int i1 = (i + 1) % n, j1 = (j + 1) % n;
+                    if (j1 == i) continue;
+                    double s1 = Side(i, i1, j), s2 = Side(i, i1, j1), s3 = Side(j, j1, i), s4 = Side(j, j1, i1);
+                    if (s1 * s2 < 0 && s3 * s4 < 0) return true;
+                }
+            return false;
+        }
+
         static bool Degenerate(Vector3[] positions, int[] triangles, int t)
         {
             int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];

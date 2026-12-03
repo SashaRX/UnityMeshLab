@@ -67,5 +67,38 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { true, true, true }, MeshValidation.SmallFaceMask(positions, triangles, 1e-8));
             Assert.AreEqual(2, MeshValidation.DegenerateFaces(positions, triangles).faces, "the mask marks the faces the count counts");
         }
+
+        // Polygons of SM_Modern_DressingTable_A, Frame_LOD0, as stored in the FBX.
+        static readonly (double, double, double)[] CrossedHexagon =
+        {
+            (-0.7233676314353943, 0.7029983401298523, 0.18908226490020752), (-0.7233676314353943, 0.7029983401298523, -0.18908263742923737),
+            (-0.7227354049682617, 0.704524576663971, -0.18692418932914734), (-0.7234355211257935, 0.70283442735672, -0.18630443513393402),
+            (-0.7234355211257935, 0.70283442735672, 0.18630406260490417), (-0.7227354049682617, 0.704524576663971, 0.1869238168001175)
+        };
+        static readonly (double, double, double)[] CrossedPentagon =
+        {
+            (-0.723203718662262, 0.7029983401298523, 0.18924617767333984), (-0.7210452556610107, 0.704524576663971, 0.18861398100852966),
+            (-0.720425546169281, 0.70283442735672, 0.189314067363739), (-3.0517577442878974e-07, 0.70283442735672, 0.189314067363739),
+            (-3.0517577442878974e-07, 0.7029983401298523, 0.18924617767333984)
+        };
+        static readonly (double, double, double)[] ConcavePentagon =
+        {
+            (-2.4393852982029784e-07, 0.7039890289306641, -0.2000955194234848), (-5.05191508182179e-07, 0.6681832075119019, -0.19980694353580475),
+            (-0.6893328428268433, 0.6679015159606934, -0.19996002316474915), (-0.6950293779373169, 0.6621066927909851, -0.19994908571243286),
+            (-0.7314080595970154, 0.7042862176895142, -0.20010879635810852)
+        };
+
+        [Test]
+        public void SelfIntersects_FindsThePolygonsUnityDiscards()
+        {
+            Assert.IsTrue(MeshValidation.SelfIntersects(CrossedHexagon));
+            Assert.IsTrue(MeshValidation.SelfIntersects(CrossedPentagon));
+            Assert.IsTrue(MeshValidation.SelfIntersects(CrossedPentagon.Reverse().ToArray()));
+            Assert.IsFalse(MeshValidation.SelfIntersects(ConcavePentagon), "concave, its edges do not cross");
+            var bowTie = new (double, double, double)[] { (0, 0, 0), (1, 1, 0), (1, 0, 0), (0, 1, 0) };
+            Assert.IsFalse(MeshValidation.SelfIntersects(bowTie), "a quad is split along a diagonal, never discarded");
+            var star = new (double, double, double)[] { (0, 1, 5), (.6, -.8, 5), (-.95, .3, 5), (.95, .3, 5), (-.6, -.8, 5) };
+            Assert.IsTrue(MeshValidation.SelfIntersects(star));
+        }
     }
 }
