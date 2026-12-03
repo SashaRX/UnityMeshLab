@@ -248,6 +248,28 @@ an own UV2 that leaves the square past half a texel of the side Repack would
 pack it at (`UvTransferWorkflow.RequireOwnUv2InsideUnit`). No layout changes
 for a result that was inside [0,1].
 
+## Repack: a negligible edge no longer holds a shell's scale — 2026-12-03
+
+`SM_Modern_DressingTable_A`, `Frame_LOD0`: the table top's bevel (a ring 1.44 ×
+0.37 m, 5.5 mm wide, 0.021 m²) came out of Repack at au2/a3 = 0.00015 against
+a median of 0.085 (`[Density:postUV2] … maxRatio=582x`, the same shell in every
+run). Measured in the FBX: the shell's UV0 is to scale (6.3 to 12.5 m per UV
+unit on every edge) except four edges 0.05 mm long, of the degenerate 6-gons at
+the corners, drawn 0.000288 long in UV0: 0.174 m per unit. `ShellScaleRange`
+takes the least edge ratio, so the cap was 2 · 0.174 · sqrt(0.134) = 0.127: the
+log's `scale: min=0,127`, where the area asked for 3.2. The "under a thousandth
+of the median edge" filter did not drop them, since half the shell's edges are
+the bevel's 5.5 mm width. The LOD1 bevel on it is the 12 faces "squashed to no
+area" of the shared-lightmap fallback, which then lays them on the same
+squashed LOD0 strip (overlaps 6 → 17).
+
+Change: an edge shorter than a hundredth of the shell's longest edge may end as
+long as that hundredth at the density, not only twice its own length. The spike
+and sliver bounds are as they were for every edge of the shell's own size.
+Unity-free tests `ShellScaleRangeTests`. Not run in Unity when written: the
+shell's density after Repack and the LOD1 counts are to be read from the next
+log.
+
 ## Repack: an overflowing pack runs again at the requested density — 2026-10-30
 
 Model N, Full Pipeline 1.2.95 with per-mesh repack and the resolution from

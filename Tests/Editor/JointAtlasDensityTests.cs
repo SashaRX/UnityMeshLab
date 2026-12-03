@@ -608,4 +608,39 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var mesh in meshes) if (mesh) Object.DestroyImmediate(mesh);
         }
     }
+
+    /// <summary>The scale range of a shell from its edges, without a Mesh.</summary>
+    public class ShellScaleRangeTests
+    {
+        // A strip 1 m by 1 cm drawn to scale, and a face in the same shell with an edge of the
+        // given length drawn seven times too long.
+        static float Upper(float edge)
+        {
+            var positions = new[]
+            {
+                Vector3.zero, Vector3.right, new Vector3(1f, .01f, 0f), new Vector3(0f, .01f, 0f),
+                Vector3.zero, new Vector3(edge, 0f, 0f), new Vector3(0f, edge, 0f)
+            };
+            var uv = new float[] { 0, 0, 1, 0, 1, .01f, 0, .01f, 0, 0, edge * 7, 0, 0, edge };
+            var triangles = new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6 };
+            var shell = new UvShell { faceIndices = new List<int> { 0, 1, 2 } };
+            TexelDensityNormalizer.ShellScaleRange(shell, uv, triangles, positions, 1.0, .1f, 10f, out _, out float hi);
+            return hi;
+        }
+
+        [Test]
+        public void AnEdgeFarShorterThanTheShellDoesNotHoldItsScale()
+        {
+            // 0.05 mm against a 1 m strip: seven times too long is still under a hundredth of
+            // the strip, so the strip's own edges give the limit, twice their length.
+            Assert.That(Upper(5e-5f), Is.EqualTo(2f).Within(1e-3));
+        }
+
+        [Test]
+        public void AnEdgeOfTheShellsOwnSizeStillHoldsIt()
+        {
+            // 5 cm drawn seven times too long may end twice its length: 2 / 7.
+            Assert.That(Upper(.05f), Is.EqualTo(2f / 7f).Within(1e-3));
+        }
+    }
 }
