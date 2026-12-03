@@ -8,6 +8,39 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     public class TransferQualityRegressionTests
     {
+        // A lip whose UV0 covers every vertex of a narrow side and 31 of its 32 sampled face
+        // centres, the last one in a hole of the lip 0.0004 from its edge: the mean squared
+        // distance (5e-9) is under the 1e-8 tolerance, the worst (1.6e-7) is not. The lip
+        // must not take the side; without the hole it does.
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void ALipWithAHoleUnderOneSampledCentreDoesNotTakeTheSide(bool hole, bool expected)
+        {
+            var uv = new List<Vector2>(); var faces = new List<int>();
+            void Tri(Vector2 origin) { faces.Add(faces.Count); uv.Add(origin); uv.Add(origin + new Vector2(.003f, 0)); uv.Add(origin + new Vector2(0, .003f)); }
+            Tri(new Vector2(10, 10));
+            for (int i = 0; i < 31; ++i) Tri(new Vector2(20 + i, 20));
+            var target = new UvShell { faceIndices = faces, vertexIndices = new HashSet<int>(Enumerable.Range(0, uv.Count)) };
+            var triangles = Enumerable.Range(0, uv.Count).ToArray();
+            var a = new List<Vector2>(); var b = new List<Vector2>(); var c = new List<Vector2>();
+            List<int> Quad(float x0, float y0, float x1, float y1)
+            {
+                int first = a.Count;
+                a.Add(new Vector2(x0, y0)); b.Add(new Vector2(x1, y0)); c.Add(new Vector2(x1, y1));
+                a.Add(new Vector2(x0, y0)); b.Add(new Vector2(x1, y1)); c.Add(new Vector2(x0, y1));
+                return new List<int> { first, first + 1 };
+            }
+            var winner = Quad(100, 100, 101, 101);
+            // The first triangle's corners lie on two strips that leave its centre (10.001, 10.001) 0.0004 out.
+            var lip = Quad(9.9f, 9.9f, 10.1f, 10.0006f).Concat(Quad(9.9f, 9.9f, 10.0006f, 10.1f)).Concat(Quad(19, 19, 60, 21)).ToList();
+            if (!hole) lip.AddRange(Quad(9.9f, 9.9f, 10.1f, 10.1f));
+            var method = typeof(GroupedShellTransfer).GetMethod("SampleInteriorUv0Distance", BindingFlags.Static | BindingFlags.NonPublic);
+            float mean = (float)method.Invoke(null, new object[] { target, triangles, uv.ToArray(), lip, null, a.ToArray(), b.ToArray(), c.ToArray(), false });
+            Assert.Less(mean, 1e-8f, "the case is one an average lets through");
+            Assert.AreEqual(expected, GroupedShellTransfer.AlternativeAloneCoversUv0(target, triangles, uv.ToArray(),
+                winner, null, lip, null, a.ToArray(), b.ToArray(), c.ToArray()));
+        }
+
         // The test that a lip covers a narrow side's sampled interiors needs every sample
         // covered: an average lets one point in a hole of the lip's UV0 through.
         [Test]
