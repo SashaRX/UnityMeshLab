@@ -257,6 +257,38 @@ namespace SashaRX.UnityMeshLab.Tests
                 .All(candidate => !box.Contains(candidate.position)));
         }
 
+        // A budget so tight the trimming runs out of probes it may take out with no harm and takes the least leant on whatever
+        // they harm: the corners' probes stay (the set stays over the budget by what only they hold, and says so), and walking
+        // round the outer corner takes no light from behind the building.
+        [Test]
+        public void TheBudgetTakesNoCornerProbeOutUnchecked()
+        {
+            var scene = Street(out _, out _, out _);
+            var loose = new ProbeOutdoorSettings { SunDirection = Sun };
+            Probes(scene, loose, out _, out var start);
+            int pinned = start.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted && ProbeOutdoorPlacement.Pinned(candidate));
+            Assert.Greater(pinned, 0, "the street has corners and a door");
+            var settings = new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = pinned + 4 };
+            var probes = Probes(scene, settings, out var optimizer, out var candidates);
+            Assert.Greater(optimizer.ForcedTrims, 0, "the budget took probes out whatever they harmed");
+            var turns = candidates.Where(candidate => candidate.reason.StartsWith(ProbeOutdoorPlacement.OuterCornerPrefix + ", at the turn")).ToList();
+            Assert.IsNotEmpty(turns);
+            // Taken out with the harm checked (a place that leant on it failing put it back) a corner's probe may be; unchecked never.
+            var lost = candidates.Where(candidate => candidate.reason.Contains(ProbeOutdoorOptimizer.TrimmedOutForced) && ProbeOutdoorPlacement.Pinned(candidate)).ToList();
+            Assert.IsTrue(candidates.Any(candidate => candidate.reason.Contains(ProbeOutdoorOptimizer.TrimmedOutForced)), "some probes went unchecked");
+            Assert.IsTrue(turns.All(candidate => candidate.status == ProbeCandidateStatus.Accepted), "the probes at the turn stay");
+            Assert.IsEmpty(lost, string.Join("\n", lost.Select(candidate => $"{candidate.position}: {candidate.reason}")));
+            Assert.AreEqual(System.Math.Max(0, probes.Count - settings.MaxProbes), optimizer.KeptOverBudget);
+            if (optimizer.KeptOverBudget > 0)
+                StringAssert.Contains("kept rather than taken out unchecked", ProbeRun.OptimizerNote(optimizer, settings, 0));
+            foreach (bool back in new[] { false, true })
+            {
+                var walk = Walks(settings)["outer corner"];
+                var route = ProbeRoute.Of(optimizer.MeasureRoute(back ? Enumerable.Reverse(walk).ToList() : walk, probes), settings.LeakTolerance);
+                Assert.AreEqual(0, route.Leaking, $"outer corner{(back ? ", back" : "")}: {route}");
+            }
+        }
+
         // The settings with the corners, at most as many probes as the street gets without them.
         private static ProbeOutdoorSettings AtTheBudgetWithoutCorners(ProbeTestGeometry scene, out int budget)
         {

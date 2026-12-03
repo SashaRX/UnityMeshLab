@@ -776,6 +776,7 @@ namespace SashaRX.UnityMeshLab
                 + (optimizer.Users > 0 ? $" Objects lit by the probes checked: {optimizer.Users} points, outside the probes {Math.Max(0, optimizer.UsersOutsideFirst)} → {optimizer.UsersOutside}, probes added by them {optimizer.UsersAdded}; their light is not checked, and probes behind a wall weigh over {settings.LeakTolerance:0.##} at {optimizer.UsersLeaking} of them." : "")
                 + (optimizer.UsersLeftOut.Count > 0 ? $" Left out as far under or over the level's places: {optimizer.UsersLeftOut.Count} ({string.Join(", ", optimizer.UsersLeftOut.Take(5))}{(optimizer.UsersLeftOut.Count > 5 ? ", …" : "")})." : "")
                 + (optimizer.Duplicates > 0 ? $" Duplicates taken out: {optimizer.Duplicates}." : "")
+                + (optimizer.KeptOverBudget > 0 ? $" Over the budget of {settings.MaxProbes} by {optimizer.KeptOverBudget}: what is left to take out stands at a corner, by a way into a room, supports a repair or is the shell; kept rather than taken out unchecked." : "")
                 + (optimizer.OverBudget > 0 ? $" The start had {optimizer.OverBudget} probes over the budget of {settings.MaxProbes}: taken out, the open ground's first." : "")
                 + (optimizer.Cleared + optimizer.ClearedOut > 0 ? $" In a collider (a 5 cm sphere, triggers included): {optimizer.Cleared} moved out, {optimizer.ClearedOut} with no free place near taken out." : "");
         }

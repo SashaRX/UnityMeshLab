@@ -18,7 +18,7 @@ namespace SashaRX.UnityMeshLab
     {
         private const string UnderCoverReason = "Edge of a cover, the side under it";
         private const string UnderSkyReason = "Edge of a cover, the side under the sky";
-        private const string EntranceReason = "By the way into a room";
+        internal const string EntranceReason = "By the way into a room";
         private const string RimReason = "Rim of the ground the player reaches";
         internal const string FillPrefix = "Open ground";
         private const string FillReason = FillPrefix + " between the places where the light changes";
@@ -185,6 +185,13 @@ namespace SashaRX.UnityMeshLab
 
         internal const string OuterCornerPrefix = "Outer corner of a wall";
         internal const string InnerCornerPrefix = "Inner corner of walls";
+        // Added to the reason of a pair the check put on a place's side of the wall it took light through (the support).
+        internal const string SupportMark = ", the pair on the place's side of the wall";
+
+        // A probe the budget does not take out unchecked: at a corner, by the way into a room, or a support of a repair.
+        internal static bool Pinned(ProbeCandidate probe) => probe.reason != null
+            && (probe.reason.StartsWith(OuterCornerPrefix, StringComparison.Ordinal) || probe.reason.StartsWith(InnerCornerPrefix, StringComparison.Ordinal)
+                || probe.reason.StartsWith(EntranceReason, StringComparison.Ordinal) || probe.reason.Contains(SupportMark));
 
         // The corners of the walls round the reached ground, read from its columns: at an outer corner a column has open
         // columns of its level on two sides and none on the diagonal between them; at an inner corner it has none on two

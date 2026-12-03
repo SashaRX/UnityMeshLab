@@ -392,13 +392,15 @@ namespace SashaRX.UnityMeshLab
         // measured once more when one moved.
         public IEnumerable<string> Run(List<ProbeCandidate> candidates)
         {
-            Cleared = ClearedOut = 0;
+            Cleared = ClearedOut = KeptOverBudget = ForcedTrims = 0;
             foreach (string step in Rounds(candidates))
                 yield return step;
-            if (Solid == null || Clear(candidates) == 0)
-                yield break;
-            foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
-                yield return step;
+            if (Solid != null && Clear(candidates) > 0)
+                foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
+                    yield return step;
+            // Trim stops over the budget only where the probes left are pinned.
+            if (_settings.MaxProbes > 0)
+                KeptOverBudget = Math.Max(0, Positions(candidates).Count - _settings.MaxProbes);
         }
 
         // A tenth of a metre at a time to half a metre, then a quarter to ClearReach: a probe of the level's shell in a wall
@@ -589,10 +591,18 @@ namespace SashaRX.UnityMeshLab
 
         private const string FinalCheckStage = "checking the final set";
         private const string TrimmedOut = "; taken out to keep to the budget: the places leant on it least";
+        internal const string TrimmedOutForced = "; taken out to keep to the budget whatever it harmed: the places leant on it least";
+
+        // Of the last run: by how many probes the set stays over the budget, the pinned ones (ProbeOutdoorPlacement.Pinned:
+        // corners, ways into the rooms, supports of a repair) kept rather than taken out unchecked; and how many times the
+        // budget took probes out whatever they harmed.
+        public int KeptOverBudget { get; private set; }
+        public int ForcedTrims { get; private set; }
 
         // Probes over the budget taken out a few at a time, those the places lean on least first (units PruneSpacing apart),
         // each time measured again. As in Prune, a unit goes back when a place that leant on it fails now and passed, or fails
-        // worse, and is not tried again; when every unit has been tried, the least leant on go whatever they harm.
+        // worse, and is not tried again; when every unit has been tried, the least leant on go whatever they harm, but never
+        // a pinned one: with only those left the set stays over the budget (KeptOverBudget).
         private IEnumerable<string> Trim(List<ProbeCandidate> candidates)
         {
             var tried = new HashSet<ProbeCandidate>();
@@ -623,11 +633,15 @@ namespace SashaRX.UnityMeshLab
                     {
                         if (taken >= over)
                             break;
+                        if (unit.Any(ProbeOutdoorPlacement.Pinned))
+                            continue;
                         picked.Add(unit);
                         taken += unit.Count;
                     }
                 if (picked.Count == 0)
                     yield break;
+                if (force)
+                    ForcedTrims++;
                 var unitOf = new Dictionary<Vector3, List<ProbeCandidate>>();
                 foreach (var unit in picked)
                     foreach (var probe in unit)
@@ -660,7 +674,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var unit in removed)
                 {
                     foreach (var probe in unit)
-                        probe.reason += TrimmedOut;
+                        probe.reason += force ? TrimmedOutForced : TrimmedOut;
                     Removed += unit.Count;
                 }
             }
@@ -935,7 +949,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 else if (_settings.Corners && place.inside && place.leak / _settings.LeakTolerance >= place.score - 1e-4f && Support(place, out int support))
                 {
-                    cause[support] = cause[place.span];
+                    cause[support] = cause[place.span] + ProbeOutdoorPlacement.SupportMark;
                     wanted.Add((support, false, place.score));
                 }
                 else
