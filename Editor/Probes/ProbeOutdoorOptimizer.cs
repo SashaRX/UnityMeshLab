@@ -529,7 +529,8 @@ namespace SashaRX.UnityMeshLab
                         yield return ClearStage;
                         _cancel.ThrowIfCancellationRequested();
                     }
-                    if ((_surface != null && _surface.InExcluded(at)) || others.Near(at) || Solid(at))
+                    if ((_surface != null && _surface.InExcluded(at)) || others.Near(at)
+                        || (_geometry != null && !_geometry.IsFree(at, _settings.MinClearance)) || Solid(at))
                         continue;
                     destination = at;
                     others.Add(at);

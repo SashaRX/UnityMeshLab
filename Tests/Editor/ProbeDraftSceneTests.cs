@@ -254,6 +254,82 @@ namespace SashaRX.UnityMeshLab.Tests
             CheckWarning(true); // An empty outdoor result can clear the previous lattice.
         }
 
+        [Test]
+        public void AColliderMovedBetweenClearanceBatchesBlocksTakingTheStaleResult()
+        {
+            var draft = Select(b);
+            var from = new Vector3(4010f, 4020f, 4030f);
+            var previous = Calculation(from + Vector3.left * 10f);
+            previous.Outdoor = new ProbeOutdoorRun();
+            previous.Candidates[0].purpose = ProbeCandidatePurpose.OutdoorLow;
+            tool.SetRunOutcome(b, previous, 1, false, null);
+            tool.TakeResultIntoDraft();
+            var manual = from + Vector3.back * 10f;
+            draft.Add(manual, "Room");
+            var positions = draft.probes.Select(probe => probe.position).ToArray();
+            int version = draft.version;
+
+            var obstacle = new GameObject("Moving clearance obstacle");
+            try
+            {
+                SceneManager.MoveGameObjectToScene(obstacle, b);
+                obstacle.transform.position = from + Vector3.down * 10f;
+                obstacle.AddComponent<BoxCollider>();
+                var solid = ProbeRun.ColliderTest(b);
+                var candidates = Enumerable.Range(0, ProbeOutdoorOptimizer.ClearBatchSize * 2)
+                    .Select(i => new ProbeCandidate { position = from + Vector3.right * (i * 2f), purpose = ProbeCandidatePurpose.OutdoorLow }).ToList();
+                int queries = 0;
+                var optimizer = new ProbeOutdoorOptimizer(null, null, null, new ProbeOutdoorSettings(), null, null, System.Threading.CancellationToken.None)
+                {
+                    Solid = point => { queries++; return solid(point); },
+                };
+                using (var steps = optimizer.Clear(candidates).GetEnumerator())
+                {
+                    while (queries == 0)
+                        Assert.IsTrue(steps.MoveNext());
+                    Assert.Less(queries, candidates.Count, "paused while scanning the candidates");
+                    Assert.IsFalse(solid(from));
+                    obstacle.transform.position = from;
+                    Physics.SyncTransforms();
+                    Assert.IsTrue(solid(from), "the earlier free probe now overlaps the real collider");
+                    Assert.IsTrue(ProbeSceneChanges.Matters(obstacle.transform));
+                    // Set the flag that OnSceneChanged records, without depending on asynchronous editor event delivery.
+                    var changed = typeof(LightProbesTool).GetField("sceneChanged", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    Assert.IsNotNull(changed);
+                    changed.SetValue(tool, true);
+                    while (steps.MoveNext()) { }
+                }
+
+                Assert.AreEqual(from, candidates[0].position, "the completed scan does not revisit an earlier free probe");
+                var stale = new ProbeRunResult { Outdoor = new ProbeOutdoorRun(), Candidates = candidates };
+                tool.SetRunOutcome(b, stale, 1, false, null);
+                CheckWarning(false);
+                StringAssert.Contains("Calculate again", tool.StatusText);
+                tool.TakeResultIntoDraft();
+                CollectionAssert.AreEqual(positions, draft.probes.Select(probe => probe.position));
+                Assert.AreEqual(previous.Id, draft.takenResultId);
+                Assert.AreEqual(version, draft.version, "reject before recording or applying a draft edit");
+
+                // A new calculation starts with this flag reset, then clears against the current collider positions.
+                typeof(LightProbesTool).GetField("sceneChanged", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(tool, false);
+                foreach (string _ in optimizer.Clear(candidates)) { }
+                Assert.IsFalse(solid(candidates[0].position));
+                var fresh = new ProbeRunResult { Outdoor = new ProbeOutdoorRun(), Candidates = candidates };
+                tool.SetRunOutcome(b, fresh, 1, false, null);
+                CheckWarning(true);
+                StringAssert.DoesNotContain("Calculate again", tool.StatusText);
+                tool.TakeResultIntoDraft();
+                Assert.AreEqual(fresh.Id, draft.takenResultId);
+                Assert.IsFalse(draft.probes.Any(probe => solid(probe.position)));
+                Assert.IsTrue(draft.probes.Any(probe => probe.position == manual && probe.origin == ProbeDraftOrigin.Added));
+                CheckWarning(false);
+            }
+            finally
+            {
+                Object.DestroyImmediate(obstacle);
+            }
+        }
+
         static LightProbeGroup Group(string name, Vector3 local)
         {
             var group = new GameObject(name).AddComponent<LightProbeGroup>();
