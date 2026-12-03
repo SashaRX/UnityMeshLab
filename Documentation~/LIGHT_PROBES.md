@@ -148,8 +148,20 @@ the player can stand on. It reads the scene by the same rules.
 
 The result is drawn like the rooms' one and goes into the draft with **Take
 Result**. The draft keeps the two apart: a new lattice replaces the lattice, a
-new calculation of the rooms replaces the rooms' probes. Coverage and light from
-behind a wall are not measured for an open space.
+new calculation of the rooms replaces the rooms' probes. With render geometry,
+Open Space measures coverage and light from behind walls; in a collider-only
+region it still clears probes from colliders, but does not measure lighting.
+
+Cleanup and the check of a written group are one query: `Physics.CheckSphere`
+of radius 0.05 m in the scene's own physics world, on the default raycast layers,
+with triggers as the project's Physics settings have them. A volume on Ignore
+Raycast (a render effect's or a zone's box over the street) is no wall: a probe in
+it stays. A blocked probe searches up first, at increasing distances up to 2 m; a
+level-shell probe searches outward first, up to 8 m. A destination must also stay
+outside Exclude boxes, keep the minimum distance from other probes (including room
+probes), and keep the render geometry's minimum clearance. If no destination fits,
+the probe is rejected. Cleanup runs in batches; cancelling a pass leaves its
+pending moves and rejections unapplied.
 
 #### Corners of buildings
 
@@ -209,8 +221,10 @@ start in (no floor of its own with room over it inside its box) gets no probes a
 note saying so: its floor is usually filed under another room, or has no collider.
 
 If the scene's geometry, colliders or hierarchy change during or after the
-calculation, a warning says the result is out of date. Editing a light probe
-group or a light does not count. Press Calculate again to bring it up to date.
+calculation, a warning says the result is out of date and **Take Result** is
+disabled, including when the change happens between cleanup batches. Editing a
+light probe group or a light does not count. Press Calculate again to bring the
+result up to date before taking it into the draft.
 
 ### Save Report
 

@@ -365,6 +365,186 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // Only transient objects in the runner's current scene: another untitled scene opened additively fails in batchmode,
+        // and replacing or saving the current scene would discard or keep somebody else's edits. A solid box on the default
+        // layer: what the clearance and the final check both see.
+        private sealed class ClearancePhysics : System.IDisposable
+        {
+            private readonly List<GameObject> _objects = new List<GameObject>();
+            private readonly bool _hitTriggers = Physics.queriesHitTriggers;
+            public static readonly Vector3 Origin = new Vector3(3010f, 3020f, 3030f);
+
+            public ClearancePhysics() => Physics.queriesHitTriggers = true;
+
+            public BoxCollider Box(Vector3 at, Vector3 size)
+            {
+                var obj = new GameObject("Probe clearance test box");
+                _objects.Add(obj);
+                obj.transform.position = at;
+                var box = obj.AddComponent<BoxCollider>();
+                box.size = size;
+                Physics.SyncTransforms();
+                return box;
+            }
+
+            public void Dispose()
+            {
+                try
+                {
+                    foreach (var obj in _objects)
+                        if (obj != null)
+                            Object.DestroyImmediate(obj);
+                    Physics.SyncTransforms();
+                }
+                finally { Physics.queriesHitTriggers = _hitTriggers; }
+            }
+        }
+
+        // The final check of a written group.
+        private static bool FinalCheck(Vector3 point) => Physics.CheckSphere(point, .05f);
+
+        [Test]
+        public void ClearanceCannotMoveIntoRenderGeometryWithoutACollider()
+        {
+            using var physics = new ClearancePhysics();
+            var from = ClearancePhysics.Origin;
+            var box = physics.Box(from, Vector3.one * .12f);
+            var rendered = new ProbeTestGeometry(Matrix4x4.identity);
+            int canopy = rendered.Source("", true, "Render-only canopy", 2f, .32f);
+            rendered.Box(from + new Vector3(-1f, .18f, -1f), from + new Vector3(1f, .5f, 1f), canopy);
+            var geometry = rendered.Build();
+            var settings = new ProbeOutdoorSettings();
+            Assert.IsTrue(FinalCheck(from));
+            Assert.IsFalse(FinalCheck(from + Vector3.up * .2f), "physics alone accepts the upward move");
+            Assert.IsTrue(geometry.IsFree(from, settings.MinClearance));
+            Assert.IsFalse(geometry.IsFree(from + Vector3.up * .2f, settings.MinClearance));
+            var optimizer = new ProbeOutdoorOptimizer(ClearanceSurface(from), geometry, rendered.Sources, settings, null, null, CancellationToken.None)
+            {
+                Solid = ProbeRun.ColliderTest(box.gameObject.scene),
+            };
+            var probe = new ProbeCandidate { position = from };
+            foreach (string _ in optimizer.Clear(new List<ProbeCandidate> { probe })) { }
+
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);
+            Assert.AreEqual(from + Vector3.down * .2f, probe.position, "the next direction at the same distance");
+            Assert.IsFalse(FinalCheck(probe.position));
+            Assert.IsTrue(geometry.IsFree(probe.position, settings.MinClearance));
+        }
+
+        [Test]
+        public void ClearanceYieldsWhileEveryRealColliderEscapeIsExcluded()
+        {
+            using var physics = new ClearancePhysics();
+            var from = ClearancePhysics.Origin;
+            var box = physics.Box(from, Vector3.one * .12f);
+            var solid = ProbeRun.ColliderTest(box.gameObject.scene);
+            Assert.IsTrue(FinalCheck(from));
+            int calls = 0;
+            var excluded = new ProbeBox(from - Vector3.one * 3f, from + Vector3.one * 3f);
+            var optimizer = new ProbeOutdoorOptimizer(ClearanceSurface(from, excluded), null, null, new ProbeOutdoorSettings(), null, null, CancellationToken.None)
+            {
+                Solid = point => { calls++; return solid(point); },
+            };
+            var probe = new ProbeCandidate { position = from };
+            int steps = optimizer.Clear(new List<ProbeCandidate> { probe }).Count();
+            Assert.GreaterOrEqual(steps, 2, "excluded attempts yield too, though they need no physics query");
+            Assert.AreEqual(1, calls, "only the first overlap needs physics; every destination is excluded");
+            Assert.AreEqual(ProbeCandidateStatus.Rejected, probe.status);
+            Assert.AreEqual(from, probe.position);
+            Assert.AreEqual(1, optimizer.ClearedOut);
+            Assert.AreEqual(0, optimizer.Cleared);
+        }
+
+        [TestCase(false, 3.8f, 2f)]
+        [TestCase(false, 4.2f, 0f)]
+        [TestCase(true, 15.8f, 8f)]
+        [TestCase(true, 16.2f, 0f)]
+        public void RealColliderClearanceKeepsMovementLimitsAndDirectionOrder(bool shell, float boxSize, float expectedDistance)
+        {
+            using var physics = new ClearancePhysics();
+            var from = ClearancePhysics.Origin + Vector3.right;
+            var box = physics.Box(from, Vector3.one * boxSize);
+            Assert.IsTrue(FinalCheck(from));
+            var optimizer = new ProbeOutdoorOptimizer(ClearanceSurface(ClearancePhysics.Origin), null, null, new ProbeOutdoorSettings(), null, null, CancellationToken.None)
+            {
+                Solid = ProbeRun.ColliderTest(box.gameObject.scene),
+            };
+            var probe = new ProbeCandidate { position = from, reason = shell ? ProbeOutdoorOptimizer.EnvelopeReason : "street" };
+            foreach (string _ in optimizer.Clear(new List<ProbeCandidate> { probe })) { }
+            Assert.AreEqual(expectedDistance > 0f ? ProbeCandidateStatus.Accepted : ProbeCandidateStatus.Rejected, probe.status);
+            Assert.AreEqual(from + expectedDistance * (shell ? Vector3.right : Vector3.up), probe.position);
+            Assert.AreEqual(expectedDistance > 0f ? 1 : 0, optimizer.Cleared);
+            Assert.AreEqual(expectedDistance > 0f ? 0 : 1, optimizer.ClearedOut);
+            if (expectedDistance > 0f)
+                Assert.IsFalse(FinalCheck(probe.position));
+        }
+
+        [TestCase(-1)] // more than one batch to the end
+        [TestCase(0)] // cancelled before the scan
+        [TestCase(100)] // cancelled while scanning
+        [TestCase(300)] // cancelled after some destinations were reserved
+        public void RealColliderClearanceIsBatchedAndCancellationPublishesNothing(int cancelAfterQueries)
+        {
+            using var physics = new ClearancePhysics();
+            using var cancel = new CancellationTokenSource();
+            var from = ClearancePhysics.Origin;
+            var box = physics.Box(from + Vector3.right * 63.5f, new Vector3(130f, .12f, .12f));
+            var solid = ProbeRun.ColliderTest(box.gameObject.scene);
+            var probes = Enumerable.Range(0, 128).Select(i => new ProbeCandidate { position = from + Vector3.right * i, reason = "street" }).ToList();
+            var positions = probes.Select(probe => probe.position).ToArray();
+            Assert.IsTrue(positions.All(FinalCheck), "the collider holds every probe at first");
+            int calls = 0, thread = Thread.CurrentThread.ManagedThreadId, batches = 0;
+            var optimizer = new ProbeOutdoorOptimizer(null, null, null, new ProbeOutdoorSettings(), null, null, cancel.Token)
+            {
+                Solid = point =>
+                {
+                    Assert.AreEqual(thread, Thread.CurrentThread.ManagedThreadId, "Unity physics stays on the editor thread");
+                    calls++;
+                    return solid(point);
+                },
+            };
+            using var steps = optimizer.Clear(probes).GetEnumerator();
+            Assert.IsTrue(steps.MoveNext());
+            Assert.AreEqual(0, calls, "the first progress step comes before the scan");
+            while (cancelAfterQueries < 0 || calls < cancelAfterQueries)
+            {
+                int before = calls;
+                bool more = steps.MoveNext();
+                Assert.LessOrEqual(calls - before, ProbeOutdoorOptimizer.ClearBatchSize);
+                if (!more)
+                {
+                    Assert.Less(cancelAfterQueries, 0, "the cancellation point comes before the end");
+                    break;
+                }
+                Assert.Less(++batches, 100, "the clearance ends in bounded batches");
+                CollectionAssert.AreEqual(positions, probes.Select(probe => probe.position), "no partial result between batches");
+                Assert.AreEqual(0, optimizer.Cleared + optimizer.ClearedOut);
+            }
+
+            if (cancelAfterQueries >= 0)
+            {
+                int atCancel = calls;
+                cancel.Cancel();
+                Assert.Throws<System.OperationCanceledException>(() => steps.MoveNext());
+                Assert.AreEqual(atCancel, calls, "no physics query after cancellation");
+                Assert.AreEqual(0, optimizer.Cleared + optimizer.ClearedOut);
+                CollectionAssert.AreEqual(positions, probes.Select(probe => probe.position));
+                Assert.IsTrue(probes.All(probe => probe.status == ProbeCandidateStatus.Accepted && probe.reason == "street"));
+            }
+            else
+            {
+                Assert.Greater(batches, 1);
+                Assert.AreEqual(probes.Count, optimizer.Cleared);
+                Assert.AreEqual(0, optimizer.ClearedOut);
+                for (int i = 0; i < probes.Count; i++)
+                {
+                    Assert.AreEqual(ProbeCandidateStatus.Accepted, probes[i].status);
+                    Assert.AreEqual(positions[i] + Vector3.up * .2f, probes[i].position);
+                    Assert.IsFalse(FinalCheck(probes[i].position));
+                }
+            }
+        }
+
         [Test]
         public void ClearanceRejectsAProbeWhenEveryEscapeIsExcluded()
         {
