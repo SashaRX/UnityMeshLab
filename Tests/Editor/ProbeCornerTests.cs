@@ -448,6 +448,130 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.LessOrEqual(failing, failingBlind, $"{optimizer.RoomChecks.Count} points by the door; taken back {optimizer.TakenBackForRooms}");
         }
 
+        // Two storeys: a slab .3 thick 3 m up over x 10..22, z 10..22 on four pillars, walls under its west and east edges, a
+        // covered street under it and its top open to the sky.
+        internal static ProbeTestGeometry TwoStoreys()
+        {
+            var scene = new ProbeTestGeometry(Matrix4x4.identity);
+            int ground = scene.Source("", true, "Ground", 48f, .1f);
+            scene.Quad(new Vector3(-4f, 0f, -4f), new Vector3(-4f, 0f, 44f), new Vector3(44f, 0f, 44f), new Vector3(44f, 0f, -4f), ground);
+            int slab = scene.Source("", true, "Slab", 12f, 3.3f);
+            scene.Box(new Vector3(10f, 3f, 10f), new Vector3(22f, 3.3f, 22f), slab);
+            scene.Box(new Vector3(10f, 0f, 10f), new Vector3(10.3f, 3f, 22f), slab);
+            scene.Box(new Vector3(21.7f, 0f, 10f), new Vector3(22f, 3f, 22f), slab);
+            foreach (var (x, z) in new[] { (12f, 12f), (19.6f, 12f), (12f, 19.6f), (19.6f, 19.6f) })
+                scene.Box(new Vector3(x, 0f, z), new Vector3(x + .4f, 3f, z + .4f), slab);
+            // A ramp up to its top from the east.
+            int ramp = scene.Source("", true, "Ramp", 9f, 3.3f);
+            scene.Quad(new Vector3(22f, 3.3f, 14f), new Vector3(22f, 3.3f, 18f), new Vector3(31f, 0f, 18f), new Vector3(31f, 0f, 14f), ramp);
+            return scene;
+        }
+
+        // Probes of one storey weigh through the slab in the other's points no more than the tolerance: at the places under it
+        // and on it, and walking across either. The weight through the slab: of the probes whose line to the point meets its
+        // underside or its top (Unity's tetrahedron, ProbeInfluence). The places a metre apart: the band at the slab's rim
+        // between places two metres apart is not seen by the check.
+        [Test]
+        public void NoLightComesThroughTheSlabBetweenTwoStoreys()
+        {
+            var scene = TwoStoreys();
+            var settings = new ProbeOutdoorSettings { SunDirection = Sun, TargetBadShare = 0f, MeasureStep = 1f };
+            var probes = Probes(scene, settings, out var optimizer);
+            var plan = new Bounds(new Vector3(16f, 3.15f, 16f), new Vector3(11.4f, 20f, 11.4f));
+            var over = optimizer.Places.Where(place => place.user == null && place.inside && plan.Contains(place.position)).Select(place => place.position).ToList();
+            Assert.IsTrue(over.Any(point => point.y < 3f) && over.Any(point => point.y > 3.3f), "places under the slab and on it");
+            var hull = ProbeLayout.Hull.Build(probes.Select(probe => new ProbeCandidate { position = probe }).ToList(), UnityEditor.Lightmapping.Tetrahedralize);
+            var geometry = scene.Build();
+            var points = over.Select(point => ("place", point)).ToList();
+            foreach (float y in new[] { settings.MeasureHeight, 3.3f + settings.MeasureHeight })
+                points.AddRange(Walk(y, new Vector2(16f, 10.8f), new Vector2(16f, 21.2f)).Select(point => ("walk", point)));
+            var failures = new List<string>();
+            foreach (var (what, point) in points)
+            {
+                var influence = ProbeInfluence.Of(point, hull, geometry, source => scene.Sources[source].architecture);
+                float through = influence.Corners.Where(corner => corner.blocked && plan.Contains(corner.hit)
+                    && (Mathf.Abs(corner.hit.y - 3f) < .02f || Mathf.Abs(corner.hit.y - 3.3f) < .02f)).Sum(corner => corner.weight);
+                if (!influence.Inside || through > settings.LeakTolerance + 1e-4f)
+                    failures.Add($"{what} {point}: through the slab {through:0.000}\n  " + string.Join("\n  ", influence.Describe(source => scene.Sources[source].path).Take(5)));
+            }
+            Assert.IsEmpty(failures, $"{failures.Count} of {points.Count} points\n" + string.Join("\n", failures.Take(10)));
+        }
+
+        // A place under the slab half a metre from its north rim, lit through the slab's underside from above: the support goes
+        // under the slab where the line crosses it, at the place's level. Taken as a wall, a face tilted a little north would
+        // send it CornerOffset north of the crossing, past the rim into the open.
+        [Test]
+        public void ASlabsSupportStandsUnderItWhereTheLineCrossesIt()
+        {
+            var scene = TwoStoreys();
+            var settings = new ProbeOutdoorSettings { SunDirection = Sun };
+            Probes(scene, settings, out var optimizer);
+            var surface = optimizer.Surface;
+            var place = optimizer.Places.Where(candidate => candidate.span >= 0 && candidate.position.y < 3f && candidate.position.x > 13f && candidate.position.x < 19f && candidate.position.z < 22f)
+                .OrderBy(candidate => Mathf.Abs(candidate.position.z - 21.5f)).First();
+            Assert.Greater(place.position.z, 20f, $"a place by the rim: {place.position}");
+            place.leakHit = new Vector3(place.position.x, 3f, 21.6f);
+            place.leakFace = Vector3.forward;
+            bool UnderTheSlab(int span)
+            {
+                var center = surface.ColumnCenter(surface.ColumnOfSpans()[span]);
+                return center.z < 22f && surface.Spans[span].ceiling <= 3.01f;
+            }
+
+            place.leakSlab = false;
+            Assert.IsTrue(optimizer.Support(place, out int asWall));
+            Assert.IsFalse(UnderTheSlab(asWall), "taken as a wall the support leaves the slab");
+            place.leakSlab = true;
+            Assert.IsTrue(optimizer.Support(place, out int asSlab));
+            Assert.IsTrue(UnderTheSlab(asSlab), $"under the slab: column at {surface.ColumnCenter(surface.ColumnOfSpans()[asSlab])}, ceiling {surface.Spans[asSlab].ceiling}");
+            Assert.AreEqual(surface.ColumnAt(place.leakHit), surface.ColumnOfSpans()[asSlab], "where the line crosses it");
+        }
+
+        // Level_Plan's west vestibule (Buliding_C_Hole): the point at (46.125, 18.434, -76.875) took 0.18 of its light from
+        // behind the ceiling (0.13, a probe of the storey above) and a wall (0.06). Its floor 17.78, the ceiling's underside
+        // 19.99 and top 20.29, the wall's face at x 47.24; the four probes of its tetrahedron as the rooms' placement left them.
+        // The rooms' rule for a slab puts a column under the ceiling where the line to the probe above crosses it, at the
+        // point's level: with it the point takes no more than the tolerance from behind the ceiling and the wall.
+        [Test]
+        public void TheVestibulesPointTakesNoLightFromTheStoreyAbove()
+        {
+            var scene = new ProbeTestGeometry(Matrix4x4.identity);
+            int shell = scene.Source("Area_1_4_Vestibule_West", true, "SM_Buliding_C_Hole_Vestibule_West", 6f, .3f);
+            scene.Box(new Vector3(42f, 17.48f, -80f), new Vector3(47.24f, 17.78f, -73f), shell);
+            scene.Box(new Vector3(42f, 19.99f, -80f), new Vector3(47.24f, 20.29f, -73f), shell);
+            scene.Box(new Vector3(47.24f, 17.48f, -80f), new Vector3(47.54f, 20.29f, -73f), shell);
+            var geometry = scene.Build();
+            var point = new Vector3(46.125f, 18.4337349f, -76.875f);
+            var probes = new List<Vector3>
+            {
+                new Vector3(47f, 18.06f, -76f), new Vector3(48.5f, 20.44f, -78f), new Vector3(46f, 17.93f, -77f), new Vector3(45.5f, 20.73f, -76f),
+                // The rest of the vestibule's and the storey above's probes round it.
+                new Vector3(43f, 17.93f, -79f), new Vector3(43f, 19.84f, -79f), new Vector3(43f, 17.93f, -74f), new Vector3(43f, 19.84f, -74f),
+                new Vector3(47f, 19.84f, -79f), new Vector3(47f, 17.93f, -79f), new Vector3(47f, 19.84f, -74f),
+                new Vector3(43f, 20.73f, -76f), new Vector3(46f, 21.5f, -79f), new Vector3(46f, 21.5f, -73.5f),
+            };
+            bool Separates(int source) => scene.Sources[source].architecture;
+            float Leak(List<Vector3> set) => ProbeInfluence.Of(point, ProbeLayout.Hull.Build(set.Select(p => new ProbeCandidate { position = p }).ToList(),
+                UnityEditor.Lightmapping.Tetrahedralize), geometry, Separates).BlockedWeight;
+            float before = Leak(probes);
+            Assert.Greater(before, .1f, "the point takes light from behind the ceiling as on the level");
+
+            // The probe above weighs most: the line to it meets the ceiling's underside.
+            var above = new Vector3(45.5f, 20.73f, -76f);
+            var direction = (above - point).normalized;
+            Assert.IsTrue(geometry.Ray(point, direction, (above - point).magnitude, out var hit, Separates));
+            var normal = Vector3.Dot(hit.normal, direction) > 0f ? -hit.normal : hit.normal;
+            (float, float)? Level(Vector3 at) =>
+                geometry.Ray(at, Vector3.down, 5f, out var down, Separates) && geometry.Ray(at, Vector3.up, 5f, out var up, Separates) ? (down.point.y, up.point.y) : ((float, float)?)null;
+            Assert.IsTrue(ProbeLayout.SlabColumn(point, hit.point, normal, Level, new ProbeCandidateSettings().Offset, out var low, out var high));
+            Assert.Less(high.y, 19.99f, "under the ceiling");
+            Assert.Greater(low.y, 17.78f, "over the floor");
+            Assert.AreEqual(hit.point.x, low.x, 1e-4f);
+            Assert.AreEqual(hit.point.z, low.z, 1e-4f);
+            float after = Leak(probes.Concat(new[] { low, high }).ToList());
+            Assert.LessOrEqual(after, .1f, $"from behind the ceiling and the wall: {before:0.000} → {after:0.000}");
+        }
+
         // The settings with the corners, at most as many probes as the street gets without them.
         private static ProbeOutdoorSettings AtTheBudgetWithoutCorners(ProbeTestGeometry scene, out int budget)
         {

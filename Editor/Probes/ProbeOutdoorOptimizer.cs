@@ -53,6 +53,8 @@ namespace SashaRX.UnityMeshLab
             // The wall in front of the heaviest probe behind one: where the line to it is hit, and the face's side the place is
             // on (leak > 0 only).
             public Vector3 leakHit, leakFace;
+            // The face hit is a slab (a floor or a ceiling), not a wall.
+            public bool leakSlab;
             public readonly Vector3[] corners = new Vector3[4];
 
             // Over the tolerances. A little slack: a blend at a tolerance exactly (a place a quarter of the way between a
@@ -428,10 +430,13 @@ namespace SashaRX.UnityMeshLab
                         continue;
                     heaviest = weights[k];
                     place.leakHit = hit.point;
-                    // The face towards the place: the hit's normal turned to it, flat.
-                    var face = Vector3.Dot(hit.normal, direction) < 0f ? hit.normal : -hit.normal;
-                    face.y = 0f;
-                    place.leakFace = face.sqrMagnitude > 1e-6f ? face.normalized : -new Vector3(direction.x, 0f, direction.z).normalized;
+                    // The face towards the place: the hit's normal turned to it, flat. A face mostly up or down is a slab (a
+                    // floor, a ceiling): no side to stand off it in plan, the support goes under or over it (Support).
+                    var toward = Vector3.Dot(hit.normal, direction) < 0f ? hit.normal : -hit.normal;
+                    place.leakSlab = Mathf.Abs(toward.y) > SlabFace;
+                    var face = new Vector3(toward.x, 0f, toward.z);
+                    var back = -new Vector3(direction.x, 0f, direction.z);
+                    place.leakFace = !place.leakSlab && face.sqrMagnitude > 1e-6f ? face.normalized : back.sqrMagnitude > 1e-6f ? back.normalized : Vector3.zero;
                 }
                 // The sun: how far the blend is outside what the body's points see.
                 place.sunError = Mathf.Max(0f, Mathf.Max(place.sunLow - sun, sun - place.sunHigh));
@@ -1181,17 +1186,33 @@ namespace SashaRX.UnityMeshLab
 
         // Where a place that takes light from behind a wall gets its support: on its side of the wall, CornerOffset off the
         // face where the line to the heaviest probe behind it is hit, at the place's level; false where that is not open.
-        private bool Support(Place place, out int span)
+        internal bool Support(Place place, out int span)
         {
             span = -1;
             if (place.span < 0)
                 return false;
             var floor = _surface.Spans[place.span].floor;
-            var at = place.leakHit + place.leakFace * _settings.CornerOffset;
-            int column = _surface.ColumnAt(at);
+            if (place.leakSlab)
+            {
+                // A slab between the place and the probe: the pair under it (or on it) on the place's side, at the place's
+                // level, where the line to the probe crosses it; with no open ground of that level there, over the place.
+                foreach (var under in new[] { place.leakHit, place.position })
+                {
+                    int at = _surface.ColumnAt(under);
+                    span = at < 0 ? -1 : _surface.OpenAtLevel(at, floor, _settings.LevelGap);
+                    if (span >= 0)
+                        return true;
+                }
+                return false;
+            }
+            var to = place.leakHit + place.leakFace * _settings.CornerOffset;
+            int column = _surface.ColumnAt(to);
             span = column < 0 ? -1 : _surface.OpenAtLevel(column, floor, _settings.LevelGap);
             return span >= 0;
         }
+
+        // A face whose normal is up or down by more than this (about 45°) is a slab.
+        private const float SlabFace = ProbeLayout.SlabFace;
 
         // What failed at a place, the worst first, as the reason of the pair added there.
         private string Cause(Place place)
