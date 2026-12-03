@@ -461,7 +461,10 @@ namespace SashaRX.UnityMeshLab
             Cleared = ClearedOut = KeptOverBudget = ForcedTrims = 0;
             foreach (string step in Rounds(candidates))
                 yield return step;
-            if (Solid != null && Clear(candidates) > 0)
+            int beforeClear = Cleared + ClearedOut;
+            foreach (string step in Clear(candidates))
+                yield return step;
+            if (Cleared + ClearedOut > beforeClear)
                 foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
                     yield return step;
             // Trim stops over the budget only where the probes left are pinned.
@@ -469,59 +472,98 @@ namespace SashaRX.UnityMeshLab
                 KeptOverBudget = Math.Max(0, Positions(candidates).Count - _settings.MaxProbes);
         }
 
-        // A tenth of a metre at a time to half a metre, then a quarter to ClearReach: a probe of the level's shell in a wall
+        // A tenth of a metre at a time to half a metre, then a quarter to 2 m: a probe of the level's shell in a wall
         // round the map goes as far as it takes, the hull's edge is not opened.
-        private const float ClearReach = 2f;
+        internal const int ClearBatchSize = 64;
+        internal const string ClearStage = "clearing probes from colliders";
         private static readonly float[] ClearDistances = { .1f, .2f, .3f, .4f, .5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f };
         // A probe of the level's shell only bounds the hull: it may go as far as a wall round the map is thick.
         private static readonly float[] ShellClearDistances = { .1f, .2f, .3f, .4f, .5f, .75f, 1f, 1.5f, 2f, 3f, 4f, 6f, 8f };
 
-        // A probe in a collider moves to the nearest free place within ClearReach (ClearDistances): up first, then down, then
-        // round it level, never closer than DuplicateDistance to another probe; with none free it is taken out.
-        // How many moved or went.
-        private int Clear(List<ProbeCandidate> candidates)
+        // Keep the physics queries on the editor thread. Count both the scan and every attempted destination,
+        // including cheap rejections, so one deeply embedded probe cannot monopolize an editor update.
+        internal IEnumerable<string> Clear(List<ProbeCandidate> candidates)
         {
-            var accepted = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
-            var stuck = accepted.Where(candidate => Solid(candidate.position)).ToList();
-            if (stuck.Count == 0)
-                return 0;
-            var free = new HashSet<ProbeCandidate>(accepted.Except(stuck));
-            var others = new SpatialSet(free.Select(candidate => candidate.position).Concat(_rooms), _settings.DuplicateDistance);
-            foreach (var candidate in stuck)
+            if (Solid == null)
+                yield break;
+            yield return ClearStage;
+            _cancel.ThrowIfCancellationRequested();
+            int work = 0;
+            var stuck = new List<ProbeCandidate>();
+            var free = new List<Vector3>();
+            foreach (var candidate in candidates)
             {
-                var from = candidate.position;
-                bool shell = candidate.reason != null && candidate.reason.StartsWith(EnvelopeReason, StringComparison.Ordinal);
-                // A shell probe goes outwards first: inwards it would pull the hull's edge in over the places at the rim.
-                var outwards = shell ? from - (_surface.Region.min + _surface.Region.max) * .5f : Vector3.zero;
-                outwards.y = 0f;
-                var directions = shell ? ClearDirections.OrderByDescending(direction => Vector3.Dot(direction, outwards.normalized) + (direction.y > 0f ? .5f : 0f)).ToArray() : ClearDirections;
-                var to = ClearOf(from, others, shell ? ShellClearDistances : ClearDistances, directions);
+                if (++work == ClearBatchSize)
+                {
+                    work = 0;
+                    yield return ClearStage;
+                    _cancel.ThrowIfCancellationRequested();
+                }
+                if (candidate.status != ProbeCandidateStatus.Accepted)
+                    continue;
+                if (Solid(candidate.position))
+                    stuck.Add(candidate);
+                else
+                    free.Add(candidate.position);
+            }
+            if (stuck.Count == 0)
+                yield break;
+
+            var others = new SpatialSet(free.Concat(_rooms), _settings.DuplicateDistance, _cancel);
+            var changes = new List<(ProbeCandidate probe, Vector3? to, float reach)>(stuck.Count);
+            foreach (var probe in stuck)
+            {
+                bool shell = IsEnvelope(probe);
+                var distances = shell ? ShellClearDistances : ClearDistances;
+                Vector3? destination = null;
+                foreach (var at in RelocationPoints(probe.position, distances, shell))
+                {
+                    if (++work == ClearBatchSize)
+                    {
+                        work = 0;
+                        yield return ClearStage;
+                        _cancel.ThrowIfCancellationRequested();
+                    }
+                    if ((_surface != null && _surface.InExcluded(at)) || others.Near(at) || Solid(at))
+                        continue;
+                    destination = at;
+                    others.Add(at);
+                    break;
+                }
+                changes.Add((probe, destination, distances[distances.Length - 1]));
+            }
+
+            // Reserve destinations during the search, but publish this pass only after it finishes.
+            _cancel.ThrowIfCancellationRequested();
+            foreach (var (probe, to, reach) in changes)
+            {
                 if (to.HasValue)
                 {
-                    candidate.position = to.Value;
-                    candidate.reason += $"; moved {Vector3.Distance(from, to.Value):0.0} m out of a collider";
-                    others.Add(to.Value);
+                    probe.reason += $"; moved {Vector3.Distance(probe.position, to.Value):0.0} m out of a collider";
+                    probe.position = to.Value;
                     Cleared++;
                 }
                 else
                 {
-                    ProbeCandidateGenerator.Reject(candidate, "In a collider with no free place within " + ClearReach.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " m");
+                    ProbeCandidateGenerator.Reject(probe, "In a collider with no free place within " + reach.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " m");
                     ClearedOut++;
                 }
             }
-            return stuck.Count;
         }
 
-        private Vector3? ClearOf(Vector3 from, SpatialSet others, float[] distances, Vector3[] directions)
+        private IEnumerable<Vector3> RelocationPoints(Vector3 from, float[] distances, bool shell)
         {
-            foreach (float d in distances)
+            var directions = ClearDirections;
+            if (shell)
+            {
+                var outwards = from - (_surface.Region.min + _surface.Region.max) * .5f;
+                outwards.y = 0f;
+                outwards.Normalize();
+                directions = ClearDirections.OrderByDescending(direction => Vector3.Dot(direction, outwards) + (direction.y > 0f ? .5f : 0f)).ToArray();
+            }
+            foreach (float distance in distances)
                 foreach (var direction in directions)
-                {
-                    var at = from + direction * d;
-                    if (!Solid(at) && !others.Near(at))
-                        return at;
-                }
-            return null;
+                    yield return from + direction * distance;
         }
 
         private static readonly Vector3[] ClearDirections =
@@ -560,8 +602,8 @@ namespace SashaRX.UnityMeshLab
             }
             // The start and the shell out of the colliders before the rounds: a shell probe taken out leaves places outside the
             // probes the rounds then cover.
-            if (Solid != null)
-                Clear(candidates);
+            foreach (string step in Clear(candidates))
+                yield return step;
             OverBudget += EnforceBudget(candidates);
             // With a budget the rounds may add BudgetHeadroom over it; the probes no place needs are taken out, then the ones
             // the places lean on least until the budget holds (Trim). Then again from there, BudgetCycles times, while a

@@ -3,8 +3,10 @@ using System.Linq;
 using System.Threading;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -205,8 +207,9 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
-        [Test]
-        public void CancellingTheOutdoorShellLeavesNoResultAndTheNextRunFinishes()
+        [TestCase(ProbeOutdoorOptimizer.EnvelopeStage)]
+        [TestCase(ProbeOutdoorOptimizer.ClearStage)]
+        public void CancellingTheOutdoorRunLeavesNoResultAndTheNextRunFinishes(string stage)
         {
             OpenGround(out _);
             var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
@@ -216,7 +219,7 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 Pump(run, () =>
                 {
-                    if (run.Stage == ProbeOutdoorOptimizer.EnvelopeStage)
+                    if (run.Stage == stage)
                         run.Cancel();
                 });
                 Assert.IsTrue(run.Cancelled);
@@ -231,6 +234,47 @@ namespace SashaRX.UnityMeshLab.Tests
                 var kept = retry.Result.Accepted.ToList();
                 Assert.Greater(kept.Count, settings.MaxProbes, "the shell is protected even if it alone exceeds the budget");
                 Assert.IsTrue(kept.All(p => p.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)));
+            }
+        }
+
+        [Test]
+        public void ColliderOnlyStreetStillClearsProbesBeforePublishing()
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            try
+            {
+                var ground = new GameObject("Clearance test ground");
+                SceneManager.MoveGameObjectToScene(ground, scene);
+                ground.transform.position = World.MultiplyPoint3x4(new Vector3(0f, -.5f, 0f));
+                ground.AddComponent<BoxCollider>().size = new Vector3(20f, 1f, 20f);
+                Physics.SyncTransforms();
+                var settings = new ProbeOutdoorSettings { BuildNavMesh = false };
+                ProbeRun Start() => ProbeRun.Outdoor(scene, new ProbeSceneRules(), settings, new[] { ground.transform }, Lightmapping.Tetrahedralize);
+                using var before = Start();
+                Pump(before);
+                Assert.IsNull(before.Error, before.Error);
+                Assert.IsNull(before.Result.Geometry);
+                Assert.IsNotEmpty(before.Result.Accepted);
+                var from = before.Result.Accepted.First().position;
+
+                var obstacle = new GameObject("Clearance test trigger");
+                SceneManager.MoveGameObjectToScene(obstacle, scene);
+                obstacle.transform.position = from;
+                var box = obstacle.AddComponent<BoxCollider>();
+                box.isTrigger = true;
+                box.size = Vector3.one * .4f;
+                using var after = Start();
+                Pump(after);
+                Assert.IsNull(after.Error, after.Error);
+                Assert.IsNull(after.Result.Geometry);
+                Assert.IsNotEmpty(after.Result.Accepted);
+                Assert.IsEmpty(after.Result.Layout.Points);
+                Assert.IsTrue(after.Result.Layout.Notes.Any(note => note.Contains("moved out")));
+                Assert.IsTrue(after.Result.Accepted.All(probe => Vector3.Distance(box.ClosestPoint(probe.position), probe.position) > .05f));
+            }
+            finally
+            {
+                EditorSceneManager.CloseScene(scene, true);
             }
         }
 

@@ -1,8 +1,12 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using NUnit.Framework;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -257,6 +261,132 @@ namespace SashaRX.UnityMeshLab.Tests
                 .All(candidate => !box.Contains(candidate.position)));
         }
 
+        private static ProbeOutdoorSurface ClearanceSurface(Vector3 origin, params ProbeBox[] excluded)
+        {
+            var region = new ProbeBox(origin - Vector3.one, origin + Vector3.one);
+            var empty = new ProbeGeometryIndex(System.Array.Empty<ProbeTriangle>(), CancellationToken.None);
+            return ProbeOutdoorSurface.Build(empty, region, null, null, new ProbeOutdoorSettings(), CancellationToken.None, excluded);
+        }
+
+        [TestCase(0, true)]
+        [TestCase(2, false)] // Ignore Raycast
+        [TestCase(2, true)]
+        [NonParallelizable]
+        public void ClearanceMovesProbesOutOfRealCollidersAndRespectsExcludedDestinations(int layer, bool trigger)
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            bool hitTriggers = Physics.queriesHitTriggers;
+            try
+            {
+                Physics.queriesHitTriggers = false;
+                var from = new Vector3(3010f, 3020f, 3030f);
+                var obj = new GameObject("Probe clearance box");
+                SceneManager.MoveGameObjectToScene(obj, scene);
+                obj.transform.position = from;
+                obj.layer = layer;
+                var box = obj.AddComponent<BoxCollider>();
+                box.size = Vector3.one * .12f;
+                box.isTrigger = trigger;
+                var solid = ProbeRun.ColliderTest(scene);
+                Assert.IsFalse(Physics.CheckSphere(from, .05f), "the old query misses this box");
+                Assert.IsTrue(solid(from + Vector3.right * .10f), "the probe sphere touches the box from outside");
+                Assert.IsFalse(solid(from + Vector3.right * .12f));
+
+                // The first free upward step is excluded, the downward step is next to a room probe.
+                var excluded = new ProbeBox(from + new Vector3(-.05f, .06f, -.05f), from + new Vector3(.05f, 2.1f, .05f));
+                var surface = ClearanceSurface(from, excluded);
+                var room = from + Vector3.down * .2f;
+                var settings = new ProbeOutdoorSettings();
+                var optimizer = new ProbeOutdoorOptimizer(surface, null, null, settings, null, new[] { room }, CancellationToken.None) { Solid = solid };
+                var probes = new List<ProbeCandidate> { new ProbeCandidate { position = from }, new ProbeCandidate { position = from } };
+                foreach (string _ in optimizer.Clear(probes)) { }
+
+                Assert.AreEqual(2, optimizer.Cleared);
+                foreach (var probe in probes)
+                {
+                    Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);
+                    Assert.Greater(Vector3.Distance(box.ClosestPoint(probe.position), probe.position), .05f);
+                    Assert.IsFalse(surface.InExcluded(probe.position));
+                    Assert.LessOrEqual(Vector3.Distance(probe.position, from), 2f);
+                    Assert.GreaterOrEqual(Vector3.Distance(probe.position, room), settings.DuplicateDistance);
+                }
+                Assert.GreaterOrEqual(Vector3.Distance(probes[0].position, probes[1].position), settings.DuplicateDistance);
+            }
+            finally
+            {
+                Physics.queriesHitTriggers = hitTriggers;
+                EditorSceneManager.CloseScene(scene, true);
+            }
+        }
+
+        [Test]
+        public void ClearanceRejectsAProbeWhenEveryEscapeIsExcluded()
+        {
+            var excluded = new ProbeBox(Vector3.one * -3f, Vector3.one * 3f);
+            var optimizer = new ProbeOutdoorOptimizer(ClearanceSurface(Vector3.zero, excluded), null, null, new ProbeOutdoorSettings(), null, null, CancellationToken.None)
+            {
+                Solid = point => point == Vector3.zero,
+            };
+            var probe = new ProbeCandidate { position = Vector3.zero };
+            foreach (string _ in optimizer.Clear(new List<ProbeCandidate> { probe })) { }
+            Assert.AreEqual(ProbeCandidateStatus.Rejected, probe.status);
+            Assert.AreEqual(0, optimizer.Cleared);
+            Assert.AreEqual(1, optimizer.ClearedOut);
+        }
+
+        [TestCase(false, 1.99f, 2f)]
+        [TestCase(false, 2.01f, 0f)]
+        [TestCase(true, 7.99f, 8f)]
+        [TestCase(true, 8.01f, 0f)]
+        public void ClearanceKeepsTheOrdinaryAndShellSearchLimits(bool shell, float blockedRadius, float expectedDistance)
+        {
+            var from = Vector3.right;
+            var optimizer = new ProbeOutdoorOptimizer(ClearanceSurface(Vector3.zero), null, null, new ProbeOutdoorSettings(), null, null, CancellationToken.None)
+            {
+                Solid = point => Vector3.Distance(point, from) < blockedRadius,
+            };
+            var probe = new ProbeCandidate { position = from, reason = shell ? ProbeOutdoorOptimizer.EnvelopeReason : "street" };
+            foreach (string _ in optimizer.Clear(new List<ProbeCandidate> { probe })) { }
+            Assert.AreEqual(expectedDistance > 0 ? ProbeCandidateStatus.Accepted : ProbeCandidateStatus.Rejected, probe.status);
+            Assert.AreEqual(from + expectedDistance * (shell ? Vector3.right : Vector3.up), probe.position);
+        }
+
+        [TestCase(100)]
+        [TestCase(300)]
+        public void CancellingDuringScanOrRelocationDiscardsPendingChanges(int cancelAfterQueries)
+        {
+            using var cancel = new CancellationTokenSource();
+            int calls = 0, thread = Thread.CurrentThread.ManagedThreadId;
+            var probes = Enumerable.Range(0, 128).Select(i => new ProbeCandidate { position = Vector3.right * i, reason = "street" }).ToList();
+            var optimizer = new ProbeOutdoorOptimizer(null, null, null, new ProbeOutdoorSettings(), null, null, cancel.Token)
+            {
+                Solid = point =>
+                {
+                    Assert.AreEqual(thread, Thread.CurrentThread.ManagedThreadId);
+                    calls++;
+                    return point.x != 0f || point.y == 0f;
+                },
+            };
+            using var steps = optimizer.Clear(probes).GetEnumerator();
+            while (calls < cancelAfterQueries)
+            {
+                int before = calls;
+                Assert.IsTrue(steps.MoveNext());
+                Assert.LessOrEqual(calls - before, ProbeOutdoorOptimizer.ClearBatchSize);
+            }
+            int atCancel = calls;
+            cancel.Cancel();
+            Assert.Throws<System.OperationCanceledException>(() => steps.MoveNext());
+            Assert.AreEqual(atCancel, calls);
+            Assert.AreEqual(0, optimizer.Cleared + optimizer.ClearedOut);
+            for (int i = 0; i < probes.Count; i++)
+            {
+                Assert.AreEqual(Vector3.right * i, probes[i].position);
+                Assert.AreEqual(ProbeCandidateStatus.Accepted, probes[i].status);
+                Assert.AreEqual("street", probes[i].reason);
+            }
+        }
+
         // A budget so tight the trimming runs out of probes it may take out with no harm and takes the least leant on whatever
         // they harm: the corners' probes stay (the set stays over the budget by what only they hold, and says so), and walking
         // round the outer corner takes no light from behind the building.
@@ -406,6 +536,41 @@ namespace SashaRX.UnityMeshLab.Tests
             var outside = ProbeInfluence.Of(new Vector3(30f, 0f, 0f), hull, geometry, source => source == wall);
             Assert.IsFalse(outside.Inside);
             Assert.AreEqual(0f, outside.BlockedWeight);
+        }
+    }
+
+    // Unity creates a local 3D physics world in Play Mode. The edit-mode runner owns this transition.
+    public sealed class ProbeCornerPhysicsSceneTests
+    {
+        [UnityTest]
+        public IEnumerator ClearanceUsesTheTargetsLocalPhysicsWorld()
+        {
+            yield return new EnterPlayMode();
+            var scene = SceneManager.CreateScene("Local probe physics", new CreateSceneParameters(LocalPhysicsMode.Physics3D));
+            try
+            {
+                var point = new Vector3(3010f, 3020f, 3030f);
+                var obstacle = new GameObject("Local solid");
+                SceneManager.MoveGameObjectToScene(obstacle, scene);
+                obstacle.transform.position = point;
+                obstacle.AddComponent<BoxCollider>();
+                var solid = ProbeRun.ColliderTest(scene);
+                Assert.AreNotEqual(Physics.defaultPhysicsScene, scene.GetPhysicsScene());
+                Assert.IsFalse(Physics.CheckSphere(point, .05f, Physics.AllLayers, QueryTriggerInteraction.Collide));
+                Assert.IsTrue(solid(point));
+                Assert.IsFalse(solid(point + Vector3.right));
+            }
+            finally
+            {
+                SceneManager.UnloadSceneAsync(scene);
+            }
+        }
+
+        [UnityTearDown]
+        public IEnumerator ReturnToEditMode()
+        {
+            if (Application.isPlaying)
+                yield return new ExitPlayMode();
         }
     }
 }
