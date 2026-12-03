@@ -33,6 +33,22 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { 1, 3, 0, 2 }, result.cornerToVertex);
         }
 
+        /// <summary>A sliver quad welded shut pairs the corners whose position a neighbouring face still holds.</summary>
+        [TestCase(0f, 2)] [TestCase(1e-5f, 0)]
+        public void Match_PairsTheCornersOfASliverAWeldClosed(float weldTolerance, int unresolved)
+        {
+            // The sliver's long sides are 1e-6 apart; the weld kept the vertices of one side
+            // (0, 1) for both, and the neighbouring triangle keeps its own at the other side (2, 3).
+            var corners = Positions((0, 0), (1e-6f, 0), (1e-6f, 1), (0, 1), (1e-6f, 0), (5, 0), (1e-6f, 1));
+            var vertices = Positions((0, 0), (0, 1), (1e-6f, 0), (1e-6f, 1), (5, 0));
+            int[] triangles = { 0, 1, 1, 0, 1, 0, 2, 3, 4 };
+            var result = FbxCornerMatch.Match(new[] { 4, 3 }, corners, vertices, triangles, new[] { 3, 3, 3 }, null,
+                (a, b) => a == b, null, weldTolerance);
+            Assert.AreEqual(unresolved, result.unresolved);
+            Assert.AreEqual(0, result.conflicts + result.missing);
+            CollectionAssert.AreEqual(unresolved == 0 ? new[] { 0, 0, 1, 1, 2, 4, 3 } : new[] { 0, -1, -1, 1, 2, 4, 3 }, result.cornerToVertex);
+        }
+
         /// <summary>Imported winding must not hide different values at a polygon's shared triangle corners.</summary>
         [TestCase(false)] [TestCase(true)]
         public void Match_RefusesAValueSeamInsideAPolygon(bool imported)
