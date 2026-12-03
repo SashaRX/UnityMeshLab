@@ -1200,7 +1200,7 @@ namespace SashaRX.UnityMeshLab
                 ctx.UnfoldMirroredUvShells);
             ctx.SewCutUvShells = EditorGUILayout.ToggleLeft(
                 new GUIContent("Sew pieces cut for the atlas (experimental)",
-                    "A flat surface cut into pieces so each fits the texture atlas (no tiling) is packed as one island: pieces that share an edge of the model in one plane but lie elsewhere in UV0 are laid side by side, so the lightmap has no seam at the cuts. Pieces are joined only where their UV0 scale agrees along the edge and nothing would overlap. Source UV0 and the mesh's vertices are preserved."),
+                    "A flat surface cut into pieces so each fits the texture atlas (no tiling) is packed as one island: pieces that share an edge of the model in one plane but lie elsewhere in UV0 are laid side by side, so the lightmap has no seam at the cuts. A piece at another UV0 density is made larger or smaller to its neighbour's, up to twice; nothing is joined where it would overlap. Source UV0 and the mesh's vertices are preserved."),
                 ctx.SewCutUvShells);
         }
 

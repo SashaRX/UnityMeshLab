@@ -33,6 +33,12 @@ namespace SashaRX.UnityMeshLab
         /// <summary>How far an edge shared by two groups may miss after the move, as a share of the moved group's UV diagonal.</summary>
         const double SeamTolerance = 1e-4;
 
+        /// <summary>
+        /// How much larger or smaller a piece may be made to lie against its neighbour: pieces of an atlas
+        /// are seldom at one texel density, and the pack sets every island's density anyway.
+        /// </summary>
+        internal const double MaxScale = 2;
+
         /// <summary>Which shells are joined.</summary>
         [Flags]
         internal enum Joins
@@ -53,6 +59,8 @@ namespace SashaRX.UnityMeshLab
             internal int[] kept;
             /// <summary>Shells turned over and joined; shells before; pairs left apart because the halves would overlap or do not fit.</summary>
             internal int joined, shells, overlapping, misfit;
+            /// <summary>Joined shells that were made larger or smaller to fit: another UV0 density than the neighbour's.</summary>
+            internal int scaled;
             /// <summary>
             /// Why edges were not joins: edges two shells share that are joins; that bend; that lie on the same UV0
             /// (a deliberate cut, or a mirror line not asked for); at a shell without one UV hand; and edges of
@@ -153,7 +161,7 @@ namespace SashaRX.UnityMeshLab
             bool moveB = countB < countA || countB == countA && b > a;
             int still = moveB ? a : b, moved = moveB ? b : a;
             var pairs = Pairs(state.seams, state.shells, still, moved);
-            if (!Move(plan.uv, pairs, state.groups[still], state.groups[moved], out var trial))
+            if (!Move(plan.uv, pairs, state.groups[still], state.groups[moved], out var trial, out double scale))
             {
                 plan.misfit++;
                 return false;
@@ -179,6 +187,8 @@ namespace SashaRX.UnityMeshLab
             state.groups.Remove(moved);
             state.groups.Add(state.shells.Find(still), into);
             plan.joined++;
+            if (Math.Abs(scale - 1) > 0.01)
+                plan.scaled++;
             return true;
         }
 
@@ -309,11 +319,14 @@ namespace SashaRX.UnityMeshLab
             return order < 0;
         }
 
-        // The UVs with the moved group laid against the still one: the rigid move (turned over when the two are of
-        // opposite hand now) that takes every edge they share onto its other side. False when no such move fits them all.
-        static bool Move(Vector2[] uv, List<(int vertex, int onto, bool cut)> pairs, Group still, Group moved, out Vector2[] trial)
+        // The UVs with the moved group laid against the still one: the move (turned over when the two are of
+        // opposite hand now, and made larger or smaller by up to MaxScale when they differ in UV0 density) that
+        // takes every edge they share onto its other side. False when no such move fits them all.
+        static bool Move(Vector2[] uv, List<(int vertex, int onto, bool cut)> pairs, Group still, Group moved, out Vector2[] trial,
+            out double scale)
         {
             trial = uv;
+            scale = 1;
             bool flip = still.sign != moved.sign;
             double fx = 0, fy = 0, tx = 0, ty = 0;
             foreach (var (vertex, onto, _) in pairs)
@@ -322,17 +335,22 @@ namespace SashaRX.UnityMeshLab
                 tx += uv[onto].x; ty += uv[onto].y;
             }
             fx /= pairs.Count; fy /= pairs.Count; tx /= pairs.Count; ty /= pairs.Count;
-            double dot = 0, cross = 0;
+            double dot = 0, cross = 0, spread = 0;
             foreach (var (vertex, onto, _) in pairs)
             {
                 double px = uv[vertex].x - fx, py = Mirror(uv[vertex].y, flip) - fy, qx = uv[onto].x - tx, qy = uv[onto].y - ty;
                 dot += px * qx + py * qy;
                 cross += px * qy - py * qx;
+                spread += px * px + py * py;
             }
             double length = Math.Sqrt(dot * dot + cross * cross);
-            if (!(length > 0))
+            if (!(length > 0) || !(spread > 0))
                 return false;
-            double cos = dot / length, sin = cross / length;
+            // The least-squares similarity: the shared edges are as long in the moved group as in the still one.
+            double size = length / spread;
+            if (!(size <= MaxScale && size >= 1 / MaxScale))
+                return false;
+            double cos = size * dot / length, sin = size * cross / length;
             Vector2 Placed(Vector2 p)
             {
                 double x = p.x - fx, y = Mirror(p.y, flip) - fy;
@@ -350,6 +368,7 @@ namespace SashaRX.UnityMeshLab
             if (pairs.Any(pair => (Placed(uv[pair.vertex]) - uv[pair.onto]).magnitude > tolerance))
                 return false;
             trial = (Vector2[])uv.Clone();
+            scale = size;
             foreach (int v in moved.vertices)
                 trial[v] = Placed(uv[v]);
             // The shared edges lie on the still group's exactly: their vertices become one.
@@ -526,6 +545,8 @@ namespace SashaRX.UnityMeshLab
             }
             string left = plan.overlapping + plan.misfit == 0 ? ""
                 : $"; {plan.overlapping + plan.misfit} pair(s) left apart ({plan.overlapping} would overlap, {plan.misfit} do not fit one move)";
+            if (plan.scaled > 0)
+                left += $"; {plan.scaled} of the joined made larger or smaller to their neighbour's UV0 density";
             if (folded > 0)
                 left += $"; {folded} shell(s) folded over themselves were taken apart along the fold first";
             UvtLog.Info(UvtLog.Category.Repack, (joins & Joins.Cut) != 0

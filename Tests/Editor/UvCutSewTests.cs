@@ -114,11 +114,47 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void PiecesOfAnotherTexelDensityStayApart()
+        public void APieceOfAnotherTexelDensityIsScaledToItsNeighbour()
         {
             Wall(2, out var positions, out var uv, out var triangles);
             for (int v = 4; v < 8; ++v)
-                uv[v] *= 0.5f;
+                uv[v] *= 0.87f;
+            var plan = UvMirrorUnfold.Find(positions, uv, triangles, (a, b) => true, Cut);
+            Assert.AreEqual(1, plan.joined);
+            Assert.AreEqual(1, plan.scaled);
+            // The second piece is as large as the first again, one tile along u.
+            AssertNear(new Vector2(1, 0), plan.uv[4]);
+            AssertNear(new Vector2(2, 0), plan.uv[5]);
+            AssertNear(new Vector2(2, 1), plan.uv[6]);
+            AssertNear(new Vector2(1, 1), plan.uv[7]);
+        }
+
+        [Test]
+        public void APieceFarFromItsNeighboursDensityStaysApart()
+        {
+            Wall(2, out var positions, out var uv, out var triangles);
+            for (int v = 4; v < 8; ++v)
+                uv[v] *= 0.25f;
+            var plan = UvMirrorUnfold.Find(positions, uv, triangles, (a, b) => true, Cut);
+            Assert.AreEqual(0, plan.joined);
+            Assert.AreEqual(1, plan.misfit);
+        }
+
+        [Test]
+        public void PiecesWhoseSharedEdgesFitNoOneMoveStayApart()
+        {
+            // Two pieces sharing two edges of an L; the second edge is twice as long in the moved piece's UV0.
+            var positions = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(1, 0, 1), new Vector3(0, 0, 1), new Vector3(0, 0, 2), new Vector3(1, 0, 2),
+                new Vector3(1, 0, 0), new Vector3(2, 0, 0), new Vector3(2, 0, 2), new Vector3(1, 0, 2), new Vector3(1, 0, 1),
+            };
+            var uv = new[]
+            {
+                new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1), new Vector2(0, 2), new Vector2(1, 2),
+                new Vector2(5, 0), new Vector2(6, 0), new Vector2(6, 3), new Vector2(5, 3), new Vector2(5, 1),
+            };
+            var triangles = new[] { 0, 2, 1, 0, 3, 2, 3, 5, 2, 3, 4, 5, 6, 8, 7, 6, 10, 8, 10, 9, 8 };
             var plan = UvMirrorUnfold.Find(positions, uv, triangles, (a, b) => true, Cut);
             Assert.AreEqual(0, plan.joined);
             Assert.AreEqual(1, plan.misfit);
