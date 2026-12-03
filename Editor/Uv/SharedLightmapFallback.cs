@@ -41,6 +41,8 @@ namespace SashaRX.UnityMeshLab
             public int placed;
             /// <summary>Placed faces whose corners met at one point of their chart: they take the one point under their centre.</summary>
             public int atPoint;
+            /// <summary>Placed faces made smaller about the point under their centre until they lay on one chart.</summary>
+            public int shrunk;
             /// <summary>Faces with no LOD0 face facing their way.</summary>
             public int withoutSurface;
             /// <summary>Placed faces that read a LOD0 surface facing away, none facing their way (Reverse UV only).</summary>
@@ -62,7 +64,9 @@ namespace SashaRX.UnityMeshLab
                     if (farAway > 0) kinds.Add($"{farAway} on LOD0 surface farther away than their own size");
                     text = $"{placed} of {faces + across + otherSide + squashed + farAway} face(s) ({string.Join(", ", kinds)}) take the UV2 of the LOD0 surface under them";
                 }
-                if (placed > 0) text += $" (farthest {farthest:G3}" + (atPoint > 0 ? $"; {atPoint} at the one point under their centre)" : ")");
+                if (placed > 0)
+                    text += $" (farthest {farthest:G3}" + (shrunk > 0 ? $"; {shrunk} made smaller to lie on one LOD0 chart" : "")
+                        + (atPoint > 0 ? $"; {atPoint} at the one point under their centre)" : ")");
                 if (farAwayKept > 0) text += $", {farAwayKept} more on LOD0 surface far away left as they were (the surface under them gives one point)";
                 if (withoutSurface > 0) text += $", {withoutSurface} without a LOD0 face facing their way";
                 return text;
@@ -435,8 +439,9 @@ namespace SashaRX.UnityMeshLab
             /// that chart's nearest point, so every corner reads light of that chart's surface. A face
             /// reaching far past its chart can press all its corners onto one point of the chart's
             /// border, and on a concave chart a face with every corner on it can still span a gap
-            /// where another chart is packed, or a hole; such a face takes the one point under its
-            /// centre, still on its own surface, never a place in another chart. With
+            /// where another chart is packed, or a hole; such a face is made smaller about the
+            /// point under its centre until it lies on the chart (<see cref="Shrunk"/>), or takes
+            /// that one point, still on its own surface, never a place in another chart. With
             /// <paramref name="anyFacing"/>, a face with no LOD0 face facing its way reads the
             /// nearest one facing away (a sheet whose LODs are wound opposite ways).
             /// </summary>
@@ -468,19 +473,41 @@ namespace SashaRX.UnityMeshLab
                     if (nearest.triangleIndex < 0) nearest = chart.bvh.FindNearest(corners[k]);
                     projected[k] = Uv(chart.faces[nearest.triangleIndex], nearest.barycentric);
                 }
-                if (!projected.All(Finite) || ForwardUvReference.Area(projected[0], projected[1], projected[2]) == 0
-                    || !Covers(chart, projected))
+                bool hasArea = projected.All(Finite) && ForwardUvReference.Area(projected[0], projected[1], projected[2]) != 0;
+                if (!hasArea || !Covers(chart, projected))
                 {
                     var point = Uv(under, hit.barycentric);
                     if (!Finite(point)) { ++report.withoutSurface; return false; }
-                    projected = new[] {point, point, point};
-                    ++report.atPoint;
+                    var smaller = hasArea ? Shrunk(chart, projected, point) : null;
+                    if (smaller != null) { projected = smaller; ++report.shrunk; }
+                    else
+                    {
+                        projected = new[] {point, point, point};
+                        ++report.atPoint;
+                    }
                 }
                 uv = projected; shell = shellOf[under];
                 report.farthest = Mathf.Max(report.farthest, Mathf.Sqrt(hit.distSq));
                 ++report.placed;
                 if (away) ++report.facingAway;
                 return true;
+            }
+
+            /// <summary>
+            /// A face that does not lie on its chart whole, made smaller about the point under its
+            /// centre: half, a quarter, down to a 32nd, the first that lies on the chart. It keeps
+            /// an area and a shape on its own surface, inside the place the whole face would take,
+            /// so it meets no other face's. Null when none fits (the point is on the chart's border).
+            /// </summary>
+            static Vector2[] Shrunk(Chart chart, Vector2[] projected, Vector2 point)
+            {
+                for (float scale = .5f; scale >= 1f / 32f; scale *= .5f)
+                {
+                    var smaller = new Vector2[3];
+                    for (int k = 0; k < 3; ++k) smaller[k] = point + (projected[k] - point) * scale;
+                    if (ForwardUvReference.Area(smaller[0], smaller[1], smaller[2]) != 0 && Covers(chart, smaller)) return smaller;
+                }
+                return null;
             }
 
             /// <summary>

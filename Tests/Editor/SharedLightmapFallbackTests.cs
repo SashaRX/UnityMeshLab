@@ -67,6 +67,32 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         /// <summary>
+        /// A face across the gap of a concave chart is made smaller about the point under its
+        /// centre until it lies on the chart: it keeps an area on its own surface.
+        /// </summary>
+        [Test]
+        public void AFaceAcrossAChartsGapIsMadeSmallerNotAPoint()
+        {
+            // An L of three unit quads, (0..2)x(0..1) and (0..1)x(1..2), its UV2 the same shape scaled by .25.
+            var l = new[] {Vector3.zero, Vector3.right, new Vector3(2, 0), new Vector3(0, 1), new Vector3(1, 1), new Vector3(2, 1),
+                new Vector3(0, 2), new Vector3(1, 2)};
+            var flat = l.Select(p => new Vector2(p.x, p.y)).ToArray();
+            var surface = new SharedLightmapFallback.Surface(l, new[] {0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4, 3, 4, 7, 3, 7, 6},
+                flat.Select(p => p * .25f).ToArray(), flat);
+            var face = new[] {new Vector3(.5f, .5f), new Vector3(1.9f, .5f), new Vector3(.5f, 1.9f)};
+            var report = new SharedLightmapFallback.Report();
+            Assert.That(surface.Place(face, report, out var placed, out _), Is.True);
+            Assert.AreEqual((1, 0, 1), (report.placed, report.atPoint, report.shrunk));
+            // At a half and a quarter the missing corner (1, 1) is still inside; at an eighth it is not.
+            var centre = new Vector2(2.9f / 3, 2.9f / 3);
+            for (int k = 0; k < 3; ++k)
+            {
+                var expected = (centre + (new Vector2(face[k].x, face[k].y) - centre) / 8f) * .25f;
+                Assert.That(Vector2.Distance(expected, placed[k]), Is.LessThan(1e-4));
+            }
+        }
+
+        /// <summary>
         /// A face whose UV2 is a line, and one a ten-thousandth as wide as its 3D shape asks, are
         /// squashed; a face at a tenth of its size each way is small, not squashed, and a face
         /// with no 3D area is not looked at.
@@ -216,10 +242,11 @@ namespace SashaRX.UnityMeshLab.Tests
 
         /// <summary>
         /// On a concave chart a face with every corner on the chart can still span the gap where
-        /// another chart is packed; it takes the point under its centre instead.
+        /// another chart is packed; it is made smaller about the point under its centre until it
+        /// lies on the chart.
         /// </summary>
         [Test]
-        public void AFaceAcrossAConcaveChartsGapTakesThePointUnderItsCentre()
+        public void AFaceAcrossAConcaveChartsGapIsMadeSmallerAboutItsCentre()
         {
             Object.DestroyImmediate(source);
             // An L of three unit quads, (0..2)x(0..1) and (0..1)x(1..2), its UV2 the same shape scaled by .25.
@@ -232,17 +259,23 @@ namespace SashaRX.UnityMeshLab.Tests
             var report = new SharedLightmapFallback.Report();
             output = SharedLightmapFallback.Apply(source, target, new Vector2[3], new[] {-1, -1, -1}, report).mesh;
             Assert.NotNull(output);
-            Assert.AreEqual((1, 1), (report.placed, report.atPoint), "Its hypotenuse crosses the L's missing corner.");
-            var centre = new Vector2(2.9f / 3, 2.9f / 3) * .25f;
-            foreach (int i in output.triangles) Assert.That(Vector2.Distance(centre, output.uv2[i]), Is.LessThan(1e-4));
+            Assert.AreEqual((1, 0, 1), (report.placed, report.atPoint, report.shrunk), "Its hypotenuse crosses the L's missing corner.");
+            // At a half and a quarter the missing corner (1, 1) is still inside; at an eighth it is not.
+            var centre = new Vector2(2.9f / 3, 2.9f / 3);
+            for (int i = 0; i < 3; ++i)
+            {
+                var expected = (centre + ((Vector2)target.vertices[i] - centre) / 8f) * .25f;
+                Assert.That(output.uv2.Min(uv => Vector2.Distance(expected, uv)), Is.LessThan(1e-4));
+            }
         }
 
         /// <summary>
         /// A notch narrower than any fixed spacing of sample points still refuses the face: a
-        /// border edge of the chart enters its triangle.
+        /// border edge of the chart enters its triangle. The face is made smaller until the notch
+        /// is outside it.
         /// </summary>
         [Test]
-        public void AFaceOverANarrowNotchTakesThePointUnderItsCentre()
+        public void AFaceOverANarrowNotchIsMadeSmallerUntilItIsClearOfIt()
         {
             Object.DestroyImmediate(source);
             // A unit square chart in z = 0, its UV2 the same, with the cell (.12..18) x (.6..1) cut out.
@@ -263,9 +296,14 @@ namespace SashaRX.UnityMeshLab.Tests
             var report = new SharedLightmapFallback.Report();
             output = SharedLightmapFallback.Apply(source, target, new Vector2[3], new[] {-1, -1, -1}, report).mesh;
             Assert.NotNull(output);
-            Assert.AreEqual((1, 1), (report.placed, report.atPoint), "The notch's bottom edge lies inside the face.");
+            Assert.AreEqual((1, 0, 1), (report.placed, report.atPoint, report.shrunk), "The notch's bottom edge lies inside the face.");
+            // At a half the notch's bottom edge (y = .6, x .12 to .18) still enters it; at a quarter it does not.
             var centre = Vector2.one * (.94f / 3);
-            foreach (int i in output.triangles) Assert.That(Vector2.Distance(centre, output.uv2[i]), Is.LessThan(1e-4));
+            for (int i = 0; i < 3; ++i)
+            {
+                var expected = centre + ((Vector2)target.vertices[i] - centre) / 4f;
+                Assert.That(output.uv2.Min(uv => Vector2.Distance(expected, uv)), Is.LessThan(1e-4));
+            }
         }
 
         /// <summary>
