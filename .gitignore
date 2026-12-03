@@ -58,3 +58,13 @@ commitmsg.txt
 # Private chat attachments and Python bytecode
 .codex-remote-attachments/
 __pycache__/
+
+# Local compile-check copies of the package
+.compile-check-*/
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Structure proxy prototype: generated validation runs (large, reproducible)
+Tools~/StructureProxyPrototype/validation/
