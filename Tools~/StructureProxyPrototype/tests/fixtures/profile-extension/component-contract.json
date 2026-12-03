@@ -1,0 +1,6781 @@
+{
+  "schema": "structure-proxy.profile-component.v1",
+  "mode": "new-geometry-profile",
+  "inputs": {
+    "donor": {
+      "path": "donor.npz",
+      "sha256": "b287d2fa97b4e76e2e5225dbb0800b0e572806ab5d4a8ff24efc9d382ab68826"
+    },
+    "full_source": {
+      "path": "full-source.bin",
+      "sha256": "ceb0aa47d3ddb1d5b99c624061ee3fbc81d0d528b839e746f0bea3922f2c5fc4",
+      "format": "raw-indexed-mesh"
+    },
+    "original_archive": {
+      "path": "original-indexed-source-evidence.npz",
+      "sha256": "fe0bc6b6481f98a829fc20e55da5d93f71c3ff9e1a6d304a8aedc06074a59302"
+    }
+  },
+  "donor_content_sha256": "8cb7b64073246c798210a29f6282ef858d5a6294ae492600d72588927c2c530f",
+  "full_source_content_sha256": "8b6aca5dca14488afb6d38861c263b513949a7062e9386611fcf6c5ae9a2ec5b",
+  "component_source_face_ids": [
+    133032,
+    133041,
+    133042,
+    133043,
+    133044,
+    133045,
+    133046,
+    133047,
+    133048,
+    133049,
+    133050,
+    133051,
+    133052,
+    133053,
+    133054,
+    133055,
+    133056,
+    133057,
+    133058,
+    133059,
+    133060,
+    133061,
+    133062,
+    133063,
+    133064,
+    133065,
+    133066,
+    133067,
+    133068,
+    133069,
+    133070,
+    133071,
+    133072,
+    133073,
+    133074,
+    133075,
+    133076,
+    133077,
+    133078,
+    133079,
+    133080,
+    133081,
+    133082,
+    133083,
+    133084,
+    133085,
+    133086,
+    133087,
+    133088,
+    133089,
+    133090,
+    133091,
+    133092,
+    133093,
+    133094,
+    133095,
+    133096,
+    133097,
+    133098,
+    133099,
+    133100,
+    133101,
+    133102,
+    133103,
+    133104,
+    133233,
+    133234,
+    133235,
+    133236,
+    133237,
+    133238,
+    133239,
+    133240,
+    133241,
+    133242,
+    133243,
+    133244,
+    133245,
+    133246,
+    133247,
+    133248,
+    133249,
+    133250,
+    133251,
+    133252,
+    133253,
+    133254,
+    133255,
+    133256,
+    133257,
+    133258,
+    133259,
+    133260,
+    133261,
+    133262,
+    133263,
+    133264,
+    133265,
+    133266,
+    133267,
+    133268,
+    133269,
+    133270,
+    133271,
+    133272,
+    133273,
+    133274,
+    133275,
+    133276,
+    133277,
+    133278,
+    133279,
+    133280,
+    133281,
+    133282,
+    133283,
+    133284,
+    133285,
+    133286,
+    133287,
+    133288,
+    133289,
+    133290,
+    133291,
+    133292,
+    133293,
+    133294,
+    133295,
+    133296,
+    133297,
+    133298,
+    133299,
+    133300,
+    133301,
+    133302,
+    133303,
+    133304,
+    133305,
+    133306,
+    133307,
+    133308,
+    133309,
+    133310,
+    133311,
+    133312,
+    133313,
+    133314,
+    133315,
+    133316,
+    133317,
+    133318,
+    133319,
+    133320,
+    133321,
+    133322,
+    133323,
+    133324,
+    133325,
+    133326,
+    133327,
+    133328,
+    133329,
+    133330,
+    133331,
+    133332,
+    133333,
+    133334,
+    133335,
+    133336,
+    133337,
+    133338,
+    133339,
+    133340,
+    133341,
+    133342,
+    133343,
+    133344,
+    133345,
+    133346,
+    133347,
+    133348,
+    133349,
+    133350,
+    133351,
+    133352,
+    133353,
+    133354,
+    133355,
+    133356,
+    133357,
+    133358,
+    133359,
+    133360,
+    133361,
+    133362,
+    133363,
+    133364,
+    133365,
+    133366,
+    133367,
+    133368,
+    133369,
+    133370,
+    133371,
+    133372,
+    133373,
+    133374,
+    133375,
+    133376,
+    133377,
+    133378,
+    133379,
+    133380,
+    133381,
+    133382,
+    133383,
+    133384,
+    133385,
+    133386,
+    133387,
+    133388,
+    133389,
+    134780,
+    134781,
+    134782,
+    134783,
+    134784,
+    134785,
+    134786,
+    134787,
+    134788,
+    134789,
+    134790,
+    134791,
+    134792,
+    134793,
+    134794,
+    134795,
+    134796,
+    134797,
+    134798,
+    134799,
+    134800,
+    134801,
+    134802,
+    134803,
+    134804,
+    134805,
+    134806,
+    134807,
+    134808,
+    134809,
+    134810,
+    134811,
+    134812,
+    134813
+  ],
+  "axis": [
+    0.0,
+    1.0,
+    0.0
+  ],
+  "radial_hint": [
+    1.0,
+    0.0,
+    0.0
+  ],
+  "level_tolerance": 2e-06,
+  "geometry_tolerance": 1e-10,
+  "contact_origin": [
+    2.114076614379883,
+    10.364446312189102,
+    -1.6466131210327148
+  ],
+  "finite_contacts": [
+    {
+      "body_source_face": 133043,
+      "outside_source_face": 160251,
+      "endpoints": [
+        [
+          {
+            "numerator": "664661745655248627323315",
+            "denominator": "33558202791342310424576"
+          },
+          {
+            "numerator": "-60623586908615908290679145",
+            "denominator": "6443174935937723601518592"
+          },
+          {
+            "numerator": "1587230933993587052006017",
+            "denominator": "100674608374026931273728"
+          }
+        ],
+        [
+          {
+            "numerator": "2264771408699340507105929",
+            "denominator": "114318995980170080813056"
+          },
+          {
+            "numerator": "-68790836084928533903726005",
+            "denominator": "7316415742730885172035584"
+          },
+          {
+            "numerator": "3605880538158185350357557",
+            "denominator": "228637991960340161626112"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133043,
+      "outside_source_face": 160252,
+      "endpoints": [
+        [
+          {
+            "numerator": "2264771408699340507105929",
+            "denominator": "114318995980170080813056"
+          },
+          {
+            "numerator": "-68790836084928533903726005",
+            "denominator": "7316415742730885172035584"
+          },
+          {
+            "numerator": "3605880538158185350357557",
+            "denominator": "228637991960340161626112"
+          }
+        ],
+        [
+          {
+            "numerator": "1533737546152070873468783",
+            "denominator": "77411755760613722685440"
+          },
+          {
+            "numerator": "-46569915242497856234248387",
+            "denominator": "4954352368679278251868160"
+          },
+          {
+            "numerator": "2442037020109354166258999",
+            "denominator": "154823511521227445370880"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133044,
+      "outside_source_face": 160252,
+      "endpoints": [
+        [
+          {
+            "numerator": "1533737546152070873468783",
+            "denominator": "77411755760613722685440"
+          },
+          {
+            "numerator": "-46569915242497856234248387",
+            "denominator": "4954352368679278251868160"
+          },
+          {
+            "numerator": "2442037020109354166258999",
+            "denominator": "154823511521227445370880"
+          }
+        ],
+        [
+          {
+            "numerator": "114628527509265087177493",
+            "denominator": "5782979646023496368128"
+          },
+          {
+            "numerator": "-3474266022172678319928095",
+            "denominator": "370110697345503767560192"
+          },
+          {
+            "numerator": "182543901517815871506691",
+            "denominator": "11565959292046992736256"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133044,
+      "outside_source_face": 160253,
+      "endpoints": [
+        [
+          {
+            "numerator": "114628527509265087177493",
+            "denominator": "5782979646023496368128"
+          },
+          {
+            "numerator": "-3474266022172678319928095",
+            "denominator": "370110697345503767560192"
+          },
+          {
+            "numerator": "182543901517815871506691",
+            "denominator": "11565959292046992736256"
+          }
+        ],
+        [
+          {
+            "numerator": "165200258068017833425339",
+            "denominator": "8320538608424515928064"
+          },
+          {
+            "numerator": "-313595085",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "526292698433016629212871",
+            "denominator": "33282154433698063712256"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133050,
+      "outside_source_face": 160225,
+      "endpoints": [
+        [
+          {
+            "numerator": "1314778297946520077352407",
+            "denominator": "65380464802325751922688"
+          },
+          {
+            "numerator": "-315712367",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2159869075570358999630579",
+            "denominator": "130760929604651503845376"
+          }
+        ],
+        [
+          {
+            "numerator": "11197784372585863732507",
+            "denominator": "556825578266196312064"
+          },
+          {
+            "numerator": "-1339761194942377567149751",
+            "denominator": "142547348036146255888384"
+          },
+          {
+            "numerator": "73531830405481769449075",
+            "denominator": "4454604626129570496512"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133051,
+      "outside_source_face": 160225,
+      "endpoints": [
+        [
+          {
+            "numerator": "11197784372585863732507",
+            "denominator": "556825578266196312064"
+          },
+          {
+            "numerator": "-1339761194942377567149751",
+            "denominator": "142547348036146255888384"
+          },
+          {
+            "numerator": "73531830405481769449075",
+            "denominator": "4454604626129570496512"
+          }
+        ],
+        [
+          {
+            "numerator": "2052925109771992100337313",
+            "denominator": "102073426559725322371072"
+          },
+          {
+            "numerator": "-313595085",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "419715476403648000575223",
+            "denominator": "25518356639931330592768"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133057,
+      "outside_source_face": 148882,
+      "endpoints": [
+        [
+          {
+            "numerator": "6222541371315",
+            "denominator": "306476744704"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "9639334929799",
+            "denominator": "612953489408"
+          }
+        ],
+        [
+          {
+            "numerator": "2672247",
+            "denominator": "131072"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "16522073",
+            "denominator": "1048576"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133058,
+      "outside_source_face": 148881,
+      "endpoints": [
+        [
+          {
+            "numerator": "10523651",
+            "denominator": "524288"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "8200859",
+            "denominator": "524288"
+          }
+        ],
+        [
+          {
+            "numerator": "3254774774091373045",
+            "denominator": "161694086944784384"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "5065106827795131579",
+            "denominator": "323388173889568768"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133058,
+      "outside_source_face": 148882,
+      "endpoints": [
+        [
+          {
+            "numerator": "3254774774091373045",
+            "denominator": "161694086944784384"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "5065106827795131579",
+            "denominator": "323388173889568768"
+          }
+        ],
+        [
+          {
+            "numerator": "6222541371315",
+            "denominator": "306476744704"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "9639334929799",
+            "denominator": "612953489408"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133061,
+      "outside_source_face": 160253,
+      "endpoints": [
+        [
+          {
+            "numerator": "165200258068017833425339",
+            "denominator": "8320538608424515928064"
+          },
+          {
+            "numerator": "-313595085",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "526292698433016629212871",
+            "denominator": "33282154433698063712256"
+          }
+        ],
+        [
+          {
+            "numerator": "109871497308986508394649",
+            "denominator": "5532463297676890275840"
+          },
+          {
+            "numerator": "-313595085",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "700080694583219913906149",
+            "denominator": "44259706381415122206720"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133062,
+      "outside_source_face": 160253,
+      "endpoints": [
+        [
+          {
+            "numerator": "109871497308986508394649",
+            "denominator": "5532463297676890275840"
+          },
+          {
+            "numerator": "-313595085",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "700080694583219913906149",
+            "denominator": "44259706381415122206720"
+          }
+        ],
+        [
+          {
+            "numerator": "79842221708475",
+            "denominator": "4019944423424"
+          },
+          {
+            "numerator": "-313595085",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "15898375663729",
+            "denominator": "1004986105856"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133062,
+      "outside_source_face": 160254,
+      "endpoints": [
+        [
+          {
+            "numerator": "79842221708475",
+            "denominator": "4019944423424"
+          },
+          {
+            "numerator": "-313595085",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "15898375663729",
+            "denominator": "1004986105856"
+          }
+        ],
+        [
+          {
+            "numerator": "233394853840767625561591",
+            "denominator": "11736947732909316898816"
+          },
+          {
+            "numerator": "-313595085",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "8552821922348966317313025",
+            "denominator": "539899595713828577345536"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133069,
+      "outside_source_face": 160225,
+      "endpoints": [
+        [
+          {
+            "numerator": "1787151210615440832802047",
+            "denominator": "88858684182209916043264"
+          },
+          {
+            "numerator": "-313595085",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "730714648942881524818991",
+            "denominator": "44429342091104958021632"
+          }
+        ],
+        [
+          {
+            "numerator": "909906923405681907764253",
+            "denominator": "45236447816934362710016"
+          },
+          {
+            "numerator": "-313595085",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "371021863506016051492519",
+            "denominator": "22618223908467181355008"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133070,
+      "outside_source_face": 160225,
+      "endpoints": [
+        [
+          {
+            "numerator": "2052925109771992100337313",
+            "denominator": "102073426559725322371072"
+          },
+          {
+            "numerator": "-313595085",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "419715476403648000575223",
+            "denominator": "25518356639931330592768"
+          }
+        ],
+        [
+          {
+            "numerator": "1787151210615440832802047",
+            "denominator": "88858684182209916043264"
+          },
+          {
+            "numerator": "-313595085",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "730714648942881524818991",
+            "denominator": "44429342091104958021632"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133075,
+      "outside_source_face": 148882,
+      "endpoints": [
+        [
+          {
+            "numerator": "897171224431",
+            "denominator": "43782373376"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "5597019546617",
+            "denominator": "350258987008"
+          }
+        ],
+        [
+          {
+            "numerator": "2690837",
+            "denominator": "131072"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "16840997",
+            "denominator": "1048576"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133076,
+      "outside_source_face": 148882,
+      "endpoints": [
+        [
+          {
+            "numerator": "2672247",
+            "denominator": "131072"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "16522073",
+            "denominator": "1048576"
+          }
+        ],
+        [
+          {
+            "numerator": "897171224431",
+            "denominator": "43782373376"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "5597019546617",
+            "denominator": "350258987008"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133077,
+      "outside_source_face": 148881,
+      "endpoints": [
+        [
+          {
+            "numerator": "2620495036224830669",
+            "denominator": "130995392254312448"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "4106314580363161635",
+            "denominator": "261990784508624896"
+          }
+        ],
+        [
+          {
+            "numerator": "10523651",
+            "denominator": "524288"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "8200859",
+            "denominator": "524288"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133077,
+      "outside_source_face": 148882,
+      "endpoints": [
+        [
+          {
+            "numerator": "8169081891409",
+            "denominator": "408635834368"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "6407305984615",
+            "denominator": "408635834368"
+          }
+        ],
+        [
+          {
+            "numerator": "2620495036224830669",
+            "denominator": "130995392254312448"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "4106314580363161635",
+            "denominator": "261990784508624896"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133077,
+      "outside_source_face": 160251,
+      "endpoints": [
+        [
+          {
+            "numerator": "664661745655248627323315",
+            "denominator": "33558202791342310424576"
+          },
+          {
+            "numerator": "-60623586908615908290679145",
+            "denominator": "6443174935937723601518592"
+          },
+          {
+            "numerator": "1587230933993587052006017",
+            "denominator": "100674608374026931273728"
+          }
+        ],
+        [
+          {
+            "numerator": "650611203997195521640123",
+            "denominator": "32847435129268862451712"
+          },
+          {
+            "numerator": "-19817368592470158596169147",
+            "denominator": "2102235848273207196909568"
+          },
+          {
+            "numerator": "1553575250501169051114997",
+            "denominator": "98542305387806587355136"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133078,
+      "outside_source_face": 148882,
+      "endpoints": [
+        [
+          {
+            "numerator": "10364189",
+            "denominator": "524288"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "16550435",
+            "denominator": "1048576"
+          }
+        ],
+        [
+          {
+            "numerator": "8169081891409",
+            "denominator": "408635834368"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "6407305984615",
+            "denominator": "408635834368"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133078,
+      "outside_source_face": 160251,
+      "endpoints": [
+        [
+          {
+            "numerator": "650611203997195521640123",
+            "denominator": "32847435129268862451712"
+          },
+          {
+            "numerator": "-19817368592470158596169147",
+            "denominator": "2102235848273207196909568"
+          },
+          {
+            "numerator": "1553575250501169051114997",
+            "denominator": "98542305387806587355136"
+          }
+        ],
+        [
+          {
+            "numerator": "1291976816953721315",
+            "denominator": "65217940612972544"
+          },
+          {
+            "numerator": "-118875856592479045315",
+            "denominator": "12521844597690728448"
+          },
+          {
+            "numerator": "2056208094008081777",
+            "denominator": "130435881225945088"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133078,
+      "outside_source_face": 160256,
+      "endpoints": [
+        [
+          {
+            "numerator": "1291976816953721315",
+            "denominator": "65217940612972544"
+          },
+          {
+            "numerator": "-118875856592479045315",
+            "denominator": "12521844597690728448"
+          },
+          {
+            "numerator": "2056208094008081777",
+            "denominator": "130435881225945088"
+          }
+        ],
+        [
+          {
+            "numerator": "248630521229450683",
+            "denominator": "12550257908383744"
+          },
+          {
+            "numerator": "-7660405964976489513",
+            "denominator": "803216506136559616"
+          },
+          {
+            "numerator": "1187040664522774067",
+            "denominator": "75301547450302464"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133079,
+      "outside_source_face": 148882,
+      "endpoints": [
+        [
+          {
+            "numerator": "1861256054473",
+            "denominator": "94300536832"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1496349731083",
+            "denominator": "94300536832"
+          }
+        ],
+        [
+          {
+            "numerator": "10364189",
+            "denominator": "524288"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "16550435",
+            "denominator": "1048576"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133080,
+      "outside_source_face": 148882,
+      "endpoints": [
+        [
+          {
+            "numerator": "2576003",
+            "denominator": "131072"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "16881109",
+            "denominator": "1048576"
+          }
+        ],
+        [
+          {
+            "numerator": "1861256054473",
+            "denominator": "94300536832"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1496349731083",
+            "denominator": "94300536832"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133081,
+      "outside_source_face": 148882,
+      "endpoints": [
+        [
+          {
+            "numerator": "2576003",
+            "denominator": "131072"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "16881109",
+            "denominator": "1048576"
+          }
+        ],
+        [
+          {
+            "numerator": "12069784156893",
+            "denominator": "612953489408"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "9917738654581",
+            "denominator": "612953489408"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133082,
+      "outside_source_face": 148882,
+      "endpoints": [
+        [
+          {
+            "numerator": "12069784156893",
+            "denominator": "612953489408"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "9917738654581",
+            "denominator": "612953489408"
+          }
+        ],
+        [
+          {
+            "numerator": "10378369",
+            "denominator": "524288"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "17200035",
+            "denominator": "1048576"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133083,
+      "outside_source_face": 148882,
+      "endpoints": [
+        [
+          {
+            "numerator": "10378369",
+            "denominator": "524288"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "17200035",
+            "denominator": "1048576"
+          }
+        ],
+        [
+          {
+            "numerator": "12185101238445",
+            "denominator": "612953489408"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2518298293571",
+            "denominator": "153238372352"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133083,
+      "outside_source_face": 160225,
+      "endpoints": [
+        [
+          {
+            "numerator": "1314778297946520077352407",
+            "denominator": "65380464802325751922688"
+          },
+          {
+            "numerator": "-315712367",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2159869075570358999630579",
+            "denominator": "130760929604651503845376"
+          }
+        ],
+        [
+          {
+            "numerator": "1323501664067835710677711",
+            "denominator": "65814236018728440954880"
+          },
+          {
+            "numerator": "-3048708161208080321178871",
+            "denominator": "324008546553740017008640"
+          },
+          {
+            "numerator": "2174199151926560529112423",
+            "denominator": "131628472037456881909760"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133084,
+      "outside_source_face": 148882,
+      "endpoints": [
+        [
+          {
+            "numerator": "12185101238445",
+            "denominator": "612953489408"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2518298293571",
+            "denominator": "153238372352"
+          }
+        ],
+        [
+          {
+            "numerator": "5271853",
+            "denominator": "262144"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "17320391",
+            "denominator": "1048576"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133084,
+      "outside_source_face": 160225,
+      "endpoints": [
+        [
+          {
+            "numerator": "1323501664067835710677711",
+            "denominator": "65814236018728440954880"
+          },
+          {
+            "numerator": "-3048708161208080321178871",
+            "denominator": "324008546553740017008640"
+          },
+          {
+            "numerator": "2174199151926560529112423",
+            "denominator": "131628472037456881909760"
+          }
+        ],
+        [
+          {
+            "numerator": "5271853",
+            "denominator": "262144"
+          },
+          {
+            "numerator": "-224801818708363391",
+            "denominator": "23745597399891968"
+          },
+          {
+            "numerator": "17320391",
+            "denominator": "1048576"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133085,
+      "outside_source_face": 148882,
+      "endpoints": [
+        [
+          {
+            "numerator": "5271853",
+            "denominator": "262144"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "17320391",
+            "denominator": "1048576"
+          }
+        ],
+        [
+          {
+            "numerator": "12376561763795",
+            "denominator": "612953227264"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "40406275970401",
+            "denominator": "2451812909056"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133085,
+      "outside_source_face": 160225,
+      "endpoints": [
+        [
+          {
+            "numerator": "5271853",
+            "denominator": "262144"
+          },
+          {
+            "numerator": "-224801818708363391",
+            "denominator": "23745597399891968"
+          },
+          {
+            "numerator": "17320391",
+            "denominator": "1048576"
+          }
+        ],
+        [
+          {
+            "numerator": "4596509599499953",
+            "denominator": "228548920344576"
+          },
+          {
+            "numerator": "-186113281068905427",
+            "denominator": "19502841202737152"
+          },
+          {
+            "numerator": "2323106056680541",
+            "denominator": "140645489442816"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133086,
+      "outside_source_face": 148882,
+      "endpoints": [
+        [
+          {
+            "numerator": "12376561763795",
+            "denominator": "612953227264"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "40406275970401",
+            "denominator": "2451812909056"
+          }
+        ],
+        [
+          {
+            "numerator": "1046528241",
+            "denominator": "51642368"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "3397245027",
+            "denominator": "206569472"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133086,
+      "outside_source_face": 148900,
+      "endpoints": [
+        [
+          {
+            "numerator": "1046528241",
+            "denominator": "51642368"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "3397245027",
+            "denominator": "206569472"
+          }
+        ],
+        [
+          {
+            "numerator": "5351585",
+            "denominator": "262144"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "17171671",
+            "denominator": "1048576"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133087,
+      "outside_source_face": 148900,
+      "endpoints": [
+        [
+          {
+            "numerator": "5351585",
+            "denominator": "262144"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "17171671",
+            "denominator": "1048576"
+          }
+        ],
+        [
+          {
+            "numerator": "964001726351",
+            "denominator": "47150268416"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1536346705709",
+            "denominator": "94300536832"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133088,
+      "outside_source_face": 148882,
+      "endpoints": [
+        [
+          {
+            "numerator": "188009392157",
+            "denominator": "9188933632"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "597299729131",
+            "denominator": "36755734528"
+          }
+        ],
+        [
+          {
+            "numerator": "2690837",
+            "denominator": "131072"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "16840997",
+            "denominator": "1048576"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133088,
+      "outside_source_face": 148900,
+      "endpoints": [
+        [
+          {
+            "numerator": "964001726351",
+            "denominator": "47150268416"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1536346705709",
+            "denominator": "94300536832"
+          }
+        ],
+        [
+          {
+            "numerator": "188009392157",
+            "denominator": "9188933632"
+          },
+          {
+            "numerator": "-319140859",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "597299729131",
+            "denominator": "36755734528"
+          }
+        ]
+      ],
+      "group_provenance": "148876"
+    },
+    {
+      "body_source_face": 133089,
+      "outside_source_face": 1339,
+      "endpoints": [
+        [
+          {
+            "numerator": "494736300810408711239",
+            "denominator": "24744615219790086144"
+          },
+          {
+            "numerator": "-180061125",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "19511169056911973611763",
+            "denominator": "1237230760989504307200"
+          }
+        ],
+        [
+          {
+            "numerator": "192155976146814720589273",
+            "denominator": "9609819328597386067968"
+          },
+          {
+            "numerator": "-3291964452173485745643077",
+            "denominator": "615028437030232708349952"
+          },
+          {
+            "numerator": "151473435519933355519861",
+            "denominator": "9609819328597386067968"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133089,
+      "outside_source_face": 1340,
+      "endpoints": [
+        [
+          {
+            "numerator": "2090471935457869630157",
+            "denominator": "104807684575246745600"
+          },
+          {
+            "numerator": "-182717765",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "13291383648595197877239",
+            "denominator": "838461476601973964800"
+          }
+        ],
+        [
+          {
+            "numerator": "24156056738336843133559",
+            "denominator": "1210797678954065428480"
+          },
+          {
+            "numerator": "-84272703550927259200529",
+            "denominator": "15498210290612037484544"
+          },
+          {
+            "numerator": "3836772108029789441169",
+            "denominator": "242159535790813085696"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133089,
+      "outside_source_face": 1372,
+      "endpoints": [
+        [
+          {
+            "numerator": "192155976146814720589273",
+            "denominator": "9609819328597386067968"
+          },
+          {
+            "numerator": "-3291964452173485745643077",
+            "denominator": "615028437030232708349952"
+          },
+          {
+            "numerator": "151473435519933355519861",
+            "denominator": "9609819328597386067968"
+          }
+        ],
+        [
+          {
+            "numerator": "294187507188366785657543",
+            "denominator": "14711510713890243084288"
+          },
+          {
+            "numerator": "-179316357",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "231818133721570310191633",
+            "denominator": "14711510713890243084288"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133089,
+      "outside_source_face": 1373,
+      "endpoints": [
+        [
+          {
+            "numerator": "24156056738336843133559",
+            "denominator": "1210797678954065428480"
+          },
+          {
+            "numerator": "-84272703550927259200529",
+            "denominator": "15498210290612037484544"
+          },
+          {
+            "numerator": "3836772108029789441169",
+            "denominator": "242159535790813085696"
+          }
+        ],
+        [
+          {
+            "numerator": "494736300810408711239",
+            "denominator": "24744615219790086144"
+          },
+          {
+            "numerator": "-180061125",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "19511169056911973611763",
+            "denominator": "1237230760989504307200"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133089,
+      "outside_source_face": 1374,
+      "endpoints": [
+        [
+          {
+            "numerator": "2090471935457869630157",
+            "denominator": "104807684575246745600"
+          },
+          {
+            "numerator": "-182717765",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "13291383648595197877239",
+            "denominator": "838461476601973964800"
+          }
+        ],
+        [
+          {
+            "numerator": "1241704727647538131",
+            "denominator": "62253653931065344"
+          },
+          {
+            "numerator": "-21697942859985200341",
+            "denominator": "3984233851588182016"
+          },
+          {
+            "numerator": "986858248551374835",
+            "denominator": "62253653931065344"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133089,
+      "outside_source_face": 133214,
+      "endpoints": [
+        [
+          {
+            "numerator": "2223110189872997016371",
+            "denominator": "111177165817417564160"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "43874032973838541755",
+            "denominator": "2779429145435439104"
+          }
+        ],
+        [
+          {
+            "numerator": "1322786180177",
+            "denominator": "65892515840"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2069306183217",
+            "denominator": "131785031680"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133089,
+      "outside_source_face": 133215,
+      "endpoints": [
+        [
+          {
+            "numerator": "327802856901165524771",
+            "denominator": "16413466079102238720"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1038062379466859397337",
+            "denominator": "65653864316408954880"
+          }
+        ],
+        [
+          {
+            "numerator": "2223110189872997016371",
+            "denominator": "111177165817417564160"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "43874032973838541755",
+            "denominator": "2779429145435439104"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133089,
+      "outside_source_face": 133216,
+      "endpoints": [
+        [
+          {
+            "numerator": "262546287337",
+            "denominator": "13178503168"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2090520711549",
+            "denominator": "131785031680"
+          }
+        ],
+        [
+          {
+            "numerator": "327802856901165524771",
+            "denominator": "16413466079102238720"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1038062379466859397337",
+            "denominator": "65653864316408954880"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133090,
+      "outside_source_face": 1341,
+      "endpoints": [
+        [
+          {
+            "numerator": "6884282754008482611137",
+            "denominator": "345147589693150330880"
+          },
+          {
+            "numerator": "-1506190454745894018685",
+            "denominator": "276118071754520264704"
+          },
+          {
+            "numerator": "683919909068948058531",
+            "denominator": "43143448711643791360"
+          }
+        ],
+        [
+          {
+            "numerator": "39007949971801022268643",
+            "denominator": "1955670005629761617920"
+          },
+          {
+            "numerator": "-186052165",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "7750515794846035545193",
+            "denominator": "488917501407440404480"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133090,
+      "outside_source_face": 1342,
+      "endpoints": [
+        [
+          {
+            "numerator": "129226655660216064363",
+            "denominator": "6496232552550891520"
+          },
+          {
+            "numerator": "-186052165",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "979858688896111511893",
+            "denominator": "61714209249233469440"
+          }
+        ],
+        [
+          {
+            "numerator": "420805021753863992887",
+            "denominator": "21148558827852922880"
+          },
+          {
+            "numerator": "-186052165",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "46499125909183416260517",
+            "denominator": "2929075397657629818880"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133090,
+      "outside_source_face": 1374,
+      "endpoints": [
+        [
+          {
+            "numerator": "1241704727647538131",
+            "denominator": "62253653931065344"
+          },
+          {
+            "numerator": "-21697942859985200341",
+            "denominator": "3984233851588182016"
+          },
+          {
+            "numerator": "986858248551374835",
+            "denominator": "62253653931065344"
+          }
+        ],
+        [
+          {
+            "numerator": "6884282754008482611137",
+            "denominator": "345147589693150330880"
+          },
+          {
+            "numerator": "-1506190454745894018685",
+            "denominator": "276118071754520264704"
+          },
+          {
+            "numerator": "683919909068948058531",
+            "denominator": "43143448711643791360"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133090,
+      "outside_source_face": 1375,
+      "endpoints": [
+        [
+          {
+            "numerator": "420805021753863992887",
+            "denominator": "21148558827852922880"
+          },
+          {
+            "numerator": "-186052165",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "46499125909183416260517",
+            "denominator": "2929075397657629818880"
+          }
+        ],
+        [
+          {
+            "numerator": "39007949971801022268643",
+            "denominator": "1955670005629761617920"
+          },
+          {
+            "numerator": "-186052165",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "7750515794846035545193",
+            "denominator": "488917501407440404480"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133090,
+      "outside_source_face": 133216,
+      "endpoints": [
+        [
+          {
+            "numerator": "261956262933",
+            "denominator": "13178503168"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1046636019029",
+            "denominator": "65892515840"
+          }
+        ],
+        [
+          {
+            "numerator": "262546287337",
+            "denominator": "13178503168"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2090520711549",
+            "denominator": "131785031680"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133090,
+      "outside_source_face": 160264,
+      "endpoints": [
+        [
+          {
+            "numerator": "8973081569924375062391",
+            "denominator": "450997402571240570880"
+          },
+          {
+            "numerator": "-189370757",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1145604638309225232197419",
+            "denominator": "72159584411398491340800"
+          }
+        ],
+        [
+          {
+            "numerator": "130585383889079822259349",
+            "denominator": "6563360023019145658368"
+          },
+          {
+            "numerator": "-392884282265573096497147",
+            "denominator": "70009173578870887022592"
+          },
+          {
+            "numerator": "208398271596138630678247",
+            "denominator": "13126720046038291316736"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133090,
+      "outside_source_face": 160266,
+      "endpoints": [
+        [
+          {
+            "numerator": "130585383889079822259349",
+            "denominator": "6563360023019145658368"
+          },
+          {
+            "numerator": "-392884282265573096497147",
+            "denominator": "70009173578870887022592"
+          },
+          {
+            "numerator": "208398271596138630678247",
+            "denominator": "13126720046038291316736"
+          }
+        ],
+        [
+          {
+            "numerator": "8090486841760198921633",
+            "denominator": "406635360872465694720"
+          },
+          {
+            "numerator": "-9699031937385733842945",
+            "denominator": "1734977539722520297472"
+          },
+          {
+            "numerator": "51645287795904496164499",
+            "denominator": "3253082886979725557760"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133090,
+      "outside_source_face": 160267,
+      "endpoints": [
+        [
+          {
+            "numerator": "8090486841760198921633",
+            "denominator": "406635360872465694720"
+          },
+          {
+            "numerator": "-9699031937385733842945",
+            "denominator": "1734977539722520297472"
+          },
+          {
+            "numerator": "51645287795904496164499",
+            "denominator": "3253082886979725557760"
+          }
+        ],
+        [
+          {
+            "numerator": "19745870052406968138843",
+            "denominator": "992442983018071064576"
+          },
+          {
+            "numerator": "-354333973030991808625849",
+            "denominator": "63516350913156548132864"
+          },
+          {
+            "numerator": "63023069247893463123721",
+            "denominator": "3969771932072284258304"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133090,
+      "outside_source_face": 160268,
+      "endpoints": [
+        [
+          {
+            "numerator": "19745870052406968138843",
+            "denominator": "992442983018071064576"
+          },
+          {
+            "numerator": "-354333973030991808625849",
+            "denominator": "63516350913156548132864"
+          },
+          {
+            "numerator": "63023069247893463123721",
+            "denominator": "3969771932072284258304"
+          }
+        ],
+        [
+          {
+            "numerator": "216048309023165644318503",
+            "denominator": "10858744013043826425856"
+          },
+          {
+            "numerator": "-1937415995361842858662347",
+            "denominator": "347479808417402445627392"
+          },
+          {
+            "numerator": "344780761978973015830449",
+            "denominator": "21717488026087652851712"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133090,
+      "outside_source_face": 160269,
+      "endpoints": [
+        [
+          {
+            "numerator": "216048309023165644318503",
+            "denominator": "10858744013043826425856"
+          },
+          {
+            "numerator": "-1937415995361842858662347",
+            "denominator": "347479808417402445627392"
+          },
+          {
+            "numerator": "344780761978973015830449",
+            "denominator": "21717488026087652851712"
+          }
+        ],
+        [
+          {
+            "numerator": "87906448927778498207425",
+            "denominator": "4418178788464489660416"
+          },
+          {
+            "numerator": "-392138696401670696865841",
+            "denominator": "70690860615431834566656"
+          },
+          {
+            "numerator": "23380280275423241732495",
+            "denominator": "1472726262821496553472"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133091,
+      "outside_source_face": 133216,
+      "endpoints": [
+        [
+          {
+            "numerator": "1308667970117",
+            "denominator": "65892515840"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2099389743591",
+            "denominator": "131785031680"
+          }
+        ],
+        [
+          {
+            "numerator": "261956262933",
+            "denominator": "13178503168"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1046636019029",
+            "denominator": "65892515840"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133092,
+      "outside_source_face": 133216,
+      "endpoints": [
+        [
+          {
+            "numerator": "3902450937737843867053",
+            "denominator": "196962517536536002560"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2098835079075352275373",
+            "denominator": "131308345024357335040"
+          }
+        ],
+        [
+          {
+            "numerator": "1308667970117",
+            "denominator": "65892515840"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2099389743591",
+            "denominator": "131785031680"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133092,
+      "outside_source_face": 133218,
+      "endpoints": [
+        [
+          {
+            "numerator": "110007787725639947419",
+            "denominator": "5558888606781931520"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "222504316069808736141",
+            "denominator": "13897221516954828800"
+          }
+        ],
+        [
+          {
+            "numerator": "3902450937737843867053",
+            "denominator": "196962517536536002560"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2098835079075352275373",
+            "denominator": "131308345024357335040"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133092,
+      "outside_source_face": 133219,
+      "endpoints": [
+        [
+          {
+            "numerator": "649488687331",
+            "denominator": "32946257920"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1060635865089",
+            "denominator": "65892515840"
+          }
+        ],
+        [
+          {
+            "numerator": "110007787725639947419",
+            "denominator": "5558888606781931520"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "222504316069808736141",
+            "denominator": "13897221516954828800"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133093,
+      "outside_source_face": 133218,
+      "endpoints": [
+        [
+          {
+            "numerator": "440188507499822233809",
+            "denominator": "22235433163483512832"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1438655457562273540241",
+            "denominator": "88941732653934051328"
+          }
+        ],
+        [
+          {
+            "numerator": "3124763248786258985659",
+            "denominator": "157571063703595384832"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "5107693295150545748083",
+            "denominator": "315142127407190769664"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133093,
+      "outside_source_face": 133219,
+      "endpoints": [
+        [
+          {
+            "numerator": "649488687331",
+            "denominator": "32946257920"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1060635865089",
+            "denominator": "65892515840"
+          }
+        ],
+        [
+          {
+            "numerator": "440188507499822233809",
+            "denominator": "22235433163483512832"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1438655457562273540241",
+            "denominator": "88941732653934051328"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133093,
+      "outside_source_face": 133221,
+      "endpoints": [
+        [
+          {
+            "numerator": "3124763248786258985659",
+            "denominator": "157571063703595384832"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "5107693295150545748083",
+            "denominator": "315142127407190769664"
+          }
+        ],
+        [
+          {
+            "numerator": "327396159707",
+            "denominator": "16473128960"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1070690608581",
+            "denominator": "65892515840"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133094,
+      "outside_source_face": 133221,
+      "endpoints": [
+        [
+          {
+            "numerator": "327396159707",
+            "denominator": "16473128960"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1070690608581",
+            "denominator": "65892515840"
+          }
+        ],
+        [
+          {
+            "numerator": "1310960288069",
+            "denominator": "65892515840"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2147281601337",
+            "denominator": "131785031680"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133095,
+      "outside_source_face": 133221,
+      "endpoints": [
+        [
+          {
+            "numerator": "1310960288069",
+            "denominator": "65892515840"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2147281601337",
+            "denominator": "131785031680"
+          }
+        ],
+        [
+          {
+            "numerator": "657009563411",
+            "denominator": "32946257920"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2149508290433",
+            "denominator": "131785031680"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133096,
+      "outside_source_face": 1331,
+      "endpoints": [
+        [
+          {
+            "numerator": "480135742723125435298495",
+            "denominator": "23909853687712936624128"
+          },
+          {
+            "numerator": "-8484802404027696652342457",
+            "denominator": "1530230636013627943944192"
+          },
+          {
+            "numerator": "130587694021791410378661",
+            "denominator": "7969951229237645541376"
+          }
+        ],
+        [
+          {
+            "numerator": "476614063215036278891351",
+            "denominator": "23728017092270631682048"
+          },
+          {
+            "numerator": "-8420274716462331877516057",
+            "denominator": "1518593093905320427651072"
+          },
+          {
+            "numerator": "29915280913673399511059",
+            "denominator": "1825232084020817821696"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133096,
+      "outside_source_face": 1364,
+      "endpoints": [
+        [
+          {
+            "numerator": "476614063215036278891351",
+            "denominator": "23728017092270631682048"
+          },
+          {
+            "numerator": "-8420274716462331877516057",
+            "denominator": "1518593093905320427651072"
+          },
+          {
+            "numerator": "29915280913673399511059",
+            "denominator": "1825232084020817821696"
+          }
+        ],
+        [
+          {
+            "numerator": "9416225819295690220739",
+            "denominator": "468336791413531574272"
+          },
+          {
+            "numerator": "-2659151453584644411988003",
+            "denominator": "479576874407456332054528"
+          },
+          {
+            "numerator": "61471207521260372634217",
+            "denominator": "3746694331308252594176"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133096,
+      "outside_source_face": 133221,
+      "endpoints": [
+        [
+          {
+            "numerator": "657009563411",
+            "denominator": "32946257920"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2149508290433",
+            "denominator": "131785031680"
+          }
+        ],
+        [
+          {
+            "numerator": "12605095235064805557703",
+            "denominator": "630288847957626191872"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "5156158943349671590753",
+            "denominator": "315144423978813095936"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133096,
+      "outside_source_face": 133226,
+      "endpoints": [
+        [
+          {
+            "numerator": "12605095235064805557703",
+            "denominator": "630288847957626191872"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "5156158943349671590753",
+            "denominator": "315144423978813095936"
+          }
+        ],
+        [
+          {
+            "numerator": "7127674327101262404089",
+            "denominator": "355771981092576296960"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "11664108477719324973521",
+            "denominator": "711543962185152593920"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133096,
+      "outside_source_face": 133227,
+      "endpoints": [
+        [
+          {
+            "numerator": "7127674327101262404089",
+            "denominator": "355771981092576296960"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "11664108477719324973521",
+            "denominator": "711543962185152593920"
+          }
+        ],
+        [
+          {
+            "numerator": "1324960071289",
+            "denominator": "65892515840"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "542222394749",
+            "denominator": "32946257920"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133097,
+      "outside_source_face": 1328,
+      "endpoints": [
+        [
+          {
+            "numerator": "514786329233937791031821",
+            "denominator": "25445247451630823538688"
+          },
+          {
+            "numerator": "-8738899087279536494354557",
+            "denominator": "1628495836904372706476032"
+          },
+          {
+            "numerator": "415916525031950643514667",
+            "denominator": "25445247451630823538688"
+          }
+        ],
+        [
+          {
+            "numerator": "130473343402547716374635",
+            "denominator": "6447229396432425844736"
+          },
+          {
+            "numerator": "-59714512622859037214267",
+            "denominator": "11151964361396628488192"
+          },
+          {
+            "numerator": "210745355500985315224049",
+            "denominator": "12894458792864851689472"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133097,
+      "outside_source_face": 1329,
+      "endpoints": [
+        [
+          {
+            "numerator": "499526060482640944714061",
+            "denominator": "24809091268239216345088"
+          },
+          {
+            "numerator": "-8646129141617229222104157",
+            "denominator": "1587781841167309846085632"
+          },
+          {
+            "numerator": "407257192960951359599693",
+            "denominator": "24809091268239216345088"
+          }
+        ],
+        [
+          {
+            "numerator": "172785383228346514691071",
+            "denominator": "8576727157209713606656"
+          },
+          {
+            "numerator": "-8952191252686765114017877",
+            "denominator": "1646731614184265012477952"
+          },
+          {
+            "numerator": "140723586173805846932511",
+            "denominator": "8576727157209713606656"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133097,
+      "outside_source_face": 1330,
+      "endpoints": [
+        [
+          {
+            "numerator": "492493507362253356856061",
+            "denominator": "24457060241096416165888"
+          },
+          {
+            "numerator": "-8662470223626926058705357",
+            "denominator": "1565251855430170634616832"
+          },
+          {
+            "numerator": "400554450372870241015493",
+            "denominator": "24457060241096416165888"
+          }
+        ],
+        [
+          {
+            "numerator": "499589071651523675083661",
+            "denominator": "24809091268239216345088"
+          },
+          {
+            "numerator": "-8803911559472149435224157",
+            "denominator": "1587781841167309846085632"
+          },
+          {
+            "numerator": "406208617723523592992693",
+            "denominator": "24809091268239216345088"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133097,
+      "outside_source_face": 1361,
+      "endpoints": [
+        [
+          {
+            "numerator": "130473343402547716374635",
+            "denominator": "6447229396432425844736"
+          },
+          {
+            "numerator": "-59714512622859037214267",
+            "denominator": "11151964361396628488192"
+          },
+          {
+            "numerator": "210745355500985315224049",
+            "denominator": "12894458792864851689472"
+          }
+        ],
+        [
+          {
+            "numerator": "71402098754284835652681",
+            "denominator": "3527325713196917456896"
+          },
+          {
+            "numerator": "-179316357",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "7205595591343485522193",
+            "denominator": "440915714149614682112"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133097,
+      "outside_source_face": 1362,
+      "endpoints": [
+        [
+          {
+            "numerator": "172785383228346514691071",
+            "denominator": "8576727157209713606656"
+          },
+          {
+            "numerator": "-8952191252686765114017877",
+            "denominator": "1646731614184265012477952"
+          },
+          {
+            "numerator": "140723586173805846932511",
+            "denominator": "8576727157209713606656"
+          }
+        ],
+        [
+          {
+            "numerator": "514786329233937791031821",
+            "denominator": "25445247451630823538688"
+          },
+          {
+            "numerator": "-8738899087279536494354557",
+            "denominator": "1628495836904372706476032"
+          },
+          {
+            "numerator": "415916525031950643514667",
+            "denominator": "25445247451630823538688"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133097,
+      "outside_source_face": 1363,
+      "endpoints": [
+        [
+          {
+            "numerator": "499526060482640944714061",
+            "denominator": "24809091268239216345088"
+          },
+          {
+            "numerator": "-8646129141617229222104157",
+            "denominator": "1587781841167309846085632"
+          },
+          {
+            "numerator": "407257192960951359599693",
+            "denominator": "24809091268239216345088"
+          }
+        ],
+        [
+          {
+            "numerator": "492493507362253356856061",
+            "denominator": "24457060241096416165888"
+          },
+          {
+            "numerator": "-8662470223626926058705357",
+            "denominator": "1565251855430170634616832"
+          },
+          {
+            "numerator": "400554450372870241015493",
+            "denominator": "24457060241096416165888"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133097,
+      "outside_source_face": 1364,
+      "endpoints": [
+        [
+          {
+            "numerator": "9416225819295690220739",
+            "denominator": "468336791413531574272"
+          },
+          {
+            "numerator": "-2659151453584644411988003",
+            "denominator": "479576874407456332054528"
+          },
+          {
+            "numerator": "61471207521260372634217",
+            "denominator": "3746694331308252594176"
+          }
+        ],
+        [
+          {
+            "numerator": "499589071651523675083661",
+            "denominator": "24809091268239216345088"
+          },
+          {
+            "numerator": "-8803911559472149435224157",
+            "denominator": "1587781841167309846085632"
+          },
+          {
+            "numerator": "406208617723523592992693",
+            "denominator": "24809091268239216345088"
+          }
+        ]
+      ],
+      "group_provenance": "1310"
+    },
+    {
+      "body_source_face": 133097,
+      "outside_source_face": 133225,
+      "endpoints": [
+        [
+          {
+            "numerator": "1137679008879997066123",
+            "denominator": "56276564030893588480"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "3679112362418140592933",
+            "denominator": "225106256123574353920"
+          }
+        ],
+        [
+          {
+            "numerator": "667507456217",
+            "denominator": "32946257920"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "536918665013",
+            "denominator": "32946257920"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133097,
+      "outside_source_face": 133226,
+      "endpoints": [
+        [
+          {
+            "numerator": "8972334311060754292543",
+            "denominator": "444715322350847918080"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "14574668181904862320447",
+            "denominator": "889430644701695836160"
+          }
+        ],
+        [
+          {
+            "numerator": "1137679008879997066123",
+            "denominator": "56276564030893588480"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "3679112362418140592933",
+            "denominator": "225106256123574353920"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133097,
+      "outside_source_face": 133227,
+      "endpoints": [
+        [
+          {
+            "numerator": "1324960071289",
+            "denominator": "65892515840"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "542222394749",
+            "denominator": "32946257920"
+          }
+        ],
+        [
+          {
+            "numerator": "8972334311060754292543",
+            "denominator": "444715322350847918080"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "14574668181904862320447",
+            "denominator": "889430644701695836160"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133097,
+      "outside_source_face": 160238,
+      "endpoints": [
+        [
+          {
+            "numerator": "8192619299659747144043",
+            "denominator": "407247514552813223936"
+          },
+          {
+            "numerator": "-144588378081130468820729",
+            "denominator": "26063840931380046331904"
+          },
+          {
+            "numerator": "66762978419907208154221",
+            "denominator": "4072475145528132239360"
+          }
+        ],
+        [
+          {
+            "numerator": "158481901456633651837449",
+            "denominator": "7877647844998674120704"
+          },
+          {
+            "numerator": "-1417475705072977364979603",
+            "denominator": "252084731039957571862528"
+          },
+          {
+            "numerator": "128899583736459026375713",
+            "denominator": "7877647844998674120704"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133098,
+      "outside_source_face": 133225,
+      "endpoints": [
+        [
+          {
+            "numerator": "667507456217",
+            "denominator": "32946257920"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "536918665013",
+            "denominator": "32946257920"
+          }
+        ],
+        [
+          {
+            "numerator": "668982573281",
+            "denominator": "32946257920"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1072461624731",
+            "denominator": "65892515840"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133098,
+      "outside_source_face": 160238,
+      "endpoints": [
+        [
+          {
+            "numerator": "120748680270184412029409",
+            "denominator": "6002122464377070813184"
+          },
+          {
+            "numerator": "-189370757",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "785690443936278977439841",
+            "denominator": "48016979715016566505472"
+          }
+        ],
+        [
+          {
+            "numerator": "158481901456633651837449",
+            "denominator": "7877647844998674120704"
+          },
+          {
+            "numerator": "-1417475705072977364979603",
+            "denominator": "252084731039957571862528"
+          },
+          {
+            "numerator": "128899583736459026375713",
+            "denominator": "7877647844998674120704"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133099,
+      "outside_source_face": 133225,
+      "endpoints": [
+        [
+          {
+            "numerator": "668982573281",
+            "denominator": "32946257920"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1072461624731",
+            "denominator": "65892515840"
+          }
+        ],
+        [
+          {
+            "numerator": "1339078463083",
+            "denominator": "65892515840"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2138805543929",
+            "denominator": "131785031680"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133100,
+      "outside_source_face": 133222,
+      "endpoints": [
+        [
+          {
+            "numerator": "64179146377423650141401",
+            "denominator": "3151415607381437972480"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "101985711683406694053103",
+            "denominator": "6302831214762875944960"
+          }
+        ],
+        [
+          {
+            "numerator": "1814785683862977150931",
+            "denominator": "88942124470600990720"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "28705135544464328188967",
+            "denominator": "1778842489412019814400"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133100,
+      "outside_source_face": 133223,
+      "endpoints": [
+        [
+          {
+            "numerator": "1814785683862977150931",
+            "denominator": "88942124470600990720"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "28705135544464328188967",
+            "denominator": "1778842489412019814400"
+          }
+        ],
+        [
+          {
+            "numerator": "674384529269",
+            "denominator": "32946257920"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2116924045607",
+            "denominator": "131785031680"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133100,
+      "outside_source_face": 133225,
+      "endpoints": [
+        [
+          {
+            "numerator": "1339078463083",
+            "denominator": "65892515840"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2138805543929",
+            "denominator": "131785031680"
+          }
+        ],
+        [
+          {
+            "numerator": "64179146377423650141401",
+            "denominator": "3151415607381437972480"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "101985711683406694053103",
+            "denominator": "6302831214762875944960"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133101,
+      "outside_source_face": 133217,
+      "endpoints": [
+        [
+          {
+            "numerator": "334540448593",
+            "denominator": "16473128960"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2096814558623",
+            "denominator": "131785031680"
+          }
+        ],
+        [
+          {
+            "numerator": "6417387136061145045943",
+            "denominator": "315140546803877806080"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "10061371801375434897347",
+            "denominator": "630281093607755612160"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133101,
+      "outside_source_face": 133222,
+      "endpoints": [
+        [
+          {
+            "numerator": "6417387136061145045943",
+            "denominator": "315140546803877806080"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "10061371801375434897347",
+            "denominator": "630281093607755612160"
+          }
+        ],
+        [
+          {
+            "numerator": "907114930561636416995",
+            "denominator": "44470866326967025664"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2845407092719973986379",
+            "denominator": "177883465307868102656"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133101,
+      "outside_source_face": 133223,
+      "endpoints": [
+        [
+          {
+            "numerator": "907114930561636416995",
+            "denominator": "44470866326967025664"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2845407092719973986379",
+            "denominator": "177883465307868102656"
+          }
+        ],
+        [
+          {
+            "numerator": "674384529269",
+            "denominator": "32946257920"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2116924045607",
+            "denominator": "131785031680"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133102,
+      "outside_source_face": 133217,
+      "endpoints": [
+        [
+          {
+            "numerator": "1336786089077",
+            "denominator": "65892515840"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1045457115251",
+            "denominator": "65892515840"
+          }
+        ],
+        [
+          {
+            "numerator": "334540448593",
+            "denominator": "16473128960"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2096814558623",
+            "denominator": "131785031680"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133103,
+      "outside_source_face": 133217,
+      "endpoints": [
+        [
+          {
+            "numerator": "1333727222297",
+            "denominator": "65892515840"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2088687569433",
+            "denominator": "131785031680"
+          }
+        ],
+        [
+          {
+            "numerator": "1336786089077",
+            "denominator": "65892515840"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1045457115251",
+            "denominator": "65892515840"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133104,
+      "outside_source_face": 133214,
+      "endpoints": [
+        [
+          {
+            "numerator": "1322786180177",
+            "denominator": "65892515840"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2069306183217",
+            "denominator": "131785031680"
+          }
+        ],
+        [
+          {
+            "numerator": "124524381308257150043",
+            "denominator": "6176603508844789760"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1218187027818847911",
+            "denominator": "77207543860559872"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133104,
+      "outside_source_face": 133215,
+      "endpoints": [
+        [
+          {
+            "numerator": "124524381308257150043",
+            "denominator": "6176603508844789760"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1218187027818847911",
+            "denominator": "77207543860559872"
+          }
+        ],
+        [
+          {
+            "numerator": "662981169078160837181",
+            "denominator": "32827617572154245120"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "518979744137613622611",
+            "denominator": "32827617572154245120"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133104,
+      "outside_source_face": 133217,
+      "endpoints": [
+        [
+          {
+            "numerator": "662981169078160837181",
+            "denominator": "32827617572154245120"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "518979744137613622611",
+            "denominator": "32827617572154245120"
+          }
+        ],
+        [
+          {
+            "numerator": "1333727222297",
+            "denominator": "65892515840"
+          },
+          {
+            "numerator": "-181558517",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2088687569433",
+            "denominator": "131785031680"
+          }
+        ]
+      ],
+      "group_provenance": "133105"
+    },
+    {
+      "body_source_face": 133237,
+      "outside_source_face": 160230,
+      "endpoints": [
+        [
+          {
+            "numerator": "3377155371903321114384941",
+            "denominator": "167899051976073862971392"
+          },
+          {
+            "numerator": "-260893093",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "5502287276736983159295319",
+            "denominator": "335798103952147725942784"
+          }
+        ],
+        [
+          {
+            "numerator": "5744571862190855804534301",
+            "denominator": "285561567509598541709312"
+          },
+          {
+            "numerator": "-141581212187588498183694907",
+            "denominator": "18275940320614306669395968"
+          },
+          {
+            "numerator": "405933859070520885457633",
+            "denominator": "24831440653008568844288"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133244,
+      "outside_source_face": 160230,
+      "endpoints": [
+        [
+          {
+            "numerator": "65812442588963180154139",
+            "denominator": "3271927848155863607296"
+          },
+          {
+            "numerator": "-258834781",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "216130183210542026209133",
+            "denominator": "13190764238234662731776"
+          }
+        ],
+        [
+          {
+            "numerator": "859402146243123000354021",
+            "denominator": "42720707952438732390400"
+          },
+          {
+            "numerator": "-211704455872353707340569057",
+            "denominator": "27341253089560788729856000"
+          },
+          {
+            "numerator": "2793513333824835262148459",
+            "denominator": "170882831809754929561600"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133245,
+      "outside_source_face": 160230,
+      "endpoints": [
+        [
+          {
+            "numerator": "859402146243123000354021",
+            "denominator": "42720707952438732390400"
+          },
+          {
+            "numerator": "-211704455872353707340569057",
+            "denominator": "27341253089560788729856000"
+          },
+          {
+            "numerator": "2793513333824835262148459",
+            "denominator": "170882831809754929561600"
+          }
+        ],
+        [
+          {
+            "numerator": "1056120606940072275605977",
+            "denominator": "52499111173287744372736"
+          },
+          {
+            "numerator": "-259878469",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "107262549668523068908583",
+            "denominator": "6562388896660968046592"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133250,
+      "outside_source_face": 160255,
+      "endpoints": [
+        [
+          {
+            "numerator": "64008439726770740538339",
+            "denominator": "3217895974801193304064"
+          },
+          {
+            "numerator": "-258834781",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "102055890535630698485915",
+            "denominator": "6435791949602386608128"
+          }
+        ],
+        [
+          {
+            "numerator": "1521488616557870157910449",
+            "denominator": "76474026190090518659072"
+          },
+          {
+            "numerator": "-37777111010204500672769185",
+            "denominator": "4894337676165793194180608"
+          },
+          {
+            "numerator": "2425974507097717699866409",
+            "denominator": "152948052380181037318144"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133251,
+      "outside_source_face": 160255,
+      "endpoints": [
+        [
+          {
+            "numerator": "1521488616557870157910449",
+            "denominator": "76474026190090518659072"
+          },
+          {
+            "numerator": "-37777111010204500672769185",
+            "denominator": "4894337676165793194180608"
+          },
+          {
+            "numerator": "2425974507097717699866409",
+            "denominator": "152948052380181037318144"
+          }
+        ],
+        [
+          {
+            "numerator": "1518588471401541446992009",
+            "denominator": "76239016738260337033216"
+          },
+          {
+            "numerator": "-259878477",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2421878075200425603688201",
+            "denominator": "152478033476520674066432"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133256,
+      "outside_source_face": 160255,
+      "endpoints": [
+        [
+          {
+            "numerator": "1726914382601565386911613",
+            "denominator": "86713310143670009724928"
+          },
+          {
+            "numerator": "-43003654063986822842361661",
+            "denominator": "5549651849194880622395392"
+          },
+          {
+            "numerator": "2754019205283599672866125",
+            "denominator": "173426620287340019449856"
+          }
+        ],
+        [
+          {
+            "numerator": "1518588471401541446992009",
+            "denominator": "76239016738260337033216"
+          },
+          {
+            "numerator": "-259878477",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2421878075200425603688201",
+            "denominator": "152478033476520674066432"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133257,
+      "outside_source_face": 160255,
+      "endpoints": [
+        [
+          {
+            "numerator": "173208853862098457174895",
+            "denominator": "8707811946783234850816"
+          },
+          {
+            "numerator": "-260893093",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "552316755988238439478921",
+            "denominator": "34831247787132939403264"
+          }
+        ],
+        [
+          {
+            "numerator": "1726914382601565386911613",
+            "denominator": "86713310143670009724928"
+          },
+          {
+            "numerator": "-43003654063986822842361661",
+            "denominator": "5549651849194880622395392"
+          },
+          {
+            "numerator": "2754019205283599672866125",
+            "denominator": "173426620287340019449856"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133264,
+      "outside_source_face": 160255,
+      "endpoints": [
+        [
+          {
+            "numerator": "64008439726770740538339",
+            "denominator": "3217895974801193304064"
+          },
+          {
+            "numerator": "-258834781",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "102055890535630698485915",
+            "denominator": "6435791949602386608128"
+          }
+        ],
+        [
+          {
+            "numerator": "411321282826007372757669",
+            "denominator": "20674024143901146742784"
+          },
+          {
+            "numerator": "-3896198325134677530586109",
+            "denominator": "661568772604836695769088"
+          },
+          {
+            "numerator": "2625505156389888737587765",
+            "denominator": "165392193151209173942272"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133265,
+      "outside_source_face": 160255,
+      "endpoints": [
+        [
+          {
+            "numerator": "411321282826007372757669",
+            "denominator": "20674024143901146742784"
+          },
+          {
+            "numerator": "-3896198325134677530586109",
+            "denominator": "661568772604836695769088"
+          },
+          {
+            "numerator": "2625505156389888737587765",
+            "denominator": "165392193151209173942272"
+          }
+        ],
+        [
+          {
+            "numerator": "176059847596007299744403",
+            "denominator": "8849029835547016429568"
+          },
+          {
+            "numerator": "-1619383758181937837130003",
+            "denominator": "283168954737504525746176"
+          },
+          {
+            "numerator": "2247794751656047127929575",
+            "denominator": "141584477368752262873088"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133265,
+      "outside_source_face": 160257,
+      "endpoints": [
+        [
+          {
+            "numerator": "176059847596007299744403",
+            "denominator": "8849029835547016429568"
+          },
+          {
+            "numerator": "-1619383758181937837130003",
+            "denominator": "283168954737504525746176"
+          },
+          {
+            "numerator": "2247794751656047127929575",
+            "denominator": "141584477368752262873088"
+          }
+        ],
+        [
+          {
+            "numerator": "21012142511989265613439",
+            "denominator": "1056099521763996532736"
+          },
+          {
+            "numerator": "-3089537004643744291656115",
+            "denominator": "540722955143166224760832"
+          },
+          {
+            "numerator": "536533423668285074727803",
+            "denominator": "33795184696447889047552"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133272,
+      "outside_source_face": 160230,
+      "endpoints": [
+        [
+          {
+            "numerator": "65812442588963180154139",
+            "denominator": "3271927848155863607296"
+          },
+          {
+            "numerator": "-258834781",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "216130183210542026209133",
+            "denominator": "13190764238234662731776"
+          }
+        ],
+        [
+          {
+            "numerator": "2059689870304486760028173",
+            "denominator": "102391121486424238981120"
+          },
+          {
+            "numerator": "-40319904892076265214439469",
+            "denominator": "6553031775131151294791680"
+          },
+          {
+            "numerator": "3351898360780718317923277",
+            "denominator": "204782242972848477962240"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133272,
+      "outside_source_face": 160232,
+      "endpoints": [
+        [
+          {
+            "numerator": "2059689870304486760028173",
+            "denominator": "102391121486424238981120"
+          },
+          {
+            "numerator": "-40319904892076265214439469",
+            "denominator": "6553031775131151294791680"
+          },
+          {
+            "numerator": "3351898360780718317923277",
+            "denominator": "204782242972848477962240"
+          }
+        ],
+        [
+          {
+            "numerator": "539364006244964272776967",
+            "denominator": "26812688095576745050112"
+          },
+          {
+            "numerator": "-10386602624884285787432703",
+            "denominator": "1716012038116911683207168"
+          },
+          {
+            "numerator": "219422085225907022831273",
+            "denominator": "13406344047788372525056"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133272,
+      "outside_source_face": 160234,
+      "endpoints": [
+        [
+          {
+            "numerator": "539364006244964272776967",
+            "denominator": "26812688095576745050112"
+          },
+          {
+            "numerator": "-10386602624884285787432703",
+            "denominator": "1716012038116911683207168"
+          },
+          {
+            "numerator": "219422085225907022831273",
+            "denominator": "13406344047788372525056"
+          }
+        ],
+        [
+          {
+            "numerator": "1256687667772295795613185",
+            "denominator": "62470893388159142330368"
+          },
+          {
+            "numerator": "-11790995880146522944314921",
+            "denominator": "1999068588421092554571776"
+          },
+          {
+            "numerator": "255588220380176780008253",
+            "denominator": "15617723347039785582592"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133272,
+      "outside_source_face": 160239,
+      "endpoints": [
+        [
+          {
+            "numerator": "1256687667772295795613185",
+            "denominator": "62470893388159142330368"
+          },
+          {
+            "numerator": "-11790995880146522944314921",
+            "denominator": "1999068588421092554571776"
+          },
+          {
+            "numerator": "255588220380176780008253",
+            "denominator": "15617723347039785582592"
+          }
+        ],
+        [
+          {
+            "numerator": "16227794276167682576515",
+            "denominator": "806686025975686823936"
+          },
+          {
+            "numerator": "-2408122626135117039835617",
+            "denominator": "413023245299551653855232"
+          },
+          {
+            "numerator": "422431242638602898188283",
+            "denominator": "25813952831221978365952"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133273,
+      "outside_source_face": 160239,
+      "endpoints": [
+        [
+          {
+            "numerator": "16227794276167682576515",
+            "denominator": "806686025975686823936"
+          },
+          {
+            "numerator": "-2408122626135117039835617",
+            "denominator": "413023245299551653855232"
+          },
+          {
+            "numerator": "422431242638602898188283",
+            "denominator": "25813952831221978365952"
+          }
+        ],
+        [
+          {
+            "numerator": "358566047072845543754963",
+            "denominator": "17824202367414412902400"
+          },
+          {
+            "numerator": "-26366289333316741130380509",
+            "denominator": "4562995806058089703014400"
+          },
+          {
+            "numerator": "569672210381192350543",
+            "denominator": "34812895248856275200"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133273,
+      "outside_source_face": 160241,
+      "endpoints": [
+        [
+          {
+            "numerator": "358566047072845543754963",
+            "denominator": "17824202367414412902400"
+          },
+          {
+            "numerator": "-26366289333316741130380509",
+            "denominator": "4562995806058089703014400"
+          },
+          {
+            "numerator": "569672210381192350543",
+            "denominator": "34812895248856275200"
+          }
+        ],
+        [
+          {
+            "numerator": "5980781387422988897813",
+            "denominator": "297297861853378772992"
+          },
+          {
+            "numerator": "-191720469",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "77835000887421557925251",
+            "denominator": "4756765789654060367872"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133280,
+      "outside_source_face": 160262,
+      "endpoints": [
+        [
+          {
+            "numerator": "707550492218514990228655",
+            "denominator": "35598903087953510662144"
+          },
+          {
+            "numerator": "-190961413",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "66406530367152412088597",
+            "denominator": "4188106245641589489664"
+          }
+        ],
+        [
+          {
+            "numerator": "102929066993842907",
+            "denominator": "5178654711087104"
+          },
+          {
+            "numerator": "-16956379903479726899",
+            "denominator": "2982905113586171904"
+          },
+          {
+            "numerator": "1478027136216861725",
+            "denominator": "93215784799567872"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133280,
+      "outside_source_face": 160264,
+      "endpoints": [
+        [
+          {
+            "numerator": "102929066993842907",
+            "denominator": "5178654711087104"
+          },
+          {
+            "numerator": "-16956379903479726899",
+            "denominator": "2982905113586171904"
+          },
+          {
+            "numerator": "1478027136216861725",
+            "denominator": "93215784799567872"
+          }
+        ],
+        [
+          {
+            "numerator": "197301744844877952730273",
+            "denominator": "9926788972686109179904"
+          },
+          {
+            "numerator": "-14404987534845183534947291",
+            "denominator": "2541257977007643950055424"
+          },
+          {
+            "numerator": "629594769393161870646181",
+            "denominator": "39707155890744436719616"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133281,
+      "outside_source_face": 160264,
+      "endpoints": [
+        [
+          {
+            "numerator": "197301744844877952730273",
+            "denominator": "9926788972686109179904"
+          },
+          {
+            "numerator": "-14404987534845183534947291",
+            "denominator": "2541257977007643950055424"
+          },
+          {
+            "numerator": "629594769393161870646181",
+            "denominator": "39707155890744436719616"
+          }
+        ],
+        [
+          {
+            "numerator": "1540900700263742255741",
+            "denominator": "77526892359058823168"
+          },
+          {
+            "numerator": "-190129813",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "314691193395506891419103",
+            "denominator": "19846884443919058731008"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133290,
+      "outside_source_face": 160242,
+      "endpoints": [
+        [
+          {
+            "numerator": "1580023432426313635417",
+            "denominator": "78547845582455046144"
+          },
+          {
+            "numerator": "-190961413",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2575324924156168675753",
+            "denominator": "157095691164910092288"
+          }
+        ],
+        [
+          {
+            "numerator": "394708243019902836323",
+            "denominator": "19622158571757633536"
+          },
+          {
+            "numerator": "-446596835659055355321",
+            "denominator": "78488634287030534144"
+          },
+          {
+            "numerator": "20104554853739334501",
+            "denominator": "1226384910734852096"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133291,
+      "outside_source_face": 160240,
+      "endpoints": [
+        [
+          {
+            "numerator": "62729887790661517",
+            "denominator": "3118478248116224"
+          },
+          {
+            "numerator": "-1132346300130831075",
+            "denominator": "199582607879438336"
+          },
+          {
+            "numerator": "102244279357329713",
+            "denominator": "6236956496232448"
+          }
+        ],
+        [
+          {
+            "numerator": "7533655420280938301729",
+            "denominator": "374517618433372192768"
+          },
+          {
+            "numerator": "-190129813",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "6139564685755565657633",
+            "denominator": "374517618433372192768"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133291,
+      "outside_source_face": 160242,
+      "endpoints": [
+        [
+          {
+            "numerator": "394708243019902836323",
+            "denominator": "19622158571757633536"
+          },
+          {
+            "numerator": "-446596835659055355321",
+            "denominator": "78488634287030534144"
+          },
+          {
+            "numerator": "20104554853739334501",
+            "denominator": "1226384910734852096"
+          }
+        ],
+        [
+          {
+            "numerator": "62729887790661517",
+            "denominator": "3118478248116224"
+          },
+          {
+            "numerator": "-1132346300130831075",
+            "denominator": "199582607879438336"
+          },
+          {
+            "numerator": "102244279357329713",
+            "denominator": "6236956496232448"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133292,
+      "outside_source_face": 160257,
+      "endpoints": [
+        [
+          {
+            "numerator": "11393224288997454551",
+            "denominator": "572815071564963840"
+          },
+          {
+            "numerator": "-13389955459177191264929",
+            "denominator": "2346250533130091888640"
+          },
+          {
+            "numerator": "51715448737990836629",
+            "denominator": "3258681296014016512"
+          }
+        ],
+        [
+          {
+            "numerator": "21012142511989265613439",
+            "denominator": "1056099521763996532736"
+          },
+          {
+            "numerator": "-3089537004643744291656115",
+            "denominator": "540722955143166224760832"
+          },
+          {
+            "numerator": "536533423668285074727803",
+            "denominator": "33795184696447889047552"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133292,
+      "outside_source_face": 160262,
+      "endpoints": [
+        [
+          {
+            "numerator": "107757744353099810668223",
+            "denominator": "5421080759673741115392"
+          },
+          {
+            "numerator": "-1975258737383428871136895",
+            "denominator": "346949168619119431385088"
+          },
+          {
+            "numerator": "343867147778162044079197",
+            "denominator": "21684323038694964461568"
+          }
+        ],
+        [
+          {
+            "numerator": "11393224288997454551",
+            "denominator": "572815071564963840"
+          },
+          {
+            "numerator": "-13389955459177191264929",
+            "denominator": "2346250533130091888640"
+          },
+          {
+            "numerator": "51715448737990836629",
+            "denominator": "3258681296014016512"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133293,
+      "outside_source_face": 160262,
+      "endpoints": [
+        [
+          {
+            "numerator": "707550492218514990228655",
+            "denominator": "35598903087953510662144"
+          },
+          {
+            "numerator": "-190961413",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "66406530367152412088597",
+            "denominator": "4188106245641589489664"
+          }
+        ],
+        [
+          {
+            "numerator": "107757744353099810668223",
+            "denominator": "5421080759673741115392"
+          },
+          {
+            "numerator": "-1975258737383428871136895",
+            "denominator": "346949168619119431385088"
+          },
+          {
+            "numerator": "343867147778162044079197",
+            "denominator": "21684323038694964461568"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133296,
+      "outside_source_face": 133029,
+      "endpoints": [
+        [
+          {
+            "numerator": "5369443142163633536767",
+            "denominator": "264493400946781978624"
+          },
+          {
+            "numerator": "-95843210239920060213409",
+            "denominator": "16927577660594046631936"
+          },
+          {
+            "numerator": "1047963309512221756423",
+            "denominator": "66123350236695494656"
+          }
+        ],
+        [
+          {
+            "numerator": "3035991388767690524579",
+            "denominator": "149533658120639217664"
+          },
+          {
+            "numerator": "-54189205669567642383825",
+            "denominator": "9570154119720909930496"
+          },
+          {
+            "numerator": "2369953823831931505299",
+            "denominator": "149533658120639217664"
+          }
+        ]
+      ],
+      "group_provenance": "133029"
+    },
+    {
+      "body_source_face": 133296,
+      "outside_source_face": 134708,
+      "endpoints": [
+        [
+          {
+            "numerator": "45003215484973776353",
+            "denominator": "2218767085622870016"
+          },
+          {
+            "numerator": "-25668530226262027049177",
+            "denominator": "4544034991355637792768"
+          },
+          {
+            "numerator": "4503885267142062990167",
+            "denominator": "284002186959727362048"
+          }
+        ],
+        [
+          {
+            "numerator": "2403191563645434752167",
+            "denominator": "118391943982686404608"
+          },
+          {
+            "numerator": "-42891367414048949158507",
+            "denominator": "7577084414891929894912"
+          },
+          {
+            "numerator": "938221489190121212493",
+            "denominator": "59195971991343202304"
+          }
+        ]
+      ],
+      "group_provenance": "133029"
+    },
+    {
+      "body_source_face": 133296,
+      "outside_source_face": 134709,
+      "endpoints": [
+        [
+          {
+            "numerator": "2403191563645434752167",
+            "denominator": "118391943982686404608"
+          },
+          {
+            "numerator": "-42891367414048949158507",
+            "denominator": "7577084414891929894912"
+          },
+          {
+            "numerator": "938221489190121212493",
+            "denominator": "59195971991343202304"
+          }
+        ],
+        [
+          {
+            "numerator": "5369443142163633536767",
+            "denominator": "264493400946781978624"
+          },
+          {
+            "numerator": "-95843210239920060213409",
+            "denominator": "16927577660594046631936"
+          },
+          {
+            "numerator": "1047963309512221756423",
+            "denominator": "66123350236695494656"
+          }
+        ]
+      ],
+      "group_provenance": "133029"
+    },
+    {
+      "body_source_face": 133296,
+      "outside_source_face": 134955,
+      "endpoints": [
+        [
+          {
+            "numerator": "3035991388767690524579",
+            "denominator": "149533658120639217664"
+          },
+          {
+            "numerator": "-54189205669567642383825",
+            "denominator": "9570154119720909930496"
+          },
+          {
+            "numerator": "2369953823831931505299",
+            "denominator": "149533658120639217664"
+          }
+        ],
+        [
+          {
+            "numerator": "721453003717795329469",
+            "denominator": "35534189989328322560"
+          },
+          {
+            "numerator": "-12877159741468740611337",
+            "denominator": "2274188159317012643840"
+          },
+          {
+            "numerator": "1126360569007935885687",
+            "denominator": "71068379978656645120"
+          }
+        ]
+      ],
+      "group_provenance": "133029"
+    },
+    {
+      "body_source_face": 133298,
+      "outside_source_face": 160264,
+      "endpoints": [
+        [
+          {
+            "numerator": "1540900700263742255741",
+            "denominator": "77526892359058823168"
+          },
+          {
+            "numerator": "-190129813",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "314691193395506891419103",
+            "denominator": "19846884443919058731008"
+          }
+        ],
+        [
+          {
+            "numerator": "180173930544324746633863",
+            "denominator": "9064160632482581315584"
+          },
+          {
+            "numerator": "-13143289804935441454159071",
+            "denominator": "2320425121915540816789504"
+          },
+          {
+            "numerator": "574952111998538994049281",
+            "denominator": "36256642529930325262336"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133299,
+      "outside_source_face": 133004,
+      "endpoints": [
+        [
+          {
+            "numerator": "176447418981816481519",
+            "denominator": "8884376662479208448"
+          },
+          {
+            "numerator": "-3219589520353912678095",
+            "denominator": "568600106398669340672"
+          },
+          {
+            "numerator": "281959882491796280771",
+            "denominator": "17768753324958416896"
+          }
+        ],
+        [
+          {
+            "numerator": "371179363218495940419",
+            "denominator": "18689401332770603008"
+          },
+          {
+            "numerator": "-7740360845612902140195",
+            "denominator": "1366996211768364105728"
+          },
+          {
+            "numerator": "593137723501165876295",
+            "denominator": "37378802665541206016"
+          }
+        ]
+      ],
+      "group_provenance": "133004"
+    },
+    {
+      "body_source_face": 133299,
+      "outside_source_face": 133695,
+      "endpoints": [
+        [
+          {
+            "numerator": "1175810570468237646859",
+            "denominator": "59190369277217079296"
+          },
+          {
+            "numerator": "-21443658780541923251659",
+            "denominator": "3788183633741893074944"
+          },
+          {
+            "numerator": "3757013879955932945923",
+            "denominator": "236761477108868317184"
+          }
+        ],
+        [
+          {
+            "numerator": "470529604194566410253",
+            "denominator": "23666980243468451840"
+          },
+          {
+            "numerator": "-2139055413434343353863",
+            "denominator": "378671683895495229440"
+          },
+          {
+            "numerator": "751481886200011463403",
+            "denominator": "47333960486936903680"
+          }
+        ]
+      ],
+      "group_provenance": "133004"
+    },
+    {
+      "body_source_face": 133299,
+      "outside_source_face": 133696,
+      "endpoints": [
+        [
+          {
+            "numerator": "1313205640641693548539",
+            "denominator": "66114538325739831296"
+          },
+          {
+            "numerator": "-47915224616876461698103",
+            "denominator": "8462660905694698405888"
+          },
+          {
+            "numerator": "4196354973490784885989",
+            "denominator": "264458153302959325184"
+          }
+        ],
+        [
+          {
+            "numerator": "1175810570468237646859",
+            "denominator": "59190369277217079296"
+          },
+          {
+            "numerator": "-21443658780541923251659",
+            "denominator": "3788183633741893074944"
+          },
+          {
+            "numerator": "3757013879955932945923",
+            "denominator": "236761477108868317184"
+          }
+        ]
+      ],
+      "group_provenance": "133004"
+    },
+    {
+      "body_source_face": 133299,
+      "outside_source_face": 134855,
+      "endpoints": [
+        [
+          {
+            "numerator": "371179363218495940419",
+            "denominator": "18689401332770603008"
+          },
+          {
+            "numerator": "-7740360845612902140195",
+            "denominator": "1366996211768364105728"
+          },
+          {
+            "numerator": "593137723501165876295",
+            "denominator": "37378802665541206016"
+          }
+        ],
+        [
+          {
+            "numerator": "1313205640641693548539",
+            "denominator": "66114538325739831296"
+          },
+          {
+            "numerator": "-47915224616876461698103",
+            "denominator": "8462660905694698405888"
+          },
+          {
+            "numerator": "4196354973490784885989",
+            "denominator": "264458153302959325184"
+          }
+        ]
+      ],
+      "group_provenance": "133004"
+    },
+    {
+      "body_source_face": 133299,
+      "outside_source_face": 160264,
+      "endpoints": [
+        [
+          {
+            "numerator": "180173930544324746633863",
+            "denominator": "9064160632482581315584"
+          },
+          {
+            "numerator": "-13143289804935441454159071",
+            "denominator": "2320425121915540816789504"
+          },
+          {
+            "numerator": "574952111998538994049281",
+            "denominator": "36256642529930325262336"
+          }
+        ],
+        [
+          {
+            "numerator": "8973081569924375062391",
+            "denominator": "450997402571240570880"
+          },
+          {
+            "numerator": "-189370757",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1145604638309225232197419",
+            "denominator": "72159584411398491340800"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133300,
+      "outside_source_face": 133004,
+      "endpoints": [
+        [
+          {
+            "numerator": "375204328865627901539",
+            "denominator": "18892403516251308032"
+          },
+          {
+            "numerator": "-5990203547389974700635",
+            "denominator": "1057974596910073249792"
+          },
+          {
+            "numerator": "381604157459088565587",
+            "denominator": "24044877202501664768"
+          }
+        ],
+        [
+          {
+            "numerator": "176447418981816481519",
+            "denominator": "8884376662479208448"
+          },
+          {
+            "numerator": "-3219589520353912678095",
+            "denominator": "568600106398669340672"
+          },
+          {
+            "numerator": "281959882491796280771",
+            "denominator": "17768753324958416896"
+          }
+        ]
+      ],
+      "group_provenance": "133004"
+    },
+    {
+      "body_source_face": 133300,
+      "outside_source_face": 134035,
+      "endpoints": [
+        [
+          {
+            "numerator": "391914612269557462627",
+            "denominator": "19733006333249585152"
+          },
+          {
+            "numerator": "-5361692940061358269091",
+            "denominator": "947184303995980087296"
+          },
+          {
+            "numerator": "78304276552318440585",
+            "denominator": "4933251583312396288"
+          }
+        ],
+        [
+          {
+            "numerator": "1410959702637171952173",
+            "denominator": "71009252196370350080"
+          },
+          {
+            "numerator": "-25671656616793645410181",
+            "denominator": "4544592140567702405120"
+          },
+          {
+            "numerator": "4512886698467802964547",
+            "denominator": "284037008785481400320"
+          }
+        ]
+      ],
+      "group_provenance": "133004"
+    },
+    {
+      "body_source_face": 133300,
+      "outside_source_face": 134036,
+      "endpoints": [
+        [
+          {
+            "numerator": "375204328865627901539",
+            "denominator": "18892403516251308032"
+          },
+          {
+            "numerator": "-5990203547389974700635",
+            "denominator": "1057974596910073249792"
+          },
+          {
+            "numerator": "381604157459088565587",
+            "denominator": "24044877202501664768"
+          }
+        ],
+        [
+          {
+            "numerator": "391914612269557462627",
+            "denominator": "19733006333249585152"
+          },
+          {
+            "numerator": "-5361692940061358269091",
+            "denominator": "947184303995980087296"
+          },
+          {
+            "numerator": "78304276552318440585",
+            "denominator": "4933251583312396288"
+          }
+        ]
+      ],
+      "group_provenance": "133004"
+    },
+    {
+      "body_source_face": 133303,
+      "outside_source_face": 133039,
+      "endpoints": [
+        [
+          {
+            "numerator": "1428103332290442833",
+            "denominator": "71839083406032896"
+          },
+          {
+            "numerator": "-130159783757233233893",
+            "denominator": "22988506689930526720"
+          },
+          {
+            "numerator": "29290170206378216621",
+            "denominator": "1795977085150822400"
+          }
+        ],
+        [
+          {
+            "numerator": "7569303274533137539",
+            "denominator": "380754561688010752"
+          },
+          {
+            "numerator": "-551923067260386813375",
+            "denominator": "97473167792130752512"
+          },
+          {
+            "numerator": "9033402819013024939",
+            "denominator": "553824817000742912"
+          }
+        ]
+      ],
+      "group_provenance": "133039"
+    },
+    {
+      "body_source_face": 133303,
+      "outside_source_face": 134234,
+      "endpoints": [
+        [
+          {
+            "numerator": "7569303274533137539",
+            "denominator": "380754561688010752"
+          },
+          {
+            "numerator": "-551923067260386813375",
+            "denominator": "97473167792130752512"
+          },
+          {
+            "numerator": "9033402819013024939",
+            "denominator": "553824817000742912"
+          }
+        ],
+        [
+          {
+            "numerator": "18111084012309340369",
+            "denominator": "911031904729300992"
+          },
+          {
+            "numerator": "-165073322384643670795",
+            "denominator": "29153020951337631744"
+          },
+          {
+            "numerator": "900593171392193803",
+            "denominator": "55214054832078848"
+          }
+        ]
+      ],
+      "group_provenance": "133039"
+    },
+    {
+      "body_source_face": 133303,
+      "outside_source_face": 134536,
+      "endpoints": [
+        [
+          {
+            "numerator": "47941324911082405263",
+            "denominator": "2411559381375647744"
+          },
+          {
+            "numerator": "-873664864065688384873",
+            "denominator": "154339800408041455616"
+          },
+          {
+            "numerator": "9830990218107084765",
+            "denominator": "602889845343911936"
+          }
+        ],
+        [
+          {
+            "numerator": "8218330075073253399",
+            "denominator": "413238534775242752"
+          },
+          {
+            "numerator": "-149396160881731540381",
+            "denominator": "26447266225615536128"
+          },
+          {
+            "numerator": "6731689947511940229",
+            "denominator": "413238534775242752"
+          }
+        ]
+      ],
+      "group_provenance": "133039"
+    },
+    {
+      "body_source_face": 133303,
+      "outside_source_face": 134537,
+      "endpoints": [
+        [
+          {
+            "numerator": "1428103332290442833",
+            "denominator": "71839083406032896"
+          },
+          {
+            "numerator": "-130159783757233233893",
+            "denominator": "22988506689930526720"
+          },
+          {
+            "numerator": "29290170206378216621",
+            "denominator": "1795977085150822400"
+          }
+        ],
+        [
+          {
+            "numerator": "47941324911082405263",
+            "denominator": "2411559381375647744"
+          },
+          {
+            "numerator": "-873664864065688384873",
+            "denominator": "154339800408041455616"
+          },
+          {
+            "numerator": "9830990218107084765",
+            "denominator": "602889845343911936"
+          }
+        ]
+      ],
+      "group_provenance": "133039"
+    },
+    {
+      "body_source_face": 133304,
+      "outside_source_face": 134188,
+      "endpoints": [
+        [
+          {
+            "numerator": "392309974321647397291",
+            "denominator": "19729715778486272000"
+          },
+          {
+            "numerator": "-21443162051739866361269",
+            "denominator": "3788105429469364224000"
+          },
+          {
+            "numerator": "3861615936392361494023",
+            "denominator": "236756589341835264000"
+          }
+        ],
+        [
+          {
+            "numerator": "2825559213796296468625",
+            "denominator": "141989065060211228672"
+          },
+          {
+            "numerator": "-51332626425503607686563",
+            "denominator": "9087300163853518635008"
+          },
+          {
+            "numerator": "4629206910413497805527",
+            "denominator": "283978130120422457344"
+          }
+        ]
+      ],
+      "group_provenance": "133039"
+    },
+    {
+      "body_source_face": 133304,
+      "outside_source_face": 134189,
+      "endpoints": [
+        [
+          {
+            "numerator": "876337993030949117819",
+            "denominator": "44077048069077336064"
+          },
+          {
+            "numerator": "-31943935508024846306455",
+            "denominator": "5641862152841899016192"
+          },
+          {
+            "numerator": "1437907509487722190325",
+            "denominator": "88154096138154672128"
+          }
+        ],
+        [
+          {
+            "numerator": "392309974321647397291",
+            "denominator": "19729715778486272000"
+          },
+          {
+            "numerator": "-21443162051739866361269",
+            "denominator": "3788105429469364224000"
+          },
+          {
+            "numerator": "3861615936392361494023",
+            "denominator": "236756589341835264000"
+          }
+        ]
+      ],
+      "group_provenance": "133039"
+    },
+    {
+      "body_source_face": 133304,
+      "outside_source_face": 134234,
+      "endpoints": [
+        [
+          {
+            "numerator": "18111084012309340369",
+            "denominator": "911031904729300992"
+          },
+          {
+            "numerator": "-165073322384643670795",
+            "denominator": "29153020951337631744"
+          },
+          {
+            "numerator": "900593171392193803",
+            "denominator": "55214054832078848"
+          }
+        ],
+        [
+          {
+            "numerator": "876337993030949117819",
+            "denominator": "44077048069077336064"
+          },
+          {
+            "numerator": "-31943935508024846306455",
+            "denominator": "5641862152841899016192"
+          },
+          {
+            "numerator": "1437907509487722190325",
+            "denominator": "88154096138154672128"
+          }
+        ]
+      ],
+      "group_provenance": "133039"
+    },
+    {
+      "body_source_face": 133306,
+      "outside_source_face": 160238,
+      "endpoints": [
+        [
+          {
+            "numerator": "9881795481306502006093",
+            "denominator": "491229840217383108608"
+          },
+          {
+            "numerator": "-27362350142661679548345",
+            "denominator": "4836724580601925992448"
+          },
+          {
+            "numerator": "32187323410054340479039",
+            "denominator": "1964919360869532434432"
+          }
+        ],
+        [
+          {
+            "numerator": "120748680270184412029409",
+            "denominator": "6002122464377070813184"
+          },
+          {
+            "numerator": "-189370757",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "785690443936278977439841",
+            "denominator": "48016979715016566505472"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133306,
+      "outside_source_face": 160240,
+      "endpoints": [
+        [
+          {
+            "numerator": "22733184995661185800915",
+            "denominator": "1130119831122691162112"
+          },
+          {
+            "numerator": "-3277963123540738876019327",
+            "denominator": "578621353534817875001344"
+          },
+          {
+            "numerator": "148196362907356446228305",
+            "denominator": "9040958648981529296896"
+          }
+        ],
+        [
+          {
+            "numerator": "9881795481306502006093",
+            "denominator": "491229840217383108608"
+          },
+          {
+            "numerator": "-27362350142661679548345",
+            "denominator": "4836724580601925992448"
+          },
+          {
+            "numerator": "32187323410054340479039",
+            "denominator": "1964919360869532434432"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133307,
+      "outside_source_face": 133035,
+      "endpoints": [
+        [
+          {
+            "numerator": "15640016976961622273",
+            "denominator": "769677472238927872"
+          },
+          {
+            "numerator": "-3904656958252819759905",
+            "denominator": "689631015126079373312"
+          },
+          {
+            "numerator": "351111854988990751317",
+            "denominator": "21550969222689980416"
+          }
+        ],
+        [
+          {
+            "numerator": "72207331056092047969",
+            "denominator": "3553092961848000512"
+          },
+          {
+            "numerator": "-2575193998618507176909",
+            "denominator": "454795899116544065536"
+          },
+          {
+            "numerator": "231542505411290541393",
+            "denominator": "14212371847392002048"
+          }
+        ]
+      ],
+      "group_provenance": "133035"
+    },
+    {
+      "body_source_face": 133307,
+      "outside_source_face": 133862,
+      "endpoints": [
+        [
+          {
+            "numerator": "117456326485440834003",
+            "denominator": "5785587989212561408"
+          },
+          {
+            "numerator": "-2091636101163489888797",
+            "denominator": "370277631309603930112"
+          },
+          {
+            "numerator": "94211009101446475549",
+            "denominator": "5785587989212561408"
+          }
+        ],
+        [
+          {
+            "numerator": "6124798024420608291",
+            "denominator": "301448349447225344"
+          },
+          {
+            "numerator": "-436837482017695627459",
+            "denominator": "77170777458489688064"
+          },
+          {
+            "numerator": "39288500466967286281",
+            "denominator": "2411586795577802752"
+          }
+        ]
+      ],
+      "group_provenance": "133035"
+    },
+    {
+      "body_source_face": 133307,
+      "outside_source_face": 133863,
+      "endpoints": [
+        [
+          {
+            "numerator": "6124798024420608291",
+            "denominator": "301448349447225344"
+          },
+          {
+            "numerator": "-436837482017695627459",
+            "denominator": "77170777458489688064"
+          },
+          {
+            "numerator": "39288500466967286281",
+            "denominator": "2411586795577802752"
+          }
+        ],
+        [
+          {
+            "numerator": "15640016976961622273",
+            "denominator": "769677472238927872"
+          },
+          {
+            "numerator": "-3904656958252819759905",
+            "denominator": "689631015126079373312"
+          },
+          {
+            "numerator": "351111854988990751317",
+            "denominator": "21550969222689980416"
+          }
+        ]
+      ],
+      "group_provenance": "133035"
+    },
+    {
+      "body_source_face": 133307,
+      "outside_source_face": 160240,
+      "endpoints": [
+        [
+          {
+            "numerator": "7533655420280938301729",
+            "denominator": "374517618433372192768"
+          },
+          {
+            "numerator": "-190129813",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "6139564685755565657633",
+            "denominator": "374517618433372192768"
+          }
+        ],
+        [
+          {
+            "numerator": "22733184995661185800915",
+            "denominator": "1130119831122691162112"
+          },
+          {
+            "numerator": "-3277963123540738876019327",
+            "denominator": "578621353534817875001344"
+          },
+          {
+            "numerator": "148196362907356446228305",
+            "denominator": "9040958648981529296896"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133308,
+      "outside_source_face": 133035,
+      "endpoints": [
+        [
+          {
+            "numerator": "72207331056092047969",
+            "denominator": "3553092961848000512"
+          },
+          {
+            "numerator": "-2575193998618507176909",
+            "denominator": "454795899116544065536"
+          },
+          {
+            "numerator": "231542505411290541393",
+            "denominator": "14212371847392002048"
+          }
+        ],
+        [
+          {
+            "numerator": "1519200250128757194911",
+            "denominator": "74754989862167511040"
+          },
+          {
+            "numerator": "-10836120165845254113003",
+            "denominator": "1913727740471488282624"
+          },
+          {
+            "numerator": "4871517349978030020499",
+            "denominator": "299019959448670044160"
+          }
+        ]
+      ],
+      "group_provenance": "133035"
+    },
+    {
+      "body_source_face": 133308,
+      "outside_source_face": 133512,
+      "endpoints": [
+        [
+          {
+            "numerator": "961446317500259942729",
+            "denominator": "47332203559730544640"
+          },
+          {
+            "numerator": "-17111794544573578451603",
+            "denominator": "3029261027822754856960"
+          },
+          {
+            "numerator": "154033413494572208037",
+            "denominator": "9466440711946108928"
+          }
+        ],
+        [
+          {
+            "numerator": "1202803900931174512285",
+            "denominator": "59187444260636721152"
+          },
+          {
+            "numerator": "-42885148631151979042091",
+            "denominator": "7575992865361500307456"
+          },
+          {
+            "numerator": "3855978806758339372615",
+            "denominator": "236749777042546884608"
+          }
+        ]
+      ],
+      "group_provenance": "133035"
+    },
+    {
+      "body_source_face": 133308,
+      "outside_source_face": 133513,
+      "endpoints": [
+        [
+          {
+            "numerator": "1202803900931174512285",
+            "denominator": "59187444260636721152"
+          },
+          {
+            "numerator": "-42885148631151979042091",
+            "denominator": "7575992865361500307456"
+          },
+          {
+            "numerator": "3855978806758339372615",
+            "denominator": "236749777042546884608"
+          }
+        ],
+        [
+          {
+            "numerator": "335900178501552703897",
+            "denominator": "16528286124444876800"
+          },
+          {
+            "numerator": "-4791418220577559788807",
+            "denominator": "846248249571577692160"
+          },
+          {
+            "numerator": "1076943721441212787033",
+            "denominator": "66113144497779507200"
+          }
+        ]
+      ],
+      "group_provenance": "133035"
+    },
+    {
+      "body_source_face": 133308,
+      "outside_source_face": 133542,
+      "endpoints": [
+        [
+          {
+            "numerator": "1519200250128757194911",
+            "denominator": "74754989862167511040"
+          },
+          {
+            "numerator": "-10836120165845254113003",
+            "denominator": "1913727740471488282624"
+          },
+          {
+            "numerator": "4871517349978030020499",
+            "denominator": "299019959448670044160"
+          }
+        ],
+        [
+          {
+            "numerator": "335900178501552703897",
+            "denominator": "16528286124444876800"
+          },
+          {
+            "numerator": "-4791418220577559788807",
+            "denominator": "846248249571577692160"
+          },
+          {
+            "numerator": "1076943721441212787033",
+            "denominator": "66113144497779507200"
+          }
+        ]
+      ],
+      "group_provenance": "133035"
+    },
+    {
+      "body_source_face": 133311,
+      "outside_source_face": 134364,
+      "endpoints": [
+        [
+          {
+            "numerator": "480324933469476991639",
+            "denominator": "23666936534595534848"
+          },
+          {
+            "numerator": "-8556204694872489922733",
+            "denominator": "1514683938214114230272"
+          },
+          {
+            "numerator": "751179716482878105443",
+            "denominator": "47333873069191069696"
+          }
+        ],
+        [
+          {
+            "numerator": "2403662830940150920045",
+            "denominator": "118389504013061586944"
+          },
+          {
+            "numerator": "-42890460724864848802723",
+            "denominator": "7576928256835941564416"
+          },
+          {
+            "numerator": "3753763579453468120621",
+            "denominator": "236779008026123173888"
+          }
+        ]
+      ],
+      "group_provenance": "133029"
+    },
+    {
+      "body_source_face": 133311,
+      "outside_source_face": 134365,
+      "endpoints": [
+        [
+          {
+            "numerator": "2403662830940150920045",
+            "denominator": "118389504013061586944"
+          },
+          {
+            "numerator": "-42890460724864848802723",
+            "denominator": "7576928256835941564416"
+          },
+          {
+            "numerator": "3753763579453468120621",
+            "denominator": "236779008026123173888"
+          }
+        ],
+        [
+          {
+            "numerator": "1790021355195302603203",
+            "denominator": "88162713672395259904"
+          },
+          {
+            "numerator": "-95841274394294193968461",
+            "denominator": "16927241025099889901568"
+          },
+          {
+            "numerator": "441309110399000497465",
+            "denominator": "27840856949177450496"
+          }
+        ]
+      ],
+      "group_provenance": "133029"
+    },
+    {
+      "body_source_face": 133311,
+      "outside_source_face": 134955,
+      "endpoints": [
+        [
+          {
+            "numerator": "721453003717795329469",
+            "denominator": "35534189989328322560"
+          },
+          {
+            "numerator": "-12877159741468740611337",
+            "denominator": "2274188159317012643840"
+          },
+          {
+            "numerator": "1126360569007935885687",
+            "denominator": "71068379978656645120"
+          }
+        ],
+        [
+          {
+            "numerator": "1790021355195302603203",
+            "denominator": "88162713672395259904"
+          },
+          {
+            "numerator": "-95841274394294193968461",
+            "denominator": "16927241025099889901568"
+          },
+          {
+            "numerator": "441309110399000497465",
+            "denominator": "27840856949177450496"
+          }
+        ]
+      ],
+      "group_provenance": "133029"
+    },
+    {
+      "body_source_face": 133316,
+      "outside_source_face": 160241,
+      "endpoints": [
+        [
+          {
+            "numerator": "7622897738478326450693",
+            "denominator": "378927559367631044608"
+          },
+          {
+            "numerator": "-1939465769583466021650699",
+            "denominator": "339519093193397415968768"
+          },
+          {
+            "numerator": "24804275130663162477449",
+            "denominator": "1515710237470524178432"
+          }
+        ],
+        [
+          {
+            "numerator": "5980781387422988897813",
+            "denominator": "297297861853378772992"
+          },
+          {
+            "numerator": "-191720469",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "77835000887421557925251",
+            "denominator": "4756765789654060367872"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133317,
+      "outside_source_face": 160241,
+      "endpoints": [
+        [
+          {
+            "numerator": "616531765063016328533",
+            "denominator": "30647880354322972672"
+          },
+          {
+            "numerator": "-11194350894413550845391",
+            "denominator": "1961464342676670251008"
+          },
+          {
+            "numerator": "1003524237661504520677",
+            "denominator": "61295760708645945344"
+          }
+        ],
+        [
+          {
+            "numerator": "7622897738478326450693",
+            "denominator": "378927559367631044608"
+          },
+          {
+            "numerator": "-1939465769583466021650699",
+            "denominator": "339519093193397415968768"
+          },
+          {
+            "numerator": "24804275130663162477449",
+            "denominator": "1515710237470524178432"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133317,
+      "outside_source_face": 160242,
+      "endpoints": [
+        [
+          {
+            "numerator": "1580023432426313635417",
+            "denominator": "78547845582455046144"
+          },
+          {
+            "numerator": "-190961413",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2575324924156168675753",
+            "denominator": "157095691164910092288"
+          }
+        ],
+        [
+          {
+            "numerator": "616531765063016328533",
+            "denominator": "30647880354322972672"
+          },
+          {
+            "numerator": "-11194350894413550845391",
+            "denominator": "1961464342676670251008"
+          },
+          {
+            "numerator": "1003524237661504520677",
+            "denominator": "61295760708645945344"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133334,
+      "outside_source_face": 160229,
+      "endpoints": [
+        [
+          {
+            "numerator": "1781446282712603424379265",
+            "denominator": "88567140388720765042688"
+          },
+          {
+            "numerator": "-51252135774761798806648029",
+            "denominator": "5668296984878128962732032"
+          },
+          {
+            "numerator": "2904931951921961902862159",
+            "denominator": "177134280777441530085376"
+          }
+        ],
+        [
+          {
+            "numerator": "224991364714582589722237",
+            "denominator": "11185078804501627404288"
+          },
+          {
+            "numerator": "-303979817",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "122137155878098941724475",
+            "denominator": "7456719203001084936192"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133346,
+      "outside_source_face": 160255,
+      "endpoints": [
+        [
+          {
+            "numerator": "892361216588241230152033",
+            "denominator": "44869757746334542594048"
+          },
+          {
+            "numerator": "-25386348485396793375401115",
+            "denominator": "2871664495765410726019072"
+          },
+          {
+            "numerator": "2844054777504294782265165",
+            "denominator": "179479030985338170376192"
+          }
+        ],
+        [
+          {
+            "numerator": "173208853862098457174895",
+            "denominator": "8707811946783234850816"
+          },
+          {
+            "numerator": "-260893093",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "552316755988238439478921",
+            "denominator": "34831247787132939403264"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133347,
+      "outside_source_face": 160255,
+      "endpoints": [
+        [
+          {
+            "numerator": "97171585064843440383",
+            "denominator": "4886144477879861248"
+          },
+          {
+            "numerator": "-303370965",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2000925019943889861145",
+            "denominator": "126288041889817952256"
+          }
+        ],
+        [
+          {
+            "numerator": "892361216588241230152033",
+            "denominator": "44869757746334542594048"
+          },
+          {
+            "numerator": "-25386348485396793375401115",
+            "denominator": "2871664495765410726019072"
+          },
+          {
+            "numerator": "2844054777504294782265165",
+            "denominator": "179479030985338170376192"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133352,
+      "outside_source_face": 160255,
+      "endpoints": [
+        [
+          {
+            "numerator": "97171585064843440383",
+            "denominator": "4886144477879861248"
+          },
+          {
+            "numerator": "-303370965",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2000925019943889861145",
+            "denominator": "126288041889817952256"
+          }
+        ],
+        [
+          {
+            "numerator": "283856599490206321331699",
+            "denominator": "14271630169685079097344"
+          },
+          {
+            "numerator": "-8260809205057400155019345",
+            "denominator": "913384330859845062230016"
+          },
+          {
+            "numerator": "150769362580684360120995",
+            "denominator": "9514420113123386064896"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133353,
+      "outside_source_face": 160255,
+      "endpoints": [
+        [
+          {
+            "numerator": "283856599490206321331699",
+            "denominator": "14271630169685079097344"
+          },
+          {
+            "numerator": "-8260809205057400155019345",
+            "denominator": "913384330859845062230016"
+          },
+          {
+            "numerator": "150769362580684360120995",
+            "denominator": "9514420113123386064896"
+          }
+        ],
+        [
+          {
+            "numerator": "1701769276018732960731829",
+            "denominator": "85509141649745158602752"
+          },
+          {
+            "numerator": "-303979817",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "123271373906700844469967",
+            "denominator": "7773558331795014418432"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133356,
+      "outside_source_face": 160255,
+      "endpoints": [
+        [
+          {
+            "numerator": "905279200891893042336107",
+            "denominator": "45492861222002420613120"
+          },
+          {
+            "numerator": "-161867401161662474786369",
+            "denominator": "17862227719068435087360"
+          },
+          {
+            "numerator": "6498358346898398189237",
+            "denominator": "409845596594616401920"
+          }
+        ],
+        [
+          {
+            "numerator": "1701769276018732960731829",
+            "denominator": "85509141649745158602752"
+          },
+          {
+            "numerator": "-303979817",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "123271373906700844469967",
+            "denominator": "7773558331795014418432"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133358,
+      "outside_source_face": 160255,
+      "endpoints": [
+        [
+          {
+            "numerator": "10793650219121488396227",
+            "denominator": "542743998716302065664"
+          },
+          {
+            "numerator": "-304561401",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1444662550344806990615099",
+            "denominator": "91180991784338747031552"
+          }
+        ],
+        [
+          {
+            "numerator": "905279200891893042336107",
+            "denominator": "45492861222002420613120"
+          },
+          {
+            "numerator": "-161867401161662474786369",
+            "denominator": "17862227719068435087360"
+          },
+          {
+            "numerator": "6498358346898398189237",
+            "denominator": "409845596594616401920"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133360,
+      "outside_source_face": 160255,
+      "endpoints": [
+        [
+          {
+            "numerator": "7763651627628959302067",
+            "denominator": "390449645813314617344"
+          },
+          {
+            "numerator": "-382406049340985680740789",
+            "denominator": "42086361822403596648448"
+          },
+          {
+            "numerator": "395839090405030545700267",
+            "denominator": "24988777332052135510016"
+          }
+        ],
+        [
+          {
+            "numerator": "10793650219121488396227",
+            "denominator": "542743998716302065664"
+          },
+          {
+            "numerator": "-304561401",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1444662550344806990615099",
+            "denominator": "91180991784338747031552"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133361,
+      "outside_source_face": 160254,
+      "endpoints": [
+        [
+          {
+            "numerator": "7793206909179111089726909",
+            "denominator": "392337899262083765633024"
+          },
+          {
+            "numerator": "-306807429",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "12414854023874806791531285",
+            "denominator": "784675798524167531266048"
+          }
+        ],
+        [
+          {
+            "numerator": "3911863064352582989285",
+            "denominator": "196782253483646124032"
+          },
+          {
+            "numerator": "-3667356671253747497149839",
+            "denominator": "403010055134507262017536"
+          },
+          {
+            "numerator": "5390282376353860435521",
+            "denominator": "340380114133874376704"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133361,
+      "outside_source_face": 160255,
+      "endpoints": [
+        [
+          {
+            "numerator": "3911863064352582989285",
+            "denominator": "196782253483646124032"
+          },
+          {
+            "numerator": "-3667356671253747497149839",
+            "denominator": "403010055134507262017536"
+          },
+          {
+            "numerator": "5390282376353860435521",
+            "denominator": "340380114133874376704"
+          }
+        ],
+        [
+          {
+            "numerator": "7763651627628959302067",
+            "denominator": "390449645813314617344"
+          },
+          {
+            "numerator": "-382406049340985680740789",
+            "denominator": "42086361822403596648448"
+          },
+          {
+            "numerator": "395839090405030545700267",
+            "denominator": "24988777332052135510016"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133369,
+      "outside_source_face": 160254,
+      "endpoints": [
+        [
+          {
+            "numerator": "7793206909179111089726909",
+            "denominator": "392337899262083765633024"
+          },
+          {
+            "numerator": "-306807429",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "12414854023874806791531285",
+            "denominator": "784675798524167531266048"
+          }
+        ],
+        [
+          {
+            "numerator": "23406559846471294995250229",
+            "denominator": "1177204997289489643077632"
+          },
+          {
+            "numerator": "-693249426617927637315184267",
+            "denominator": "75341119826527337156968448"
+          },
+          {
+            "numerator": "37292913499247126365737269",
+            "denominator": "2354409994578979286155264"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133370,
+      "outside_source_face": 160254,
+      "endpoints": [
+        [
+          {
+            "numerator": "23406559846471294995250229",
+            "denominator": "1177204997289489643077632"
+          },
+          {
+            "numerator": "-693249426617927637315184267",
+            "denominator": "75341119826527337156968448"
+          },
+          {
+            "numerator": "37292913499247126365737269",
+            "denominator": "2354409994578979286155264"
+          }
+        ],
+        [
+          {
+            "numerator": "3561860606100332514665217",
+            "denominator": "179109638223521818869760"
+          },
+          {
+            "numerator": "-309078241",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2837568302539064280843337",
+            "denominator": "179109638223521818869760"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133371,
+      "outside_source_face": 160254,
+      "endpoints": [
+        [
+          {
+            "numerator": "3065562401850230954458705",
+            "denominator": "154154301799829926838272"
+          },
+          {
+            "numerator": "-637604062721711185528384037",
+            "denominator": "69061127206323807223545856"
+          },
+          {
+            "numerator": "34190556486797241359875807",
+            "denominator": "2158160225197618975735808"
+          }
+        ],
+        [
+          {
+            "numerator": "3561860606100332514665217",
+            "denominator": "179109638223521818869760"
+          },
+          {
+            "numerator": "-309078241",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "2837568302539064280843337",
+            "denominator": "179109638223521818869760"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133372,
+      "outside_source_face": 160254,
+      "endpoints": [
+        [
+          {
+            "numerator": "233394853840767625561591",
+            "denominator": "11736947732909316898816"
+          },
+          {
+            "numerator": "-313595085",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "8552821922348966317313025",
+            "denominator": "539899595713828577345536"
+          }
+        ],
+        [
+          {
+            "numerator": "3065562401850230954458705",
+            "denominator": "154154301799829926838272"
+          },
+          {
+            "numerator": "-637604062721711185528384037",
+            "denominator": "69061127206323807223545856"
+          },
+          {
+            "numerator": "34190556486797241359875807",
+            "denominator": "2158160225197618975735808"
+          }
+        ]
+      ],
+      "group_provenance": "160247"
+    },
+    {
+      "body_source_face": 133384,
+      "outside_source_face": 160225,
+      "endpoints": [
+        [
+          {
+            "numerator": "543848969048769961034549",
+            "denominator": "27037936158132111409152"
+          },
+          {
+            "numerator": "-32305220787537032714253707",
+            "denominator": "3460855828240910260371456"
+          },
+          {
+            "numerator": "4619998655033050807027",
+            "denominator": "281645168313876160512"
+          }
+        ],
+        [
+          {
+            "numerator": "909906923405681907764253",
+            "denominator": "45236447816934362710016"
+          },
+          {
+            "numerator": "-313595085",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "371021863506016051492519",
+            "denominator": "22618223908467181355008"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133384,
+      "outside_source_face": 160227,
+      "endpoints": [
+        [
+          {
+            "numerator": "2222744665912002364337",
+            "denominator": "110506499846668025856"
+          },
+          {
+            "numerator": "-197205683925335169892223",
+            "denominator": "21217247970560260964352"
+          },
+          {
+            "numerator": "10875965857070525054461",
+            "denominator": "663038999080008155136"
+          }
+        ],
+        [
+          {
+            "numerator": "543848969048769961034549",
+            "denominator": "27037936158132111409152"
+          },
+          {
+            "numerator": "-32305220787537032714253707",
+            "denominator": "3460855828240910260371456"
+          },
+          {
+            "numerator": "4619998655033050807027",
+            "denominator": "281645168313876160512"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133384,
+      "outside_source_face": 160228,
+      "endpoints": [
+        [
+          {
+            "numerator": "1905792986414477763221339",
+            "denominator": "94749025260484686774272"
+          },
+          {
+            "numerator": "-83830231260982815409222643",
+            "denominator": "9095906425006529930330112"
+          },
+          {
+            "numerator": "4662304516353473387254711",
+            "denominator": "284247075781454060322816"
+          }
+        ],
+        [
+          {
+            "numerator": "2222744665912002364337",
+            "denominator": "110506499846668025856"
+          },
+          {
+            "numerator": "-197205683925335169892223",
+            "denominator": "21217247970560260964352"
+          },
+          {
+            "numerator": "10875965857070525054461",
+            "denominator": "663038999080008155136"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133385,
+      "outside_source_face": 160228,
+      "endpoints": [
+        [
+          {
+            "numerator": "632210756079071488486967",
+            "denominator": "31431199600341019000832"
+          },
+          {
+            "numerator": "-309078241",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "3093251915210252040505879",
+            "denominator": "188587197602046114004992"
+          }
+        ],
+        [
+          {
+            "numerator": "1905792986414477763221339",
+            "denominator": "94749025260484686774272"
+          },
+          {
+            "numerator": "-83830231260982815409222643",
+            "denominator": "9095906425006529930330112"
+          },
+          {
+            "numerator": "4662304516353473387254711",
+            "denominator": "284247075781454060322816"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133386,
+      "outside_source_face": 160228,
+      "endpoints": [
+        [
+          {
+            "numerator": "311317774100990434715391",
+            "denominator": "15479121173099984715776"
+          },
+          {
+            "numerator": "-81537556604297109963373633",
+            "denominator": "8915973795705591196286976"
+          },
+          {
+            "numerator": "4578954573265774163271991",
+            "denominator": "278624181115799724883968"
+          }
+        ],
+        [
+          {
+            "numerator": "632210756079071488486967",
+            "denominator": "31431199600341019000832"
+          },
+          {
+            "numerator": "-309078241",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "3093251915210252040505879",
+            "denominator": "188587197602046114004992"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133387,
+      "outside_source_face": 160228,
+      "endpoints": [
+        [
+          {
+            "numerator": "259637738377779100361463",
+            "denominator": "12909553048121203228672"
+          },
+          {
+            "numerator": "-306807429",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1273003433870132388993955",
+            "denominator": "77457318288727219372032"
+          }
+        ],
+        [
+          {
+            "numerator": "311317774100990434715391",
+            "denominator": "15479121173099984715776"
+          },
+          {
+            "numerator": "-81537556604297109963373633",
+            "denominator": "8915973795705591196286976"
+          },
+          {
+            "numerator": "4578954573265774163271991",
+            "denominator": "278624181115799724883968"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133388,
+      "outside_source_face": 160228,
+      "endpoints": [
+        [
+          {
+            "numerator": "259637738377779100361463",
+            "denominator": "12909553048121203228672"
+          },
+          {
+            "numerator": "-306807429",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1273003433870132388993955",
+            "denominator": "77457318288727219372032"
+          }
+        ],
+        [
+          {
+            "numerator": "214850671705147033975493",
+            "denominator": "10681686171635019415552"
+          },
+          {
+            "numerator": "-12415807182595589477351127",
+            "denominator": "1367255829969282485190656"
+          },
+          {
+            "numerator": "700838575731710891425025",
+            "denominator": "42726744686540077662208"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133388,
+      "outside_source_face": 160229,
+      "endpoints": [
+        [
+          {
+            "numerator": "214850671705147033975493",
+            "denominator": "10681686171635019415552"
+          },
+          {
+            "numerator": "-12415807182595589477351127",
+            "denominator": "1367255829969282485190656"
+          },
+          {
+            "numerator": "700838575731710891425025",
+            "denominator": "42726744686540077662208"
+          }
+        ],
+        [
+          {
+            "numerator": "428241858975425123322785",
+            "denominator": "21290750739182112997376"
+          },
+          {
+            "numerator": "-12370973764970893388287731",
+            "denominator": "1362608047307655231832064"
+          },
+          {
+            "numerator": "698414180435643056290373",
+            "denominator": "42581501478364225994752"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 133389,
+      "outside_source_face": 160229,
+      "endpoints": [
+        [
+          {
+            "numerator": "428241858975425123322785",
+            "denominator": "21290750739182112997376"
+          },
+          {
+            "numerator": "-12370973764970893388287731",
+            "denominator": "1362608047307655231832064"
+          },
+          {
+            "numerator": "698414180435643056290373",
+            "denominator": "42581501478364225994752"
+          }
+        ],
+        [
+          {
+            "numerator": "639729911549621639260891",
+            "denominator": "31805122153049015451648"
+          },
+          {
+            "numerator": "-304561401",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "7903412511180836369501",
+            "denominator": "481895790197712355328"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 134784,
+      "outside_source_face": 160230,
+      "endpoints": [
+        [
+          {
+            "numerator": "5744571862190855804534301",
+            "denominator": "285561567509598541709312"
+          },
+          {
+            "numerator": "-141581212187588498183694907",
+            "denominator": "18275940320614306669395968"
+          },
+          {
+            "numerator": "405933859070520885457633",
+            "denominator": "24831440653008568844288"
+          }
+        ],
+        [
+          {
+            "numerator": "1056120606940072275605977",
+            "denominator": "52499111173287744372736"
+          },
+          {
+            "numerator": "-259878469",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "107262549668523068908583",
+            "denominator": "6562388896660968046592"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 134798,
+      "outside_source_face": 160229,
+      "endpoints": [
+        [
+          {
+            "numerator": "1917887665094352497216129",
+            "denominator": "95350765188351150522368"
+          },
+          {
+            "numerator": "-303370965",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1563795631798791543096733",
+            "denominator": "95350765188351150522368"
+          }
+        ],
+        [
+          {
+            "numerator": "1781446282712603424379265",
+            "denominator": "88567140388720765042688"
+          },
+          {
+            "numerator": "-51252135774761798806648029",
+            "denominator": "5668296984878128962732032"
+          },
+          {
+            "numerator": "2904931951921961902862159",
+            "denominator": "177134280777441530085376"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 134799,
+      "outside_source_face": 160229,
+      "endpoints": [
+        [
+          {
+            "numerator": "1764437987240278515043021",
+            "denominator": "87723387479200957202432"
+          },
+          {
+            "numerator": "-92713891389512247323305345",
+            "denominator": "11228593597337722521911296"
+          },
+          {
+            "numerator": "5751684751802260478472143",
+            "denominator": "350893549916803828809728"
+          }
+        ],
+        [
+          {
+            "numerator": "1917887665094352497216129",
+            "denominator": "95350765188351150522368"
+          },
+          {
+            "numerator": "-303370965",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "1563795631798791543096733",
+            "denominator": "95350765188351150522368"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 134799,
+      "outside_source_face": 160230,
+      "endpoints": [
+        [
+          {
+            "numerator": "1764437987240278515043021",
+            "denominator": "87723387479200957202432"
+          },
+          {
+            "numerator": "-92713891389512247323305345",
+            "denominator": "11228593597337722521911296"
+          },
+          {
+            "numerator": "5751684751802260478472143",
+            "denominator": "350893549916803828809728"
+          }
+        ],
+        [
+          {
+            "numerator": "17830557324317522638799819",
+            "denominator": "886468653297217999208448"
+          },
+          {
+            "numerator": "-444045236642640308917123193",
+            "denominator": "56733993811021951949340672"
+          },
+          {
+            "numerator": "29051928362205827126202421",
+            "denominator": "1772937306594435998416896"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 134801,
+      "outside_source_face": 160230,
+      "endpoints": [
+        [
+          {
+            "numerator": "17830557324317522638799819",
+            "denominator": "886468653297217999208448"
+          },
+          {
+            "numerator": "-444045236642640308917123193",
+            "denominator": "56733993811021951949340672"
+          },
+          {
+            "numerator": "29051928362205827126202421",
+            "denominator": "1772937306594435998416896"
+          }
+        ],
+        [
+          {
+            "numerator": "3377155371903321114384941",
+            "denominator": "167899051976073862971392"
+          },
+          {
+            "numerator": "-260893093",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "5502287276736983159295319",
+            "denominator": "335798103952147725942784"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 134802,
+      "outside_source_face": 160229,
+      "endpoints": [
+        [
+          {
+            "numerator": "1937537924558594729660549",
+            "denominator": "96321820106580210221056"
+          },
+          {
+            "numerator": "-55851943512170584530953505",
+            "denominator": "6164596486821133454147584"
+          },
+          {
+            "numerator": "3155592508855809058395595",
+            "denominator": "192643640213160420442112"
+          }
+        ],
+        [
+          {
+            "numerator": "224991364714582589722237",
+            "denominator": "11185078804501627404288"
+          },
+          {
+            "numerator": "-303979817",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "122137155878098941724475",
+            "denominator": "7456719203001084936192"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    },
+    {
+      "body_source_face": 134803,
+      "outside_source_face": 160229,
+      "endpoints": [
+        [
+          {
+            "numerator": "639729911549621639260891",
+            "denominator": "31805122153049015451648"
+          },
+          {
+            "numerator": "-304561401",
+            "denominator": "33554432"
+          },
+          {
+            "numerator": "7903412511180836369501",
+            "denominator": "481895790197712355328"
+          }
+        ],
+        [
+          {
+            "numerator": "1937537924558594729660549",
+            "denominator": "96321820106580210221056"
+          },
+          {
+            "numerator": "-55851943512170584530953505",
+            "denominator": "6164596486821133454147584"
+          },
+          {
+            "numerator": "3155592508855809058395595",
+            "denominator": "192643640213160420442112"
+          }
+        ]
+      ],
+      "group_provenance": "160216"
+    }
+  ],
+  "ledge_policy": "bounded-feature-approximation",
+  "producer_provenance": {
+    "original_contract_sha256": "663db7e0e06eecf5dd415cb367e4fa26a93b18bd51d8f08c91eb12afde02e59e",
+    "claim": "Explicit component/frame/contact inputs; no supplied ring IDs, legacy roles or role map.",
+    "full_source_faces": 439695,
+    "outside_contact_groups": 9,
+    "geometry_only_source_channels": true
+  }
+}

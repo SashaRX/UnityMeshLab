@@ -1,0 +1,11 @@
+{
+  "nominated_source_hashes": {
+    "structural_host_contacts_guarded.py": "2a8083b333a8e20c3783a713dae5a7c68c508f1ab4adc343c099c8bb85d7e94b",
+    "roof_envelope_gate.py": "830d6709dba0a952553992384d936f9988e08c28a5c0306f47802508d9c017e3",
+    "host_domain_rules.py": "5876175ad49c1bdb8def009ed02010ee0e8616ed03fcd45618c5e68efd22cdbc"
+  },
+  "changes": [
+    "Pure functions; package-relative imports; actual indexed RAW connectivity; no global output coordinate welding."
+  ],
+  "status": "Port under validation; r28 shape parity is not assumed."
+}

@@ -1,0 +1,396 @@
+{
+  "schema": "structure-proxy.proxy-sheet-contract.v1",
+  "input_sha256": "ddb818f6969218e2805a613dc3b999c63468ca5f794015242b5a6b2a7c6142ad",
+  "input_content_sha256": "bb43aad02b8e5aae9f82b7e2c66d94d4223822600aee9a6a58a799c789a82c74",
+  "producer_report_sha256": "6ce1a9907ea397f8e424964e549bf5644ed3d9350579fd503622308c5bf460d4",
+  "protected_faces_sha256": "a183625dc3db61d738cd5387ae85fb711160e0c56d2813650a225ab00ce70b82",
+  "protected_face_ids": [
+    126,
+    127,
+    128,
+    129,
+    130,
+    131,
+    132,
+    133,
+    134,
+    135,
+    136,
+    137,
+    138,
+    139,
+    140,
+    141,
+    142,
+    143,
+    144,
+    145,
+    146,
+    147,
+    148,
+    149,
+    150,
+    151,
+    152,
+    153,
+    154,
+    155,
+    156,
+    157,
+    158,
+    159,
+    160,
+    161,
+    162,
+    163,
+    164,
+    165,
+    166,
+    167,
+    168,
+    169,
+    170,
+    171,
+    172,
+    173,
+    174,
+    175,
+    176,
+    177,
+    178,
+    179,
+    180,
+    181,
+    182,
+    183,
+    184,
+    185,
+    186,
+    187,
+    188,
+    189,
+    190,
+    191,
+    192,
+    193,
+    194,
+    195,
+    196,
+    197,
+    198,
+    199,
+    200,
+    201
+  ],
+  "mode": "bounded",
+  "max_displacement_m": 0.0005,
+  "declaration": "Explicit trusted diagnostic regression contract for the frozen source-derived proxy-sheet intervals only. Not literal raw-surface support, whole-model acceptance, or approval of facade contour/winding.",
+  "allowed_contacts": [
+    {
+      "source_face_pair": [
+        0,
+        4
+      ],
+      "start": [
+        -14.268675924106105,
+        3.566718935647483,
+        -7.8181008069996665
+      ],
+      "end": [
+        -7.14918268021313,
+        5.695423711087781,
+        -0.04074403051953368
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        0,
+        2
+      ],
+      "start": [
+        -7.14918268021313,
+        5.695423711087781,
+        -0.04074403051953368
+      ],
+      "end": [
+        7.149134836236158,
+        5.695423711087781,
+        -0.04074403051953368
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        1,
+        6
+      ],
+      "start": [
+        7.149134836236158,
+        5.695423711087781,
+        -0.04074403051953368
+      ],
+      "end": [
+        14.268677591517076,
+        3.566719390773244,
+        -7.818099144169025
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        2,
+        4
+      ],
+      "start": [
+        -7.14918268021313,
+        5.695423711087782,
+        -0.04074403051953368
+      ],
+      "end": [
+        -14.26867425670605,
+        3.566719434194537,
+        7.7365900186491094
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        3,
+        5
+      ],
+      "start": [
+        14.268675757559409,
+        3.566719939116564,
+        7.7365881738897135
+      ],
+      "end": [
+        7.149134836236271,
+        5.695423711087782,
+        -0.04074403051953368
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        89,
+        91
+      ],
+      "start": [
+        -6.5960693359375,
+        2.8342252857983112,
+        8.213272094726562
+      ],
+      "end": [
+        0.0,
+        2.8342252857983112,
+        8.213272094726562
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        89,
+        92
+      ],
+      "start": [
+        0.0,
+        2.8342252857983112,
+        8.213272094726562
+      ],
+      "end": [
+        6.5960693359375,
+        2.8342252857983112,
+        8.213272094726562
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        90,
+        96
+      ],
+      "start": [
+        6.5960693359375,
+        3.5588165409862995,
+        8.213272094726562
+      ],
+      "end": [
+        0.0,
+        3.5588165409862995,
+        8.213272094726562
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        90,
+        97
+      ],
+      "start": [
+        0.0,
+        3.5588165409862995,
+        8.213272094726562
+      ],
+      "end": [
+        -6.5960693359375,
+        3.5588165409862995,
+        8.213272094726562
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        91,
+        94
+      ],
+      "start": [
+        -6.5960693359375,
+        2.8342252857983112,
+        8.213272094726562
+      ],
+      "end": [
+        -6.5960693359375,
+        2.8342252857983112,
+        7.0455169677734375
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        78,
+        90
+      ],
+      "start": [
+        6.5960693359375,
+        3.558815587311983,
+        8.213638305664062
+      ],
+      "end": [
+        6.5960693359375,
+        2.8342262394726276,
+        8.213638305664062
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        79,
+        89
+      ],
+      "start": [
+        -6.5960693359375,
+        2.8342252857983112,
+        8.213638305664062
+      ],
+      "end": [
+        -6.5960693359375,
+        3.558815587311983,
+        8.213638305664062
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        82,
+        92
+      ],
+      "start": [
+        6.5960693359375,
+        2.8342262394726276,
+        8.213272094726562
+      ],
+      "end": [
+        6.5960693359375,
+        2.8342262394726276,
+        7.0455169677734375
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        83,
+        108
+      ],
+      "start": [
+        -13.58245849609375,
+        2.8342262394726276,
+        -0.0388031005859375
+      ],
+      "end": [
+        -14.75189208984375,
+        2.8342262394726276,
+        -0.0388031005859375
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        85,
+        96
+      ],
+      "start": [
+        6.5960693359375,
+        3.558815587311983,
+        7.0455169677734375
+      ],
+      "end": [
+        6.5960693359375,
+        3.558815587311983,
+        8.213272094726562
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        88,
+        97
+      ],
+      "start": [
+        -6.5960693359375,
+        3.558815587311983,
+        8.213272094726562
+      ],
+      "end": [
+        -6.5960693359375,
+        3.558815587311983,
+        7.0455169677734375
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        99,
+        102
+      ],
+      "start": [
+        -14.75189208984375,
+        3.5588165409862995,
+        -0.0388031005859375
+      ],
+      "end": [
+        -13.58245849609375,
+        3.5588165409862995,
+        -0.0388031005859375
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    },
+    {
+      "source_face_pair": [
+        103,
+        106
+      ],
+      "start": [
+        -14.75189208984375,
+        2.8342262394726276,
+        -0.0388031005859375
+      ],
+      "end": [
+        -14.75189208984375,
+        3.5588165409862995,
+        -0.0388031005859375
+      ],
+      "evidence": "Frozen r16 source-derived proxy fixture: producer report bound above and prior bounded topology/surface QA. Regression only, not accepted final body geometry."
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "status": "ANALYSIS_GRAPH_SUPPORTED_HOST_PROBE_UNQUALIFIED",
+  "baseline_bundle_sha256": "0b18b76f500d8886cdbc1c5d1c47f83c346f98f6106ea1806d65f3a85a48c260",
+  "baseline17_unchanged": true,
+  "modules": {
+    "src/structure_proxy/analysis_adjacency.py": "bbc3dd8738ff511244301621a429033acb2dfad570ceab8b5928d35134352379",
+    "src/structure_proxy/_host_geometry_probe.py": "9d1c84094b8d1ad1fba808b1e7451b435ff2cff776c4ed8dee0102da57123a30",
+    "src/structure_proxy/host_domain_rules.py": "5876175ad49c1bdb8def009ed02010ee0e8616ed03fcd45618c5e68efd22cdbc",
+    "src/structure_proxy/roof_envelope_gate.py": "830d6709dba0a952553992384d936f9988e08c28a5c0306f47802508d9c017e3"
+  },
+  "test_count": 99,
+  "tests": "validation/tests-analysis-extension.log",
+  "source_analysis": "validation/source-analysis-comparison.json",
+  "rejected_host_difference": "validation/host-indexed-difference.json",
+  "host_generation_admitted": false,
+  "host_generation_blocker": "Noncoplanar finite patch-contact/band recognition must be a separate explicit analysis graph; no relaxed coplanarity or coordinate-only source weld."
+}

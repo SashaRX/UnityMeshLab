@@ -1,0 +1,79 @@
+{
+  "schema": "structure-proxy.extension-freeze.v1",
+  "revision": 2,
+  "status": "CORRECTED_EXTENSION_FROZEN_PENDING_INDEPENDENT_REVIEW",
+  "superseded_manifest": "receiver-extension-freeze.json",
+  "superseded_manifest_sha256": "4a012e7653a2b8bb3d1ef4005809a18a31a30a7d6daf1ade41c5d08eb5450031",
+  "old_runtime_archive": "frozen-releases/receiver-extension-r1",
+  "baseline_manifest_sha256": "c84734e5d7ac957c0bd79ca4dba5906428fe5ae5ad390f1a30651be27a3e6ebe",
+  "analysis_manifest_sha256": "20b0e6b2ac3768a2aba0f1fe198c5a7b97504c367fbb4940040d3b19aaf24ac8",
+  "baseline17_and_analysis4_unchanged": true,
+  "modules": {
+    "src/structure_proxy/channel_roles.py": "0097e34ee8487a5a34238019740573f2e93a5102bb1fc29705986f1c50b30912",
+    "src/structure_proxy/patch_contact_graph.py": "fafebb25555b62b5ba938e80e065bc4864ef54b432080d3e0c5a62b3d0a3c7cc",
+    "src/structure_proxy/band_recognizer.py": "fd8715b7ca27a1444f53531f69aae4011512270d65582ca8ce36c672929a39e3",
+    "src/structure_proxy/bake_abstraction.py": "8d1c92be21af9df545098ad08e16edcd945a84bf3e68eadbaee7b1b84d435c4d",
+    "src/structure_proxy/receiver_overlap_audit.py": "6da7ce4e93832bb98dc2ce0c3671dda0f514c83b236b561792c877b96a237dc1",
+    "src/structure_proxy/receiver_union.py": "4999523caf9cf0fd80cf647ac4936f3f217bb3c55ba120fff78a2737e6c165e9"
+  },
+  "scripts": {
+    "audit_preserved_bands.py": "a1663812438ab92dbd30b0de77f836873703b9d5b0cc7db1ff5aac82729f73eb",
+    "replay_receiver_candidates.py": "7cc960c7e2f94d17e1866a14f2a7d99b48bac6c359d0c719bdd378f7b24150e2",
+    "replay_receiver_union.py": "ac038af7a0c9e4fd4651c53cbb0345bd694c1e144bb3efd4d7bc9b0d08ecce48"
+  },
+  "fixtures": {
+    "tests/fixtures/source-with-seams-v2.npz": "baf3464bc353ad1a8a6143ed9d73df6a84539bf27c876ca123ffd96826d6a60c",
+    "tests/fixtures/source-with-seams-verification.json": "bb8cb3e1b04663a174ca2d7a69b11ba932b074cfd6f6fa94ddcf87ba597448d4",
+    "tests/fixtures/cornice-analysis-regions.json": "94e2df06d202a51b13cd9235651a32e905e91eefae990b0750e03c6620c15d83",
+    "tests/fixtures/office-approved-visual-r31-201.npz": "8dffbd438e93eb4bffc0cc1fd35dbe0d7dcf54ffab6243d22b2dda628fa66435"
+  },
+  "verification": {
+    "schema": "structure-proxy.extension-verification.v2",
+    "full_suite": {
+      "passed": true,
+      "count": 158,
+      "log": "validation/tests-new-receiver-extension-r2.log"
+    },
+    "independent_adversarial_tests_author_run": {
+      "passed": true,
+      "count": 29,
+      "source": "_results~/shared-proxy-bake-extension-qa-r1/test_independent_guards.py",
+      "source_sha256": "76c0f39018803594f7ca13d3c9924399eab596455425949c8386812bd5e09c15",
+      "log": "validation/independent-guards-29-after-fix-r2.log",
+      "test_file_not_modified": true,
+      "reviewer_rerun_pending": true
+    },
+    "compileall_passed": true,
+    "external_cwd_imports_passed": true,
+    "baseline17_and_analysis4_unchanged": true,
+    "old_r1_module_script_manifest_bytes_archived_and_verified": true,
+    "approved201_original_and_fixture_unchanged": true,
+    "rich_donor_input_unchanged": true,
+    "fresh_receiver_replay": "validation/new-receivers-r3/summary.json",
+    "receiver_npz_bytes_equal_prior_replay": true,
+    "fresh_union_replay": "validation/receiver-union-r2/summary.json",
+    "union_geometry_digest_and_oriented_triangles_equal_prior": true,
+    "rejection_classification": {
+      "qualified_pending": 40,
+      "perpendicular_rejected": 42,
+      "front_zero_clipped_area_rejected": 2
+    },
+    "unity_or_bake_validation_run": false
+  },
+  "fixes": [
+    "P1: independently validate each receiver own host frame from actual world coordinates, including oriented planarity and offset/departure envelope.",
+    "P1: revalidate supplied planar links as a subset of freshly computed finite boundary/channel admission under current ChannelRoles; reject forged and weak-role cached links.",
+    "Correct classification: 42 perpendicular plus two front-facing zero clipped-area rejections."
+  ],
+  "reviewed_band_analysis": "validation/patch-bands-seams-r1",
+  "new_receiver_replay": "validation/new-receivers-r3/summary.json",
+  "geometry_only_union_replay": "validation/receiver-union-r2/summary.json",
+  "approved_visual_reference": "approved-visual-reference.json",
+  "documentation": "NEW_RECEIVER_STATUS.md",
+  "host_regeneration_admitted": false,
+  "source_seam_preserving_simplification": false,
+  "render_validated": false,
+  "bake_validated": false,
+  "whole_model_assembly_performed": false,
+  "module_bundle_sha256": "4a3e65c300fae04def04c45cc7884a998e7feab7006604dfde59dcd0a856e8a4"
+}

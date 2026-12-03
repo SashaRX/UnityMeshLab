@@ -1,0 +1,26 @@
+{
+  "schema": "structure-proxy.package-freeze.v1",
+  "bundle_sha256": "0b18b76f500d8886cdbc1c5d1c47f83c346f98f6106ea1806d65f3a85a48c260",
+  "modules": {
+    "src/structure_proxy/__init__.py": "d164745818ce399303f94334f9835a803f985ae66586beafd1efa23660d2cdaf",
+    "src/structure_proxy/__main__.py": "8134dc71036ab6fef7cb605ec59b400b2864890fc00526f9763c447e2937e295",
+    "src/structure_proxy/bounded_contact.py": "7b019394b663362d207cecdc4507da2619d9fb58590ec5cb263112cdadf2808f",
+    "src/structure_proxy/cli.py": "e8f7b8e07855ceffdf967c33d0854849d4b405b9a645c59f36423a99dd5e474a",
+    "src/structure_proxy/connected_planar_cleanup.py": "c5c712a93c437ae22c175eeb02432a4e2569a5264b13b9733e637590aed4a9bb",
+    "src/structure_proxy/contracts.py": "d7e9766d7495118e407677140e382e572e4d8c75df8d3b13bf56c2b96a78e796",
+    "src/structure_proxy/io.py": "8a102a73e9d7d9634153d50c60188b4a17179a1eea3f8bbb96932ff2db7dfa72",
+    "src/structure_proxy/model.py": "b15a9c8291b4669ee454916eff092c997560edb65c6f6c1e11f589516ebe31e9",
+    "src/structure_proxy/orientation_audit.py": "40014cba8937678f9325cfd3468f1e4226a2db9ea39f8615aebd1f5a708c4745",
+    "src/structure_proxy/pipeline.py": "f9e13dad346b8da4d8e7f5723af231905bccf1531dff8b6258a15d4283fff424",
+    "src/structure_proxy/planar_network.py": "0af12469c8072a9da6f9d8e47a6985fb18e1cdcb337d671e6ba334f0e6a575b2",
+    "src/structure_proxy/profile_geometry.py": "b47f32c538f8a621587594642ce15c4bb7cb37911a6f8e22c5a8e3d8be41c371",
+    "src/structure_proxy/reviewed_section.py": "dd97c3dc423a1262c9cb0f6508419d83a082f057d8f5c7a0eb66efa645518831",
+    "src/structure_proxy/source_support.py": "237e4f129f92397d2f05bf03f26a2171ef346692cea6bf56cacfef59df3a88ad",
+    "src/structure_proxy/stages.py": "4493fc69ba478891792980aba70b8d5fa9ff83043eec1b7ca7b9066fa88a781e",
+    "src/structure_proxy/surface_validation.py": "7687a9f4921323f6c4734eaedb7a292e763529deaac81638174d8b8a82b961e9",
+    "src/structure_proxy/top_closure.py": "fa90cec3b3958399d57c2856ef4681f87cbb8d430242fec4c5aa35c6155c6a69"
+  },
+  "validation": "validation/run-01/summary.json",
+  "test_count": 90,
+  "scope": "Frozen offline topology, source support, reviewed section/top closure and explicit base-consuming API. No body generator or Unity integration."
+}

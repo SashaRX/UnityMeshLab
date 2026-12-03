@@ -1,0 +1,22 @@
+{
+  "source_files": {
+    "_results~\\university-topology-generalization-qa-r1\\column-contact-contract-r7\\contact-contract.json": "663db7e0e06eecf5dd415cb367e4fa26a93b18bd51d8f08c91eb12afde02e59e",
+    "_results~\\university-topology-generalization-qa-r1\\column-contact-contract-r7\\original-indexed-source-evidence.npz": "fe0bc6b6481f98a829fc20e55da5d93f71c3ff9e1a6d304a8aedc06074a59302",
+    "_results~\\university-hierarchy-project\\Results\\university-source.bin": "ceb0aa47d3ddb1d5b99c624061ee3fbc81d0d528b839e746f0bea3922f2c5fc4",
+    "_results~\\university-topology-generalization-qa-r1\\column-contact-contract-r7\\finite-contact-witnesses.json": "acc7312913c41f8a2b5558f5825915fba3e2f344aef3ec5d5c13217552aab256",
+    "_results~\\university-column-profile-prototype-r1\\profile-0.0.npz": "073dcfc69d8d78301d51720a561874bcc08ebf329e93a0abb387b312277699c5",
+    "_results~\\university-column-profile-prototype-r1\\profile-0.025.npz": "b8c47502d04f6da5dcd2e33572260b0b4610b4b746e9a67e9afa89961fd53d0b",
+    "_results~\\university-column-profile-prototype-r1\\profile-0.05.npz": "09e5754ca9c2e207ecd91d2820c63df3d5961c1ebe88c2bb99228a058e29b494"
+  },
+  "inputs": {
+    "tests\\fixtures\\profile-extension\\component-contract.json": "2462411ad9d51b9623b8002b43ec0eb84caf081e2a497c08b91632ef6d82bd65",
+    "tests\\fixtures\\profile-extension\\donor.npz": "b287d2fa97b4e76e2e5225dbb0800b0e572806ab5d4a8ff24efc9d382ab68826",
+    "tests\\fixtures\\profile-extension\\full-source.bin": "ceb0aa47d3ddb1d5b99c624061ee3fbc81d0d528b839e746f0bea3922f2c5fc4",
+    "tests\\fixtures\\profile-extension\\golden-profile-0.0.npz": "073dcfc69d8d78301d51720a561874bcc08ebf329e93a0abb387b312277699c5",
+    "tests\\fixtures\\profile-extension\\golden-profile-0.025.npz": "b8c47502d04f6da5dcd2e33572260b0b4610b4b746e9a67e9afa89961fd53d0b",
+    "tests\\fixtures\\profile-extension\\golden-profile-0.05.npz": "09e5754ca9c2e207ecd91d2820c63df3d5961c1ebe88c2bb99228a058e29b494",
+    "tests\\fixtures\\profile-extension\\original-indexed-source-evidence.npz": "fe0bc6b6481f98a829fc20e55da5d93f71c3ff9e1a6d304a8aedc06074a59302"
+  },
+  "legacy_ring_profile_used_as_generator_input": false,
+  "source_files_read_only": true
+}

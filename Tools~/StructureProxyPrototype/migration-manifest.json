@@ -1,0 +1,143 @@
+{
+  "scope": "Offline stage migration only. Fixtures are regression evidence, not user acceptance.",
+  "files": [
+    {
+      "source": "_results~/connected-planar-cleanup-r1/connected_planar_cleanup.py",
+      "source_sha256": "21e8d4e8de8abf06f2a9518146da52910fc00f041b699410ead737efb8406efc",
+      "destination": "src/structure_proxy/connected_planar_cleanup.py",
+      "change": "package-relative imports / API extraction"
+    },
+    {
+      "source": "_results~/connected-planar-cleanup-r1/test_connected_planar_cleanup.py",
+      "source_sha256": "5afe444087bd6ccbb612e315fafff195ab120c8d5566b5e1db9b5d12de7f75d5",
+      "destination": "tests/test_connected_planar_cleanup.py",
+      "change": "package-relative imports / API extraction"
+    },
+    {
+      "source": "_results~/planar-network-conformance-r1/planar_network.py",
+      "source_sha256": "9d8cecf57c4c8e6bb0a7e142f225faa437eaf8d93d117362adec954a573d06cd",
+      "destination": "src/structure_proxy/planar_network.py",
+      "change": "package-relative imports / API extraction"
+    },
+    {
+      "source": "_results~/planar-network-conformance-r1/bounded_contact.py",
+      "source_sha256": "74b2c951c6cf8654c65394ed190394feeedcc69df8ee25f2f278b53970f9e4f6",
+      "destination": "src/structure_proxy/bounded_contact.py",
+      "change": "package-relative imports / API extraction"
+    },
+    {
+      "source": "_results~/planar-network-conformance-r1/source_support.py",
+      "source_sha256": "520032a66ddd2794cf2916abd5b746e7a7d97c337e891c3af5f40ece8af65844",
+      "destination": "src/structure_proxy/source_support.py",
+      "change": "package-relative imports / API extraction"
+    },
+    {
+      "source": "_results~/planar-network-conformance-r1/run_network.py",
+      "source_sha256": "9375176629ea19988dd2eda323be537945afbf15226fa74524bdc362906c3f81",
+      "destination": "src/structure_proxy/surface_validation.py",
+      "change": "package-relative imports / API extraction"
+    },
+    {
+      "source": "_results~/planar-network-conformance-r1/test_planar_network.py",
+      "source_sha256": "5b52292dc268643fee66222ebbdbe181d6ef7b610a06bf87fee155b9e45e154b",
+      "destination": "tests/test_planar_network.py",
+      "change": "package-relative imports / API extraction"
+    },
+    {
+      "source": "_results~/planar-network-conformance-r1/test_bounded_contact.py",
+      "source_sha256": "b4ff943516210eee08d7263538276167e081bd819b6f87b8bc0ccd21828427a2",
+      "destination": "tests/test_bounded_contact.py",
+      "change": "package-relative imports / API extraction"
+    },
+    {
+      "source": "_results~/office-coarse-shell-200-r1/profile_geometry.py",
+      "source_sha256": "b47f32c538f8a621587594642ce15c4bb7cb37911a6f8e22c5a8e3d8be41c371",
+      "destination": "src/structure_proxy/profile_geometry.py",
+      "change": "package-relative imports / API extraction"
+    },
+    {
+      "source": "_results~/office-coarse-shell-200-r1/test_profile_geometry.py",
+      "source_sha256": "eee4dc3d37ffc9d1bf2f5de04c0536f093a53d36d0e126bc05736f91fe891e3b",
+      "destination": "tests/test_profile_geometry.py",
+      "change": "package-relative imports / API extraction"
+    },
+    {
+      "source": "_results~/office-coarse-shell-200-r1/candidate-r16.npz",
+      "source_sha256": "ddb818f6969218e2805a613dc3b999c63468ca5f794015242b5a6b2a7c6142ad",
+      "destination": "tests/fixtures/office-r16.npz",
+      "change": "byte copy"
+    },
+    {
+      "source": "_results~/planar-network-conformance-r1/candidate-r16-bounded-v2.npz",
+      "source_sha256": "17358c85ffbc09f7e551cd27d8d034217baa6aeb354a04be21b6907f6fa65ab6",
+      "destination": "tests/fixtures/office-r16-bounded-reference.npz",
+      "change": "byte copy"
+    },
+    {
+      "source": "_results~/university-topology-generalization-qa-r1/run-01/contact-input-adapted.npz",
+      "source_sha256": "79ea44056d6540c08ea620002a19b02e15781edf2d93d9a6da9fba7f40ab1d7e",
+      "destination": "tests/fixtures/university-seamed.npz",
+      "change": "byte copy"
+    },
+    {
+      "source": "_results~/university-topology-generalization-qa-r1/run-01/unsplit-original-24-negative.npz",
+      "source_sha256": "9c3cd0e5aeea2eee3b6cc03b79b489e0c5617b26ab1f7292dae5a65fb49c82e4",
+      "destination": "tests/fixtures/university-unsplit.npz",
+      "change": "byte copy"
+    },
+    {
+      "source": "_results~/second-building-macro-fixture-r1/source.bin",
+      "source_sha256": "641fcd972d12688faf1e9705c3705b07e52392f3b74d35697a37945641185c9a",
+      "destination": "tests/fixtures/reviewed-source.bin",
+      "change": "byte copy"
+    },
+    {
+      "source": "_results~/second-building-macro-fixture-r1/metadata.json",
+      "source_sha256": "d81b418ef20b162803d6996a244cd9942013efce166c74afd7407488724fcc92",
+      "destination": "tests/fixtures/reviewed-metadata.json",
+      "change": "byte copy"
+    },
+    {
+      "source": "_results~/office-coarse-shell-200-r1/entrance-source-region.json",
+      "source_sha256": "35fe56fb63c44fe7c78819e66d77ab5960195e500f2dc711462614758c8091da",
+      "destination": "tests/fixtures/reviewed-region.json",
+      "change": "byte copy"
+    },
+    {
+      "source": "_results~/office-entrance-profile-analysis-r1/section-prototype.npz",
+      "source_sha256": "9be18b7a9385619361f587cf9cbe3673627b1544472cc5c82ff570158c2a7b2b",
+      "destination": "tests/fixtures/section-reference.npz",
+      "change": "byte copy"
+    },
+    {
+      "source": "_results~/office-entrance-profile-analysis-r1/top-closure-r2/section-prototype.npz",
+      "source_sha256": "93b7f15aec4fd65e03e2309256c954adb7a560742617936de64fcf4a2b183f7c",
+      "destination": "tests/fixtures/section-top-reference.npz",
+      "change": "byte copy"
+    },
+    {
+      "source": "_results~/office-entrance-profile-analysis-r1/section_prototype.py",
+      "source_sha256": "4ef364674acd12046dc63d3f88d227607bd0cd8a4a6704ca294353137af130cd",
+      "destination": "src/structure_proxy/reviewed_section.py",
+      "change": "Pure reviewed-stage API extraction; no global coordinate deduplication; explicit source identity/upward coverage checks"
+    },
+    {
+      "source": "_results~/office-entrance-profile-analysis-r1/close_header_top.py",
+      "source_sha256": "b798d3cbe216d6c3d75a651cf3eda07dd322797c325d6aa8281a96e22362f105",
+      "destination": "src/structure_proxy/top_closure.py",
+      "change": "Pure reviewed-stage API extraction; no global coordinate deduplication; explicit source identity/upward coverage checks"
+    },
+    {
+      "source": "_results~/planar-network-conformance-r1/protected-r16-entrance.json",
+      "source_sha256": "a183625dc3db61d738cd5387ae85fb711160e0c56d2813650a225ab00ce70b82",
+      "destination": "tests/fixtures/office-protected-faces.json",
+      "change": "byte copy; regression evidence only"
+    },
+    {
+      "source": "_results~/office-coarse-shell-200-r1/candidate-r16-report.json",
+      "source_sha256": "6ce1a9907ea397f8e424964e549bf5644ed3d9350579fd503622308c5bf460d4",
+      "destination": "tests/fixtures/office-r16-producer.json",
+      "change": "byte copy; regression evidence only"
+    }
+  ]
+}

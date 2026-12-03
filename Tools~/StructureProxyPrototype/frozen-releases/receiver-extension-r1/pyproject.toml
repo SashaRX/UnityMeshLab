@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "unitymeshlab-structure-proxy-prototype"
+version = "0.1.0"
+description = "Auditable offline structural proxy stages; no automatic whole-building generation"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "scipy>=1.10", "shapely>=2.1"]
+
+[project.scripts]
+structure-proxy = "structure_proxy.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

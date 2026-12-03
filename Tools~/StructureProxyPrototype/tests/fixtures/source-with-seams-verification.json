@@ -1,0 +1,686 @@
+{
+  "status": "verified_geometry_bound_imported_channels",
+  "checkedUtc": "2026-11-11T13:28:49.836564+00:00",
+  "geometrySha256": "641fcd972d12688faf1e9705c3705b07e52392f3b74d35697a37945641185c9a",
+  "npzSha256": "baf3464bc353ad1a8a6143ed9d73df6a84539bf27c876ca123ffd96826d6a60c",
+  "channelBinarySha256": "025f27f507e73671e0be567df3c89fcbaa86477b52ad89ef7b4174722fb94957",
+  "channelJsonSha256": "04abac775b72485f785c0e616b9e01f404f16b22ecb65e7c4d4ce650305a0500",
+  "geometryAndMetadataEqualBaseline": true,
+  "twoRunsBitIdentical": true,
+  "counts": {
+    "vertices": 19096,
+    "triangles": 14224,
+    "owners": 147,
+    "nodes": 249
+  },
+  "coverage": {
+    "Uv0Present": {
+      "vertices": 19096,
+      "owners": 147,
+      "trianglesAllCorners": 14224
+    },
+    "Uv2Present": {
+      "vertices": 18968,
+      "owners": 115,
+      "trianglesAllCorners": 14160
+    },
+    "Uv0Final": {
+      "vertices": 19096,
+      "owners": 147,
+      "trianglesAllCorners": 14224
+    },
+    "Uv2Final": {
+      "vertices": 18968,
+      "owners": 115,
+      "trianglesAllCorners": 14160
+    },
+    "ImportedNormalsPresent": {
+      "vertices": 19096,
+      "owners": 147,
+      "trianglesAllCorners": 14224
+    },
+    "CaptureNormalsRecalculated": {
+      "vertices": 0,
+      "owners": 0,
+      "trianglesAllCorners": 0
+    },
+    "ImportedTangentsPresent": {
+      "vertices": 19096,
+      "owners": 147,
+      "trianglesAllCorners": 14224
+    },
+    "CaptureTangentsRecalculated": {
+      "vertices": 0,
+      "owners": 0,
+      "trianglesAllCorners": 0
+    }
+  },
+  "materialDictionary": [
+    {
+      "id": 0,
+      "sourceMaterialKey": "asset:8915af27faa085d46832567fdd8f97f0:2100000",
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Atlas\\M_Cables_Metal_Trim_01.mat"
+    },
+    {
+      "id": 1,
+      "sourceMaterialKey": "asset:90d282d2de351cb4680491e745001446:2100000",
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\_LegacyInUse\\BLOCKOUT\\Level_OLD\\Road_Ground\\Materials\\m_Courtyard_01.mat"
+    },
+    {
+      "id": 2,
+      "sourceMaterialKey": "asset:9d43aec92d6f67f4d80898d5bb806cd0:2100000",
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Atlas\\M_Atlas_Market_01.mat"
+    },
+    {
+      "id": 3,
+      "sourceMaterialKey": "asset:b82d3a724181b3842b897199582c4669:2100000",
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Atlas\\m_Courtyard_01.mat"
+    },
+    {
+      "id": 4,
+      "sourceMaterialKey": "asset:bac1d05a72c4c6046a2a352f1ca33142:2100000",
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Atlas\\M_Building_Atlas_01.mat"
+    },
+    {
+      "id": 5,
+      "sourceMaterialKey": "asset:bb7d8b1ba3a42b744b7f6fa928471707:2100000",
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Atlas\\M_Props_Atlas_01.mat"
+    },
+    {
+      "id": 6,
+      "sourceMaterialKey": "asset:c62600faf361e5b478163e2d7fdb0ae0:2100000",
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Glass\\M_Glass_3Curtains.mat"
+    }
+  ],
+  "materialTriangleCounts": {
+    "asset:8915af27faa085d46832567fdd8f97f0:2100000": 6048,
+    "asset:90d282d2de351cb4680491e745001446:2100000": 608,
+    "asset:9d43aec92d6f67f4d80898d5bb806cd0:2100000": 5008,
+    "asset:b82d3a724181b3842b897199582c4669:2100000": 490,
+    "asset:bac1d05a72c4c6046a2a352f1ca33142:2100000": 1998,
+    "asset:bb7d8b1ba3a42b744b7f6fa928471707:2100000": 8,
+    "asset:c62600faf361e5b478163e2d7fdb0ae0:2100000": 64
+  },
+  "missingUv2Owners": [
+    4,
+    5,
+    11,
+    14,
+    17,
+    20,
+    23,
+    26,
+    29,
+    32,
+    35,
+    38,
+    41,
+    44,
+    47,
+    50,
+    53,
+    56,
+    64,
+    68,
+    72,
+    76,
+    80,
+    84,
+    88,
+    92,
+    96,
+    100,
+    104,
+    108,
+    112,
+    116
+  ],
+  "rawBoundaryAttributeDiagnostic": {
+    "exactSameOwnerBoundaryEdgePairs": 5531,
+    "uv2Discontinuity": 3136,
+    "uv0Discontinuity": 5149,
+    "normalDiscontinuity": 3116,
+    "attributesAgreeOnly_notWeldApproval": 112
+  },
+  "boundaryExamples": {
+    "uv2Discontinuity": {
+      "owner": 0,
+      "faces": [
+        3,
+        4
+      ],
+      "alignedEdgeVertexPairs": [
+        [
+          5,
+          2
+        ],
+        [
+          11,
+          10
+        ]
+      ]
+    },
+    "uv0Discontinuity": {
+      "owner": 1,
+      "faces": [
+        8,
+        49
+      ],
+      "alignedEdgeVertexPairs": [
+        [
+          13,
+          14
+        ],
+        [
+          427,
+          428
+        ]
+      ]
+    },
+    "normalDiscontinuity": {
+      "owner": 1,
+      "faces": [
+        8,
+        49
+      ],
+      "alignedEdgeVertexPairs": [
+        [
+          13,
+          14
+        ],
+        [
+          427,
+          428
+        ]
+      ]
+    },
+    "attributesAgreeOnly_notWeldApproval": {
+      "owner": 6,
+      "faces": [
+        705,
+        706
+      ],
+      "alignedEdgeVertexPairs": [
+        [
+          1139,
+          1136
+        ],
+        [
+          1142,
+          1141
+        ]
+      ]
+    }
+  },
+  "protectedFileChecks": [
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_A\\OfficeBuilding_A.prefab",
+      "sha256": "b88bd2d918a52da18077cf5fe7e9c79dec6d14b2bdf67bf4235f8d263ebb9c00",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_A\\OfficeBuilding_A.prefab",
+      "sha256": "b88bd2d918a52da18077cf5fe7e9c79dec6d14b2bdf67bf4235f8d263ebb9c00",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_A\\OfficeBuilding_A.prefab.meta",
+      "sha256": "3f45194ec8171894aa982b2f1e4cf05317c087fc3a77ff6cf41cef825f85e0bd",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_A\\OfficeBuilding_A.prefab.meta",
+      "sha256": "3f45194ec8171894aa982b2f1e4cf05317c087fc3a77ff6cf41cef825f85e0bd",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\OfficeBuilding_Window_A.prefab",
+      "sha256": "970a8ef8407a9aa5e653c42063c428d4b5ed7732b924f02c8e8efd02497f753e",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\OfficeBuilding_Window_A.prefab",
+      "sha256": "970a8ef8407a9aa5e653c42063c428d4b5ed7732b924f02c8e8efd02497f753e",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\OfficeBuilding_Window_A.prefab.meta",
+      "sha256": "70b015b6995a85e5876325edeec4fd59a1b9fed37ebdda9a7f415840d0ff6bbc",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\OfficeBuilding_Window_A.prefab.meta",
+      "sha256": "70b015b6995a85e5876325edeec4fd59a1b9fed37ebdda9a7f415840d0ff6bbc",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Column_OfficeBuilding_D.prefab",
+      "sha256": "52a4c1a105d7fa71806310d57c98de2ea38a4721666a4aaf65b7925051b52b67",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Column_OfficeBuilding_D.prefab",
+      "sha256": "52a4c1a105d7fa71806310d57c98de2ea38a4721666a4aaf65b7925051b52b67",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Column_OfficeBuilding_D.prefab.meta",
+      "sha256": "9c14b453952d36f749f83d53e5ad0ccdf5fd4c929d47db1fb96196077e7aa33a",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Column_OfficeBuilding_D.prefab.meta",
+      "sha256": "9c14b453952d36f749f83d53e5ad0ccdf5fd4c929d47db1fb96196077e7aa33a",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\OfficeBuilding_Window_B.prefab",
+      "sha256": "bb2e0fbc1559aa0e9738f1226b04f370805b18bda8bd41f0da830b299aa581f8",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\OfficeBuilding_Window_B.prefab",
+      "sha256": "bb2e0fbc1559aa0e9738f1226b04f370805b18bda8bd41f0da830b299aa581f8",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\OfficeBuilding_Window_B.prefab.meta",
+      "sha256": "866d027efc5f0674c2a7b8398ebe99cbc6837c4853c763e271e226cf604dac41",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\OfficeBuilding_Window_B.prefab.meta",
+      "sha256": "866d027efc5f0674c2a7b8398ebe99cbc6837c4853c763e271e226cf604dac41",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Column_OfficeBuilding_C.prefab",
+      "sha256": "694745e2ce9e4c9ef66172b496dab82da626fabd9b352db597da7bceab10044d",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Column_OfficeBuilding_C.prefab",
+      "sha256": "694745e2ce9e4c9ef66172b496dab82da626fabd9b352db597da7bceab10044d",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Column_OfficeBuilding_C.prefab.meta",
+      "sha256": "49eb419dbf722d97e465a49c69d416e36b04b1884f17e6e3911aa2aac1a49fc3",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Column_OfficeBuilding_C.prefab.meta",
+      "sha256": "49eb419dbf722d97e465a49c69d416e36b04b1884f17e6e3911aa2aac1a49fc3",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_A\\SM_OfficeBuilding_A.fbx",
+      "sha256": "2a694869d4e3f726841572d6ea8bc3caf59b55e3d8f4af4fa6a7306c2db40a4d",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_A\\SM_OfficeBuilding_A.fbx",
+      "sha256": "2a694869d4e3f726841572d6ea8bc3caf59b55e3d8f4af4fa6a7306c2db40a4d",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_A\\SM_OfficeBuilding_A.fbx.meta",
+      "sha256": "5ac96c960483bab96b2f5d88dce937b59d5ea1c7833f926d87f0ef86b63ab1cd",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_A\\SM_OfficeBuilding_A.fbx.meta",
+      "sha256": "5ac96c960483bab96b2f5d88dce937b59d5ea1c7833f926d87f0ef86b63ab1cd",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Door_OfficeBuilding_A.prefab",
+      "sha256": "00b4830cc4fb909134536f770fc5e3f854b3bd6b56c923fe676b6a395d38d846",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Door_OfficeBuilding_A.prefab",
+      "sha256": "00b4830cc4fb909134536f770fc5e3f854b3bd6b56c923fe676b6a395d38d846",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Door_OfficeBuilding_A.prefab.meta",
+      "sha256": "227415f03e29f9be4e33f2fefeea2d192ece415210aa86665f8c4641a9b2379c",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Door_OfficeBuilding_A.prefab.meta",
+      "sha256": "227415f03e29f9be4e33f2fefeea2d192ece415210aa86665f8c4641a9b2379c",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Window_OfficeBuilding_A.prefab",
+      "sha256": "3b99fa65c96997084e3b94c8862c934f5e0e8c6e0b250785d3ebe951cbe7a662",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Window_OfficeBuilding_A.prefab",
+      "sha256": "3b99fa65c96997084e3b94c8862c934f5e0e8c6e0b250785d3ebe951cbe7a662",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Window_OfficeBuilding_A.prefab.meta",
+      "sha256": "f49f1b95185ba93e0254a03a6fb521bb26ac420c4c24604f4e9f28ec25d4f3cd",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Window_OfficeBuilding_A.prefab.meta",
+      "sha256": "f49f1b95185ba93e0254a03a6fb521bb26ac420c4c24604f4e9f28ec25d4f3cd",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Glass\\Glass_Curtains.prefab",
+      "sha256": "d7f4e45a8064da595e7f1a7bcb3a541ff64284ba27afe639271137a4d66e09b1",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Glass\\Glass_Curtains.prefab",
+      "sha256": "d7f4e45a8064da595e7f1a7bcb3a541ff64284ba27afe639271137a4d66e09b1",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Glass\\Glass_Curtains.prefab.meta",
+      "sha256": "7b039f8e8f44c2633b0b9d664e00885a62ab1c1d6d4869483569f811a543c9a5",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Glass\\Glass_Curtains.prefab.meta",
+      "sha256": "7b039f8e8f44c2633b0b9d664e00885a62ab1c1d6d4869483569f811a543c9a5",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\WindowFrame_B.prefab",
+      "sha256": "f5e81e00326f1121d8c890a6f7e61f420271d9b530043218cc72585a39e71b9d",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\WindowFrame_B.prefab",
+      "sha256": "f5e81e00326f1121d8c890a6f7e61f420271d9b530043218cc72585a39e71b9d",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\WindowFrame_B.prefab.meta",
+      "sha256": "083754e01b6fda5e31c667fc1172a4308d958d41803a2e14ba57f03134f62156",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\WindowFrame_B.prefab.meta",
+      "sha256": "083754e01b6fda5e31c667fc1172a4308d958d41803a2e14ba57f03134f62156",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Column_OfficeBuilding_D.fbx",
+      "sha256": "1cf2c06f877ced770b309e49bc9b9aafa9f4f5e34904d84a3e44d1a5d5495510",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Column_OfficeBuilding_D.fbx",
+      "sha256": "1cf2c06f877ced770b309e49bc9b9aafa9f4f5e34904d84a3e44d1a5d5495510",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Column_OfficeBuilding_D.fbx.meta",
+      "sha256": "0462eef4c1a2ab3d49f6dd9448d446fdc96f30a406a4963c82cc2962dc2dfbf7",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Column_OfficeBuilding_D.fbx.meta",
+      "sha256": "0462eef4c1a2ab3d49f6dd9448d446fdc96f30a406a4963c82cc2962dc2dfbf7",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\WindowFrame_A.prefab",
+      "sha256": "0ea88b0da23daaa0dac7cca1a8d9fd3cf0132283bd60d5a024996e7fb1839485",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\WindowFrame_A.prefab",
+      "sha256": "0ea88b0da23daaa0dac7cca1a8d9fd3cf0132283bd60d5a024996e7fb1839485",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\WindowFrame_A.prefab.meta",
+      "sha256": "f5e95f9391e0cbf0cd06b889d39294bcd6c479265356f1a9a26cc00efbaace9c",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\WindowFrame_A.prefab.meta",
+      "sha256": "f5e95f9391e0cbf0cd06b889d39294bcd6c479265356f1a9a26cc00efbaace9c",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Window_OfficeBuilding_B.prefab",
+      "sha256": "491cb74f82f8c2652eefcfad4febf49bcac7467cd3dece0ad038af12c3b5eabb",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Window_OfficeBuilding_B.prefab",
+      "sha256": "491cb74f82f8c2652eefcfad4febf49bcac7467cd3dece0ad038af12c3b5eabb",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Window_OfficeBuilding_B.prefab.meta",
+      "sha256": "a3d82335f95d655238f8a295fc35fda028d0842a33341cdff9b596976db1a20e",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Prefabs\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Variants\\Window_OfficeBuilding_B.prefab.meta",
+      "sha256": "a3d82335f95d655238f8a295fc35fda028d0842a33341cdff9b596976db1a20e",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Column_OfficeBuilding_C.fbx",
+      "sha256": "04f14e8b294f327c1c662cc74da3a53a97ed08c6396bf61d794f22f70991d466",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Column_OfficeBuilding_C.fbx",
+      "sha256": "04f14e8b294f327c1c662cc74da3a53a97ed08c6396bf61d794f22f70991d466",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Column_OfficeBuilding_C.fbx.meta",
+      "sha256": "56ca5f6dcc209d0f47b37089f26ccb5a4a7fac3e4636aedf69a15a173bac4ea6",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Column_OfficeBuilding_C.fbx.meta",
+      "sha256": "56ca5f6dcc209d0f47b37089f26ccb5a4a7fac3e4636aedf69a15a173bac4ea6",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Door_OfficeBuilding_A.fbx",
+      "sha256": "5c7f26cc7671f36b5744bca9c5fed215f7e58faa1b409a6349483a5e26336883",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Door_OfficeBuilding_A.fbx",
+      "sha256": "5c7f26cc7671f36b5744bca9c5fed215f7e58faa1b409a6349483a5e26336883",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Door_OfficeBuilding_A.fbx.meta",
+      "sha256": "6dbd80b6ab1aba0adb47404f4d2c548fac24d30373eb44110f3db5ef6dd1ac44",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Door_OfficeBuilding_A.fbx.meta",
+      "sha256": "6dbd80b6ab1aba0adb47404f4d2c548fac24d30373eb44110f3db5ef6dd1ac44",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Window_OfficeBuilding_A.fbx",
+      "sha256": "fb9b0db36635e3be2c0f5614d425c891262415ecff1cdb1a43db5b4a353f09bb",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Window_OfficeBuilding_A.fbx",
+      "sha256": "fb9b0db36635e3be2c0f5614d425c891262415ecff1cdb1a43db5b4a353f09bb",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Window_OfficeBuilding_A.fbx.meta",
+      "sha256": "37c3961b3cafd54a47b376be11c2e78159f167eedc486734d8933d5f81ade1d6",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Window_OfficeBuilding_A.fbx.meta",
+      "sha256": "37c3961b3cafd54a47b376be11c2e78159f167eedc486734d8933d5f81ade1d6",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\WindowFrame_B.fbx",
+      "sha256": "98528d7cc677eb3822182f1bcfbd318fe3c3df45e7b5100c2bfa4a4a57d58d4a",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\WindowFrame_B.fbx",
+      "sha256": "98528d7cc677eb3822182f1bcfbd318fe3c3df45e7b5100c2bfa4a4a57d58d4a",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\WindowFrame_B.fbx.meta",
+      "sha256": "70799209ab3c28f7428ddf7e3bb46b9638a881cba84e643af031a16f9720580b",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\WindowFrame_B.fbx.meta",
+      "sha256": "70799209ab3c28f7428ddf7e3bb46b9638a881cba84e643af031a16f9720580b",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\WindowFrame_A.fbx",
+      "sha256": "88f75512a56cae44ccca4967101fd909c4a0c26b00724de713931c7057f0cc12",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\WindowFrame_A.fbx",
+      "sha256": "88f75512a56cae44ccca4967101fd909c4a0c26b00724de713931c7057f0cc12",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\WindowFrame_A.fbx.meta",
+      "sha256": "328ae99a9a58b6ef5003994baf98292cadda5d7cd81e762774c76e6c0de0a40b",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\WindowFrame_A.fbx.meta",
+      "sha256": "328ae99a9a58b6ef5003994baf98292cadda5d7cd81e762774c76e6c0de0a40b",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Window_OfficeBuilding_B.fbx",
+      "sha256": "1396b6277090433fbb26bbe0ba6500061a68dd6ba0e11fe17a515fa14f7a6842",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Window_OfficeBuilding_B.fbx",
+      "sha256": "1396b6277090433fbb26bbe0ba6500061a68dd6ba0e11fe17a515fa14f7a6842",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Window_OfficeBuilding_B.fbx.meta",
+      "sha256": "53ff53672bf7d5c1bcf9ffa6dd3393f6da21b459b1ae9c7d48dfb0db43e1e903",
+      "unchanged": true
+    },
+    {
+      "path": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\office-holdout-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\Architecture\\Level_Plan\\OfficeBuilding_Props\\Window_OfficeBuilding_B.fbx.meta",
+      "sha256": "53ff53672bf7d5c1bcf9ffa6dd3393f6da21b459b1ae9c7d48dfb0db43e1e903",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\TestLevel_Separate\\Atlases\\Courtyard_01\\m_Courtyard_01_Legacy.mat",
+      "sha256": "66f9215bab6028e026870495b75c9142b5a44ccb3412485085295c35ef3cf6f6",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\Environment\\TestLevel_Separate\\Atlases\\Courtyard_01\\m_Courtyard_01_Legacy.mat.meta",
+      "sha256": "70c9a2a73864d71b55a4f58335707a932fdd2d902b05ba2abb896bea9f2b9988",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Atlas\\M_Cables_Metal_Trim_01.mat",
+      "sha256": "53af258ed8870ea2a8e5b219b5100174454aea47d6fe5d083288b4553df69169",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Atlas\\M_Cables_Metal_Trim_01.mat.meta",
+      "sha256": "6fcea5c0ac09936c57f19cdd7ae6b2d8a4a5e646b3bdff1d4cdf2667cffbc989",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\_LegacyInUse\\BLOCKOUT\\Level_OLD\\Road_Ground\\Materials\\m_Courtyard_01.mat",
+      "sha256": "426f5d5766bdaec2d32c784b11a7274c131271b3fa18f63aa85987cc19cb4c28",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Models\\_LegacyInUse\\BLOCKOUT\\Level_OLD\\Road_Ground\\Materials\\m_Courtyard_01.mat.meta",
+      "sha256": "89154418f810c7cddbf9154d77ea1ff9f905c302b23e534ab4cfb88685c41b4a",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Atlas\\M_Atlas_Market_01.mat",
+      "sha256": "daf34b855e8335e1efbdca385c890c2a47ff7ace7319742959eaa22a324cabf3",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Atlas\\M_Atlas_Market_01.mat.meta",
+      "sha256": "fab7bf256d78c5c2a2ef08d66a2681d01e2c7327f8221fe2add46213e36c607a",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Atlas\\m_Courtyard_01.mat",
+      "sha256": "5788430afa6fb9636acb52f4d9dc1275cdcfd1a9ff40a2464e4b8eee3983357e",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Atlas\\m_Courtyard_01.mat.meta",
+      "sha256": "aa957f1d54bdce938305c7779e810c02440cb8c5dee7300d2cbcb30ac6cac92a",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Atlas\\M_Building_Atlas_01.mat",
+      "sha256": "76b6d32f4732e6f42b5252de65f8b73b07d0a1f7140fa20408f2e26f3f8961bf",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Atlas\\M_Building_Atlas_01.mat.meta",
+      "sha256": "5d1f187d8bf74c2141c65dac4b352c304d55ab1ee6ab8a426a9eeba71efeabcf",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Atlas\\M_Props_Atlas_01.mat",
+      "sha256": "8d70f12945c3901ba3afb398bd299b72345a1ad2d8c11b2714132852d783ce96",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Atlas\\M_Props_Atlas_01.mat.meta",
+      "sha256": "05b8369e1d8461f19264aa4b1287afd89ac93149e85337716742705e167a6983",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Glass\\M_Glass_3Curtains.mat",
+      "sha256": "7b2764140f4b32b9807d4225d38f6012c1ee89c9d37c32a52d620467c8cd0d0d",
+      "unchanged": true
+    },
+    {
+      "path": "C:\\LostInExtraction\\fps-project\\Assets\\_LostInExtraction\\Content\\Shared\\Materials\\Environment\\Glass\\M_Glass_3Curtains.mat.meta",
+      "sha256": "a19edeee51e14dd4e82bb13d3e16523226a982ee20689b1464d358be9a93554c",
+      "unchanged": true
+    }
+  ],
+  "warnings": [],
+  "limitations": [
+    "UV2 unavailable on 32 built-in source owners; masks must fail closed.",
+    "Imported Unity normals are verified, original DCC authorship not claimed.",
+    "Real material identities do not validate shaders, textures, runtime scripts or bake results.",
+    "No topology welding or mesh reduction performed.",
+    "Diagnostic package omits unused FBX-export/test dependencies; frozen RemeshSource/MeshAccess unchanged.",
+    "First Unity launch stopped on diagnostic DTO accessibility compile error; corrected only new diagnostic source. Second launch compiled and completed both captures successfully."
+  ]
+}

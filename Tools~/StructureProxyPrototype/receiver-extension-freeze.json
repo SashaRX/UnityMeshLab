@@ -1,0 +1,58 @@
+{
+  "schema": "structure-proxy.extension-freeze.v1",
+  "status": "OFFLINE_RESTRICTED_RECEIVER_EXTENSION_FROZEN_FOR_INDEPENDENT_QA",
+  "baseline_manifest_sha256": "c84734e5d7ac957c0bd79ca4dba5906428fe5ae5ad390f1a30651be27a3e6ebe",
+  "analysis_manifest_sha256": "20b0e6b2ac3768a2aba0f1fe198c5a7b97504c367fbb4940040d3b19aaf24ac8",
+  "baseline17_and_analysis4_unchanged": true,
+  "modules": {
+    "src/structure_proxy/channel_roles.py": "0097e34ee8487a5a34238019740573f2e93a5102bb1fc29705986f1c50b30912",
+    "src/structure_proxy/patch_contact_graph.py": "7d2fd600924beea969b5231632b3bf53d18b2e6e977b37145c0a8b43d7859477",
+    "src/structure_proxy/band_recognizer.py": "fd8715b7ca27a1444f53531f69aae4011512270d65582ca8ce36c672929a39e3",
+    "src/structure_proxy/bake_abstraction.py": "8d1c92be21af9df545098ad08e16edcd945a84bf3e68eadbaee7b1b84d435c4d",
+    "src/structure_proxy/receiver_overlap_audit.py": "2164e9ef7b71d45aeebd09438046472508ab910142e82be179d80f646b6e7770",
+    "src/structure_proxy/receiver_union.py": "ec7f33acd42a84d4da946b6c8366090cb7ac72fe0ee08ac858a7b5c0036cef2e"
+  },
+  "scripts": {
+    "audit_preserved_bands.py": "a1663812438ab92dbd30b0de77f836873703b9d5b0cc7db1ff5aac82729f73eb",
+    "replay_receiver_candidates.py": "0ae6169c071450873768bfd18f9e77e1976a630b86ac3a76e5905c7ff5c57fab",
+    "replay_receiver_union.py": "ac038af7a0c9e4fd4651c53cbb0345bd694c1e144bb3efd4d7bc9b0d08ecce48"
+  },
+  "fixtures": {
+    "tests/fixtures/source-with-seams-v2.npz": "baf3464bc353ad1a8a6143ed9d73df6a84539bf27c876ca123ffd96826d6a60c",
+    "tests/fixtures/source-with-seams-verification.json": "bb8cb3e1b04663a174ca2d7a69b11ba932b074cfd6f6fa94ddcf87ba597448d4",
+    "tests/fixtures/cornice-analysis-regions.json": "94e2df06d202a51b13cd9235651a32e905e91eefae990b0750e03c6620c15d83",
+    "tests/fixtures/office-approved-visual-r31-201.npz": "8dffbd438e93eb4bffc0cc1fd35dbe0d7dcf54ffab6243d22b2dda628fa66435"
+  },
+  "verification": {
+    "full_suite": {
+      "command": "python -m unittest discover -s tests -p test_*.py -v",
+      "count": 149,
+      "passed": true,
+      "log": "validation/tests-new-receiver-extension.log"
+    },
+    "compileall_passed": true,
+    "external_cwd_imports_passed": true,
+    "external_cwd_output": "all extension imports from external cwd PASS",
+    "baseline17_hashes_unchanged": true,
+    "analysis_extension4_hashes_unchanged": true,
+    "rich_donor_input_sha256": "baf3464bc353ad1a8a6143ed9d73df6a84539bf27c876ca123ffd96826d6a60c",
+    "approved_visual_reference_sha256": "8dffbd438e93eb4bffc0cc1fd35dbe0d7dcf54ffab6243d22b2dda628fa66435",
+    "unity_or_bake_validation_run": false
+  },
+  "reviewed_band_analysis": "validation/patch-bands-seams-r1",
+  "new_receiver_replay": "validation/new-receivers-r2/summary.json",
+  "geometry_only_union_replay": "validation/receiver-union-r1/summary.json",
+  "approved_visual_reference": "approved-visual-reference.json",
+  "documentation": "NEW_RECEIVER_STATUS.md",
+  "host_regeneration_admitted": false,
+  "source_seam_preserving_simplification": false,
+  "render_validated": false,
+  "bake_validated": false,
+  "whole_model_assembly_performed": false,
+  "explicit_modes": [
+    "strict-attribute-preserving (original stages unchanged)",
+    "new-geometry-for-bake (separate receivers)",
+    "new-geometry-finite-union (separate geometry-only union)"
+  ],
+  "module_bundle_sha256": "c40c930fd76ad3086feda0afb335b003eebdf1085742af9b70b7fe4bbd7ff419"
+}

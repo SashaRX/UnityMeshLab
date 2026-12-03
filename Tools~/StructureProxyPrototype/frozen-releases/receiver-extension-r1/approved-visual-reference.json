@@ -1,0 +1,31 @@
+{
+  "schema": "structure-proxy.approved-visual-reference.v1",
+  "source_path": "_results~\\office-coarse-shell-200-r1\\candidate-r31-ac-201.npz",
+  "source_sha256": "8dffbd438e93eb4bffc0cc1fd35dbe0d7dcf54ffab6243d22b2dda628fa66435",
+  "fixture": "tests/fixtures/office-approved-visual-r31-201.npz",
+  "scope_source_path": "_results~\\office-entrance-review-r1\\approved-visual-reference.json",
+  "scope_source_sha256": "206b6dab38a072162bc70380d077b69c63a36aa43440b5a31400886cf562e4b1",
+  "reported_approval": {
+    "status": "user-approved-visual-reference",
+    "date_utc": "2026-11-11",
+    "user_quote": "Выглядит как то, что нужно",
+    "candidate": "../office-coarse-shell-200-r1/candidate-r31-ac-201.npz",
+    "sha256": "8dffbd438e93eb4bffc0cc1fd35dbe0d7dcf54ffab6243d22b2dda628fa66435",
+    "triangles": 201,
+    "shown_image_library_id": "libfile_b89a4007bd4881919804f70ae74be808",
+    "scope": "Visible geometry benchmark only; preserve original snapshot and oriented world triangles in bake copies.",
+    "not_approved_or_verified": [
+      "Texture bake",
+      "UV transfer",
+      "Whole-building automatic generation",
+      "All possible viewing angles"
+    ],
+    "known_limits": [
+      "Rear cornice contour approximation up to 34.1775 mm",
+      "Local source silhouette detail omissions",
+      "Proxy not fully welded or watertight"
+    ]
+  },
+  "claim": "Approved visual geometry only; not bake/UV certification or automatic generation acceptance.",
+  "automatic_replacement_allowed": false
+}

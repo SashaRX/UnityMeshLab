@@ -1,0 +1,52 @@
+{
+  "status": "QA-qualified limited prototype r28, not user acceptance or production integration. Generic network cleanup pending.",
+  "input": {
+    "source": "Binary nv:int32,ni:int32,vertices:float32[nv,3],indices:int32[ni]; world coordinates.",
+    "metadata": "JSON FaceOwners array; provenance only, never classification.",
+    "network": "Existing finite planes in shared origin coordinates: id, normal, distance, orthonormal 3x2 basis, Polygon domainWkt, sourceFaces.",
+    "ledger": "Accepted legacy compatibility argument; not used for geometry decisions.",
+    "base": "NPZ triangles[faces,3,3] in world space, origin[3], plane_ids[faces]. Existing roof/columns/entry retained except identified wall plane labels."
+  },
+  "output": {
+    "mesh": "NPZ triangles, vertices relative to origin, indexed faces, origin, plane_ids. OBJ world coordinates.",
+    "provenance": "Report retains exact input face indices, wall replacement ranges, source patch face IDs, signed orientation decision, finite contact components and convex roof guard."
+  },
+  "protectedFaces": {
+    "path": "protected-entry-r28.json",
+    "count": 76,
+    "rangeExclusive": [
+      101,
+      177
+    ],
+    "bitExactTo": "candidate-r16 faces126:202"
+  },
+  "limitations": [
+    "Existing finite-plane network is required; no claim upstream discovery is owner-independent.",
+    "Dominant orthogonal frame/up inference required.",
+    "Only a consistent connected convex roof envelope is supported; complex/multi-volume roofs must reject.",
+    "Upper band is coarse finite rectangular continuation, not exact RAW geometry or bake certification.",
+    "Source roof envelope deviation tolerance is diagonal*.002; finite plane consistency tolerance diagonal*.0002.",
+    "Base continuation and broad source component gates are numerical heuristics, not a universal 200-triangle guarantee.",
+    "Material, UV, smoothing and junction semantics are not preserved by this geometry-only prototype.",
+    "All non-wall geometry, including positively received porch76, remains literal and must be protected downstream."
+  ],
+  "qa": {
+    "candidateTriangles": 218,
+    "candidateSha256": "30bab626cda2a37fd7e954d043b5c163e37bf5e63eebb11d207b2630fde7cfc4",
+    "porch76LiteralExact": true,
+    "newTwoSidedRawHolesVersusR26In10Views": 0,
+    "newSingleSidedCornerSamplesVersusR26": 3,
+    "newSingleSidedCornerProjectedAreaAcrossViews": 0.00685,
+    "roofPlaneOvershootMaximum": 1.53e-14,
+    "remainingBackBandCornerSamples": 2,
+    "note": "View projection coverage is not a completed or certified texture bake. Some window returns remain unmatched in one-sided views."
+  },
+  "frozenFiles": {
+    "structural_host_contacts_guarded.py": "2a8083b333a8e20c3783a713dae5a7c68c508f1ab4adc343c099c8bb85d7e94b",
+    "roof_envelope_gate.py": "830d6709dba0a952553992384d936f9988e08c28a5c0306f47802508d9c017e3",
+    "host_domain_rules.py": "5876175ad49c1bdb8def009ed02010ee0e8616ed03fcd45618c5e68efd22cdbc",
+    "candidate-r28.npz": "30bab626cda2a37fd7e954d043b5c163e37bf5e63eebb11d207b2630fde7cfc4",
+    "candidate-r28-report.json": "a5fa1f97a019746b87e827dff1ac18f314e6748d9609fbb4c5fa975ab2d679de",
+    "protected-entry-r28.json": "a4e828d2263e4de14d5e2c601106ddc27d8e63e2648e25714e171b7927f8c279"
+  }
+}
