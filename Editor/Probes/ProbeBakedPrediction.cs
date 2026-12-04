@@ -86,7 +86,12 @@ namespace SashaRX.UnityMeshLab
         private static readonly Vector3[] Directions = MeshGeometry.SphereDirections(DirectionCount);
 
         // Every probe's light and prediction error, no verdict yet: measured once, judged again at other thresholds.
-        // `occlusion` may be null (a bake without probe occlusion); `progress` is told every probe (index, count).
+        // `occlusion` may be null (a bake without probe occlusion); `progress` is told every batch (index, count).
+        //
+        // The probes are coloured so that no two of a colour are neighbours, and each colour is taken out at once: their holes
+        // do not touch, so the tetrahedralization of the rest fills each the way it would be filled alone. One tetrahedralization
+        // of the whole set per colour (a few dozen), never one per probe: Unity's tetrahedralization of a probe's handful of
+        // neighbours can hang on points nearly on one sphere, the whole set's is the one it bakes with.
         public static Measurement Measure(Vector3[] positions, SphericalHarmonicsL2[] baked, Vector4[] occlusion, ISet<int> dark,
             ProbeLayout.Tetrahedralizer tetrahedralize, Action<int, int> progress = null)
         {
@@ -105,12 +110,24 @@ namespace SashaRX.UnityMeshLab
             }
             measurement.neighbours = BakedProbeCheck.Neighbours(positions, tetrahedralize);
             for (int i = 0; i < count; i++)
+                measurement.probes.Add(new Probe { index = i, position = positions[i], light = Mean(measurement.radiance[i]) });
+            var batches = Colours(measurement.neighbours);
+            for (int b = 0; b < batches.Count; b++)
             {
-                progress?.Invoke(i, count);
-                var probe = new Probe { index = i, position = positions[i], light = Mean(measurement.radiance[i]) };
-                measurement.probes.Add(probe);
-                if (!Predict(positions, measurement.neighbours[i], positions[i], tetrahedralize, out var vertices, out var weights))
-                    continue;
+                progress?.Invoke(b, batches.Count);
+                var located = Locate(positions, batches[b], measurement.neighbours, tetrahedralize);
+                foreach (var (i, vertices, weights) in located)
+                    Score(measurement, measurement.probes[i], vertices, weights, dark);
+            }
+            return measurement;
+        }
+
+        // A probe's error against the four probes and weights that predict it.
+        private static void Score(Measurement measurement, Probe probe, int[] vertices, Vector4 weights, ISet<int> dark)
+        {
+            int i = probe.index;
+            var occlusion = measurement.occlusion;
+            {
                 float squares = 0f;
                 for (int d = 0; d < DirectionCount; d++)
                 {
@@ -132,7 +149,91 @@ namespace SashaRX.UnityMeshLab
                 for (int k = 0; k < 4; k++)
                     probe.besideDark |= weights[k] > .25f && dark != null && dark.Contains(vertices[k]);
             }
-            return measurement;
+        }
+
+        // Greedy colouring: each probe the smallest colour none of its neighbours has. The colours as lists of probes.
+        internal static List<List<int>> Colours(List<int>[] neighbours)
+        {
+            var colour = new int[neighbours.Length];
+            var batches = new List<List<int>>();
+            var taken = new HashSet<int>();
+            for (int i = 0; i < neighbours.Length; i++)
+            {
+                taken.Clear();
+                foreach (int n in neighbours[i])
+                    if (n < i)
+                        taken.Add(colour[n]);
+                int c = 0;
+                while (taken.Contains(c))
+                    c++;
+                colour[i] = c;
+                if (c == batches.Count)
+                    batches.Add(new List<int>());
+                batches[c].Add(i);
+            }
+            return batches;
+        }
+
+        // The probes of one colour taken out: the rest tetrahedralized once, and each taken probe's place found among the
+        // tetrahedra on its neighbours (its hole is filled by them alone). A probe outside the rest's hull is not listed.
+        internal static List<(int probe, int[] vertices, Vector4 weights)> Locate(Vector3[] positions, List<int> removed, List<int>[] neighbours,
+            ProbeLayout.Tetrahedralizer tetrahedralize)
+        {
+            var found = new List<(int, int[], Vector4)>();
+            var gone = new HashSet<int>(removed);
+            var rest = Enumerable.Range(0, positions.Length).Where(i => !gone.Contains(i)).ToArray();
+            if (rest.Length < 4)
+                return found;
+            tetrahedralize(rest.Select(i => positions[i]).ToArray(), out var indices, out var output);
+            if (indices == null || output == null)
+                return found;
+            var byPosition = new Dictionary<Vector3, int>();
+            foreach (int i in rest)
+                byPosition.TryAdd(positions[i], i);
+            // The tetrahedra on each probe of the rest, in probe indices.
+            var tetrahedra = new List<int[]>();
+            var onProbe = new Dictionary<int, List<int>>();
+            for (int t = 0; t + 3 < indices.Length; t += 4)
+            {
+                var corners = new int[4];
+                bool known = true;
+                for (int k = 0; k < 4; k++)
+                    known &= byPosition.TryGetValue(output[indices[t + k]], out corners[k]);
+                if (!known)
+                    continue;
+                int id = tetrahedra.Count;
+                tetrahedra.Add(corners);
+                foreach (int corner in corners)
+                {
+                    if (!onProbe.TryGetValue(corner, out var list))
+                        onProbe[corner] = list = new List<int>();
+                    list.Add(id);
+                }
+            }
+            const float Tolerance = -1e-4f;
+            var tried = new HashSet<int>();
+            foreach (int probe in removed)
+            {
+                tried.Clear();
+                foreach (int neighbour in neighbours[probe])
+                {
+                    if (!onProbe.TryGetValue(neighbour, out var list))
+                        continue;
+                    foreach (int id in list)
+                    {
+                        if (!tried.Add(id))
+                            continue;
+                        var c = tetrahedra[id];
+                        if (!Barycentric(positions[probe], positions[c[0]], positions[c[1]], positions[c[2]], positions[c[3]], out var weights)
+                            || weights.x < Tolerance || weights.y < Tolerance || weights.z < Tolerance || weights.w < Tolerance)
+                            continue;
+                        found.Add((probe, c, weights));
+                        goto next;
+                    }
+                }
+                next:;
+            }
+            return found;
         }
 
         // The verdict of every measured probe at these thresholds. `dark` are the probes BakedProbeCheck found.
@@ -218,7 +319,8 @@ namespace SashaRX.UnityMeshLab
             return errors[Mathf.Clamp(Mathf.FloorToInt(share * (errors.Count - 1)), 0, errors.Count - 1)];
         }
 
-        // The tetrahedron of the neighbours that holds `point` and its barycentric weights, in indices of `positions`.
+        // The tetrahedron of `neighbours` (any probes) that holds `point` and its barycentric weights, in indices of `positions`.
+        // One tetrahedralization per call: for one point (a test's reference), never for every probe (see Measure).
         internal static bool Predict(Vector3[] positions, List<int> neighbours, Vector3 point, ProbeLayout.Tetrahedralizer tetrahedralize,
             out int[] vertices, out Vector4 weights)
         {

@@ -327,9 +327,11 @@ the remaining probes that holds the place. The difference against its own baked
 light, over the whole sphere (32 directions, as luminance) and divided by how
 bright the place is (at least 0.02), is its error; the probe occlusion is
 compared too when the bake has it (Shadowmask: the sun's direct light is not in
-the probes, its shadow is in their occlusion). Taking a probe out of a Delaunay
-tetrahedralization leaves a hole filled by its neighbours' own tetrahedralization,
-so only the neighbours are tetrahedralized again for each probe.
+the probes, its shadow is in their occlusion). The probes are coloured so that
+no two of a colour are neighbours, and each colour is taken out at once: their
+holes in the tetrahedralization do not touch, so one tetrahedralization of the
+rest per colour (a few dozen for a level) predicts each probe as if it alone
+were gone.
 
 * **Missing a probe over** (1 by default): a probe predicted worse than this,
   or whose occlusion is off by a half, stands where the light changes faster
