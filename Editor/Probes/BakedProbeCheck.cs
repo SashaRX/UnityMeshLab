@@ -132,19 +132,24 @@ namespace SashaRX.UnityMeshLab
         public static void MapToZones(IEnumerable<Finding> findings, IReadOnlyList<(Room room, Bounds bounds)> zones)
         {
             foreach (var finding in findings)
+                finding.room = RoomAt(finding.position, zones);
+        }
+
+        // The room whose box holds a point, the smallest of them; outside every box Room.Outside.
+        public static Room RoomAt(Vector3 position, IReadOnlyList<(Room room, Bounds bounds)> zones)
+        {
+            var found = Room.Outside;
+            float smallest = float.PositiveInfinity;
+            foreach (var (room, bounds) in zones)
             {
-                finding.room = Room.Outside;
-                float smallest = float.PositiveInfinity;
-                foreach (var (room, bounds) in zones)
+                float volume = bounds.size.x * bounds.size.y * bounds.size.z;
+                if (bounds.Contains(position) && volume < smallest)
                 {
-                    float volume = bounds.size.x * bounds.size.y * bounds.size.z;
-                    if (bounds.Contains(finding.position) && volume < smallest)
-                    {
-                        smallest = volume;
-                        finding.room = room;
-                    }
+                    smallest = volume;
+                    found = room;
                 }
             }
+            return found;
         }
 
         public static bool IsZero(SphericalHarmonicsL2 sh)
@@ -159,7 +164,8 @@ namespace SashaRX.UnityMeshLab
         // Average light of the probe over all directions: the constant (L0) term, as luminance.
         public static float Luminance(SphericalHarmonicsL2 sh) => .2126f * sh[0, 0] + .7152f * sh[1, 0] + .0722f * sh[2, 0];
 
-        private static List<int>[] Neighbours(Vector3[] positions, ProbeLayout.Tetrahedralizer tetrahedralize)
+        // Each probe's neighbours: the probes it shares a tetrahedron with in Unity's tetrahedralization of them all.
+        internal static List<int>[] Neighbours(Vector3[] positions, ProbeLayout.Tetrahedralizer tetrahedralize)
         {
             var neighbours = Enumerable.Range(0, positions.Length).Select(_ => new List<int>()).ToArray();
             if (positions.Length < 4)

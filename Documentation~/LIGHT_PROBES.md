@@ -318,6 +318,38 @@ before the write, until the next bake. The mark is kept only while the editor
 runs: after a restart or a script reload there is no warning, though the bake
 is still the old one.
 
+### Interpolation
+
+**Measure Interpolation** asks of every baked probe how well the others tell its
+light. The probe is taken out and its light at its own place interpolated from
+the others the way Unity lights a moving object there: over the tetrahedron of
+the remaining probes that holds the place. The difference against its own baked
+light, over the whole sphere (32 directions, as luminance) and divided by how
+bright the place is (at least 0.02), is its error; the probe occlusion is
+compared too when the bake has it (Shadowmask: the sun's direct light is not in
+the probes, its shadow is in their occlusion). Taking a probe out of a Delaunay
+tetrahedralization leaves a hole filled by its neighbours' own tetrahedralization,
+so only the neighbours are tetrahedralized again for each probe.
+
+* **Missing a probe over** (0.5 by default): a probe predicted worse than this,
+  or whose occlusion is off by a third, stands where the light changes faster
+  than the probes follow. It is marked red. An edge from it to a neighbour whose
+  light differs as much, at least twice the minimum spacing long, with no
+  collider between the two, is a **gap**: a green point at its middle, where a
+  probe is missing. Through a wall a probe in the middle would mend nothing,
+  so such edges are left out.
+* **Redundant under** (0.05 by default): a probe predicted better than this
+  gives no light the others do not give already. It is marked grey.
+* A probe on the hull of the others has nothing to predict it and is never
+  redundant; a dark probe (see above) is not a change of light, and the probes
+  it weighs on by more than a quarter are not called short of a probe.
+
+The panel gives the error's median, 90th and 99th percentile, so the thresholds
+can be set by the scene's own numbers, and lists the gaps by room. Nothing is
+changed: probes are added or removed in the draft by hand. The measurement is
+refused while the bake is older than a write from this tab, and warns when the
+groups that are on hold another number of probes than the bake.
+
 ## Debug view
 
 With **Project Settings → Mesh Lab → Developer → Show Debug UI** on, the result

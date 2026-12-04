@@ -1,0 +1,141 @@
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    public sealed class ProbeBakedPredictionTests
+    {
+        // A 5 × 5 × 5 lattice a metre apart, each probe moved a little so no five are on one sphere.
+        private static Vector3[] Lattice()
+        {
+            var random = new System.Random(7);
+            var positions = new List<Vector3>();
+            for (int x = 0; x < 5; x++)
+                for (int y = 0; y < 5; y++)
+                    for (int z = 0; z < 5; z++)
+                        positions.Add(new Vector3(x, y, z) + new Vector3((float)random.NextDouble(), (float)random.NextDouble(), (float)random.NextDouble()) * .1f);
+            return positions.ToArray();
+        }
+
+        private static SphericalHarmonicsL2 Lit(float value)
+        {
+            var sh = new SphericalHarmonicsL2();
+            for (int channel = 0; channel < 3; channel++)
+                sh[channel, 0] = value;
+            return sh;
+        }
+
+        private static bool Interior(Vector3 position) => position.x > .5f && position.x < 3.5f && position.y > .5f && position.y < 3.5f && position.z > .5f && position.z < 3.5f;
+
+        private static ProbeBakedPrediction.Measurement Measure(Vector3[] positions, SphericalHarmonicsL2[] baked, Vector4[] occlusion = null, ISet<int> dark = null)
+        {
+            var measurement = ProbeBakedPrediction.Measure(positions, baked, occlusion, dark, Lightmapping.Tetrahedralize);
+            ProbeBakedPrediction.Judge(measurement, dark);
+            return measurement;
+        }
+
+        [Test]
+        public void LightThatChangesEvenlyIsPredictedAndTheProbesAreRedundant()
+        {
+            var positions = Lattice();
+            var measurement = Measure(positions, positions.Select(position => Lit(.5f + .2f * position.x + .1f * position.y)).ToArray());
+
+            var interior = measurement.probes.Where(probe => Interior(probe.position)).ToList();
+            Assert.That(interior, Is.Not.Empty);
+            Assert.That(interior.Select(probe => probe.error), Has.All.LessThan(1e-3f));
+            Assert.That(interior.Select(probe => probe.verdict), Has.All.EqualTo(ProbeBakedPrediction.Verdict.Redundant));
+        }
+
+        [Test]
+        public void AProbeOnTheHullIsNeverRedundant()
+        {
+            var positions = Lattice();
+            var measurement = Measure(positions, positions.Select(_ => Lit(1f)).ToArray());
+
+            var corner = measurement.probes.OrderBy(probe => probe.position.sqrMagnitude).First();
+            Assert.That(corner.verdict, Is.EqualTo(ProbeBakedPrediction.Verdict.Edge));
+            Assert.That(float.IsPositiveInfinity(corner.error));
+        }
+
+        [Test]
+        public void ASharpChangeOfLightIsAGapWhereAProbeIsMissing()
+        {
+            var positions = Lattice();
+            var measurement = Measure(positions, positions.Select(position => Lit(position.x < 2f ? .05f : 1f)).ToArray());
+
+            Assert.That(measurement.probes.Where(probe => Interior(probe.position)).Any(probe => probe.verdict == ProbeBakedPrediction.Verdict.Undersampled));
+            var gaps = ProbeBakedPrediction.Gaps(measurement, .35f, null);
+            Assert.That(gaps, Is.Not.Empty);
+            foreach (var gap in gaps)
+            {
+                float a = measurement.probes[gap.from].position.x, b = measurement.probes[gap.to].position.x;
+                Assert.That(Mathf.Min(a, b) < 2f && Mathf.Max(a, b) >= 2f, $"the gap {gap.from}-{gap.to} does not cross the change");
+            }
+        }
+
+        [Test]
+        public void NoGapThroughAWall()
+        {
+            var positions = Lattice();
+            var measurement = Measure(positions, positions.Select(position => Lit(position.x < 2f ? .05f : 1f)).ToArray());
+
+            Assert.That(ProbeBakedPrediction.Gaps(measurement, .35f, (from, to) => true), Is.Empty);
+        }
+
+        [Test]
+        public void TheSunsShadowInTheProbeOcclusionIsMeasured()
+        {
+            var positions = Lattice();
+            var occlusion = positions.Select(position => position.y < 2f ? Vector4.zero : new Vector4(1f, 0f, 0f, 0f)).ToArray();
+            var measurement = Measure(positions, positions.Select(_ => Lit(1f)).ToArray(), occlusion);
+
+            Assert.That(measurement.hasOcclusion);
+            Assert.That(measurement.probes.Any(probe => probe.verdict == ProbeBakedPrediction.Verdict.Undersampled));
+            Assert.That(ProbeBakedPrediction.Gaps(measurement, .35f, null), Is.Not.Empty);
+        }
+
+        [Test]
+        public void ADarkProbeIsNotALightChangeAndItsNeighboursAreNotMissingAProbe()
+        {
+            var positions = Lattice();
+            var baked = positions.Select(_ => Lit(1f)).ToArray();
+            int inside = System.Array.FindIndex(positions, position => Vector3.Distance(position, new Vector3(2f, 2f, 2f)) < .3f);
+            baked[inside] = Lit(0f);
+            var dark = new HashSet<int> { inside };
+
+            var measurement = Measure(positions, baked, dark: dark);
+
+            Assert.That(measurement.probes[inside].verdict, Is.EqualTo(ProbeBakedPrediction.Verdict.Dark));
+            Assert.That(measurement.probes.Where(probe => probe.index != inside).Select(probe => probe.verdict), Has.None.EqualTo(ProbeBakedPrediction.Verdict.Undersampled));
+        }
+
+        // Only the neighbours are tetrahedralized again: the prediction must be the one over the whole set without the probe.
+        [Test]
+        public void ThePredictionFromTheNeighboursIsTheOneFromAllTheOthers()
+        {
+            var positions = Lattice();
+            float Field(Vector3 p) => Mathf.Sin(p.x * 1.3f) + p.y * p.z * .3f;
+            var neighbours = BakedProbeCheck.Neighbours(positions, Lightmapping.Tetrahedralize);
+            int checkedProbes = 0;
+            for (int i = 0; i < positions.Length; i++)
+            {
+                if (!Interior(positions[i]))
+                    continue;
+                Assert.That(ProbeBakedPrediction.Predict(positions, neighbours[i], positions[i], Lightmapping.Tetrahedralize, out var vertices, out var weights), $"probe {i}");
+                float local = Enumerable.Range(0, 4).Sum(k => weights[k] * Field(positions[vertices[k]]));
+
+                var others = Enumerable.Range(0, positions.Length).Where(j => j != i).ToList();
+                Assert.That(ProbeBakedPrediction.Predict(positions, others, positions[i], Lightmapping.Tetrahedralize, out var allVertices, out var allWeights));
+                float whole = Enumerable.Range(0, 4).Sum(k => allWeights[k] * Field(positions[allVertices[k]]));
+
+                Assert.That(local, Is.EqualTo(whole).Within(1e-3f), $"probe {i}");
+                checkedProbes++;
+            }
+            Assert.That(checkedProbes, Is.EqualTo(27));
+        }
+    }
+}
