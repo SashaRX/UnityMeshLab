@@ -339,7 +339,9 @@ were gone.
   light differs as much, at least **Gaps longer than** long (3 m), with no
   collider between the two, is a **gap**: a green point at its middle, where a
   probe is missing. Through a wall a probe in the middle would mend nothing,
-  so such edges are left out. The gaps are listed the most smeared first (the
+  so such edges are left out, and so are edges whose middle has no floor (a
+  collider facing up) within 2.6 m under it: probes over the roofs are joined
+  by long edges across the sun's shadow where nobody walks. The gaps are listed the most smeared first (the
   difference times the edge's length: how far a moving object sees the change
   spread), a gap within half the length of a worse one is the same place, and a
   gap whose ends differ in occlusion is across the sun's shadow.

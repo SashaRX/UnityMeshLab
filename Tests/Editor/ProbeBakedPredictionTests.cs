@@ -88,6 +88,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void NoGapWhereNobodyCanBe()
+        {
+            var positions = Lattice();
+            var measurement = Measure(positions, positions.Select(position => Lit(position.x < 2f ? .05f : 1f)).ToArray());
+
+            var everywhere = ProbeBakedPrediction.Gaps(measurement, .7f, null, reached: _ => true);
+            var low = ProbeBakedPrediction.Gaps(measurement, .7f, null, reached: at => at.y < 2f);
+
+            Assert.That(everywhere.Count, Is.EqualTo(ProbeBakedPrediction.Gaps(measurement, .7f, null).Count));
+            Assert.That(ProbeBakedPrediction.Gaps(measurement, .7f, null, reached: _ => false), Is.Empty);
+            Assert.That(low, Is.Not.Empty);
+            Assert.That(low.Count, Is.LessThan(everywhere.Count));
+            Assert.That(low.Select(gap => gap.at.y), Has.All.LessThan(2f));
+        }
+
+        [Test]
         public void GapsAtOnePlaceAreOneAndTheMostSmearedComesFirst()
         {
             var positions = Lattice();
