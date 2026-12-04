@@ -886,7 +886,7 @@ namespace SashaRX.UnityMeshLab
             double side = Math.Max(XatlasNative.xatlasGetAtlasWidth(), XatlasNative.xatlasGetAtlasHeight()) / (double)oversample;
             // A pack that fits ends within the requested side; well past it, padding is lost.
             if (opts.resolution == 0 || side <= opts.resolution * 1.01) return (true, opts.resolution);
-            string overflow = $"[xatlas] '{name}': the charts with {opts.padding} px padding need {side:F0} px of the {opts.resolution} px atlas";
+            string overflow = $"[xatlas] '{name}': fitted to the {opts.resolution} px atlas, the charts with {opts.padding} px padding take {side:F0} px";
             string scaled = $"; the layout is scaled ×{opts.resolution / side:F2}, so its padding is {opts.padding * opts.resolution / side:F2} px.";
             if (!(opts.densityResolution > 0f) || opts.texelsPerUnit > 0f || !(uvArea > 0.0))
             {
@@ -2129,7 +2129,11 @@ namespace SashaRX.UnityMeshLab
                 uint atlasH = XatlasNative.xatlasGetAtlasHeight();
                 uint totalCharts = XatlasNative.xatlasGetChartCount();
 
-                    UvtLog.Info($"[xatlas] Joint atlas: {atlasW}x{atlasH}, total_charts={totalCharts}, meshes={outMeshCount}");
+                // xatlas packs at the internal oversample: its atlas is that many times the output pixels.
+                int jointOversample = Math.Max(1, oversampleM);
+                UvtLog.Info($"[xatlas] Joint atlas: {atlasW}x{atlasH}" +
+                    (jointOversample > 1 ? $" at {jointOversample}× internal oversample ({(atlasW + jointOversample - 1) / jointOversample}x{(atlasH + jointOversample - 1) / jointOversample} output px)" : "") +
+                    $", total_charts={totalCharts}, meshes={outMeshCount}");
                 uint resolutionM = packM.resolution;
 
                 // ── Per-mesh output extraction ──

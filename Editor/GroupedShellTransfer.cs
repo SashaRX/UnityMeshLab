@@ -114,7 +114,7 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Other shells with 3D area whose UV2 collapsed to a point: like a
             /// rejected shell, every face reads one lightmap texel.</summary>
             public int shellsCollapsedToPoint;
-            public int shellsOverlapFixed;   // force3D shells relocated due to UV2 overlap
+            public int shellsOverlapFixed;   // force3D shells whose UV2 bounds overlap another shell's; left in place, not relocated
 
             // ─── Visual-defect counters (added for sweep visibility) ───
             // Captures failure modes that the existing solid-pipeline metrics
@@ -4564,7 +4564,7 @@ namespace SashaRX.UnityMeshLab
                     $"status A={accepted}/D={degraded}/P={poor}/R={rejected}/U={unmatched} | " +
                     $"method interp={methodInterp} xform={methodXform} merged={methodMerged} | " +
                     $"fragMerged={result.fragmentsMerged} dedupConf={result.dedupConflicts} " +
-                    $"overlapFixed={result.shellsOverlapFixed} consistFix={result.consistencyCorrected} | " +
+                    $"force3DOverlap={result.shellsOverlapFixed} consistFix={result.consistencyCorrected} | " +
                     $"DUP={result.uv2DuplicatePairs} COMP={result.compositeBrokenCount} SEVERE={result.severeMismatchCount} | " +
                     $"matchDist mean={meanDist:F4} max={maxDist:F4} | " +
                     $"topo iters={result.topologyIterations} fixed={result.topologyFixed} " +

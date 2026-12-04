@@ -57,7 +57,8 @@ namespace SashaRX.UnityMeshLab
                     text = $"{placed} of {faces} face(s) of {shells} shell(s) collapsed to a point or a line take the UV2 of the LOD0 surface under them";
                 else
                 {
-                    var kinds = new List<string> {$"{faces} of {shells} shell(s) collapsed to a point or a line"};
+                    var kinds = new List<string>();
+                    if (faces > 0) kinds.Add($"{faces} face(s) of {shells} shell(s) collapsed to a point or a line");
                     if (across > 0) kinds.Add($"{across} stretched from one LOD0 chart to another");
                     if (otherSide > 0) kinds.Add($"{otherSide} on a LOD0 face that faces the other way");
                     if (squashed > 0) kinds.Add($"{squashed} squashed to no area in a shell that kept its size");
