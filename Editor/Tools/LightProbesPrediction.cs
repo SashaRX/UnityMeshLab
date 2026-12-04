@@ -14,6 +14,8 @@ namespace SashaRX.UnityMeshLab
     public sealed partial class LightProbesTool
     {
         const int GapsShown = 15;
+        // The most metres from a gap's middle down to a floor: a player's height and a little.
+        const float GapReach = 2.6f;
 
         ProbeBakedPrediction.Measurement prediction;
         HashSet<int> predictionDark;
@@ -75,7 +77,7 @@ namespace SashaRX.UnityMeshLab
                 + $"kept {Count(ProbeBakedPrediction.Verdict.Kept)}, on the hull {Count(ProbeBakedPrediction.Verdict.Edge)}, dark {Count(ProbeBakedPrediction.Verdict.Dark)}.\n"
                 + (prediction.hasOcclusion ? "Probe occlusion (the sun's shadow in Shadowmask) is measured too." : "The bake has no probe occlusion: only the light in the probes is measured.")
                 + $"\n{MeshValidation.Plural(gaps.Count, "gap", "gaps")} where a probe is missing (green), {gaps.Count(gap => gap.sun)} of them across the sun's shadow: "
-                + "an edge between probes lit very differently, no wall between them, the most smeared first.",
+                + $"an edge between probes lit very differently, no wall between them, its middle at most {GapReach:0.#} m over a floor; the most smeared first.",
                 MessageType.Info);
 
             var rooms = gaps.GroupBy(gap => gap.room.id).Select(group => (room: group.First().room, count: group.Count()))
@@ -149,8 +151,12 @@ namespace SashaRX.UnityMeshLab
         {
             ProbeBakedPrediction.Judge(prediction, predictionDark, state.predictRedundant, state.predictUndersampled);
             // A wall between two probes: a probe in the middle would not mend the leak. Colliders stand for the walls, as in the inspector.
+            // A gap counts where a player can be: a floor (a collider facing up) at most GapReach under its middle. Probes over the
+            // roofs are joined by long edges across the sun's shadow nobody walks through.
             gaps = ProbeBakedPrediction.Gaps(prediction, state.predictGapLength,
-                (from, to) => Physics.Linecast(from, to, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore), state.predictUndersampled);
+                (from, to) => Physics.Linecast(from, to, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore), state.predictUndersampled,
+                reached: at => Physics.Raycast(at + Vector3.up * .05f, Vector3.down, out var floor, GapReach, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
+                    && floor.normal.y > .7f);
             var zoneBoxes = DarkZoneBoxes();
             foreach (var gap in gaps)
                 gap.room = BakedProbeCheck.RoomAt(gap.at, zoneBoxes);
