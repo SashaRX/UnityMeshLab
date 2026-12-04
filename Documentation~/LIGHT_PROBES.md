@@ -374,8 +374,10 @@ were gone.
 
 The panel gives the error's median, 90th and 99th percentile, so the thresholds
 can be set by the scene's own numbers, and lists the gaps by room. The scene is
-not changed; two buttons change the draft, each once per measurement, for the
-room chosen or every room:
+not changed; two buttons change the draft, for the room chosen or every room.
+What they did is kept with the draft, so Undo gives it back with the probes
+and another room may follow; a probe or a gap is never taken twice from one
+measurement, and a probe next to one taken out stays for the next:
 
 * **Take Redundant Out of the Draft** deletes the redundant probes no two of
   which share a tetrahedron. Each was measured with the probes around it in

@@ -27,8 +27,6 @@ namespace SashaRX.UnityMeshLab
         int[] predictionDraft;
         ProbeDraft predictionDraftOf;
         int predictionDraftVersion = -1;
-        // This measurement's edits are in the draft: a second press would act on a draft that is no longer the bake.
-        bool predictionTakenOut, predictionAdded;
 
         void DrawPredictionPanel()
         {
@@ -87,7 +85,10 @@ namespace SashaRX.UnityMeshLab
                 + $"an edge between probes lit very differently, no wall between them, its middle at most {GapReach:0.#} m over a floor; the most smeared first.",
                 MessageType.Info);
 
-            var rooms = gaps.GroupBy(gap => gap.room.id).Select(group => (room: group.First().room, count: group.Count()))
+            // Every room a measured probe or a gap is in, each with its gaps: a room with none may still have probes to take out.
+            var gapsIn = gaps.GroupBy(gap => gap.room.id).ToDictionary(group => group.Key, group => group.Count());
+            var rooms = prediction.probes.Select(probe => probe.room).Concat(gaps.Select(gap => gap.room)).GroupBy(room => room.id)
+                .Select(group => (room: group.First(), count: gapsIn.TryGetValue(group.Key, out int count) ? count : 0))
                 .OrderByDescending(row => row.count).ThenBy(row => row.room.label, System.StringComparer.Ordinal).ToList();
             int picked = rooms.FindIndex(row => row.room.id == gapRoom?.id) + 1;
             if (picked == 0)
@@ -150,7 +151,6 @@ namespace SashaRX.UnityMeshLab
                 probe.room = BakedProbeCheck.RoomAt(probe.position, zoneBoxes);
             gaps = null;
             gapRoom = null;
-            predictionTakenOut = predictionAdded = false;
             predictionDraftVersion = -1;
             state.showPrediction = true;
             // The measurement is this bake's: the next one drops it.
@@ -177,8 +177,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The measurement into the draft: the redundant probes that can go at once (the room chosen, not pinned) deleted, so a
-        // recalculation does not put them back, and a probe added at each gap shown. Each once per measurement: the next goes
-        // after a bake of the draft written.
+        // recalculation does not put them back, and a probe added at each gap shown. What is done is the draft's record (Undo
+        // and Redo take it with the probes): another room may follow, never the same probes or gaps twice.
         void DrawPredictionDraftEdits(List<ProbeBakedPrediction.Gap> shown)
         {
             if (draft == null)
@@ -192,14 +192,20 @@ namespace SashaRX.UnityMeshLab
                 predictionDraftOf = draft;
                 predictionDraftVersion = draft.version;
             }
+            // What the draft already took from this measurement, by the draft's own record (Undo and Redo restore it with the
+            // probes): a probe taken out and its neighbours stay, so the probes taken out over several rooms still share no
+            // tetrahedron; a gap given a probe gets none again.
+            bool same = draft.predictionId == prediction.id;
             var takeOut = ProbeBakedPrediction.TakeOut(prediction, index => predictionDraft[index] < 0 || draft.probes[predictionDraft[index]].pinned
-                || gapRoom != null && prediction.probes[index].room.id != gapRoom.Value.id);
+                || gapRoom != null && prediction.probes[index].room.id != gapRoom.Value.id, same ? draft.predictionTakenOut : null);
+            var given = same ? new HashSet<long>(draft.predictionAddedGaps) : new HashSet<long>();
+            var toAdd = shown.Where(gap => !given.Contains(GapKey(gap))).ToList();
             int missing = predictionDraft.Count(index => index < 0);
             if (missing > 0)
                 EditorGUILayout.LabelField($"{MeshValidation.Plural(missing, "baked probe is", "baked probes are")} not in the draft: left as they are.", EditorStyles.miniLabel);
             using (new EditorGUILayout.HorizontalScope())
             {
-                using (new EditorGUI.DisabledScope(predictionTakenOut || takeOut.Count == 0))
+                using (new EditorGUI.DisabledScope(takeOut.Count == 0))
                     if (GUILayout.Button(new GUIContent($"Take {takeOut.Count} Redundant Out of the Draft",
                             "The redundant probes no two of which share a tetrahedron: each was measured with the probes around it in place, so they can go together. "
                             + "Deleted from the draft (a recalculation leaves their places empty); pinned probes stay. Write the draft and bake, then measure again for the next ones."),
@@ -207,28 +213,42 @@ namespace SashaRX.UnityMeshLab
                     {
                         Undo.RecordObject(draft, "Take redundant probes out of the draft");
                         draft.Delete(takeOut.Select(index => predictionDraft[index]));
-                        predictionTakenOut = true;
+                        PredictionDone().predictionTakenOut.AddRange(takeOut);
                         DraftChanged();
                         SetDraftMessage($"{MeshValidation.Plural(takeOut.Count, "redundant probe", "redundant probes")} taken out of the draft. Write it and bake to see the light.", false);
                     }
-                using (new EditorGUI.DisabledScope(predictionAdded || shown.Count == 0))
-                    if (GUILayout.Button(new GUIContent($"Add {shown.Count} at the Gaps to the Draft",
+                using (new EditorGUI.DisabledScope(toAdd.Count == 0))
+                    if (GUILayout.Button(new GUIContent($"Add {toAdd.Count} at the Gaps to the Draft",
                             "A probe in the middle of each gap listed (the room chosen), pinned, in the room of the probe the gap starts at. "
                             + "Gaps nearer than half the length set are one: write the draft and bake, then measure again for what is left."),
                             EditorStyles.miniButton))
                     {
                         Undo.RecordObject(draft, "Add probes at the gaps");
-                        foreach (var gap in shown)
+                        PredictionDone().predictionAddedGaps.AddRange(toAdd.Select(GapKey));
+                        foreach (var gap in toAdd)
                         {
                             int from = predictionDraft[gap.from];
                             int added = draft.Add(gap.at, from >= 0 ? draft.probes[from].zone : null);
                             draft.probes[added].reason = $"Added at a gap after a bake: {(gap.sun ? "the sun's shadow" : "light")} smeared over {gap.length:0.0} m";
                         }
-                        predictionAdded = true;
                         DraftChanged();
-                        SetDraftMessage($"{MeshValidation.Plural(shown.Count, "probe", "probes")} added at the gaps. Write the draft and bake to see the light.", false);
+                        SetDraftMessage($"{MeshValidation.Plural(toAdd.Count, "probe", "probes")} added at the gaps. Write the draft and bake to see the light.", false);
                     }
             }
+        }
+
+        long GapKey(ProbeBakedPrediction.Gap gap) => (long)gap.from * prediction.probes.Count + gap.to;
+
+        // The draft's record of what it took from the measurement, started afresh for a new one (inside the caller's Undo step).
+        ProbeDraft PredictionDone()
+        {
+            if (draft.predictionId != prediction.id)
+            {
+                draft.predictionId = prediction.id;
+                draft.predictionTakenOut.Clear();
+                draft.predictionAddedGaps.Clear();
+            }
+            return draft;
         }
 
         IEnumerable<ProbeBakedPrediction.Gap> ShownGaps() => gaps.Where(gap => gapRoom == null || gap.room.id == gapRoom.Value.id);

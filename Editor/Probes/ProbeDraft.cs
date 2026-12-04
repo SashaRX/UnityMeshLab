@@ -50,6 +50,12 @@ namespace SashaRX.UnityMeshLab
         public List<Vector3> deleted = new List<Vector3>();
         // Serialized with the probes so Undo, Redo and a saved draft restore their calculation together.
         public string takenResultId;
+        // The measurement after a bake the draft was last changed from (ProbeBakedPrediction.Measurement.id), the baked probes it
+        // took out and the gaps it added a probe at (from × the bake's count + to). Serialized with the probes, so Undo and Redo
+        // restore them together; not saved to the file: a measurement lives as long as the editor.
+        public string predictionId;
+        public List<int> predictionTakenOut = new List<int>();
+        public List<long> predictionAddedGaps = new List<long>();
         // Unity records this reference in the same Undo snapshot as the probes, including in untitled scenes.
         public LightProbeGroup writeTarget;
         // Bumped on every change, so cached checks know when to run again.

@@ -220,5 +220,26 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (int probe in redundant.Except(takeOut).Where(probe => probe != kept))
                 Assert.That(measurement.neighbours[probe].Intersect(takeOut), Is.Not.Empty);
         }
+
+        // One room, then another: the second leaves the first's probes and their neighbours, so the two together still share no
+        // tetrahedron, and a room with nothing left gives nothing.
+        [Test]
+        public void TakingOutRoomByRoomKeepsTheProbesTakenOutApart()
+        {
+            var positions = Lattice();
+            var measurement = Measure(positions, positions.Select(position => Lit(.5f + .2f * position.x)).ToArray());
+
+            var west = ProbeBakedPrediction.TakeOut(measurement, index => positions[index].x >= 2f);
+            var east = ProbeBakedPrediction.TakeOut(measurement, index => positions[index].x < 2f, west);
+            var again = ProbeBakedPrediction.TakeOut(measurement, index => positions[index].x >= 2f, west.Concat(east));
+
+            Assert.That(west, Is.Not.Empty);
+            Assert.That(east, Is.Not.Empty);
+            Assert.That(again, Is.Empty);
+            var all = west.Concat(east).ToList();
+            Assert.That(all, Is.Unique);
+            foreach (int probe in all)
+                Assert.That(measurement.neighbours[probe].Intersect(all), Is.Empty, $"probe {probe} shares a tetrahedron with another taken out");
+        }
     }
 }

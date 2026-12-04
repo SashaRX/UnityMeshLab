@@ -500,6 +500,36 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(new[] { 1, 0, -1, -1 }, found);
         }
 
+        // What the draft took from a measurement after a bake is part of the Undo snapshot of its probes: Undo gives both back
+        // (the buttons offer the same again), Redo takes both again.
+        [Test]
+        public void UndoAndRedoKeepTheMeasurementsRecordWithTheProbes()
+        {
+            var draft = Draft();
+            draft.TakeResult(new[] { At(0f), At(1f), At(2f) });
+            Undo.ClearUndo(draft);
+            Undo.IncrementCurrentGroup();
+
+            Undo.RecordObject(draft, "Take redundant probes out of the draft");
+            draft.predictionId = "measurement A";
+            draft.predictionTakenOut.Add(1);
+            draft.predictionAddedGaps.Add(7L);
+            draft.Delete(new[] { 1 });
+            Undo.IncrementCurrentGroup();
+
+            Undo.PerformUndo();
+            Assert.AreEqual(3, draft.probes.Count);
+            Assert.IsTrue(string.IsNullOrEmpty(draft.predictionId));
+            Assert.IsEmpty(draft.predictionTakenOut);
+            Assert.IsEmpty(draft.predictionAddedGaps);
+
+            Undo.PerformRedo();
+            Assert.AreEqual(2, draft.probes.Count);
+            Assert.AreEqual("measurement A", draft.predictionId);
+            Assert.AreEqual(new[] { 1 }, draft.predictionTakenOut);
+            Assert.AreEqual(new[] { 7L }, draft.predictionAddedGaps);
+        }
+
         private ProbeDraft Draft() => Track(ProbeDraft.Create(SceneManager.GetActiveScene().path));
 
         private static ProbeCandidate At(float x) => new ProbeCandidate { position = new Vector3(x, 0f, 0f), purpose = ProbeCandidatePurpose.Corner };
