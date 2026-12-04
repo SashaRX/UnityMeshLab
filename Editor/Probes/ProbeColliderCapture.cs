@@ -29,7 +29,8 @@ namespace SashaRX.UnityMeshLab
             Capture(scene, region, ProbeSceneCapture.ReferenceRoot(scene, rules), rules.playerLayer, rules.Areas);
 
         // areas: the objects of an excluded area are not read either.
-        public static Result Capture(Scene scene, Bounds region, Transform excluded, int playerLayer, ProbeAreaScope areas = null)
+        public static Result Capture(Scene scene, Bounds region, Transform excluded, int playerLayer, ProbeAreaScope areas = null,
+            Func<Collider, bool> include = null)
         {
             var triangles = new List<ProbeTriangle>();
             var result = new Result();
@@ -38,7 +39,8 @@ namespace SashaRX.UnityMeshLab
             {
                 foreach (var collider in root.GetComponentsInChildren<Collider>(false))
                 {
-                    if (!StopsPlayer(collider, excluded, playerLayer) || !region.Intersects(collider.bounds) || areas != null && areas.IsExcluded(collider.transform))
+                    if (!StopsPlayer(collider, excluded, playerLayer) || !region.Intersects(collider.bounds) || areas != null && areas.IsExcluded(collider.transform)
+                        || include != null && !include(collider))
                         continue;
 
                     var matrix = collider.transform.localToWorldMatrix;

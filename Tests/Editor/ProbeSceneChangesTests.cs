@@ -79,5 +79,21 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Assert.IsTrue(ProbeSceneChanges.Matters(null));
         }
+
+        [Test]
+        public void PredictionAlsoReadsStandaloneProbeAnchorTransforms()
+        {
+            var anchor = Child("Probe anchor");
+            Assert.IsFalse(ProbeSceneChanges.Matters(anchor.transform));
+            Assert.IsTrue(ProbeSceneChanges.Matters(anchor.transform, probeUsers: true));
+        }
+
+        [Test]
+        public void PredictionAlsoReadsCustomProxyVolumeChanges()
+        {
+            var volume = Child("Custom probe volume", typeof(LightProbeProxyVolume)).GetComponent<LightProbeProxyVolume>();
+            Assert.IsFalse(ProbeSceneChanges.Matters(volume));
+            Assert.IsTrue(ProbeSceneChanges.Matters(volume, probeUsers: true));
+        }
     }
 }

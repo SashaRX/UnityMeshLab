@@ -10,7 +10,7 @@ namespace SashaRX.UnityMeshLab
     internal static class ProbeSceneChanges
     {
         // One batch of changes, as ObjectChangeEvents.changesPublished gives it. Changes to assets are not looked at.
-        public static bool Affects(ref ObjectChangeEventStream stream, Scene scene)
+        public static bool Affects(ref ObjectChangeEventStream stream, Scene scene, bool probeUsers = false)
         {
             for (int i = 0; i < stream.length; i++)
             {
@@ -22,23 +22,23 @@ namespace SashaRX.UnityMeshLab
                         break;
                     case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
                         stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
-                        if (properties.scene == scene && Matters(EditorUtility.InstanceIDToObject(properties.instanceId))) return true;
+                        if (properties.scene == scene && Matters(EditorUtility.InstanceIDToObject(properties.instanceId), probeUsers)) return true;
                         break;
                     case ObjectChangeKind.ChangeGameObjectStructure:
                         stream.GetChangeGameObjectStructureEvent(i, out var structure);
-                        if (structure.scene == scene && Matters(EditorUtility.InstanceIDToObject(structure.instanceId))) return true;
+                        if (structure.scene == scene && Matters(EditorUtility.InstanceIDToObject(structure.instanceId), probeUsers)) return true;
                         break;
                     case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                         stream.GetChangeGameObjectStructureHierarchyEvent(i, out var hierarchy);
-                        if (hierarchy.scene == scene && Matters(EditorUtility.InstanceIDToObject(hierarchy.instanceId))) return true;
+                        if (hierarchy.scene == scene && Matters(EditorUtility.InstanceIDToObject(hierarchy.instanceId), probeUsers)) return true;
                         break;
                     case ObjectChangeKind.CreateGameObjectHierarchy:
                         stream.GetCreateGameObjectHierarchyEvent(i, out var created);
-                        if (created.scene == scene && Matters(EditorUtility.InstanceIDToObject(created.instanceId))) return true;
+                        if (created.scene == scene && Matters(EditorUtility.InstanceIDToObject(created.instanceId), probeUsers)) return true;
                         break;
                     case ObjectChangeKind.ChangeGameObjectParent:
                         stream.GetChangeGameObjectParentEvent(i, out var parent);
-                        if ((parent.previousScene == scene || parent.newScene == scene) && Matters(EditorUtility.InstanceIDToObject(parent.instanceId))) return true;
+                        if ((parent.previousScene == scene || parent.newScene == scene) && Matters(EditorUtility.InstanceIDToObject(parent.instanceId), probeUsers)) return true;
                         break;
                     // What was destroyed or replaced cannot be asked what it was.
                     case ObjectChangeKind.DestroyGameObjectHierarchy:
@@ -55,11 +55,15 @@ namespace SashaRX.UnityMeshLab
         }
 
         // One changed object: a game object, or the component of it that changed. An object the editor no longer has counts.
-        public static bool Matters(Object changed)
+        public static bool Matters(Object changed, bool probeUsers = false)
         {
             var component = changed as Component;
             var gameObject = component != null ? component.gameObject : changed as GameObject;
             if (gameObject == null)
+                return true;
+            // Prediction also reads standalone probe anchors and custom proxy volumes. Keep the placement run's default
+            // policy, but invalidate this broader snapshot when those sample positions can move.
+            if (probeUsers && (component is Transform || component is LightProbeProxyVolume))
                 return true;
             if (component is LightProbeGroup)
                 return false;

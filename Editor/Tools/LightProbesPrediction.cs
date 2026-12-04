@@ -8,17 +8,16 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
     public sealed partial class LightProbesTool
     {
         const int GapsShown = 15;
-        // The most metres from a gap's middle down to a floor: a player's height and a little.
-        const float GapReach = 2.6f;
-
         ProbeBakedPrediction.Measurement prediction;
         HashSet<int> predictionDark;
+        List<(Scene scene, ProbeGapReachability reach)> predictionReachability;
         List<ProbeBakedPrediction.Gap> gaps;
         float predictionJudgedUndersampled = -1f, predictionJudgedRedundant = -1f, predictionJudgedLength = -1f;
         BakedProbeCheck.Room? gapRoom;
@@ -54,8 +53,7 @@ namespace SashaRX.UnityMeshLab
                     + "light that changes faster than the probes follow."), state.predictUndersampled, .2f, 3f);
                 if (GUILayout.Button(new GUIContent("Clear", "Forget the measurement and take its marks off the Scene view"), EditorStyles.miniButton, GUILayout.Width(50)))
                 {
-                    prediction = null;
-                    gaps = null;
+                    ClearPrediction();
                     SceneView.RepaintAll();
                     return;
                 }
@@ -67,7 +65,8 @@ namespace SashaRX.UnityMeshLab
                 state.predictGapLength, .5f, 12f);
             if (gaps == null || !Mathf.Approximately(predictionJudgedUndersampled, state.predictUndersampled) || !Mathf.Approximately(predictionJudgedRedundant, state.predictRedundant)
                 || !Mathf.Approximately(predictionJudgedLength, state.predictGapLength))
-                JudgePrediction();
+                if (!JudgePrediction())
+                    return;
 
             var verdicts = prediction.probes.GroupBy(probe => probe.verdict).ToDictionary(group => group.Key, group => group.Count());
             int Count(ProbeBakedPrediction.Verdict verdict) => verdicts.TryGetValue(verdict, out int count) ? count : 0;
@@ -77,7 +76,8 @@ namespace SashaRX.UnityMeshLab
                 + $"kept {Count(ProbeBakedPrediction.Verdict.Kept)}, on the hull {Count(ProbeBakedPrediction.Verdict.Edge)}, dark {Count(ProbeBakedPrediction.Verdict.Dark)}.\n"
                 + (prediction.hasOcclusion ? "Probe occlusion (the sun's shadow in Shadowmask) is measured too." : "The bake has no probe occlusion: only the light in the probes is measured.")
                 + $"\n{MeshValidation.Plural(gaps.Count, "gap", "gaps")} where a probe is missing (green), {gaps.Count(gap => gap.sun)} of them across the sun's shadow: "
-                + $"an edge between probes lit very differently, no wall between them, its middle at most {GapReach:0.#} m over a floor; the most smeared first.",
+                + $"an edge between probes lit very differently, no wall between them, its middle at most {ProbeGapReachability.MaxHeight:0.#} m over a reachable floor "
+                + "or near an object using spatial probes; the most smeared first.",
                 MessageType.Info);
 
             var rooms = gaps.GroupBy(gap => gap.room.id).Select(group => (room: group.First().room, count: group.Count()))
@@ -119,6 +119,8 @@ namespace SashaRX.UnityMeshLab
 
         void MeasurePrediction(LightProbes probes)
         {
+            RefreshBeforeRun();
+            ClearPrediction();
             var positions = probes.positions;
             var baked = probes.bakedProbes;
             var light = new SphericalHarmonicsL2[positions.Length];
@@ -140,6 +142,30 @@ namespace SashaRX.UnityMeshLab
             var zoneBoxes = DarkZoneBoxes();
             foreach (var probe in prediction.probes)
                 probe.room = BakedProbeCheck.RoomAt(probe.position, zoneBoxes);
+            try
+            {
+                predictionReachability = new List<(Scene, ProbeGapReachability)>();
+                var activeScene = SceneManager.GetActiveScene();
+                for (int i = 0; i < SceneManager.sceneCount; i++)
+                {
+                    var scene = SceneManager.GetSceneAt(i);
+                    if (!scene.isLoaded)
+                        continue;
+                    EditorUtility.DisplayProgressBar("Light probes", $"Reachable floors and objects: {scene.name}", (float)i / SceneManager.sceneCount);
+                    var rules = scene == activeScene ? Rules : ProjectRules.WithAreas(ProbeAreaSet.Load(scene.path).Resolve(scene));
+                    predictionReachability.Add((scene, ProbeGapReachability.Capture(scene, rules)));
+                }
+            }
+            catch (System.InvalidOperationException error)
+            {
+                ClearPrediction();
+                SetStatus($"Interpolation reachability could not be captured: {error.Message}", true);
+                return;
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+            }
             gaps = null;
             gapRoom = null;
             state.showPrediction = true;
@@ -147,16 +173,26 @@ namespace SashaRX.UnityMeshLab
             Bakes(OnBaked, true);
         }
 
-        void JudgePrediction()
+        bool JudgePrediction()
         {
             ProbeBakedPrediction.Judge(prediction, predictionDark, state.predictRedundant, state.predictUndersampled);
             // A wall between two probes: a probe in the middle would not mend the leak. Colliders stand for the walls, as in the inspector.
-            // A gap counts where a player can be: a floor (a collider facing up) at most GapReach under its middle. Probes over the
-            // roofs are joined by long edges across the sun's shadow nobody walks through.
-            gaps = ProbeBakedPrediction.Gaps(prediction, state.predictGapLength,
-                (from, to) => Physics.Linecast(from, to, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore), state.predictUndersampled,
-                reached: at => Physics.Raycast(at + Vector3.up * .05f, Vector3.down, out var floor, GapReach, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
-                    && floor.normal.y > .7f);
+            // Use the same connected floors as placement and the real player capsule. Actual spatial-probe users also need
+            // diagnostics outside the NavMesh and above the player's height. This only filters gaps; it deletes no probes.
+            try
+            {
+                gaps = ProbeBakedPrediction.Gaps(prediction, state.predictGapLength,
+                    (from, to) => Physics.Linecast(from, to, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore), state.predictUndersampled,
+                    reached: at => predictionReachability != null && predictionReachability.Any(scene => scene.reach.Reached(at)));
+            }
+            catch (System.InvalidOperationException error)
+            {
+                // A region over the surface's column limit must not retry and throw on every repaint or appear as zero gaps.
+                ClearPrediction();
+                SetStatus($"Interpolation reachability could not be measured: {error.Message}", true);
+                SceneView.RepaintAll();
+                return false;
+            }
             var zoneBoxes = DarkZoneBoxes();
             foreach (var gap in gaps)
                 gap.room = BakedProbeCheck.RoomAt(gap.at, zoneBoxes);
@@ -164,6 +200,33 @@ namespace SashaRX.UnityMeshLab
             predictionJudgedRedundant = state.predictRedundant;
             predictionJudgedLength = state.predictGapLength;
             SceneView.RepaintAll();
+            return true;
+        }
+
+        void ClearPrediction()
+        {
+            prediction = null;
+            predictionDark = null;
+            predictionReachability = null;
+            gaps = null;
+            gapRoom = null;
+        }
+
+        void InvalidatePrediction(ref ObjectChangeEventStream stream)
+        {
+            if (predictionReachability == null)
+                return;
+            // Include standalone probeAnchor transforms and custom proxy volumes, while ignoring asset events from the
+            // temporary NavMeshData created during capture. Such events must not erase a measurement just completed.
+            foreach (var entry in predictionReachability)
+            {
+                if (entry.scene.IsValid() && !ProbeSceneChanges.Affects(ref stream, entry.scene, probeUsers: true))
+                    continue;
+                ClearPrediction();
+                RequestRepaint?.Invoke();
+                SceneView.RepaintAll();
+                return;
+            }
         }
 
         IEnumerable<ProbeBakedPrediction.Gap> ShownGaps() => gaps.Where(gap => gapRoom == null || gap.room.id == gapRoom.Value.id);

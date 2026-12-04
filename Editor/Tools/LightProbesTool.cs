@@ -185,6 +185,7 @@ namespace SashaRX.UnityMeshLab
             Bakes(OnBaked, false);
             dark = null;
             measured = null;
+            ClearPrediction();
             // A result outlives the tab's absence, and so does the watch over its scene.
             if (result == null || sceneChanged)
                 SceneChanges(OnSceneChanged, false);
@@ -203,6 +204,7 @@ namespace SashaRX.UnityMeshLab
 
         void ForgetZones()
         {
+            ClearPrediction();
             areaScope = null;
             areaScopeStale = false;
             zones = null;
@@ -218,6 +220,7 @@ namespace SashaRX.UnityMeshLab
         // once per ZonesRereadSeconds while the tab is drawn.
         internal void OnHierarchyChanged()
         {
+            ClearPrediction();
             zonesStale = true;
             areaScopeStale = true;
             groupsStale = true;
@@ -260,6 +263,7 @@ namespace SashaRX.UnityMeshLab
         // A change to the run's scene while it is calculated or after: the result no longer describes the scene.
         void OnSceneChanged(ref ObjectChangeEventStream stream)
         {
+            InvalidatePrediction(ref stream);
             if ((run == null && result == null) || sceneChanged)
             {
                 if (!active)
@@ -2069,8 +2073,7 @@ namespace SashaRX.UnityMeshLab
             // The findings were of the bake before this one.
             dark = null;
             measured = null;
-            prediction = null;
-            gaps = null;
+            ClearPrediction();
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
         }

@@ -259,8 +259,8 @@ namespace SashaRX.UnityMeshLab
         // occlusion by `undersampledOcclusion`), at least `minLength` long, that `blocked` does not stop (a wall between them: a
         // probe in the middle would not mend a leak). Each edge once; `at` is its middle. The most smeared first, and a gap whose
         // middle is nearer than half `minLength` to one kept before it is the same place: left out. `reached`, when given, says
-        // whether a moving object can be at a middle (over a floor, at a player's height): an edge between probes over the roofs
-        // smears light nobody walks through.
+        // whether the middle is useful to a player or an actual spatial-probe user, including objects outside the NavMesh:
+        // an edge over an unreachable roof with no such user smears light nobody sees.
         public static List<Gap> Gaps(Measurement measurement, float minLength, Func<Vector3, Vector3, bool> blocked,
             float undersampled = UndersampledError, float undersampledOcclusion = UndersampledOcclusion, Func<Vector3, bool> reached = null)
         {
