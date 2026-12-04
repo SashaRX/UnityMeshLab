@@ -68,8 +68,9 @@ namespace SashaRX.UnityMeshLab.Tests
             var measurement = Measure(positions, positions.Select(position => Lit(position.x < 2f ? .05f : 1f)).ToArray());
 
             Assert.That(measurement.probes.Where(probe => Interior(probe.position)).Any(probe => probe.verdict == ProbeBakedPrediction.Verdict.Undersampled));
-            var gaps = ProbeBakedPrediction.Gaps(measurement, .35f, null);
+            var gaps = ProbeBakedPrediction.Gaps(measurement, .7f, null);
             Assert.That(gaps, Is.Not.Empty);
+            Assert.That(gaps.Select(gap => gap.sun), Has.All.False);
             foreach (var gap in gaps)
             {
                 float a = measurement.probes[gap.from].position.x, b = measurement.probes[gap.to].position.x;
@@ -83,7 +84,24 @@ namespace SashaRX.UnityMeshLab.Tests
             var positions = Lattice();
             var measurement = Measure(positions, positions.Select(position => Lit(position.x < 2f ? .05f : 1f)).ToArray());
 
-            Assert.That(ProbeBakedPrediction.Gaps(measurement, .35f, (from, to) => true), Is.Empty);
+            Assert.That(ProbeBakedPrediction.Gaps(measurement, .7f, (from, to) => true), Is.Empty);
+        }
+
+        [Test]
+        public void GapsAtOnePlaceAreOneAndTheMostSmearedComesFirst()
+        {
+            var positions = Lattice();
+            var measurement = Measure(positions, positions.Select(position => Lit(position.x < 2f ? .05f : 1f)).ToArray());
+
+            var all = ProbeBakedPrediction.Gaps(measurement, .7f, null);
+            var merged = ProbeBakedPrediction.Gaps(measurement, 1.2f, null);
+
+            Assert.That(all.Select(gap => gap.smear), Is.Ordered.Descending);
+            Assert.That(merged, Is.Not.Empty);
+            Assert.That(merged.Count, Is.LessThan(all.Count));
+            for (int a = 0; a < merged.Count; a++)
+                for (int b = a + 1; b < merged.Count; b++)
+                    Assert.That((merged[a].at - merged[b].at).magnitude, Is.GreaterThanOrEqualTo(.6f));
         }
 
         [Test]
@@ -91,11 +109,14 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var positions = Lattice();
             var occlusion = positions.Select(position => position.y < 2f ? Vector4.zero : new Vector4(1f, 0f, 0f, 0f)).ToArray();
-            var measurement = Measure(positions, positions.Select(_ => Lit(1f)).ToArray(), occlusion);
+            var measurement = ProbeBakedPrediction.Measure(positions, positions.Select(_ => Lit(1f)).ToArray(), occlusion, null, Lightmapping.Tetrahedralize);
+            ProbeBakedPrediction.Judge(measurement, null, undersampledOcclusion: .3f);
 
             Assert.That(measurement.hasOcclusion);
             Assert.That(measurement.probes.Any(probe => probe.verdict == ProbeBakedPrediction.Verdict.Undersampled));
-            Assert.That(ProbeBakedPrediction.Gaps(measurement, .35f, null), Is.Not.Empty);
+            var gaps = ProbeBakedPrediction.Gaps(measurement, .7f, null, undersampledOcclusion: .3f);
+            Assert.That(gaps, Is.Not.Empty);
+            Assert.That(gaps.Select(gap => gap.sun), Has.All.True);
         }
 
         [Test]

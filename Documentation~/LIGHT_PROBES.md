@@ -331,13 +331,21 @@ the probes, its shadow is in their occlusion). Taking a probe out of a Delaunay
 tetrahedralization leaves a hole filled by its neighbours' own tetrahedralization,
 so only the neighbours are tetrahedralized again for each probe.
 
-* **Missing a probe over** (0.5 by default): a probe predicted worse than this,
-  or whose occlusion is off by a third, stands where the light changes faster
+* **Missing a probe over** (1 by default): a probe predicted worse than this,
+  or whose occlusion is off by a half, stands where the light changes faster
   than the probes follow. It is marked red. An edge from it to a neighbour whose
-  light differs as much, at least twice the minimum spacing long, with no
+  light differs as much, at least **Gaps longer than** long (3 m), with no
   collider between the two, is a **gap**: a green point at its middle, where a
   probe is missing. Through a wall a probe in the middle would mend nothing,
-  so such edges are left out.
+  so such edges are left out. The gaps are listed the most smeared first (the
+  difference times the edge's length: how far a moving object sees the change
+  spread), a gap within half the length of a worse one is the same place, and a
+  gap whose ends differ in occlusion is across the sun's shadow.
+* On a baked level of 6 800 probes the error's median was 0.25 and its 90th
+  percentile 0.8; nearly every gap over 3 m crossed the sun's shadow on open
+  ground. With Open Space optimized, such edges are what its target of failing
+  places leaves: a lower **Open space: places allowed to fail** puts probes on
+  both sides of more of them before the bake.
 * **Redundant under** (0.05 by default): a probe predicted better than this
   gives no light the others do not give already. It is marked grey.
 * A probe on the hull of the others has nothing to predict it and is never

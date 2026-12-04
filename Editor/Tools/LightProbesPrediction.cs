@@ -18,7 +18,7 @@ namespace SashaRX.UnityMeshLab
         ProbeBakedPrediction.Measurement prediction;
         HashSet<int> predictionDark;
         List<ProbeBakedPrediction.Gap> gaps;
-        float predictionJudgedUndersampled = -1f, predictionJudgedRedundant = -1f;
+        float predictionJudgedUndersampled = -1f, predictionJudgedRedundant = -1f, predictionJudgedLength = -1f;
         BakedProbeCheck.Room? gapRoom;
 
         void DrawPredictionPanel()
@@ -49,7 +49,7 @@ namespace SashaRX.UnityMeshLab
             {
                 state.predictUndersampled = EditorGUILayout.Slider(new GUIContent("Missing a probe over",
                     "A probe whose light the others predict worse than this (root mean square over the sphere, relative to how bright the place is) is in "
-                    + "light that changes faster than the probes follow."), state.predictUndersampled, .1f, 2f);
+                    + "light that changes faster than the probes follow."), state.predictUndersampled, .2f, 3f);
                 if (GUILayout.Button(new GUIContent("Clear", "Forget the measurement and take its marks off the Scene view"), EditorStyles.miniButton, GUILayout.Width(50)))
                 {
                     prediction = null;
@@ -60,7 +60,11 @@ namespace SashaRX.UnityMeshLab
             }
             state.predictRedundant = EditorGUILayout.Slider(new GUIContent("Redundant under",
                 "A probe the others predict better than this gives no light they do not give already."), state.predictRedundant, .005f, .3f);
-            if (gaps == null || !Mathf.Approximately(predictionJudgedUndersampled, state.predictUndersampled) || !Mathf.Approximately(predictionJudgedRedundant, state.predictRedundant))
+            state.predictGapLength = EditorGUILayout.Slider(new GUIContent("Gaps longer than, m",
+                "An edge shorter than this smears a change of light over less than a step of the player: no probe is missing on it. Gaps nearer than half this to a worse one are the same place."),
+                state.predictGapLength, .5f, 12f);
+            if (gaps == null || !Mathf.Approximately(predictionJudgedUndersampled, state.predictUndersampled) || !Mathf.Approximately(predictionJudgedRedundant, state.predictRedundant)
+                || !Mathf.Approximately(predictionJudgedLength, state.predictGapLength))
                 JudgePrediction();
 
             var verdicts = prediction.probes.GroupBy(probe => probe.verdict).ToDictionary(group => group.Key, group => group.Count());
@@ -70,7 +74,8 @@ namespace SashaRX.UnityMeshLab
                 + $"Missing a probe next to {Count(ProbeBakedPrediction.Verdict.Undersampled)} (red), redundant {Count(ProbeBakedPrediction.Verdict.Redundant)} (grey), "
                 + $"kept {Count(ProbeBakedPrediction.Verdict.Kept)}, on the hull {Count(ProbeBakedPrediction.Verdict.Edge)}, dark {Count(ProbeBakedPrediction.Verdict.Dark)}.\n"
                 + (prediction.hasOcclusion ? "Probe occlusion (the sun's shadow in Shadowmask) is measured too." : "The bake has no probe occlusion: only the light in the probes is measured.")
-                + $"\n{MeshValidation.Plural(gaps.Count, "gap", "gaps")} where a probe is missing (green): an edge between probes lit very differently, no wall between them.",
+                + $"\n{MeshValidation.Plural(gaps.Count, "gap", "gaps")} where a probe is missing (green), {gaps.Count(gap => gap.sun)} of them across the sun's shadow: "
+                + "an edge between probes lit very differently, no wall between them, the most smeared first.",
                 MessageType.Info);
 
             var rooms = gaps.GroupBy(gap => gap.room.id).Select(group => (room: group.First().room, count: group.Count()))
@@ -100,7 +105,7 @@ namespace SashaRX.UnityMeshLab
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     string room = gapRoom == null ? gap.room.label + ", " : "";
-                    EditorGUILayout.LabelField(new GUIContent($"{room}{gap.length:0.0} m between probes {gap.difference:0.00} apart",
+                    EditorGUILayout.LabelField(new GUIContent($"{room}{(gap.sun ? "sun's shadow" : "light")} smeared over {gap.length:0.0} m, {gap.difference:0.00} apart",
                         $"Probes #{gap.from} and #{gap.to} of the bake; the difference of their light relative to the brighter one."), EditorStyles.miniLabel);
                     if (GUILayout.Button("Show", EditorStyles.miniButton, GUILayout.Width(50)))
                         Frame(gap.at);
@@ -145,13 +150,14 @@ namespace SashaRX.UnityMeshLab
         {
             ProbeBakedPrediction.Judge(prediction, predictionDark, state.predictRedundant, state.predictUndersampled);
             // A wall between two probes: a probe in the middle would not mend the leak. Colliders stand for the walls, as in the inspector.
-            gaps = ProbeBakedPrediction.Gaps(prediction, state.minSpacing,
+            gaps = ProbeBakedPrediction.Gaps(prediction, state.predictGapLength,
                 (from, to) => Physics.Linecast(from, to, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore), state.predictUndersampled);
             var zones = DarkZoneBoxes();
             foreach (var gap in gaps)
                 gap.room = BakedProbeCheck.RoomAt(gap.at, zones);
             predictionJudgedUndersampled = state.predictUndersampled;
             predictionJudgedRedundant = state.predictRedundant;
+            predictionJudgedLength = state.predictGapLength;
             SceneView.RepaintAll();
         }
 

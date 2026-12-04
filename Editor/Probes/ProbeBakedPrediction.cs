@@ -52,7 +52,12 @@ namespace SashaRX.UnityMeshLab
             public int from, to;
             public Vector3 at;
             public float length;
+            // Relative light or probe occlusion (scaled to the light's threshold) between the ends, whichever is larger.
             public float difference;
+            // The probe occlusion differs: the edge crosses the sun's shadow (Shadowmask), not a change of the light in the probes.
+            public bool sun;
+            // How far the change is smeared for a moving object: the difference times the edge's length. The list's order.
+            public float smear;
             public BakedProbeCheck.Room room = BakedProbeCheck.Room.Outside;
         }
 
@@ -69,11 +74,14 @@ namespace SashaRX.UnityMeshLab
         // Below this luminance a place is dark: its errors are taken against the floor, not against almost nothing.
         public const float Floor = .02f;
         public const int DirectionCount = 32;
+        // Measured on a baked level of 6800 probes: the error's median was 0.25 and its 90th percentile 0.8, so a probe the others
+        // predict worse than 1 is in the worst tenth. Probe occlusion is 0 (shadow) to 1 (sun): an error of a half is a shadow edge
+        // between the probes. Across an edge shorter than GapLength a change is smeared over less than a step: nothing to add there.
         public const float RedundantError = .05f;
-        public const float UndersampledError = .5f;
-        // Probe occlusion is 0 (shadow) to 1 (sun): an error of a third is a shadow edge between the probes.
-        public const float UndersampledOcclusion = .3f;
+        public const float UndersampledError = 1f;
+        public const float UndersampledOcclusion = .5f;
         public const float RedundantOcclusion = .05f;
+        public const float GapLength = 3f;
 
         private static readonly Vector3[] Directions = MeshGeometry.SphereDirections(DirectionCount);
 
@@ -147,9 +155,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The edges from an undersampled probe to a neighbour whose light differs by `undersampled` or more (or whose probe
-        // occlusion by `undersampledOcclusion`), at least twice `minSpacing` long, that `blocked` does not stop (a wall between
-        // them: a probe in the middle would not mend a leak). Each edge once, the largest difference first; `at` is its middle.
-        public static List<Gap> Gaps(Measurement measurement, float minSpacing, Func<Vector3, Vector3, bool> blocked,
+        // occlusion by `undersampledOcclusion`), at least `minLength` long, that `blocked` does not stop (a wall between them: a
+        // probe in the middle would not mend a leak). Each edge once; `at` is its middle. The most smeared first, and a gap whose
+        // middle is nearer than half `minLength` to one kept before it is the same place: left out.
+        public static List<Gap> Gaps(Measurement measurement, float minLength, Func<Vector3, Vector3, bool> blocked,
             float undersampled = UndersampledError, float undersampledOcclusion = UndersampledOcclusion)
         {
             var gaps = new List<Gap>();
@@ -162,7 +171,7 @@ namespace SashaRX.UnityMeshLab
                     if (neighbour.verdict == Verdict.Dark || !seen.Add((Mathf.Min(probe.index, other), Mathf.Max(probe.index, other))))
                         continue;
                     float length = (neighbour.position - probe.position).magnitude;
-                    if (length < 2f * minSpacing)
+                    if (length < minLength)
                         continue;
                     float difference = Difference(measurement, probe.index, other);
                     float occlusion = measurement.hasOcclusion ? (measurement.occlusion[probe.index] - measurement.occlusion[other]).Abs().MaxComponent() : 0f;
@@ -170,17 +179,24 @@ namespace SashaRX.UnityMeshLab
                         continue;
                     if (blocked != null && blocked(probe.position, neighbour.position))
                         continue;
+                    float scaled = Mathf.Max(difference, occlusion / undersampledOcclusion * undersampled);
                     gaps.Add(new Gap
                     {
                         from = probe.index, to = other, at = (probe.position + neighbour.position) * .5f, length = length,
-                        difference = Mathf.Max(difference, occlusion / undersampledOcclusion * undersampled),
+                        difference = scaled, sun = occlusion >= undersampledOcclusion, smear = scaled * length,
                     });
                 }
             }
-            return gaps.OrderByDescending(gap => gap.difference).ThenBy(gap => gap.from).ThenBy(gap => gap.to).ToList();
+            var kept = new List<Gap>();
+            float merge = minLength * .5f;
+            foreach (var gap in gaps.OrderByDescending(gap => gap.smear).ThenBy(gap => gap.from).ThenBy(gap => gap.to))
+                if (kept.All(other => (other.at - gap.at).sqrMagnitude >= merge * merge))
+                    kept.Add(gap);
+            return kept;
         }
 
-        // How far apart two probes' light is: root mean square over the sphere, relative to the brighter (at least Floor).
+        // How far apart two probes' light is: root mean square over the sphere, relative to their mean (at least Floor): 0 to 2,
+        // and 1 where one is about three times the other. Against the brighter alone it would never pass 1.
         public static float Difference(Measurement measurement, int a, int b)
         {
             float squares = 0f;
@@ -189,7 +205,7 @@ namespace SashaRX.UnityMeshLab
                 float difference = measurement.radiance[a][d] - measurement.radiance[b][d];
                 squares += difference * difference;
             }
-            float light = Mathf.Max(measurement.probes[a].light, measurement.probes[b].light, Floor);
+            float light = Mathf.Max((measurement.probes[a].light + measurement.probes[b].light) * .5f, Floor);
             return Mathf.Sqrt(squares / DirectionCount) / light;
         }
 

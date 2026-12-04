@@ -77,6 +77,7 @@ namespace SashaRX.UnityMeshLab
             // After a bake: the prediction error over which the light changes faster than the probes follow, and under which a
             // probe is redundant; the probes and gaps marked in the Scene view.
             public float predictUndersampled = ProbeBakedPrediction.UndersampledError, predictRedundant = ProbeBakedPrediction.RedundantError;
+            public float predictGapLength = ProbeBakedPrediction.GapLength;
             public bool showPrediction = true;
             // The step the tab shows: areas, calculation, draft, after a bake.
             public int step = (int)Step.Calculate;
