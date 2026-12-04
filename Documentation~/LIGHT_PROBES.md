@@ -97,28 +97,44 @@ the height is kept between sessions. The editor is not blocked;
 the status line names the stage, and **Cancel** stops the run. Rooms too large for
 one voxel grid are calculated one at a time and put together.
 
-Settings:
+Settings, in three parts as the calculation runs them. Each part says what it
+does under its name, shows **(changed)** and has its own **Defaults** when it
+differs; **All Defaults** restores every part. A field's tooltip holds its detail.
+
+**The player and the scene**
 
 * **Player pose**: Prone, Crouch, Stand or Custom radius and height. It decides
   where the player can get; prone gets into the most places.
+* **Glass separates light**: on, a glazed opening is a wall to the layout and
+  gets no probes on its outer side. Off, for clear windows the light goes
+  through: probes on both sides are blended across it.
+
+**Rooms (Calculate)**
+
+* **Voxel size, m**: precision of the space calculation. Half the size is about
+  eight times slower.
+* **Margin around rooms, m**: how far past a room's box the space is looked at.
 * **Small objects as boxes, up to m**: objects smaller than this are taken as
   their boxes.
 * **Min probe distance, m**: probes of one room in line of sight closer than this
   are redundant.
 * **Redundancy threshold**: how much the light at the places the player can be at
   may change when a probe is removed.
-* **Voxel size, m**: precision of the space calculation. Half the size is about
-  eight times slower.
-* **Margin around rooms, m**: how far past a room's box the space is looked at.
-* **Open space: probe step, m**: metres between the nodes of the open space's
-  lattice.
-* **Open space: where light changes**: more probes at the edge of what is
-  overhead and by the ways into rooms (on by default).
-* **Glass separates light**: on, a glazed opening is a wall to the layout and
-  gets no probes on its outer side. Off, for clear windows the light goes
-  through: probes on both sides are blended across it.
 
-**Defaults** restores them.
+**Open space (Open Space)**, in the order of its five steps:
+
+1. *Start*: **Largest gap, m** (no two probes of the open ground further
+   apart) and **Where light changes** (probes at the edge of what is overhead
+   and by the ways into rooms).
+2. *Goal*: **Places allowed to fail, %** and **Most probes** (0: no budget).
+3. *When a place fails*: **Sun error allowed** (0.25) and **Sky error
+   allowed** (0.15), the blend of the probes against the light found by rays.
+4. *Rounds*: **Most rounds**; **Pairs of later rounds apart, m** (1.5): a pair
+   a round adds stands this far across from the pairs of the rounds before;
+   **Passes across the sun's shadow** (2) and **Crossings of the shadow apart,
+   m** (0.75), see below.
+5. *Clean-up*: **Take out probes no place needs** and **Worse a failing place
+   may get** (0.1).
 
 ### Open Space
 
@@ -190,6 +206,16 @@ collider, in an Exclude box or by another probe is left out. On Level_Plan the
 share of the player's points with the sun off by more than 0.25 went from 18 %
 to about 13 % for some 2 500 probes; a pair at the middle of the edge, or a
 probe on the crossing itself, did less.
+
+Neither the rounds nor the passes pile pairs by a shadow no probe at the two
+heights sees whole (a car's, a skip's): a place a pair beside it did not fix got
+another pair half a metre further each round. A pair of a round now stands 1.5 m
+across from the pairs of the rounds before (on its level), and a crossing of the
+shadow 0.75 m from one that got a pair. On Level_Plan the open space came to
+4 627 probes instead of 5 561, the probes with three others within a metre from
+511 to 83, and the share of the player's points with the sun off by over 0.25
+from 14.7 / 11.3 % (west / east) to 15.1 / 12.4 %; crossings 1.5 m apart left 11
+such probes and 16.6 / 14.9 %.
 
 #### Corners of buildings
 
