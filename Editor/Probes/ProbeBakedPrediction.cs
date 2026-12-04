@@ -63,6 +63,8 @@ namespace SashaRX.UnityMeshLab
 
         internal sealed class Measurement
         {
+            // Which measurement a draft was changed from (ProbeDraft.predictionId): a new one starts with nothing done.
+            public readonly string id = Guid.NewGuid().ToString("N");
             public readonly List<Probe> probes = new List<Probe>();
             public List<int>[] neighbours;
             // Each probe's luminance in Directions.
@@ -298,6 +300,31 @@ namespace SashaRX.UnityMeshLab
                 if (kept.All(other => (other.at - gap.at).sqrMagnitude >= merge * merge))
                     kept.Add(gap);
             return kept;
+        }
+
+        // The redundant probes that may go at once: no two of them share a tetrahedron, so each was measured with every probe around
+        // it in place, and the others taken out with it leave its neighbours as they were. The least error first. keep: a probe
+        // that stays whatever its error (pinned by the user, not in the draft). takenOut: probes this measurement took out before
+        // (another room's): they and their neighbours stay, so every probe taken out of it shares no tetrahedron with another.
+        // The rest go after the next bake's measurement.
+        public static List<int> TakeOut(Measurement measurement, Func<int, bool> keep = null, IEnumerable<int> takenOut = null)
+        {
+            var near = new HashSet<int>();
+            foreach (int index in takenOut ?? Enumerable.Empty<int>())
+            {
+                near.Add(index);
+                near.UnionWith(measurement.neighbours[index]);
+            }
+            var chosen = new List<int>();
+            foreach (var probe in measurement.probes.Where(probe => probe.verdict == Verdict.Redundant).OrderBy(probe => probe.error).ThenBy(probe => probe.index))
+            {
+                if (near.Contains(probe.index) || (keep != null && keep(probe.index)))
+                    continue;
+                chosen.Add(probe.index);
+                near.Add(probe.index);
+                near.UnionWith(measurement.neighbours[probe.index]);
+            }
+            return chosen;
         }
 
         // How far apart two probes' light is: root mean square over the sphere, relative to their mean (at least Floor): 0 to 2,
