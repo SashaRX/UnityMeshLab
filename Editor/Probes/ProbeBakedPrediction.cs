@@ -300,6 +300,24 @@ namespace SashaRX.UnityMeshLab
             return kept;
         }
 
+        // The redundant probes that may go at once: no two of them share a tetrahedron, so each was measured with every probe around
+        // it in place, and the others taken out with it leave its neighbours as they were. The least error first. keep: a probe
+        // that stays whatever its error (pinned by the user, not in the draft). The rest go after the next bake's measurement.
+        public static List<int> TakeOut(Measurement measurement, Func<int, bool> keep = null)
+        {
+            var near = new HashSet<int>();
+            var chosen = new List<int>();
+            foreach (var probe in measurement.probes.Where(probe => probe.verdict == Verdict.Redundant).OrderBy(probe => probe.error).ThenBy(probe => probe.index))
+            {
+                if (near.Contains(probe.index) || (keep != null && keep(probe.index)))
+                    continue;
+                chosen.Add(probe.index);
+                near.Add(probe.index);
+                near.UnionWith(measurement.neighbours[probe.index]);
+            }
+            return chosen;
+        }
+
         // How far apart two probes' light is: root mean square over the sphere, relative to their mean (at least Floor): 0 to 2,
         // and 1 where one is about three times the other. Against the brighter alone it would never pass 1.
         public static float Difference(Measurement measurement, int a, int b)

@@ -465,6 +465,43 @@ namespace SashaRX.UnityMeshLab
         }
 
         private static bool Near(Vector3 a, Vector3 b) => (a - b).sqrMagnitude < SameSpot * SameSpot;
+
+        // For each point (a baked probe's place) the draft's probe within SameSpot of it, the nearest; -1 where none is.
+        public int[] IndicesAt(IReadOnlyList<Vector3> points)
+        {
+            var cells = new Dictionary<Vector3Int, List<int>>();
+            for (int i = 0; i < probes.Count; i++)
+            {
+                var key = Vector3Int.FloorToInt(probes[i].position / SameSpot);
+                if (!cells.TryGetValue(key, out var list))
+                    cells[key] = list = new List<int>();
+                list.Add(i);
+            }
+            var found = new int[points.Count];
+            for (int p = 0; p < points.Count; p++)
+            {
+                found[p] = -1;
+                float best = SameSpot * SameSpot;
+                var key = Vector3Int.FloorToInt(points[p] / SameSpot);
+                for (int x = -1; x <= 1; x++)
+                    for (int y = -1; y <= 1; y++)
+                        for (int z = -1; z <= 1; z++)
+                        {
+                            if (!cells.TryGetValue(key + new Vector3Int(x, y, z), out var list))
+                                continue;
+                            foreach (int i in list)
+                            {
+                                float distance = (probes[i].position - points[p]).sqrMagnitude;
+                                if (distance < best)
+                                {
+                                    best = distance;
+                                    found[p] = i;
+                                }
+                            }
+                        }
+            }
+            return found;
+        }
     }
 
     // The probes' editor data on disk: written through a temporary file, a damaged file set aside for a look instead of lost.

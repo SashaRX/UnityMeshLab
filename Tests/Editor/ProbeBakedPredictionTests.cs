@@ -199,5 +199,26 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(calls, Is.EqualTo(colours.Count + 1));
             Assert.That(colours.Count, Is.LessThan(positions.Length / 3));
         }
+
+        [Test]
+        public void TheRedundantProbesTakenOutAtOnceShareNoTetrahedronAndSpareTheKept()
+        {
+            var positions = Lattice();
+            var measurement = Measure(positions, positions.Select(position => Lit(.5f + .2f * position.x)).ToArray());
+            var redundant = measurement.probes.Where(probe => probe.verdict == ProbeBakedPrediction.Verdict.Redundant).Select(probe => probe.index).ToList();
+            Assert.That(redundant.Count, Is.GreaterThan(3));
+            int kept = redundant[0];
+
+            var takeOut = ProbeBakedPrediction.TakeOut(measurement, index => index == kept);
+
+            Assert.That(takeOut, Is.Not.Empty);
+            Assert.That(takeOut, Has.No.Member(kept));
+            Assert.That(takeOut, Is.SubsetOf(redundant));
+            foreach (int probe in takeOut)
+                Assert.That(measurement.neighbours[probe].Intersect(takeOut), Is.Empty, $"probe {probe} shares a tetrahedron with another taken out");
+            // Every redundant probe left out is next to one taken out, or kept: as many go at once as can.
+            foreach (int probe in redundant.Except(takeOut).Where(probe => probe != kept))
+                Assert.That(measurement.neighbours[probe].Intersect(takeOut), Is.Not.Empty);
+        }
     }
 }

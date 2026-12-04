@@ -489,6 +489,17 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(Track(ProbeDraft.Load(_folder, "")).probes);
         }
 
+        [Test]
+        public void ABakedProbeFindsTheDraftsProbeAtItsPlaceAndNoneFurtherThanTheSameSpot()
+        {
+            var draft = Draft();
+            draft.TakeResult(new[] { At(0f), At(1f), At(2f) });
+
+            var found = draft.IndicesAt(new[] { new Vector3(1.03f, 0f, 0f), new Vector3(0f, .02f, 0f), new Vector3(5f, 0f, 0f), new Vector3(2f, ProbeDraft.SameSpot * 1.5f, 0f) });
+
+            Assert.AreEqual(new[] { 1, 0, -1, -1 }, found);
+        }
+
         private ProbeDraft Draft() => Track(ProbeDraft.Create(SceneManager.GetActiveScene().path));
 
         private static ProbeCandidate At(float x) => new ProbeCandidate { position = new Vector3(x, 0f, 0f), purpose = ProbeCandidatePurpose.Corner };

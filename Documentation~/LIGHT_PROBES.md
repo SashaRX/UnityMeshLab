@@ -357,8 +357,21 @@ were gone.
   it weighs on by more than a quarter are not called short of a probe.
 
 The panel gives the error's median, 90th and 99th percentile, so the thresholds
-can be set by the scene's own numbers, and lists the gaps by room. Nothing is
-changed: probes are added or removed in the draft by hand. The measurement is
+can be set by the scene's own numbers, and lists the gaps by room. The scene is
+not changed; two buttons change the draft, each once per measurement, for the
+room chosen or every room:
+
+* **Take Redundant Out of the Draft** deletes the redundant probes no two of
+  which share a tetrahedron. Each was measured with the probes around it in
+  place, so they can go together; a neighbour of one taken out waits for the
+  next measurement. A pinned probe stays, and so does a baked probe the draft
+  does not hold (further than 0.1 m from every probe of it). A recalculation
+  leaves their places empty, as after Delete.
+* **Add at the Gaps to the Draft** adds a pinned probe in the middle of each
+  gap listed, in the room of the probe the gap starts at.
+
+Write the draft and bake, then measure again: probes move from where the light
+is told already to where it changes, a round per bake. The measurement is
 refused while the bake is older than a write from this tab, and warns when the
 groups that are on hold another number of probes than the bake.
 
