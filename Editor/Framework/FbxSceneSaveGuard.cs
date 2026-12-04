@@ -120,11 +120,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         static string HierarchyPath(Transform node)
-        {
-            string path = node.name;
-            for (var parent = node.parent; parent != null; parent = parent.parent) path = parent.name + "/" + path;
-            return path;
-        }
+            => node == node.root ? node.name : AnimationUtility.CalculateTransformPath(node, null);
 
         static bool IsFbx(string path) => !string.IsNullOrEmpty(path) &&
             path.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase);
