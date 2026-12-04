@@ -2472,6 +2472,37 @@ namespace SashaRX.UnityMeshLab.Tests
                 importedPositions, seamUv0, seamUv0, importedCorners), "a collapsed seam is an edit");
         }
 
+        /// <summary>
+        /// Vertex AO's Apply writes its channel into the imported mesh in memory, and a Save Project
+        /// takes its dirty mark: compared with that mesh the channel looks unchanged. A channel the
+        /// tool says it wrote goes to the file whatever the imported mesh holds.
+        /// </summary>
+        [Test]
+        public void Save_TakesAChannelTheToolWroteEvenWhenTheImportedMeshHoldsItToo()
+        {
+            var imported = new Mesh { name = "Part" };
+            imported.SetVertices(new[] { Vector3.zero, Vector3.right, Vector3.up });
+            imported.SetTriangles(new[] { 0, 1, 2 }, 0);
+            imported.SetUVs(0, new[] { Vector2.zero, Vector2.right, Vector2.up });
+            imported.SetUVs(2, new[] { new Vector2(.2f, 0f), new Vector2(.5f, 0f), new Vector2(.9f, 0f) });
+            var saved = UnityEngine.Object.Instantiate(imported);
+            // Apply's channel is in the imported mesh, and a Save Project took its dirty mark.
+            EditorUtility.ClearDirty(imported);
+            try
+            {
+                var entry = new MeshEntry { fbxMesh = imported, originalMesh = saved };
+                Assert.IsFalse(FbxChannelWrite.HasEdits(entry, FbxExportIntent.UV2), "the same values and no word from the tool: nothing to write");
+                entry.writtenChannels = FbxExportIntent.UV2;
+                Assert.IsTrue(FbxChannelWrite.HasEdits(entry, FbxExportIntent.UV2), "the tool wrote UV2: it goes to the file");
+                Assert.IsFalse(FbxChannelWrite.HasEdits(entry, FbxExportIntent.UV3), "a channel the save does not take stays out");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(saved);
+                UnityEngine.Object.DestroyImmediate(imported);
+            }
+        }
+
         /// <summary>The leave-out question lists every channel unless the Console line has them all.</summary>
         [Test]
         public void Save_LeaveOutQuestionListsEveryChannelTheConsoleDoesNot()
