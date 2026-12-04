@@ -136,9 +136,9 @@ namespace SashaRX.UnityMeshLab
             {
                 EditorUtility.ClearProgressBar();
             }
-            var zones = DarkZoneBoxes();
+            var zoneBoxes = DarkZoneBoxes();
             foreach (var probe in prediction.probes)
-                probe.room = BakedProbeCheck.RoomAt(probe.position, zones);
+                probe.room = BakedProbeCheck.RoomAt(probe.position, zoneBoxes);
             gaps = null;
             gapRoom = null;
             state.showPrediction = true;
@@ -152,9 +152,9 @@ namespace SashaRX.UnityMeshLab
             // A wall between two probes: a probe in the middle would not mend the leak. Colliders stand for the walls, as in the inspector.
             gaps = ProbeBakedPrediction.Gaps(prediction, state.predictGapLength,
                 (from, to) => Physics.Linecast(from, to, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore), state.predictUndersampled);
-            var zones = DarkZoneBoxes();
+            var zoneBoxes = DarkZoneBoxes();
             foreach (var gap in gaps)
-                gap.room = BakedProbeCheck.RoomAt(gap.at, zones);
+                gap.room = BakedProbeCheck.RoomAt(gap.at, zoneBoxes);
             predictionJudgedUndersampled = state.predictUndersampled;
             predictionJudgedRedundant = state.predictRedundant;
             predictionJudgedLength = state.predictGapLength;
