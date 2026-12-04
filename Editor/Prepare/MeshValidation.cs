@@ -212,6 +212,29 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// The faces (in triangle order) that repeat an earlier one: the same three positions
+        /// in the same winding (a back face on the same points is another face, not a copy).
+        /// Two copies of a face show one surface and take the same place in every UV layout.
+        /// </summary>
+        internal static bool[] DuplicateFaceMask(Vector3[] positions, int[] triangles)
+        {
+            var mask = new bool[triangles.Length / 3];
+            var slots = MeshGeometry.WeldPositions(positions, out _);
+            var seen = new HashSet<(int, int, int)>();
+            for (int f = 0; f < mask.Length; ++f)
+            {
+                int i0 = triangles[f * 3], i1 = triangles[f * 3 + 1], i2 = triangles[f * 3 + 2];
+                if (!InRange(i0, positions) || !InRange(i1, positions) || !InRange(i2, positions)) continue;
+                int a = slots[i0], b = slots[i1], c = slots[i2];
+                if (a == b || b == c || c == a) continue;   // no area: the degenerate check's
+                // The winding from its smallest corner, so a b c, b c a and c a b are one face.
+                var key = a < b && a < c ? (a, b, c) : b < c ? (b, c, a) : (c, a, b);
+                mask[f] = !seen.Add(key);
+            }
+            return mask;
+        }
+
+        /// <summary>
         /// The edges (by position, each once) at most <paramref name="maxLength"/> metres long,
         /// how many of them have zero length, and the vertices on them.
         /// </summary>

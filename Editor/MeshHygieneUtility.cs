@@ -356,6 +356,58 @@ namespace SashaRX.UnityMeshLab
             return removed;
         }
 
+        // ── Duplicate face detection / removal ──
+
+        /// <summary>
+        /// Counts the triangles that repeat another one of the same submesh: the same three
+        /// positions in the same winding (<see cref="MeshValidation.DuplicateFaceMask"/>).
+        /// Requires a readable mesh; returns 0 when unreadable.
+        /// </summary>
+        public static int CountDuplicateFaces(Mesh mesh)
+        {
+            if (mesh == null || !mesh.isReadable) return 0;
+            var verts = mesh.vertices;
+            int count = 0;
+            for (int s = 0; s < mesh.subMeshCount; s++)
+                if (mesh.GetTopology(s) == MeshTopology.Triangles)
+                    count += MeshValidation.DuplicateFaceMask(verts, mesh.GetTriangles(s)).Count(copy => copy);
+            return count;
+        }
+
+        /// <summary>
+        /// Removes the triangles <see cref="CountDuplicateFaces"/> counts (the first of each
+        /// set stays) and returns how many are gone. Caller is responsible for cloning
+        /// asset-backed meshes and wrapping in an Undo group.
+        /// </summary>
+        public static int RemoveDuplicateFaces(Mesh mesh)
+        {
+            if (mesh == null || !mesh.isReadable) return 0;
+            var verts = mesh.vertices;
+            int removed = 0;
+            for (int s = 0; s < mesh.subMeshCount; s++)
+            {
+                if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
+                var tris = mesh.GetTriangles(s);
+                var kept = WithoutFaces(tris, MeshValidation.DuplicateFaceMask(verts, tris));
+                if (kept.Count == tris.Length) continue;
+                mesh.SetTriangles(kept, s);
+                removed += (tris.Length - kept.Count) / 3;
+            }
+            if (removed > 0) VertexChannels.RaiseChanged(mesh);
+            return removed;
+        }
+
+        static List<int> WithoutFaces(int[] tris, bool[] drop)
+        {
+            var kept = new List<int>(tris.Length);
+            for (int f = 0; f < drop.Length; f++)
+            {
+                if (drop[f]) continue;
+                kept.Add(tris[f * 3]); kept.Add(tris[f * 3 + 1]); kept.Add(tris[f * 3 + 2]);
+            }
+            return kept;
+        }
+
         static int RemoveFlatTriangles(Mesh mesh, int submesh, Vector3[] verts)
         {
             var tris = mesh.GetTriangles(submesh);

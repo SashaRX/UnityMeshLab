@@ -66,6 +66,15 @@ namespace SashaRX.UnityMeshLab
             return report;
         }
 
+        // The readable copies made of meshes imported without Read/Write, destroyed with the scope.
+        readonly struct ReadableCopies : System.IDisposable
+        {
+            readonly List<Mesh> meshes;
+            public ReadableCopies(Mesh first) { meshes = new List<Mesh>(); if (first != null) meshes.Add(first); }
+            public void Add(Mesh mesh) => meshes.Add(mesh);
+            public void Dispose() { foreach (var mesh in meshes) if (mesh != null) Object.DestroyImmediate(mesh); }
+        }
+
         /// <summary>
         /// Replaces every included candidate by one child per submesh, named
         /// <c>{base}_{material}{lodSuffix}</c> (the LOD suffix stays last so the group
@@ -83,7 +92,9 @@ namespace SashaRX.UnityMeshLab
                 var e = sc.entry;
                 var srcMesh = e?.originalMesh ?? e?.fbxMesh;
                 if (srcMesh == null || e.renderer == null || e.meshFilter == null) continue;
-                if (!srcMesh.isReadable) { UvtLog.Warn($"Split '{e.renderer.name}': mesh is not readable; enable Read/Write on its importer."); continue; }
+                // A mesh imported without Read/Write is read through a copy; the importer is not touched.
+                srcMesh = MeshAccess.Readable(srcMesh, out bool srcIsCopy);
+                using var _srcCopy = new ReadableCopies(srcIsCopy ? srcMesh : null);
                 int subCount = srcMesh.subMeshCount;
                 if (subCount <= 1) continue;
 
@@ -152,22 +163,19 @@ namespace SashaRX.UnityMeshLab
                 var first = group.entries[0];
                 if (first.renderer == null || first.meshFilter == null) continue;
                 var firstMesh = first.originalMesh ?? first.fbxMesh;
-                if (firstMesh == null || !firstMesh.isReadable)
-                {
-                    // The merge lands in the first renderer; if its own geometry cannot be
-                    // read it would be replaced by the others' alone and lost.
-                    UvtLog.Warn($"Merge: '{first.renderer.name}' is not readable; enable Read/Write on its importer. Group skipped.");
-                    continue;
-                }
+                if (firstMesh == null) continue;
                 var parts = new List<(Mesh mesh, Matrix4x4 toFirst)>();
                 var destroy = new List<GameObject>();
                 var absorbedEdits = new List<(Mesh edit, MeshFilter filter)>();
+                using var copies = new ReadableCopies(null);
                 Matrix4x4 worldToFirst = first.renderer.transform.worldToLocalMatrix;
                 foreach (var e in group.entries)
                 {
                     var mesh = e.originalMesh ?? e.fbxMesh;
                     if (mesh == null || e.renderer == null) continue;
-                    if (!mesh.isReadable) { UvtLog.Warn($"Merge: '{e.renderer.name}' is not readable and is skipped."); continue; }
+                    // A mesh imported without Read/Write is read through a copy; the importer is not touched.
+                    mesh = MeshAccess.Readable(mesh, out bool isCopy);
+                    if (isCopy) copies.Add(mesh);
                     parts.Add((mesh, worldToFirst * e.renderer.transform.localToWorldMatrix));
                     if (e != first) destroy.Add(e.renderer.gameObject);
                     if (e.sceneEditMesh != null && !EditorUtility.IsPersistent(e.sceneEditMesh)) absorbedEdits.Add((e.sceneEditMesh, e.meshFilter));
