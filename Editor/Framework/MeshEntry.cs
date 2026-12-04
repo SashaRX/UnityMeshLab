@@ -23,6 +23,13 @@ namespace SashaRX.UnityMeshLab
         }
         public int lodIndex;
         public Renderer renderer;
+
+        /// <summary>
+        /// Channels a tool wrote into this entry's mesh for a save (Vertex AO's channel): they go
+        /// into the file as edits, never compared with <see cref="fbxMesh"/>, which the tool's
+        /// Apply may have changed in memory (its dirty mark gone with a Save Project).
+        /// </summary>
+        internal FbxExportIntent writtenChannels;
         public MeshFilter meshFilter;
 
         /// <summary>

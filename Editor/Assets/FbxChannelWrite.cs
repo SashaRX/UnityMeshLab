@@ -756,6 +756,9 @@ namespace SashaRX.UnityMeshLab
 
         // The entry's working mesh with the intent's channels it edited, or null when it edited
         // none. With bakeUv1, its UV1 counts as edited whatever it holds.
+        /// <summary>Whether a save with <paramref name="intent"/> takes anything of the entry's mesh.</summary>
+        internal static bool HasEdits(MeshEntry entry, FbxExportIntent intent) => CaptureDonor(entry, new Capture { intent = intent }) != null;
+
         static Donor CaptureDonor(MeshEntry entry, Capture capture)
         {
             var source = entry.originalMesh ?? entry.fbxMesh;
@@ -802,8 +805,11 @@ namespace SashaRX.UnityMeshLab
             // replay is an edit to write, not a baseline). Without it they count as edited.
             var weldedBaseline = imported == null && entry.fbxMesh != null && !inPlace && capture.uv1Baseline != null
                 && capture.uv1Baseline.TryGetValue(name, out var baseline) ? baseline : null;
-            bool any = CaptureUvs(donor, mesh, imported, weldedBaseline, capture);
-            if ((intent & FbxExportIntent.VertexColors) != 0) any |= CaptureColors(donor, mesh, imported);
+            // A channel the tool says it wrote is an edit whatever the asset mesh holds.
+            var written = entry.writtenChannels & intent;
+            bool any = CaptureUvs(donor, mesh, imported, weldedBaseline, capture, written);
+            if ((intent & FbxExportIntent.VertexColors) != 0)
+                any |= CaptureColors(donor, mesh, (written & FbxExportIntent.VertexColors) != 0 ? null : imported);
             any |= CaptureRemovals(donor, mesh, inPlace ? null : entry.fbxMesh, intent, generatedUv1);
             any |= CaptureShading(donor, mesh, imported, inPlace ? null : entry.fbxMesh, capture);
             if (!any) return null;
@@ -824,7 +830,7 @@ namespace SashaRX.UnityMeshLab
             return donor;
         }
 
-        static bool CaptureUvs(Donor donor, Mesh mesh, Mesh imported, Uv1Baseline weldedBaseline, Capture capture)
+        static bool CaptureUvs(Donor donor, Mesh mesh, Mesh imported, Uv1Baseline weldedBaseline, Capture capture, FbxExportIntent written = FbxExportIntent.None)
         {
             bool any = false;
             bool generatedUv1 = capture.generatedUv1;
@@ -839,10 +845,11 @@ namespace SashaRX.UnityMeshLab
                     if (ch != 1 || !generatedUv1) donor.signatureUvs[ch] = list.ToArray();
                     continue;
                 }
+                if (written.IncludesUv(ch)) { }
                 // The current import is not a baseline for UV1: sidecar replay may
                 // already have changed it. Compare with a disposable import using
                 // the same settings, including Unity's generation, but no sidecar.
-                if (ch == 1)
+                else if (ch == 1)
                 {
                     if (!capture.bakeUv1 && capture.uv1Baseline != null
                         && capture.uv1Baseline.TryGetValue(donor.name, out var baseline)
