@@ -498,6 +498,42 @@ namespace SashaRX.UnityMeshLab.Tests
                     Assert.GreaterOrEqual((kept[i] - kept[j]).magnitude, settings.DuplicateDistance - 1e-3f);
         }
 
+        // The same tower's shadow, the rounds stopped early so long edges cross it: the passes over the edges put pairs across the
+        // shadow, a probe of each in the sun and one in the shadow, none on another probe; with a budget there are none.
+        [Test]
+        public void ThePassesOverTheEdgesPutPairsAcrossTheSunsShadow()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized, MaxRounds = 1, PairsPerRound = 4, Prune = false };
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+            var start = settings.Copy();
+            start.EdgeSpacing = 0f;
+            var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out _);
+            var budgeted = candidates.Select(candidate => new ProbeCandidate { position = candidate.position, purpose = candidate.purpose, reason = candidate.reason, status = candidate.status }).ToList();
+
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
+            foreach (string _ in optimizer.Run(candidates)) { }
+
+            var across = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.reason.StartsWith(ProbeOutdoorOptimizer.SunGapPrefix)).ToList();
+            Assert.That(optimizer.SunGapsAdded, Is.GreaterThan(0));
+            Assert.That(across.Count, Is.EqualTo(optimizer.SunGapsAdded));
+            Assert.That(across.Count(probe => optimizer.Sun(probe.position) >= .5f), Is.GreaterThan(0), "a probe of the pairs in the sun");
+            Assert.That(across.Count(probe => optimizer.Sun(probe.position) < .5f), Is.GreaterThan(0), "a probe of the pairs in the shadow");
+            var kept = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList();
+            foreach (var probe in across)
+                Assert.That(kept.Count(other => (other - probe.position).magnitude < settings.DuplicateDistance - 1e-3f), Is.EqualTo(1), "no probe on another");
+
+            var withBudget = settings.Copy();
+            withBudget.MaxProbes = 10000;
+            var budget = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, withBudget, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
+            foreach (string _ in budget.Run(budgeted)) { }
+            Assert.That(budget.SunGapsAdded, Is.EqualTo(0));
+        }
+
         // A budget smaller than the sparse start: the start is cut to it, the open ground's probes first, and nothing is added.
         [Test]
         public void TheBudgetHoldsAgainstTheStartToo()

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -466,15 +467,100 @@ namespace SashaRX.UnityMeshLab
             Cleared = ClearedOut = KeptOverBudget = ForcedTrims = 0;
             foreach (string step in Rounds(candidates))
                 yield return step;
+            foreach (string step in SunGaps(candidates))
+                yield return step;
             int beforeClear = Cleared + ClearedOut;
             foreach (string step in Clear(candidates))
                 yield return step;
-            if (Cleared + ClearedOut > beforeClear)
+            if (Cleared + ClearedOut > beforeClear || SunGapsAdded > 0)
                 foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
                     yield return step;
             // Trim stops over the budget only where the probes left are pinned.
             if (_settings.MaxProbes > 0)
                 KeptOverBudget = Math.Max(0, Positions(candidates).Count - _settings.MaxProbes);
+        }
+
+        internal const string SunGapStage = "probes across the sun's shadow";
+        internal const string SunGapPrefix = "Across the sun's shadow: ";
+        // The most metres from a gap's middle down to the ground the player reaches: a player's height and a little.
+        private const float SunGapReach = 2.6f;
+        // Of the last run: probes added across the sun's shadow (SunGapRounds).
+        public int SunGapsAdded { get; private set; }
+
+        // SunGapRounds passes: the probes and the rooms' tetrahedralized, each probe's sun (the error's own rays) as its probe
+        // occlusion, the gaps of ProbeBakedPrediction across the sun's shadow over the ground the player reaches, and a pair at
+        // each, SunGapSide either way along the edge from where the sun changes on it (halved to the edge's length); a pair
+        // point in a model, by a probe, in an Exclude box or in a collider is left out. None with a budget or no sun.
+        internal IEnumerable<string> SunGaps(List<ProbeCandidate> candidates)
+        {
+            SunGapsAdded = 0;
+            if (!_sun || _surface == null || _geometry == null || _tetrahedralize == null || _settings.SunGapRounds <= 0 || _settings.MaxProbes > 0)
+                yield break;
+            var lit = new SphericalHarmonicsL2();
+            for (int channel = 0; channel < 3; channel++)
+                lit[channel, 0] = 1f;
+            for (int round = 0; round < _settings.SunGapRounds; round++)
+            {
+                yield return SunGapStage;
+                _cancel.ThrowIfCancellationRequested();
+                var positions = Positions(candidates).Concat(_rooms).Distinct().ToArray();
+                var occlusion = positions.Select(probe => new Vector4(Light(probe).sun, 1f, 1f, 1f)).ToArray();
+                var measurement = ProbeBakedPrediction.Measure(positions, Enumerable.Repeat(lit, positions.Length).ToArray(), occlusion, null, _tetrahedralize);
+                ProbeBakedPrediction.Judge(measurement, null);
+                var gaps = ProbeBakedPrediction.Gaps(measurement, _settings.SunGapLength, (from, to) =>
+                    {
+                        var direction = to - from;
+                        return _geometry.Ray(from, direction.normalized, direction.magnitude, out _, _barrier);
+                    }, reached: Reached).Where(gap => gap.sun).ToList();
+                yield return SunGapStage;
+                var existing = new SpatialSet(positions, _settings.DuplicateDistance, _cancel);
+                int added = 0;
+                foreach (var gap in gaps)
+                {
+                    var a = positions[gap.from];
+                    var b = positions[gap.to];
+                    var along = (b - a).normalized * Mathf.Min(_settings.SunGapSide, gap.length * .25f);
+                    var crossing = Crossing(a, b);
+                    foreach (var point in new[] { crossing - along, crossing + along })
+                    {
+                        if (existing.Near(point) || _surface.InExcluded(point) || !_geometry.IsFree(point, _settings.MinClearance) || (Solid != null && Solid(point)))
+                            continue;
+                        existing.Add(point);
+                        candidates.Add(new ProbeCandidate
+                        {
+                            position = point, found = point, purpose = ProbeCandidatePurpose.OutdoorLow, status = ProbeCandidateStatus.Accepted,
+                            reason = SunGapPrefix + $"an edge of {gap.length:0.0} m between probes in the sun and in the shadow smeared it",
+                        });
+                        added++;
+                    }
+                }
+                SunGapsAdded += added;
+                if (added == 0)
+                    yield break;
+            }
+        }
+
+        // Whether a point is over the ground the player reaches: an open place of its column at most SunGapReach under it.
+        private bool Reached(Vector3 point)
+        {
+            int span = _surface.SpanAt(point, SunGapReach);
+            return span >= 0 && ProbeOutdoorSurface.Open(_surface.Spans[span]) && _surface.Spans[span].floor <= point.y + .05f;
+        }
+
+        // Where the sun changes along a segment whose ends it sets apart: halved ten times, to a thousandth of its length.
+        private Vector3 Crossing(Vector3 a, Vector3 b)
+        {
+            bool litA = Sun(a) >= .5f;
+            float low = 0f, high = 1f;
+            for (int step = 0; step < 10; step++)
+            {
+                float middle = (low + high) * .5f;
+                if (Sun(Vector3.Lerp(a, b, middle)) >= .5f == litA)
+                    low = middle;
+                else
+                    high = middle;
+            }
+            return Vector3.Lerp(a, b, (low + high) * .5f);
         }
 
         // A tenth of a metre at a time to half a metre, then a quarter to 2 m: a probe of the level's shell in a wall

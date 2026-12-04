@@ -669,6 +669,9 @@ namespace SashaRX.UnityMeshLab
             report.MaxLeak = optimizer.Places.Count > 0 ? optimizer.Places.Max(place => place.leak) : 0f;
             report.MeanLeak = optimizer.Places.Count > 0 ? optimizer.Places.Average(place => place.leak) : 0f;
             report.Notes.Add(OptimizerNote(optimizer, settings, _roomProbes.Length));
+            if (optimizer.SunGapsAdded > 0)
+                report.Notes.Add($"Across the sun's shadow: {optimizer.SunGapsAdded} probes in {settings.SunGapRounds} passes, a pair where the shadow crosses an edge of the "
+                    + $"tetrahedra at least {settings.SunGapLength:0.#} m long over the ground the player reaches.");
             string kinds = KindsNote(optimizer);
             if (kinds != null)
                 report.Notes.Add(kinds);

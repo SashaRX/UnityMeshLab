@@ -103,6 +103,15 @@ namespace SashaRX.UnityMeshLab
         // 0: at the place itself, which fixed more places per probe on the police station's street (11.6 % failing with 2 852
         // probes against 18 % with 3 012).
         public float SunEdgeReach;
+        // After the rounds, passes over the tetrahedra's edges (ProbeBakedPrediction's gaps on the sun the probes see): an edge
+        // at least SunGapLength long from a probe the others predict badly to one the sun's shadow sets apart, its middle over
+        // the ground the player reaches, no wall across it, gets a pair where the shadow crosses it, SunGapSide each way along it.
+        // The error's places, MeasureStep apart, pass a blend within a body's width of a shadow's edge, and leave the edges
+        // across it 3 to 7 m long; on Level_Plan the share of the player's points with the sun off by over .25 went from 18 % to
+        // 13 % in two passes (a pair at the middle of the edge or a probe on the crossing did less). 0: none; none with a budget.
+        public int SunGapRounds = 2;
+        public float SunGapLength = 3f;
+        public float SunGapSide = .8f;
         // Then probes no place needs are taken out (PruneRounds rounds), and probes closer than DuplicateDistance are one.
         public bool Prune = true;
         public int PruneRounds = 4;
