@@ -845,7 +845,10 @@ namespace SashaRX.UnityMeshLab
                     if (ch != 1 || !generatedUv1) donor.signatureUvs[ch] = list.ToArray();
                     continue;
                 }
-                if (written.IncludesUv(ch)) { }
+                if (written.IncludesUv(ch))
+                {
+                    // A channel the tool says it wrote is an edit: no baseline is consulted.
+                }
                 // The current import is not a baseline for UV1: sidecar replay may
                 // already have changed it. Compare with a disposable import using
                 // the same settings, including Unity's generation, but no sidecar.
