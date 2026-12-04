@@ -134,29 +134,54 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(measurement.probes.Where(probe => probe.index != inside).Select(probe => probe.verdict), Has.None.EqualTo(ProbeBakedPrediction.Verdict.Undersampled));
         }
 
-        // Only the neighbours are tetrahedralized again: the prediction must be the one over the whole set without the probe.
+        // A colour of probes is taken out at once: each probe's prediction must be the one over the whole set without it alone.
         [Test]
-        public void ThePredictionFromTheNeighboursIsTheOneFromAllTheOthers()
+        public void TakingOutAColourAtOncePredictsEachProbeAsTakingItOutAlone()
         {
             var positions = Lattice();
             float Field(Vector3 p) => Mathf.Sin(p.x * 1.3f) + p.y * p.z * .3f;
             var neighbours = BakedProbeCheck.Neighbours(positions, Lightmapping.Tetrahedralize);
+            var colours = ProbeBakedPrediction.Colours(neighbours);
+            foreach (var colour in colours)
+                foreach (int a in colour)
+                    Assert.That(neighbours[a].Intersect(colour), Is.Empty, "two neighbours in one colour");
+            Assert.That(colours.Sum(colour => colour.Count), Is.EqualTo(positions.Length));
+
             int checkedProbes = 0;
-            for (int i = 0; i < positions.Length; i++)
+            foreach (var colour in colours)
             {
-                if (!Interior(positions[i]))
-                    continue;
-                Assert.That(ProbeBakedPrediction.Predict(positions, neighbours[i], positions[i], Lightmapping.Tetrahedralize, out var vertices, out var weights), $"probe {i}");
-                float local = Enumerable.Range(0, 4).Sum(k => weights[k] * Field(positions[vertices[k]]));
-
-                var others = Enumerable.Range(0, positions.Length).Where(j => j != i).ToList();
-                Assert.That(ProbeBakedPrediction.Predict(positions, others, positions[i], Lightmapping.Tetrahedralize, out var allVertices, out var allWeights));
-                float whole = Enumerable.Range(0, 4).Sum(k => allWeights[k] * Field(positions[allVertices[k]]));
-
-                Assert.That(local, Is.EqualTo(whole).Within(1e-3f), $"probe {i}");
-                checkedProbes++;
+                foreach (var (i, vertices, weights) in ProbeBakedPrediction.Locate(positions, colour, neighbours, Lightmapping.Tetrahedralize))
+                {
+                    if (!Interior(positions[i]))
+                        continue;
+                    float batch = Enumerable.Range(0, 4).Sum(k => weights[k] * Field(positions[vertices[k]]));
+                    var others = Enumerable.Range(0, positions.Length).Where(j => j != i).ToList();
+                    Assert.That(ProbeBakedPrediction.Predict(positions, others, positions[i], Lightmapping.Tetrahedralize, out var allVertices, out var allWeights));
+                    float alone = Enumerable.Range(0, 4).Sum(k => allWeights[k] * Field(positions[allVertices[k]]));
+                    Assert.That(batch, Is.EqualTo(alone).Within(1e-3f), $"probe {i}");
+                    checkedProbes++;
+                }
             }
             Assert.That(checkedProbes, Is.EqualTo(27));
+        }
+
+        [Test]
+        public void TheWholeSetIsTetrahedralizedOncePerColourNotOncePerProbe()
+        {
+            var positions = Lattice();
+            int calls = 0;
+            void Counted(Vector3[] points, out int[] indices, out Vector3[] output)
+            {
+                calls++;
+                Assert.That(points.Length, Is.GreaterThan(positions.Length / 2), "a small set tetrahedralized");
+                Lightmapping.Tetrahedralize(points, out indices, out output);
+            }
+
+            ProbeBakedPrediction.Measure(positions, positions.Select(_ => Lit(1f)).ToArray(), null, null, Counted);
+
+            var colours = ProbeBakedPrediction.Colours(BakedProbeCheck.Neighbours(positions, Lightmapping.Tetrahedralize));
+            Assert.That(calls, Is.EqualTo(colours.Count + 1));
+            Assert.That(colours.Count, Is.LessThan(positions.Length / 3));
         }
     }
 }

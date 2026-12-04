@@ -128,8 +128,7 @@ namespace SashaRX.UnityMeshLab
             {
                 prediction = ProbeBakedPrediction.Measure(positions, baked, occlusion, predictionDark, Lightmapping.Tetrahedralize, (index, count) =>
                 {
-                    if (index % 250 == 0)
-                        EditorUtility.DisplayProgressBar("Light probes", $"Interpolation: probe {index + 1} of {count}", (float)index / count);
+                    EditorUtility.DisplayProgressBar("Light probes", $"Interpolation: probes taken out, set {index + 1} of {count}", (float)index / count);
                 });
             }
             finally
