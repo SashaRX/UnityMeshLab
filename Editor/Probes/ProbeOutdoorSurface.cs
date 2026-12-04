@@ -99,6 +99,10 @@ namespace SashaRX.UnityMeshLab
         public float MinGainPerProbe = .1f;
         public int MaxRounds = 30;
         public int PairsPerRound = 150;
+        // A pair of a round stands at least this far (across, on its level) from the pairs of the rounds before it: a place
+        // still failing beside one (by a car's or a skip's shadow, which no probe at LowHeight and HighHeight sees whole)
+        // gets no pile of pairs half a metre apart, one more each round. 0: none.
+        public float RoundSpacing = 1.5f;
         // A place failing by the sun's error gets its pairs on both sides of the nearest edge of the sun's shadow within this.
         // 0: at the place itself, which fixed more places per probe on the police station's street (11.6 % failing with 2 852
         // probes against 18 % with 3 012).
@@ -112,6 +116,9 @@ namespace SashaRX.UnityMeshLab
         public int SunGapRounds = 2;
         public float SunGapLength = 3f;
         public float SunGapSide = .8f;
+        // A crossing of the sun's shadow within this (across, on its level) of one a pass put a pair by before gets none: the
+        // pairs of neighbouring edges are not piled by a car's or a skip's shadow. 0: no limit.
+        public float SunGapSpacing = .75f;
         // Then probes no place needs are taken out (PruneRounds rounds), and probes closer than DuplicateDistance are one.
         public bool Prune = true;
         public int PruneRounds = 4;

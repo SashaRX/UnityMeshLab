@@ -521,6 +521,10 @@ namespace SashaRX.UnityMeshLab
                     var b = positions[gap.to];
                     var along = (b - a).normalized * Mathf.Min(_settings.SunGapSide, gap.length * .25f);
                     var crossing = Crossing(a, b);
+                    // A pair by a crossing within SunGapSpacing of one before it (this pass or an earlier one) repeats it.
+                    if (NearKept(_gapCrossings, crossing, _settings.SunGapSpacing))
+                        continue;
+                    Keep(_gapCrossings, crossing, _settings.SunGapSpacing);
                     foreach (var point in new[] { crossing - along, crossing + along })
                     {
                         if (existing.Near(point) || _surface.InExcluded(point) || !_geometry.IsFree(point, _settings.MinClearance) || (Solid != null && Solid(point)))
@@ -1177,6 +1181,46 @@ namespace SashaRX.UnityMeshLab
 
         private readonly SpatialSet _takenBack = new SpatialSet(Enumerable.Empty<Vector3>(), RoomCheckSpacing);
 
+        // The columns the rounds put a pair at (by cell of RoundSpacing) and the crossings of the sun's shadow the passes put
+        // a pair by (of SunGapSpacing): a later round or pass keeps its spacing from them.
+        private readonly Dictionary<Vector2Int, List<Vector3>> _roundPairs = new Dictionary<Vector2Int, List<Vector3>>();
+        private readonly Dictionary<Vector2Int, List<Vector3>> _gapCrossings = new Dictionary<Vector2Int, List<Vector3>>();
+
+        private static Vector2Int Cell(Vector3 point, float size) =>
+            new Vector2Int(Mathf.FloorToInt(point.x / size), Mathf.FloorToInt(point.z / size));
+
+        // A pair of an earlier round within RoundSpacing across and LevelGap up or down.
+        private bool NearRoundPair(Vector3 point) => NearKept(_roundPairs, point, _settings.RoundSpacing);
+
+        // kept: points by cell of spacing.
+        private static void Keep(Dictionary<Vector2Int, List<Vector3>> kept, Vector3 point, float spacing)
+        {
+            if (spacing <= 0f)
+                return;
+            var cell = Cell(point, spacing);
+            if (!kept.TryGetValue(cell, out var points))
+                kept[cell] = points = new List<Vector3>();
+            points.Add(point);
+        }
+
+        private bool NearKept(Dictionary<Vector2Int, List<Vector3>> kept, Vector3 point, float size)
+        {
+            if (size <= 0f)
+                return false;
+            var cell = Cell(point, size);
+            float spacing = size * size;
+            for (int x = -1; x <= 1; x++)
+                for (int z = -1; z <= 1; z++)
+                    if (kept.TryGetValue(new Vector2Int(cell.x + x, cell.y + z), out var points))
+                        foreach (var other in points)
+                        {
+                            float dx = other.x - point.x, dz = other.z - point.z;
+                            if (dx * dx + dz * dz < spacing && Mathf.Abs(other.y - point.y) < _settings.LevelGap)
+                                return true;
+                        }
+            return false;
+        }
+
         // A round's pairs: at the failing places, the worst first. Where the sun's error leads, at the nearest edge of the
         // sun's shadow, one pair on each side of it. None closer than DuplicateDistance to a probe there already.
         private int Add(List<ProbeCandidate> candidates)
@@ -1196,6 +1240,10 @@ namespace SashaRX.UnityMeshLab
             var cause = new Dictionary<int, string>();
             foreach (var place in failing)
             {
+                // Beside a pair an earlier round put: it was the help a probe there could give (outside the probes, no pair
+                // stood there: such a place still gets one).
+                if (place.inside && NearRoundPair(place.position))
+                    continue;
                 cause[place.span] = Cause(place);
                 bool sunLeads = place.inside && place.sunError / _settings.SunTolerance >= place.score - 1e-4f;
                 if (sunLeads && _settings.SunEdgeReach > 0f && SunEdge(place.span, out int lit, out int shaded))
@@ -1216,19 +1264,25 @@ namespace SashaRX.UnityMeshLab
                 return nearUsers;
             var existing = new SpatialSet(Positions(candidates).Concat(_rooms), _settings.DuplicateDistance);
             int added = 0;
+            var round = new List<Vector3>();
             // A place whose own pair stands already gets the nearest free place of its side instead: no site is held for
             // a pair that would only repeat one there.
             foreach (var probe in ProbeOutdoorPlacement.Repair(_surface, _geometry, _settings, wanted, _cancel,
                 span => cause.TryGetValue(span, out string reason) ? reason : null, point => existing.Near(point) || _takenBack.Near(point)))
             {
-                if (probe.status == ProbeCandidateStatus.Accepted && (added >= budget || existing.Near(probe.position) || _takenBack.Near(probe.position)))
+                if (probe.status == ProbeCandidateStatus.Accepted && (added >= budget || existing.Near(probe.position) || _takenBack.Near(probe.position)
+                    || NearRoundPair(probe.position)))
                     continue;
                 candidates.Add(probe);
                 if (probe.status != ProbeCandidateStatus.Accepted)
                     continue;
                 existing.Add(probe.position);
+                round.Add(probe.position);
                 added++;
             }
+            // Kept for the rounds after this one (a pair's high probe is not held off by its low one).
+            foreach (var point in round)
+                Keep(_roundPairs, point, _settings.RoundSpacing);
             return added + nearUsers;
         }
 
