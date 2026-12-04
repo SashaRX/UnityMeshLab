@@ -787,9 +787,12 @@ namespace SashaRX.UnityMeshLab
             // left out. Lightmap UVs use an import without sidecars: Apply/replay can
             // replace them even while Generate Lightmap UVs is enabled. A
             // mesh edited in place (the working copy is the asset mesh) cannot be told
-            // apart, so its channels go on to the per-corner comparison.
+            // apart, so its channels go on to the per-corner comparison. Nor is the asset
+            // mesh a baseline once it was edited in memory (Vertex AO's Apply writes the
+            // channel into it): it then holds the edit, not what the file has.
             bool inPlace = working == entry.fbxMesh;
             var imported = entry.fbxMesh != null && !inPlace && entry.fbxMesh.isReadable
+                && !EditorUtility.IsDirty(entry.fbxMesh)
                 && entry.fbxMesh.vertexCount == mesh.vertexCount ? entry.fbxMesh : null;
             for (int ch = 0; ch < 8; ch++)
                 donor.importedUvs[ch] = entry.fbxMesh != null && entry.fbxMesh.HasVertexAttribute((VertexAttribute)((int)VertexAttribute.TexCoord0 + ch));
