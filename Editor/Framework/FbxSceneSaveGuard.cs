@@ -60,7 +60,6 @@ namespace SashaRX.UnityMeshLab
 
         internal static void Suspend(IEnumerable<GameObject> roots)
         {
-            int before = Pending.Count;
             try
             {
                 foreach (var root in roots)
@@ -72,7 +71,7 @@ namespace SashaRX.UnityMeshLab
                         if (edit == null || EditorUtility.IsPersistent(edit) ||
                             !SceneEditRegistry.TryGetImported(filter, edit, out var source) ||
                             !IsFbx(AssetDatabase.GetAssetPath(source))) continue;
-                        AddSwap(() => filter != null ? filter.sharedMesh : null, m => filter.sharedMesh = m, source, edit);
+                        AddSwap(filter, () => filter != null ? filter.sharedMesh : null, m => filter.sharedMesh = m, source, edit);
                     }
 
                     foreach (var collider in root.GetComponentsInChildren<MeshCollider>(true))
@@ -83,7 +82,7 @@ namespace SashaRX.UnityMeshLab
                         if (link == null) continue;
                         var source = SceneEditRegistry.FindImported(link.CurrentPath, link.Id, link.Name);
                         if (source != null)
-                            AddSwap(() => collider != null ? collider.sharedMesh : null, m => collider.sharedMesh = m, source, edit);
+                            AddSwap(collider, () => collider != null ? collider.sharedMesh : null, m => collider.sharedMesh = m, source, edit);
                     }
                 }
             }
@@ -94,16 +93,17 @@ namespace SashaRX.UnityMeshLab
                     // Delay also covers a canceled save with no sceneSaved/prefabSaved notification.
                     EditorApplication.delayCall -= Resume;
                     EditorApplication.delayCall += Resume;
-                    int count = Pending.Count - before;
-                    if (count > 0)
-                        UvtLog.Warn($"[Save] {count} unexported mesh reference(s) were excluded from the scene/prefab save. " +
-                                    "The edits remain in this session. Export to FBX before closing it.");
                 }
             }
         }
 
-        static void AddSwap(Func<Mesh> get, Action<Mesh> set, Mesh source, Mesh edit)
+        static void AddSwap(Component owner, Func<Mesh> get, Action<Mesh> set, Mesh source, Mesh edit)
         {
+            // One line per reference, with the object as the Console entry's context: a click on
+            // the entry shows which object in the Hierarchy holds the edit.
+            UvtLog.Warn($"[Save] '{HierarchyPath(owner.transform)}' ({owner.GetType().Name}): mesh '{edit.name}' is an edit not saved to " +
+                        $"'{AssetDatabase.GetAssetPath(source)}' yet, so the scene/prefab was saved with the file's mesh '{source.name}'. " +
+                        "The edit remains in this session. Export to FBX before closing it.", owner.gameObject);
             set(source);
             Pending.Add(() =>
             {
@@ -117,6 +117,13 @@ namespace SashaRX.UnityMeshLab
             var pending = Pending.ToArray();
             Pending.Clear();
             foreach (var restore in pending) restore();
+        }
+
+        static string HierarchyPath(Transform node)
+        {
+            string path = node.name;
+            for (var parent = node.parent; parent != null; parent = parent.parent) path = parent.name + "/" + path;
+            return path;
         }
 
         static bool IsFbx(string path) => !string.IsNullOrEmpty(path) &&

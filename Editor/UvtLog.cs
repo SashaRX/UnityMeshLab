@@ -105,6 +105,13 @@ namespace SashaRX.UnityMeshLab
                 Debug.LogWarning(Tag(c) + msg);
         }
 
+        /// <summary>A warning about one object: a click on the Console entry shows it.</summary>
+        public static void Warn(string msg, UnityEngine.Object context)
+        {
+            if (Current >= Level.Warning && IsCategoryEnabled(Category.General))
+                Debug.LogWarning(Tag(Category.General) + msg, context);
+        }
+
         public static void Info(Category c, string msg)
         {
             if (Current >= Level.Info && IsCategoryEnabled(c))
