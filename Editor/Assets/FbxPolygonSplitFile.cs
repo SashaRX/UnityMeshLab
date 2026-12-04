@@ -545,6 +545,9 @@ namespace SashaRX.UnityMeshLab
         static double[] LayerValues(Node node)
         {
             if (IsArray(node) && (char)node.properties[0][0] == 'i') return Array.ConvertAll(IntArray(node), v => (double)v);
+            // A flag per item (edge visibility is an array of bytes).
+            if (IsArray(node) && "bc".IndexOf((char)node.properties[0][0]) >= 0)
+                return Array.ConvertAll(ArrayData(node.properties[0]), v => (double)v);
             var floats = Floats(node);
             return floats == null ? null : Array.ConvertAll(floats, v => (double)v);
         }
@@ -595,7 +598,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The edge-mapped layers (smoothing, crease, visibility) whose values differ between two
-        // sides the join makes one. Strict, any such layer keeps the points apart (null); merging,
+        // sides the join makes one. Strict, any such layer but visibility keeps the points apart (null); merging,
         // they are listed for MergeEdgeValues, and null only for a layer that cannot be merged.
         static List<Node> EdgeLayersToMerge(Node mesh, EdgeJoin join, bool merge)
         {
@@ -606,7 +609,10 @@ namespace SashaRX.UnityMeshLab
                 var values = new List<JoinLayer>();
                 if (!TryJoinLayers(layer, false, join.oldCount, values)) return null;
                 if (!join.merged.Any(m => values.Any(v => !v.Same(m.dropped, m.kept)))) continue;
-                if (!merge || !CanMergeEdgeValues(layer, join.oldCount)) return null;
+                // Edge visibility is a DCC's display flag (a quad's hidden diagonal): it never
+                // keeps points apart, the side stays visible if either was.
+                bool mergeable = merge || layer.name == "LayerElementVisibility";
+                if (!mergeable || !CanMergeEdgeValues(layer, join.oldCount)) return null;
                 differing.Add(layer);
             }
             return differing;
@@ -614,7 +620,7 @@ namespace SashaRX.UnityMeshLab
 
         static bool CanMergeEdgeValues(Node layer, int edgeCount)
             => layer.Child(ReferenceTypeName)?.Text == DirectReference
-            && LayerArrays(layer).All(a => "idf".IndexOf((char)a.properties[0][0]) >= 0
+            && LayerArrays(layer).All(a => "idfbc".IndexOf((char)a.properties[0][0]) >= 0
                 && BitConverter.ToInt32(a.properties[0], 1) == edgeCount);
 
         // The side kept takes both sides' value: a hard edge wins (smoothing 0), and of a crease,
@@ -641,6 +647,7 @@ namespace SashaRX.UnityMeshLab
             {
                 case 'i': return BitConverter.ToInt32(bytes, item * 4);
                 case 'f': return BitConverter.ToSingle(bytes, item * 4);
+                case 'b': case 'c': return bytes[item];
                 default: return BitConverter.ToDouble(bytes, item * 8);
             }
         }
@@ -652,6 +659,7 @@ namespace SashaRX.UnityMeshLab
             {
                 case 'i': encoded = BitConverter.GetBytes((int)value); break;
                 case 'f': encoded = BitConverter.GetBytes((float)value); break;
+                case 'b': case 'c': encoded = new[] { (byte)value }; break;
                 default: encoded = BitConverter.GetBytes(value); break;
             }
             Buffer.BlockCopy(encoded, 0, bytes, item * encoded.Length, encoded.Length);
