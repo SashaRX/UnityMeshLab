@@ -1008,7 +1008,16 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!IsSaveEntry(entry)) continue;
                 var mesh = CloneSaveMesh(entry, owned);
-                if (mesh != null) entries.Add(entry.PreviewCopy(mesh));
+                if (mesh == null) continue;
+                var copy = entry.PreviewCopy(mesh);
+                // The AO channel is this tab's edit: Apply wrote it into the imported mesh too, so that
+                // mesh is no baseline for it.
+                if (bakeKind == BakeKind.AO)
+                {
+                    int uv = VertexChannels.UvChannel(TargetChannel);
+                    copy.writtenChannels = uv >= 0 ? (FbxExportIntent)(1 << uv) : FbxExportIntent.VertexColors;
+                }
+                entries.Add(copy);
             }
             return entries;
         }
@@ -1177,8 +1186,11 @@ namespace SashaRX.UnityMeshLab
                 int meshCount = batch.targetMeshes.Count + batch.occluderMeshes.Count;
                 if (meshCount > MaxMeshesPerLodBatch)
                 {
-                    error = $"LOD{batch.lodIndex} contains {meshCount:N0} target/occluder meshes; " +
-                            $"the safety limit is {MaxMeshesPerLodBatch:N0}. Exclude or simplify meshes before baking.";
+                    error = $"LOD{batch.lodIndex} contains {meshCount:N0} meshes ({batch.targetMeshes.Count:N0} targets, " +
+                            $"{batch.occluderMeshes.Count:N0} occluders nearby); the safety limit is {MaxMeshesPerLodBatch:N0}. " +
+                            (batch.occluderMeshes.Count > batch.targetMeshes.Count
+                                ? "The occluders are gathered around the largest target: lower the occluder radius, set Self Only, or leave the largest target out."
+                                : "Select fewer objects to bake at once.");
                     return false;
                 }
 
