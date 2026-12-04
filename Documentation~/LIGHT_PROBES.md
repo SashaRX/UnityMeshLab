@@ -175,6 +175,22 @@ probes), and keep the render geometry's minimum clearance. If no destination fit
 the probe is rejected. Cleanup runs in batches; cancelling a pass leaves its
 pending moves and rejections unapplied.
 
+#### Across the sun's shadow
+
+The check's places stand 2 m apart and pass any blend within a body's width of
+the sun's shadow, so after it the tetrahedra still cross the shadow's edges
+with edges 3 to 7 m long, and a moving object sees the shadow smeared over
+them. Two passes follow the check (no budget, a sun to look at): the probes and
+the rooms' are tetrahedralized, each probe gets the sun it sees, and an edge at
+least 3 m long between a probe in the sun and one in the shadow, the others
+predicting the probe badly, no wall across it and its middle over the ground
+the player reaches, gets a pair: 0.8 m either way along the edge from where the
+shadow crosses it (a quarter of the edge at most). A point in a model, in a
+collider, in an Exclude box or by another probe is left out. On Level_Plan the
+share of the player's points with the sun off by more than 0.25 went from 18 %
+to about 13 % for some 2 500 probes; a pair at the middle of the edge, or a
+probe on the crossing itself, did less.
+
 #### Corners of buildings
 
 Walking round the corner of a building, the player should not take the light of
