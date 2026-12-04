@@ -294,13 +294,15 @@ namespace SashaRX.UnityMeshLab
         /// Returns the points joined, and those of each mesh in <paramref name="joinedByMesh"/>.
         /// </summary>
         internal static int ApplyPointJoins(string path, IEnumerable<string> meshNames, bool mergeEdges = false,
-            IDictionary<string, int> joinedByMesh = null)
+            IDictionary<string, int> joinedByMesh = null, IReadOnlyDictionary<string, double> fileUnitsPerUnityUnit = null)
         {
             int joined = 0;
             Rewrite(path, (objects, meshes) => {
                 foreach (string name in meshNames)
                 {
-                    int points = JoinPoints(objects, meshes(name), mergeEdges);
+                    double units = 1;
+                    if (fileUnitsPerUnityUnit != null && fileUnitsPerUnityUnit.TryGetValue(name, out double given)) units = given;
+                    int points = JoinPoints(objects, meshes(name), mergeEdges, JoinReach(units));
                     if (joinedByMesh != null) joinedByMesh[name] = points;
                     joined += points;
                 }
@@ -308,7 +310,18 @@ namespace SashaRX.UnityMeshLab
             return joined;
         }
 
-        static int JoinPoints(Node objects, Node mesh, bool mergeEdges)
+        /// <summary>
+        /// The Weld's position tolerance in the file's own units. The Weld compares positions in
+        /// Unity's units; a file in centimetres holds the same two points a hundred times
+        /// farther apart, and its floats cannot even tell 1e-6 apart at that size. Never less
+        /// than the tolerance itself: a file in Unity's units, or of an unknown unit, joins as before.
+        /// </summary>
+        internal static float JoinReach(double fileUnitsPerUnityUnit)
+            => double.IsNaN(fileUnitsPerUnityUnit) || double.IsInfinity(fileUnitsPerUnityUnit) || fileUnitsPerUnityUnit <= 1
+                ? JoinPositionTolerance
+                : (float)(JoinPositionTolerance * fileUnitsPerUnityUnit);
+
+        static int JoinPoints(Node objects, Node mesh, bool mergeEdges, float reach)
         {
             long meshId = BitConverter.ToInt64(mesh.properties[0], 1);
             if (BoundPointNodes(objects, meshId).Any())
@@ -322,7 +335,7 @@ namespace SashaRX.UnityMeshLab
             var (points, next, _) = ReadPolygons(polygonNode);
             var layers = JoinLayers(mesh, pointCount);
             if (layers == null) return 0;
-            var target = JoinTargets(positions, layers, points, next, pointCount, out int[] sources);
+            var target = JoinTargets(positions, layers, points, next, pointCount, reach, out int[] sources);
             if (sources.Length == pointCount) return 0;
             var edgeJoin = PlanEdgeJoin(mesh, points, next, target);
             var mergedEdgeLayers = EdgeLayersToMerge(mesh, edgeJoin, mergeEdges);
@@ -362,30 +375,30 @@ namespace SashaRX.UnityMeshLab
         // wider than the position tolerance. Points no corner uses stay as they are, and so does
         // a point whose join would put a point twice in a polygon. Returns each point's new
         // index; sources lists the old point each new one keeps.
-        static int[] JoinTargets(float[] positions, List<JoinLayer> layers, int[] points, int[] next, int pointCount, out int[] sources)
+        static int[] JoinTargets(float[] positions, List<JoinLayer> layers, int[] points, int[] next, int pointCount, float reach, out int[] sources)
         {
             var joinable = new bool[pointCount];
             foreach (int point in points) joinable[point] = true;
             while (true)
             {
-                var target = JoinTargets(positions, layers, joinable, pointCount, out sources);
+                var target = JoinTargets(positions, layers, joinable, pointCount, reach, out sources);
                 if (!KeepApartPointsOfOnePolygon(points, next, target, joinable)) return target;
             }
         }
 
-        static int[] JoinTargets(float[] positions, List<JoinLayer> layers, bool[] joinable, int pointCount, out int[] sources)
+        static int[] JoinTargets(float[] positions, List<JoinLayer> layers, bool[] joinable, int pointCount, float reach, out int[] sources)
         {
             var cells = new Dictionary<(long, long, long), List<int>>();
             var target = new int[pointCount];
             var kept = new List<int>();
             for (int point = 0; point < pointCount; ++point)
             {
-                int match = joinable[point] ? KeptMatch(positions, layers, cells, point) : -1;
+                int match = joinable[point] ? KeptMatch(positions, layers, cells, point, reach) : -1;
                 if (match >= 0) { target[point] = target[match]; continue; }
                 target[point] = kept.Count;
                 kept.Add(point);
                 if (!joinable[point]) continue;
-                var cell = JoinCell(positions, point);
+                var cell = JoinCell(positions, point, reach);
                 if (!cells.TryGetValue(cell, out var list))
                 {
                     list = new List<int>();
@@ -414,15 +427,15 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The first kept point (lowest index) the point matches, or -1.
-        static int KeptMatch(float[] positions, List<JoinLayer> layers, Dictionary<(long, long, long), List<int>> cells, int point)
+        static int KeptMatch(float[] positions, List<JoinLayer> layers, Dictionary<(long, long, long), List<int>> cells, int point, float reach)
         {
-            var (x, y, z) = JoinCell(positions, point);
+            var (x, y, z) = JoinCell(positions, point, reach);
             int match = -1;
             foreach (var (dx, dy, dz) in JoinNeighbours)
             {
                 if (!cells.TryGetValue((x + dx, y + dy, z + dz), out var others)) continue;
                 foreach (int other in others)
-                    if ((match < 0 || other < match) && SameVertex(positions, layers, other, point)) match = other;
+                    if ((match < 0 || other < match) && SameVertex(positions, layers, other, point, reach)) match = other;
             }
             return match;
         }
@@ -457,17 +470,18 @@ namespace SashaRX.UnityMeshLab
         const float JoinPositionTolerance = 1e-6f;
         const float JoinUvTolerance = 1e-6f;
         const float JoinValueTolerance = 1e-4f;
-        const float JoinCellSize = 1e-4f;
+        // The grid cell is a hundred reaches wide: points within reach are in neighbouring cells.
+        const float JoinCellsPerReach = 100f;
 
-        static (long, long, long) JoinCell(float[] positions, int point)
-            => ((long)Math.Floor(positions[point * 3] / JoinCellSize),
-                (long)Math.Floor(positions[point * 3 + 1] / JoinCellSize),
-                (long)Math.Floor(positions[point * 3 + 2] / JoinCellSize));
+        static (long, long, long) JoinCell(float[] positions, int point, float reach)
+            => ((long)Math.Floor(positions[point * 3] / (reach * JoinCellsPerReach)),
+                (long)Math.Floor(positions[point * 3 + 1] / (reach * JoinCellsPerReach)),
+                (long)Math.Floor(positions[point * 3 + 2] / (reach * JoinCellsPerReach)));
 
-        static bool SameVertex(float[] positions, List<JoinLayer> layers, int pointA, int pointB)
+        static bool SameVertex(float[] positions, List<JoinLayer> layers, int pointA, int pointB, float reach)
         {
             for (int k = 0; k < 3; ++k)
-                if (Math.Abs(positions[pointA * 3 + k] - positions[pointB * 3 + k]) > JoinPositionTolerance) return false;
+                if (Math.Abs(positions[pointA * 3 + k] - positions[pointB * 3 + k]) > reach) return false;
             return layers.All(layer => layer.Same(pointA, pointB));
         }
 
@@ -531,6 +545,9 @@ namespace SashaRX.UnityMeshLab
         static double[] LayerValues(Node node)
         {
             if (IsArray(node) && (char)node.properties[0][0] == 'i') return Array.ConvertAll(IntArray(node), v => (double)v);
+            // A flag per item (edge visibility is an array of bytes).
+            if (IsArray(node) && "bc".IndexOf((char)node.properties[0][0]) >= 0)
+                return Array.ConvertAll(ArrayData(node.properties[0]), v => (double)v);
             var floats = Floats(node);
             return floats == null ? null : Array.ConvertAll(floats, v => (double)v);
         }
@@ -581,7 +598,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The edge-mapped layers (smoothing, crease, visibility) whose values differ between two
-        // sides the join makes one. Strict, any such layer keeps the points apart (null); merging,
+        // sides the join makes one. Strict, any such layer but visibility keeps the points apart (null); merging,
         // they are listed for MergeEdgeValues, and null only for a layer that cannot be merged.
         static List<Node> EdgeLayersToMerge(Node mesh, EdgeJoin join, bool merge)
         {
@@ -592,7 +609,10 @@ namespace SashaRX.UnityMeshLab
                 var values = new List<JoinLayer>();
                 if (!TryJoinLayers(layer, false, join.oldCount, values)) return null;
                 if (!join.merged.Any(m => values.Any(v => !v.Same(m.dropped, m.kept)))) continue;
-                if (!merge || !CanMergeEdgeValues(layer, join.oldCount)) return null;
+                // Edge visibility is a DCC's display flag (a quad's hidden diagonal): it never
+                // keeps points apart, the side stays visible if either was.
+                bool mergeable = merge || layer.name == "LayerElementVisibility";
+                if (!mergeable || !CanMergeEdgeValues(layer, join.oldCount)) return null;
                 differing.Add(layer);
             }
             return differing;
@@ -600,7 +620,7 @@ namespace SashaRX.UnityMeshLab
 
         static bool CanMergeEdgeValues(Node layer, int edgeCount)
             => layer.Child(ReferenceTypeName)?.Text == DirectReference
-            && LayerArrays(layer).All(a => "idf".IndexOf((char)a.properties[0][0]) >= 0
+            && LayerArrays(layer).All(a => "idfbc".IndexOf((char)a.properties[0][0]) >= 0
                 && BitConverter.ToInt32(a.properties[0], 1) == edgeCount);
 
         // The side kept takes both sides' value: a hard edge wins (smoothing 0), and of a crease,
@@ -627,6 +647,7 @@ namespace SashaRX.UnityMeshLab
             {
                 case 'i': return BitConverter.ToInt32(bytes, item * 4);
                 case 'f': return BitConverter.ToSingle(bytes, item * 4);
+                case 'b': case 'c': return bytes[item];
                 default: return BitConverter.ToDouble(bytes, item * 8);
             }
         }
@@ -638,6 +659,7 @@ namespace SashaRX.UnityMeshLab
             {
                 case 'i': encoded = BitConverter.GetBytes((int)value); break;
                 case 'f': encoded = BitConverter.GetBytes((float)value); break;
+                case 'b': case 'c': encoded = new[] { (byte)value }; break;
                 default: encoded = BitConverter.GetBytes(value); break;
             }
             Buffer.BlockCopy(encoded, 0, bytes, item * encoded.Length, encoded.Length);

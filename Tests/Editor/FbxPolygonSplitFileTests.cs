@@ -56,6 +56,29 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AWeldJoinMeasuresItsReachInTheImportsUnits()
+        {
+            // A file in centimetres: points 0 and 3 are 5e-5 cm apart, which is 5e-7 m in the
+            // import, within the Weld's 1e-6. In the file's own numbers they are not.
+            string path = Path.GetTempFileName();
+            try
+            {
+                var positions = new double[] { 150,0,0, 151,0,0, 150,1,0, 150.00005,0,0, 150,2,0, 149,0,0 };
+                var geometry = new Record("Geometry", new[] { Long(1), Text("PartMesh\0\u0001Geometry"), Text("Mesh") },
+                    new Record("Vertices", new[] { ArrayOf('d', 8, positions.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("PolygonVertexIndex", new[] { ArrayOf('i', 4, new[] { 0, 1, ~2, 3, 4, ~5 }.SelectMany(BitConverter.GetBytes)) }));
+                File.WriteAllBytes(path, Binary(geometry));
+                var names = new[] { "PartMesh" };
+                Assert.AreEqual(0, FbxPolygonSplitFile.ApplyPointJoins(path, names), "a file in the import's units keeps them apart");
+                var centimetres = new Dictionary<string, double> { ["PartMesh"] = 100 };
+                Assert.AreEqual(1, FbxPolygonSplitFile.ApplyPointJoins(path, names, false, null, centimetres));
+                CollectionAssert.AreEqual(new[] { 0, 1, ~2, 0, 3, ~4 },
+                    ReadArray(File.ReadAllBytes(path), null, "PolygonVertexIndex", 4, BitConverter.ToInt32));
+            }
+            finally { File.Delete(path); }
+        }
+
+        [Test]
         public void AWeldJoinKeepsApartOnlyThePointsOfOnePolygon()
         {
             // Points 0, 1 and 3 sit at one place. 0 and 1 are corners of one triangle (it has
@@ -156,6 +179,24 @@ namespace SashaRX.UnityMeshLab.Tests
                 CollectionAssert.AreEqual(new[] { 0, 1, ~2, 0, 2, ~3 }, ReadArray(file, null, "PolygonVertexIndex", 4, BitConverter.ToInt32));
                 CollectionAssert.AreEqual(new[] { 0, 1, 2, 4, 5 }, ReadArray(file, null, "Edges", 4, BitConverter.ToInt32));
                 CollectionAssert.AreEqual(new[] { 1, 1, 0, 1, 1 }, ReadArray(file, null, "Smoothing", 4, BitConverter.ToInt32));
+            }
+            finally { File.Delete(path); }
+        }
+
+        [Test]
+        public void AWeldJoinIsNotStoppedByEdgeVisibility()
+        {
+            // 3ds Max writes a visibility flag per edge, an array of bytes. The two sides of the
+            // false seam differ in it (one hidden): the points are joined all the same, strict
+            // too, and the side stays visible.
+            string path = Path.Combine(Path.GetTempPath(), "MeshLabWeldJoinVisibility_" + Guid.NewGuid().ToString("N") + ".fbx");
+            try
+            {
+                File.WriteAllBytes(path, FalseSeamDocument(0, null, null, new byte[] { 1, 1, 0, 1, 1, 1 }));
+                Assert.AreEqual(2, FbxPolygonSplitFile.ApplyPointJoins(path, new[] { "PartMesh" }));
+                byte[] file = File.ReadAllBytes(path);
+                CollectionAssert.AreEqual(new[] { 0, 1, 2, 4, 5 }, ReadArray(file, null, "Edges", 4, BitConverter.ToInt32));
+                CollectionAssert.AreEqual(new byte[] { 1, 1, 1, 1, 1 }, ReadArray(file, null, "Visibility", 1, (bytes, at) => bytes[at]));
             }
             finally { File.Delete(path); }
         }
@@ -276,7 +317,7 @@ namespace SashaRX.UnityMeshLab.Tests
             return Binary(geometry);
         }
 
-        static byte[] FalseSeamDocument(int secondSideSmoothing, float[] cornerUvs = null, int[] pointIds = null)
+        static byte[] FalseSeamDocument(int secondSideSmoothing, float[] cornerUvs = null, int[] pointIds = null, byte[] edgeVisibility = null)
         {
             var smoothing = new Record("LayerElementSmoothing", new[] { Int(0) },
                 new Record("Version", new[] { Int(102) }),
@@ -296,6 +337,13 @@ namespace SashaRX.UnityMeshLab.Tests
                     new Record("MappingInformationType", new[] { Text("ByPolygonVertex") }),
                     new Record("ReferenceInformationType", new[] { Text("Direct") }),
                     new Record("UV", new[] { ArrayOf('f', 4, cornerUvs.SelectMany(BitConverter.GetBytes)) }))).ToArray();
+            if (edgeVisibility != null)
+                geometry.children = geometry.children.Append(new Record("LayerElementVisibility", new[] { Int(0) },
+                    new Record("Version", new[] { Int(101) }),
+                    new Record("Name", new[] { Text("") }),
+                    new Record("MappingInformationType", new[] { Text("ByEdge") }),
+                    new Record("ReferenceInformationType", new[] { Text("Direct") }),
+                    new Record("Visibility", new[] { ArrayOf('b', 1, edgeVisibility) }))).ToArray();
             if (pointIds != null)
                 geometry.children = geometry.children.Append(new Record("LayerElementUserData", new[] { Int(0) },
                     new Record("Version", new[] { Int(100) }),

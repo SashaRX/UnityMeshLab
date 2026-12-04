@@ -258,16 +258,23 @@ namespace SashaRX.UnityMeshLab
         /// corner with the same values (see <see cref="FbxPolygonSplitFile.ApplyPointJoins"/>):
         /// a Weld made in Unity, kept in the file. The meshes are named by their ordinal in
         /// <see cref="Meshes"/>: the scene is replaced, so mesh wrappers taken before the call no
-        /// longer belong to it. Returns the points joined in each mesh, by ordinal.
+        /// longer belong to it. <paramref name="fileUnitsPerUnityUnit"/> gives, by ordinal, how many of
+        /// the file's units one Unity unit of the import is: the Weld's reach is measured in Unity's.
+        /// Returns the points joined in each mesh, by ordinal.
         /// </summary>
-        internal Dictionary<int, int> JoinWeldedPoints(IEnumerable<int> ordinals, bool mergeEdges)
+        internal Dictionary<int, int> JoinWeldedPoints(IEnumerable<int> ordinals, bool mergeEdges,
+            IReadOnlyDictionary<int, double> fileUnitsPerUnityUnit = null)
         {
             var plans = ordinals.Where(o => o >= 0 && o < Meshes.Count).Distinct().ToDictionary(o => o, o => o);
             var joined = new Dictionary<int, int>();
             if (plans.Count == 0) return joined;
             EditTopology(plans, (path, named) => {
                 var perMesh = new Dictionary<string, int>();
-                FbxPolygonSplitFile.ApplyPointJoins(path, named.Keys, mergeEdges, perMesh);
+                var units = new Dictionary<string, double>();
+                if (fileUnitsPerUnityUnit != null)
+                    foreach (var mesh in named)
+                        if (fileUnitsPerUnityUnit.TryGetValue(mesh.Value, out double scale)) units[mesh.Key] = scale;
+                FbxPolygonSplitFile.ApplyPointJoins(path, named.Keys, mergeEdges, perMesh, units);
                 foreach (var mesh in perMesh) joined[named[mesh.Key]] = mesh.Value;
             });
             return joined;

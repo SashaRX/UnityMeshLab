@@ -1634,6 +1634,7 @@ namespace SashaRX.UnityMeshLab
             Dictionary<string, int> joinedByMesh)
         {
             var ordinals = new Dictionary<int, string>();
+            var units = new Dictionary<int, double>();
             foreach (string name in names)
             {
                 if (!tagged.TryGetValue(name, out var tag) || tag.ambiguous)
@@ -1647,12 +1648,13 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 }
                 ordinals[tag.ordinal] = name;
+                units[tag.ordinal] = FileUnitsPerUnityUnit(document.Meshes[tag.ordinal], tag, name);
             }
             if (ordinals.Count == 0) return 0;
             var order = document.Meshes.Select(m => m.GetName()).ToArray();
             // A Weld by position keeps hard edges: two sides it makes one take the hard edge.
             // The join replaces the scene, so the meshes are named by ordinal, not by wrapper.
-            var joined = document.JoinWeldedPoints(ordinals.Keys, WeldSettings.Mode == WeldMode.ByPosition);
+            var joined = document.JoinWeldedPoints(ordinals.Keys, WeldSettings.Mode == WeldMode.ByPosition, units);
             if (!order.SequenceEqual(document.Meshes.Select(m => m.GetName())))
                 throw new InvalidOperationException("FBX mesh order changed while joining welded points; nothing was written.");
             foreach (var mesh in ordinals)
@@ -1664,6 +1666,19 @@ namespace SashaRX.UnityMeshLab
                     "The points may already be joined, or differ in edge smoothing or per-point values, or repeat in a polygon.");
             }
             return joined.Values.Sum();
+        }
+
+        // How many of the file's units one Unity unit of the import is (100 for a file in
+        // centimetres imported in metres); 1 where the import does not tell.
+        static double FileUnitsPerUnityUnit(Autodesk.Fbx.FbxMesh mesh, Tagged tag, string name)
+        {
+            try
+            {
+                // unity = M · fbx: the cube root of |det M| is Unity units per file unit.
+                double determinant = Math.Abs(FbxStructureWrite.FitOf(mesh, tag, name).fit.Determinant);
+                return determinant > 0 ? Math.Pow(determinant, -1.0 / 3.0) : 1;
+            }
+            catch (FbxStructureRefusalException) { return 1; }
         }
 
         static int PrepareSeamSplits(FbxSourceDocument document, List<Donor> donors, Dictionary<string, Tagged> tagged)
