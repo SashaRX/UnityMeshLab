@@ -83,6 +83,7 @@ namespace SashaRX.UnityMeshLab
             public List<EmptyUvEntry> emptyUvEntries = new List<EmptyUvEntry>();
             public List<MeshAttributeInfo> attributes = new List<MeshAttributeInfo>();
             public List<DegenerateEntry> degenerateEntries = new List<DegenerateEntry>();
+            public List<DegenerateEntry> duplicateEntries = new List<DegenerateEntry>();
             public List<UnusedVertEntry> unusedVertEntries = new List<UnusedVertEntry>();
             public List<string> unreadMeshes = new List<string>();
         }
@@ -242,6 +243,7 @@ namespace SashaRX.UnityMeshLab
                 meshIssues += meshReport.weldCandidates.Count;
                 meshIssues += meshReport.emptyUvEntries.Count;
                 meshIssues += meshReport.degenerateEntries.Count;
+                meshIssues += meshReport.duplicateEntries.Count;
                 meshIssues += meshReport.unusedVertEntries.Count;
             }
             int splitIssues = splitCandidates?.Count(s => s.include) ?? 0;
@@ -1545,6 +1547,28 @@ namespace SashaRX.UnityMeshLab
 
             if (meshReport == null) return;
 
+            // Duplicate faces
+            if (meshReport.duplicateEntries.Count > 0)
+            {
+                int totalCopies = meshReport.duplicateEntries.Sum(d => d.count);
+                EditorGUILayout.Space(4);
+                EditorGUILayout.HelpBox(
+                    $"{totalCopies} duplicate face(s) across {meshReport.duplicateEntries.Count} mesh(es): " +
+                    "a triangle on the same three points as another, facing the same way. " +
+                    "The copies overlap in every UV layout, the lightmap included.",
+                    MessageType.Warning);
+
+                GUI.backgroundColor = new Color(.4f, .8f, .4f);
+                if (GUILayout.Button("Remove Duplicate Faces", GUILayout.Height(26)))
+                {
+                    FixMeshRemoveDuplicateFaces();
+                    return;
+                }
+                GUI.backgroundColor = bgc;
+            }
+
+            if (meshReport == null) return;
+
             // Unused vertices
             if (meshReport.unusedVertEntries.Count > 0)
             {
@@ -1578,6 +1602,7 @@ namespace SashaRX.UnityMeshLab
             else if (meshReport.weldCandidates.Count == 0 &&
                 meshReport.emptyUvEntries.Count == 0 &&
                 meshReport.degenerateEntries.Count == 0 &&
+                meshReport.duplicateEntries.Count == 0 &&
                 meshReport.unusedVertEntries.Count == 0)
             {
                 EditorGUILayout.Space(4);
@@ -1739,10 +1764,12 @@ namespace SashaRX.UnityMeshLab
             int colorCount = meshReport.emptyUvEntries.Count(e => e.hasZeroColors);
             int totalDegen = meshReport.degenerateEntries.Sum(d => d.count);
             int totalUnused = meshReport.unusedVertEntries.Sum(u => u.count);
+            int totalCopies = meshReport.duplicateEntries.Sum(d => d.count);
             UvtLog.Info($"Mesh scan: {meshReport.weldCandidates.Count} weld candidate(s), " +
                         $"{meshReport.emptyUvEntries.Count} mesh(es) with empty channels" +
                         (colorCount > 0 ? $" ({colorCount} with zero vertex colors)" : "") +
                         (totalDegen > 0 ? $", {totalDegen} degenerate tri(s) across {meshReport.degenerateEntries.Count} mesh(es)" : "") +
+                        (totalCopies > 0 ? $", {totalCopies} duplicate face(s) across {meshReport.duplicateEntries.Count} mesh(es)" : "") +
                         (totalUnused > 0 ? $", {totalUnused} unused vert(s) across {meshReport.unusedVertEntries.Count} mesh(es)" : "") +
                         (meshReport.unreadMeshes.Count > 0 ? $", {meshReport.unreadMeshes.Count} mesh(es) not read" : "") +
                         ".");
@@ -1846,6 +1873,11 @@ namespace SashaRX.UnityMeshLab
                 });
             }
 
+            // Duplicate faces
+            int copies = MeshHygieneUtility.CountDuplicateFaces(mesh);
+            if (copies > 0)
+                meshReport.duplicateEntries.Add(new DegenerateEntry { entry = e, count = copies });
+
             // Unused vertices
             int unused = MeshHygieneUtility.CountUnusedVertices(mesh);
             if (unused > 0)
@@ -1909,6 +1941,32 @@ namespace SashaRX.UnityMeshLab
             }
 
             UvtLog.Info($"Removed {totalRemoved} degenerate triangle(s) across {affected} mesh(es).");
+            meshReport = null;
+            requestRepaint?.Invoke();
+        }
+
+        void FixMeshRemoveDuplicateFaces()
+        {
+            if (meshReport == null || meshReport.duplicateEntries.Count == 0) return;
+
+            using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Remove Duplicate Faces");
+            int totalRemoved = 0;
+            int affected = 0;
+
+            foreach (var entry in meshReport.duplicateEntries)
+            {
+                if (!MeshHygieneUtility.PrepareWritable(entry.entry, "Remove Duplicate Faces", out var mesh))
+                    continue;
+                int removed = MeshHygieneUtility.RemoveDuplicateFaces(mesh);
+                if (removed > 0)
+                {
+                    totalRemoved += removed;
+                    affected++;
+                    UvtLog.Info($"[Cleanup] {mesh.name}: removed {removed} duplicate face(s)");
+                }
+            }
+
+            UvtLog.Info($"Removed {totalRemoved} duplicate face(s) across {affected} mesh(es).");
             meshReport = null;
             requestRepaint?.Invoke();
         }

@@ -54,6 +54,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void DuplicateFaceMask_FindsTheCopyOfAFaceAndLeavesItsBackFace()
+        {
+            // 0 1 2 and its copy on other vertices at the same points (3 4 5), started from another
+            // corner; the back face (reversed winding) and a face sharing only an edge are not copies.
+            var positions = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0),
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0),
+                new Vector3(1, 1, 0),
+            };
+            var triangles = new[] { 0, 1, 2, 4, 5, 3, 0, 2, 1, 1, 6, 2, 2, 0, 1 };
+            CollectionAssert.AreEqual(new[] { false, true, false, false, true }, MeshValidation.DuplicateFaceMask(positions, triangles));
+        }
+
+        [Test]
         public void DegenerateFaceMask_LeavesATinyFaceWithAreaToTheTinyCheck()
         {
             // Legs of 0.1 mm: 5e-9 m², under the tiny-face threshold, yet a well-shaped face.
