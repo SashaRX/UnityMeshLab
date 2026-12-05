@@ -45,6 +45,36 @@ namespace SashaRX.UnityMeshLab
         internal const FbxExportIntent Supported = ChannelsOnly | FbxExportIntent.Normals | FbxExportIntent.Tangents;
         const string TempFolder = "Assets/__MeshLabTemp";
 
+        // A save imports several trial copies one after another (lightmap UV baseline, corner
+        // tags): the folder stays between them, instead of an asset refresh to delete it and
+        // another to make it again, and goes once the outermost hold ends.
+        static int tempFolderHolds;
+
+        sealed class TempFolderHold : IDisposable
+        {
+            bool released;
+            public void Dispose()
+            {
+                if (released) return;
+                released = true;
+                tempFolderHolds--;
+                DropTempFolderIfEmpty();
+            }
+        }
+
+        static IDisposable HoldTempFolder()
+        {
+            tempFolderHolds++;
+            return new TempFolderHold();
+        }
+
+        static void DropTempFolderIfEmpty()
+        {
+            if (tempFolderHolds > 0) return;
+            if (AssetDatabase.IsValidFolder(TempFolder) && AssetDatabase.FindAssets(string.Empty, new[] { TempFolder }).Length == 0)
+                AssetDatabase.DeleteAsset(TempFolder);
+        }
+
         /// <summary>True when every bit of <paramref name="intent"/> is a channel this path writes.</summary>
         internal static bool Handles(FbxExportIntent intent) => intent != FbxExportIntent.None && (intent & ~Supported) == 0;
 
@@ -149,6 +179,7 @@ namespace SashaRX.UnityMeshLab
             string outputFbxPath, LODGroup sceneRoot, FbxStructurePlan structure = null, FbxExport.ShadingSelection shadingSelection = null, bool validationOnly = false,
             WeldWriteReport weld = null)
         {
+            using var tempFolderHold = HoldTempFolder();
             string targetFbxPath = string.IsNullOrEmpty(outputFbxPath) ? sourceFbxPath : outputFbxPath;
             bool isVariant = !string.Equals(targetFbxPath, sourceFbxPath, StringComparison.OrdinalIgnoreCase);
             bool hasStructure = structure != null && !structure.IsEmpty;
@@ -1139,7 +1170,10 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!AssetDatabase.CopyAsset(sourceFbxPath, tempPath))
                     throw new InvalidOperationException("Could not copy the source FBX for lightmap UV comparison.");
-                FbxExport.ReimportWithoutSidecars(tempPath, () => AssetDatabase.ImportAsset(tempPath, ImportAssetOptions.ForceSynchronousImport));
+                // The copy is imported as it is made; an import of its own only where it was not
+                // (an asset editing batch defers it), since the settings below reimport it anyway.
+                if (AssetImporter.GetAtPath(tempPath) == null)
+                    FbxExport.ReimportWithoutSidecars(tempPath, () => AssetDatabase.ImportAsset(tempPath, ImportAssetOptions.ForceSynchronousImport));
                 var importer = AssetImporter.GetAtPath(tempPath) as ModelImporter;
                 if (importer == null) throw new InvalidOperationException("The lightmap UV baseline did not import as a model.");
                 importer.isReadable = true;
@@ -1157,8 +1191,7 @@ namespace SashaRX.UnityMeshLab
             {
                 Uv2AssetPostprocessor.bypassPaths.Remove(tempPath);
                 AssetDatabase.DeleteAsset(tempPath);
-                if (AssetDatabase.IsValidFolder(TempFolder) && AssetDatabase.FindAssets(string.Empty, new[] { TempFolder }).Length == 0)
-                    AssetDatabase.DeleteAsset(TempFolder);
+                DropTempFolderIfEmpty();
             }
         }
 
@@ -1196,8 +1229,7 @@ namespace SashaRX.UnityMeshLab
                     File.Delete(Path.GetFullPath(tempPath));
                     File.Delete(Path.GetFullPath(tempPath + ".meta"));
                 }
-                if (AssetDatabase.IsValidFolder(TempFolder) && AssetDatabase.FindAssets(string.Empty, new[] { TempFolder }).Length == 0)
-                    AssetDatabase.DeleteAsset(TempFolder);
+                DropTempFolderIfEmpty();
             }
         }
 
@@ -1266,8 +1298,7 @@ namespace SashaRX.UnityMeshLab
                     File.Delete(Path.GetFullPath(tempPath));
                     File.Delete(Path.GetFullPath(tempPath + ".meta"));
                 }
-                if (AssetDatabase.IsValidFolder(TempFolder) && AssetDatabase.FindAssets(string.Empty, new[] { TempFolder }).Length == 0)
-                    AssetDatabase.DeleteAsset(TempFolder);
+                DropTempFolderIfEmpty();
             }
         }
 
