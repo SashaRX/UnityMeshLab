@@ -176,24 +176,86 @@ namespace SashaRX.UnityMeshLab
                 record.ambiguous = ambiguous;
                 if (winner == null) record.rejection = "no-donor";
                 else record.rejection = ambiguous ? "donor-tie" : null;
-                if (winner == null || ambiguous) return;
+                if (ambiguous) return;
+                if (winner != null && Inherit(winner, best, target, f, record, normal, worker, options)) return;
+                if (options.donorFallbackScale > 0) InheritFromFartherChart(target, f, record, center, normal, worker, winner);
+            }
+
+            /// <summary>Snaps the face onto one chart and keeps it when the corners,
+            /// the metric, the interior and the parent footprint all agree.</summary>
+            bool Inherit(Chart winner, TriangleBvh.HitResult best, Surface target, int f, Face record, Vector3 normal,
+                ProjectionWorker worker, Options o)
+            {
+                int t = f * 3;
                 float maxDistance = best.distSq;
-                if (!ProjectCorners(winner, best, target, f, normal, worker, ref maxDistance)
-                    || Anisotropy(target, f, options.stretchFrame) > options.maxAnisotropy)
-                { Reject(record, "corner-or-metric"); return; }
-                if (!InteriorAgrees(winner, target, f, normal, worker)) { Reject(record, "non-affine-or-hole"); return; }
-                long footprintStarted = options.performance == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
+                if (!ProjectCorners(winner, best, target, f, normal, worker, ref maxDistance, o)
+                    || Anisotropy(target, f, o.stretchFrame) > o.maxAnisotropy)
+                { Reject(record, "corner-or-metric"); return false; }
+                if (!InteriorAgrees(winner, target, f, normal, worker, o)) { Reject(record, "non-affine-or-hole"); return false; }
+                long footprintStarted = o.performance == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
                 bool covered = CoveredByParentLayer(winner, winner.layers[best.triangleIndex], target.pixels, t,
-                    options, ref worker.queries, token);
-                if (options.performance != null)
+                    o, ref worker.queries, token);
+                if (o.performance != null)
                 { worker.footprintTicks += System.Diagnostics.Stopwatch.GetTimestamp() - footprintStarted; ++worker.footprintCalls; }
-                if (!covered) { Reject(record, "parent-footprint"); return; }
+                if (!covered) { Reject(record, "parent-footprint"); return false; }
                 record.inherited = true; record.chart = winner.id; record.distance = Mathf.Sqrt(maxDistance);
                 record.coordinateDomain=winner.coordinateDomain;
                 record.ambiguous = false; record.rejection = null;
                 record.parentLod = donor[0].lod; record.parentMesh = winner.nodes[best.triangleIndex];
                 record.parentFace = winner.faces[best.triangleIndex];
                 record.projectionLayer = winner.layers[best.triangleIndex]; record.layer = record.projectionLayer;
+                return true;
+            }
+
+            /// <summary>Charts tried after the nearest one fails.</summary>
+            const int MaxFallbackCharts = 4;
+
+            /// <summary>
+            /// A coarser LOD can flatten a step of LOD0 into one plane: the nearest
+            /// chart is then a narrow lip the face cannot lie on, while the surface
+            /// it stands for is farther back on another chart. When the nearest
+            /// chart has no donor or fails the checks, the next charts facing the
+            /// same way, within a reach that grows with the face's own size, are
+            /// tried nearest first under the same checks. A tie between two of them
+            /// ends the search. A face no chart takes keeps the nearest chart's
+            /// rejection and corners.
+            /// </summary>
+            void InheritFromFartherChart(Surface target, int f, Face record, Vector3 center, Vector3 normal,
+                ProjectionWorker worker, Chart tried)
+            {
+                int t = f * 3;
+                var a = target.positions[target.indices[t]]; var b = target.positions[target.indices[t + 1]];
+                var c = target.positions[target.indices[t + 2]];
+                float longest = Mathf.Sqrt(Math.Max((b - a).sqrMagnitude, Math.Max((c - b).sqrMagnitude, (a - c).sqrMagnitude)));
+                float reach = longest * options.donorFallbackScale;
+                if (!Finite(reach) || reach <= options.projectionReach) return;
+                var wide = options.WithReach(reach);
+                var candidates = new List<(Chart chart, TriangleBvh.HitResult hit)>();
+                foreach (var chart in charts)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (chart == tried || chart.bounds.SqrDistance(center) > reach * reach) continue;
+                    Charge(worker);
+                    var hit = chart.bvh.FindNearestNormalFiltered(center, normal, chart.normals, wide.normalDot, reach);
+                    if (hit.triangleIndex >= 0) candidates.Add((chart, hit));
+                }
+                if (candidates.Count == 0) return;
+                candidates.Sort((x, y) => x.hit.distSq.CompareTo(y.hit.distSq));
+                var corners = new[] { target.pixels[t], target.pixels[t + 1], target.pixels[t + 2] };
+                string rejection = record.rejection;
+                bool ambiguous = record.ambiguous;
+                float tolerance = Math.Max(1e-12f, reach * reach * 1e-6f);
+                for (int i = 0; i < candidates.Count && i < MaxFallbackCharts; ++i)
+                {
+                    var (chart, hit) = candidates[i];
+                    if (i + 1 < candidates.Count && candidates[i + 1].hit.distSq - hit.distSq <= tolerance) break;
+                    Charge(worker);
+                    NearestDonor(chart, center, normal, wide, ref worker.queries, token, out bool chartAmbiguous, hit);
+                    if (chartAmbiguous) continue;
+                    if (Inherit(chart, hit, target, f, record, normal, worker, wide)) return;
+                }
+                Array.Copy(corners, 0, target.pixels, t, 3);
+                record.ambiguous = ambiguous; record.rejection = rejection;
             }
 
             (Chart winner, TriangleBvh.HitResult best, bool ambiguous) NearestChart(Surface target, int f,
@@ -223,13 +285,13 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Snaps the corners to the winning chart; false when a corner
             /// has no unambiguous hit or the face turns against its donor.</summary>
             bool ProjectCorners(Chart winner, TriangleBvh.HitResult best, Surface target, int f, Vector3 normal,
-                ProjectionWorker worker, ref float maxDistance)
+                ProjectionWorker worker, ref float maxDistance, Options o)
             {
                 int t = f * 3;
                 for (int k = 0; k < 3; ++k)
                 {
                     Charge(worker);
-                    var hit = NearestDonor(winner, target.positions[target.indices[t + k]], normal, options,
+                    var hit = NearestDonor(winner, target.positions[target.indices[t + k]], normal, o,
                         ref worker.queries, token, out bool cornerAmbiguous);
                     if (hit.triangleIndex < 0 || cornerAmbiguous) return false;
                     target.pixels[t + k] = Pixel(winner, hit);
@@ -243,7 +305,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             /// <summary>Interior probes must land where the corners interpolate them.</summary>
-            bool InteriorAgrees(Chart winner, Surface target, int f, Vector3 normal, ProjectionWorker worker)
+            bool InteriorAgrees(Chart winner, Surface target, int f, Vector3 normal, ProjectionWorker worker, Options o)
             {
                 int t = f * 3;
                 var a = target.positions[target.indices[t]]; var b = target.positions[target.indices[t + 1]];
@@ -252,7 +314,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var bary in Interior)
                 {
                     Charge(worker);
-                    var hit = NearestDonor(winner, a * bary.x + b * bary.y + c * bary.z, normal, options,
+                    var hit = NearestDonor(winner, a * bary.x + b * bary.y + c * bary.z, normal, o,
                         ref worker.queries, token, out bool probeAmbiguous);
                     var interpolated = target.pixels[t] * bary.x + target.pixels[t + 1] * bary.y + target.pixels[t + 2] * bary.z;
                     if (hit.triangleIndex < 0 || probeAmbiguous || (Pixel(winner, hit) - interpolated).magnitude > Math.Max(.25f, span * .02f))
