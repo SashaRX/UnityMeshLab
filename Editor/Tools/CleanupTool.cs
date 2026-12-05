@@ -1621,6 +1621,8 @@ namespace SashaRX.UnityMeshLab
                 meshReport.weldCandidates.Clear();
                 meshReport.states[(int)MeshCheck.Weld] = CheckState.NotChecked;
             }
+            // A shown weld row is no longer checked: its highlight goes with it.
+            RebuildShownShapes();
             requestRepaint?.Invoke();
         }
 
