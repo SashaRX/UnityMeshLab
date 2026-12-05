@@ -115,15 +115,14 @@ namespace SashaRX.UnityMeshLab
             reloadLocked = true;
             clock.Restart();
             task = Task.Run(() => VisibilityAnalysis.Run(scene, settings, progressNow, token), token);
-            EditorApplication.update -= Poll;
-            EditorApplication.update += Poll;
+            Updates(Poll, true);
             SetStatus($"{scene.targets.Count} objects, {scene.ground.Length} places on the NavMesh, {scene.occluders.Length / 3:N0} blocking triangles.", false);
         }
 
         void Cancel()
         {
             cancel?.Cancel();
-            try { task?.Wait(2000); }
+            try { task?.Wait(2000, CancellationToken.None); }
             catch (AggregateException) { /* The cancellation itself. */ }
             EndRun();
             SetStatus("Cancelled.", false);
@@ -131,7 +130,7 @@ namespace SashaRX.UnityMeshLab
 
         void Poll()
         {
-            if (task == null) { EditorApplication.update -= Poll; return; }
+            if (task == null) { Updates(Poll, false); return; }
             if (!task.IsCompleted)
             {
                 double now = EditorApplication.timeSinceStartup;
@@ -166,7 +165,7 @@ namespace SashaRX.UnityMeshLab
 
         void EndRun()
         {
-            EditorApplication.update -= Poll;
+            Updates(Poll, false);
             if (reloadLocked) { EditorApplication.UnlockReloadAssemblies(); reloadLocked = false; }
             cancel?.Dispose();
             cancel = null;
@@ -175,6 +174,15 @@ namespace SashaRX.UnityMeshLab
             clock.Stop();
             RequestRepaint?.Invoke();
         }
+
+        // The editor's update and delayed calls are static: the tab joins and leaves them here, never twice.
+        static void Updates(EditorApplication.CallbackFunction step, bool on)
+        {
+            EditorApplication.update -= step;
+            if (on) EditorApplication.update += step;
+        }
+
+        static void Later(EditorApplication.CallbackFunction call) => EditorApplication.delayCall += call;
 
         void SetStatus(string text, bool error)
         {
@@ -265,7 +273,7 @@ namespace SashaRX.UnityMeshLab
                 if (task == null)
                 {
                     if (GUILayout.Button("Calculate", GUILayout.Height(24)))
-                        EditorApplication.delayCall += Start;
+                        Later(Start);
                 }
                 else
                 {
@@ -340,9 +348,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var r in results)
             {
                 if (r.target.gameObject == null) continue;
-                bool shown = r.state == VisibilityState.Hidden ? state.showHidden
-                    : r.state == VisibilityState.MostlyHidden ? state.showMostly : state.showVisible;
-                if (!shown) continue;
+                if (!Shown(r.state)) continue;
                 if (filter.Length > 0 && r.target.path.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
                 listed.Add(r);
             }
@@ -354,6 +360,16 @@ namespace SashaRX.UnityMeshLab
                 c = a.Share.CompareTo(b.Share);
                 return c != 0 ? c : b.target.triangleCount.CompareTo(a.target.triangleCount);
             });
+        }
+
+        bool Shown(VisibilityState which)
+        {
+            switch (which)
+            {
+                case VisibilityState.Hidden: return state.showHidden;
+                case VisibilityState.MostlyHidden: return state.showMostly;
+                default: return state.showVisible;
+            }
         }
 
         void DrawList()

@@ -278,22 +278,34 @@ namespace SashaRX.UnityMeshLab
                 }
         }
 
+        // The baked NavMesh's triangles; false with the reason when there are none or the AI module is off.
+        static bool ReadNavMesh(out Vector3[] vertices, out int[] indices, out string error)
+        {
+#if MESHLAB_AI_MODULE
+            var navMesh = NavMesh.CalculateTriangulation();
+            vertices = navMesh.vertices;
+            indices = navMesh.indices;
+            error = vertices == null || indices == null || indices.Length < 3
+                ? "The open scenes have no baked NavMesh: bake one (Window ▸ AI ▸ Navigation) so the tab knows where the player can stand."
+                : null;
+#else
+            vertices = null;
+            indices = null;
+            error = "Unity's AI module (com.unity.modules.ai) is off in this project: the tab needs the NavMesh to know where the player can stand.";
+#endif
+            return error == null;
+        }
+
         // Places on the NavMesh on a world grid of the spacing (one per cell and floor), a triangle smaller than a cell
         // giving its centre; the spacing is widened while there are more than the settings allow.
         static Vector3[] Viewpoints(VisibilitySettings settings, VisibilityScene scene, out string error)
         {
-            error = null;
-#if MESHLAB_AI_MODULE
-            var navMesh = NavMesh.CalculateTriangulation();
-            if (navMesh.vertices == null || navMesh.indices == null || navMesh.indices.Length < 3)
-            {
-                error = "The open scenes have no baked NavMesh: bake one (Window ▸ AI ▸ Navigation) so the tab knows where the player can stand.";
+            if (!ReadNavMesh(out var vertices, out var indices, out error))
                 return null;
-            }
             float spacing = Mathf.Max(.25f, settings.viewpointSpacing);
             for (int attempt = 0; attempt < 8; attempt++)
             {
-                var points = GridOnTriangles(navMesh.vertices, navMesh.indices, spacing, settings.maxViewpoints);
+                var points = GridOnTriangles(vertices, indices, spacing, settings.maxViewpoints);
                 if (points != null)
                 {
                     scene.spacingUsed = spacing;
@@ -305,10 +317,6 @@ namespace SashaRX.UnityMeshLab
             }
             error = "The NavMesh is too large for the place limit even at a wide spacing.";
             return null;
-#else
-            error = "Unity's AI module (com.unity.modules.ai) is off in this project: the tab needs the NavMesh to know where the player can stand.";
-            return null;
-#endif
         }
 
         internal static Vector3[] GridOnTriangles(Vector3[] vertices, int[] indices, float spacing, int limit)

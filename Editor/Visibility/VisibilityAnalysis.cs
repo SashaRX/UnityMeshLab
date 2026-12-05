@@ -159,22 +159,37 @@ namespace SashaRX.UnityMeshLab
             if (faces == 0 || total <= 1e-12)
                 return (Array.Empty<Vector3>(), Array.Empty<Vector3>());
 
-            var random = new System.Random(unchecked(seed * 7919 + 17));
+            var random = new SampleSequence(unchecked((uint)seed * 7919u + 17u));
             var points = new Vector3[count];
             var normals = new Vector3[count];
             for (int s = 0; s < count; s++)
             {
                 // Stratified along the cumulative area: every part of a large object gets its share.
-                double pick = (s + random.NextDouble()) / count * total;
+                double pick = (s + random.Next()) / count * total;
                 int f = Array.BinarySearch(cumulative, pick);
                 if (f < 0) f = ~f;
                 f = Math.Min(f, faces - 1);
                 Vector3 a = vertices[triangles[f * 3]], b = vertices[triangles[f * 3 + 1]], c = vertices[triangles[f * 3 + 2]];
-                float r1 = Mathf.Sqrt((float)random.NextDouble()), r2 = (float)random.NextDouble();
+                float r1 = Mathf.Sqrt((float)random.Next()), r2 = (float)random.Next();
                 points[s] = a * (1f - r1) + b * (r1 * (1f - r2)) + c * (r1 * r2);
                 normals[s] = Vector3.Cross(b - a, c - a).normalized;
             }
             return (points, normals);
+        }
+
+        // A repeatable sequence in [0, 1) for spreading points (xorshift32): no security role, only the same points on every run.
+        struct SampleSequence
+        {
+            uint state;
+            public SampleSequence(uint seed) { state = seed == 0 ? 0x9E3779B9u : seed; }
+
+            public double Next()
+            {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                return state / 4294967296.0;
+            }
         }
 
         // Whether a place the player stands on is above the object, within its outline on the ground (widened by half the
