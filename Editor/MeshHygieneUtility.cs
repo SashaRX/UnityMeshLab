@@ -207,7 +207,12 @@ namespace SashaRX.UnityMeshLab
             bool workingCopy = !assetOrShared && source != entry.fbxMesh && source != entry.sceneEditMesh;
             // An unreadable mesh is edited in a readable copy (MeshAccess), which carries no
             // skinning or blend shapes; one that would be edited in place cannot be.
-            if (!source.isReadable && (MeshAccess.IsDeformed(source) || !(assetOrShared || workingCopy)))
+            if (!source.isReadable && MeshAccess.IsDeformed(source))
+            {
+                UvtLog.Warn($"[Cleanup] Skipped '{source.name}': it is skinned or has blend shapes and Read/Write is off, so its readable copy would lose them. Enable Read/Write on its importer to edit it.");
+                return false;
+            }
+            if (!source.isReadable && !(assetOrShared || workingCopy))
             {
                 UvtLog.Warn($"[Cleanup] Skipped '{source.name}': mesh not readable (enable Read/Write in import settings).");
                 return false;

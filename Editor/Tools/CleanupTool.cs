@@ -92,6 +92,9 @@ namespace SashaRX.UnityMeshLab
         {
             public MeshEntry entry;
             public int count;
+            // Skinned or with blend shapes (its import, its scene edit or its FBX): the FBX takes
+            // no new faces on such a mesh (UvTransferWorkflow.KeepsFaces), so Cleanup leaves them.
+            public bool keepsFaces;
         }
 
         struct UnusedVertEntry
@@ -1533,16 +1536,20 @@ namespace SashaRX.UnityMeshLab
                 int totalDegen = meshReport.degenerateEntries.Sum(d => d.count);
                 EditorGUILayout.Space(4);
                 EditorGUILayout.HelpBox(
-                    $"{totalDegen} degenerate triangle(s) across {meshReport.degenerateEntries.Count} mesh(es).",
+                    $"{totalDegen} degenerate triangle(s) across {meshReport.degenerateEntries.Count} mesh(es)." +
+                    KeptFacesNote(meshReport.degenerateEntries, "degenerate triangle(s)"),
                     MessageType.Warning);
 
-                GUI.backgroundColor = new Color(.4f, .8f, .4f);
-                if (GUILayout.Button("Remove Degenerate Triangles", GUILayout.Height(26)))
+                if (meshReport.degenerateEntries.Any(d => !d.keepsFaces))
                 {
-                    FixMeshRemoveDegenerate();
-                    return;
+                    GUI.backgroundColor = new Color(.4f, .8f, .4f);
+                    if (GUILayout.Button("Remove Degenerate Triangles", GUILayout.Height(26)))
+                    {
+                        FixMeshRemoveDegenerate();
+                        return;
+                    }
+                    GUI.backgroundColor = bgc;
                 }
-                GUI.backgroundColor = bgc;
             }
 
             if (meshReport == null) return;
@@ -1555,16 +1562,20 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.HelpBox(
                     $"{totalCopies} duplicate face(s) across {meshReport.duplicateEntries.Count} mesh(es): " +
                     "a triangle on the same three points as another, facing the same way. " +
-                    "The copies overlap in every UV layout, the lightmap included.",
+                    "The copies overlap in every UV layout, the lightmap included." +
+                    KeptFacesNote(meshReport.duplicateEntries, "duplicate face(s)"),
                     MessageType.Warning);
 
-                GUI.backgroundColor = new Color(.4f, .8f, .4f);
-                if (GUILayout.Button("Remove Duplicate Faces", GUILayout.Height(26)))
+                if (meshReport.duplicateEntries.Any(d => !d.keepsFaces))
                 {
-                    FixMeshRemoveDuplicateFaces();
-                    return;
+                    GUI.backgroundColor = new Color(.4f, .8f, .4f);
+                    if (GUILayout.Button("Remove Duplicate Faces", GUILayout.Height(26)))
+                    {
+                        FixMeshRemoveDuplicateFaces();
+                        return;
+                    }
+                    GUI.backgroundColor = bgc;
                 }
-                GUI.backgroundColor = bgc;
             }
 
             if (meshReport == null) return;
@@ -1864,19 +1875,21 @@ namespace SashaRX.UnityMeshLab
 
             // Degenerate triangles
             int degenerate = MeshHygieneUtility.CountDegenerateTriangles(mesh);
+            int copies = MeshHygieneUtility.CountDuplicateFaces(mesh);
+            bool keepsFaces = (degenerate > 0 || copies > 0) && UvTransferWorkflow.KeepsFaces(e);
             if (degenerate > 0)
             {
                 meshReport.degenerateEntries.Add(new DegenerateEntry
                 {
                     entry = e,
-                    count = degenerate
+                    count = degenerate,
+                    keepsFaces = keepsFaces
                 });
             }
 
             // Duplicate faces
-            int copies = MeshHygieneUtility.CountDuplicateFaces(mesh);
             if (copies > 0)
-                meshReport.duplicateEntries.Add(new DegenerateEntry { entry = e, count = copies });
+                meshReport.duplicateEntries.Add(new DegenerateEntry { entry = e, count = copies, keepsFaces = keepsFaces });
 
             // Unused vertices
             int unused = MeshHygieneUtility.CountUnusedVertices(mesh);
@@ -1929,6 +1942,7 @@ namespace SashaRX.UnityMeshLab
 
             foreach (var entry in meshReport.degenerateEntries)
             {
+                if (entry.keepsFaces) continue;
                 if (!MeshHygieneUtility.PrepareWritable(entry.entry, "Remove Degenerate Triangles", out var mesh))
                     continue;
                 int removed = MeshHygieneUtility.RemoveDegenerateTriangles(mesh);
@@ -1945,6 +1959,18 @@ namespace SashaRX.UnityMeshLab
             requestRepaint?.Invoke();
         }
 
+        // The scan's note on the meshes whose faces Cleanup leaves (skinned or with blend shapes):
+        // named, with what to do instead; empty when there are none.
+        static string KeptFacesNote(List<DegenerateEntry> entries, string what)
+        {
+            var kept = entries.Where(d => d.keepsFaces).ToList();
+            if (kept.Count == 0) return "";
+            string names = string.Join(", ", kept.Select(d => d.entry.fbxMesh != null ? d.entry.fbxMesh.name : d.entry.renderer != null ? d.entry.renderer.name : "?").Distinct());
+            return $"\n{kept.Sum(d => d.count)} {what} on {names} stay: "
+                + (kept.Count == 1 ? "the mesh is" : "these meshes are") + " skinned or have blend shapes, and the FBX takes no new faces "
+                + "on such a mesh (a save would refuse the edit). Remove them in the DCC and reimport.";
+        }
+
         void FixMeshRemoveDuplicateFaces()
         {
             if (meshReport == null || meshReport.duplicateEntries.Count == 0) return;
@@ -1955,6 +1981,7 @@ namespace SashaRX.UnityMeshLab
 
             foreach (var entry in meshReport.duplicateEntries)
             {
+                if (entry.keepsFaces) continue;
                 if (!MeshHygieneUtility.PrepareWritable(entry.entry, "Remove Duplicate Faces", out var mesh))
                     continue;
                 int removed = MeshHygieneUtility.RemoveDuplicateFaces(mesh);
