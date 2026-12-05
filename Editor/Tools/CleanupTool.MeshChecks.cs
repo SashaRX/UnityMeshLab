@@ -97,7 +97,7 @@ namespace SashaRX.UnityMeshLab
                 Later(() =>
                 {
                     if (meshReport != report) return;
-                    RunMeshRow(check);
+                    RunMeshRow(check, fix);
                 });
             }
             GUI.backgroundColor = bgc;
@@ -255,22 +255,21 @@ namespace SashaRX.UnityMeshLab
 
         // ── Running a row ──
 
-        // Not checked: check it. Checked: fix it when it can, else check it again. Out of date:
-        // check it again, then fix what is still there. A fix re-checks its own row only.
-        void RunMeshRow(MeshCheck check)
+        // Check (the button's label then): the row is read again and nothing changes. Fix: an
+        // out-of-date row is read again first, then what this tool can fix is fixed, and the
+        // row alone is read once more.
+        void RunMeshRow(MeshCheck check, bool fix)
         {
             if (ctx == null) return;
-            var state = StateOf(check);
-            if (state != CheckState.Checked) CheckRow(check);
-            if (state != CheckState.NotChecked && CanFix(check))
+            bool stale = StateOf(check) != CheckState.Checked;
+            if (!fix || stale) CheckRow(check);
+            if (fix && CanFix(check))
             {
                 FixRow(check);
                 MarkStale(Touches(check), check);
                 CheckRow(check);
                 if (meshReport.lods.Count > 0) CollectMeshStats();
             }
-            else if (state == CheckState.Checked)
-                CheckRow(check);
 
             UvtLog.Info($"[Cleanup] {RowName(check)}: {(HasIssues(check) ? StatusText(check) : "OK")}.");
             // The shown row is read again whichever row was fixed: a fix may change its meshes.
