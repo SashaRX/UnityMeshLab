@@ -114,11 +114,34 @@ namespace SashaRX.UnityMeshLab.Tests
             var ceiling = Quad(vertices, new Vector3(0, 1.2f, 0), Vector3.down, 5f);
             var bvh = new TriangleBvh(vertices.ToArray(), ceiling);
 
-            var eyes = VisibilityAnalysis.Eyes(new[] { Vector3.zero }, new VisibilitySettings { eyeHeight = 1.7f }, bvh);
+            var eyes = VisibilityAnalysis.Eyes(new[] { Vector3.zero }, new VisibilitySettings { eyeHeight = 1.7f, crouchEyeHeight = 0f, jumpHeight = 0f }, bvh);
 
             Assert.AreEqual(1, eyes.Length);
             Assert.Less(eyes[0].y, 1.2f);
             Assert.Greater(eyes[0].y, 1f);
+        }
+
+        [Test]
+        public void EyesStandCrouchAndJump()
+        {
+            var vertices = new List<Vector3>();
+            var far = Quad(vertices, new Vector3(0, 50f, 0), Vector3.down, 1f);
+            var bvh = new TriangleBvh(vertices.ToArray(), far);
+
+            var eyes = VisibilityAnalysis.Eyes(new[] { Vector3.zero }, new VisibilitySettings { eyeHeight = 1.7f, crouchEyeHeight = 1f, jumpHeight = .5f }, bvh);
+
+            Assert.AreEqual(3, eyes.Length);
+            Assert.AreEqual(1.7f, eyes[0].y, 1e-3f);
+            Assert.AreEqual(1f, eyes[1].y, 1e-3f);
+            Assert.AreEqual(2.2f, eyes[2].y, 1e-3f);
+        }
+
+        [Test]
+        public void CrouchNotBelowStandingAndNoJumpAddNoEyes()
+        {
+            var heights = VisibilityAnalysis.EyeHeights(new VisibilitySettings { eyeHeight = 1.7f, crouchEyeHeight = 1.7f, jumpHeight = 0f });
+
+            Assert.AreEqual(1, heights.Count);
         }
 
         [Test]

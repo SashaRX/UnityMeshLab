@@ -69,12 +69,22 @@ namespace SashaRX.UnityMeshLab
             return new List<VisibilityResult>(results);
         }
 
+        // Standing, crouching (when lower than standing) and at the top of a jump; a height already in the list is left out.
+        internal static List<float> EyeHeights(VisibilitySettings settings)
+        {
+            float stand = Mathf.Max(.05f, settings.eyeHeight);
+            var heights = new List<float> { stand };
+            if (settings.crouchEyeHeight > .05f && settings.crouchEyeHeight < stand - .01f)
+                heights.Add(settings.crouchEyeHeight);
+            if (settings.jumpHeight > .01f)
+                heights.Add(stand + settings.jumpHeight);
+            return heights;
+        }
+
         // An eye at each height over each place, lowered under a ceiling that is closer.
         internal static Vector3[] Eyes(Vector3[] ground, VisibilitySettings settings, TriangleBvh bvh, CancellationToken cancel = default)
         {
-            var heights = new List<float> { Mathf.Max(.05f, settings.eyeHeight) };
-            if (settings.secondEyeHeight > .05f && !Mathf.Approximately(settings.secondEyeHeight, settings.eyeHeight))
-                heights.Add(settings.secondEyeHeight);
+            var heights = EyeHeights(settings);
             var eyes = new Vector3[ground.Length * heights.Count];
             for (int g = 0; g < ground.Length; g++)
             {

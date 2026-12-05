@@ -268,8 +268,10 @@ namespace SashaRX.UnityMeshLab
                 s.viewpointSpacing = Mathf.Max(.25f, EditorGUILayout.FloatField(new GUIContent("Place spacing, m",
                     "Metres between two places the player stands on, a grid over the NavMesh. Smaller finds more, slower."), s.viewpointSpacing));
                 s.eyeHeight = Mathf.Max(.05f, EditorGUILayout.FloatField(new GUIContent("Eye height, m", "Over the NavMesh; lowered under a ceiling."), s.eyeHeight));
-                s.secondEyeHeight = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Second eye height, m",
-                    "Another eye over each place (crouch, a higher third-person camera). 0: none."), s.secondEyeHeight));
+                s.crouchEyeHeight = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Crouch eye height, m",
+                    "Another eye over each place, the player crouching. 0: the player does not crouch."), s.crouchEyeHeight));
+                s.jumpHeight = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Jump height, m",
+                    "Another eye over each place, the standing eye at the top of a jump. 0: the player does not jump."), s.jumpHeight));
                 s.maxDistance = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Max view distance, m", "0: no limit."), s.maxDistance));
                 s.samplesPerObject = Mathf.Clamp(EditorGUILayout.IntField(new GUIContent("Points per object",
                     "Points spread over each object's surface by area. More catches a small visible corner of a large object."), s.samplesPerObject), 1, 512);
