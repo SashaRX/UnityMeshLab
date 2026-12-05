@@ -131,6 +131,11 @@ namespace SashaRX.UnityMeshLab
         public float PruneSpacing = 6f;
         public float PruneWorsen = .1f;
         public int PrunePutBacks = 3;
+        // Last, when every probe is placed: units closer than MergeDistance across (on one level), put for different places,
+        // become one at their middle when no place fails for it (as the clean-up decides), MergeRounds times. 0: no merging.
+        // On the police replica at 2 %: 1.25 took out 657 of 4 660 probes, the piles 79 → 3, the sun's error 15.2 → 15.1 %.
+        public float MergeDistance = 1.25f;
+        public int MergeRounds = 3;
         // Objects lit by the probes more than UsersBelow under the lowest place of the ground or UsersAbove over the highest
         // are not the player's (a model parked out of sight): left out.
         public float UsersBelow = 10f;

@@ -151,6 +151,13 @@ to fail (15, 8, 4, 2 %) and how far apart new pairs and crossings stand (2 / 1.5
    m** (0.75), see below.
 5. *Clean-up*: **Take out probes no place needs** and **Worse a failing place
    may get** (0.1).
+6. *Merge*: **Merge closer than, m** (1.25). Last, when every probe is placed
+   (the passes across the sun's shadow too), two probes or pairs put for
+   different places that ended up closer than this across, on one level,
+   become one at their middle when no place that passed fails for it and no
+   failing place gets worse by more than the clean-up's tolerance; a merge a
+   place blames is undone. Three rounds, so a row of three can become one.
+   The report counts the probes merged. 0: off.
 
 ### Open Space
 

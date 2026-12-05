@@ -503,7 +503,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ThePassesOverTheEdgesPutPairsAcrossTheSunsShadow()
         {
-            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized, MaxRounds = 1, PairsPerRound = 4, Prune = false };
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized, MaxRounds = 1, PairsPerRound = 4, Prune = false, MergeDistance = 0f };
             var scene = Ground(out int ground);
             scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
             var surface = Build(scene, settings: settings);
@@ -578,6 +578,45 @@ namespace SashaRX.UnityMeshLab.Tests
                 for (int j = i + 1; j < middles.Count; j++)
                     Assert.That(Across(middles[i], middles[j]) >= 1.5f - 1e-3f || Mathf.Abs(middles[i].y - middles[j].y) >= 2f,
                         $"two crossings {Across(middles[i], middles[j]):0.00} m apart");
+        }
+
+        // Probes put for different places that end up close become one between them, and no place that passed fails for it (the
+        // clean-up off: in this small scene it leaves nothing close).
+        [Test]
+        public void ProbesThatEndUpCloseAreMergedWhenNoPlaceFailsForIt()
+        {
+            List<ProbeCandidate> RunWith(float merge, out ProbeOutdoorOptimizer optimizer)
+            {
+                var settings = new ProbeOutdoorSettings
+                {
+                    SunDirection = new Vector3(1f, 1f, 0f).normalized, MaxRounds = 6, PairsPerRound = 40,
+                    RoundSpacing = 0f, SunGapSpacing = 0f, MergeDistance = merge, Prune = false,
+                };
+                var scene = Ground(out int ground);
+                scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
+                scene.Box(new Vector3(8f, 0f, 26f), new Vector3(10f, 1.4f, 30f), ground);
+                var surface = Build(scene, settings: settings);
+                var geometry = scene.Build();
+                surface.MarkCover(geometry, settings, CancellationToken.None);
+                surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+                var start = settings.Copy();
+                start.EdgeSpacing = 0f;
+                var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out _);
+                optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
+                foreach (string _ in optimizer.Run(candidates)) { }
+                return candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
+            }
+
+            var apart = RunWith(0f, out var apartOptimizer);
+            // The rounds here stand a metre apart at the closest.
+            var merged = RunWith(1.25f, out var mergedOptimizer);
+
+            Assert.AreEqual(0, apartOptimizer.Merged);
+            Assert.Greater(mergedOptimizer.Merged, 0, "close probes were merged");
+            Assert.Less(merged.Count, apart.Count);
+            Assert.IsTrue(merged.Any(probe => probe.reason.Contains("merged with a probe")), "the kept probe says why it moved");
+            Assert.LessOrEqual(mergedOptimizer.Curve[mergedOptimizer.Curve.Count - 1].Bad, apartOptimizer.Curve[apartOptimizer.Curve.Count - 1].Bad,
+                "no more places fail");
         }
 
         // A budget smaller than the sparse start: the start is cut to it, the open ground's probes first, and nothing is added.

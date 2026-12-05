@@ -81,6 +81,7 @@ namespace SashaRX.UnityMeshLab
             public float outdoorSunGapSpacing = new ProbeOutdoorSettings().SunGapSpacing;
             public bool outdoorPrune = new ProbeOutdoorSettings().Prune;
             public float outdoorPruneWorsen = new ProbeOutdoorSettings().PruneWorsen;
+            public float outdoorMerge = new ProbeOutdoorSettings().MergeDistance;
             // Open space: the ground it takes (OutdoorScope; -1: the streets if there are any, else everything outside the rooms), and
             // the folds of the detail settings.
             public int outdoorScope = -1;
@@ -115,7 +116,7 @@ namespace SashaRX.UnityMeshLab
                     && Mathf.Approximately(outdoorRoundSpacing, fresh.outdoorRoundSpacing) && outdoorMaxRounds == fresh.outdoorMaxRounds
                     && outdoorSunGapRounds == fresh.outdoorSunGapRounds && Mathf.Approximately(outdoorSunGapSpacing, fresh.outdoorSunGapSpacing)
                     && outdoorPrune == fresh.outdoorPrune
-                    && Mathf.Approximately(outdoorPruneWorsen, fresh.outdoorPruneWorsen);
+                    && Mathf.Approximately(outdoorPruneWorsen, fresh.outdoorPruneWorsen) && Mathf.Approximately(outdoorMerge, fresh.outdoorMerge);
             }
 
             // The open space's settings the tab sets, over the calculation's own for the rest.
@@ -134,6 +135,7 @@ namespace SashaRX.UnityMeshLab
                 SunGapSpacing = Mathf.Max(0f, outdoorSunGapSpacing),
                 Prune = outdoorPrune,
                 PruneWorsen = Mathf.Max(0f, outdoorPruneWorsen),
+                MergeDistance = Mathf.Max(0f, outdoorMerge),
             };
 
             public void ResetSettings()
@@ -160,6 +162,7 @@ namespace SashaRX.UnityMeshLab
                 outdoorSunGapSpacing = fresh.outdoorSunGapSpacing;
                 outdoorPrune = fresh.outdoorPrune;
                 outdoorPruneWorsen = fresh.outdoorPruneWorsen;
+                outdoorMerge = fresh.outdoorMerge;
             }
 
             public ProbeRunSettings RunSettings()

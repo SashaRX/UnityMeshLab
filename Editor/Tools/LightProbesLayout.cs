@@ -377,6 +377,7 @@ namespace SashaRX.UnityMeshLab
                     state.outdoorSkyTolerance = fresh.outdoorSkyTolerance; state.outdoorRoundSpacing = fresh.outdoorRoundSpacing;
                     state.outdoorMaxRounds = fresh.outdoorMaxRounds; state.outdoorSunGapRounds = fresh.outdoorSunGapRounds;
                     state.outdoorSunGapSpacing = fresh.outdoorSunGapSpacing; state.outdoorPrune = fresh.outdoorPrune; state.outdoorPruneWorsen = fresh.outdoorPruneWorsen;
+                    state.outdoorMerge = fresh.outdoorMerge;
                 }))
                 return;
             TuneRow("1 Start", "The sparse start: probes where the light changes and over the rest of the ground", () =>
@@ -419,6 +420,9 @@ namespace SashaRX.UnityMeshLab
                     state.outdoorPruneWorsen = TuneFloat("Removal tolerance", "A probe goes when no place gets wrong and no wrong place worse by more than this",
                         state.outdoorPruneWorsen, 0f, .5f);
             });
+            TuneRow("7 Merge", "Probes put for different places that ended up close become one between them, when no place gets wrong for it", () =>
+                state.outdoorMerge = TuneFloat("Merge closer than, m", "Two probes (or pairs) closer than this across become one at their middle when no "
+                    + "place gets wrong and no wrong place worse by more than the removal tolerance. 0: off", state.outdoorMerge, 0f, 2f));
         }
 
         // ── Fine-tuning ──
