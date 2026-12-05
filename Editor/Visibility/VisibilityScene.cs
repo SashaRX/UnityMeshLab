@@ -309,11 +309,6 @@ namespace SashaRX.UnityMeshLab
         {
             vertices = null;
             indices = null;
-            if (!ProbeNavMeshCapture.Available)
-            {
-                error = "Unity's AI module (com.unity.modules.ai) is off in this project: the tab needs the NavMesh to know where the player can stand.";
-                return false;
-            }
             var triangles = ProbeNavMeshCapture.Capture(new Bounds(Vector3.zero, Vector3.one * 1e7f));
             string source = "Unity's baked NavMesh";
             var loaded = new List<Scene>();
@@ -327,7 +322,7 @@ namespace SashaRX.UnityMeshLab
                     triangles.AddRange(graphs);
                     source = graphSource ?? "the A* Pathfinding Project's navmesh graphs";
                 }
-            if (triangles.Count == 0)
+            if (triangles.Count == 0 && ProbeNavMeshCapture.Available)
             {
                 var rules = MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules();
                 var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, settings.eyeHeight) };
@@ -345,6 +340,12 @@ namespace SashaRX.UnityMeshLab
                         walk.GroundShare, out _, walk.MaxRaisedFloor));
                 }
                 source = "a NavMesh built for the player from the colliders (no baked one in the open scenes)";
+            }
+            if (triangles.Count == 0 && !ProbeNavMeshCapture.Available)
+            {
+                error = "The open scenes have no A* Pathfinding navmesh graph, and Unity's AI module (com.unity.modules.ai) is off in this project, " +
+                    "so there is no Unity NavMesh to read or build: the tab needs one to know where the player can stand.";
+                return false;
             }
             if (triangles.Count == 0)
             {
