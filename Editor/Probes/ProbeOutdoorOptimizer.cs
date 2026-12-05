@@ -1272,12 +1272,14 @@ namespace SashaRX.UnityMeshLab
                 // stood there: such a place still gets one).
                 if (place.inside && NearRoundPair(place.position))
                     continue;
-                SetCause(cause, place.span, Cause(place));
+                string own = Cause(place);
+                SetCause(cause, place.span, own);
                 bool sunLeads = place.inside && place.sunError / _settings.SunTolerance >= place.score - 1e-4f;
                 if (sunLeads && _settings.SunEdgeReach > 0f && SunEdge(place.span, out int lit, out int shaded))
                 {
-                    SetCause(cause, lit, cause[place.span]);
-                    SetCause(cause, shaded, cause[place.span]);
+                    // The place's own reason, never a support's mark its span may hold: the shadow's pairs keep the spacing.
+                    SetCause(cause, lit, own);
+                    SetCause(cause, shaded, own);
                     wanted.Add((lit, false, place.score));
                     wanted.Add((shaded, false, place.score));
                 }
