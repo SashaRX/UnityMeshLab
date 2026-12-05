@@ -191,7 +191,9 @@ namespace SashaRX.UnityMeshLab
                 : result.Share < settings.mostlyHiddenShare ? VisibilityState.MostlyHidden : VisibilityState.Visible;
             // A view showed a pixel of it that no point of it reached: a sliver shows.
             // (Back faces are drawn too: with them not counting, a view showing only a back is no sight of it.)
-            if (result.seen == 0 && seen != null && !unshown && shownFrom != null && shownFrom.Length > 0 && settings.backFaces)
+            // A view's corner reaches past the view distance: only a view from an eye in reach counts.
+            if (result.seen == 0 && seen != null && !unshown && shownFrom != null && settings.backFaces
+                && InReach(target.bounds, eyes, shownFrom, maxDistance))
                 result.state = VisibilityState.MostlyHidden;
             if (unshown && result.seen == 0) Interlocked.Increment(ref progress.byRender);
             return result;
