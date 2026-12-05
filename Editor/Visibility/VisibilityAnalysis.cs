@@ -144,6 +144,8 @@ namespace SashaRX.UnityMeshLab
             int[] shownFrom = seen?.eyes[index];
             bool unshown = seen != null && shownFrom == null && !target.seeThrough && !Narrow(target.bounds, eyes, maxDistance, seen.pixelAngle);
             if (unshown) shownFrom = NearestEyes(eyes, centre, radius, maxDistance, VerifyEyes);
+            // Its glass or open door was not drawn: the eyes that see only that part are in no list, so it takes them all.
+            if (target.seeThrough) shownFrom = null;
             var order = new List<int>(Math.Min(shownFrom?.Length ?? eyes.Length, 4096));
             var distance = new List<float>(order.Capacity);
             int candidates = shownFrom?.Length ?? eyes.Length;
