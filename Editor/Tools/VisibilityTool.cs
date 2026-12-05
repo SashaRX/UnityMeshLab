@@ -44,8 +44,9 @@ namespace SashaRX.UnityMeshLab
         bool reloadLocked, active;
         // The result no longer describes the scene (a change since its capture): it lists, but turns nothing off.
         bool stale;
-        // Renderers the tab turned on or off: their changes do not make the result stale.
-        readonly HashSet<int> ownToggles = new HashSet<int>();
+        // Renderers the tab turned on or off, with what else of theirs bears on the view (materials, shadow mode) as it was:
+        // a change of theirs that leaves that alone is the tab's own toggle or its Undo and does not make the result stale.
+        readonly Dictionary<int, string> ownToggles = new Dictionary<int, string>();
         double lastRepaint;
 
         // The last result.
@@ -149,8 +150,9 @@ namespace SashaRX.UnityMeshLab
         {
             if (task == null && (results == null || stale)) return;
             if (!VisibilityScene.Outdated(ref stream, ownToggles)) return;
+            // The result shown goes stale either way; a run in flight gives a stale one too.
+            if (results != null) stale = true;
             if (task != null) runStale = true;
-            else stale = true;
             RequestRepaint?.Invoke();
         }
 
@@ -521,7 +523,7 @@ namespace SashaRX.UnityMeshLab
             Undo.RecordObjects(renderers.ToArray(), undoName);
             foreach (var renderer in renderers)
             {
-                ownToggles.Add(renderer.GetInstanceID());
+                ownToggles[renderer.GetInstanceID()] = VisibilityScene.ViewSignature(renderer);
                 renderer.enabled = on;
                 if (PrefabUtility.IsPartOfPrefabInstance(renderer))
                     PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);

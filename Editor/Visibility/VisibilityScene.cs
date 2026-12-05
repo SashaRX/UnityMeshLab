@@ -399,20 +399,31 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Whether the editor's object changes can alter what a run read: anything but a property change of a renderer the
-        /// tab itself turned on or off (ignored: instance ids).
+        /// tab itself turned on or off whose view signature (ViewSignature) is still the one recorded with the toggle.
         /// </summary>
-        internal static bool Outdated(ref ObjectChangeEventStream stream, HashSet<int> ignored)
+        internal static bool Outdated(ref ObjectChangeEventStream stream, Dictionary<int, string> toggled)
         {
             for (int i = 0; i < stream.length; i++)
             {
                 if (stream.GetEventType(i) == ObjectChangeKind.ChangeGameObjectOrComponentProperties)
                 {
                     stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
-                    if (ignored != null && ignored.Contains(properties.instanceId)) continue;
+                    if (toggled != null && toggled.TryGetValue(properties.instanceId, out var signature)
+                        && EditorUtility.InstanceIDToObject(properties.instanceId) is Renderer renderer && ViewSignature(renderer) == signature)
+                        continue;
                 }
                 return true;
             }
             return false;
+        }
+
+        /// <summary>What of a renderer, besides being on, bears on the view: its materials and shadow mode.</summary>
+        internal static string ViewSignature(Renderer renderer)
+        {
+            var parts = new List<string> { renderer.shadowCastingMode.ToString() };
+            foreach (var material in renderer.sharedMaterials)
+                parts.Add(material == null ? "0" : material.GetInstanceID() + ":" + material.renderQueue);
+            return string.Join("|", parts);
         }
 
         static bool OnTriangleXZ(Vector3 a, Vector3 b, Vector3 c, float x, float z, out float y)
