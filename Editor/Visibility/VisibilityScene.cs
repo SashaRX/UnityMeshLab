@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -66,7 +67,6 @@ namespace SashaRX.UnityMeshLab
         public readonly List<string> notes = new List<string>();
 
         const int TerrainGridMax = 512;
-        const float FloorBucket = 2f;
 
         /// <summary>Reads the open scenes. Returns null with an error when there is nothing to work on.</summary>
         public static VisibilityScene Capture(VisibilitySettings settings, out string error)
@@ -100,6 +100,7 @@ namespace SashaRX.UnityMeshLab
                     foreach (var group in groups)
                     {
                         if (!group.enabled || !Wanted(group.gameObject, settings)) continue;
+                        bool isTarget = Judged(group.gameObject, settings);
                         var lods = group.GetLODs();
                         var all = new List<Renderer>();
                         Renderer[] judged = null;
@@ -107,7 +108,7 @@ namespace SashaRX.UnityMeshLab
                         {
                             var valid = new List<Renderer>();
                             foreach (var r in lod.renderers)
-                                if (Renderable(r) && !all.Contains(r)) { all.Add(r); valid.Add(r); }
+                                if (Renderable(r) && Wanted(r.gameObject, settings) && !all.Contains(r)) { all.Add(r); valid.Add(r); }
                             if (judged == null && valid.Count > 0) judged = valid.ToArray();
                         }
                         if (judged == null) continue;
@@ -116,17 +117,18 @@ namespace SashaRX.UnityMeshLab
                         {
                             name = group.name, path = PathOf(group.transform), gameObject = group.gameObject, renderers = all.ToArray(),
                         };
-                        AddTarget(scene, target, judged, settings, verts, occluders, unreadable, ref baked);
+                        AddTarget(scene, target, judged, isTarget, settings, verts, occluders, unreadable, ref baked);
                     }
 
                     foreach (var r in renderers)
                     {
                         if (handled.Contains(r) || !Renderable(r) || !Wanted(r.gameObject, settings)) continue;
+                        bool isTarget = Judged(r.gameObject, settings);
                         var target = new VisibilityTarget
                         {
                             name = r.name, path = PathOf(r.transform), gameObject = r.gameObject, renderers = new[] { r },
                         };
-                        AddTarget(scene, target, target.renderers, settings, verts, occluders, unreadable, ref baked);
+                        AddTarget(scene, target, target.renderers, isTarget, settings, verts, occluders, unreadable, ref baked);
                     }
 
                     if (settings.terrainOccludes)
@@ -167,11 +169,14 @@ namespace SashaRX.UnityMeshLab
         static bool Wanted(GameObject go, VisibilitySettings settings)
         {
             if (go.CompareTag("EditorOnly") || (go.hideFlags & HideFlags.HideInHierarchy) != 0) return false;
-            if ((settings.layers & (1 << go.layer)) == 0) return false;
-            return !settings.staticOnly || go.isStatic;
+            return (settings.layers & (1 << go.layer)) != 0;
         }
 
-        static void AddTarget(VisibilityScene scene, VisibilityTarget target, Renderer[] judged, VisibilitySettings settings,
+        // Static only chooses what is judged; a moving object still blocks the view.
+        static bool Judged(GameObject go, VisibilitySettings settings) => !settings.staticOnly || go.isStatic;
+
+        // An object that is not judged only adds its blocking triangles.
+        static void AddTarget(VisibilityScene scene, VisibilityTarget target, Renderer[] judged, bool isTarget, VisibilitySettings settings,
             List<Vector3> verts, List<int> occluders, List<string> unreadable, ref Mesh baked)
         {
             var own = new List<int>();
@@ -186,7 +191,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (r is SkinnedMeshRenderer skinned)
                     {
-                        // The pose as it stands in the editor, in the renderer's own space (scale included by the matrix).
+                        // The pose as it stands in the editor. useScale bakes the renderer's scale into the vertices, so the matrix
+                        // adds only position and rotation.
                         if (baked == null) baked = new Mesh { hideFlags = HideFlags.HideAndDontSave };
                         skinned.BakeMesh(baked, true);
                         local = baked.vertices;
@@ -217,8 +223,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     var tris = submeshes[s];
                     if (tris.Length < 3) continue;
-                    var material = materials.Length == 0 ? null : materials[Math.Min(s, materials.Length - 1)];
-                    bool blocks = Blocks(material, settings);
+                    bool blocks = SubmeshBlocks(materials, s, submeshes.Length, settings);
                     for (int i = 0; i + 2 < tris.Length; i += 3)
                     {
                         int a = first + tris[i], b = first + tris[i + 1], c = first + tris[i + 2];
@@ -230,11 +235,22 @@ namespace SashaRX.UnityMeshLab
                 if (!any) { bounds = r.bounds; any = true; }
                 else bounds.Encapsulate(r.bounds);
             }
-            if (own.Count == 0) return;
+            if (own.Count == 0 || !isTarget) return;
             target.triangles = own.ToArray();
             target.triangleCount = own.Count / 3;
             target.bounds = bounds;
             scene.targets.Add(target);
+        }
+
+        // Materials past the last submesh draw it again (Unity's multi-pass): the last submesh blocks if any of them does.
+        static bool SubmeshBlocks(Material[] materials, int submesh, int submeshCount, VisibilitySettings settings)
+        {
+            if (materials.Length == 0) return true;
+            if (submesh >= materials.Length) return Blocks(materials[materials.Length - 1], settings);
+            if (submesh < submeshCount - 1) return Blocks(materials[submesh], settings);
+            for (int m = submesh; m < materials.Length; m++)
+                if (Blocks(materials[m], settings)) return true;
+            return false;
         }
 
         static bool Blocks(Material material, VisibilitySettings settings)
@@ -246,8 +262,9 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        // The heightmap at most TerrainGridMax quads a side; each vertex takes the lowest height around it so a coarser
-        // terrain never rises over what lies on the real one (a wrong "hidden" costs more than a wrong "visible").
+        // The heightmap at most TerrainGridMax quads a side; each vertex takes the lowest height of every quad it is a corner
+        // of, so each coarse quad lies under the real terrain everywhere in it (a wrong "hidden" costs more than a wrong
+        // "visible").
         static void AddTerrain(Terrain terrain, List<Vector3> verts, List<int> occluders)
         {
             var data = terrain.terrainData;
@@ -261,7 +278,7 @@ namespace SashaRX.UnityMeshLab
             // Holes: true where the terrain is solid, one per heightmap cell.
             var solid = data.GetHoles(0, 0, res - 1, res - 1);
             int first = verts.Count;
-            int half = step / 2;
+            int reach = step;
             for (int z = 0; z < n; z++)
             {
                 int hz = Mathf.Min(z * step, res - 1);
@@ -269,8 +286,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     int hx = Mathf.Min(x * step, res - 1);
                     float low = float.MaxValue;
-                    for (int dz = Mathf.Max(0, hz - half); dz <= Mathf.Min(res - 1, hz + half); dz++)
-                        for (int dx = Mathf.Max(0, hx - half); dx <= Mathf.Min(res - 1, hx + half); dx++)
+                    for (int dz = Mathf.Max(0, hz - reach); dz <= Mathf.Min(res - 1, hz + reach); dz++)
+                        for (int dx = Mathf.Max(0, hx - reach); dx <= Mathf.Min(res - 1, hx + reach); dx++)
                             low = Mathf.Min(low, heights[dz, dx]);
                     verts.Add(origin + new Vector3(hx / (float)(res - 1) * size.x, low * size.y, hz / (float)(res - 1) * size.z));
                 }
@@ -336,9 +353,15 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
+        // Points of one grid cell closer in height than this are one place; further apart, two floors.
+        const float FloorGap = .25f;
+        // A triangle smaller than a cell adds its centre only where no place of the cell is this close in height.
+        const float SmallTriangleGap = 1f;
+
         internal static Vector3[] GridOnTriangles(Vector3[] vertices, int[] indices, float spacing, int limit)
         {
-            var cells = new Dictionary<(int, int, int), Vector3>();
+            var cells = new Dictionary<(int, int), List<Vector3>>();
+            int count = 0;
             for (int i = 0; i + 2 < indices.Length; i += 3)
             {
                 Vector3 a = vertices[indices[i]], b = vertices[indices[i + 1]], c = vertices[indices[i + 2]];
@@ -351,25 +374,45 @@ namespace SashaRX.UnityMeshLab
                         float px = (gx + .5f) * spacing, pz = (gz + .5f) * spacing;
                         if (!OnTriangleXZ(a, b, c, px, pz, out float y)) continue;
                         any = true;
-                        var key = (gx, Mathf.FloorToInt(y / FloorBucket), gz);
-                        if (!cells.ContainsKey(key))
-                        {
-                            cells[key] = new Vector3(px, y, pz);
-                            if (cells.Count > limit) return null;
-                        }
+                        if (AddPlace(cells, (gx, gz), new Vector3(px, y, pz), FloorGap) && ++count > limit) return null;
                     }
                 if (any) continue;
                 var centre = (a + b + c) / 3f;
-                var small = (Mathf.FloorToInt(centre.x / spacing), Mathf.FloorToInt(centre.y / FloorBucket), Mathf.FloorToInt(centre.z / spacing));
-                if (!cells.ContainsKey(small))
-                {
-                    cells[small] = centre;
-                    if (cells.Count > limit) return null;
-                }
+                var key = (Mathf.FloorToInt(centre.x / spacing), Mathf.FloorToInt(centre.z / spacing));
+                if (AddPlace(cells, key, centre, SmallTriangleGap) && ++count > limit) return null;
             }
-            var result = new Vector3[cells.Count];
-            cells.Values.CopyTo(result, 0);
-            return result;
+            var result = new List<Vector3>(count);
+            foreach (var places in cells.Values) result.AddRange(places);
+            return result.ToArray();
+        }
+
+        // Adds the place to its cell unless one there is within gap in height (the same floor).
+        static bool AddPlace(Dictionary<(int, int), List<Vector3>> cells, (int, int) key, Vector3 place, float gap)
+        {
+            if (!cells.TryGetValue(key, out var places))
+                cells[key] = places = new List<Vector3>(1);
+            foreach (var other in places)
+                if (Mathf.Abs(other.y - place.y) < gap) return false;
+            places.Add(place);
+            return true;
+        }
+
+        /// <summary>
+        /// Whether the editor's object changes can alter what a run read: anything but a property change of a renderer the
+        /// tab itself turned on or off (ignored: instance ids).
+        /// </summary>
+        internal static bool Outdated(ref ObjectChangeEventStream stream, HashSet<int> ignored)
+        {
+            for (int i = 0; i < stream.length; i++)
+            {
+                if (stream.GetEventType(i) == ObjectChangeKind.ChangeGameObjectOrComponentProperties)
+                {
+                    stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
+                    if (ignored != null && ignored.Contains(properties.instanceId)) continue;
+                }
+                return true;
+            }
+            return false;
         }
 
         static bool OnTriangleXZ(Vector3 a, Vector3 b, Vector3 c, float x, float z, out float y)

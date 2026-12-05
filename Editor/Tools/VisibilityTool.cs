@@ -41,7 +41,11 @@ namespace SashaRX.UnityMeshLab
         VisibilityScene running;
         VisibilitySettings runSettings;
         readonly Stopwatch clock = new Stopwatch();
-        bool reloadLocked;
+        bool reloadLocked, active;
+        // The result no longer describes the scene (a change since its capture): it lists, but turns nothing off.
+        bool stale;
+        // Renderers the tab turned on or off: their changes do not make the result stale.
+        readonly HashSet<int> ownToggles = new HashSet<int>();
         double lastRepaint;
 
         // The last result.
@@ -62,12 +66,22 @@ namespace SashaRX.UnityMeshLab
         public int ToolOrder => 65;
         public Action RequestRepaint { get; set; }
 
-        public void OnActivate(UvToolContext ctx, UvCanvasView canvas) { SceneView.RepaintAll(); }
+        public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
+        {
+            active = true;
+            SceneChanges(OnSceneChanged, true);
+            SceneView.RepaintAll();
+        }
 
-        // A run does not outlive the tab: it holds script reloads off and nothing would show its progress.
+        // A run does not outlive the tab: it holds script reloads off and nothing would show its progress. Cancel only asks;
+        // Poll ends the run (and lets reloads go) once the worker has actually stopped.
         public void OnDeactivate()
         {
+            active = false;
             if (task != null) Cancel();
+            SceneChanges(OnSceneChanged, false);
+            // Changes while the tab is away are not watched: a result kept over that is stale.
+            if (results != null) stale = true;
             SaveWindowPreferences();
             SceneView.RepaintAll();
         }
@@ -84,6 +98,7 @@ namespace SashaRX.UnityMeshLab
 
         void Start()
         {
+            if (!active || task != null) return;
             runSettings = state.settings.Clone();
             VisibilityScene scene;
             string error;
@@ -106,6 +121,8 @@ namespace SashaRX.UnityMeshLab
             }
 
             running = scene;
+            runStale = false;
+            ownToggles.Clear();
             progress = new VisibilityProgress();
             cancel = new CancellationTokenSource();
             var token = cancel.Token;
@@ -122,10 +139,25 @@ namespace SashaRX.UnityMeshLab
         void Cancel()
         {
             cancel?.Cancel();
-            try { task?.Wait(2000, CancellationToken.None); }
-            catch (AggregateException) { /* The cancellation itself. */ }
-            EndRun();
-            SetStatus("Cancelled.", false);
+            SetStatus("Cancelling…", false);
+        }
+
+        // A change during the run: the result it gives is stale from the start.
+        bool runStale;
+
+        void OnSceneChanged(ref ObjectChangeEventStream stream)
+        {
+            if (task == null && (results == null || stale)) return;
+            if (!VisibilityScene.Outdated(ref stream, ownToggles)) return;
+            if (task != null) runStale = true;
+            else stale = true;
+            RequestRepaint?.Invoke();
+        }
+
+        static void SceneChanges(ObjectChangeEvents.ObjectChangeEventsHandler handler, bool on)
+        {
+            ObjectChangeEvents.changesPublished -= handler;
+            if (on) ObjectChangeEvents.changesPublished += handler;
         }
 
         void Poll()
@@ -151,6 +183,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             results = finished.Result;
+            stale = runStale || !active;
             resultScene = scene;
             resultSettings = runSettings;
             eyeLines = null;
@@ -288,6 +321,9 @@ namespace SashaRX.UnityMeshLab
             if (task == null && resultScene != null)
                 foreach (var note in resultScene.notes)
                     EditorGUILayout.HelpBox(note, MessageType.Warning);
+            if (task == null && results != null && stale)
+                EditorGUILayout.HelpBox("The scene changed since this result was calculated: it is listed as it was, and turning renderers off waits for Calculate.",
+                    MessageType.Warning);
         }
 
         void DrawResults()
@@ -320,8 +356,11 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (GUILayout.Button($"Select Listed ({listed.Count})", EditorStyles.miniButtonLeft))
                         SelectListed();
-                    if (GUILayout.Button("Turn Off Listed Renderers…", EditorStyles.miniButtonRight))
-                        TurnOffListed();
+                    using (new EditorGUI.DisabledScope(stale))
+                    {
+                        if (GUILayout.Button("Turn Off Listed Renderers…", EditorStyles.miniButtonRight))
+                            TurnOffListed();
+                    }
                 }
             }
 
@@ -424,6 +463,10 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (GUILayout.Button("Frame", EditorStyles.miniButtonLeft, GUILayout.Width(50)))
                         Frame(r);
+                }
+                // Turning back on is always allowed; turning off only by a result that still describes the scene.
+                using (new EditorGUI.DisabledScope(go == null || (stale && !off)))
+                {
                     if (GUILayout.Button(off ? "On" : "Off", EditorStyles.miniButtonRight, GUILayout.Width(50)))
                         SetRenderers(new[] { r }, off, off ? "Turn renderers on" : "Turn hidden renderers off");
                 }
@@ -478,6 +521,7 @@ namespace SashaRX.UnityMeshLab
             Undo.RecordObjects(renderers.ToArray(), undoName);
             foreach (var renderer in renderers)
             {
+                ownToggles.Add(renderer.GetInstanceID());
                 renderer.enabled = on;
                 if (PrefabUtility.IsPartOfPrefabInstance(renderer))
                     PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);

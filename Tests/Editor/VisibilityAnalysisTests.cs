@@ -31,29 +31,44 @@ namespace SashaRX.UnityMeshLab.Tests
         private static List<VisibilityResult> Run(VisibilityScene scene, VisibilitySettings settings) =>
             VisibilityAnalysis.Run(scene, settings, new VisibilityProgress(), CancellationToken.None);
 
-        [Test]
-        public void ObjectBehindWallIsHiddenAndObjectInFrontIsSeen()
+        // The front panel stands off to the side, so only the wall stands between the eye and the far panel.
+        private static VisibilityScene WallScene(bool withWall)
         {
             var vertices = new List<Vector3>();
             var occluders = new List<int>();
-            var front = Quad(vertices, new Vector3(0, 1.7f, 5), Vector3.back, .5f);
+            var front = Quad(vertices, new Vector3(4, 1.7f, 5), Vector3.back, .5f);
             var wall = Quad(vertices, new Vector3(0, 1.7f, 10), Vector3.back, 20f);
             var behind = Quad(vertices, new Vector3(0, 1.7f, 15), Vector3.back, .5f);
-            occluders.AddRange(front); occluders.AddRange(wall); occluders.AddRange(behind);
+            occluders.AddRange(front);
+            if (withWall) occluders.AddRange(wall);
+            occluders.AddRange(behind);
             var scene = new VisibilityScene
             {
                 vertices = vertices.ToArray(), occluders = occluders.ToArray(), ground = new[] { Vector3.zero }, spacingUsed = 3f,
             };
-            scene.targets.Add(Target("front", front, new Vector3(0, 1.7f, 5), .5f));
+            scene.targets.Add(Target("front", front, new Vector3(4, 1.7f, 5), .5f));
             scene.targets.Add(Target("behind", behind, new Vector3(0, 1.7f, 15), .5f));
+            return scene;
+        }
 
-            var results = Run(scene, new VisibilitySettings());
+        [Test]
+        public void ObjectBehindWallIsHiddenAndObjectInFrontIsSeen()
+        {
+            var results = Run(WallScene(true), new VisibilitySettings());
 
             Assert.AreEqual(VisibilityState.Visible, results[0].state);
             Assert.AreEqual(results[0].samples, results[0].seen);
             Assert.AreEqual(VisibilityState.Hidden, results[1].state);
             Assert.AreEqual(0, results[1].seen);
             Assert.IsFalse(results[1].underGround);
+        }
+
+        [Test]
+        public void ObjectIsSeenOnceTheWallIsGone()
+        {
+            var results = Run(WallScene(false), new VisibilitySettings());
+
+            Assert.AreEqual(VisibilityState.Visible, results[1].state);
         }
 
         [Test]
@@ -133,6 +148,21 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.AreEqual(25, places.Length);
             Assert.IsNull(VisibilityScene.GridOnTriangles(vertices, indices, 2f, 10));
+        }
+
+        [Test]
+        public void GridOnTrianglesKeepsTwoFloorsOfOneCell()
+        {
+            var vertices = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(5, 0, 0), new Vector3(0, 0, 5),
+                new Vector3(0, 1.5f, 0), new Vector3(5, 1.5f, 0), new Vector3(0, 1.5f, 5),
+            };
+            var indices = new[] { 0, 2, 1, 3, 5, 4 };
+
+            var places = VisibilityScene.GridOnTriangles(vertices, indices, 2f, 1000);
+
+            Assert.AreEqual(6, places.Length);
         }
     }
 }
