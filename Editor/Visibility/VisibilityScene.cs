@@ -329,15 +329,21 @@ namespace SashaRX.UnityMeshLab
                 }
             if (triangles.Count == 0)
             {
-                var region = scene.targets[0].bounds;
-                foreach (var target in scene.targets) region.Encapsulate(target.bounds);
-                region.Expand(2f);
                 var rules = MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules();
                 var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, settings.eyeHeight) };
                 foreach (var each in loaded)
+                {
+                    // The judged objects and every solid collider of the scene: the ground under raised objects is in.
+                    var region = scene.targets[0].bounds;
+                    foreach (var target in scene.targets) region.Encapsulate(target.bounds);
+                    foreach (var root in each.GetRootGameObjects())
+                        foreach (var collider in root.GetComponentsInChildren<Collider>(false))
+                            if (collider.enabled && !collider.isTrigger) region.Encapsulate(collider.bounds);
+                    region.Expand(2f);
                     triangles.AddRange(ProbeNavMeshCapture.KeepGround(
                         ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk)),
                         walk.GroundShare, out _, walk.MaxRaisedFloor));
+                }
                 source = "a NavMesh built for the player from the colliders (no baked one in the open scenes)";
             }
             if (triangles.Count == 0)
