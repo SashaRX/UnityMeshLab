@@ -463,6 +463,19 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// Logs the share of [0,1]² the UV2 triangles cover. Their summed area can pass the whole
+        /// square only where triangles lie on one another, which a lightmap bakes as one texel.
+        /// </summary>
+        static void LogAtlasUtilization(string prefix, string meshLabel, double coverage, int shellCount)
+        {
+            string line = $"{prefix}: {coverage * 100.0:F1}% of [0,1]² covered ({shellCount} shells)";
+            if (coverage > 1.001)
+                UvtLog.Warn(UvtLog.Category.Repack, line + $" — over 100%, so {meshLabel} has UV2 triangles on one another and they share lightmap texels.");
+            else
+                UvtLog.Info(UvtLog.Category.Repack, line);
+        }
+
+        /// <summary>
         /// Per-shell post-xatlas UV2 density diagnostic. Groups output UV2 by
         /// original UV0 shell (via shells[].faceIndices) and logs au2/a3
         /// distribution. If TexelDensityNormalizer made input shell densities
@@ -1893,9 +1906,7 @@ namespace SashaRX.UnityMeshLab
                 result.resolution > 0 ? result.resolution : result.atlasWidth);
             result.ok = true;
 
-            double coverage = ComputeUv2CoverageFraction(uv2, tris);
-            UvtLog.Info(UvtLog.Category.Repack,
-                $"Atlas utilization: {coverage * 100.0:F1}% of [0,1]² covered ({shells.Count} shells)");
+            LogAtlasUtilization("Atlas utilization", $"'{mesh.name}'", ComputeUv2CoverageFraction(uv2, tris), shells.Count);
 
             LogPostPackDensity(uv2, tris, positions, shells, mesh.name + " [final]");
 
@@ -2268,9 +2279,8 @@ namespace SashaRX.UnityMeshLab
                     meshes[m].SetUVs(1, allUv2[m]);
 
                     LogPostPackDensity(allUv2[m], allTris[m], allPositions[m], allShells[m], meshes[m].name + " [final]");
-                    double coverageM = ComputeUv2CoverageFraction(allUv2[m], allTris[m]);
-                    UvtLog.Info(UvtLog.Category.Repack,
-                        $"Atlas utilization mesh {m}: {coverageM * 100.0:F1}% of [0,1]² covered ({allShells[m].Count} shells)");
+                    LogAtlasUtilization($"Atlas utilization mesh {m}", $"'{meshes[m].name}'",
+                        ComputeUv2CoverageFraction(allUv2[m], allTris[m]), allShells[m].Count);
                 }
             }
             finally

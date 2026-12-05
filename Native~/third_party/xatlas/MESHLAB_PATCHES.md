@@ -74,3 +74,17 @@ tests and all 74 model requests match exactly, but measured native packing does
 not improve and Cafe overlap regresses. Keep the experiment OFF in normal
 builds; it requires `MESHLAB_COPY_PLUGINS=OFF`. Results and other library trials
 are documented in `Documentation~/INTEL_LIBRARY_BENCHMARKS.md`.
+
+## Chart placement beside a full, unlimited atlas
+
+Without a resolution limit (`maxResolution == 0`) upstream's random chart search
+draws positions in `[0, w] × [0, h]`, and past the used area only `x == w` or
+`y == h` can fit: one position in `w + 1` or `h + 1`. In a large, dense atlas all
+4096 attempts can miss; the pack loop then broke out with the position still at
+the origin and blitted the chart over the charts there (UV2 overlap, utilization
+past 100%). `findChartLocation` now places such a chart just right of or above
+the used area, whichever keeps the atlas smallest by the search's own metric
+(and turned only where charts may turn). A search that finds a place is
+unchanged, so captures that never hit this case replay bit for bit; ones that
+did now differ exactly where they overlapped. `tests/pack_overlap_test.cpp`
+packs equal squares, where the miss is near certain, and fails on any overlap.
