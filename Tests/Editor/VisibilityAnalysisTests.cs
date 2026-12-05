@@ -151,6 +151,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void SmallTriangleCentreNearAGridPlaceIsDroppedInEitherOrder()
+        {
+            // A large floor at 0 (a grid place at (1, 0, 1)) and a small triangle 0.5 m up in the same 2 m cell.
+            var vertices = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(3, 0, 0), new Vector3(0, 0, 3),
+                new Vector3(1.6f, .5f, 1.6f), new Vector3(1.8f, .5f, 1.6f), new Vector3(1.6f, .5f, 1.8f),
+            };
+
+            var floorFirst = VisibilityScene.GridOnTriangles(vertices, new[] { 0, 2, 1, 3, 5, 4 }, 2f, 1000);
+            var smallFirst = VisibilityScene.GridOnTriangles(vertices, new[] { 3, 5, 4, 0, 2, 1 }, 2f, 1000);
+
+            Assert.AreEqual(1, floorFirst.Length);
+            Assert.AreEqual(1, smallFirst.Length);
+            Assert.AreEqual(0f, smallFirst[0].y, 1e-4f);
+        }
+
+        [Test]
         public void GridOnTrianglesKeepsTwoFloorsOfOneCell()
         {
             var vertices = new[]

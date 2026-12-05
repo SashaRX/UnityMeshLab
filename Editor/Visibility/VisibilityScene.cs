@@ -191,15 +191,15 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (r is SkinnedMeshRenderer skinned)
                     {
-                        // The pose as it stands in the editor. useScale bakes the renderer's scale into the vertices, so the matrix
-                        // adds only position and rotation.
+                        // The pose as it stands in the editor. useScale: true compensates the renderer's scale (Unity 6: "the baked
+                        // Mesh is the same size as the original"), so the vertices are in the renderer's local space and the full
+                        // localToWorld matrix (parent scale and mirroring included) places them, as for a MeshRenderer.
                         if (baked == null) baked = new Mesh { hideFlags = HideFlags.HideAndDontSave };
                         skinned.BakeMesh(baked, true);
                         local = baked.vertices;
                         submeshes = new int[baked.subMeshCount][];
                         for (int s = 0; s < submeshes.Length; s++)
                             submeshes[s] = baked.GetTopology(s) == MeshTopology.Triangles ? baked.GetTriangles(s) : Array.Empty<int>();
-                        matrix = Matrix4x4.TRS(r.transform.position, r.transform.rotation, Vector3.one);
                     }
                     else
                     {
@@ -361,6 +361,7 @@ namespace SashaRX.UnityMeshLab
         internal static Vector3[] GridOnTriangles(Vector3[] vertices, int[] indices, float spacing, int limit)
         {
             var cells = new Dictionary<(int, int), List<Vector3>>();
+            var small = new List<int>();
             int count = 0;
             for (int i = 0; i + 2 < indices.Length; i += 3)
             {
@@ -376,8 +377,13 @@ namespace SashaRX.UnityMeshLab
                         any = true;
                         if (AddPlace(cells, (gx, gz), new Vector3(px, y, pz), FloorGap) && ++count > limit) return null;
                     }
-                if (any) continue;
-                var centre = (a + b + c) / 3f;
+                if (!any) small.Add(i);
+            }
+            // The centres of triangles smaller than a cell come after every grid place, so which is kept does not depend on
+            // the triangles' order: a centre within SmallTriangleGap of a place of its cell (a step, a kerb) is the same floor.
+            foreach (int i in small)
+            {
+                var centre = (vertices[indices[i]] + vertices[indices[i + 1]] + vertices[indices[i + 2]]) / 3f;
                 var key = (Mathf.FloorToInt(centre.x / spacing), Mathf.FloorToInt(centre.z / spacing));
                 if (AddPlace(cells, key, centre, SmallTriangleGap) && ++count > limit) return null;
             }
