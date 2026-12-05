@@ -21,8 +21,8 @@ namespace SashaRX.UnityMeshLab
     {
         // Metres between two places the player stands on (a grid over the NavMesh).
         public float viewpointSpacing = 3f;
-        // The eye over the NavMesh; a second height (crouch, a higher camera), 0 for none.
-        public float eyeHeight = 1.7f, secondEyeHeight;
+        // The standing eye over the NavMesh; a crouching eye; the standing eye raised by a jump. 0: no crouch, no jump.
+        public float eyeHeight = 1.7f, crouchEyeHeight = 1f, jumpHeight = .5f;
         // The furthest an eye sees, 0: no limit.
         public float maxDistance = 300f;
         // Points on each object's surface, spread by area.
