@@ -30,6 +30,9 @@ namespace SashaRX.UnityMeshLab
 
         GUIStyle checkStatusStyle;
 
+        // A GUI action run after the current event, so data changes between two events.
+        static void Later(EditorApplication.CallbackFunction call) => EditorApplication.delayCall += call;
+
         // ── Table ──
 
         void DrawMeshCheckTable()
@@ -73,11 +76,11 @@ namespace SashaRX.UnityMeshLab
                 if (show != shown)
                 {
                     var report = meshReport;
-                    EditorApplication.delayCall += () =>
+                    Later(() =>
                     {
                         if (meshReport != report) return;
                         SetShownCheck(show ? check : (MeshCheck?)null);
-                    };
+                    });
                 }
             }
 
@@ -91,11 +94,11 @@ namespace SashaRX.UnityMeshLab
                 // After this event: the row's data changes between two GUI events, never
                 // between the layout and the drawing of one.
                 var report = meshReport;
-                EditorApplication.delayCall += () =>
+                Later(() =>
                 {
                     if (meshReport != report) return;
                     RunMeshRow(check);
-                };
+                });
             }
             GUI.backgroundColor = bgc;
             EditorGUILayout.EndHorizontal();
@@ -270,7 +273,8 @@ namespace SashaRX.UnityMeshLab
                 CheckRow(check);
 
             UvtLog.Info($"[Cleanup] {RowName(check)}: {(HasIssues(check) ? StatusText(check) : "OK")}.");
-            if (shownCheck == check) RebuildShownShapes();
+            // The shown row is read again whichever row was fixed: a fix may change its meshes.
+            if (shownCheck != null) RebuildShownShapes();
             requestRepaint?.Invoke();
         }
 
