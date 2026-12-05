@@ -517,7 +517,9 @@ namespace SashaRX.UnityMeshLab
                 _cancel.ThrowIfCancellationRequested();
                 var positions = Positions(candidates).Concat(_rooms).Distinct().ToArray();
                 var occlusion = positions.Select(probe => new Vector4(Light(probe).sun, 1f, 1f, 1f)).ToArray();
-                var measurement = ProbeBakedPrediction.Measure(positions, Enumerable.Repeat(lit, positions.Length).ToArray(), occlusion, null, _tetrahedralize);
+                // These samples are our own sun rays, so channel 0 has a known source without baked-light metadata.
+                var measurement = ProbeBakedPrediction.Measure(positions, Enumerable.Repeat(lit, positions.Length).ToArray(), occlusion, null, _tetrahedralize,
+                    sunOcclusionChannel: 0);
                 ProbeBakedPrediction.Judge(measurement, null);
                 var gaps = ProbeBakedPrediction.Gaps(measurement, _settings.SunGapLength, (from, to) =>
                     {
