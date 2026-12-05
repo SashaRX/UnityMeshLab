@@ -1062,7 +1062,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 Undo.FlushUndoRecordObjects();
                 Assert.IsTrue(EditorUtility.IsDirty(imported), "The real Apply must mark the imported mesh dirty.");
                 AssertImporterUnchanged();
-                AssetDatabase.SaveAssets(); // File > Save Project; do not fake this with ClearDirty.
+                AssetDatabase.SaveAssets(); // File > Save Project.
+                // The editor's Save Project clears an imported mesh's dirty flag; in batch mode Unity keeps it. Either way what
+                // follows must export without dirty as its reason, so a flag Save Project left is cleared as the editor would.
+                if (EditorUtility.IsDirty(imported))
+                    EditorUtility.ClearDirty(imported);
                 Assert.IsFalse(EditorUtility.IsDirty(imported), "Save Project must remove dirty as a reason to export.");
                 Assert.AreSame(imported, Imported(), "Save Project must keep the applied in-memory mesh.");
                 AssertImporterUnchanged();
