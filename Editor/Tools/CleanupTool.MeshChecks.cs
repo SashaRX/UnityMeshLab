@@ -2,8 +2,8 @@
 // empty channels, degenerate faces, duplicate faces, unused vertices), each with its status
 // and its own button. A row is checked, fixed and checked again on its own: a fix reads only
 // the meshes of its row and re-runs only its row's check, so no full Scan is needed between
-// fixes. The rows a fix may have changed keep their numbers, marked out of date; their button
-// checks them again before it fixes. A row's Show button draws its problems on the model in
+// fixes. The rows a fix may have changed keep their numbers, marked out of date. Check only
+// reads a row; an explicit Fix rechecks a stale row before editing. Show draws its problems in
 // the 3D and UV previews.
 
 using System;
@@ -85,7 +85,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             // Fix when the row's last check found something this tool can fix; Check otherwise.
-            bool fix = checkedOnce && CanFix(check);
+            bool fix = OffersFix(check);
             var bgc = GUI.backgroundColor;
             GUI.backgroundColor = fix ? new Color(.4f, .8f, .4f) : new Color(.6f, .75f, .9f);
             if (GUILayout.Button(new GUIContent(fix ? "Fix" : "Check", fix ? FixTooltip(check) : "Check this row only."),
@@ -193,6 +193,10 @@ namespace SashaRX.UnityMeshLab
         // ── Row state ──
 
         CheckState StateOf(MeshCheck check) => meshReport?.states[(int)check] ?? CheckState.NotChecked;
+
+        // Capture this when drawing the button. A later check may find new issues, but that
+        // must not turn a click labelled Check into permission to edit the mesh.
+        bool OffersFix(MeshCheck check) => StateOf(check) != CheckState.NotChecked && CanFix(check);
 
         bool HasIssues(MeshCheck check)
         {
@@ -536,6 +540,21 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // Keep UV selection separate from drawing so mesh correspondence can be verified
+        // without a graphics context. Matching vertex counts alone do not imply matching indices.
+        bool TryGetShownUvs(UvCanvasView view, ShownShape shown, out Vector2[] uv)
+        {
+            uv = null;
+            var mesh = view.DisplayMesh(ctx, shown.entry);
+            if (mesh == null || mesh != shown.mesh || mesh.vertexCount != shown.shape.positions.Length) return false;
+            var raw = view.RdUvCached(mesh, ctx.PreviewUvChannel);
+            if (raw == null) return false;
+            var displayed = view.DisplayUvs(ctx, shown.entry, raw);
+            if (displayed == null || displayed.Length != shown.shape.positions.Length) return false;
+            uv = displayed;
+            return true;
+        }
+
         // The same problems on the UV canvas, at their UVs in the channel shown, where the
         // canvas draws the mesh they were read from (another mesh shown, such as a transfer
         // result, has other vertices and is left alone).
@@ -547,14 +566,9 @@ namespace SashaRX.UnityMeshLab
             {
                 var e = shown.entry;
                 if (!Previewed(e, isolated)) continue;
-                var mesh = view.DisplayMesh(ctx, e);
                 // Only the very mesh the shape was read from: another one (a repack or transfer
                 // result) can have as many vertices in another order.
-                if (mesh == null || mesh != shown.mesh || mesh.vertexCount != shown.shape.positions.Length) continue;
-                var raw = view.RdUvCached(mesh, ctx.PreviewUvChannel);
-                if (raw == null) continue;
-                var uv = view.DisplayUvs(ctx, e, raw);
-                if (uv == null || uv.Length != shown.shape.positions.Length) continue;
+                if (!TryGetShownUvs(view, shown, out var uv)) continue;
 
                 Vector3 P(int i) => new Vector3(cx + uv[i].x * sz, cy + (1f - uv[i].y) * sz, 0f);
 
