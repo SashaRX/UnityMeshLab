@@ -146,12 +146,51 @@ namespace SashaRX.UnityMeshLab
             if (unshown) shownFrom = NearestEyes(eyes, centre, radius, maxDistance, VerifyEyes);
             // Its glass or open door was not drawn: the eyes that see only that part are in no list, so it takes them all.
             if (target.seeThrough) shownFrom = null;
-            var order = new List<int>(Math.Min(shownFrom?.Length ?? eyes.Length, 4096));
+            long rays = 0;
+            float nearest = float.MaxValue;
+            result.seen = Cast(points, normals, eyes, shownFrom, centre, radius, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest);
+            // The kept eyes are a sample of those that showed it, and a view shows a back as well as a front: when none of
+            // them reaches a point, every eye is tried before it is called hidden (an eye behind every face casts no ray).
+            bool shown = seen != null && !unshown && shownFrom != null;
+            if (result.seen == 0 && shown)
+                result.seen = Cast(points, normals, eyes, null, centre, radius, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest);
+            Interlocked.Add(ref progress.rays, rays);
+            if (result.seen > 0) result.nearestSeen = nearest;
+            result.state = result.seen == 0 ? VisibilityState.Hidden
+                : result.Share < settings.mostlyHiddenShare ? VisibilityState.MostlyHidden : VisibilityState.Visible;
+            // A view showed a pixel of it that no point of it reached: a sliver shows.
+            // (Back faces are drawn too: with them not counting, a view showing only a back is no sight of it.)
+            // A view's corner reaches past the view distance: only a view from an eye in reach counts.
+            if (result.seen == 0 && shown && settings.backFaces
+                && InReach(target.bounds, eyes, shownFrom, maxDistance))
+                result.state = VisibilityState.MostlyHidden;
+            if (unshown && result.seen == 0) Interlocked.Increment(ref progress.byRender);
+            return result;
+        }
+
+        // How many points reach one of the eyes (all of them when which is null), the nearest first; the nearest sight kept.
+        static int Cast(Vector3[] points, Vector3[] normals, Vector3[] eyes, int[] which, Vector3 centre, float radius, float maxDistance,
+            bool backFaces, TriangleBvh bvh, CancellationToken cancel, ref long rays, ref float nearest)
+        {
+            var sorted = Nearest(eyes, which, centre, radius, maxDistance);
+            int seen = 0;
+            for (int s = 0; s < points.Length; s++)
+            {
+                if ((s & 7) == 0) cancel.ThrowIfCancellationRequested();
+                if (Sees(points[s], normals[s], eyes, sorted, maxDistance, backFaces, bvh, ref rays, ref nearest)) seen++;
+            }
+            return seen;
+        }
+
+        // The eyes in reach of the bounds' sphere, the nearest first.
+        static int[] Nearest(Vector3[] eyes, int[] which, Vector3 centre, float radius, float maxDistance)
+        {
+            int candidates = which?.Length ?? eyes.Length;
+            var order = new List<int>(Math.Min(candidates, 4096));
             var distance = new List<float>(order.Capacity);
-            int candidates = shownFrom?.Length ?? eyes.Length;
             for (int c = 0; c < candidates; c++)
             {
-                int e = shownFrom != null ? shownFrom[c] : c;
+                int e = which != null ? which[c] : c;
                 float d = Vector3.Distance(eyes[e], centre);
                 if (d - radius > maxDistance) continue;
                 order.Add(e);
@@ -160,43 +199,30 @@ namespace SashaRX.UnityMeshLab
             var keys = distance.ToArray();
             var sorted = order.ToArray();
             Array.Sort(keys, sorted);
+            return sorted;
+        }
 
-            long rays = 0;
-            float nearest = float.MaxValue;
-            for (int s = 0; s < points.Length; s++)
+        // Whether a straight line from the point reaches one of the eyes, in front of its face unless back faces count.
+        static bool Sees(Vector3 p, Vector3 n, Vector3[] eyes, int[] sorted, float maxDistance, bool backFaces, TriangleBvh bvh,
+            ref long rays, ref float nearest)
+        {
+            foreach (int e in sorted)
             {
-                if ((s & 7) == 0) cancel.ThrowIfCancellationRequested();
-                Vector3 p = points[s], n = normals[s];
-                foreach (int e in sorted)
-                {
-                    var toEye = eyes[e] - p;
-                    float length = toEye.magnitude;
-                    if (length > maxDistance || length < 1e-4f) continue;
-                    float facing = Vector3.Dot(n, toEye);
-                    if (facing <= 0f && !settings.backFaces) continue;
-                    var start = p + (facing >= 0f ? n : -n) * SurfaceOffset;
-                    var ray = eyes[e] - start;
-                    float reach = ray.magnitude;
-                    if (reach < 1e-4f) continue;
-                    rays++;
-                    if (bvh.Occluded(start, ray / reach, reach)) continue;
-                    result.seen++;
-                    nearest = Mathf.Min(nearest, length);
-                    break;
-                }
+                var toEye = eyes[e] - p;
+                float length = toEye.magnitude;
+                if (length > maxDistance || length < 1e-4f) continue;
+                float facing = Vector3.Dot(n, toEye);
+                if (facing <= 0f && !backFaces) continue;
+                var start = p + (facing >= 0f ? n : -n) * SurfaceOffset;
+                var ray = eyes[e] - start;
+                float reach = ray.magnitude;
+                if (reach < 1e-4f) continue;
+                rays++;
+                if (bvh.Occluded(start, ray / reach, reach)) continue;
+                nearest = Mathf.Min(nearest, length);
+                return true;
             }
-            Interlocked.Add(ref progress.rays, rays);
-            if (result.seen > 0) result.nearestSeen = nearest;
-            result.state = result.seen == 0 ? VisibilityState.Hidden
-                : result.Share < settings.mostlyHiddenShare ? VisibilityState.MostlyHidden : VisibilityState.Visible;
-            // A view showed a pixel of it that no point of it reached: a sliver shows.
-            // (Back faces are drawn too: with them not counting, a view showing only a back is no sight of it.)
-            // A view's corner reaches past the view distance: only a view from an eye in reach counts.
-            if (result.seen == 0 && seen != null && !unshown && shownFrom != null && settings.backFaces
-                && InReach(target.bounds, eyes, shownFrom, maxDistance))
-                result.state = VisibilityState.MostlyHidden;
-            if (unshown && result.seen == 0) Interlocked.Increment(ref progress.byRender);
-            return result;
+            return false;
         }
 
         static bool InReach(Bounds bounds, Vector3[] eyes, int[] which, float maxDistance)
