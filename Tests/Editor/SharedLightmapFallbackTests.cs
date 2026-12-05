@@ -338,6 +338,17 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, SharedLightmapFallback.CollapsedFaceCount(target, uv2));
         }
 
+        /// <summary>The report counts faces of collapsed shells as faces, and leaves the kind out when there are none.</summary>
+        [Test]
+        public void TheReportNamesCollapsedShellFacesOnlyWhenThereAreSome()
+        {
+            var some = new SharedLightmapFallback.Report {faces = 5, shells = 2, otherSide = 12, placed = 17, farthest = .1f};
+            StringAssert.Contains("17 of 17 face(s) (5 face(s) of 2 shell(s) collapsed to a point or a line, 12 on a LOD0 face", some.ToString());
+            var none = new SharedLightmapFallback.Report {otherSide = 20, placed = 20, farthest = .1f};
+            StringAssert.DoesNotContain("collapsed to a point or a line", none.ToString());
+            StringAssert.Contains("20 of 20 face(s) (20 on a LOD0 face that faces the other way)", none.ToString());
+        }
+
         /// <summary>A layout without a collapsed shell, or a collapsed shell without 3D area, is left alone.</summary>
         [Test]
         public void OnlyShellsWithAreaCollapsedInUv2AreReplaced()

@@ -1062,7 +1062,11 @@ namespace SashaRX.UnityMeshLab
                     // The plan reads renderer materials: previews (checker, AO, shells) must be off.
                     RestoreAllPreviews();
                     using var plan = FbxStructureWrite.Plan(sourceFbxPath, kv.Value, ctx.SourceLodIndex);
-                    if (!TryChooseNarrowExportPath(sourceFbxPath, FbxExportIntent.All, overwriteSource, out string outputFbxPath))
+                    // The time the overwrite dialog waits on the user is not the save's.
+                    clock.Stop();
+                    bool chosen = TryChooseNarrowExportPath(sourceFbxPath, FbxExportIntent.All, overwriteSource, out string outputFbxPath);
+                    clock.Start();
+                    if (!chosen)
                     {
                         MarkUnsaved(kv.Value);
                         continue;
@@ -1196,7 +1200,7 @@ namespace SashaRX.UnityMeshLab
             }
             finally { EndSourceSaves(); }
             if (rebuilds.Groups > 0) FinishHierarchyExports(rebuilds, overwriteSource, rebuilds.AllSucceeded);
-            UvtLog.Info($"[FBX Export] FBX document save: {okCount}/{fbxGroups.Count} file(s) written in {clock.Elapsed.TotalSeconds:F1} s.");
+            UvtLog.Info($"[FBX Export] FBX document save: {okCount}/{fbxGroups.Count} file(s) written in {clock.Elapsed.TotalSeconds:F1} s (the Overwrite dialog's wait not counted; a rebuild's dialogs are).");
         }
 
         // The import decides: a file whose points were joined before, or never apart, joins none
