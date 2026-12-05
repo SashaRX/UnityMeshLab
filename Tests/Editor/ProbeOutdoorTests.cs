@@ -534,6 +534,52 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(budget.SunGapsAdded, Is.EqualTo(0));
         }
 
+        // A shadow no pair fixes whole: the rounds' pairs stand RoundSpacing apart from the pairs of the rounds before, and the
+        // passes' crossings of the shadow SunGapSpacing apart; with both at 0 they stand closer and there are more of them.
+        [Test]
+        public void PairsOfLaterRoundsAndCrossingsOfTheShadowKeepTheirSpacing()
+        {
+            List<ProbeCandidate> RunWith(float roundSpacing, float gapSpacing, out ProbeOutdoorOptimizer optimizer)
+            {
+                var settings = new ProbeOutdoorSettings
+                {
+                    SunDirection = new Vector3(1f, 1f, 0f).normalized, MaxRounds = 6, PairsPerRound = 40, Prune = false,
+                    RoundSpacing = roundSpacing, SunGapSpacing = gapSpacing,
+                };
+                var scene = Ground(out int ground);
+                scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
+                scene.Box(new Vector3(8f, 0f, 26f), new Vector3(10f, 1.4f, 30f), ground);
+                var surface = Build(scene, settings: settings);
+                var geometry = scene.Build();
+                surface.MarkCover(geometry, settings, CancellationToken.None);
+                surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+                var start = settings.Copy();
+                start.EdgeSpacing = 0f;
+                var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out _);
+                optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
+                foreach (string _ in optimizer.Run(candidates)) { }
+                return candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
+            }
+            float Across(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;
+
+            var spaced = RunWith(1.5f, 1.5f, out var spacedOptimizer);
+            var loose = RunWith(0f, 0f, out var looseOptimizer);
+
+            // A crossing's pair stands SunGapSide either way of it: its middle is the crossing.
+            var crossings = spaced.Where(probe => probe.reason.StartsWith(ProbeOutdoorOptimizer.SunGapPrefix)).ToList();
+            Assume.That(spacedOptimizer.SunGapsAdded, Is.GreaterThan(0));
+            Assert.That(looseOptimizer.SunGapsAdded, Is.GreaterThan(spacedOptimizer.SunGapsAdded), "the spacing leaves crossings out");
+            Assert.That(loose.Count, Is.GreaterThan(spaced.Count));
+            var middles = new List<Vector3>();
+            for (int i = 0; i + 1 < crossings.Count; i++)
+                if (Mathf.Abs(Vector3.Distance(crossings[i].position, crossings[i + 1].position) - 2f * new ProbeOutdoorSettings().SunGapSide) < .05f)
+                    middles.Add((crossings[i].position + crossings[i + 1].position) * .5f);
+            for (int i = 0; i < middles.Count; i++)
+                for (int j = i + 1; j < middles.Count; j++)
+                    Assert.That(Across(middles[i], middles[j]) >= 1.5f - 1e-3f || Mathf.Abs(middles[i].y - middles[j].y) >= 2f,
+                        $"two crossings {Across(middles[i], middles[j]):0.00} m apart");
+        }
+
         // A budget smaller than the sparse start: the start is cut to it, the open ground's probes first, and nothing is added.
         [Test]
         public void TheBudgetHoldsAgainstTheStartToo()
