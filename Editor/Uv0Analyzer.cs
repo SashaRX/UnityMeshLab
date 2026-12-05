@@ -182,6 +182,27 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// The vertices a Weld in this mode would join, the kept one and the merged ones alike;
+        /// empty when there are none. Cleanup draws them on the model.
+        /// </summary>
+        internal static HashSet<int> WeldVertices(Mesh mesh, WeldMode mode)
+        {
+            var result = new HashSet<int>();
+            if (mesh == null || !mesh.isReadable) return result;
+            var verts = mesh.vertices;
+            var normals = mesh.normals;
+            var uv0 = mesh.uv ?? Array.Empty<Vector2>();
+            if (uv0.Length == 0 && mode == WeldMode.Strict) return result;
+            bool hasNormals = normals != null && normals.Length == mesh.vertexCount;
+            foreach (var kv in BuildWeldMap(verts, uv0, normals, hasNormals, new WeldChannels(mesh), mode))
+            {
+                result.Add(kv.Key);
+                result.Add(kv.Value);
+            }
+            return result;
+        }
+
+        /// <summary>
         /// Returns the set of vertex indices that participate in false seams
         /// (duplicate position+UV0+normal). Used by Prefab Builder problem preview.
         /// Returns null if no false seams found or mesh has no UV0.
