@@ -325,7 +325,9 @@ namespace SashaRX.UnityMeshLab
             if (triangles.Count == 0 && ProbeNavMeshCapture.Available)
             {
                 var rules = MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules();
-                var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, settings.eyeHeight) };
+                // The lowest pose the player takes: a passage only crouched through is walked too.
+                float pose = settings.crouchEyeHeight > .05f ? Mathf.Min(settings.eyeHeight, settings.crouchEyeHeight) : settings.eyeHeight;
+                var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, pose) };
                 foreach (var each in loaded)
                 {
                     // The judged objects and every solid collider of the scene: the ground under raised objects is in.
