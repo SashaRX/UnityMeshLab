@@ -1613,6 +1613,11 @@ namespace SashaRX.UnityMeshLab
         void DrawWeldMode()
         {
             var mode = (WeldMode)EditorGUILayout.EnumPopup(WeldModeLabel, WeldSettings.Mode);
+            SetWeldMode(mode);
+        }
+
+        void SetWeldMode(WeldMode mode)
+        {
             if (mode == WeldSettings.Mode) return;
             WeldSettings.Mode = mode;
             // Only the weld row reads the mode: it alone is checked again.
