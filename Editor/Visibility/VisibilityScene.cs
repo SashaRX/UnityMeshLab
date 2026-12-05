@@ -423,10 +423,13 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        /// <summary>What of a renderer, besides being on, bears on the view: its materials and shadow mode.</summary>
+        /// <summary>What of a renderer, besides being on, bears on the view: its materials, shadow mode and a skinned one's mesh.</summary>
         internal static string ViewSignature(Renderer renderer)
         {
             var parts = new List<string> { renderer.shadowCastingMode.ToString() };
+            // A skinned renderer holds its mesh itself (a MeshRenderer's is on its MeshFilter, another component's change).
+            if (renderer is SkinnedMeshRenderer skinned)
+                parts.Add(skinned.sharedMesh == null ? "mesh:0" : "mesh:" + skinned.sharedMesh.GetInstanceID());
             foreach (var material in renderer.sharedMaterials)
                 parts.Add(material == null ? "0" : material.GetInstanceID() + ":" + material.renderQueue);
             return string.Join("|", parts);
