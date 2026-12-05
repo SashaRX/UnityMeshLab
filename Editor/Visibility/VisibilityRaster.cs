@@ -157,9 +157,12 @@ namespace SashaRX.UnityMeshLab
                 for (int i = start + 1; i < start + count; i++) box.Encapsulate(centres[order[i]]);
                 var extent = box.size;
                 int axis = extent.x >= extent.y && extent.x >= extent.z ? 0 : extent.y >= extent.z ? 1 : 2;
+                // A slice of its own: Array.Sort's range indexes both arrays alike.
                 var keys = new float[count];
-                for (int i = 0; i < count; i++) keys[i] = centres[order[start + i]][axis];
-                Array.Sort(keys, order, start, count);
+                var slice = new int[count];
+                for (int i = 0; i < count; i++) { slice[i] = order[start + i]; keys[i] = centres[slice[i]][axis]; }
+                Array.Sort(keys, slice);
+                Array.Copy(slice, 0, order, start, count);
                 int half = count / 2;
                 Split(order, start, half, centres, ids, map);
                 Split(order, start + half, count - half, centres, ids, map);

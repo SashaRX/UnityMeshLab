@@ -139,12 +139,11 @@ namespace SashaRX.UnityMeshLab
             // The rendered views: an object they showed is tried only from the eyes that showed it; one they did not show is
             // hidden, unless they could have missed it (a part that does not block the view and so was not drawn, or too narrow
             // for their pixels from its nearest eye), which is tried from every eye.
+            // A view can still miss a part seen through a gap narrower than its pixels: such an object is checked by rays
+            // from its nearest eyes, which see a gap near it widest, never from all of them.
             int[] shownFrom = seen?.eyes[index];
-            if (seen != null && shownFrom == null && !target.seeThrough && !Narrow(target.bounds, eyes, maxDistance, seen.pixelAngle))
-            {
-                Interlocked.Increment(ref progress.byRender);
-                return result;
-            }
+            bool unshown = seen != null && shownFrom == null && !target.seeThrough && !Narrow(target.bounds, eyes, maxDistance, seen.pixelAngle);
+            if (unshown) shownFrom = NearestEyes(eyes, centre, radius, maxDistance, VerifyEyes);
             var order = new List<int>(Math.Min(shownFrom?.Length ?? eyes.Length, 4096));
             var distance = new List<float>(order.Capacity);
             int candidates = shownFrom?.Length ?? eyes.Length;
@@ -189,8 +188,55 @@ namespace SashaRX.UnityMeshLab
             result.state = result.seen == 0 ? VisibilityState.Hidden
                 : result.Share < settings.mostlyHiddenShare ? VisibilityState.MostlyHidden : VisibilityState.Visible;
             // A view showed a pixel of it that no point of it reached: a sliver shows.
-            if (result.seen == 0 && shownFrom != null && shownFrom.Length > 0) result.state = VisibilityState.MostlyHidden;
+            // (Back faces are drawn too: with them not counting, a view showing only a back is no sight of it.)
+            if (result.seen == 0 && seen != null && !unshown && shownFrom != null && shownFrom.Length > 0 && settings.backFaces)
+                result.state = VisibilityState.MostlyHidden;
+            if (unshown && result.seen == 0) Interlocked.Increment(ref progress.byRender);
             return result;
+        }
+
+        // The eyes an object no view showed is checked from.
+        const int VerifyEyes = 256;
+
+        // Up to count eyes in reach of the bounds' sphere, nearest first not needed (the caller sorts): a bounded max-heap.
+        static int[] NearestEyes(Vector3[] eyes, Vector3 centre, float radius, float maxDistance, int count)
+        {
+            var heap = new int[count];
+            var keys = new float[count];
+            int n = 0;
+            for (int e = 0; e < eyes.Length; e++)
+            {
+                float d = (eyes[e] - centre).sqrMagnitude;
+                float reach = maxDistance + radius;
+                if (maxDistance < float.MaxValue && d > reach * reach) continue;
+                if (n < count)
+                {
+                    int i = n++;
+                    heap[i] = e; keys[i] = d;
+                    while (i > 0) { int p = (i - 1) / 2; if (keys[p] >= keys[i]) break; Swap(heap, keys, p, i); i = p; }
+                }
+                else if (d < keys[0])
+                {
+                    heap[0] = e; keys[0] = d;
+                    int i = 0;
+                    while (true)
+                    {
+                        int l = i * 2 + 1, r = l + 1, top = i;
+                        if (l < n && keys[l] > keys[top]) top = l;
+                        if (r < n && keys[r] > keys[top]) top = r;
+                        if (top == i) break;
+                        Swap(heap, keys, top, i); i = top;
+                    }
+                }
+            }
+            Array.Resize(ref heap, n);
+            return heap;
+        }
+
+        static void Swap(int[] heap, float[] keys, int a, int b)
+        {
+            (heap[a], heap[b]) = (heap[b], heap[a]);
+            (keys[a], keys[b]) = (keys[b], keys[a]);
         }
 
         // Whether an object is narrower than ReliablePixels from its nearest eye in reach: its middle side (a pipe's width, a

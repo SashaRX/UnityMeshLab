@@ -260,7 +260,7 @@ namespace SashaRX.UnityMeshLab
             eyeLines = null;
             listDirty = true;
             Count();
-            string rendered = byRender > 0 ? $", {byRender} hidden by the rendered views alone" : "";
+            string rendered = byRender > 0 ? $", {byRender} shown in no rendered view, checked from their nearest eyes only" : "";
             string message = $"{results.Count} objects from {scene.ground.Length} places in {clock.Elapsed.TotalSeconds:0.0} s ({rays:N0} rays{rendered}): " +
                 $"{hiddenCount} never seen ({underCount} under the ground), {mostlyCount} mostly hidden.";
             UvtLog.Info("[Visibility] " + message);
@@ -366,8 +366,8 @@ namespace SashaRX.UnityMeshLab
                     using (new EditorGUI.IndentLevelScope())
                         s.doorWords = WordList(new GUIContent("Door words", "Comma separated, case ignored: \"door\" takes Door_01, Doors, DoorLeft, not Indoor."), s.doorWords);
                 s.render = EditorGUILayout.Toggle(new GUIContent("Render on the GPU",
-                    "Renders the six views of every eye on the GPU first, as occlusion-culling bakers do: an object no view shows is hidden " +
-                    "without a ray, and the others cast rays only to eyes that showed them. Much faster on large scenes. " +
+                    "Renders the six views of every eye on the GPU first, as occlusion-culling bakers do: an object no view shows is checked " +
+                    "by rays from its 256 nearest eyes only, and the others cast rays only to eyes that showed them. Much faster on large scenes. " +
                     "Off, or without compute shaders: rays alone."), s.render);
                 if (s.render)
                     using (new EditorGUI.IndentLevelScope())
