@@ -402,47 +402,50 @@ namespace SashaRX.UnityMeshLab
                 }
         }
 
-        // Where the player walks, read as the Light Probes tab reads it: Unity's baked NavMesh of the open scenes, else the A*
-        // Pathfinding Project's navmesh graphs of each loaded scene, else, per scene, a NavMesh built for the player from the
-        // colliders that stop them (Project Settings' probe scene rules: player layer, excluded objects) and dropped again,
-        // its pieces off the ground (roofs, wall tops) left out. False with the reason when none of them gives a triangle.
-        static bool ReadNavMesh(VisibilityScene scene, VisibilitySettings settings, Reader reader, out Vector3[] vertices, out int[] indices, out string error)
+        internal delegate List<ProbeTriangle> CaptureSceneNavMesh(Scene scene, out string source);
+
+        // CaptureLevel chooses a scene's A* graph in an additive setup, or Unity/A* for a single scene. A scene with neither
+        // builds its own walking, regardless of what another scene supplied. Visibility judges ALL open scenes, so it also
+        // keeps the global Unity NavMesh once: unlike a one-scene probe run it need not assign those triangles to a scene.
+        internal static bool ReadNavMesh(VisibilityScene scene, VisibilitySettings settings, out Vector3[] vertices, out int[] indices,
+            out string error, CaptureSceneNavMesh captureLevel = null, Func<Collider, bool> walls = null)
         {
             vertices = null;
             indices = null;
-            var triangles = ProbeNavMeshCapture.Capture(new Bounds(Vector3.zero, Vector3.one * 1e7f));
-            string source = "Unity's baked NavMesh";
-            var loaded = new List<Scene>();
-            for (int s = 0; s < SceneManager.sceneCount; s++)
-                if (SceneManager.GetSceneAt(s).isLoaded) loaded.Add(SceneManager.GetSceneAt(s));
-            if (triangles.Count == 0)
-                foreach (var each in loaded)
-                {
-                    var graphs = ProbeAstarCapture.Capture(each, out var graphSource);
-                    if (graphs.Count == 0) continue;
-                    triangles.AddRange(graphs);
-                    source = graphSource ?? "the A* Pathfinding Project's navmesh graphs";
-                }
-            if (triangles.Count == 0 && ProbeNavMeshCapture.Available)
+            captureLevel ??= ProbeNavMeshCapture.CaptureLevel;
+            var triangles = new List<ProbeTriangle>();
+            // Unity's baked NavMesh of every open scene, read once: an additive scene's own capture leaves it out.
+            var baked = new List<ProbeTriangle>();
+            if (SceneManager.sceneCount > 1)
             {
-                var rules = MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules();
-                // The lowest pose the player takes: a passage only crouched through is walked too.
-                float pose = settings.crouchEyeHeight > .05f ? Mathf.Min(settings.eyeHeight, settings.crouchEyeHeight) : settings.eyeHeight;
-                var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, pose) };
-                foreach (var each in loaded)
+                baked.AddRange(ProbeNavMeshCapture.Capture(new Bounds(Vector3.zero, Vector3.one * 1e7f)));
+                triangles.AddRange(baked);
+                if (triangles.Count > 0)
+                    scene.notes.Add("Places read from Unity's baked NavMesh of the open scenes.");
+            }
+
+            var rules = MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules();
+            // The lowest pose the player takes: a passage only crouched through is walked too.
+            float pose = settings.crouchEyeHeight > .05f ? Mathf.Min(settings.eyeHeight, settings.crouchEyeHeight) : settings.eyeHeight;
+            var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, pose) };
+            for (int s = 0; s < SceneManager.sceneCount; s++)
+            {
+                var each = SceneManager.GetSceneAt(s);
+                if (!each.isLoaded) continue;
+                var local = captureLevel(each, out var source);
+                // A scene whose region the baked NavMesh already covers keeps its authored bounds: no NavMesh is built from its
+                // colliders past where its own bake lets the player walk.
+                if (local.Count == 0 && ProbeNavMeshCapture.Available && !HasOwnBake(each)
+                    && NavigationRegion(scene, each, out var region) && !Covers(baked, region))
                 {
-                    // The judged objects and every solid collider of the scene: the ground under raised objects is in.
-                    var region = scene.targets[0].bounds;
-                    foreach (var target in scene.targets) region.Encapsulate(target.bounds);
-                    foreach (var root in each.GetRootGameObjects())
-                        foreach (var collider in root.GetComponentsInChildren<Collider>(false))
-                            if (collider.enabled && !collider.isTrigger) region.Encapsulate(collider.bounds);
-                    region.Expand(2f);
-                    triangles.AddRange(ProbeNavMeshCapture.KeepGround(
-                        ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), reader.Walls),
-                        walk.GroundShare, out _, walk.MaxRaisedFloor));
+                    local = ProbeNavMeshCapture.KeepGround(
+                        ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls),
+                        walk.GroundShare, out _, walk.MaxRaisedFloor);
+                    source = "a NavMesh built for the player from the colliders";
                 }
-                source = "a NavMesh built for the player from the colliders (no baked one in the open scenes)";
+                if (local.Count == 0) continue;
+                triangles.AddRange(local);
+                scene.notes.Add($"Places in {each.name} read from {source}.");
             }
             if (triangles.Count == 0 && !ProbeNavMeshCapture.Available)
             {
@@ -467,9 +470,80 @@ namespace SashaRX.UnityMeshLab
                 indices[t * 3 + 1] = t * 3 + 1;
                 indices[t * 3 + 2] = t * 3 + 2;
             }
-            scene.notes.Add($"Places read from {source}.");
             error = null;
             return true;
+        }
+
+        // Whether a triangle of the baked NavMesh reaches into the region: another scene's bake already walks there. A
+        // triangle's box is tested, not its centre, so a large triangle crossing the region's edge counts too.
+        static bool Covers(List<ProbeTriangle> baked, Bounds region)
+        {
+            foreach (var t in baked)
+            {
+                var box = new Bounds(t.a, Vector3.zero);
+                box.Encapsulate(t.b);
+                box.Encapsulate(t.c);
+                if (region.Intersects(box)) return true;
+            }
+            return false;
+        }
+
+        // Whether the scene carries a NavMesh bake of its own, wherever it lies and whatever the targets' layers: its
+        // Navigation window bake (the scene file's NavMeshSettings) or a NavMeshSurface with data. Such a scene is never
+        // given a NavMesh built from its colliders, which could add places its bake does not let the player reach.
+        static bool HasOwnBake(Scene scene)
+        {
+            foreach (var root in scene.GetRootGameObjects())
+                foreach (var behaviour in root.GetComponentsInChildren<Behaviour>(true))
+                {
+                    if (behaviour == null || behaviour.GetType().Name != "NavMeshSurface") continue;
+                    var data = behaviour.GetType().GetProperty("navMeshData")?.GetValue(behaviour) as UnityEngine.Object;
+                    if (data != null) return true;
+                }
+            return SceneFileBake(scene.path);
+        }
+
+        // A text scene's NavMeshSettings name its baked NavMeshData; {fileID: 0} is no bake. A binary or unsaved scene is
+        // read as having none, and the baked triangles' region check still applies to it.
+        static bool SceneFileBake(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) return false;
+            try
+            {
+                bool settings = false;
+                foreach (var line in System.IO.File.ReadLines(path))
+                {
+                    if (line.StartsWith("NavMeshSettings:", StringComparison.Ordinal)) settings = true;
+                    else if (line.StartsWith("--- ", StringComparison.Ordinal)) settings = false;
+                    else if (settings && line.TrimStart().StartsWith("m_NavMeshData:", StringComparison.Ordinal))
+                        return !line.Contains("fileID: 0}");
+                }
+            }
+            catch (System.IO.IOException) { return false; }
+            return false;
+        }
+
+        // Only this scene's targets and solid colliders set its build bounds. Colliders include the floor below a raised
+        // target, even if it has no renderer; another scene's distant targets must not enlarge this build or ground filter.
+        static bool NavigationRegion(VisibilityScene captured, Scene scene, out Bounds region)
+        {
+            region = default;
+            bool any = false;
+            foreach (var target in captured.targets)
+            {
+                if (target.gameObject == null || target.gameObject.scene != scene) continue;
+                if (any) region.Encapsulate(target.bounds);
+                else { region = target.bounds; any = true; }
+            }
+            foreach (var root in scene.GetRootGameObjects())
+                foreach (var collider in root.GetComponentsInChildren<Collider>(false))
+                {
+                    if (!collider.enabled || collider.isTrigger) continue;
+                    if (any) region.Encapsulate(collider.bounds);
+                    else { region = collider.bounds; any = true; }
+                }
+            if (any) region.Expand(2f);
+            return any;
         }
 
         static bool AnyHole(bool[,] solid, int z0, int z1, int x0, int x1)
@@ -484,7 +558,7 @@ namespace SashaRX.UnityMeshLab
         // giving its centre; the spacing is widened while there are more than the settings allow.
         static Vector3[] Viewpoints(VisibilitySettings settings, Reader reader, VisibilityScene scene, out string error)
         {
-            if (!ReadNavMesh(scene, settings, reader, out var vertices, out var indices, out error))
+            if (!ReadNavMesh(scene, settings, out var vertices, out var indices, out error, walls: reader.Walls))
                 return null;
             float spacing = Mathf.Max(.25f, settings.viewpointSpacing);
             for (int attempt = 0; attempt < 8; attempt++)
