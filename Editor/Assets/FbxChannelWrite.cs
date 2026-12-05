@@ -57,9 +57,14 @@ namespace SashaRX.UnityMeshLab
             {
                 if (released) return;
                 released = true;
-                tempFolderHolds--;
-                DropTempFolderIfEmpty();
+                ReleaseTempFolder();
             }
+        }
+
+        static void ReleaseTempFolder()
+        {
+            tempFolderHolds--;
+            DropTempFolderIfEmpty();
         }
 
         static IDisposable HoldTempFolder()
