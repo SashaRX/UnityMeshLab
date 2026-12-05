@@ -14,7 +14,8 @@ namespace SashaRX.UnityMeshLab
 {
     public sealed partial class LightProbesTool
     {
-        enum Step { Areas, Calculate, Draft, Bake, Groups }
+        // Calculate: the rooms. Open Space came last: the values are saved.
+        enum Step { Areas, Calculate, Draft, Bake, Groups, OpenSpace }
 
         static readonly string[] KindNames = { "Street", "Rooms", "Exclude" };
         static readonly string[] KindHelp =
@@ -84,6 +85,14 @@ namespace SashaRX.UnityMeshLab
             return only.Resolve(SceneManager.GetActiveScene());
         }
 
+        // The areas without their streets: the open space of everything outside the rooms.
+        ProbeAreaScope AreaScopeWithoutStreets()
+        {
+            var set = Areas();
+            var only = new ProbeAreaSet { scenePath = set.scenePath, areas = set.areas.Where(area => area.kind != ProbeAreaKind.Street).ToList() };
+            return only.Resolve(SceneManager.GetActiveScene());
+        }
+
         void AreasChanged()
         {
             areas.Save();
@@ -93,26 +102,14 @@ namespace SashaRX.UnityMeshLab
 
         // ── Steps ──
 
+        // A narrow tab: the steps as a row of tabs (a wide one has them in a column, LightProbesLayout).
         void DrawSteps()
         {
-            int areaCount = Areas().areas.Count(area => area.enabled);
-            int draftCount = draft != null ? draft.probes.Count : 0;
-            var labels = new[]
-            {
-                new GUIContent(areaCount > 0 ? $"1 Areas ({areaCount})" : "1 Areas", "What of the scene is a street, a group of rooms, or left out"),
-                new GUIContent(result != null ? $"2 Calculate ({result.Accepted.Count()})" : "2 Calculate", "Rooms, Open Space, the result and its problems, settings"),
-                new GUIContent(draftCount > 0 ? $"3 Draft ({draftCount})" : "3 Draft", "Edit the probes in the Scene view and write them to a LightProbeGroup"),
-                new GUIContent(dark != null ? $"4 After a Bake ({dark.Count})" : "4 After a Bake", "Find the probes that came out black after a bake"),
-                new GUIContent(groupInfos != null && groupsScene == SceneManager.GetActiveScene() ? $"Groups ({groupInfos.Count})" : "Groups",
-                    "Every LightProbeGroup of the scene: see them all, find two sets in one place, open one in the draft to edit it"),
-            };
-            int step = GUILayout.Toolbar(state.step, labels);
-            if (step != state.step)
-            {
-                state.step = step;
-                editArea = editBox = -1;
-                SceneView.RepaintAll();
-            }
+            var labels = StepOrder.Select(step => new GUIContent(StepTitle(step).Replace("  ", " "), StepHelp(step) + ": " + StepState(step))).ToArray();
+            int index = Array.IndexOf(StepOrder, (Step)state.step);
+            int picked = GUILayout.Toolbar(index, labels);
+            if (picked != index && picked >= 0)
+                SelectStep(StepOrder[picked]);
         }
 
         // ── Areas ──
@@ -186,7 +183,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 bool unfolded = unfoldedAreas.Contains(index);
-                bool fold = EditorGUILayout.Foldout(unfolded, GUIContent.none, true);
+                bool fold = EditorGUI.Foldout(GUILayoutUtility.GetRect(14f, EditorGUIUtility.singleLineHeight, GUILayout.Width(14f)), unfolded, GUIContent.none, true);
                 if (fold != unfolded)
                 {
                     if (fold) unfoldedAreas.Add(index); else unfoldedAreas.Remove(index);
