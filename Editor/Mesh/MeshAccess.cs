@@ -334,11 +334,15 @@ namespace SashaRX.UnityMeshLab
             dst.bounds = src.bounds;
         }
 
+        // The meshes whose skinless copy was already reported: a scan copies every mesh on
+        // every run, and the same warning each time hid the lines that were new.
+        static readonly HashSet<int> warnedUnskinnedCopies = new HashSet<int>();
+
         // The classic vertex getters log "Not allowed to access" and return EMPTY arrays
         // on a Read/Write-disabled import (the capture then finds no triangles at all);
         // MeshData is served by the engine regardless of the readable flag. Bone weights
         // and bind poses have no MeshData accessor, so a skinned Read/Write-disabled
-        // mesh copies without its skinning — said once per copy, since nothing here can
+        // mesh copies without its skinning — said once per mesh, since nothing here can
         // do better (skinned capture bakes through the renderer instead).
         static Mesh MakeReadableCopyFromMeshData(Mesh src, Mesh dst)
         {
@@ -348,7 +352,8 @@ namespace SashaRX.UnityMeshLab
                 var md = dataArray[0];
                 ValidateMeshData(src, md);
                 int count = md.vertexCount;
-                if (md.HasVertexAttribute(VertexAttribute.BlendWeight) || md.HasVertexAttribute(VertexAttribute.BlendIndices))
+                if ((md.HasVertexAttribute(VertexAttribute.BlendWeight) || md.HasVertexAttribute(VertexAttribute.BlendIndices))
+                    && warnedUnskinnedCopies.Add(src.GetInstanceID()))
                     UvtLog.Warn($"[MeshAccess] '{src.name}' is skinned and Read/Write-disabled: the readable copy carries no bone weights or bind poses. Enable Read/Write on its importer if the copy must stay skinned.");
                 dst.SetVertices(ReadVertices(md, count));
                 if (md.HasVertexAttribute(VertexAttribute.Normal)) dst.SetNormals(ReadVectors3(md, count));
