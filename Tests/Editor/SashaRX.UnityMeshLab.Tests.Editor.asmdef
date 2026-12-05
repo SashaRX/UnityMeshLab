@@ -23,6 +23,11 @@
   ],
   "versionDefines": [
     {
+      "name": "com.unity.modules.ai",
+      "expression": "",
+      "define": "MESHLAB_AI_MODULE"
+    },
+    {
       "name": "com.unity.formats.fbx",
       "expression": "",
       "define": "LIGHTMAP_UV_TOOL_FBX_EXPORTER"

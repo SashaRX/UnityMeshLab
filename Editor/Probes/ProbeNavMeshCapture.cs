@@ -106,19 +106,74 @@ namespace SashaRX.UnityMeshLab
             var data = NavMeshBuilder.BuildNavMeshData(settings, colliders, region, Vector3.zero, Quaternion.identity);
             if (data == null)
                 return new List<ProbeTriangle>();
-            var instance = NavMesh.AddNavMeshData(data);
+            return CaptureBuiltData(data, region, Capture);
+#else
+            return new List<ProbeTriangle>();
+#endif
+        }
+
+#if MESHLAB_AI_MODULE
+        // Owns the built data from this point, including if registering or reading it throws. Unity exposes only a global
+        // triangulation, so subtract the prior triangles before KeepGround can mistake another scene's NavMesh for ours.
+        // Both snapshots are synchronous on the main thread; existing data is never removed or registered again.
+        internal static List<ProbeTriangle> CaptureBuiltData(NavMeshData data, Bounds region, Func<Bounds, List<ProbeTriangle>> capture)
+        {
+            NavMeshDataInstance instance = default;
             try
             {
-                return Capture(region);
+                var existing = capture(region);
+                instance = NavMesh.AddNavMeshData(data);
+                return WithoutExisting(capture(region), existing);
             }
             finally
             {
                 instance.Remove();
                 UnityEngine.Object.DestroyImmediate(data);
             }
-#else
-            return new List<ProbeTriangle>();
+        }
 #endif
+
+        // A multiset difference: two data objects can contain identical triangles, and the built copy must survive. Match
+        // exact positions and area (Vector3.Equals, not its approximate ==), independent of vertex indices or winding.
+        internal static List<ProbeTriangle> WithoutExisting(List<ProbeTriangle> triangles, List<ProbeTriangle> existing)
+        {
+            if (existing.Count == 0) return triangles;
+            var counts = new Dictionary<(Vector3, Vector3, Vector3, int), int>();
+            foreach (var triangle in existing)
+            {
+                var key = TriangleKey(triangle);
+                counts.TryGetValue(key, out int count);
+                counts[key] = count + 1;
+            }
+            var result = new List<ProbeTriangle>();
+            foreach (var triangle in triangles)
+            {
+                var key = TriangleKey(triangle);
+                if (counts.TryGetValue(key, out int count) && count > 0)
+                    counts[key] = count - 1;
+                else
+                    result.Add(triangle);
+            }
+            return result;
+        }
+
+        static (Vector3, Vector3, Vector3, int) TriangleKey(ProbeTriangle triangle)
+        {
+            var a = triangle.a;
+            var b = triangle.b;
+            var c = triangle.c;
+            if (Compare(a, b) > 0) (a, b) = (b, a);
+            if (Compare(b, c) > 0) (b, c) = (c, b);
+            if (Compare(a, b) > 0) (a, b) = (b, a);
+            return (a, b, c, triangle.source);
+        }
+
+        static int Compare(Vector3 a, Vector3 b)
+        {
+            int x = a.x.CompareTo(b.x);
+            if (x != 0) return x;
+            int y = a.y.CompareTo(b.y);
+            return y != 0 ? y : a.z.CompareTo(b.z);
         }
 
 #if MESHLAB_AI_MODULE
@@ -264,11 +319,16 @@ namespace SashaRX.UnityMeshLab
 
         public static List<ProbeTriangle> Capture(Scene scene, out string source)
         {
-            source = null;
-            var result = new List<ProbeTriangle>();
             // AstarPath is global in A* 4 and 5; a version that puts it under Pathfinding is found too.
             var type = AppDomain.CurrentDomain.GetAssemblies()
                 .Select(assembly => assembly.GetType("AstarPath", false) ?? assembly.GetType("Pathfinding.AstarPath", false)).FirstOrDefault(found => found != null);
+            return Capture(scene, type, out source);
+        }
+
+        internal static List<ProbeTriangle> Capture(Scene scene, Type type, out string source)
+        {
+            source = null;
+            var result = new List<ProbeTriangle>();
             if (type == null)
                 return result;
             var astar = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren(type, false))
