@@ -491,17 +491,33 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // The mesh group the previews isolate, as they filter their meshes (UvToolHub,
+        // UvCanvasView); null when they show every mesh of the preview LOD.
+        string IsolatedGroupKey()
+        {
+            if (canvas == null || canvas.EntriesOverride != null || !ctx.RepackPerMesh || ctx.IsolatedMeshGroup < 0) return null;
+            var keys = ctx.BuildGroupKeys(ctx.PreviewLod);
+            return ctx.IsolatedMeshGroup < keys.Count ? keys[ctx.IsolatedMeshGroup] : null;
+        }
+
+        bool Previewed(MeshEntry e, string isolated)
+        {
+            if (e == null || !e.include || e.lodIndex != ctx.PreviewLod) return false;
+            return isolated == null || (e.meshGroupKey ?? (e.renderer != null ? e.renderer.name : null)) == isolated;
+        }
+
         public bool Get3DContent(List<MeshViewport3D.Item> items) => false;
 
         public void OnDraw3D(MeshViewport3D view)
         {
             if (shownShapes.Count == 0 || ctx == null || meshReport == null) return;
+            var isolated = IsolatedGroupKey();
             var lines = new List<Vector3>();
             var points = new List<Vector3>();
             foreach (var shown in shownShapes)
             {
                 var e = shown.entry;
-                if (e == null || !e.include || e.lodIndex != ctx.PreviewLod) continue;
+                if (!Previewed(e, isolated)) continue;
                 var p = shown.shape.positions;
                 lines.Clear(); points.Clear();
                 for (int t = 0; t + 2 < shown.shape.triangles.Count; t += 3)
@@ -527,10 +543,11 @@ namespace SashaRX.UnityMeshLab
         void DrawShownShapesUv(UvCanvasView view, float cx, float cy, float sz)
         {
             if (shownShapes.Count == 0 || ctx == null || meshReport == null) return;
+            var isolated = IsolatedGroupKey();
             foreach (var shown in shownShapes)
             {
                 var e = shown.entry;
-                if (e == null || !e.include || e.lodIndex != ctx.PreviewLod) continue;
+                if (!Previewed(e, isolated)) continue;
                 var mesh = view.DisplayMesh(ctx, e);
                 if (mesh == null || mesh.vertexCount != shown.shape.positions.Length) continue;
                 var raw = view.RdUvCached(mesh, ctx.PreviewUvChannel);
