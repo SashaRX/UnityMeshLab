@@ -251,7 +251,13 @@ namespace SashaRX.UnityMeshLab
                     int i = n++;
                     heap[i] = e;
                     keys[i] = d;
-                    while (i > 0) { int p = (i - 1) / 2; if (keys[p] >= keys[i]) break; Swap(heap, keys, p, i); i = p; }
+                    while (i > 0)
+                    {
+                        int p = (i - 1) / 2;
+                        if (keys[p] >= keys[i]) break;
+                        Swap(heap, keys, p, i);
+                        i = p;
+                    }
                 }
                 else if (d < keys[0])
                 {
@@ -264,7 +270,8 @@ namespace SashaRX.UnityMeshLab
                         if (l < n && keys[l] > keys[top]) top = l;
                         if (r < n && keys[r] > keys[top]) top = r;
                         if (top == i) break;
-                        Swap(heap, keys, top, i); i = top;
+                        Swap(heap, keys, top, i);
+                        i = top;
                     }
                 }
             }
