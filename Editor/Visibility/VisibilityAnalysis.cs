@@ -202,7 +202,7 @@ namespace SashaRX.UnityMeshLab
         static bool InReach(Bounds bounds, Vector3[] eyes, int[] which, float maxDistance)
         {
             foreach (int e in which)
-                if (maxDistance == float.MaxValue || bounds.SqrDistance(eyes[e]) <= maxDistance * maxDistance) return true;
+                if (maxDistance >= float.MaxValue || bounds.SqrDistance(eyes[e]) <= maxDistance * maxDistance) return true;
             return false;
         }
 
@@ -223,12 +223,14 @@ namespace SashaRX.UnityMeshLab
                 if (n < count)
                 {
                     int i = n++;
-                    heap[i] = e; keys[i] = d;
+                    heap[i] = e;
+                    keys[i] = d;
                     while (i > 0) { int p = (i - 1) / 2; if (keys[p] >= keys[i]) break; Swap(heap, keys, p, i); i = p; }
                 }
                 else if (d < keys[0])
                 {
-                    heap[0] = e; keys[0] = d;
+                    heap[0] = e;
+                    keys[0] = d;
                     int i = 0;
                     while (true)
                     {
