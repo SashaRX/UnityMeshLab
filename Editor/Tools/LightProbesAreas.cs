@@ -85,12 +85,13 @@ namespace SashaRX.UnityMeshLab
             return only.Resolve(SceneManager.GetActiveScene());
         }
 
-        // The areas without their streets: the open space of everything outside the rooms.
-        ProbeAreaScope AreaScopeWithoutStreets()
+        // The areas for the open space of everything outside the rooms: the streets keep their zones open ground but do not make the
+        // region.
+        ProbeAreaScope AreaScopeOutsideRooms()
         {
-            var set = Areas();
-            var only = new ProbeAreaSet { scenePath = set.scenePath, areas = set.areas.Where(area => area.kind != ProbeAreaKind.Street).ToList() };
-            return only.Resolve(SceneManager.GetActiveScene());
+            var scope = Areas().Resolve(SceneManager.GetActiveScene());
+            scope.StreetsMakeRegion = false;
+            return scope;
         }
 
         void AreasChanged()

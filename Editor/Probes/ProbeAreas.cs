@@ -229,6 +229,10 @@ namespace SashaRX.UnityMeshLab
 
         public bool HasStreets => Streets.Count > 0 || StreetBoxes.Count > 0;
 
+        // Whether an open space's region is the streets (ProbeOutdoorScope). Off: the region is everything outside the rooms, and
+        // the streets still make their zones open ground, not rooms.
+        public bool StreetsMakeRegion { get; set; } = true;
+
         public HashSet<Transform> Of(ProbeAreaKind kind) => kind == ProbeAreaKind.Street ? Streets : kind == ProbeAreaKind.Rooms ? Rooms : Excluded;
 
         public bool InStreet(Transform transform) => Within(transform, Streets);

@@ -392,10 +392,10 @@ namespace SashaRX.UnityMeshLab
                 SetStatus($"The street area \"{Areas().areas[street].name}\" picks no object and has no box: nothing to calculate.", true);
                 return;
             }
-            // The ground the step chose: the streets, everything outside the rooms (the streets left out), or the selection.
+            // The ground the step chose: the streets, everything outside the rooms (the streets still open ground), or the selection.
             var ground = EffectiveScope();
             var rules = street >= 0 ? ProjectRules.WithAreas(streetScope)
-                : ground == OutdoorScope.OutsideRooms && AreaScope().HasStreets ? ProjectRules.WithAreas(AreaScopeWithoutStreets()) : Rules;
+                : ground == OutdoorScope.OutsideRooms && AreaScope().HasStreets ? ProjectRules.WithAreas(AreaScopeOutsideRooms()) : Rules;
             var within = street < 0 && ground == OutdoorScope.Selection ? Selection.transforms.Where(transform => transform.gameObject.scene == scene)
                 : Enumerable.Empty<Transform>();
             // The rooms' probes of the draft join the open space's in the check, as Unity will join them.

@@ -116,6 +116,32 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(rules.Areas, "The project's rules are not changed");
         }
 
+        // Everything outside the rooms: the region takes the ground off the streets too, and a zone on a street stays open ground.
+        [Test]
+        public void OutsideTheRoomsKeepsAStreetsZoneOpenGround()
+        {
+            var yard = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            yard.name = "Area_YardAreaTest";
+            yard.transform.position = new Vector3(5200f, 0f, 5000f);
+            yard.transform.localScale = new Vector3(20f, 1f, 20f);
+            var road = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            road.name = "Road_AreaTest";
+            road.transform.position = new Vector3(5260f, 0f, 5000f);
+            road.transform.localScale = new Vector3(20f, 1f, 20f);
+            Physics.SyncTransforms();
+            var areas = new ProbeAreaScope();
+            areas.Streets.Add(yard.transform);
+
+            var streets = ProbeOutdoorScope.Read(yard.scene, new ProbeSceneRules().WithAreas(areas), null, new ProbeOutdoorSettings());
+            Assert.Less(streets.Region.max.x, 5250f, "The streets alone");
+
+            areas.StreetsMakeRegion = false;
+            var outside = ProbeOutdoorScope.Read(yard.scene, new ProbeSceneRules().WithAreas(areas), null, new ProbeOutdoorSettings());
+            Assert.Greater(outside.Region.max.x, 5265f, "The road off the streets is taken in");
+            Assert.LessOrEqual(outside.Region.min.x, 5191f, "So is the yard");
+            CollectionAssert.DoesNotContain(outside.InteriorNames, yard.name, "The street's zone is no room");
+        }
+
         // A street box over ground that an Exclude area also takes: the error says that the exclusion took it.
         [Test]
         public void StreetGroundAnExcludeAreaTakesNamesTheExclusion()

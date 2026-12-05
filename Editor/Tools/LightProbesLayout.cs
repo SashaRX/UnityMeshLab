@@ -358,8 +358,9 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUI.DisabledScope(!enabled))
             {
-                bool on = GUILayout.Toggle(current == scope, new GUIContent(label, tooltip), style, GUILayout.MinWidth(150f));
-                if (on && current != scope)
+                // Any click keeps the choice, the one shown by default too: adding a street later does not change it.
+                bool shown = current == scope;
+                if (GUILayout.Toggle(shown, new GUIContent(label, tooltip), style, GUILayout.MinWidth(150f)) != shown)
                     state.outdoorScope = (int)scope;
             }
         }
