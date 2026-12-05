@@ -255,6 +255,18 @@ namespace SashaRX.UnityMeshLab
             return x < 0 || z < 0 || x >= SizeX || z >= SizeZ ? -1 : z * SizeX + x;
         }
 
+        // The span of the point's column the point stands in (its floor under it, its ceiling over it); -1 when it is in none.
+        public int SpanHolding(Vector3 point)
+        {
+            int column = ColumnAt(point);
+            if (column < 0)
+                return -1;
+            for (int i = Start[column]; i < Start[column + 1]; i++)
+                if (Spans[i].floor <= point.y && point.y < Spans[i].ceiling)
+                    return i;
+            return -1;
+        }
+
         // The span of the point's column whose floor is nearest to the point's height.
         public int SpanAt(Vector3 point, float reach)
         {

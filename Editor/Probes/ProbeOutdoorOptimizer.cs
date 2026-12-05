@@ -1201,8 +1201,16 @@ namespace SashaRX.UnityMeshLab
         private static Vector2Int Cell(Vector3 point, float size) =>
             new Vector2Int(Mathf.FloorToInt(point.x / size), Mathf.FloorToInt(point.z / size));
 
-        // A pair of an earlier round within RoundSpacing across and LevelGap up or down.
-        private bool NearRoundPair(Vector3 point) => NearKept(_roundPairs, point, _settings.RoundSpacing);
+        // A pair of an earlier round within RoundSpacing across, on the same floor (LevelGap up or down): the floors of the
+        // places the probes stand over, not the probes' own heights (a lower storey's high probe is near the next storey's low one).
+        private bool NearRoundPair(Vector3 point) => NearKept(_roundPairs, RoundSite(point), _settings.RoundSpacing);
+
+        // A point as the round spacing compares it: at the floor of the place it stands in, or as it is outside every place.
+        private Vector3 RoundSite(Vector3 point)
+        {
+            int span = _surface != null ? _surface.SpanHolding(point) : -1;
+            return span < 0 ? point : new Vector3(point.x, _surface.Spans[span].floor, point.z);
+        }
 
         // kept: points by cell of spacing.
         private static void Keep(Dictionary<Vector2Int, List<Vector3>> kept, Vector3 point, float spacing)
@@ -1252,22 +1260,26 @@ namespace SashaRX.UnityMeshLab
             var cause = new Dictionary<int, string>();
             foreach (var place in failing)
             {
+                // Light from behind a wall or a slab leads: the support on the place's side goes first, however close an earlier
+                // round's pair stands (that pair did not stop the light through the slab).
+                if (_settings.Corners && place.inside && place.leak / _settings.LeakTolerance >= place.score - 1e-4f && Support(place, out int support))
+                {
+                    SetCause(cause, support, Cause(place) + ProbeOutdoorPlacement.SupportMark);
+                    wanted.Add((support, false, place.score));
+                    continue;
+                }
                 // Beside a pair an earlier round put: it was the help a probe there could give (outside the probes, no pair
                 // stood there: such a place still gets one).
                 if (place.inside && NearRoundPair(place.position))
                     continue;
-                cause[place.span] = Cause(place);
+                SetCause(cause, place.span, Cause(place));
                 bool sunLeads = place.inside && place.sunError / _settings.SunTolerance >= place.score - 1e-4f;
                 if (sunLeads && _settings.SunEdgeReach > 0f && SunEdge(place.span, out int lit, out int shaded))
                 {
-                    cause[lit] = cause[shaded] = cause[place.span];
+                    SetCause(cause, lit, cause[place.span]);
+                    SetCause(cause, shaded, cause[place.span]);
                     wanted.Add((lit, false, place.score));
                     wanted.Add((shaded, false, place.score));
-                }
-                else if (_settings.Corners && place.inside && place.leak / _settings.LeakTolerance >= place.score - 1e-4f && Support(place, out int support))
-                {
-                    cause[support] = cause[place.span] + ProbeOutdoorPlacement.SupportMark;
-                    wanted.Add((support, false, place.score));
                 }
                 else
                     wanted.Add((place.span, !place.inside, place.score));
@@ -1282,8 +1294,9 @@ namespace SashaRX.UnityMeshLab
             foreach (var probe in ProbeOutdoorPlacement.Repair(_surface, _geometry, _settings, wanted, _cancel,
                 span => cause.TryGetValue(span, out string reason) ? reason : null, point => existing.Near(point) || _takenBack.Near(point)))
             {
+                // A support against light through a wall is not held off by the round spacing (it is pinned, as a support is).
                 if (probe.status == ProbeCandidateStatus.Accepted && (added >= budget || existing.Near(probe.position) || _takenBack.Near(probe.position)
-                    || NearRoundPair(probe.position)))
+                    || (NearRoundPair(probe.position) && !probe.reason.Contains(ProbeOutdoorPlacement.SupportMark))))
                     continue;
                 candidates.Add(probe);
                 if (probe.status != ProbeCandidateStatus.Accepted)
@@ -1294,8 +1307,16 @@ namespace SashaRX.UnityMeshLab
             }
             // Kept for the rounds after this one (a pair's high probe is not held off by its low one).
             foreach (var point in round)
-                Keep(_roundPairs, point, _settings.RoundSpacing);
+                Keep(_roundPairs, RoundSite(point), _settings.RoundSpacing);
             return added + nearUsers;
+        }
+
+        // A span's reason; a support's mark, once given, stays (a later place's own reason does not take its pin away).
+        private static void SetCause(Dictionary<int, string> cause, int span, string reason)
+        {
+            if (cause.TryGetValue(span, out string was) && was.Contains(ProbeOutdoorPlacement.SupportMark) && !reason.Contains(ProbeOutdoorPlacement.SupportMark))
+                return;
+            cause[span] = reason;
         }
 
         // A probe by each object lit by the probes that is outside them: the first free place a little past it, away from the
