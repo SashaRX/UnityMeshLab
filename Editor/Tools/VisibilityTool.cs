@@ -1,0 +1,574 @@
+// VisibilityTool.cs — the Visibility tab: which objects of the open scenes the player never sees from anywhere they can
+// stand. The places come from the baked NavMesh, the eyes over them; each object (a LODGroup, or a renderer) is judged as a
+// whole by points on its surface and straight lines to the eyes (VisibilityAnalysis), on a worker so the editor stays
+// usable. The list selects, frames and turns off the hidden ones (their renderers, with Undo; colliders stay); the Scene
+// view boxes them. Nothing in the scene changes until a renderer is turned off by hand.
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    [MeshLabTool("visibility", MeshLabLibraries.Geometry)]
+    public sealed class VisibilityTool : IUvTool, IUvToolFullWindow, IUvToolWindowPreferences
+    {
+        const string PreferencesSection = "Visibility";
+        const float RowHeight = 20f;
+        const int SceneBoxLimit = 4000;
+
+        static readonly Color HiddenColor = new Color(1f, .3f, .25f), MostlyColor = new Color(1f, .65f, .15f), VisibleColor = new Color(.4f, .85f, .45f);
+
+        [Serializable]
+        sealed class State
+        {
+            public VisibilitySettings settings = new VisibilitySettings();
+            public bool showSettings = true, showHidden = true, showMostly = true, showVisible;
+            public bool showInScene = true, showEyes;
+            public string filter = "";
+        }
+
+        readonly State state = MeshLabWindowPreferences.Load<State>(PreferencesSection);
+
+        // The run in flight.
+        Task<List<VisibilityResult>> task;
+        CancellationTokenSource cancel;
+        VisibilityProgress progress;
+        VisibilityScene running;
+        VisibilitySettings runSettings;
+        readonly Stopwatch clock = new Stopwatch();
+        bool reloadLocked, active;
+        // The result no longer describes the scene (a change since its capture): it lists, but turns nothing off.
+        bool stale;
+        // Renderers the tab turned on or off, with what else of theirs bears on the view (materials, shadow mode) as it was:
+        // a change of theirs that leaves that alone is the tab's own toggle or its Undo and does not make the result stale.
+        readonly Dictionary<int, string> ownToggles = new Dictionary<int, string>();
+        double lastRepaint;
+
+        // The last result.
+        List<VisibilityResult> results;
+        VisibilityScene resultScene;
+        VisibilitySettings resultSettings;
+        Vector3[] eyeLines;
+        readonly List<VisibilityResult> listed = new List<VisibilityResult>();
+        bool listDirty = true;
+        int hiddenCount, mostlyCount, visibleCount, underCount;
+        string status = "";
+        bool statusIsError;
+        Vector2 scroll;
+        float listViewHeight = 300f;
+
+        public string ToolName => "Visibility";
+        public string ToolId => "visibility";
+        public int ToolOrder => 65;
+        public Action RequestRepaint { get; set; }
+
+        public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
+        {
+            active = true;
+            SceneChanges(OnSceneChanged, true);
+            SceneView.RepaintAll();
+        }
+
+        // A run does not outlive the tab: it holds script reloads off and nothing would show its progress. Cancel only asks;
+        // Poll ends the run (and lets reloads go) once the worker has actually stopped.
+        public void OnDeactivate()
+        {
+            active = false;
+            if (task != null) Cancel();
+            SceneChanges(OnSceneChanged, false);
+            // Changes while the tab is away are not watched: a result kept over that is stale.
+            if (results != null) stale = true;
+            SaveWindowPreferences();
+            SceneView.RepaintAll();
+        }
+
+        public void SaveWindowPreferences() => MeshLabWindowPreferences.Save(PreferencesSection, state);
+        public void OnRefresh() { /* The tab works on the open scenes, not on the LODGroup context. */ }
+        public void OnDrawSidebar() { /* Controls occupy the full window body. */ }
+        public void OnDrawToolbarExtra() { /* No mesh canvas toolbar. */ }
+        public void OnDrawStatusBar() { /* The status line is part of the tab. */ }
+        public void OnDrawCanvasOverlay(UvCanvasView canvas, float cx, float cy, float sz) { /* No mesh canvas. */ }
+        public IEnumerable<UvCanvasView.FillModeEntry> GetFillModes() => Array.Empty<UvCanvasView.FillModeEntry>();
+
+        // ── Run ──
+
+        void Start()
+        {
+            if (!active || task != null) return;
+            runSettings = state.settings.Clone();
+            VisibilityScene scene;
+            string error;
+            try
+            {
+                EditorUtility.DisplayProgressBar("Visibility", "Reading the open scenes", 0f);
+                scene = VisibilityScene.Capture(runSettings, out error);
+            }
+            catch (Exception ex)
+            {
+                scene = null;
+                error = ex.Message;
+                UvtLog.Error("[Visibility] " + ex);
+            }
+            finally { EditorUtility.ClearProgressBar(); }
+            if (scene == null)
+            {
+                SetStatus(error, true);
+                return;
+            }
+
+            running = scene;
+            runStale = false;
+            ownToggles.Clear();
+            progress = new VisibilityProgress();
+            cancel = new CancellationTokenSource();
+            var token = cancel.Token;
+            var settings = runSettings;
+            var progressNow = progress;
+            EditorApplication.LockReloadAssemblies();
+            reloadLocked = true;
+            clock.Restart();
+            task = Task.Run(() => VisibilityAnalysis.Run(scene, settings, progressNow, token), token);
+            Updates(Poll, true);
+            SetStatus($"{scene.targets.Count} objects, {scene.ground.Length} places on the NavMesh, {scene.occluders.Length / 3:N0} blocking triangles.", false);
+        }
+
+        void Cancel()
+        {
+            cancel?.Cancel();
+            SetStatus("Cancelling…", false);
+        }
+
+        // A change during the run: the result it gives is stale from the start.
+        bool runStale;
+
+        void OnSceneChanged(ref ObjectChangeEventStream stream)
+        {
+            if (task == null && (results == null || stale)) return;
+            if (!VisibilityScene.Outdated(ref stream, ownToggles)) return;
+            // The result shown goes stale either way; a run in flight gives a stale one too.
+            if (results != null) stale = true;
+            if (task != null) runStale = true;
+            RequestRepaint?.Invoke();
+        }
+
+        static void SceneChanges(ObjectChangeEvents.ObjectChangeEventsHandler handler, bool on)
+        {
+            ObjectChangeEvents.changesPublished -= handler;
+            if (on) ObjectChangeEvents.changesPublished += handler;
+        }
+
+        void Poll()
+        {
+            if (task == null) { Updates(Poll, false); return; }
+            if (!task.IsCompleted)
+            {
+                double now = EditorApplication.timeSinceStartup;
+                if (now - lastRepaint > .2) { lastRepaint = now; RequestRepaint?.Invoke(); }
+                return;
+            }
+            var finished = task;
+            var scene = running;
+            long rays = progress.rays;
+            EndRun();
+            if (finished.IsCanceled) { SetStatus("Cancelled.", false); return; }
+            if (finished.IsFaulted)
+            {
+                var ex = finished.Exception?.GetBaseException();
+                if (ex is OperationCanceledException) { SetStatus("Cancelled.", false); return; }
+                UvtLog.Error("[Visibility] " + ex);
+                SetStatus("The calculation failed: " + ex?.Message, true);
+                return;
+            }
+            results = finished.Result;
+            stale = runStale || !active;
+            resultScene = scene;
+            resultSettings = runSettings;
+            eyeLines = null;
+            listDirty = true;
+            Count();
+            string message = $"{results.Count} objects from {scene.ground.Length} places in {clock.Elapsed.TotalSeconds:0.0} s ({rays:N0} rays): " +
+                $"{hiddenCount} never seen ({underCount} under the ground), {mostlyCount} mostly hidden.";
+            UvtLog.Info("[Visibility] " + message);
+            SetStatus(message, false);
+            SceneView.RepaintAll();
+        }
+
+        void EndRun()
+        {
+            Updates(Poll, false);
+            if (reloadLocked) { EditorApplication.UnlockReloadAssemblies(); reloadLocked = false; }
+            cancel?.Dispose();
+            cancel = null;
+            task = null;
+            running = null;
+            clock.Stop();
+            RequestRepaint?.Invoke();
+        }
+
+        // The editor's update and delayed calls are static: the tab joins and leaves them here, never twice.
+        static void Updates(EditorApplication.CallbackFunction step, bool on)
+        {
+            EditorApplication.update -= step;
+            if (on) EditorApplication.update += step;
+        }
+
+        static void Later(EditorApplication.CallbackFunction call) => EditorApplication.delayCall += call;
+
+        void SetStatus(string text, bool error)
+        {
+            status = text ?? "";
+            statusIsError = error;
+            RequestRepaint?.Invoke();
+        }
+
+        void Count()
+        {
+            hiddenCount = mostlyCount = visibleCount = underCount = 0;
+            if (results == null) return;
+            foreach (var r in results)
+            {
+                if (r.state == VisibilityState.Hidden) { hiddenCount++; if (r.underGround) underCount++; }
+                else if (r.state == VisibilityState.MostlyHidden) mostlyCount++;
+                else visibleCount++;
+            }
+        }
+
+        // ── Window ──
+
+        public void OnDrawWindowContent()
+        {
+            EditorGUILayout.HelpBox(
+                "Finds the objects the player never sees: eyes stand over the baked NavMesh, and each object (a LODGroup or a renderer) " +
+                "is seen when a straight line from a point on its surface reaches an eye. Transparent and cutout materials do not block the view " +
+                "by default, so a mistake leans to \"visible\". Nothing changes in the scene until you turn renderers off below (with Undo).",
+                MessageType.None);
+            DrawSettings();
+            EditorGUILayout.Space(4);
+            DrawRun();
+            if (results != null)
+            {
+                EditorGUILayout.Space(4);
+                DrawResults();
+            }
+        }
+
+        void DrawSettings()
+        {
+            state.showSettings = EditorGUILayout.Foldout(state.showSettings, "Settings", true);
+            if (!state.showSettings) return;
+            var s = state.settings;
+            using (new EditorGUI.DisabledScope(task != null))
+            using (new EditorGUI.IndentLevelScope())
+            {
+                s.viewpointSpacing = Mathf.Max(.25f, EditorGUILayout.FloatField(new GUIContent("Place spacing, m",
+                    "Metres between two places the player stands on, a grid over the NavMesh. Smaller finds more, slower."), s.viewpointSpacing));
+                s.eyeHeight = Mathf.Max(.05f, EditorGUILayout.FloatField(new GUIContent("Eye height, m", "Over the NavMesh; lowered under a ceiling."), s.eyeHeight));
+                s.secondEyeHeight = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Second eye height, m",
+                    "Another eye over each place (crouch, a higher third-person camera). 0: none."), s.secondEyeHeight));
+                s.maxDistance = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Max view distance, m", "0: no limit."), s.maxDistance));
+                s.samplesPerObject = Mathf.Clamp(EditorGUILayout.IntField(new GUIContent("Points per object",
+                    "Points spread over each object's surface by area. More catches a small visible corner of a large object."), s.samplesPerObject), 1, 512);
+                s.mostlyHiddenShare = EditorGUILayout.Slider(new GUIContent("Mostly hidden under, %",
+                    "An object seen at fewer of its points than this is listed as mostly hidden."), s.mostlyHiddenShare * 100f, 0f, 100f) / 100f;
+                s.layers = LayerMaskField(new GUIContent("Layers", "Objects on these layers are judged and block the view."), s.layers);
+                s.staticOnly = EditorGUILayout.Toggle(new GUIContent("Static only", "Only objects with a static flag."), s.staticOnly);
+                s.backFaces = EditorGUILayout.Toggle(new GUIContent("Back faces count",
+                    "A face seen from behind counts as seen (double-sided materials, foliage cards)."), s.backFaces);
+                s.cutoutOccludes = EditorGUILayout.Toggle(new GUIContent("Cutout blocks the view",
+                    "Alpha-cutout materials (foliage, fences) block lines of sight. Transparent ones never do."), s.cutoutOccludes);
+                s.terrainOccludes = EditorGUILayout.Toggle(new GUIContent("Terrain blocks the view", "The terrains' heightmaps, at most 512 quads a side."), s.terrainOccludes);
+                s.maxViewpoints = Mathf.Max(100, EditorGUILayout.IntField(new GUIContent("Place limit",
+                    "More places than this and the spacing is widened until they fit."), s.maxViewpoints));
+            }
+        }
+
+        static int LayerMaskField(GUIContent label, int mask)
+        {
+            var names = UnityEditorInternal.InternalEditorUtility.layers;
+            int compact = 0;
+            for (int i = 0; i < names.Length; i++)
+                if ((mask & (1 << LayerMask.NameToLayer(names[i]))) != 0) compact |= 1 << i;
+            compact = EditorGUILayout.MaskField(label, compact, names);
+            if (compact == -1) return ~0;
+            int result = 0;
+            for (int i = 0; i < names.Length; i++)
+                if ((compact & (1 << i)) != 0) result |= 1 << LayerMask.NameToLayer(names[i]);
+            return result;
+        }
+
+        void DrawRun()
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (task == null)
+                {
+                    if (GUILayout.Button("Calculate", GUILayout.Height(24)))
+                        Later(Start);
+                }
+                else
+                {
+                    var rect = GUILayoutUtility.GetRect(100f, 24f, GUILayout.ExpandWidth(true));
+                    EditorGUI.ProgressBar(rect, progress.Fraction, $"{progress.stage}  {progress.done}/{progress.total}  {progress.rays:N0} rays");
+                    if (GUILayout.Button("Cancel", GUILayout.Width(80), GUILayout.Height(24)))
+                        Cancel();
+                }
+            }
+            if (!string.IsNullOrEmpty(status))
+                EditorGUILayout.HelpBox(status, statusIsError ? MessageType.Error : MessageType.Info);
+            if (task == null && resultScene != null)
+                foreach (var note in resultScene.notes)
+                    EditorGUILayout.HelpBox(note, MessageType.Warning);
+            if (task == null && results != null && stale)
+                EditorGUILayout.HelpBox("The scene changed since this result was calculated: it is listed as it was, and turning renderers off waits for Calculate.",
+                    MessageType.Warning);
+        }
+
+        void DrawResults()
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                bool changed = false;
+                changed |= Toggle(ref state.showHidden, $"Never seen ({hiddenCount})", HiddenColor);
+                changed |= Toggle(ref state.showMostly, $"Mostly hidden ({mostlyCount})", MostlyColor);
+                changed |= Toggle(ref state.showVisible, $"Visible ({visibleCount})", VisibleColor);
+                GUILayout.FlexibleSpace();
+                string filter = EditorGUILayout.TextField(state.filter, EditorStyles.toolbarSearchField, GUILayout.Width(220));
+                if (filter != state.filter) { state.filter = filter; changed = true; }
+                if (changed) { listDirty = true; SceneView.RepaintAll(); }
+            }
+            if (listDirty) RebuildList();
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                bool scene = GUILayout.Toggle(state.showInScene, "Boxes in Scene", EditorStyles.miniButtonLeft);
+                bool eyes = GUILayout.Toggle(state.showEyes, "Eyes in Scene", EditorStyles.miniButtonRight);
+                if (scene != state.showInScene || eyes != state.showEyes)
+                {
+                    state.showInScene = scene;
+                    state.showEyes = eyes;
+                    SceneView.RepaintAll();
+                }
+                GUILayout.FlexibleSpace();
+                using (new EditorGUI.DisabledScope(listed.Count == 0))
+                {
+                    if (GUILayout.Button($"Select Listed ({listed.Count})", EditorStyles.miniButtonLeft))
+                        SelectListed();
+                    using (new EditorGUI.DisabledScope(stale))
+                    {
+                        if (GUILayout.Button("Turn Off Listed Renderers…", EditorStyles.miniButtonRight))
+                            TurnOffListed();
+                    }
+                }
+            }
+
+            DrawList();
+        }
+
+        static bool Toggle(ref bool value, string label, Color color)
+        {
+            var old = GUI.contentColor;
+            GUI.contentColor = color;
+            bool now = GUILayout.Toggle(value, label, EditorStyles.miniButton);
+            GUI.contentColor = old;
+            if (now == value) return false;
+            value = now;
+            return true;
+        }
+
+        void RebuildList()
+        {
+            listDirty = false;
+            listed.Clear();
+            if (results == null) return;
+            string filter = state.filter?.Trim() ?? "";
+            foreach (var r in results)
+            {
+                if (r.target.gameObject == null) continue;
+                if (!Shown(r.state)) continue;
+                if (filter.Length > 0 && r.target.path.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                listed.Add(r);
+            }
+            // The hidden first, then by the share seen, the largest objects first within.
+            listed.Sort((a, b) =>
+            {
+                int c = a.state.CompareTo(b.state);
+                if (c != 0) return c;
+                c = a.Share.CompareTo(b.Share);
+                return c != 0 ? c : b.target.triangleCount.CompareTo(a.target.triangleCount);
+            });
+        }
+
+        bool Shown(VisibilityState which)
+        {
+            switch (which)
+            {
+                case VisibilityState.Hidden: return state.showHidden;
+                case VisibilityState.MostlyHidden: return state.showMostly;
+                default: return state.showVisible;
+            }
+        }
+
+        void DrawList()
+        {
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                GUILayout.Label("State", EditorStyles.miniLabel, GUILayout.Width(110));
+                GUILayout.Label("Object", EditorStyles.miniLabel, GUILayout.ExpandWidth(true));
+                GUILayout.Label("Seen", EditorStyles.miniLabel, GUILayout.Width(50));
+                GUILayout.Label("Tris", EditorStyles.miniLabel, GUILayout.Width(60));
+                GUILayout.Space(110);
+            }
+
+            // Only the rows in view are drawn: a level lists thousands.
+            scroll = EditorGUILayout.BeginScrollView(scroll, GUILayout.ExpandHeight(true));
+            int first = Mathf.Max(0, Mathf.FloorToInt(scroll.y / RowHeight));
+            int count = Mathf.CeilToInt(listViewHeight / RowHeight) + 2;
+            int last = Mathf.Min(listed.Count, first + count);
+            GUILayout.Space(first * RowHeight);
+            for (int i = first; i < last; i++)
+                DrawRow(listed[i]);
+            GUILayout.Space(Mathf.Max(0, listed.Count - last) * RowHeight);
+            EditorGUILayout.EndScrollView();
+            if (Event.current.type == EventType.Repaint)
+            {
+                float height = GUILayoutUtility.GetLastRect().height;
+                if (height > 1f) listViewHeight = height;
+            }
+        }
+
+        void DrawRow(VisibilityResult r)
+        {
+            var go = r.target.gameObject;
+            using (new EditorGUILayout.HorizontalScope(GUILayout.Height(RowHeight)))
+            {
+                var old = GUI.contentColor;
+                GUI.contentColor = r.state == VisibilityState.Hidden ? HiddenColor : r.state == VisibilityState.MostlyHidden ? MostlyColor : VisibleColor;
+                string label = r.state == VisibilityState.Hidden ? (r.underGround ? "Under the ground" : "Never seen")
+                    : r.state == VisibilityState.MostlyHidden ? "Mostly hidden" : "Visible";
+                GUILayout.Label(label, GUILayout.Width(110));
+                GUI.contentColor = old;
+                bool off = !AnyRendererOn(r.target);
+                var content = new GUIContent(go == null ? "(destroyed)" : (off ? "(off) " : "") + r.target.name, r.target.path);
+                if (GUILayout.Button(content, EditorStyles.label, GUILayout.ExpandWidth(true)) && go != null)
+                {
+                    Selection.activeGameObject = go;
+                    EditorGUIUtility.PingObject(go);
+                }
+                GUILayout.Label($"{r.Share * 100f:0}%", GUILayout.Width(50));
+                GUILayout.Label(r.target.triangleCount.ToString("N0"), GUILayout.Width(60));
+                using (new EditorGUI.DisabledScope(go == null))
+                {
+                    if (GUILayout.Button("Frame", EditorStyles.miniButtonLeft, GUILayout.Width(50)))
+                        Frame(r);
+                }
+                // Turning back on is always allowed; turning off only by a result that still describes the scene.
+                using (new EditorGUI.DisabledScope(go == null || (stale && !off)))
+                {
+                    if (GUILayout.Button(off ? "On" : "Off", EditorStyles.miniButtonRight, GUILayout.Width(50)))
+                        SetRenderers(new[] { r }, off, off ? "Turn renderers on" : "Turn hidden renderers off");
+                }
+            }
+        }
+
+        static bool AnyRendererOn(VisibilityTarget target)
+        {
+            foreach (var r in target.renderers)
+                if (r != null && r.enabled) return true;
+            return false;
+        }
+
+        static void Frame(VisibilityResult r)
+        {
+            Selection.activeGameObject = r.target.gameObject;
+            var view = SceneView.lastActiveSceneView;
+            if (view != null) view.Frame(r.target.bounds, false);
+        }
+
+        void SelectListed()
+        {
+            var objects = new List<UnityEngine.Object>();
+            foreach (var r in listed)
+                if (r.target.gameObject != null) objects.Add(r.target.gameObject);
+            Selection.objects = objects.ToArray();
+        }
+
+        void TurnOffListed()
+        {
+            int renderers = 0;
+            foreach (var r in listed)
+                foreach (var renderer in r.target.renderers)
+                    if (renderer != null && renderer.enabled) renderers++;
+            if (renderers == 0) { SetStatus("The listed objects' renderers are already off.", false); return; }
+            if (!EditorUtility.DisplayDialog("Turn off renderers",
+                    $"Turn off {renderers} renderer(s) of {listed.Count} listed object(s)? Their GameObjects and colliders stay on; Undo turns them back on.",
+                    "Turn Off", "Cancel"))
+                return;
+            SetRenderers(listed, false, "Turn hidden renderers off");
+        }
+
+        void SetRenderers(IReadOnlyList<VisibilityResult> which, bool on, string undoName)
+        {
+            var renderers = new List<Renderer>();
+            foreach (var r in which)
+                foreach (var renderer in r.target.renderers)
+                    if (renderer != null && renderer.enabled != on) renderers.Add(renderer);
+            if (renderers.Count == 0) return;
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
+            Undo.RecordObjects(renderers.ToArray(), undoName);
+            foreach (var renderer in renderers)
+            {
+                ownToggles[renderer.GetInstanceID()] = VisibilityScene.ViewSignature(renderer);
+                renderer.enabled = on;
+                if (PrefabUtility.IsPartOfPrefabInstance(renderer))
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+            }
+            Undo.CollapseUndoOperations(group);
+            UvtLog.Info($"[Visibility] {(on ? "Turned on" : "Turned off")} {renderers.Count} renderer(s).");
+            SceneView.RepaintAll();
+            RequestRepaint?.Invoke();
+        }
+
+        // ── Scene view ──
+
+        public void OnSceneGUI(SceneView sv)
+        {
+            if (Event.current.type != EventType.Repaint || results == null) return;
+            if (listDirty) RebuildList();
+            var oldZ = Handles.zTest;
+            Handles.zTest = UnityEngine.Rendering.CompareFunction.Always;
+            if (state.showInScene)
+            {
+                int drawn = 0;
+                foreach (var r in listed)
+                {
+                    if (drawn++ >= SceneBoxLimit) break;
+                    if (r.target.gameObject == null) continue;
+                    Handles.color = r.state == VisibilityState.Hidden ? HiddenColor : r.state == VisibilityState.MostlyHidden ? MostlyColor : VisibleColor;
+                    Handles.DrawWireCube(r.target.bounds.center, r.target.bounds.size);
+                }
+            }
+            if (state.showEyes && resultScene != null)
+            {
+                if (eyeLines == null)
+                {
+                    float h = resultSettings != null ? resultSettings.eyeHeight : 1.7f;
+                    eyeLines = new Vector3[resultScene.ground.Length * 2];
+                    for (int i = 0; i < resultScene.ground.Length; i++)
+                    {
+                        eyeLines[i * 2] = resultScene.ground[i];
+                        eyeLines[i * 2 + 1] = resultScene.ground[i] + Vector3.up * h;
+                    }
+                }
+                Handles.color = new Color(.3f, .8f, 1f, .8f);
+                Handles.DrawLines(eyeLines);
+            }
+            Handles.zTest = oldZ;
+        }
+    }
+}
