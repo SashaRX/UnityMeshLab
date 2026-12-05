@@ -31,6 +31,8 @@ namespace SashaRX.UnityMeshLab
         public volatile string stage = "";
         public int done, total;
         public long rays;
+        // Objects judged hidden by the rendered views alone, without a ray.
+        public int byRender;
         public float Fraction => total <= 0 ? 0f : Mathf.Clamp01(done / (float)total);
     }
 
@@ -41,7 +43,12 @@ namespace SashaRX.UnityMeshLab
         // An eye stays this far under a ceiling it would be in.
         const float CeilingGap = .1f;
 
-        public static List<VisibilityResult> Run(VisibilityScene scene, VisibilitySettings settings, VisibilityProgress progress, CancellationToken cancel)
+        /// <summary>
+        /// render, when given, renders the views from the eyes (on the main thread: VisibilityRaster) and blocks until they
+        /// are done; null from it means the GPU could not, and every line of sight is a ray.
+        /// </summary>
+        public static List<VisibilityResult> Run(VisibilityScene scene, VisibilitySettings settings, VisibilityProgress progress, CancellationToken cancel,
+            Func<Vector3[], CancellationToken, VisibilitySeen> render = null)
         {
             progress.stage = "Indexing the scene's triangles";
             var bvh = new TriangleBvh(scene.vertices, scene.occluders, cancel);
@@ -50,13 +57,24 @@ namespace SashaRX.UnityMeshLab
             progress.stage = "Placing the eyes";
             var eyes = Eyes(scene.ground, settings, bvh, cancel);
 
+            VisibilitySeen seen = null;
+            if (render != null && eyes.Length > 0)
+            {
+                progress.stage = "Rendering the views from the eyes";
+                progress.done = 0;
+                progress.total = eyes.Length;
+                seen = render(eyes, cancel);
+                cancel.ThrowIfCancellationRequested();
+            }
+
             progress.stage = "Casting rays";
+            progress.done = 0;
             progress.total = scene.targets.Count;
             var results = new VisibilityResult[scene.targets.Count];
             var options = new ParallelOptions { CancellationToken = cancel };
             Parallel.For(0, scene.targets.Count, options, i =>
             {
-                results[i] = Judge(i, scene, eyes, settings, bvh, progress, cancel);
+                results[i] = Judge(i, scene, eyes, seen, settings, bvh, progress, cancel);
                 Interlocked.Increment(ref progress.done);
             });
 
@@ -101,7 +119,11 @@ namespace SashaRX.UnityMeshLab
             return eyes;
         }
 
-        static VisibilityResult Judge(int index, VisibilityScene scene, Vector3[] eyes, VisibilitySettings settings, TriangleBvh bvh,
+        // The views showed nothing of an object narrower than this many pixels from its nearest eye only by chance: it falls
+        // between their pixels.
+        const float ReliablePixels = 3f;
+
+        static VisibilityResult Judge(int index, VisibilityScene scene, Vector3[] eyes, VisibilitySeen seen, VisibilitySettings settings, TriangleBvh bvh,
             VisibilityProgress progress, CancellationToken cancel)
         {
             var target = scene.targets[index];
@@ -114,10 +136,21 @@ namespace SashaRX.UnityMeshLab
             float maxDistance = settings.maxDistance > 0f ? settings.maxDistance : float.MaxValue;
             float radius = target.bounds.extents.magnitude;
             var centre = target.bounds.center;
-            var order = new List<int>(Math.Min(eyes.Length, 4096));
-            var distance = new List<float>(order.Capacity);
-            for (int e = 0; e < eyes.Length; e++)
+            // The rendered views: an object they showed is tried only from the eyes that showed it; one they did not show is
+            // hidden, unless they could have missed it (a part that does not block the view and so was not drawn, or too narrow
+            // for their pixels from its nearest eye), which is tried from every eye.
+            int[] shownFrom = seen?.eyes[index];
+            if (seen != null && shownFrom == null && !target.seeThrough && !Narrow(target.bounds, eyes, maxDistance, seen.pixelAngle))
             {
+                Interlocked.Increment(ref progress.byRender);
+                return result;
+            }
+            var order = new List<int>(Math.Min(shownFrom?.Length ?? eyes.Length, 4096));
+            var distance = new List<float>(order.Capacity);
+            int candidates = shownFrom?.Length ?? eyes.Length;
+            for (int c = 0; c < candidates; c++)
+            {
+                int e = shownFrom != null ? shownFrom[c] : c;
                 float d = Vector3.Distance(eyes[e], centre);
                 if (d - radius > maxDistance) continue;
                 order.Add(e);
@@ -155,8 +188,26 @@ namespace SashaRX.UnityMeshLab
             if (result.seen > 0) result.nearestSeen = nearest;
             result.state = result.seen == 0 ? VisibilityState.Hidden
                 : result.Share < settings.mostlyHiddenShare ? VisibilityState.MostlyHidden : VisibilityState.Visible;
+            // A view showed a pixel of it that no point of it reached: a sliver shows.
+            if (result.seen == 0 && shownFrom != null && shownFrom.Length > 0) result.state = VisibilityState.MostlyHidden;
             return result;
         }
+
+        // Whether an object is narrower than ReliablePixels from its nearest eye in reach: its middle side (a pipe's width, a
+        // plate's breadth) against the angle of a pixel.
+        static bool Narrow(Bounds bounds, Vector3[] eyes, float maxDistance, float pixelAngle)
+        {
+            var size = bounds.size;
+            float a = size.x, b = size.y, c = size.z;
+            float middle = Mathf.Max(Mathf.Min(a, b), Mathf.Min(Mathf.Max(a, b), c));
+            float nearest = float.MaxValue;
+            foreach (var eye in eyes)
+                nearest = Mathf.Min(nearest, Mathf.Sqrt(bounds.SqrDistance(eye)));
+            if (nearest > maxDistance) return false;
+            return middle < ReliablePixels * pixelAngle * Mathf.Max(nearest, Near);
+        }
+
+        const float Near = .05f;
 
         // Points spread over the triangles by area (seeded by the object, so a run repeats), with their faces' normals.
         internal static (Vector3[] points, Vector3[] normals) Samples(int[] triangles, Vector3[] vertices, int count, int seed)
