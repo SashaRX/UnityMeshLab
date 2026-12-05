@@ -54,11 +54,16 @@ namespace SashaRX.UnityMeshLab
             public float length;
             // Relative light or probe occlusion (scaled to the light's threshold) between the ends, whichever is larger.
             public float difference;
-            // The probe occlusion differs: the edge crosses the sun's shadow (Shadowmask), not a change of the light in the probes.
+            // A probe occlusion channel differs: Shadowmask may belong to a local Mixed light, not just the sun.
+            public bool shadowmask;
+            // The known sun channel itself differs. False when the bake does not identify that channel reliably.
             public bool sun;
             // How far the change is smeared for a moving object: the difference times the edge's length. The list's order.
             public float smear;
             public BakedProbeCheck.Room room = BakedProbeCheck.Room.Outside;
+
+            public string Source => sun ? "sun's shadow" : shadowmask ? "Shadowmask" : "light";
+            public string AdditionReason => $"Added at a gap after a bake: {Source} smeared over {length:0.0} m";
         }
 
         internal sealed class Measurement
@@ -71,13 +76,15 @@ namespace SashaRX.UnityMeshLab
             public float[][] radiance;
             public Vector4[] occlusion;
             public bool hasOcclusion;
+            // Trusted source metadata only: -1 is unknown. All channels still contribute to the errors and gap scores.
+            public int sunOcclusionChannel = -1;
         }
 
         // Below this luminance a place is dark: its errors are taken against the floor, not against almost nothing.
         public const float Floor = .02f;
         public const int DirectionCount = 32;
         // Measured on a baked level of 6800 probes: the error's median was 0.25 and its 90th percentile 0.8, so a probe the others
-        // predict worse than 1 is in the worst tenth. Probe occlusion is 0 (shadow) to 1 (sun): an error of a half is a shadow edge
+        // predict worse than 1 is in the worst tenth. Probe occlusion is 0 (shadow) to 1 (unoccluded): an error of a half is a shadow edge
         // between the probes. Across an edge shorter than GapLength a change is smeared over less than a step: nothing to add there.
         public const float RedundantError = .05f;
         public const float UndersampledError = 1f;
@@ -89,18 +96,20 @@ namespace SashaRX.UnityMeshLab
 
         // Every probe's light and prediction error, no verdict yet: measured once, judged again at other thresholds.
         // `occlusion` may be null (a bake without probe occlusion); `progress` is told every batch (index, count).
+        // `sunOcclusionChannel` is supplied only for an unambiguously identified sun, or explicitly constructed sun samples.
         //
         // The probes are coloured so that no two of a colour are neighbours, and each colour is taken out at once: their holes
         // do not touch, so the tetrahedralization of the rest fills each the way it would be filled alone. One tetrahedralization
         // of the whole set per colour (a few dozen), never one per probe: Unity's tetrahedralization of a probe's handful of
         // neighbours can hang on points nearly on one sphere, the whole set's is the one it bakes with.
         public static Measurement Measure(Vector3[] positions, SphericalHarmonicsL2[] baked, Vector4[] occlusion, ISet<int> dark,
-            ProbeLayout.Tetrahedralizer tetrahedralize, Action<int, int> progress = null)
+            ProbeLayout.Tetrahedralizer tetrahedralize, Action<int, int> progress = null, int sunOcclusionChannel = -1)
         {
             var measurement = new Measurement
             {
                 occlusion = occlusion,
                 hasOcclusion = occlusion != null && occlusion.Length == positions.Length && occlusion.Any(value => value != occlusion[0]),
+                sunOcclusionChannel = sunOcclusionChannel >= 0 && sunOcclusionChannel < 4 ? sunOcclusionChannel : -1,
             };
             int count = positions.Length;
             measurement.radiance = new float[count][];
@@ -287,10 +296,14 @@ namespace SashaRX.UnityMeshLab
                     if (blocked != null && blocked(probe.position, neighbour.position))
                         continue;
                     float scaled = Mathf.Max(difference, occlusion / undersampledOcclusion * undersampled);
+                    bool shadowmask = measurement.hasOcclusion && occlusion >= undersampledOcclusion;
+                    int sunChannel = measurement.sunOcclusionChannel;
+                    bool sun = shadowmask && sunChannel >= 0 && sunChannel < 4
+                        && Mathf.Abs(measurement.occlusion[probe.index][sunChannel] - measurement.occlusion[other][sunChannel]) >= undersampledOcclusion;
                     gaps.Add(new Gap
                     {
                         from = probe.index, to = other, at = (probe.position + neighbour.position) * .5f, length = length,
-                        difference = scaled, sun = occlusion >= undersampledOcclusion, smear = scaled * length,
+                        difference = scaled, shadowmask = shadowmask, sun = sun, smear = scaled * length,
                     });
                 }
             }

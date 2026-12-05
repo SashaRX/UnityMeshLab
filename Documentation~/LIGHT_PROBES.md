@@ -394,8 +394,8 @@ the others the way Unity lights a moving object there: over the tetrahedron of
 the remaining probes that holds the place. The difference against its own baked
 light, over the whole sphere (32 directions, as luminance) and divided by how
 bright the place is (at least 0.02), is its error; the probe occlusion is
-compared too when the bake has it (Shadowmask: the sun's direct light is not in
-the probes, its shadow is in their occlusion). The probes are coloured so that
+compared too when the bake has it (Shadowmask contains baked shadows of Mixed
+lights, including Point lights; an occlusion change alone does not identify the sun). The probes are coloured so that
 no two of a colour are neighbours, and each colour is taken out at once: their
 holes in the tetrahedralization do not touch, so one tetrahedralization of the
 rest per colour (a few dozen for a level) predicts each probe as if it alone
@@ -412,7 +412,15 @@ were gone.
   by long edges across the sun's shadow where nobody walks. The gaps are listed the most smeared first (the
   difference times the edge's length: how far a moving object sees the change
   spread), a gap within half the length of a worse one is the same place, and a
-  gap whose ends differ in occlusion is across the sun's shadow.
+  gap whose ends differ in occlusion is labelled **Shadowmask**. It is labelled
+  **sun's shadow** only when the assigned `RenderSettings.sun` is an active
+  Directional Light with valid Mixed Shadowmask bake metadata, no other baked
+  light claims its channel, and that channel itself reaches the occlusion
+  threshold. Missing or ambiguous source metadata stays **Shadowmask**.
+  The gap's displayed difference is the RMS luminance difference divided by
+  the mean brightness of its two ends (at least 0.02), or the largest absolute
+  occlusion-channel difference scaled by **Missing a probe over** / 0.5,
+  whichever is larger. Source attribution changes neither this score nor placement.
 * On a baked level of 6 800 probes the error's median was 0.25 and its 90th
   percentile 0.8; nearly every gap over 3 m crossed the sun's shadow on open
   ground. With Open Space optimized, such edges are what its target of failing

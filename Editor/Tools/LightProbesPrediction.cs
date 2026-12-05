@@ -80,8 +80,9 @@ namespace SashaRX.UnityMeshLab
                 + $"90% under {ProbeBakedPrediction.Percentile(prediction, .9f):0.000}, 99% under {ProbeBakedPrediction.Percentile(prediction, .99f):0.000}.\n"
                 + $"Missing a probe next to {Count(ProbeBakedPrediction.Verdict.Undersampled)} (red), redundant {Count(ProbeBakedPrediction.Verdict.Redundant)} (grey), "
                 + $"kept {Count(ProbeBakedPrediction.Verdict.Kept)}, on the hull {Count(ProbeBakedPrediction.Verdict.Edge)}, dark {Count(ProbeBakedPrediction.Verdict.Dark)}.\n"
-                + (prediction.hasOcclusion ? "Probe occlusion (the sun's shadow in Shadowmask) is measured too." : "The bake has no probe occlusion: only the light in the probes is measured.")
-                + $"\n{MeshValidation.Plural(gaps.Count, "gap", "gaps")} where a probe is missing (green), {gaps.Count(gap => gap.sun)} of them across the sun's shadow: "
+                + (prediction.hasOcclusion ? "Probe occlusion (Shadowmask from Mixed lights) is measured too." : "No varying probe occlusion was found: only the light in the probes is measured.")
+                + $"\n{MeshValidation.Plural(gaps.Count, "gap", "gaps")} where a probe is missing (green), {gaps.Count(gap => gap.shadowmask)} across Shadowmask "
+                + $"({gaps.Count(gap => gap.sun)} confirmed as the sun's shadow): "
                 + $"an edge between probes lit very differently, no wall between them, its middle at most {GapReach:0.#} m over a floor; the most smeared first.",
                 MessageType.Info);
 
@@ -116,8 +117,10 @@ namespace SashaRX.UnityMeshLab
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     string room = gapRoom == null ? gap.room.label + ", " : "";
-                    EditorGUILayout.LabelField(new GUIContent($"{room}{(gap.sun ? "sun's shadow" : "light")} smeared over {gap.length:0.0} m, {gap.difference:0.00} apart",
-                        $"Probes #{gap.from} and #{gap.to} of the bake; the difference of their light relative to the brighter one."), EditorStyles.miniLabel);
+                    EditorGUILayout.LabelField(new GUIContent($"{room}{gap.Source} smeared over {gap.length:0.0} m, {gap.difference:0.00} apart",
+                        $"Probes #{gap.from} and #{gap.to} of the bake; RMS light difference over the sphere divided by the mean brightness of both probes "
+                        + $"(at least {ProbeBakedPrediction.Floor:0.##}), or the largest Shadowmask channel difference scaled by the light threshold / "
+                        + $"{ProbeBakedPrediction.UndersampledOcclusion:0.##}, whichever is larger."), EditorStyles.miniLabel);
                     if (GUILayout.Button("Show", EditorStyles.miniButton, GUILayout.Width(50)))
                         Frame(gap.at);
                 }
@@ -134,13 +137,15 @@ namespace SashaRX.UnityMeshLab
             var occlusion = new Vector4[positions.Length];
             // At a probe's own place the interpolation is the probe: its probe occlusion, which the baked data does not hand out.
             LightProbes.CalculateInterpolatedLightAndOcclusionProbes(positions, light, occlusion);
+            int sunChannel = BakedProbeCheck.SunOcclusionChannel(RenderSettings.sun,
+                Object.FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None));
             predictionDark = new HashSet<int>(BakedProbeCheck.Run(positions, baked, Lightmapping.Tetrahedralize).Select(finding => finding.index));
             try
             {
                 prediction = ProbeBakedPrediction.Measure(positions, baked, occlusion, predictionDark, Lightmapping.Tetrahedralize, (index, count) =>
                 {
                     EditorUtility.DisplayProgressBar("Light probes", $"Interpolation: probes taken out, set {index + 1} of {count}", (float)index / count);
-                });
+                }, sunOcclusionChannel: sunChannel);
             }
             finally
             {
@@ -229,7 +234,7 @@ namespace SashaRX.UnityMeshLab
                         {
                             int from = predictionDraft[gap.from];
                             int added = draft.Add(gap.at, from >= 0 ? draft.probes[from].zone : null);
-                            draft.probes[added].reason = $"Added at a gap after a bake: {(gap.sun ? "the sun's shadow" : "light")} smeared over {gap.length:0.0} m";
+                            draft.probes[added].reason = gap.AdditionReason;
                         }
                         DraftChanged();
                         SetDraftMessage($"{MeshValidation.Plural(toAdd.Count, "probe", "probes")} added at the gaps. Write the draft and bake to see the light.", false);

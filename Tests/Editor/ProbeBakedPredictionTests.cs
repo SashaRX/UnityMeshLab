@@ -9,6 +9,32 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     public sealed class ProbeBakedPredictionTests
     {
+        private readonly List<GameObject> lights = new List<GameObject>();
+
+        [TearDown]
+        public void DestroyLights()
+        {
+            foreach (var light in lights)
+                Object.DestroyImmediate(light);
+            lights.Clear();
+        }
+
+        // Controlled bake metadata, not a bake or an edit to a saved scene. The index is deliberately not the RGBA channel.
+        private Light BakedLight(LightType type, int channel)
+        {
+            var owner = new GameObject("Probe prediction test light") { hideFlags = HideFlags.HideAndDontSave };
+            lights.Add(owner);
+            var light = owner.AddComponent<Light>();
+            light.type = type;
+            light.lightmapBakeType = LightmapBakeType.Mixed;
+            light.bakingOutput = new LightBakingOutput
+            {
+                isBaked = true, lightmapBakeType = LightmapBakeType.Mixed, mixedLightingMode = MixedLightingMode.Shadowmask,
+                occlusionMaskChannel = channel, probeOcclusionLightIndex = 17,
+            };
+            return light;
+        }
+
         // A 5 × 5 × 5 lattice a metre apart, each probe moved a little so no five are on one sphere.
         private static Vector3[] Lattice()
         {
@@ -31,11 +57,43 @@ namespace SashaRX.UnityMeshLab.Tests
 
         private static bool Interior(Vector3 position) => position.x > .5f && position.x < 3.5f && position.y > .5f && position.y < 3.5f && position.z > .5f && position.z < 3.5f;
 
-        private static ProbeBakedPrediction.Measurement Measure(Vector3[] positions, SphericalHarmonicsL2[] baked, Vector4[] occlusion = null, ISet<int> dark = null)
+        private static ProbeBakedPrediction.Measurement Measure(Vector3[] positions, SphericalHarmonicsL2[] baked, Vector4[] occlusion = null,
+            ISet<int> dark = null, int sunOcclusionChannel = -1)
         {
-            var measurement = ProbeBakedPrediction.Measure(positions, baked, occlusion, dark, Lightmapping.Tetrahedralize);
+            var measurement = ProbeBakedPrediction.Measure(positions, baked, occlusion, dark, Lightmapping.Tetrahedralize,
+                sunOcclusionChannel: sunOcclusionChannel);
             ProbeBakedPrediction.Judge(measurement, dark);
             return measurement;
+        }
+
+        private static ProbeBakedPrediction.Measurement ShadowMeasurement(Vector4 change, int sunOcclusionChannel = -1)
+        {
+            var positions = Lattice();
+            var occlusion = positions.Select(position => position.y < 2f ? Vector4.zero : change).ToArray();
+            var measurement = ProbeBakedPrediction.Measure(positions, positions.Select(_ => Lit(1f)).ToArray(), occlusion, null,
+                Lightmapping.Tetrahedralize, sunOcclusionChannel: sunOcclusionChannel);
+            ProbeBakedPrediction.Judge(measurement, null, undersampledOcclusion: .3f);
+            return measurement;
+        }
+
+        private static List<ProbeBakedPrediction.Gap> ShadowGaps(ProbeBakedPrediction.Measurement measurement)
+        {
+            Assert.That(measurement.hasOcclusion);
+            Assert.That(measurement.probes.Any(probe => probe.verdict == ProbeBakedPrediction.Verdict.Undersampled));
+            var gaps = ProbeBakedPrediction.Gaps(measurement, .7f, null, undersampledOcclusion: .3f);
+            Assert.That(gaps, Is.Not.Empty);
+            return gaps;
+        }
+
+        private static void AssertSource(IEnumerable<ProbeBakedPrediction.Gap> gaps, bool shadowmask, bool sun, string source)
+        {
+            foreach (var gap in gaps)
+            {
+                Assert.That(gap.shadowmask, Is.EqualTo(shadowmask));
+                Assert.That(gap.sun, Is.EqualTo(sun));
+                Assert.That(gap.Source, Is.EqualTo(source));
+                Assert.That(gap.AdditionReason, Does.StartWith($"Added at a gap after a bake: {source} smeared over "));
+            }
         }
 
         [Test]
@@ -70,7 +128,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(measurement.probes.Where(probe => Interior(probe.position)).Any(probe => probe.verdict == ProbeBakedPrediction.Verdict.Undersampled));
             var gaps = ProbeBakedPrediction.Gaps(measurement, .7f, null);
             Assert.That(gaps, Is.Not.Empty);
-            Assert.That(gaps.Select(gap => gap.sun), Has.All.False);
+            AssertSource(gaps, false, false, "light");
             foreach (var gap in gaps)
             {
                 float a = measurement.probes[gap.from].position.x, b = measurement.probes[gap.to].position.x;
@@ -121,18 +179,211 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void TheSunsShadowInTheProbeOcclusionIsMeasured()
+        public void AnUnidentifiedShadowmaskChangeIsNotAttributedToTheSun()
+        {
+            var measurement = ShadowMeasurement(new Vector4(1f, 0f, 0f, 0f));
+
+            AssertSource(ShadowGaps(measurement), true, false, "Shadowmask");
+        }
+
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(3)]
+        public void AMixedPointLightCannotBeMistakenForTheSun(int channel)
+        {
+            var point = BakedLight(LightType.Point, channel);
+            int identified = BakedProbeCheck.SunOcclusionChannel(point, new[] { point });
+            Assert.That(identified, Is.EqualTo(-1));
+            var change = Vector4.zero;
+            change[channel] = 1f;
+
+            AssertSource(ShadowGaps(ShadowMeasurement(change, identified)), true, false, "Shadowmask");
+        }
+
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(3)]
+        public void ADirectionalSunUsesItsBakedShadowmaskChannel(int channel)
+        {
+            var sun = BakedLight(LightType.Directional, channel);
+            int identified = BakedProbeCheck.SunOcclusionChannel(sun, new[] { sun });
+            Assert.That(identified, Is.EqualTo(channel), "the probe-occlusion light index is not the RGBA channel");
+            var change = Vector4.zero;
+            change[channel] = 1f;
+
+            AssertSource(ShadowGaps(ShadowMeasurement(change, identified)), true, true, "sun's shadow");
+        }
+
+        [TestCase(LightmapBakeType.Mixed, MixedLightingMode.Shadowmask, false, 1)]
+        [TestCase(LightmapBakeType.Realtime, MixedLightingMode.Shadowmask, true, 1)]
+        [TestCase(LightmapBakeType.Baked, MixedLightingMode.Shadowmask, true, 1)]
+        [TestCase(LightmapBakeType.Mixed, MixedLightingMode.IndirectOnly, true, 1)]
+        [TestCase(LightmapBakeType.Mixed, MixedLightingMode.Subtractive, true, 1)]
+        [TestCase(LightmapBakeType.Mixed, MixedLightingMode.Shadowmask, true, -1)]
+        public void SunAttributionRequiresUsableBakedShadowmaskMetadata(LightmapBakeType bakeType, MixedLightingMode mode, bool isBaked, int channel)
+        {
+            var sun = BakedLight(LightType.Directional, channel);
+            var output = sun.bakingOutput;
+            output.lightmapBakeType = bakeType;
+            output.mixedLightingMode = mode;
+            output.isBaked = isBaked;
+            sun.bakingOutput = output;
+
+            Assert.That(BakedProbeCheck.SunOcclusionChannel(sun, new[] { sun }), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void SunAttributionReadsTheBakeInsteadOfTheCurrentAuthoringMode()
+        {
+            var sun = BakedLight(LightType.Directional, 2);
+            var output = sun.bakingOutput;
+            sun.lightmapBakeType = LightmapBakeType.Realtime;
+            sun.bakingOutput = output;
+
+            Assert.That(BakedProbeCheck.SunOcclusionChannel(sun, new[] { sun }), Is.EqualTo(2));
+        }
+
+        [Test]
+        public void SunAttributionRequiresAnExplicitSunAndItsLightInventory()
+        {
+            var sun = BakedLight(LightType.Directional, 1);
+            var point = BakedLight(LightType.Point, 2);
+
+            Assert.That(BakedProbeCheck.SunOcclusionChannel(null, new[] { sun, point }), Is.EqualTo(-1));
+            Assert.That(BakedProbeCheck.SunOcclusionChannel(sun, null), Is.EqualTo(-1));
+            Assert.That(BakedProbeCheck.SunOcclusionChannel(sun, new Light[0]), Is.EqualTo(-1));
+            Assert.That(BakedProbeCheck.SunOcclusionChannel(sun, new[] { point }), Is.EqualTo(-1));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AnInactiveSunIsNotAttributed(bool deactivateObject)
+        {
+            var sun = BakedLight(LightType.Directional, 1);
+            if (deactivateObject)
+                sun.gameObject.SetActive(false);
+            else
+                sun.enabled = false;
+
+            Assert.That(BakedProbeCheck.SunOcclusionChannel(sun, new[] { sun }), Is.EqualTo(-1));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ASharedSunChannelRemainsGenericShadowmaskEvenWhenTheOtherLightIsNowInactive(bool deactivatePoint)
+        {
+            var sun = BakedLight(LightType.Directional, 1);
+            var point = BakedLight(LightType.Point, 1);
+            point.gameObject.SetActive(!deactivatePoint);
+            int identified = BakedProbeCheck.SunOcclusionChannel(sun, new[] { sun, point });
+
+            Assert.That(identified, Is.EqualTo(-1));
+            AssertSource(ShadowGaps(ShadowMeasurement(new Vector4(0f, 1f, 0f, 0f), identified)), true, false, "Shadowmask");
+        }
+
+        [TestCase(0f, false)]
+        [TestCase(.2f, false)]
+        [TestCase(.3f, true)]
+        [TestCase(.6f, true)]
+        public void MultipleChannelsAttributeOnlyTheSunsOwnChangeAndKeepTheLargestError(float sunChange, bool expectedSun)
+        {
+            var sun = BakedLight(LightType.Directional, 1);
+            var point = BakedLight(LightType.Point, 0);
+            int identified = BakedProbeCheck.SunOcclusionChannel(sun, new[] { point, sun });
+            Assert.That(identified, Is.EqualTo(1));
+            var measurement = ShadowMeasurement(new Vector4(.9f, sunChange, .8f, .4f), identified);
+
+            var gaps = ShadowGaps(measurement);
+            AssertSource(gaps, true, expectedSun, expectedSun ? "sun's shadow" : "Shadowmask");
+            Assert.That(gaps.Select(gap => gap.difference), Has.All.EqualTo(.9f / .3f).Within(1e-5f),
+                "the largest channel still determines the numerical difference even when it is not the sun");
+        }
+
+        [TestCase(-2)]
+        [TestCase(-1)]
+        [TestCase(4)]
+        public void AnUnknownOrInvalidSunChannelPreservesGenericShadowmask(int channel)
+        {
+            var measurement = ShadowMeasurement(Vector4.one, channel);
+
+            Assert.That(measurement.sunOcclusionChannel, Is.EqualTo(-1));
+            AssertSource(ShadowGaps(measurement), true, false, "Shadowmask");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MissingOrConstantOcclusionCannotInventAShadowGap(bool constantOcclusion)
         {
             var positions = Lattice();
-            var occlusion = positions.Select(position => position.y < 2f ? Vector4.zero : new Vector4(1f, 0f, 0f, 0f)).ToArray();
-            var measurement = ProbeBakedPrediction.Measure(positions, positions.Select(_ => Lit(1f)).ToArray(), occlusion, null, Lightmapping.Tetrahedralize);
-            ProbeBakedPrediction.Judge(measurement, null, undersampledOcclusion: .3f);
+            var measurement = Measure(positions, positions.Select(position => Lit(position.x < 2f ? .05f : 1f)).ToArray(),
+                constantOcclusion ? positions.Select(_ => Vector4.one).ToArray() : null, sunOcclusionChannel: 2);
 
-            Assert.That(measurement.hasOcclusion);
-            Assert.That(measurement.probes.Any(probe => probe.verdict == ProbeBakedPrediction.Verdict.Undersampled));
-            var gaps = ProbeBakedPrediction.Gaps(measurement, .7f, null, undersampledOcclusion: .3f);
+            Assert.That(measurement.hasOcclusion, Is.False);
+            var gaps = ProbeBakedPrediction.Gaps(measurement, .7f, null);
             Assert.That(gaps, Is.Not.Empty);
-            Assert.That(gaps.Select(gap => gap.sun), Has.All.True);
+            AssertSource(gaps, false, false, "light");
+        }
+
+        [Test]
+        public void SunAttributionDoesNotChangeErrorsVerdictsGapPositionsRankingOrRemovals()
+        {
+            var change = new Vector4(.9f, .6f, .8f, .4f);
+            var unknown = ShadowMeasurement(change);
+            var identified = ShadowMeasurement(change, 1);
+
+            Assert.That(identified.probes.Select(probe => (probe.light, probe.error, probe.occlusionError, probe.besideDark, probe.verdict)),
+                Is.EqualTo(unknown.probes.Select(probe => (probe.light, probe.error, probe.occlusionError, probe.besideDark, probe.verdict))));
+            var unknownGaps = ShadowGaps(unknown);
+            var identifiedGaps = ShadowGaps(identified);
+            Assert.That(identifiedGaps.Select(gap => (gap.from, gap.to, gap.at, gap.length, gap.difference, gap.smear)),
+                Is.EqualTo(unknownGaps.Select(gap => (gap.from, gap.to, gap.at, gap.length, gap.difference, gap.smear))));
+            Assert.That(ProbeBakedPrediction.TakeOut(identified), Is.EqualTo(ProbeBakedPrediction.TakeOut(unknown)));
+            AssertSource(unknownGaps, true, false, "Shadowmask");
+            AssertSource(identifiedGaps, true, true, "sun's shadow");
+        }
+
+        // A single known edge isolates the scalar formula and exact threshold from tetrahedralization and SH evaluation.
+        private static ProbeBakedPrediction.Measurement Edge(float from, float to)
+        {
+            var measurement = new ProbeBakedPrediction.Measurement
+            {
+                radiance = new[] { Enumerable.Repeat(from, ProbeBakedPrediction.DirectionCount).ToArray(), Enumerable.Repeat(to, ProbeBakedPrediction.DirectionCount).ToArray() },
+                neighbours = new[] { new List<int> { 1 }, new List<int> { 0 } },
+            };
+            measurement.probes.Add(new ProbeBakedPrediction.Probe { index = 0, position = Vector3.zero, light = from, verdict = ProbeBakedPrediction.Verdict.Undersampled });
+            measurement.probes.Add(new ProbeBakedPrediction.Probe { index = 1, position = Vector3.right * 4f, light = to, verdict = ProbeBakedPrediction.Verdict.Kept });
+            return measurement;
+        }
+
+        [TestCase(1f, 3f, 1f)]
+        [TestCase(0f, 1f, 2f)]
+        [TestCase(0f, .01f, .5f)]
+        public void LightDifferenceStillUsesTheMeanBrightnessAndTheDarkFloor(float from, float to, float expected)
+        {
+            Assert.That(ProbeBakedPrediction.Difference(Edge(from, to), 0, 1), Is.EqualTo(expected).Within(1e-6f));
+        }
+
+        [Test]
+        public void GapThresholdEqualityAndOcclusionScalingAreUnchanged()
+        {
+            var light = ProbeBakedPrediction.Gaps(Edge(1f, 3f), 3f, null).Single();
+            Assert.That(light.difference, Is.EqualTo(1f));
+            Assert.That(light.smear, Is.EqualTo(4f));
+            Assert.That(ProbeBakedPrediction.Gaps(Edge(1f, 2.99f), 3f, null), Is.Empty);
+
+            var shadow = Edge(1f, 1f);
+            shadow.hasOcclusion = true;
+            shadow.occlusion = new[] { Vector4.zero, new Vector4(.5f, 0f, 0f, 0f) };
+            shadow.sunOcclusionChannel = 0;
+            var gap = ProbeBakedPrediction.Gaps(shadow, 3f, null).Single();
+            AssertSource(new[] { gap }, true, true, "sun's shadow");
+            Assert.That(gap.difference, Is.EqualTo(1f));
+            Assert.That(gap.smear, Is.EqualTo(4f));
+            var scaled = ProbeBakedPrediction.Gaps(shadow, 3f, null, undersampled: 2f, undersampledOcclusion: .25f).Single();
+            Assert.That(scaled.difference, Is.EqualTo(4f));
+            Assert.That(scaled.smear, Is.EqualTo(16f));
         }
 
         [Test]

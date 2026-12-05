@@ -100,6 +100,35 @@ namespace SashaRX.UnityMeshLab
             return findings;
         }
 
+        // The assigned sun's channel in this bake, only when no other baked light claims it. Channels can be reused by
+        // non-overlapping Mixed lights, so a changed channel alone does not identify its source. Include inactive lights:
+        // disabling a light does not remove its contribution from the baked data. Read Unity objects on the main thread.
+        public static int SunOcclusionChannel(Light sun, IEnumerable<Light> lights)
+        {
+            if (sun == null || sun.type != LightType.Directional || !sun.isActiveAndEnabled || lights == null)
+                return -1;
+            int channel = ShadowmaskChannel(sun);
+            if (channel < 0)
+                return -1;
+            bool found = false;
+            foreach (var light in lights)
+            {
+                if (light == sun)
+                    found = true;
+                else if (light != null && ShadowmaskChannel(light) == channel)
+                    return -1;
+            }
+            return found ? channel : -1;
+        }
+
+        private static int ShadowmaskChannel(Light light)
+        {
+            // Use the bake result, not the current authoring mode (third-party bakers may configure the companion Light).
+            var output = light.bakingOutput;
+            return output.isBaked && output.lightmapBakeType == LightmapBakeType.Mixed && output.mixedLightingMode == MixedLightingMode.Shadowmask
+                && output.occlusionMaskChannel >= 0 && output.occlusionMaskChannel < 4 ? output.occlusionMaskChannel : -1;
+        }
+
         // Snapshot Unity identities and readable labels together when the baked probes are measured.
         public static List<(Room room, Bounds bounds)> IdentifyRooms(IReadOnlyList<(Transform zone, Bounds bounds)> boxes)
         {
