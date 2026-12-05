@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab
             var asked = (within ?? Array.Empty<Transform>()).Where(transform => transform != null && transform.gameObject.scene == scene).ToList();
             var excluded = ProbeSceneCapture.ReferenceRoot(scene, rules);
             var areas = rules.Areas;
-            bool streets = asked.Count == 0 && areas != null && areas.HasStreets;
+            bool streets = asked.Count == 0 && areas != null && areas.HasStreets && areas.StreetsMakeRegion;
             Bounds outside = default, everywhere = default;
             int outsideCount = 0, everywhereCount = 0, streetsExcluded = 0;
             foreach (var root in scene.GetRootGameObjects())

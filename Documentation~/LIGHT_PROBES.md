@@ -86,10 +86,22 @@ An area is a part of the open scene picked by hand, kept per scene under
 An area can be switched off without deleting it. With no areas the project's
 scene rules alone apply.
 
-## Calculate
+## The tab
+
+The steps stand in a column on the left, in the order the work goes: **1 Areas**,
+**2 Rooms**, **3 Open Space**, **4 Draft**, **5 After a Bake**, then **Groups**.
+Each shows its state under its name (areas, rooms ticked, the open space's
+ground, the draft's probes), and Rooms and Open Space have their **Calculate**
+button right under them. The chosen step fills the right side: its name, a line
+on what it does, its big action button, a few plain settings and the rest under
+**Fine-tuning** (a fold with **Defaults**; **(changed)** when it differs). A tab
+narrower than 760 px shows the steps as a row of tabs instead. While a
+calculation runs, its bar and **Cancel** stand over the steps.
+
+## Calculate (2 Rooms)
 
 Tick the rooms in the list (Search, **All shown**, **None**, and **Only rooms with
-hand-placed probes** narrow it) and press **Calculate**. The list is a tree like the
+hand-placed probes** narrow it) and press **Calculate Rooms**. The list is a tree like the
 Hierarchy: each room under the objects that hold it. A group's tick ticks every room
 under it (mixed when only some are ticked); folded groups are remembered, and a search
 unfolds everything it keeps. Drag the line under the list to make it taller or shorter;
@@ -97,9 +109,9 @@ the height is kept between sessions. The editor is not blocked;
 the status line names the stage, and **Cancel** stops the run. Rooms too large for
 one voxel grid are calculated one at a time and put together.
 
-Settings, in three parts as the calculation runs them. Each part says what it
-does under its name, shows **(changed)** and has its own **Defaults** when it
-differs; **All Defaults** restores every part. A field's tooltip holds its detail.
+Settings. **Player** and **Glass blocks light** are on view in Rooms; the rest of
+Rooms is under its **Fine-tuning**, and Open Space has its own (below). A field's
+tooltip holds its detail.
 
 **The player and the scene**
 
@@ -121,7 +133,11 @@ differs; **All Defaults** restores every part. A field's tooltip holds its detai
 * **Redundancy threshold**: how much the light at the places the player can be at
   may change when a probe is removed.
 
-**Open space (Open Space)**, in the order of its five steps:
+**Open space (3 Open Space)**: on view, **Ground** (below) and **Density**:
+*Sparse*, *Balanced* (the defaults), *Dense* and *Maximum* set the places allowed
+to fail (15, 8, 4, 2 %) and how far apart new pairs and crossings stand (2 / 1.5,
+1.5 / 0.75, 1 / 0.5, 0.75 / 0.5 m); other values read as Custom. Under
+**Fine-tuning**, in the order of its steps:
 
 1. *Start*: **Largest gap, m** (no two probes of the open ground further
    apart) and **Where light changes** (probes at the edge of what is overhead
@@ -141,9 +157,12 @@ differs; **All Defaults** restores every part. A field's tooltip holds its detai
 **Open Space** calculates the probes outside the rooms: a lattice over the ground
 the player can stand on. It reads the scene by the same rules.
 
-* The region is the box around the colliders that stop the player and are filed
-  under no room. With objects selected in the Hierarchy it is the box around
-  their colliders instead, so a part of a large scene can be calculated alone.
+* **Ground** says what is calculated: **Streets** (the Street areas, the default
+  when there are any), **Everything outside rooms** (the box around the colliders
+  that stop the player and are filed under no room, streets or not) or
+  **Selected objects** (the box around the colliders of the objects selected in
+  the Hierarchy, so a part of a large scene can be calculated alone). A selection
+  never narrows the run unless Selected objects is chosen.
 * The rooms in the region are left to **Calculate**: no probe of the open space
   is put inside a room's box. A room that is selected (or holds a selected
   object) is taken as open space, for a yard filed as a room.

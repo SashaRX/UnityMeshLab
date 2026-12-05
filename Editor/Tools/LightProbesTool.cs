@@ -81,6 +81,10 @@ namespace SashaRX.UnityMeshLab
             public float outdoorSunGapSpacing = new ProbeOutdoorSettings().SunGapSpacing;
             public bool outdoorPrune = new ProbeOutdoorSettings().Prune;
             public float outdoorPruneWorsen = new ProbeOutdoorSettings().PruneWorsen;
+            // Open space: the ground it takes (OutdoorScope; -1: the streets if there are any, else everything outside the rooms), and
+            // the folds of the detail settings.
+            public int outdoorScope = -1;
+            public bool showRoomTuning, showOutdoorTuning;
             // After a bake: a probe this many times darker than its neighbours is dark; the dark ones are marked in the Scene view.
             public float darkTimes = 1f / BakedProbeCheck.DarkRatio;
             public bool showDark = true;
@@ -361,18 +365,6 @@ namespace SashaRX.UnityMeshLab
         // The open space of the scene: the selected objects' colliders make the region, or every collider outside the rooms.
         void StartOutdoorRun() => StartOutdoorRun(-1);
 
-        // What the toolbar's Open Space takes its ground from right now: a selection wins over the street areas, and nothing
-        // selected and no street means the whole scene outside the rooms.
-        string OpenSpaceLabel()
-        {
-            var scene = SceneManager.GetActiveScene();
-            int inSelection = Selection.transforms.Count(transform => transform.gameObject.scene == scene);
-            if (inSelection > 0)
-                return $"Open Space: selection ({inSelection})";
-            var scope = AreaScope();
-            return scope.HasStreets ? "Open Space: streets" : "Open Space: outside rooms";
-        }
-
         // street: the index of the one street area to calculate, -1 for every street (or the selection).
         void StartOutdoorRun(int street)
         {
@@ -400,8 +392,12 @@ namespace SashaRX.UnityMeshLab
                 SetStatus($"The street area \"{Areas().areas[street].name}\" picks no object and has no box: nothing to calculate.", true);
                 return;
             }
-            var rules = street < 0 ? Rules : ProjectRules.WithAreas(streetScope);
-            var within = street < 0 ? Selection.transforms.Where(transform => transform.gameObject.scene == scene) : Enumerable.Empty<Transform>();
+            // The ground the step chose: the streets, everything outside the rooms (the streets still open ground), or the selection.
+            var ground = EffectiveScope();
+            var rules = street >= 0 ? ProjectRules.WithAreas(streetScope)
+                : ground == OutdoorScope.OutsideRooms && AreaScope().HasStreets ? ProjectRules.WithAreas(AreaScopeOutsideRooms()) : Rules;
+            var within = street < 0 && ground == OutdoorScope.Selection ? Selection.transforms.Where(transform => transform.gameObject.scene == scene)
+                : Enumerable.Empty<Transform>();
             // The rooms' probes of the draft join the open space's in the check, as Unity will join them.
             var rooms = draft != null ? draft.probes.Where(probe => !ProbeDraft.OfOpenSpace(probe.purpose, probe.zone)).Select(probe => probe.position) : null;
             var openings = draft != null ? draft.probes.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position) : null;
@@ -459,7 +455,7 @@ namespace SashaRX.UnityMeshLab
                 SetStatus($"{MeshValidation.Plural(roleCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{cut}", false);
                 // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
                 // would look ignored by the calculation.
-                state.step = (int)Step.Calculate;
+                state.step = (int)(result.Outdoor != null ? Step.OpenSpace : Step.Calculate);
                 state.showDraft = false;
                 editDraft = false;
             }
@@ -540,34 +536,7 @@ namespace SashaRX.UnityMeshLab
             bool running = run != null;
             DrawToolbar(running);
             DrawStatus(running);
-            DrawSteps();
-            scroll = EditorGUILayout.BeginScrollView(scroll);
-            switch ((Step)state.step)
-            {
-                case Step.Areas:
-                    DrawAreas(running);
-                    break;
-                case Step.Draft:
-                    DrawDraftPanel(running);
-                    break;
-                case Step.Bake:
-                    DrawBakedPanel();
-                    DrawPredictionPanel();
-                    break;
-                case Step.Groups:
-                    DrawGroupsPanel(running);
-                    break;
-                default:
-                    EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. "
-                        + "Open Space calculates the ground outside the rooms instead. Write updates probe positions. The switch in Groups changes group activity.",
-                        EditorStyles.wordWrappedMiniLabel);
-                    DrawZones();
-                    if (result != null && !running)
-                        DrawResultPanel();
-                    DrawSettings();
-                    break;
-            }
-            EditorGUILayout.EndScrollView();
+            DrawStepFrame(running);
         }
 
         void DrawToolbar(bool running)
@@ -592,35 +561,17 @@ namespace SashaRX.UnityMeshLab
         static readonly Color CalculateColor = new Color(.35f, .75f, 1f);
 
         // The two calculations as large buttons; while one runs, its progress bar and Cancel in their place.
+        // A running calculation's bar and Cancel over the steps; the actions themselves are in their steps.
         void DrawActions(bool running)
         {
-            if (running)
-            {
-                var bar = GUILayoutUtility.GetRect(0f, 30f, GUILayout.ExpandWidth(true));
-                float cancel = 80f;
-                var barRect = new Rect(bar.x + 4f, bar.y + 2f, bar.width - cancel - 12f, bar.height - 4f);
-                EditorGUI.ProgressBar(barRect, run.Progress, RunLine());
-                if (GUI.Button(new Rect(barRect.xMax + 4f, barRect.y, cancel, barRect.height), new GUIContent("Cancel", "Stop the calculation")))
-                    run.Cancel();
+            if (!running)
                 return;
-            }
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                var background = GUI.backgroundColor;
-                int ticked = zones != null && zonesScene == SceneManager.GetActiveScene() ? state.zones.Count(zones.ContainsKey) : state.zones.Count;
-                using (new EditorGUI.DisabledScope(ticked == 0))
-                {
-                    GUI.backgroundColor = CalculateColor;
-                    string rooms = ticked == 0 ? "tick rooms below" : MeshValidation.Plural(ticked, "room", "rooms");
-                    if (GUILayout.Button(new GUIContent($"Calculate ({rooms})", "Calculate the probes of the ticked rooms. The scene is not changed."), BigButton))
-                        Later(StartRun);
-                    GUI.backgroundColor = background;
-                }
-                if (GUILayout.Button(new GUIContent(OpenSpaceLabel(), "Calculate the probes of the open space: a lattice over the ground the player can stand on, outside the "
-                    + "rooms. Its ground is taken from, in this order: the objects selected in the Hierarchy; else the Street areas (step 1); else every collider "
-                    + "outside the rooms. The button says which. The scene is not changed."), BigButton, GUILayout.MaxWidth(260f)))
-                    Later(StartOutdoorRun);
-            }
+            var bar = GUILayoutUtility.GetRect(0f, 30f, GUILayout.ExpandWidth(true));
+            float cancel = 80f;
+            var barRect = new Rect(bar.x + 4f, bar.y + 2f, bar.width - cancel - 12f, bar.height - 4f);
+            EditorGUI.ProgressBar(barRect, run.Progress, RunLine());
+            if (GUI.Button(new Rect(barRect.xMax + 4f, barRect.y, cancel, barRect.height), new GUIContent("Cancel", "Stop the calculation")))
+                run.Cancel();
         }
 
         // What the bar of a running calculation says: short, so a narrow tab does not cut it; the stage is on its own line below.
@@ -840,165 +791,6 @@ namespace SashaRX.UnityMeshLab
         List<string> Shown(Dictionary<string, Bounds> all) => all.Keys
             .Where(ShownZone)
             .OrderBy(name => name, StringComparer.Ordinal).ToList();
-
-        // The calculation's settings as the algorithm runs them: who the player is, the rooms, then the open space step by
-        // step. Each part says what it does under its name and has its own Defaults; a tooltip holds the detail of a field.
-        void DrawSettings()
-        {
-            EditorGUILayout.Space(6f);
-            state.showSettings = EditorGUILayout.Foldout(state.showSettings,
-                state.IsDefault() ? "Calculation settings: defaults" : "Calculation settings: CHANGED", true);
-            if (!state.showSettings)
-                return;
-            float labelWidth = EditorGUIUtility.labelWidth;
-            EditorGUIUtility.labelWidth = Mathf.Clamp(EditorGUIUtility.currentViewWidth * .4f, 170f, 280f);
-            var fresh = new State();
-
-            SettingsPart("The player and the scene",
-                "Where the player can get decides where probes are needed; glass decides whether light passes between two sides.",
-                state.pose == fresh.pose && Mathf.Approximately(state.radius, fresh.radius) && Mathf.Approximately(state.height, fresh.height)
-                    && state.glassIsolates == fresh.glassIsolates,
-                () => { state.pose = fresh.pose; state.radius = fresh.radius; state.height = fresh.height; state.glassIsolates = fresh.glassIsolates; },
-                () =>
-                {
-                    state.pose = EditorGUILayout.Popup(new GUIContent("Player pose", "Decides where the player can get and stand: prone gets into the most places"), state.pose, PoseNames);
-                    if ((Pose)state.pose == Pose.Custom)
-                    {
-                        EditorGUI.indentLevel++;
-                        state.radius = EditorGUILayout.Slider("Radius, m", state.radius, .1f, .6f);
-                        state.height = EditorGUILayout.Slider("Height, m", Mathf.Max(state.height, state.radius * 2f), state.radius * 2f, 2.2f);
-                        EditorGUI.indentLevel--;
-                    }
-                    state.glassIsolates = EditorGUILayout.Toggle(new GUIContent("Glass separates light",
-                        "On: glass is a wall for light (tinted, frosted glass): the layout keeps the two sides apart, and a glazed window gets no probes on its "
-                        + "outer face. Off: the glass is clear, the light on both sides is one (a reception window, a glazed partition), and a glazed window "
-                        + "gets probes on its outer face like an open one."), state.glassIsolates);
-                });
-
-            SettingsPart("Rooms (Calculate)",
-                "Each room's free space as voxels; probes at its openings, corners and furniture, then the ones the others predict taken out.",
-                Mathf.Approximately(state.cellSize, fresh.cellSize) && Mathf.Approximately(state.margin, fresh.margin)
-                    && Mathf.Approximately(state.proxyMaxSize, fresh.proxyMaxSize) && Mathf.Approximately(state.minSpacing, fresh.minSpacing)
-                    && Mathf.Approximately(state.redundancyError, fresh.redundancyError),
-                () =>
-                {
-                    state.cellSize = fresh.cellSize; state.margin = fresh.margin; state.proxyMaxSize = fresh.proxyMaxSize;
-                    state.minSpacing = fresh.minSpacing; state.redundancyError = fresh.redundancyError;
-                },
-                () =>
-                {
-                    state.cellSize = EditorGUILayout.Slider(new GUIContent("Voxel size, m", "Precision of the space calculation. Half the size is about eight times slower."),
-                        state.cellSize, .025f, .2f);
-                    state.margin = EditorGUILayout.Slider(new GUIContent("Margin around rooms, m",
-                        "How much of the neighbouring rooms is taken in: their probes are needed to check that light does not leak through walls"), state.margin, 0f, 4f);
-                    state.proxyMaxSize = EditorGUILayout.Slider(new GUIContent("Small objects as boxes, up to m",
-                        "Furniture no larger than this on every axis counts as a solid box. 0 turns it off."), state.proxyMaxSize, 0f, 1.5f);
-                    state.minSpacing = EditorGUILayout.Slider(new GUIContent("Min probe distance, m", "Probes of one room in line of sight closer than this are redundant"),
-                        state.minSpacing, .1f, 1.5f);
-                    state.redundancyError = EditorGUILayout.Slider(new GUIContent("Redundancy threshold",
-                        "A probe is removed when the others predict its openness with this RMS error and neither coverage nor isolation gets worse. 0 removes none."),
-                        state.redundancyError, 0f, .5f);
-                });
-
-            SettingsPart("Open space (Open Space)",
-                "Five steps in order: a sparse start, the goal, a check of the light at the player's places, rounds of pairs (low over the ground "
-                + "and over the head) where it is worst, and the probes no place needs taken out.",
-                Mathf.Approximately(state.outdoorSpacing, fresh.outdoorSpacing) && Mathf.Approximately(state.outdoorTarget, fresh.outdoorTarget)
-                    && state.outdoorBudget == fresh.outdoorBudget && state.outdoorRefine == fresh.outdoorRefine && state.OutdoorIsDefault(),
-                () =>
-                {
-                    state.outdoorSpacing = fresh.outdoorSpacing; state.outdoorTarget = fresh.outdoorTarget; state.outdoorBudget = fresh.outdoorBudget;
-                    state.outdoorRefine = fresh.outdoorRefine; state.outdoorSunTolerance = fresh.outdoorSunTolerance;
-                    state.outdoorSkyTolerance = fresh.outdoorSkyTolerance; state.outdoorRoundSpacing = fresh.outdoorRoundSpacing;
-                    state.outdoorMaxRounds = fresh.outdoorMaxRounds; state.outdoorSunGapRounds = fresh.outdoorSunGapRounds;
-                    state.outdoorSunGapSpacing = fresh.outdoorSunGapSpacing;
-                    state.outdoorPrune = fresh.outdoorPrune; state.outdoorPruneWorsen = fresh.outdoorPruneWorsen;
-                },
-                DrawOutdoorSettings);
-
-            EditorGUIUtility.labelWidth = labelWidth;
-            using (new EditorGUI.DisabledScope(state.IsDefault()))
-            {
-                if (GUILayout.Button("All Defaults", EditorStyles.miniButton, GUILayout.Width(100)))
-                    state.ResetSettings();
-            }
-        }
-
-        // A part of the settings: its name, (changed) and its own Defaults when it differs, what it does, its fields.
-        static void SettingsPart(string title, string summary, bool isDefault, Action reset, Action fields)
-        {
-            EditorGUILayout.Space(4f);
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                GUILayout.Label(isDefault ? title : title + "  (changed)", EditorStyles.boldLabel);
-                GUILayout.FlexibleSpace();
-                using (new EditorGUI.DisabledScope(isDefault))
-                    if (GUILayout.Button("Defaults", EditorStyles.miniButton, GUILayout.Width(70)))
-                        reset();
-            }
-            EditorGUILayout.LabelField(summary, EditorStyles.wordWrappedMiniLabel);
-            EditorGUI.indentLevel++;
-            fields();
-            EditorGUI.indentLevel--;
-        }
-
-        // One step of the open space: its name and what it does, then its fields.
-        static void OutdoorStep(string title, string summary)
-        {
-            EditorGUILayout.Space(2f);
-            EditorGUILayout.LabelField(title, EditorStyles.miniBoldLabel);
-            EditorGUILayout.LabelField(summary, EditorStyles.wordWrappedMiniLabel);
-        }
-
-        void DrawOutdoorSettings()
-        {
-            OutdoorStep("1. Start", "Probes where the light changes (the edge of what is overhead, the ways into rooms) and over the rest of "
-                + "the ground no further apart than the largest gap.");
-            state.outdoorSpacing = EditorGUILayout.Slider(new GUIContent("Largest gap, m",
-                "The open ground between the places where the light changes, and the rim of the ground, get a probe at most this far from the next"),
-                state.outdoorSpacing, 4f, 32f);
-            state.outdoorRefine = EditorGUILayout.Toggle(new GUIContent("Where light changes",
-                "Probes about 6 m apart on both sides of the edge of what is overhead (a canopy, an arcade, a bridge, a crown) and by the ways into rooms"), state.outdoorRefine);
-
-            OutdoorStep("2. Goal", "The rounds stop when this share of the player's places fails, at the budget, or when a round fixes too few "
-                + "places for its probes.");
-            state.outdoorTarget = EditorGUILayout.Slider(new GUIContent("Places allowed to fail, %",
-                "The share of the player's places whose light may stay off when the rounds stop"), state.outdoorTarget, 1f, 40f);
-            state.outdoorBudget = EditorGUILayout.IntField(new GUIContent("Most probes (0: no limit)",
-                "The probe budget of the open space: no round adds past it, and the passes across the sun's shadow are off with one"), state.outdoorBudget);
-
-            OutdoorStep("3. When a place fails", "At each player's place the probes' blend is compared with the light found by rays. Higher "
-                + "values: fewer probes by small shadows (a car, a skip), softer shadows on the player.");
-            state.outdoorSunTolerance = EditorGUILayout.Slider(new GUIContent("Sun error allowed",
-                "The blend of the sun may be off by this much (0: shade, 1: full sun), over a body's width: a body astride a shadow's edge takes "
-                + "any blend between its sides"), state.outdoorSunTolerance, .05f, .6f);
-            state.outdoorSkyTolerance = EditorGUILayout.Slider(new GUIContent("Sky error allowed",
-                "The same for the share of the sky seen (under a canopy, between buildings)"), state.outdoorSkyTolerance, .05f, .5f);
-
-            OutdoorStep("4. Rounds", "Each round puts pairs at the worst failing places; then passes over the tetrahedra put pairs across the "
-                + "sun's shadow where an edge between two probes crosses it.");
-            state.outdoorMaxRounds = EditorGUILayout.IntSlider(new GUIContent("Most rounds", "Rounds stop earlier at the goal"),
-                state.outdoorMaxRounds, 1, 60);
-            state.outdoorRoundSpacing = EditorGUILayout.Slider(new GUIContent("Pairs of later rounds apart, m",
-                "A pair a round adds stands at least this far across from the pairs of the rounds before (on its level): a place a pair beside it "
-                + "did not fix gets no pile of pairs half a metre apart. 0: no limit"), state.outdoorRoundSpacing, 0f, 4f);
-            state.outdoorSunGapRounds = EditorGUILayout.IntSlider(new GUIContent("Passes across the sun's shadow",
-                "An edge of the tetrahedra at least 3 m long over the player's ground, its ends set apart by the sun's shadow, gets a pair on "
-                + "each side of where the shadow crosses it. 0: none"), state.outdoorSunGapRounds, 0, 6);
-            using (new EditorGUI.DisabledScope(state.outdoorSunGapRounds == 0))
-                state.outdoorSunGapSpacing = EditorGUILayout.Slider(new GUIContent("Crossings of the shadow apart, m",
-                    "A crossing of the sun's shadow this close (across, on its level) to one that got a pair gets none: neighbouring edges by a "
-                    + "car's or a skip's shadow do not pile pairs there. Lower: more probes, sharper small shadows. 0: no limit"),
-                    state.outdoorSunGapSpacing, 0f, 3f);
-
-            OutdoorStep("5. Clean-up", "Probes whose removal fails no place are taken out, a few far apart at a time, and checked again.");
-            state.outdoorPrune = EditorGUILayout.Toggle(new GUIContent("Take out probes no place needs",
-                "Off: every probe the rounds added stays"), state.outdoorPrune);
-            using (new EditorGUI.DisabledScope(!state.outdoorPrune))
-                state.outdoorPruneWorsen = EditorGUILayout.Slider(new GUIContent("Worse a failing place may get",
-                    "A probe goes when taking it out makes no place fail and no failing place worse by more than this. Higher: more probes taken out"),
-                    state.outdoorPruneWorsen, 0f, .5f);
-        }
 
         // ── The result ──
 
