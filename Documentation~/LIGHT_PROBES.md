@@ -97,7 +97,9 @@ the height is kept between sessions. The editor is not blocked;
 the status line names the stage, and **Cancel** stops the run. Rooms too large for
 one voxel grid are calculated one at a time and put together.
 
-Settings, in three parts as the calculation runs them. Each part says what it
+Settings, in three parts as the calculation runs them. A tab at least 1 100 px wide shows them in a column
+right of the room list, always open and scrolled on their own; a narrower one
+under it, folded. Each part says what it
 does under its name, shows **(changed)** and has its own **Defaults** when it
 differs; **All Defaults** restores every part. A field's tooltip holds its detail.
 

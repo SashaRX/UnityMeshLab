@@ -196,7 +196,10 @@ namespace SashaRX.UnityMeshLab
         bool statusIsError, showProblems, showNotes;
         int selected = -1;
         double lastRepaint;
-        Vector2 scroll, zoneScroll;
+        Vector2 scroll, zoneScroll, settingsScroll;
+
+        // Calculate in two columns from this width of the tab on: the rooms and the result, the settings beside them.
+        const float SplitWidth = 1100f;
         float zoneListHeight = -1f, zoneDragStartY, zoneDragStartHeight;
 
         public string ToolName => "Light Probes";
@@ -541,6 +544,11 @@ namespace SashaRX.UnityMeshLab
             DrawToolbar(running);
             DrawStatus(running);
             DrawSteps();
+            if ((Step)state.step == Step.Calculate && EditorGUIUtility.currentViewWidth >= SplitWidth)
+            {
+                DrawCalculateColumns(running);
+                return;
+            }
             scroll = EditorGUILayout.BeginScrollView(scroll);
             switch ((Step)state.step)
             {
@@ -558,16 +566,45 @@ namespace SashaRX.UnityMeshLab
                     DrawGroupsPanel(running);
                     break;
                 default:
-                    EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. "
-                        + "Open Space calculates the ground outside the rooms instead. Write updates probe positions. The switch in Groups changes group activity.",
-                        EditorStyles.wordWrappedMiniLabel);
+                    DrawCalculateIntro();
                     DrawZones();
                     if (result != null && !running)
                         DrawResultPanel();
-                    DrawSettings();
+                    DrawSettings(EditorGUIUtility.currentViewWidth, false);
                     break;
             }
             EditorGUILayout.EndScrollView();
+        }
+
+        static void DrawCalculateIntro() =>
+            EditorGUILayout.LabelField("Tick the rooms and press Calculate. Rooms too large for one grid are calculated one at a time and put together. "
+                + "Open Space calculates the ground outside the rooms instead. Write updates probe positions. The switch in Groups changes group activity.",
+                EditorStyles.wordWrappedMiniLabel);
+
+        // A wide tab: the rooms and the result on the left, the settings on the right, each scrolled on its own.
+        void DrawCalculateColumns(bool running)
+        {
+            float total = EditorGUIUtility.currentViewWidth;
+            float right = Mathf.Clamp(total * .4f, 460f, 760f);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUILayout.VerticalScope(GUILayout.Width(total - right - 14f)))
+                {
+                    scroll = EditorGUILayout.BeginScrollView(scroll);
+                    DrawCalculateIntro();
+                    DrawZones();
+                    if (result != null && !running)
+                        DrawResultPanel();
+                    EditorGUILayout.EndScrollView();
+                }
+                GUILayout.Space(4f);
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.Width(right)))
+                {
+                    settingsScroll = EditorGUILayout.BeginScrollView(settingsScroll);
+                    DrawSettings(right, true);
+                    EditorGUILayout.EndScrollView();
+                }
+            }
         }
 
         void DrawToolbar(bool running)
@@ -843,15 +880,21 @@ namespace SashaRX.UnityMeshLab
 
         // The calculation's settings as the algorithm runs them: who the player is, the rooms, then the open space step by
         // step. Each part says what it does under its name and has its own Defaults; a tooltip holds the detail of a field.
-        void DrawSettings()
+        // width: the space the settings have; column: beside the rooms, always open (no fold).
+        void DrawSettings(float width, bool column)
         {
-            EditorGUILayout.Space(6f);
-            state.showSettings = EditorGUILayout.Foldout(state.showSettings,
-                state.IsDefault() ? "Calculation settings: defaults" : "Calculation settings: CHANGED", true);
-            if (!state.showSettings)
-                return;
+            EditorGUILayout.Space(column ? 2f : 6f);
+            string title = state.IsDefault() ? "Calculation settings: defaults" : "Calculation settings: CHANGED";
+            if (column)
+                EditorGUILayout.LabelField(title, EditorStyles.largeLabel);
+            else
+            {
+                state.showSettings = EditorGUILayout.Foldout(state.showSettings, title, true);
+                if (!state.showSettings)
+                    return;
+            }
             float labelWidth = EditorGUIUtility.labelWidth;
-            EditorGUIUtility.labelWidth = Mathf.Clamp(EditorGUIUtility.currentViewWidth * .4f, 170f, 280f);
+            EditorGUIUtility.labelWidth = Mathf.Clamp(width * .45f, 150f, 260f);
             var fresh = new State();
 
             SettingsPart("The player and the scene",
