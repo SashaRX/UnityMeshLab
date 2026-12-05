@@ -7,6 +7,7 @@ using NUnit.Framework;
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
 using System.IO;
 using System.Collections.Generic;
+using System.Reflection;
 using Autodesk.Fbx;
 using UnityEditor;
 using UnityEngine;
@@ -15,6 +16,7 @@ using UnityEngine.Rendering;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
+    [NonParallelizable]
     public class FbxChannelWriteTests
     {
         static float[] Positions(params (float x, float y)[] points) => points.SelectMany(p => new[] { p.x, p.y, 0f }).ToArray();
@@ -808,6 +810,470 @@ namespace SashaRX.UnityMeshLab.Tests
                 AssetDatabase.ImportAsset(target, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
             }
             CollectionAssert.AreEqual(snapshot, TransferMeshSnapshot.Capture(working));
+        }
+
+        // PR #508: unlike the transfer-geometry test above, BOTH the imported mesh and
+        // the AO save clone must have Read/Write off. Reuse the PR #504 AO tests' real
+        // Apply / SaveEntries / ExportFbx path, with only the computed AO supplied here.
+        [TestCase(false, AOTargetChannel.UV2_X)]
+        [TestCase(false, AOTargetChannel.VertexColorR)]
+        [TestCase(false, AOTargetChannel.VertexColorG)]
+        [TestCase(false, AOTargetChannel.VertexColorB)]
+        [TestCase(false, AOTargetChannel.VertexColorA)]
+        [TestCase(false, AOTargetChannel.VertexColorRGB)]
+        [TestCase(true, AOTargetChannel.UV2_X)]
+        [TestCase(true, AOTargetChannel.VertexColorR)]
+        public void VertexAo_ApplySaveProjectExportReimportPreservesChannels(bool readable, AOTargetChannel channel)
+        {
+            using var asset = new VertexAoAsset(WriteVertexAoSource(), readable);
+            var originalFile = new VertexAoFileState(asset.Path);
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                var imported = asset.Imported();
+                var expected = new VertexAoMeshState(imported);
+                // Values depend on an unchanged UV key, not Unity's vertex numbering.
+                var values = expected.Values(pass);
+                expected.ApplyExpected(channel, values);
+                var tool = asset.Tool(channel, values);
+                var before = File.ReadAllBytes(asset.Path);
+
+                asset.ApplyAndSaveProject(tool);
+                expected.AssertMatches(asset.Imported());
+                CollectionAssert.AreEqual(before, File.ReadAllBytes(asset.Path), "Apply / Save Project must not write the FBX.");
+                var entry = asset.SaveEntry(tool, channel);
+                expected.AssertMatches(entry.originalMesh);
+                // The clone equals the clean imported mesh. Only the tool's mark must
+                // let it through, including when neither mesh is readable (#507/#508).
+                entry.writtenChannels = FbxExportIntent.None;
+                Assert.IsFalse(FbxChannelWrite.HasEdits(entry, AoIntent(channel)));
+                entry.writtenChannels = AoIntent(channel);
+                asset.AssertCaptured(entry, AoIntent(channel));
+
+                int requests = asset.exportRequests;
+                tool.ExportFbx(true);
+                Assert.AreEqual(requests + 1, asset.exportRequests, "Exercise the public Save to FBX action.");
+                CollectionAssert.AreNotEqual(before, File.ReadAllBytes(asset.Path), "Each different AO result must reach disk.");
+                AssertVertexAoFile(originalFile, expected, channel, asset.Path);
+                asset.AssertImporterUnchanged();
+                expected.AssertMatches(asset.Reimport());
+                asset.AssertImporterUnchanged();
+
+                // Same computed values, including colour-byte quantization, must be a
+                // disk no-op even though Apply and writtenChannels advertise an edit.
+                var repeat = asset.Tool(channel, new VertexAoMeshState(asset.Imported()).Values(pass));
+                var savedBytes = File.ReadAllBytes(asset.Path);
+                var savedTime = File.GetLastWriteTimeUtc(asset.Path);
+                asset.ApplyAndSaveProject(repeat);
+                var repeatedEntry = asset.SaveEntry(repeat, channel);
+                asset.AssertCaptured(repeatedEntry, AoIntent(channel));
+                Assert.AreEqual(FbxWriteOutcome.Unchanged,
+                    FbxChannelWrite.WriteOutcome(asset.Path, new[] { repeatedEntry }, AoIntent(channel), null, null));
+                repeat.ExportFbx(true);
+                CollectionAssert.AreEqual(savedBytes, File.ReadAllBytes(asset.Path), "Identical AO must not rewrite the file.");
+                Assert.AreEqual(savedTime, File.GetLastWriteTimeUtc(asset.Path), "No atomic replacement for an unchanged channel.");
+                expected.AssertMatches(asset.Reimport());
+                asset.AssertImporterUnchanged();
+            }
+        }
+
+        [TestCase(AOTargetChannel.UV2_X, false)]
+        [TestCase(AOTargetChannel.UV2_X, true)]
+        [TestCase(AOTargetChannel.VertexColorR, false)]
+        [TestCase(AOTargetChannel.VertexColorR, true)]
+        public void VertexAo_UnreadableCaptureHonoursOnlyTheRequestedWrittenChannel(AOTargetChannel channel, bool dirty)
+        {
+            using var asset = new VertexAoAsset(WriteVertexAoSource(), false);
+            var imported = asset.Imported();
+            var clone = asset.Own(UnityEngine.Object.Instantiate(imported));
+            Assert.IsFalse(clone.isReadable, "A readable clone would not exercise the #508 gate.");
+            if (dirty) EditorUtility.SetDirty(imported);
+            else EditorUtility.ClearDirty(imported);
+            Assert.AreEqual(dirty, EditorUtility.IsDirty(imported));
+            var entry = new MeshEntry { fbxMesh = imported, originalMesh = clone };
+            var intent = AoIntent(channel);
+            var other = intent == FbxExportIntent.UV2 ? FbxExportIntent.VertexColors : FbxExportIntent.UV2;
+            var bytes = File.ReadAllBytes(asset.Path);
+            var savedTime = File.GetLastWriteTimeUtc(asset.Path);
+            string unwanted = asset.assetFolder + "/must-not-exist.fbx";
+
+            foreach (var mark in new[] { FbxExportIntent.None, other })
+            {
+                entry.writtenChannels = mark;
+                Assert.IsFalse(FbxChannelWrite.HasEdits(entry, intent), "Dirty alone or a different channel cannot open the unreadable gate.");
+                Assert.AreEqual(FbxWriteOutcome.NotWritten,
+                    FbxChannelWrite.WriteOutcome(asset.Path, new[] { entry }, intent, unwanted, null));
+                Assert.IsFalse(File.Exists(unwanted));
+                Assert.IsFalse(File.Exists(unwanted + ".meta"));
+            }
+            entry.writtenChannels = intent;
+            asset.AssertCaptured(entry, intent);
+            Assert.AreEqual(FbxWriteOutcome.Unchanged,
+                FbxChannelWrite.WriteOutcome(asset.Path, new[] { entry }, intent, null, null),
+                "A marked channel is captured, but the unchanged FBX must not be exported.");
+            CollectionAssert.AreEqual(bytes, File.ReadAllBytes(asset.Path));
+            Assert.AreEqual(savedTime, File.GetLastWriteTimeUtc(asset.Path));
+            asset.AssertImporterUnchanged();
+        }
+
+        [TestCase(AOTargetChannel.UV2_X)]
+        [TestCase(AOTargetChannel.VertexColorR)]
+        public void VertexAo_SaveWithoutApplyPreservesUnreadableSource(AOTargetChannel channel)
+        {
+            using var asset = new VertexAoAsset(WriteVertexAoSource(), false);
+            var before = new VertexAoMeshState(asset.Imported());
+            var originalFile = new VertexAoFileState(asset.Path);
+            var expected = new VertexAoMeshState(asset.Imported());
+            var values = expected.Values(0);
+            expected.ApplyExpected(channel, values);
+            var tool = asset.Tool(channel, values);
+            var entry = asset.SaveEntry(tool, channel);
+            expected.AssertMatches(entry.originalMesh);
+            before.AssertMatches(asset.Imported());
+            Assert.IsFalse(EditorUtility.IsDirty(asset.Imported()), "SaveEntries must not dirty the imported baseline.");
+            asset.AssertCaptured(entry, AoIntent(channel));
+            tool.ExportFbx(true);
+            Assert.AreEqual(1, asset.exportRequests);
+            AssertVertexAoFile(originalFile, expected, channel, asset.Path);
+            expected.AssertMatches(asset.Reimport());
+            asset.AssertImporterUnchanged();
+        }
+
+        [TestCase(AOTargetChannel.UV2_X)]
+        [TestCase(AOTargetChannel.VertexColorR)]
+        public void VertexAo_NoComputedAoDoesNotExportUnreadableImport(AOTargetChannel channel)
+        {
+            using var asset = new VertexAoAsset(WriteVertexAoSource(), false);
+            var bytes = File.ReadAllBytes(asset.Path);
+            var savedTime = File.GetLastWriteTimeUtc(asset.Path);
+            var tool = asset.Tool(channel, null);
+            Assert.IsFalse(tool.CanExportFbx);
+            Assert.IsEmpty(tool.SaveEntries(asset.owned));
+            tool.ExportFbx(true);
+            Assert.AreEqual(0, asset.exportRequests, "Without computed AO, not even a file should be offered for export.");
+            CollectionAssert.AreEqual(bytes, File.ReadAllBytes(asset.Path));
+            Assert.AreEqual(savedTime, File.GetLastWriteTimeUtc(asset.Path));
+            Assert.IsFalse(EditorUtility.IsDirty(asset.Imported()));
+            asset.AssertImporterUnchanged();
+        }
+
+        static FbxExportIntent AoIntent(AOTargetChannel channel)
+            => channel == AOTargetChannel.UV2_X ? FbxExportIntent.UV2 : FbxExportIntent.VertexColors;
+
+        string WriteVertexAoSource()
+        {
+            // Enrich the existing quad / pentagon fixture: four authored UV sets,
+            // distinct per-corner UV0 keys, byte-exact RGBA, and a full tangent frame.
+            string source = WriteSource(true, withMaterial: true);
+            using var document = FbxSourceDocument.Load(source);
+            var mesh = document.Meshes.Single();
+            var topology = new FbxLayerChannels.Topology(mesh);
+            var all = Enumerable.Repeat(true, topology.CornerCount).ToArray();
+            for (int ch = 0; ch < 4; ++ch)
+                FbxLayerChannels.WriteUv(mesh, ch, topology, Enumerable.Range(0, topology.CornerCount)
+                    .SelectMany(c => new[] { (c + 1 + ch) / 16d, (c * c + 1 + ch) / 128d }).ToArray(), all);
+            FbxLayerChannels.WriteColor(mesh, topology, Enumerable.Range(0, topology.CornerCount)
+                .SelectMany(c => new[] { (17 + c * 11) / 255d, (47 + c * 7) / 255d,
+                    (83 + c * 5) / 255d, (193 + c * 3) / 255d }).ToArray(), all);
+            double[] Repeat(params double[] vector) => Enumerable.Range(0, topology.CornerCount).SelectMany(_ => vector).ToArray();
+            FbxLayerChannels.WriteNormals(mesh, topology, Repeat(0, 0, 1), all);
+            FbxLayerChannels.WriteTangentFrame(mesh, topology, Repeat(1, 0, 0), Repeat(0, 1, 0), all);
+            document.Save(source);
+            return source;
+        }
+
+        sealed class VertexAoAsset : IDisposable
+        {
+            const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+            internal readonly string assetFolder = "Assets/MeshLabVertexAo_" + Guid.NewGuid().ToString("N");
+            internal readonly List<Mesh> owned = new List<Mesh>();
+            readonly AOTargetChannel? previousChannel = VertexChannels.LastAppliedTargetChannel;
+            readonly bool readable;
+            readonly byte[] meta;
+            readonly string guid, importerJson;
+            internal int exportRequests;
+            internal string Path => assetFolder + "/source.fbx";
+
+            internal VertexAoAsset(string source, bool readable)
+            {
+                this.readable = readable;
+                try
+                {
+                    Assert.IsNotEmpty(AssetDatabase.CreateFolder("Assets", assetFolder.Substring(7)));
+                    File.WriteAllBytes(Path, File.ReadAllBytes(source));
+                    AssetDatabase.ImportAsset(Path, ImportAssetOptions.ForceSynchronousImport);
+                    var importer = (ModelImporter)AssetImporter.GetAtPath(Path);
+                    importer.isReadable = readable;
+                    importer.meshCompression = ModelImporterMeshCompression.Off;
+                    importer.generateSecondaryUV = false;
+                    importer.swapUVChannels = false;
+                    importer.keepQuads = false;
+                    importer.importNormals = ModelImporterNormals.Import;
+                    importer.importTangents = ModelImporterTangents.Import;
+                    importer.materialImportMode = ModelImporterMaterialImportMode.None;
+                    importer.importAnimation = false;
+                    importer.userData = "Vertex AO regression: preserve importer settings";
+                    FbxExport.ReimportWithoutSidecars(Path, importer.SaveAndReimport);
+                    meta = File.ReadAllBytes(Path + ".meta");
+                    guid = AssetDatabase.AssetPathToGUID(Path);
+                    importerJson = EditorJsonUtility.ToJson(AssetImporter.GetAtPath(Path));
+                    var imported = Imported();
+                    Assert.AreEqual(9, imported.vertexCount, "Each FBX corner has a unique UV0 key.");
+                    Assert.IsFalse(EditorUtility.IsDirty(imported));
+                }
+                catch { Dispose(); throw; }
+            }
+
+            internal Mesh Imported()
+            {
+                var mesh = AssetDatabase.LoadAllAssetsAtPath(Path).OfType<Mesh>().Single();
+                Assert.AreEqual(readable, mesh.isReadable, "Read/Write state of the imported mesh.");
+                return mesh;
+            }
+
+            internal Mesh Own(Mesh mesh) { owned.Add(mesh); return mesh; }
+
+            internal VertexColorBakingTool Tool(AOTargetChannel channel, float[] values)
+            {
+                var imported = Imported();
+                var context = new UvToolContext();
+                context.MeshEntries.Add(new MeshEntry { originalMesh = imported, fbxMesh = imported });
+                context.Assets.ToolExportPathChooser = (source, intent, overwrite) => {
+                    Assert.AreEqual(Path, source);
+                    Assert.AreEqual(AoIntent(channel), intent);
+                    Assert.IsTrue(overwrite);
+                    ++exportRequests;
+                    return ""; // Replace only this fixture's FBX; the writer/importer are real.
+                };
+                var tool = new VertexColorBakingTool();
+                void Set(string field, object value) => typeof(VertexColorBakingTool).GetField(field, PrivateInstance).SetValue(tool, value);
+                Set("ctx", context);
+                // UI UV2 X is GetUVs(2) / mesh.uv3, not Unity's mesh.uv2 (UV1).
+                Set("channelType", channel == AOTargetChannel.UV2_X ? 3 : 0);
+                Set("channelComp", channel == AOTargetChannel.UV2_X ? 0 : channel == AOTargetChannel.VertexColorRGB ? 4 : (int)channel);
+                Set("bakedFinalAO", values == null ? new Dictionary<Mesh, float[]>() : new Dictionary<Mesh, float[]> { [imported] = values });
+                Assert.AreEqual(values != null, tool.CanExportFbx);
+                return tool;
+            }
+
+            internal void ApplyAndSaveProject(VertexColorBakingTool tool)
+            {
+                var imported = Imported();
+                Assert.IsFalse(EditorUtility.IsDirty(imported));
+                typeof(VertexColorBakingTool).GetMethod("ApplyToMesh", PrivateInstance).Invoke(tool, null);
+                Undo.FlushUndoRecordObjects();
+                Assert.IsTrue(EditorUtility.IsDirty(imported), "The real Apply must mark the imported mesh dirty.");
+                AssertImporterUnchanged();
+                AssetDatabase.SaveAssets(); // File > Save Project; do not fake this with ClearDirty.
+                Assert.IsFalse(EditorUtility.IsDirty(imported), "Save Project must remove dirty as a reason to export.");
+                Assert.AreSame(imported, Imported(), "Save Project must keep the applied in-memory mesh.");
+                AssertImporterUnchanged();
+            }
+
+            internal MeshEntry SaveEntry(VertexColorBakingTool tool, AOTargetChannel channel)
+            {
+                var entry = tool.SaveEntries(owned).Single();
+                Assert.AreSame(Imported(), entry.fbxMesh);
+                Assert.AreNotSame(entry.fbxMesh, entry.originalMesh);
+                Assert.AreEqual(readable, entry.originalMesh.isReadable, "The save clone must retain the import's Read/Write state.");
+                Assert.AreEqual(AoIntent(channel), entry.writtenChannels, "The production SaveEntries must supply the mark.");
+                return entry;
+            }
+
+            internal void AssertCaptured(MeshEntry entry, FbxExportIntent intent)
+            {
+                var meshes = Resources.FindObjectsOfTypeAll<Mesh>().Select(m => m.GetInstanceID()).ToArray();
+                var metaTime = File.GetLastWriteTimeUtc(Path + ".meta");
+                string previousPath = MeshAccessImportWatch.Path;
+                int previousCount = MeshAccessImportWatch.Count;
+                try
+                {
+                    MeshAccessImportWatch.Path = Path;
+                    MeshAccessImportWatch.Count = 0;
+                    Assert.IsTrue(FbxChannelWrite.HasEdits(entry, intent), "CaptureDonor must read a marked unreadable clone.");
+                    Assert.AreEqual(0, MeshAccessImportWatch.Count, "Reading the donor must not temporarily reimport the source with Read/Write on.");
+                }
+                finally { MeshAccessImportWatch.Path = previousPath; MeshAccessImportWatch.Count = previousCount; }
+                CollectionAssert.AreEquivalent(meshes, Resources.FindObjectsOfTypeAll<Mesh>().Select(m => m.GetInstanceID()).ToArray(),
+                    "CaptureDonor must release its temporary MeshAccess.Readable copy.");
+                Assert.AreEqual(metaTime, File.GetLastWriteTimeUtc(Path + ".meta"), "Capturing a donor must not rewrite its importer.");
+                AssertImporterUnchanged();
+            }
+
+            internal Mesh Reimport()
+            {
+                Undo.ClearUndo(Imported());
+                FbxExport.ReimportWithoutSidecars(Path, () => AssetDatabase.ImportAsset(Path,
+                    ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport));
+                var imported = Imported();
+                Assert.IsFalse(EditorUtility.IsDirty(imported));
+                return imported;
+            }
+
+            internal void AssertImporterUnchanged()
+            {
+                Assert.AreEqual(readable, ((ModelImporter)AssetImporter.GetAtPath(Path)).isReadable);
+                Assert.AreEqual(guid, AssetDatabase.AssetPathToGUID(Path), "FBX GUID");
+                CollectionAssert.AreEqual(meta, File.ReadAllBytes(Path + ".meta"), "All serialized importer settings and remaps");
+                Assert.AreEqual(importerJson, EditorJsonUtility.ToJson(AssetImporter.GetAtPath(Path)), "Live importer settings");
+                Assert.IsFalse(SidecarStore.Exists(Path), "AO must persist in the FBX, without a sidecar.");
+            }
+
+            public void Dispose()
+            {
+                try
+                {
+                    foreach (var mesh in owned) if (mesh != null) UnityEngine.Object.DestroyImmediate(mesh);
+                    owned.Clear();
+                    if (File.Exists(Path))
+                        foreach (var mesh in AssetDatabase.LoadAllAssetsAtPath(Path).OfType<Mesh>()) Undo.ClearUndo(mesh);
+                }
+                finally
+                {
+                    try
+                    {
+                        if (AssetDatabase.IsValidFolder(assetFolder))
+                            Assert.IsTrue(AssetDatabase.DeleteAsset(assetFolder), "Delete only this test's temporary FBX folder.");
+                    }
+                    finally { VertexChannels.LastAppliedTargetChannel = previousChannel; }
+                }
+            }
+        }
+
+        sealed class VertexAoMeshState
+        {
+            readonly Vector3[] positions, normals;
+            readonly Vector4[] tangents;
+            readonly int[][] triangles;
+            internal readonly Color32[] colors;
+            internal readonly Vector2[][] uvs;
+
+            internal VertexAoMeshState(Mesh mesh)
+            {
+                var read = MeshAccess.Readable(mesh, out bool owns);
+                try
+                {
+                    positions = read.vertices; normals = read.normals; tangents = read.tangents; colors = read.colors32;
+                    uvs = Enumerable.Range(0, 8).Select(ch => { var uv = new List<Vector2>(); read.GetUVs(ch, uv); return uv.ToArray(); }).ToArray();
+                    triangles = Enumerable.Range(0, read.subMeshCount).Select(s => {
+                        Assert.AreEqual(MeshTopology.Triangles, read.GetTopology(s)); return read.GetTriangles(s);
+                    }).ToArray();
+                    Assert.AreEqual(positions.Length, uvs[0].Distinct().Count(), "Unique stable UV0 keys");
+                    Assert.AreEqual(positions.Length, normals.Length);
+                    Assert.AreEqual(positions.Length, tangents.Length);
+                    Assert.AreEqual(positions.Length, colors.Length);
+                }
+                finally { if (owns) UnityEngine.Object.DestroyImmediate(read); }
+            }
+
+            internal float[] Values(int pass) => uvs[0].Select(uv => pass == 0 ? .13f + uv.x * .61f : .91f - uv.x * .53f).ToArray();
+
+            internal void ApplyExpected(AOTargetChannel channel, float[] values)
+            {
+                for (int i = 0; i < values.Length; ++i)
+                {
+                    float value = Mathf.Clamp01(values[i]);
+                    if (channel == AOTargetChannel.UV2_X) { uvs[2][i].x = value; continue; }
+                    byte quantized = (byte)(value * 255f); // AO truncates, rather than Color32-rounding.
+                    var color = colors[i];
+                    if (channel == AOTargetChannel.VertexColorRGB) color.r = color.g = color.b = quantized;
+                    else if (channel == AOTargetChannel.VertexColorR) color.r = quantized;
+                    else if (channel == AOTargetChannel.VertexColorG) color.g = quantized;
+                    else if (channel == AOTargetChannel.VertexColorB) color.b = quantized;
+                    else color.a = quantized;
+                    colors[i] = color;
+                }
+            }
+
+            internal void AssertMatches(Mesh mesh)
+            {
+                var actual = new VertexAoMeshState(mesh);
+                Assert.AreEqual(positions.Length, actual.positions.Length);
+                var byUv = uvs[0].Select((uv, i) => (uv, i)).ToDictionary(pair => pair.uv, pair => pair.i);
+                var map = actual.uvs[0].Select(uv => byUv[uv]).ToArray();
+                CollectionAssert.AreEqual(map.Select(i => positions[i]).ToArray(), actual.positions, "Positions");
+                CollectionAssert.AreEqual(map.Select(i => normals[i]).ToArray(), actual.normals, "Normals");
+                CollectionAssert.AreEqual(map.Select(i => tangents[i]).ToArray(), actual.tangents, "Tangents");
+                CollectionAssert.AreEqual(map.Select(i => colors[i]).ToArray(), actual.colors, "All RGBA components");
+                for (int ch = 0; ch < 8; ++ch)
+                    CollectionAssert.AreEqual(uvs[ch].Length == 0 ? Array.Empty<Vector2>() : map.Select(i => uvs[ch][i]).ToArray(),
+                        actual.uvs[ch], "UV" + ch + ", both components including absent channels");
+                Assert.AreEqual(triangles.Length, actual.triangles.Length, "Submeshes");
+                for (int s = 0; s < triangles.Length; ++s)
+                {
+                    // Unity may choose another polygon diagonal. The FBX polygon indices
+                    // and material assignments are checked exactly by VertexAoFileState.
+                    Assert.AreEqual(triangles[s].Length, actual.triangles[s].Length);
+                    CollectionAssert.AreEquivalent(triangles[s].Distinct().ToArray(),
+                        actual.triangles[s].Select(i => map[i]).Distinct().ToArray(), "Submesh vertex identities");
+                }
+            }
+        }
+
+        sealed class VertexAoFileState
+        {
+            internal readonly double[] points, normals, tangents, binormals, colors;
+            internal readonly int[] sizes, corners, materials;
+            internal readonly double[][] uvs;
+            internal readonly string[] uvNames;
+
+            internal VertexAoFileState(string source)
+            {
+                using var document = FbxSourceDocument.Load(Path.GetFullPath(source));
+                var mesh = document.Meshes.Single();
+                var topology = new FbxLayerChannels.Topology(mesh);
+                points = FbxStructureEdit.ControlPoints(mesh); sizes = topology.polygonSizes; corners = topology.cornerControlPoint;
+                materials = FbxStructureEdit.PolygonMaterials(mesh);
+                uvs = FbxLayerChannels.UvElements(mesh).Select(uv => FbxLayerChannels.ReadUv(uv, topology)).ToArray();
+                uvNames = document.UvSetNames(mesh.GetName()).ToArray();
+                colors = FbxLayerChannels.ReadColor(FbxLayerChannels.ColorElement(mesh), topology);
+                normals = FbxLayerChannels.ReadVectors(FbxLayerChannels.NormalElement(mesh), topology);
+                tangents = FbxLayerChannels.ReadVectors(FbxLayerChannels.TangentElement(mesh), topology);
+                binormals = FbxLayerChannels.ReadVectors(FbxLayerChannels.BinormalElement(mesh), topology);
+            }
+        }
+
+        static void AssertVertexAoFile(VertexAoFileState before, VertexAoMeshState expected, AOTargetChannel channel, string path)
+        {
+            var after = new VertexAoFileState(path);
+            CollectionAssert.AreEqual(before.points, after.points, "FBX control points");
+            CollectionAssert.AreEqual(before.sizes, after.sizes, "Original quad and pentagon");
+            CollectionAssert.AreEqual(before.corners, after.corners, "FBX polygon indices");
+            CollectionAssert.AreEqual(before.materials, after.materials, "FBX material assignments");
+            CollectionAssert.AreEqual(before.normals, after.normals, "FBX normals");
+            CollectionAssert.AreEqual(before.tangents, after.tangents, "FBX tangents");
+            CollectionAssert.AreEqual(before.binormals, after.binormals, "FBX binormals");
+            CollectionAssert.AreEqual(before.uvNames, after.uvNames, "FBX UV set names and ordering");
+            Assert.AreEqual(before.uvs.Length, after.uvs.Length);
+            for (int ch = 0; ch < before.uvs.Length; ++ch)
+                if (channel != AOTargetChannel.UV2_X || ch != 2)
+                    CollectionAssert.AreEqual(before.uvs[ch], after.uvs[ch], "Unwritten FBX UV" + ch);
+            if (channel == AOTargetChannel.UV2_X) CollectionAssert.AreEqual(before.colors, after.colors, "Unwritten FBX colors");
+
+            var byUv = expected.uvs[0].Select((uv, i) => (uv, i)).ToDictionary(pair => pair.uv, pair => pair.i);
+            for (int c = 0; c < after.corners.Length; ++c)
+            {
+                int v = byUv[new Vector2((float)after.uvs[0][c * 2], (float)after.uvs[0][c * 2 + 1])];
+                if (channel == AOTargetChannel.UV2_X)
+                {
+                    Assert.That(after.uvs[2][c * 2], Is.EqualTo(expected.uvs[2][v].x).Within(1e-7), "AO in raw FBX UV2 X");
+                    Assert.AreEqual(before.uvs[2][c * 2 + 1], after.uvs[2][c * 2 + 1], "Unwritten UV2 Y");
+                }
+                else
+                {
+                    var color = expected.colors[v];
+                    var rgba = new[] { color.r, color.g, color.b, color.a };
+                    for (int component = 0; component < 4; ++component)
+                    {
+                        bool selected = channel == AOTargetChannel.VertexColorRGB ? component < 3 : component == (int)channel;
+                        if (selected) Assert.That(after.colors[c * 4 + component], Is.EqualTo(rgba[component] / 255d).Within(1e-7), "AO in raw FBX RGBA");
+                        // A changed corner writes its whole RGBA tuple through Unity's
+                        // float Color; other components retain their byte value, with
+                        // at most float conversion error in the FBX's double storage.
+                        else Assert.That(after.colors[c * 4 + component], Is.EqualTo(before.colors[c * 4 + component]).Within(1e-7),
+                            "Unwritten FBX color component");
+                    }
+                }
+            }
         }
 
         static void AssertTransferredTriangles(Mesh expected, Mesh actual)
