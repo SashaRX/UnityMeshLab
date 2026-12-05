@@ -152,12 +152,12 @@ namespace SashaRX.UnityMeshLab
             var background = GUI.backgroundColor;
             foreach (var step in StepOrder)
             {
-                bool selected = (Step)state.step == step;
+                bool isCurrent = (Step)state.step == step;
                 if (step == Step.Groups)
                     GUILayout.Space(8f);
-                GUI.backgroundColor = selected ? CalculateColor : background;
+                GUI.backgroundColor = isCurrent ? CalculateColor : background;
                 var content = new GUIContent($"<b>{StepTitle(step)}</b>\n<size=10>{StepState(step)}</size>", StepHelp(step));
-                if (GUILayout.Button(content, selected ? StepSelectedStyle : StepStyle, GUILayout.ExpandWidth(true)))
+                if (GUILayout.Button(content, isCurrent ? StepSelectedStyle : StepStyle, GUILayout.ExpandWidth(true)))
                     SelectStep(step);
                 GUI.backgroundColor = background;
                 // The step's action, right under it.
@@ -190,7 +190,7 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.Space(4f);
         }
 
-        bool BigAction(string label, string tooltip, bool enabled)
+        static bool BigAction(string label, string tooltip, bool enabled)
         {
             var background = GUI.backgroundColor;
             using (new EditorGUI.DisabledScope(!enabled))
@@ -312,7 +312,7 @@ namespace SashaRX.UnityMeshLab
 
             // Where: an explicit choice, so a forgotten selection does not narrow the run.
             bool hasStreets = AreaScope().HasStreets;
-            int selected = SelectedInScene();
+            int selectedCount = SelectedInScene();
             var current = EffectiveScope();
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -321,8 +321,8 @@ namespace SashaRX.UnityMeshLab
                     "The Street areas of step 1", hasStreets, current, EditorStyles.miniButtonLeft);
                 ScopeButton(OutdoorScope.OutsideRooms, "Everything outside rooms", "Every collider the player stands on outside the rooms", true, current,
                     EditorStyles.miniButtonMid);
-                ScopeButton(OutdoorScope.Selection, $"Selected objects ({selected})", "Only the objects selected in the Hierarchy and the ground under them",
-                    selected > 0, current, EditorStyles.miniButtonRight);
+                ScopeButton(OutdoorScope.Selection, $"Selected objects ({selectedCount})", "Only the objects selected in the Hierarchy and the ground under them",
+                    selectedCount > 0, current, EditorStyles.miniButtonRight);
                 GUILayout.FlexibleSpace();
             }
             if (!hasStreets)
