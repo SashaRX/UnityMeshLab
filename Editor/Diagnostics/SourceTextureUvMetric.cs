@@ -119,8 +119,8 @@ namespace SashaRX.UnityMeshLab
             var uv2 = mesh.uv2;
             for (int i = 0; i < uv2.Length; ++i) uv2[i] = Vector2.Scale(uv2[i], scale);
             mesh.uv2 = uv2;
-            UvtLog.Info(UvtLog.Category.Repack, $"[TextureAspect] '{mesh.name}': the packed atlas is {packedWidth}x{packedHeight}, so its UV2 spans " +
-                $"{scale.x:0.###}×{scale.y:0.###} of the square lightmap domain and its texels stay square.");
+            UvtLog.Info(UvtLog.Category.Repack, $"[TextureAspect] '{mesh.name}': the packed atlas is {packedWidth}x{packedHeight}, so its UV2 is scaled " +
+                $"×{scale.x:0.###} by ×{scale.y:0.###} into the square lightmap domain and its texels stay square.");
             return side;
         }
     }

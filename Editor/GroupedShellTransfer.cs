@@ -114,7 +114,7 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Other shells with 3D area whose UV2 collapsed to a point: like a
             /// rejected shell, every face reads one lightmap texel.</summary>
             public int shellsCollapsedToPoint;
-            public int shellsOverlapFixed;   // force3D shells whose UV2 bounds overlap another shell's; left in place, not relocated
+            public int shellsOverlapFixed;   // force3D shells whose UV2 bounds overlap a shell that is not force3D (force3D pairs are not counted); left in place, not relocated
 
             // ─── Visual-defect counters (added for sweep visibility) ───
             // Captures failure modes that the existing solid-pipeline metrics

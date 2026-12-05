@@ -1200,7 +1200,7 @@ namespace SashaRX.UnityMeshLab
             }
             finally { EndSourceSaves(); }
             if (rebuilds.Groups > 0) FinishHierarchyExports(rebuilds, overwriteSource, rebuilds.AllSucceeded);
-            UvtLog.Info($"[FBX Export] FBX document save: {okCount}/{fbxGroups.Count} file(s) written in {clock.Elapsed.TotalSeconds:F1} s (time in the overwrite dialog not counted).");
+            UvtLog.Info($"[FBX Export] FBX document save: {okCount}/{fbxGroups.Count} file(s) written in {clock.Elapsed.TotalSeconds:F1} s (the Overwrite dialog's wait not counted; a rebuild's dialogs are).");
         }
 
         // The import decides: a file whose points were joined before, or never apart, joins none

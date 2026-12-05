@@ -53,7 +53,9 @@ namespace SashaRX.UnityMeshLab
             public override string ToString()
             {
                 string text;
-                if (across == 0 && otherSide == 0 && squashed == 0 && farAway == 0)
+                if (across == 0 && otherSide == 0 && squashed == 0 && farAway == 0 && faces == 0)
+                    text = "no face took the UV2 of the LOD0 surface under it";
+                else if (across == 0 && otherSide == 0 && squashed == 0 && farAway == 0)
                     text = $"{placed} of {faces} face(s) of {shells} shell(s) collapsed to a point or a line take the UV2 of the LOD0 surface under them";
                 else
                 {

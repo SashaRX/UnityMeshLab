@@ -2132,7 +2132,7 @@ namespace SashaRX.UnityMeshLab
                 // xatlas packs at the internal oversample: its atlas is that many times the output pixels.
                 int jointOversample = Math.Max(1, oversampleM);
                 UvtLog.Info($"[xatlas] Joint atlas: {atlasW}x{atlasH}" +
-                    (jointOversample > 1 ? $" at {jointOversample}× internal oversample ({(atlasW + jointOversample - 1) / jointOversample}x{(atlasH + jointOversample - 1) / jointOversample} output px)" : "") +
+                    (jointOversample > 1 ? $" at {jointOversample}× internal oversample ({(atlasW + jointOversample - 1) / jointOversample}x{(atlasH + jointOversample - 1) / jointOversample} output px before any scale to the {packM.resolution} px atlas)" : "") +
                     $", total_charts={totalCharts}, meshes={outMeshCount}");
                 uint resolutionM = packM.resolution;
 
