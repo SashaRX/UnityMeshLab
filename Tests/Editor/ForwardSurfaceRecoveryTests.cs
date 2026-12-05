@@ -280,6 +280,44 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        /// <summary>
+        /// The transfer left a strip of two quads with its middle edge 0.01 to the
+        /// right and the second quad squashed onto that edge. Rescued onto its
+        /// donor, the second quad overlaps the first a little; instead of undoing
+        /// the rescue, the first quad's corners at the shared edge are sewn onto
+        /// the rescue's, and the strip lies as on the donor.
+        /// </summary>
+        [Test]
+        public void KeptFacesSewALegacyNeighbourToTheRescue()
+        {
+            Object.DestroyImmediate(source);
+            Object.DestroyImmediate(target);
+            var positions = new[] {new Vector3(0, 0), new Vector3(1, 0), new Vector3(2, 0),
+                new Vector3(0, 1), new Vector3(1, 1), new Vector3(2, 1)};
+            var indices = new[] {0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4};
+            var lightmap = positions.Select(p => new Vector2(.1f + p.x * .3f, .1f + p.y * .3f)).ToArray();
+            source = new Mesh {vertices = positions, triangles = indices,
+                uv = positions.Select(p => new Vector2(p.x, p.y)).ToArray(), uv2 = lightmap};
+            source.RecalculateNormals();
+            target = Object.Instantiate(source);
+            var shift = new Vector2(.01f, 0);
+            var legacy = new[] {lightmap[0], lightmap[1] + shift, lightmap[1] + shift,
+                lightmap[3], lightmap[4] + shift, lightmap[4] + shift};
+            var report = new ReverseUvTransfer.ForwardRescueReport();
+            var result = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, legacy, new int[6],
+                256, false, Matrix4x4.identity, keepFaces: true, report: report).GetAwaiter().GetResult();
+            output = result.mesh;
+            Assert.NotNull(output, report.ToString());
+            Assert.AreEqual(2, report.rescued, report.ToString());
+            Assert.AreEqual(0, report.touching, report.ToString());
+            Assert.Greater(report.sewn, 0, report.ToString());
+            StringAssert.Contains("sewn to a rescue", report.ToString());
+            Assert.AreEqual(0, result.quality.overlapPairs + result.quality.degenerateFaces);
+            for (int corner = 0; corner < indices.Length; ++corner)
+                Assert.That(Vector2.Distance(lightmap[indices[corner]], output.uv2[output.triangles[corner]]), Is.LessThan(1e-5),
+                    "The strip lies as on the donor.");
+        }
+
         /// <summary>A rescue landing on another face is undone; with nothing left there is no result.</summary>
         [Test]
         public void KeptFacesAreNeverRescuedOntoAnotherFace()
