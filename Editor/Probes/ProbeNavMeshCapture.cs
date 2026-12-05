@@ -76,9 +76,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A NavMesh of the region built from the scene's colliders that stop the player (not the hand-placed probes' root, not
-        // an excluded area's), for the agent; its triangles, the built data dropped before this returns. Empty without the
-        // AI module or when nothing is walkable.
-        public static List<ProbeTriangle> Build(Scene scene, Bounds region, ProbeSceneRules rules, Agent agent)
+        // an excluded area's, not one walls turns down: an open door), for the agent; its triangles, the built data dropped
+        // before this returns. Empty without the AI module or when nothing is walkable.
+        public static List<ProbeTriangle> Build(Scene scene, Bounds region, ProbeSceneRules rules, Agent agent, Func<Collider, bool> walls = null)
         {
 #if MESHLAB_AI_MODULE
             var colliders = new List<NavMeshBuildSource>();
@@ -88,7 +88,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var collider in root.GetComponentsInChildren<Collider>(false))
                 {
                     if (!ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) || !region.Intersects(collider.bounds)
-                        || rules.Areas != null && rules.Areas.IsExcluded(collider.transform))
+                        || rules.Areas != null && rules.Areas.IsExcluded(collider.transform) || walls != null && !walls(collider))
                         continue;
                     if (Source(collider) is NavMeshBuildSource source)
                         colliders.Add(source);

@@ -42,6 +42,13 @@ namespace SashaRX.UnityMeshLab
         VisibilitySettings runSettings;
         readonly Stopwatch clock = new Stopwatch();
         bool reloadLocked, active;
+        // The worker's wait for the rendered views (VisibilityAnalysis.Run's render), answered from Poll on the main thread.
+        readonly object renderLock = new object();
+        TaskCompletionSource<VisibilitySeen> renderReply;
+        Vector3[] renderEyes;
+        VisibilityRaster raster;
+        // The main thread's time per editor update spent rendering: the editor stays usable meanwhile.
+        const double RenderSlice = .15;
         // The result no longer describes the scene (a change since its capture): it lists, but turns nothing off.
         bool stale;
         // Renderers the tab turned on or off, with what else of theirs bears on the view (materials, shadow mode) as it was:
@@ -132,9 +139,69 @@ namespace SashaRX.UnityMeshLab
             EditorApplication.LockReloadAssemblies();
             reloadLocked = true;
             clock.Restart();
-            task = Task.Run(() => VisibilityAnalysis.Run(scene, settings, progressNow, token), token);
+            Func<Vector3[], CancellationToken, VisibilitySeen> render = null;
+            if (settings.render) render = RenderOnMainThread;
+            task = Task.Run(() => VisibilityAnalysis.Run(scene, settings, progressNow, token, render), token);
             Updates(Poll, true);
             SetStatus($"{scene.targets.Count} objects, {scene.ground.Length} places on the NavMesh, {scene.occluders.Length / 3:N0} blocking triangles.", false);
+        }
+
+        // On the worker: hands the eyes to Poll and waits for the views, or for the run to be cancelled.
+        VisibilitySeen RenderOnMainThread(Vector3[] eyes, CancellationToken token)
+        {
+            var reply = new TaskCompletionSource<VisibilitySeen>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (renderLock) { renderEyes = eyes; renderReply = reply; }
+            using (token.Register(() => reply.TrySetCanceled(token)))
+                return reply.Task.GetAwaiter().GetResult();
+        }
+
+        // On the main thread: advances the rendering the worker waits for by one slice; a GPU that cannot do it answers null,
+        // and the worker casts rays for everything.
+        void StepRender()
+        {
+            TaskCompletionSource<VisibilitySeen> reply;
+            Vector3[] eyes;
+            lock (renderLock) { reply = renderReply; eyes = renderEyes; }
+            if (reply == null) return;
+            if (reply.Task.IsCompleted) { DropRender(); return; }
+            try
+            {
+                if (raster == null)
+                {
+                    raster = VisibilityRaster.TryCreate(running, eyes, runSettings, progress, out string why);
+                    if (raster == null)
+                    {
+                        running.notes.Add($"The views could not be rendered on the GPU ({why}): every line of sight was cast as a ray, which is slower.");
+                        reply.TrySetResult(null);
+                        DropRender();
+                        return;
+                    }
+                }
+                if (raster.Step(RenderSlice))
+                {
+                    reply.TrySetResult(raster.Result());
+                    DropRender();
+                }
+            }
+            catch (Exception ex)
+            {
+                UvtLog.Warn("[Visibility] Rendering the views failed, casting rays instead: " + ex.Message);
+                running?.notes.Add("Rendering the views on the GPU failed (" + ex.Message + "): every line of sight was cast as a ray.");
+                reply.TrySetResult(null);
+                DropRender();
+            }
+        }
+
+        void DropRender()
+        {
+            raster?.Dispose();
+            raster = null;
+            lock (renderLock)
+            {
+                renderReply?.TrySetCanceled(CancellationToken.None);
+                renderReply = null;
+                renderEyes = null;
+            }
         }
 
         void Cancel()
@@ -165,6 +232,7 @@ namespace SashaRX.UnityMeshLab
         void Poll()
         {
             if (task == null) { Updates(Poll, false); return; }
+            StepRender();
             if (!task.IsCompleted)
             {
                 double now = EditorApplication.timeSinceStartup;
@@ -174,6 +242,7 @@ namespace SashaRX.UnityMeshLab
             var finished = task;
             var scene = running;
             long rays = progress.rays;
+            int byRender = progress.byRender;
             EndRun();
             if (finished.IsCanceled) { SetStatus("Cancelled.", false); return; }
             if (finished.IsFaulted)
@@ -191,7 +260,8 @@ namespace SashaRX.UnityMeshLab
             eyeLines = null;
             listDirty = true;
             Count();
-            string message = $"{results.Count} objects from {scene.ground.Length} places in {clock.Elapsed.TotalSeconds:0.0} s ({rays:N0} rays): " +
+            string rendered = byRender > 0 ? $", {byRender} shown in no rendered view, checked from their nearest eyes only" : "";
+            string message = $"{results.Count} objects from {scene.ground.Length} places in {clock.Elapsed.TotalSeconds:0.0} s ({rays:N0} rays{rendered}): " +
                 $"{hiddenCount} never seen ({underCount} under the ground), {mostlyCount} mostly hidden.";
             UvtLog.Info("[Visibility] " + message);
             SetStatus(message, false);
@@ -201,6 +271,7 @@ namespace SashaRX.UnityMeshLab
         void EndRun()
         {
             Updates(Poll, false);
+            DropRender();
             if (reloadLocked) { EditorApplication.UnlockReloadAssemblies(); reloadLocked = false; }
             cancel?.Dispose();
             cancel = null;
@@ -244,8 +315,8 @@ namespace SashaRX.UnityMeshLab
         {
             EditorGUILayout.HelpBox(
                 "Finds the objects the player never sees: eyes stand over the baked NavMesh, and each object (a LODGroup or a renderer) " +
-                "is seen when a straight line from a point on its surface reaches an eye. Transparent and cutout materials do not block the view " +
-                "by default, so a mistake leans to \"visible\". Nothing changes in the scene until you turn renderers off below (with Undo).",
+                "is seen when a straight line from a point on its surface reaches an eye. Glass, transparent and cutout materials and open doors " +
+                "do not block the view by default, so a mistake leans to \"visible\". Nothing changes in the scene until you turn renderers off below (with Undo).",
                 MessageType.None);
             DrawSettings();
             EditorGUILayout.Space(4);
@@ -284,9 +355,39 @@ namespace SashaRX.UnityMeshLab
                 s.cutoutOccludes = EditorGUILayout.Toggle(new GUIContent("Cutout blocks the view",
                     "Alpha-cutout materials (foliage, fences) block lines of sight. Transparent ones never do."), s.cutoutOccludes);
                 s.terrainOccludes = EditorGUILayout.Toggle(new GUIContent("Terrain blocks the view", "The terrains' heightmaps, at most 512 quads a side."), s.terrainOccludes);
+                s.glassClear = EditorGUILayout.Toggle(new GUIContent("Glass does not block",
+                    "Windows: a material that is glass by Project Settings ▸ Mesh Lab ▸ Light Probes: Scene (glass words, transparent queue), " +
+                    "or set up as transparent (URP / HDRP surface type, RenderType tag) whatever its queue, does not block the view."), s.glassClear);
+                s.doorsOpen = EditorGUILayout.Toggle(new GUIContent("Doors are open",
+                    "An object whose name or a parent's has a word starting with a door word below, or that carries a component of " +
+                    "Probe at Centre in Project Settings (a network door), blocks neither the view nor the walk of a NavMesh built " +
+                    "from the colliders. It is still judged itself."), s.doorsOpen);
+                if (s.doorsOpen)
+                    using (new EditorGUI.IndentLevelScope())
+                        s.doorWords = WordList(new GUIContent("Door words", "Comma separated, case ignored: \"door\" takes Door_01, Doors, DoorLeft, not Indoor."), s.doorWords);
+                s.render = EditorGUILayout.Toggle(new GUIContent("Render on the GPU",
+                    "Renders the six views of every eye on the GPU first, as occlusion-culling bakers do: an object no view shows is checked " +
+                    "by rays from its 256 nearest eyes only, and the others cast rays only to eyes that showed them. Much faster on large scenes. " +
+                    "Off, or without compute shaders: rays alone."), s.render);
+                if (s.render)
+                    using (new EditorGUI.IndentLevelScope())
+                        s.renderSize = Mathf.Clamp(EditorGUILayout.IntField(new GUIContent("View size, px",
+                            "Pixels a side of each of the six views. An object narrower than 3 pixels from its nearest eye is checked by rays anyway."),
+                            s.renderSize), 32, 1024);
                 s.maxViewpoints = Mathf.Max(100, EditorGUILayout.IntField(new GUIContent("Place limit",
                     "More places than this and the spacing is widened until they fit."), s.maxViewpoints));
             }
+        }
+
+        static List<string> WordList(GUIContent label, List<string> words)
+        {
+            string joined = words == null ? "" : string.Join(", ", words);
+            string edited = EditorGUILayout.DelayedTextField(label, joined);
+            if (edited == joined) return words ?? new List<string>();
+            var result = new List<string>();
+            foreach (var part in edited.Split(','))
+                if (part.Trim().Length > 0) result.Add(part.Trim());
+            return result;
         }
 
         static int LayerMaskField(GUIContent label, int mask)

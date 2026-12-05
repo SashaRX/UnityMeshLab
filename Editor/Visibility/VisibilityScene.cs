@@ -35,8 +35,26 @@ namespace SashaRX.UnityMeshLab
         public int layers = ~0;
         // More places than this and the spacing is widened until they fit.
         public int maxViewpoints = 40000;
+        // Doors stand open: an object whose name or a parent's has a word starting with one of doorWords ("Door_01", "Gate"),
+        // or that carries a component of Project Settings' Probe at Centre list (a network door), blocks neither the view nor
+        // the walk of a NavMesh built from the colliders. It is still judged.
+        public bool doorsOpen = true;
+        public List<string> doorWords = new List<string> { "door", "gate" };
+        // Glass does not block the view: Project Settings' glass words and transparent materials, and a material set up as
+        // transparent (URP / HDRP surface, RenderType tag) whatever its render queue.
+        public bool glassClear = true;
+        // The views from the eyes rendered on the GPU first (VisibilityRaster): an object no view shows is hidden without a ray,
+        // and the rays of the others go only to the eyes that showed it. Off, or without compute shaders: rays alone.
+        public bool render = true;
+        // Pixels a side of each of the six views of an eye.
+        public int renderSize = 256;
 
-        public VisibilitySettings Clone() => (VisibilitySettings)MemberwiseClone();
+        public VisibilitySettings Clone()
+        {
+            var copy = (VisibilitySettings)MemberwiseClone();
+            copy.doorWords = doorWords == null ? new List<string>() : new List<string>(doorWords);
+            return copy;
+        }
     }
 
     /// <summary>One object judged as a whole: a LODGroup or a renderer.</summary>
@@ -50,6 +68,11 @@ namespace SashaRX.UnityMeshLab
         public int triangleCount;
         // Triangles of the judged geometry, as indices into VisibilityScene.vertices; sampled for points.
         internal int[] triangles;
+        // The judged geometry's vertices are VisibilityScene.vertices[vertexStart, vertexEnd).
+        internal int vertexStart, vertexEnd;
+        // Some of the judged triangles do not block the view (glass, an open door): a render, which draws only blocking ones,
+        // can miss it.
+        internal bool seeThrough;
     }
 
     internal sealed class VisibilityScene
@@ -74,6 +97,7 @@ namespace SashaRX.UnityMeshLab
             var occluders = new List<int>(1 << 16);
             var handled = new HashSet<Renderer>();
             var unreadable = new List<string>();
+            var reader = new Reader(settings);
             Mesh baked = null;
             try
             {
@@ -114,7 +138,7 @@ namespace SashaRX.UnityMeshLab
                         {
                             name = group.name, path = PathOf(group.transform), gameObject = group.gameObject, renderers = all.ToArray(),
                         };
-                        AddTarget(scene, target, judged, isTarget, settings, verts, occluders, unreadable, ref baked);
+                        AddTarget(scene, target, judged, isTarget, reader, verts, occluders, unreadable, ref baked);
                     }
 
                     foreach (var r in renderers)
@@ -125,7 +149,7 @@ namespace SashaRX.UnityMeshLab
                         {
                             name = r.name, path = PathOf(r.transform), gameObject = r.gameObject, renderers = new[] { r },
                         };
-                        AddTarget(scene, target, target.renderers, isTarget, settings, verts, occluders, unreadable, ref baked);
+                        AddTarget(scene, target, target.renderers, isTarget, reader, verts, occluders, unreadable, ref baked);
                     }
 
                     if (settings.terrainOccludes)
@@ -142,6 +166,10 @@ namespace SashaRX.UnityMeshLab
             if (unreadable.Count > 0)
                 scene.notes.Add($"{unreadable.Count} object(s) skipped, their meshes cannot be read: " +
                     string.Join(", ", unreadable.GetRange(0, Math.Min(5, unreadable.Count))) + (unreadable.Count > 5 ? ", …" : ""));
+            if (reader.doors.Count > 0)
+                scene.notes.Add($"{reader.doors.Count} door(s) taken as open, they do not block the view: " + Sample(reader.doors));
+            if (reader.glass.Count > 0)
+                scene.notes.Add($"{reader.glass.Count} material(s) taken as glass, they do not block the view: " + Sample(reader.glass));
             scene.vertices = verts.ToArray();
             scene.occluders = occluders.ToArray();
             if (scene.targets.Count == 0)
@@ -150,9 +178,85 @@ namespace SashaRX.UnityMeshLab
                 return null;
             }
 
-            scene.ground = Viewpoints(settings, scene, out error);
+            scene.ground = Viewpoints(settings, reader, scene, out error);
             if (scene.ground == null) return null;
             return scene;
+        }
+
+        static string Sample(ICollection<string> names)
+        {
+            var first = new List<string>(names);
+            if (first.Count > 5) first.RemoveRange(5, first.Count - 5);
+            return string.Join(", ", first) + (names.Count > 5 ? ", …" : "");
+        }
+
+        /// <summary>What a run takes as open (doors) and clear (glass), read once per object and material.</summary>
+        sealed class Reader
+        {
+            public readonly VisibilitySettings settings;
+            readonly ProbeSceneRules rules = MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules();
+            readonly Dictionary<Transform, bool> open = new Dictionary<Transform, bool>();
+            readonly Dictionary<Material, bool> clear = new Dictionary<Material, bool>();
+            // Names for the notes: the doors' objects, the glass materials.
+            public readonly SortedSet<string> doors = new SortedSet<string>(StringComparer.Ordinal), glass = new SortedSet<string>(StringComparer.Ordinal);
+
+            public Reader(VisibilitySettings settings) { this.settings = settings; }
+
+            /// <summary>Whether the object is (part of) a door that stands open: it or a parent is named or marked as one.</summary>
+            public bool Open(Transform transform)
+            {
+                if (!settings.doorsOpen || transform == null) return false;
+                if (open.TryGetValue(transform, out bool known)) return known;
+                bool result;
+                if (NamedDoor(transform.name) || rules.IsCentreObject(transform.gameObject))
+                {
+                    result = true;
+                    doors.Add(transform.name);
+                }
+                else result = Open(transform.parent);
+                open[transform] = result;
+                return result;
+            }
+
+            // A word of the name (split at separators, case changes and digits: "SM_DoorLeft_01" is SM Door Left 01) starts with
+            // a door word, case ignored: "Doors", "Doorway"; "Indoor" does not.
+            bool NamedDoor(string name)
+            {
+                if (settings.doorWords == null || settings.doorWords.Count == 0) return false;
+                foreach (var word in MeshNaming.ParseTags(name).Words)
+                    foreach (var door in settings.doorWords)
+                        if (!string.IsNullOrWhiteSpace(door) && word.StartsWith(door.Trim(), StringComparison.OrdinalIgnoreCase))
+                            return true;
+                return false;
+            }
+
+            public bool Blocks(Material material)
+            {
+                if (material == null) return true;
+                if (!clear.TryGetValue(material, out bool isGlass))
+                {
+                    isGlass = settings.glassClear && (rules.IsGlass(material) || SetUpTransparent(material));
+                    clear[material] = isGlass;
+                    if (isGlass) glass.Add(material.name);
+                }
+                if (isGlass) return false;
+                int queue = material.renderQueue;
+                if (queue >= (int)RenderQueue.Transparent) return false;
+                if (queue >= (int)RenderQueue.AlphaTest) return settings.cutoutOccludes;
+                return true;
+            }
+
+            // A material the pipeline draws as transparent whatever queue it was given: URP's _Surface 1, HDRP's _SurfaceType 1,
+            // or a "Transparent" RenderType tag.
+            static bool SetUpTransparent(Material material)
+            {
+                if (material.HasProperty("_Surface") && material.GetFloat("_Surface") > .5f) return true;
+                if (material.HasProperty("_SurfaceType") && material.GetFloat("_SurfaceType") > .5f) return true;
+                return string.Equals(material.GetTag("RenderType", false, ""), "Transparent", StringComparison.OrdinalIgnoreCase);
+            }
+
+            /// <summary>Whether a collider of the scene stops the player in a NavMesh built from the colliders: not an open door's.</summary>
+            public bool Walls(Collider collider) => !Open(collider.transform);
         }
 
         static bool Renderable(Renderer r)
@@ -173,11 +277,12 @@ namespace SashaRX.UnityMeshLab
         static bool Judged(GameObject go, VisibilitySettings settings) => !settings.staticOnly || go.isStatic;
 
         // An object that is not judged only adds its blocking triangles.
-        static void AddTarget(VisibilityScene scene, VisibilityTarget target, Renderer[] judged, bool isTarget, VisibilitySettings settings,
+        static void AddTarget(VisibilityScene scene, VisibilityTarget target, Renderer[] judged, bool isTarget, Reader reader,
             List<Vector3> verts, List<int> occluders, List<string> unreadable, ref Mesh baked)
         {
             var own = new List<int>();
-            bool any = false;
+            int vertexStart = verts.Count;
+            bool any = false, seeThrough = false;
             Bounds bounds = default;
             foreach (var r in judged)
             {
@@ -216,11 +321,13 @@ namespace SashaRX.UnityMeshLab
                 int first = verts.Count;
                 foreach (var v in local) verts.Add(matrix.MultiplyPoint3x4(v));
                 var materials = r.sharedMaterials;
+                bool open = reader.Open(r.transform);
                 for (int s = 0; s < submeshes.Length; s++)
                 {
                     var tris = submeshes[s];
                     if (tris.Length < 3) continue;
-                    bool blocks = SubmeshBlocks(materials, s, submeshes.Length, settings);
+                    bool blocks = !open && SubmeshBlocks(materials, s, submeshes.Length, reader);
+                    if (!blocks) seeThrough = true;
                     for (int i = 0; i + 2 < tris.Length; i += 3)
                     {
                         int a = first + tris[i], b = first + tris[i + 1], c = first + tris[i + 2];
@@ -236,27 +343,21 @@ namespace SashaRX.UnityMeshLab
             target.triangles = own.ToArray();
             target.triangleCount = own.Count / 3;
             target.bounds = bounds;
+            target.vertexStart = vertexStart;
+            target.vertexEnd = verts.Count;
+            target.seeThrough = seeThrough;
             scene.targets.Add(target);
         }
 
         // Materials past the last submesh draw it again (Unity's multi-pass): the last submesh blocks if any of them does.
-        static bool SubmeshBlocks(Material[] materials, int submesh, int submeshCount, VisibilitySettings settings)
+        static bool SubmeshBlocks(Material[] materials, int submesh, int submeshCount, Reader reader)
         {
             if (materials.Length == 0) return true;
-            if (submesh >= materials.Length) return Blocks(materials[materials.Length - 1], settings);
-            if (submesh < submeshCount - 1) return Blocks(materials[submesh], settings);
+            if (submesh >= materials.Length) return reader.Blocks(materials[materials.Length - 1]);
+            if (submesh < submeshCount - 1) return reader.Blocks(materials[submesh]);
             for (int m = submesh; m < materials.Length; m++)
-                if (Blocks(materials[m], settings)) return true;
+                if (reader.Blocks(materials[m])) return true;
             return false;
-        }
-
-        static bool Blocks(Material material, VisibilitySettings settings)
-        {
-            if (material == null) return true;
-            int queue = material.renderQueue;
-            if (queue >= (int)RenderQueue.Transparent) return false;
-            if (queue >= (int)RenderQueue.AlphaTest) return settings.cutoutOccludes;
-            return true;
         }
 
         // The heightmap at most TerrainGridMax quads a side; each vertex takes the lowest height of every quad it is a corner
@@ -305,7 +406,7 @@ namespace SashaRX.UnityMeshLab
         // Pathfinding Project's navmesh graphs of each loaded scene, else, per scene, a NavMesh built for the player from the
         // colliders that stop them (Project Settings' probe scene rules: player layer, excluded objects) and dropped again,
         // its pieces off the ground (roofs, wall tops) left out. False with the reason when none of them gives a triangle.
-        static bool ReadNavMesh(VisibilityScene scene, VisibilitySettings settings, out Vector3[] vertices, out int[] indices, out string error)
+        static bool ReadNavMesh(VisibilityScene scene, VisibilitySettings settings, Reader reader, out Vector3[] vertices, out int[] indices, out string error)
         {
             vertices = null;
             indices = null;
@@ -338,7 +439,7 @@ namespace SashaRX.UnityMeshLab
                             if (collider.enabled && !collider.isTrigger) region.Encapsulate(collider.bounds);
                     region.Expand(2f);
                     triangles.AddRange(ProbeNavMeshCapture.KeepGround(
-                        ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk)),
+                        ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), reader.Walls),
                         walk.GroundShare, out _, walk.MaxRaisedFloor));
                 }
                 source = "a NavMesh built for the player from the colliders (no baked one in the open scenes)";
@@ -381,9 +482,9 @@ namespace SashaRX.UnityMeshLab
 
         // Places on the NavMesh on a world grid of the spacing (one per cell and floor), a triangle smaller than a cell
         // giving its centre; the spacing is widened while there are more than the settings allow.
-        static Vector3[] Viewpoints(VisibilitySettings settings, VisibilityScene scene, out string error)
+        static Vector3[] Viewpoints(VisibilitySettings settings, Reader reader, VisibilityScene scene, out string error)
         {
-            if (!ReadNavMesh(scene, settings, out var vertices, out var indices, out error))
+            if (!ReadNavMesh(scene, settings, reader, out var vertices, out var indices, out error))
                 return null;
             float spacing = Mathf.Max(.25f, settings.viewpointSpacing);
             for (int attempt = 0; attempt < 8; attempt++)
