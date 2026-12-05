@@ -8616,7 +8616,46 @@ private:
 		const int attempts = 4096;
 		if (options.bruteForce || attempts >= w * h)
 			return findChartLocation_bruteForce(options, startPosition, atlasBitImage, chartBitImage, chartBitImageRotated, w, h, best_x, best_y, best_w, best_h, best_r, maxResolution);
-		return findChartLocation_random(options, atlasBitImage, chartBitImage, chartBitImageRotated, w, h, best_x, best_y, best_w, best_h, best_r, attempts, maxResolution);
+		if (findChartLocation_random(options, atlasBitImage, chartBitImage, chartBitImageRotated, w, h, best_x, best_y, best_w, best_h, best_r, attempts, maxResolution))
+			return true;
+		if (maxResolution > 0)
+			return false; // The caller tries the next atlas.
+		// MeshLab: an atlas without a resolution limit grows to every chart, but the random
+		// search reaches past the used area only at x == w or y == h, one position in w + 1
+		// or h + 1. In a large, full atlas every attempt can miss, and the caller then placed
+		// the chart at the origin over the charts there. Just past the used area always fits.
+		findChartLocation_beside(options, w, h, chartBitImage->width(), chartBitImage->height(), best_x, best_y, best_w, best_h, best_r);
+		return true;
+	}
+
+	// The position beside the used area, right of it or above it, that keeps the atlas smallest,
+	// by the random search's metric; a chart is turned only where charts may be.
+	static void findChartLocation_beside(const PackOptions &options, int w, int h, int chartWidth, int chartHeight, int *best_x, int *best_y, int *best_w, int *best_h, int *best_r)
+	{
+		int64_t best_metric = INT64_MAX;
+		for (int r = 0; r <= (options.rotateCharts ? 1 : 0); r++) {
+			const int cw = r == 1 ? chartHeight : chartWidth;
+			const int ch = r == 1 ? chartWidth : chartHeight;
+			for (int side = 0; side < 2; side++) {
+				int x = side == 0 ? w : 0;
+				int y = side == 0 ? 0 : h;
+				if (options.blockAlign) {
+					x = align(x, 4);
+					y = align(y, 4);
+				}
+				const int extentX = max(w, x + cw), extentY = max(h, y + ch);
+				const int64_t extents = max(extentX, extentY);
+				const int64_t metric = extents * extents + int64_t(extentX) * extentY;
+				if (metric >= best_metric)
+					continue;
+				best_metric = metric;
+				*best_x = x;
+				*best_y = y;
+				*best_w = cw;
+				*best_h = ch;
+				*best_r = r;
+			}
+		}
 	}
 
 	bool findChartLocation_bruteForce(const PackOptions &options, const Vector2i &startPosition, const BitImage *atlasBitImage, const BitImage *chartBitImage, const BitImage *chartBitImageRotated, int w, int h, int *best_x, int *best_y, int *best_w, int *best_h, int *best_r, uint32_t maxResolution)
