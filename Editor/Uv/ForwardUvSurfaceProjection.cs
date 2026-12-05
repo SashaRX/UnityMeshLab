@@ -182,12 +182,21 @@ namespace SashaRX.UnityMeshLab
                     if (fresh.Length == 0) break;
                     var revert = new HashSet<int>();
                     var unsew = new HashSet<int>();
+                    // Faces this round has already sewn or set to revert: their
+                    // other contacts in this audit may be gone, so they wait for
+                    // the next audit instead of being decided on a stale one.
+                    var settled = new HashSet<int>();
                     foreach (var (a, b) in fresh) {
+                        if (settled.Contains(a) || settled.Contains(b)) continue;
                         bool ra = projectedFaces.Contains(a), rb = projectedFaces.Contains(b);
                         if (ra != rb) {
                             int rescuedFace = ra ? a : b, neighbour = ra ? b : a;
-                            if (sewTried.Add((rescuedFace, neighbour)) && SewNeighbour(rescuedFace, neighbour)) continue;
+                            if (sewTried.Add((rescuedFace, neighbour)) && SewNeighbour(rescuedFace, neighbour)) {
+                                settled.Add(rescuedFace); settled.Add(neighbour);
+                                continue;
+                            }
                         }
+                        settled.Add(a); settled.Add(b);
                         if (ra) revert.Add(a);
                         if (rb) revert.Add(b);
                         // A sewn face that touches a third face is unsewn; its
