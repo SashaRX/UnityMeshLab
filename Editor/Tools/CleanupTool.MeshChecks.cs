@@ -536,9 +536,9 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The same problems on the UV canvas, at their UVs in the channel shown, on the meshes
-        // the canvas draws as they were read (another mesh shown, such as a transfer result,
-        // has other vertices and is left alone).
+        // The same problems on the UV canvas, at their UVs in the channel shown, where the
+        // canvas draws the mesh they were read from (another mesh shown, such as a transfer
+        // result, has other vertices and is left alone).
         void DrawShownShapesUv(UvCanvasView view, float cx, float cy, float sz)
         {
             if (shownShapes.Count == 0 || ctx == null || meshReport == null) return;
@@ -548,7 +548,9 @@ namespace SashaRX.UnityMeshLab
                 var e = shown.entry;
                 if (!Previewed(e, isolated)) continue;
                 var mesh = view.DisplayMesh(ctx, e);
-                if (mesh == null || mesh.vertexCount != shown.shape.positions.Length) continue;
+                // Only the very mesh the shape was read from: another one (a repack or transfer
+                // result) can have as many vertices in another order.
+                if (mesh == null || mesh != shown.mesh || mesh.vertexCount != shown.shape.positions.Length) continue;
                 var raw = view.RdUvCached(mesh, ctx.PreviewUvChannel);
                 if (raw == null) continue;
                 var uv = view.DisplayUvs(ctx, e, raw);
