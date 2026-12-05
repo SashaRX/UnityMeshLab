@@ -21,8 +21,10 @@ namespace SashaRX.UnityMeshLab
             public int projected;
             /// <summary>Defective faces whose donor projection is stretched past the bound.</summary>
             public int overStretched;
-            /// <summary>Rescues undone because they touch another face.</summary>
+            /// <summary>Rescues undone because they newly touch another face.</summary>
             public int touching;
+            /// <summary>Legacy faces whose corners were moved onto a rescue's to meet it edge to edge.</summary>
+            public int sewn;
             /// <summary>Rescues returned.</summary>
             public int rescued;
             /// <summary>Defective faces with no donor face, by the projection's rejection.</summary>
@@ -40,6 +42,7 @@ namespace SashaRX.UnityMeshLab
             public string Faces()
             {
                 var parts = new List<string>();
+                if (sewn > 0) parts.Add($"{sewn} neighbour(s) sewn to a rescue");
                 if (touching > 0) parts.Add($"{touching} touching another face");
                 if (overStretched > 0) parts.Add($"{overStretched} stretched past 4:1 on the donor");
                 parts.AddRange(unprojected.Select(p => $"{p.Value} without a donor face ({p.Key})"));
@@ -156,8 +159,15 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
                 if (report != null) report.projected = projectedFaces.Count(defectiveFaces.Contains);
-                // Revert every rescue touching another face until none does; a
-                // reverted face may uncover a contact with another rescue.
+                // Settle the rescues' contacts until none is new: a contact the
+                // legacy layout already had between the same two faces is no worse
+                // for the rescue. A rescue that newly touches a legacy neighbour
+                // across a shared vertex is first sewn to it (SewNeighbour); when
+                // that does not hold, the rescue is reverted, and a reverted face
+                // may uncover a contact with another rescue.
+                var sewnCorners = new Dictionary<int, int>(); // corner -> rescue it was sewn to
+                var sewnFaces = new HashSet<int>();
+                var sewTried = new HashSet<(int, int)>();
                 while (keepFaces && projectedFaces.Count > 0) {
                     UvAtlasDiagnostics.Report audit;
                     using (performance?.Accumulated("Forward seam contact audits"))
@@ -167,17 +177,80 @@ namespace SashaRX.UnityMeshLab
                         if (report != null) report.refusal = "the contact audit of the rescued faces exceeded its budget";
                         return false;
                     }
-                    var touching = audit.conflicts.SelectMany(p => new[] {p.a, p.b}).Where(projectedFaces.Contains).Distinct().ToArray();
-                    if (touching.Length == 0) break;
-                    if (report != null) report.touching += touching.Length;
-                    foreach (int f in touching) {
-                        projectedFaces.Remove(f);
-                        for (int corner = f * 3; corner < f * 3 + 3; ++corner) {
-                            uv[corner] = legacyUv[indices[corner]];
-                            cornerSources[corner] = legacySources[indices[corner]];
+                    var fresh = audit.conflicts.Select(p => (a: System.Math.Min(p.a, p.b), b: System.Math.Max(p.a, p.b)))
+                        .Where(p => !contacts.Contains(p) && (Changed(p.a) || Changed(p.b))).ToArray();
+                    if (fresh.Length == 0) break;
+                    var revert = new HashSet<int>();
+                    var unsew = new HashSet<int>();
+                    foreach (var (a, b) in fresh) {
+                        bool ra = projectedFaces.Contains(a), rb = projectedFaces.Contains(b);
+                        if (ra != rb) {
+                            int rescuedFace = ra ? a : b, neighbour = ra ? b : a;
+                            if (sewTried.Add((rescuedFace, neighbour)) && SewNeighbour(rescuedFace, neighbour)) continue;
                         }
+                        if (ra) revert.Add(a);
+                        if (rb) revert.Add(b);
+                        // A sewn face that touches a third face is unsewn; its
+                        // rescue then meets the neighbour again and is reverted.
+                        if (!ra && sewnFaces.Contains(a)) unsew.Add(a);
+                        if (!rb && sewnFaces.Contains(b)) unsew.Add(b);
+                    }
+                    if (report != null) report.touching += revert.Count;
+                    foreach (int f in revert) {
+                        projectedFaces.Remove(f);
+                        Restore(f);
+                        foreach (int corner in sewnCorners.Where(p => p.Value == f).Select(p => p.Key).ToArray()) Unsew(corner);
+                    }
+                    foreach (int f in unsew)
+                        for (int corner = f * 3; corner < f * 3 + 3; ++corner) Unsew(corner);
+                }
+                if (report != null) report.sewn = sewnFaces.Count;
+
+                bool Changed(int f) => projectedFaces.Contains(f) || sewnFaces.Contains(f);
+
+                void Restore(int f) {
+                    for (int corner = f * 3; corner < f * 3 + 3; ++corner) {
+                        uv[corner] = legacyUv[indices[corner]];
+                        cornerSources[corner] = legacySources[indices[corner]];
                     }
                 }
+
+                void Unsew(int corner) {
+                    if (!sewnCorners.Remove(corner)) return;
+                    uv[corner] = legacyUv[indices[corner]];
+                    int f = corner / 3;
+                    if (!sewnCorners.Keys.Any(c => c / 3 == f)) sewnFaces.Remove(f);
+                }
+
+                // Puts the legacy neighbour's corners at the vertices it shares
+                // with the rescue on the rescue's corners, so the two meet edge to
+                // edge. Kept only when the neighbour keeps its winding and stays
+                // within its own metric bound (the bound, or its legacy stretch).
+                bool SewNeighbour(int rescuedFace, int neighbour) {
+                    int start = neighbour * 3;
+                    var before = new[] {uv[start], uv[start + 1], uv[start + 2]};
+                    var moved = new List<int>();
+                    for (int k = 0; k < 3; ++k) {
+                        int corner = start + k;
+                        if (sewnCorners.ContainsKey(corner)) continue;
+                        for (int r = rescuedFace * 3; r < rescuedFace * 3 + 3; ++r)
+                            if (indices[r] == indices[corner] && uv[r] != uv[corner]) { uv[corner] = uv[r]; moved.Add(corner); break; }
+                    }
+                    if (moved.Count == 0) return false;
+                    var pa = positions[indices[start]]; var pb = positions[indices[start + 1]]; var pc = positions[indices[start + 2]];
+                    double oldMetric = ForwardAnisotropy(pa, pb, pc, legacyUv[indices[start]], legacyUv[indices[start + 1]],
+                        legacyUv[indices[start + 2]], renderedFrame);
+                    double newMetric = ForwardAnisotropy(pa, pb, pc, uv[start], uv[start + 1], uv[start + 2], renderedFrame);
+                    bool sameWinding = System.Math.Sign(Cross(before[1] - before[0], before[2] - before[0])) == System.Math.Sign(Cross(uv[start + 1] - uv[start], uv[start + 2] - uv[start]));
+                    if (!sameWinding || !(newMetric <= System.Math.Max(options.maxAnisotropy, oldMetric))) {
+                        for (int k = 0; k < 3; ++k) uv[start + k] = before[k];
+                        return false;
+                    }
+                    foreach (int corner in moved) sewnCorners[corner] = rescuedFace;
+                    sewnFaces.Add(neighbour);
+                    return true;
+                }
+
                 if (projectedFaces.Count == 0 && report != null) report.refusal = "no defective face could be rescued";
                 return projectedFaces.Count > 0;
             }, useAsync, token);
