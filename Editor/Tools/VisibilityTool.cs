@@ -151,7 +151,7 @@ namespace SashaRX.UnityMeshLab
         {
             var reply = new TaskCompletionSource<VisibilitySeen>(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (renderLock) { renderEyes = eyes; renderReply = reply; }
-            using (token.Register(() => reply.TrySetCanceled()))
+            using (token.Register(() => reply.TrySetCanceled(token)))
                 return reply.Task.GetAwaiter().GetResult();
         }
 
@@ -198,7 +198,7 @@ namespace SashaRX.UnityMeshLab
             raster = null;
             lock (renderLock)
             {
-                renderReply?.TrySetCanceled();
+                renderReply?.TrySetCanceled(CancellationToken.None);
                 renderReply = null;
                 renderEyes = null;
             }

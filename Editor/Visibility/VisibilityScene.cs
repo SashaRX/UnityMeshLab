@@ -185,8 +185,8 @@ namespace SashaRX.UnityMeshLab
 
         static string Sample(ICollection<string> names)
         {
-            var first = new List<string>();
-            foreach (var name in names) { if (first.Count == 5) break; first.Add(name); }
+            var first = new List<string>(names);
+            if (first.Count > 5) first.RemoveRange(5, first.Count - 5);
             return string.Join(", ", first) + (names.Count > 5 ? ", …" : "");
         }
 
