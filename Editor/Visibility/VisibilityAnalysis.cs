@@ -199,6 +199,13 @@ namespace SashaRX.UnityMeshLab
             return result;
         }
 
+        static bool InReach(Bounds bounds, Vector3[] eyes, int[] which, float maxDistance)
+        {
+            foreach (int e in which)
+                if (maxDistance == float.MaxValue || bounds.SqrDistance(eyes[e]) <= maxDistance * maxDistance) return true;
+            return false;
+        }
+
         // The eyes an object no view showed is checked from.
         const int VerifyEyes = 256;
 
