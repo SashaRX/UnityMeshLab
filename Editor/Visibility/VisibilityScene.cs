@@ -435,8 +435,8 @@ namespace SashaRX.UnityMeshLab
                 var local = captureLevel(each, out var source);
                 // A scene whose region the baked NavMesh already covers keeps its authored bounds: no NavMesh is built from its
                 // colliders past where its own bake lets the player walk.
-                if (local.Count == 0 && ProbeNavMeshCapture.Available && NavigationRegion(scene, each, out var region)
-                    && !Covers(baked, region))
+                if (local.Count == 0 && ProbeNavMeshCapture.Available && !HasOwnBake(each)
+                    && NavigationRegion(scene, each, out var region) && !Covers(baked, region))
                 {
                     local = ProbeNavMeshCapture.KeepGround(
                         ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls),
@@ -474,11 +474,52 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        // Whether a triangle of the baked NavMesh lies in the region: the scene has a bake of its own there.
+        // Whether a triangle of the baked NavMesh reaches into the region: another scene's bake already walks there. A
+        // triangle's box is tested, not its centre, so a large triangle crossing the region's edge counts too.
         static bool Covers(List<ProbeTriangle> baked, Bounds region)
         {
             foreach (var t in baked)
-                if (region.Contains((t.a + t.b + t.c) / 3f)) return true;
+            {
+                var box = new Bounds(t.a, Vector3.zero);
+                box.Encapsulate(t.b);
+                box.Encapsulate(t.c);
+                if (region.Intersects(box)) return true;
+            }
+            return false;
+        }
+
+        // Whether the scene carries a NavMesh bake of its own, wherever it lies and whatever the targets' layers: its
+        // Navigation window bake (the scene file's NavMeshSettings) or a NavMeshSurface with data. Such a scene is never
+        // given a NavMesh built from its colliders, which could add places its bake does not let the player reach.
+        static bool HasOwnBake(Scene scene)
+        {
+            foreach (var root in scene.GetRootGameObjects())
+                foreach (var behaviour in root.GetComponentsInChildren<Behaviour>(true))
+                {
+                    if (behaviour == null || behaviour.GetType().Name != "NavMeshSurface") continue;
+                    var data = behaviour.GetType().GetProperty("navMeshData")?.GetValue(behaviour) as UnityEngine.Object;
+                    if (data != null) return true;
+                }
+            return SceneFileBake(scene.path);
+        }
+
+        // A text scene's NavMeshSettings name its baked NavMeshData; {fileID: 0} is no bake. A binary or unsaved scene is
+        // read as having none, and the baked triangles' region check still applies to it.
+        static bool SceneFileBake(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) return false;
+            try
+            {
+                bool settings = false;
+                foreach (var line in System.IO.File.ReadLines(path))
+                {
+                    if (line.StartsWith("NavMeshSettings:", StringComparison.Ordinal)) settings = true;
+                    else if (line.StartsWith("--- ", StringComparison.Ordinal)) settings = false;
+                    else if (settings && line.TrimStart().StartsWith("m_NavMeshData:", StringComparison.Ordinal))
+                        return !line.Contains("fileID: 0}");
+                }
+            }
+            catch (System.IO.IOException) { return false; }
             return false;
         }
 
