@@ -58,6 +58,18 @@ namespace SashaRX.UnityMeshLab
             public bool shareLod0Lightmap;
             public bool splitDonorSeams = true, fillAtlasVacancies = true;
             public long comparisonBudget = 2000000;
+            // Off (0) by default. Above 0, a face the nearest chart refuses is tried
+            // on the next charts within this many times its longest edge
+            // (FaceProjector.InheritFromFartherChart).
+            internal float donorFallbackScale;
+
+            /// <summary>A copy of these options with another projection reach.</summary>
+            internal Options WithReach(float reach)
+            {
+                var copy = (Options)MemberwiseClone();
+                copy.projectionReach = reach;
+                return copy;
+            }
             internal Dictionary<(int lod, int node), HashSet<int>> seamCutExclusions;
             internal Dictionary<(int lod,int node,int source),int> overlapPriority;
             internal Dictionary<Input,Vector2[]> newChartParameterizations;

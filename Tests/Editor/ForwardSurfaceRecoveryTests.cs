@@ -233,6 +233,53 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.That(Vector2.Distance(source.uv2[source.triangles[corner]], output.uv2[output.triangles[corner]]), Is.LessThan(1e-5));
         }
 
+        /// <summary>
+        /// A coarser LOD flattens a step of LOD0 into one plane: LOD0 has a 5 cm lip
+        /// over a wall set 15 cm back, each on its own chart, and the target is one
+        /// 4 m × 1 m face where the lip is. Squashed onto the lip, the face is
+        /// rescued onto the wall's chart, which lies past the nearest-chart reach.
+        /// </summary>
+        [Test]
+        public void KeptFacesFlattenedOverAStepAreRescuedOntoTheChartBehind()
+        {
+            Object.DestroyImmediate(source);
+            Object.DestroyImmediate(target);
+            Vector3[] Quad(float y0, float y1, float z) =>
+                new[] {new Vector3(0, y0, z), new Vector3(4, y0, z), new Vector3(4, y1, z), new Vector3(0, y1, z)};
+            Vector2 Wall(Vector3 p) => new Vector2(.05f + p.x * .2f, .05f + p.y * .2f);
+            Vector2 Lip(Vector3 p) => new Vector2(.05f + p.x * .2f, .9f + (p.y - .95f) * .2f);
+            var wall = Quad(0, .95f, .15f);
+            var lip = Quad(.95f, 1, 0);
+            var indices = new[] {0, 1, 2, 0, 2, 3};
+            source = new Mesh {
+                vertices = wall.Concat(lip).ToArray(),
+                triangles = indices.Concat(indices.Select(i => i + 4)).ToArray(),
+                uv = wall.Concat(lip).Select(p => new Vector2(p.x, p.y)).ToArray(),
+                uv2 = wall.Select(Wall).Concat(lip.Select(Lip)).ToArray()
+            };
+            source.RecalculateNormals();
+            var face = Quad(0, 1, 0);
+            target = new Mesh {vertices = face, triangles = indices, uv = face.Select(p => new Vector2(p.x, p.y)).ToArray()};
+            target.RecalculateNormals();
+            // What the transfer gave it: the whole face squashed onto the lip.
+            var legacy = face.Select(p => Lip(new Vector3(p.x, .95f + p.y * .05f, 0))).ToArray();
+            var report = new ReverseUvTransfer.ForwardRescueReport();
+            var result = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, legacy, new int[4],
+                256, false, Matrix4x4.identity, keepFaces: true, report: report).GetAwaiter().GetResult();
+            output = result.mesh;
+            Assert.NotNull(output, report.ToString());
+            Assert.AreEqual((2, 2), (report.defective, report.rescued), report.ToString());
+            Assert.Less(result.quality.worstAnisotropy, 4);
+            Assert.AreEqual(0, result.quality.degenerateFaces + result.quality.overlapPairs);
+            var wallMin = Wall(Vector3.zero); var wallMax = Wall(new Vector3(4, .95f));
+            foreach (int corner in output.triangles)
+            {
+                var uv = output.uv2[corner];
+                Assert.That(uv.x, Is.InRange(wallMin.x - 1e-4f, wallMax.x + 1e-4f));
+                Assert.That(uv.y, Is.InRange(wallMin.y - 1e-4f, wallMax.y + 1e-4f), "The face lies on the wall's chart.");
+            }
+        }
+
         /// <summary>A rescue landing on another face is undone; with nothing left there is no result.</summary>
         [Test]
         public void KeptFacesAreNeverRescuedOntoAnotherFace()

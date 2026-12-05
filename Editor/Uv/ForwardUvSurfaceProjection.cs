@@ -49,6 +49,11 @@ namespace SashaRX.UnityMeshLab
             public override string ToString() => refusal == null ? Faces() : $"{refusal}; {Faces()}";
         }
 
+        /// <summary>How far, in the face's longest edge, a defective face looks past
+        /// the nearest chart for one it can lie on: a LOD that flattens a step of
+        /// LOD0 (a 4 cm lip over a wall set 12 cm back) finds the wall's chart.</summary>
+        internal const float DonorFallbackScale = .25f;
+
         // UV0 matching can be locally isotropic but land on another atlas part.
         // Reuse the donor ambiguity, footprint, winding and affine checks with
         // stricter orientation. Healthy faces retain their metric bound. Only a
@@ -87,7 +92,7 @@ namespace SashaRX.UnityMeshLab
                 return Refuse("the transferred UVs do not match the target's vertices");
             var options = new Options {seedResolution = resolution, maxAtlasSize = resolution,
                 projectionReach = .05f, normalDot = .9f, comparisonBudget = comparisonBudget,
-                stretchFrame = renderedFrame, performance = performance};
+                stretchFrame = renderedFrame, performance = performance, donorFallbackScale = DonorFallbackScale};
             var before = legacyQuality ?? TransferUvQuality.Measure(target, legacyUv, Vector2.one, renderedFrame);
             if (!before.overlapScanComplete) return Refuse("the overlap scan of the transferred layout did not finish");
             if (before.overlapPairs == 0 && before.degenerateFaces == 0
