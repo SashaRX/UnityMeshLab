@@ -1512,7 +1512,7 @@ namespace SashaRX.UnityMeshLab
         // serves both when no place fails for it. The unit kept moves to their middle (its probes keep their heights over it),
         // the other goes. As in Prune, a place that passed and fails, or fails worse by PruneWorsen, undoes the merges it leant
         // on (else the nearest); after PrunePutBacks put-backs the round is undone whole.
-        private IEnumerable<string> Merge(List<ProbeCandidate> candidates)
+        internal IEnumerable<string> Merge(List<ProbeCandidate> candidates)
         {
             var tried = new HashSet<ProbeCandidate>();
             foreach (string step in MeasureSteps(Positions(candidates), "merging probes that stand close", _ => { }))
@@ -1521,7 +1521,7 @@ namespace SashaRX.UnityMeshLab
             {
                 string stage = $"merging probes that stand close, round {round + 1}";
                 var before = Checked.ToDictionary(place => place, place => (score: place.score, corners: (Vector3[])place.corners.Clone()));
-                var merges = PlanMerges(Units(candidates), tried);
+                var merges = PlanMerges(candidates, tried);
                 if (merges.Count == 0)
                     yield break;
                 var mergeOf = new Dictionary<Vector3, MergeMove>();
@@ -1529,6 +1529,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     foreach (var probe in merge.kept.Concat(merge.dropped))
                         mergeOf[probe.position] = merge;
+                    foreach (var point in merge.to)
+                        mergeOf[point] = merge;
                     merge.Apply();
                     tried.Add(merge.kept[0]);
                     tried.Add(merge.dropped[0]);
@@ -1623,9 +1625,13 @@ namespace SashaRX.UnityMeshLab
         // MergeDistance across and half a LevelGap up or down of a probe of the other (a pair by a high probe alone is close by its
         // high probe). The unit with more probes is the one kept; it moves by half the way between those two probes, where it is
         // free; where it is not, the merge is left out.
-        private List<MergeMove> PlanMerges(List<List<ProbeCandidate>> units, HashSet<ProbeCandidate> tried)
+        private List<MergeMove> PlanMerges(List<ProbeCandidate> candidates, HashSet<ProbeCandidate> tried)
         {
+            var units = Units(candidates);
             float reach = _settings.MergeDistance, level = _settings.LevelGap * .5f;
+            // Keep every source occupied too: a neighbouring merge can be undone independently. This includes the fixed
+            // room probes and the envelope, which is not among the mergeable units.
+            var occupied = new SpatialSet(_rooms.Concat(Positions(candidates)), _settings.DuplicateDistance, _cancel);
             var cells = new Dictionary<Vector2Int, List<(int unit, Vector3 at)>>();
             for (int i = 0; i < units.Count; i++)
                 foreach (var probe in units[i])
@@ -1674,6 +1680,23 @@ namespace SashaRX.UnityMeshLab
                 // Probes on two sides of anything (a slab, a wall, a fence) are no one probe, and a probe moves through nothing.
                 if (Separated(pair.Value.at, pair.Value.other) || kept.Where((probe, k) => Separated(probe.position, to[k])).Any())
                     continue;
+                // Only this merge's own sources may be replaced. Reserve its destinations after the whole unit passes.
+                foreach (var probe in kept.Concat(dropped))
+                    occupied.Remove(probe.position);
+                bool tooClose;
+                try
+                {
+                    tooClose = to.Any(occupied.Near);
+                }
+                finally
+                {
+                    foreach (var probe in kept.Concat(dropped))
+                        occupied.Add(probe.position);
+                }
+                if (tooClose)
+                    continue;
+                foreach (var point in to)
+                    occupied.Add(point);
                 used.Add(a);
                 used.Add(b);
                 merges.Add(new MergeMove
@@ -1781,6 +1804,13 @@ namespace SashaRX.UnityMeshLab
                 if (!_cells.TryGetValue(cell, out var list))
                     _cells[cell] = list = new List<Vector3>();
                 list.Add(point);
+            }
+
+            // Remove one occurrence, so a fixed probe at the same position remains occupied.
+            public void Remove(Vector3 point)
+            {
+                if (_cells.TryGetValue(Cell(point), out var list))
+                    list.Remove(point);
             }
 
             public bool Near(Vector3 point)
