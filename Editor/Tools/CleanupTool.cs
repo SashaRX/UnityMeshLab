@@ -10,7 +10,7 @@ using UnityEditor;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("cleanup", MeshLabLibraries.Geometry, MeshLabLibraries.Simplification, MeshLabLibraries.Assets)]
-    public class CleanupTool : IUvTool
+    public partial class CleanupTool : IUvTool
     {
         UvToolContext ctx;
         UvCanvasView canvas;
@@ -86,6 +86,9 @@ namespace SashaRX.UnityMeshLab
             public List<DegenerateEntry> duplicateEntries = new List<DegenerateEntry>();
             public List<UnusedVertEntry> unusedVertEntries = new List<UnusedVertEntry>();
             public List<string> unreadMeshes = new List<string>();
+            // Each row of the check table: not checked, checked, or checked before a fix that
+            // may have changed it (CleanupTool.MeshChecks.cs).
+            public CheckState[] states = new CheckState[MeshCheckCount];
         }
 
         struct DegenerateEntry
@@ -143,10 +146,11 @@ namespace SashaRX.UnityMeshLab
             this.canvas = canvas;
         }
 
-        public void OnDeactivate() { }
+        public void OnDeactivate() { ClearShownCheck(); }
 
         public void OnRefresh()
         {
+            ClearShownCheck();
             materialIssues = null;
             colliderIssues = null;
             sceneIssues = null;
@@ -1465,7 +1469,9 @@ namespace SashaRX.UnityMeshLab
             GUI.backgroundColor = bgc;
             DrawWeldMode();
 
-            if (meshReport == null) return;
+            DrawMeshCheckTable();
+
+            if (meshReport == null || meshReport.lods.Count == 0) return;
 
             // Per-LOD summary
             EditorGUILayout.Space(4);
@@ -1481,143 +1487,6 @@ namespace SashaRX.UnityMeshLab
                 foreach (var m in lod.meshes)
                     EditorGUILayout.LabelField($"{m.name}: {m.verts:N0} v, {m.tris:N0} t");
                 EditorGUI.indentLevel--;
-            }
-
-            // Weld candidates
-            if (meshReport.weldCandidates.Count > 0)
-            {
-                EditorGUILayout.Space(4);
-                EditorGUILayout.HelpBox(WeldSettings.Mode == WeldMode.Strict
-                    ? $"{meshReport.weldCandidates.Count} mesh(es) with false seams (weld candidates)."
-                    : $"{meshReport.weldCandidates.Count} mesh(es) with vertices to weld by position; their UVs follow the kept vertex.",
-                    MessageType.Info);
-
-                GUI.backgroundColor = new Color(.4f, .8f, .4f);
-                if (GUILayout.Button("Batch Weld", GUILayout.Height(28)))
-                {
-                    FixMeshWeld();
-                    return;
-                }
-                GUI.backgroundColor = bgc;
-            }
-
-            if (meshReport == null) return;
-
-            // Empty UV channels
-            if (meshReport.emptyUvEntries.Count > 0)
-            {
-                int totalEmptyUvs = meshReport.emptyUvEntries.Sum(e => e.channels.Count);
-                int totalZeroColors = meshReport.emptyUvEntries.Count(e => e.hasZeroColors);
-                EditorGUILayout.Space(4);
-
-                var parts = new List<string>();
-                if (totalEmptyUvs > 0)
-                    parts.Add($"{totalEmptyUvs} empty UV channel(s)");
-                if (totalZeroColors > 0)
-                    parts.Add($"{totalZeroColors} mesh(es) with zero vertex colors");
-                EditorGUILayout.HelpBox(
-                    string.Join(", ", parts) + $" across {meshReport.emptyUvEntries.Count} mesh(es).",
-                    MessageType.Info);
-
-                GUI.backgroundColor = new Color(.4f, .8f, .4f);
-                if (GUILayout.Button("Strip Empty Channels", GUILayout.Height(28)))
-                {
-                    FixMeshStripUvs();
-                    return;
-                }
-                GUI.backgroundColor = bgc;
-            }
-
-            if (meshReport == null) return;
-
-            // Degenerate triangles
-            if (meshReport.degenerateEntries.Count > 0)
-            {
-                int totalDegen = meshReport.degenerateEntries.Sum(d => d.count);
-                EditorGUILayout.Space(4);
-                EditorGUILayout.HelpBox(
-                    $"{totalDegen} degenerate triangle(s) across {meshReport.degenerateEntries.Count} mesh(es)." +
-                    KeptFacesNote(meshReport.degenerateEntries, "degenerate triangle(s)"),
-                    MessageType.Warning);
-
-                if (meshReport.degenerateEntries.Any(d => !d.keepsFaces))
-                {
-                    GUI.backgroundColor = new Color(.4f, .8f, .4f);
-                    if (GUILayout.Button("Remove Degenerate Triangles", GUILayout.Height(26)))
-                    {
-                        FixMeshRemoveDegenerate();
-                        return;
-                    }
-                    GUI.backgroundColor = bgc;
-                }
-            }
-
-            if (meshReport == null) return;
-
-            // Duplicate faces
-            if (meshReport.duplicateEntries.Count > 0)
-            {
-                int totalCopies = meshReport.duplicateEntries.Sum(d => d.count);
-                EditorGUILayout.Space(4);
-                EditorGUILayout.HelpBox(
-                    $"{totalCopies} duplicate face(s) across {meshReport.duplicateEntries.Count} mesh(es): " +
-                    "a triangle on the same three points as another, facing the same way. " +
-                    "The copies overlap in every UV layout, the lightmap included." +
-                    KeptFacesNote(meshReport.duplicateEntries, "duplicate face(s)"),
-                    MessageType.Warning);
-
-                if (meshReport.duplicateEntries.Any(d => !d.keepsFaces))
-                {
-                    GUI.backgroundColor = new Color(.4f, .8f, .4f);
-                    if (GUILayout.Button("Remove Duplicate Faces", GUILayout.Height(26)))
-                    {
-                        FixMeshRemoveDuplicateFaces();
-                        return;
-                    }
-                    GUI.backgroundColor = bgc;
-                }
-            }
-
-            if (meshReport == null) return;
-
-            // Unused vertices
-            if (meshReport.unusedVertEntries.Count > 0)
-            {
-                int totalUnused = meshReport.unusedVertEntries.Sum(u => u.count);
-                int blocked = meshReport.unusedVertEntries.Count(u => u.hasBlendShapes);
-                EditorGUILayout.Space(4);
-                EditorGUILayout.HelpBox(
-                    $"{totalUnused} unused vertex(es) across {meshReport.unusedVertEntries.Count} mesh(es)." +
-                    (blocked > 0 ? $" {blocked} skipped (blend shapes)." : ""),
-                    MessageType.Warning);
-
-                GUI.backgroundColor = new Color(.4f, .8f, .4f);
-                if (GUILayout.Button("Remove Unused Vertices", GUILayout.Height(26)))
-                {
-                    FixMeshRemoveUnusedVertices();
-                    return;
-                }
-                GUI.backgroundColor = bgc;
-            }
-
-            if (meshReport == null) return;
-
-            if (meshReport.unreadMeshes.Count > 0)
-            {
-                EditorGUILayout.Space(4);
-                EditorGUILayout.HelpBox(
-                    $"{meshReport.unreadMeshes.Count} mesh(es) could not be read and were not checked: " +
-                    string.Join(", ", meshReport.unreadMeshes) + ".",
-                    MessageType.Warning);
-            }
-            else if (meshReport.weldCandidates.Count == 0 &&
-                meshReport.emptyUvEntries.Count == 0 &&
-                meshReport.degenerateEntries.Count == 0 &&
-                meshReport.duplicateEntries.Count == 0 &&
-                meshReport.unusedVertEntries.Count == 0)
-            {
-                EditorGUILayout.Space(4);
-                EditorGUILayout.HelpBox("No mesh issues found.", MessageType.Info);
             }
         }
 
@@ -1698,79 +1567,11 @@ namespace SashaRX.UnityMeshLab
         void ScanMesh()
         {
             meshReport = new MeshReport();
-            var tmpUv = new List<Vector2>();
-
-            for (int li = 0; li < ctx.LodCount; li++)
-            {
-                var entries = ctx.ForLod(li);
-                var lodInfo = new LodInfo
-                {
-                    lodIndex = li,
-                    meshes = new List<MeshStats>()
-                };
-
-                foreach (var e in entries)
-                {
-                    var mesh = e.originalMesh ?? e.fbxMesh;
-                    if (mesh == null) continue;
-
-                    int verts = mesh.vertexCount;
-                    int tris = MeshHygieneUtility.GetTriangleCount(mesh);
-                    lodInfo.totalVerts += verts;
-                    lodInfo.totalTris += tris;
-                    lodInfo.meshes.Add(new MeshStats
-                    {
-                        name = mesh.name,
-                        verts = verts,
-                        tris = tris
-                    });
-
-                    // Attribute info (HasVertexAttribute works even without isReadable)
-                    var attrInfo = new MeshAttributeInfo
-                    {
-                        entry = e,
-                        meshName = mesh.name,
-                        vertexCount = verts,
-                        hasNormals = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Normal),
-                        hasTangents = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Tangent),
-                        hasColors = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color),
-                        hasUv = new bool[8]
-                    };
-                    for (int ch = 0; ch < 8; ch++)
-                        attrInfo.hasUv[ch] = mesh.HasVertexAttribute(
-                            UnityEngine.Rendering.VertexAttribute.TexCoord0 + ch);
-                    meshReport.attributes.Add(attrInfo);
-
-                    // An unreadable mesh is checked through a readable copy: skipped, it was
-                    // reported as "No mesh issues found" without any check having read it.
-                    Mesh readable;
-                    bool isCopy;
-                    try { readable = MeshAccess.Readable(mesh, out isCopy); }
-                    catch (Exception error)
-                    {
-                        meshReport.unreadMeshes.Add(mesh.name);
-                        UvtLog.Warn($"[Cleanup] '{mesh.name}' could not be read and is not checked: {error.Message}");
-                        continue;
-                    }
-                    try { CheckMeshData(e, readable, mesh.blendShapeCount > 0, tmpUv); }
-                    finally { if (isCopy) UnityEngine.Object.DestroyImmediate(readable); }
-                }
-
-                meshReport.lods.Add(lodInfo);
-            }
-
-            // Compute delta from LOD0
-            if (meshReport.lods.Count > 1)
-            {
-                var lod0 = meshReport.lods[0];
-                for (int i = 1; i < meshReport.lods.Count; i++)
-                {
-                    var l = meshReport.lods[i];
-                    l.deltaVerts = l.totalVerts - lod0.totalVerts;
-                    l.deltaTris = l.totalTris - lod0.totalTris;
-                    meshReport.lods[i] = l;
-                }
-            }
+            CollectMeshStats();
+            ReadMeshes(null);
+            for (int i = 0; i < MeshCheckCount; i++)
+                meshReport.states[i] = CheckState.Checked;
+            RebuildShownShapes();
 
             int colorCount = meshReport.emptyUvEntries.Count(e => e.hasZeroColors);
             int totalDegen = meshReport.degenerateEntries.Sum(d => d.count);
@@ -1808,13 +1609,20 @@ namespace SashaRX.UnityMeshLab
             "Hard edges (two normals) stay split. Overwrite FBX joins the points either way; Strict keeps them apart " +
             "where an edge setting (smoothing, crease) differs, By Position keeps the hard edge.");
 
-        // The Weld mode, for the scan and Batch Weld; a change asks for a new scan.
+        // The Weld mode, for the scan and the weld fix; a change asks for a new check of the weld row.
         void DrawWeldMode()
         {
             var mode = (WeldMode)EditorGUILayout.EnumPopup(WeldModeLabel, WeldSettings.Mode);
             if (mode == WeldSettings.Mode) return;
             WeldSettings.Mode = mode;
-            meshReport = null;
+            // Only the weld row reads the mode: it alone is checked again.
+            if (meshReport != null)
+            {
+                meshReport.weldCandidates.Clear();
+                meshReport.states[(int)MeshCheck.Weld] = CheckState.NotChecked;
+            }
+            // A shown weld row is no longer checked: its highlight goes with it.
+            RebuildShownShapes();
             requestRepaint?.Invoke();
         }
 
@@ -1827,12 +1635,37 @@ namespace SashaRX.UnityMeshLab
             : Uv0Analyzer.WeldPairs(mesh, mode) > 0;
 
         // The vertex-data checks of one entry's mesh, which is readable.
-        void CheckMeshData(MeshEntry e, Mesh mesh, bool hasBlendShapes, List<Vector2> tmpUv)
+        // only: the one check to run, or null for all of them.
+        void CheckMeshData(MeshEntry e, Mesh mesh, bool hasBlendShapes, List<Vector2> tmpUv, MeshCheck? only)
         {
-            if (IsWeldCandidate(mesh))
+            if (Runs(only, MeshCheck.Weld) && IsWeldCandidate(mesh))
                 meshReport.weldCandidates.Add(e);
 
-            // Empty UV channels
+            if (Runs(only, MeshCheck.EmptyChannels))
+                CheckEmptyChannels(e, mesh, tmpUv);
+
+            if (Runs(only, MeshCheck.Degenerate) || Runs(only, MeshCheck.Duplicates))
+                CheckFaces(e, mesh, only);
+
+            if (Runs(only, MeshCheck.Unused))
+            {
+                int unused = MeshHygieneUtility.CountUnusedVertices(mesh);
+                if (unused > 0)
+                {
+                    meshReport.unusedVertEntries.Add(new UnusedVertEntry
+                    {
+                        entry = e,
+                        count = unused,
+                        hasBlendShapes = hasBlendShapes
+                    });
+                }
+            }
+        }
+
+        static bool Runs(MeshCheck? only, MeshCheck check) => only == null || only == check;
+
+        void CheckEmptyChannels(MeshEntry e, Mesh mesh, List<Vector2> tmpUv)
+        {
             var emptyChannels = new List<int>();
             for (int ch = 0; ch < 8; ch++)
             {
@@ -1873,9 +1706,12 @@ namespace SashaRX.UnityMeshLab
                 });
             }
 
-            // Degenerate triangles
-            int degenerate = MeshHygieneUtility.CountDegenerateTriangles(mesh);
-            int copies = MeshHygieneUtility.CountDuplicateFaces(mesh);
+        }
+
+        void CheckFaces(MeshEntry e, Mesh mesh, MeshCheck? only)
+        {
+            int degenerate = Runs(only, MeshCheck.Degenerate) ? MeshHygieneUtility.CountDegenerateTriangles(mesh) : 0;
+            int copies = Runs(only, MeshCheck.Duplicates) ? MeshHygieneUtility.CountDuplicateFaces(mesh) : 0;
             bool keepsFaces = (degenerate > 0 || copies > 0) && UvTransferWorkflow.KeepsFaces(e);
             if (degenerate > 0)
             {
@@ -1890,18 +1726,6 @@ namespace SashaRX.UnityMeshLab
             // Duplicate faces
             if (copies > 0)
                 meshReport.duplicateEntries.Add(new DegenerateEntry { entry = e, count = copies, keepsFaces = keepsFaces });
-
-            // Unused vertices
-            int unused = MeshHygieneUtility.CountUnusedVertices(mesh);
-            if (unused > 0)
-            {
-                meshReport.unusedVertEntries.Add(new UnusedVertEntry
-                {
-                    entry = e,
-                    count = unused,
-                    hasBlendShapes = hasBlendShapes
-                });
-            }
         }
 
         void FixMeshWeld()
@@ -1928,8 +1752,6 @@ namespace SashaRX.UnityMeshLab
             }
 
             UvtLog.Info($"Batch weld complete: {welded} mesh(es) welded.");
-            meshReport = null;
-            requestRepaint?.Invoke();
         }
 
         void FixMeshRemoveDegenerate()
@@ -1955,8 +1777,6 @@ namespace SashaRX.UnityMeshLab
             }
 
             UvtLog.Info($"Removed {totalRemoved} degenerate triangle(s) across {affected} mesh(es).");
-            meshReport = null;
-            requestRepaint?.Invoke();
         }
 
         // The scan's note on the meshes whose faces Cleanup leaves (skinned or with blend shapes):
@@ -1994,8 +1814,6 @@ namespace SashaRX.UnityMeshLab
             }
 
             UvtLog.Info($"Removed {totalRemoved} duplicate face(s) across {affected} mesh(es).");
-            meshReport = null;
-            requestRepaint?.Invoke();
         }
 
         void FixMeshRemoveUnusedVertices()
@@ -2025,8 +1843,6 @@ namespace SashaRX.UnityMeshLab
             }
 
             UvtLog.Info($"Removed {totalRemoved} unused vertex(es) across {affected} mesh(es).");
-            meshReport = null;
-            requestRepaint?.Invoke();
         }
 
         enum RecalcKind { Normals, Tangents, Bounds }
@@ -2059,6 +1875,8 @@ namespace SashaRX.UnityMeshLab
                 touched++;
             }
             UvtLog.Info($"{label}: {touched} mesh(es).");
+            // Strict weld compares normals and tangents; bounds change no check.
+            if (kind != RecalcKind.Bounds) AfterMeshEdit(MeshCheck.Weld);
             requestRepaint?.Invoke();
         }
 
@@ -2086,6 +1904,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             UvtLog.Info($"Optimize Mesh: {touched} mesh(es).");
+            AfterMeshEdit(AllMeshChecks);
             if (fromFbx > 0)
                 UvtLog.Warn($"[Cleanup] Optimize Mesh changed the scene's copy of {fromFbx} mesh(es) of an FBX. {OptimizeFbxNote}");
             requestRepaint?.Invoke();
@@ -2133,8 +1952,6 @@ namespace SashaRX.UnityMeshLab
             }
 
             UvtLog.Info($"Stripped {stripped} empty channel(s) total.");
-            meshReport = null;
-            requestRepaint?.Invoke();
         }
 
         void FixMeshSplitByMaterial()
@@ -2577,7 +2394,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             UvtLog.Info($"Applied attribute changes to {changed} mesh(es).");
-            meshReport = null;
+            AfterMeshEdit(MeshCheck.Weld, MeshCheck.EmptyChannels);
             requestRepaint?.Invoke();
         }
 
@@ -2611,7 +2428,7 @@ namespace SashaRX.UnityMeshLab
 
         public void OnDrawToolbarExtra() { }
         public void OnDrawStatusBar() { }
-        public void OnDrawCanvasOverlay(UvCanvasView canvas, float cx, float cy, float sz) { }
+        public void OnDrawCanvasOverlay(UvCanvasView canvas, float cx, float cy, float sz) => DrawShownShapesUv(canvas, cx, cy, sz);
 
         public IEnumerable<UvCanvasView.FillModeEntry> GetFillModes()
         {
