@@ -89,6 +89,8 @@ namespace SashaRX.UnityMeshLab
         private IEnumerable<Place> Checked => Places.Concat(RoomChecks);
         public List<Quality> Curve { get; } = new List<Quality>();
         public int Removed { get; private set; }
+        // Probes merged with a neighbour into one between them (the neighbour taken out).
+        public int Merged { get; private set; }
         // Objects lit by the probes (ProbeRun.ProbeUsers): outside the probes at the first measure and at the last, probes added near them.
         public int UsersOutsideFirst { get; private set; } = -1;
         public int UsersOutside { get; private set; }
@@ -460,8 +462,8 @@ namespace SashaRX.UnityMeshLab
         public int Cleared { get; private set; }
         public int ClearedOut { get; private set; }
 
-        // The rounds (the start out of the colliders before them), then every probe out of the colliders (Solid) and the set
-        // measured once more when one moved.
+        // The rounds (the start out of the colliders before them), the passes across the sun's shadow, then every probe out of
+        // the colliders (Solid) and the set measured once more when one moved; last, close probes merged (MergeDistance).
         public IEnumerable<string> Run(List<ProbeCandidate> candidates)
         {
             Cleared = ClearedOut = KeptOverBudget = ForcedTrims = 0;
@@ -475,6 +477,16 @@ namespace SashaRX.UnityMeshLab
             if (Cleared + ClearedOut > beforeClear || SunGapsAdded > 0)
                 foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
                     yield return step;
+            // Last, when every probe is placed (the passes across the sun's shadow too): probes that ended up close become one.
+            Merged = 0;
+            if (_settings.MergeDistance > 0f)
+            {
+                foreach (string step in Merge(candidates))
+                    yield return step;
+                if (Merged > 0)
+                    foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
+                        yield return step;
+            }
             // Trim stops over the budget only where the probes left are pinned.
             if (_settings.MaxProbes > 0)
                 KeptOverBudget = Math.Max(0, Positions(candidates).Count - _settings.MaxProbes);
@@ -1492,6 +1504,189 @@ namespace SashaRX.UnityMeshLab
                 foreach (var unit in picked)
                     tried.Add(unit[0]);
             }
+        }
+
+        private const string MergedNote = "; merged with a probe {0:0.##} m away, now between them";
+
+        // Two units that stand close (MergeDistance across, on one level) were put for different places; one between them
+        // serves both when no place fails for it. The unit kept moves to their middle (its probes keep their heights over it),
+        // the other goes. As in Prune, a place that passed and fails, or fails worse by PruneWorsen, undoes the merges it leant
+        // on (else the nearest); after PrunePutBacks put-backs the round is undone whole.
+        private IEnumerable<string> Merge(List<ProbeCandidate> candidates)
+        {
+            var tried = new HashSet<ProbeCandidate>();
+            foreach (string step in MeasureSteps(Positions(candidates), "merging probes that stand close", _ => { }))
+                yield return step;
+            for (int round = 0; round < Math.Max(1, _settings.MergeRounds); round++)
+            {
+                string stage = $"merging probes that stand close, round {round + 1}";
+                var before = Checked.ToDictionary(place => place, place => (score: place.score, corners: (Vector3[])place.corners.Clone()));
+                var merges = PlanMerges(Units(candidates), tried);
+                if (merges.Count == 0)
+                    yield break;
+                var mergeOf = new Dictionary<Vector3, MergeMove>();
+                foreach (var merge in merges)
+                {
+                    foreach (var probe in merge.kept.Concat(merge.dropped))
+                        mergeOf[probe.position] = merge;
+                    merge.Apply();
+                    tried.Add(merge.kept[0]);
+                    tried.Add(merge.dropped[0]);
+                }
+                var applied = new HashSet<MergeMove>(merges);
+                int pass = 0;
+                while (true)
+                {
+                    foreach (string step in MeasureSteps(Positions(candidates), stage, _ => { }))
+                        yield return step;
+                    var harmed = Checked.Where(place => place.Fails && (before[place].score <= 1f + 1e-3f || place.score > before[place].score + _settings.PruneWorsen)).ToList();
+                    if (harmed.Count == 0)
+                        break;
+                    if (pass >= _settings.PrunePutBacks)
+                    {
+                        foreach (var merge in applied)
+                            merge.Undo();
+                        applied.Clear();
+                        foreach (string step in MeasureSteps(Positions(candidates), stage, _ => { }))
+                            yield return step;
+                        break;
+                    }
+                    var back = new HashSet<MergeMove>();
+                    foreach (var place in harmed)
+                    {
+                        bool blamed = false;
+                        foreach (var corner in before[place].corners.Concat(place.corners))
+                            if (mergeOf.TryGetValue(corner, out var merge) && applied.Contains(merge))
+                            {
+                                back.Add(merge);
+                                blamed = true;
+                            }
+                        if (blamed)
+                            continue;
+                        var nearest = applied.OrderBy(merge => (merge.Middle - place.position).sqrMagnitude).FirstOrDefault();
+                        if (nearest != null)
+                            back.Add(nearest);
+                    }
+                    foreach (var merge in back)
+                    {
+                        merge.Undo();
+                        applied.Remove(merge);
+                    }
+                    pass++;
+                }
+                foreach (var merge in applied)
+                {
+                    foreach (var probe in merge.kept)
+                        probe.reason += string.Format(System.Globalization.CultureInfo.InvariantCulture, MergedNote, merge.Distance);
+                    foreach (var probe in merge.dropped)
+                        probe.reason += string.Format(System.Globalization.CultureInfo.InvariantCulture, "; merged into a probe {0:0.##} m away", merge.Distance);
+                    Merged += merge.dropped.Count;
+                }
+                if (applied.Count == 0 && round > 0)
+                    yield break;
+            }
+        }
+
+        private bool Separated(Vector3 from, Vector3 to)
+        {
+            var direction = to - from;
+            float distance = direction.magnitude;
+            return _geometry != null && distance > 1e-4f && _geometry.Ray(from, direction / distance, distance, out _);
+        }
+
+        // One merge: the unit kept, its places before, the unit taken out.
+        private sealed class MergeMove
+        {
+            public List<ProbeCandidate> kept, dropped;
+            public Vector3[] from, to;
+            public Vector3 Middle;
+            public float Distance;
+
+            public void Apply()
+            {
+                for (int i = 0; i < kept.Count; i++)
+                    kept[i].position = to[i];
+                foreach (var probe in dropped)
+                    probe.status = ProbeCandidateStatus.Rejected;
+            }
+
+            public void Undo()
+            {
+                for (int i = 0; i < kept.Count; i++)
+                    kept[i].position = from[i];
+                foreach (var probe in dropped)
+                    probe.status = ProbeCandidateStatus.Accepted;
+            }
+        }
+
+        // The merges of a round: each unit in one at most, the closest first. Two units are close when a probe of one stands within
+        // MergeDistance across and half a LevelGap up or down of a probe of the other (a pair by a high probe alone is close by its
+        // high probe). The unit with more probes is the one kept; it moves by half the way between those two probes, where it is
+        // free; where it is not, the merge is left out.
+        private List<MergeMove> PlanMerges(List<List<ProbeCandidate>> units, HashSet<ProbeCandidate> tried)
+        {
+            float reach = _settings.MergeDistance, level = _settings.LevelGap * .5f;
+            var cells = new Dictionary<Vector2Int, List<(int unit, Vector3 at)>>();
+            for (int i = 0; i < units.Count; i++)
+                foreach (var probe in units[i])
+                {
+                    var cell = Cell(probe.position, reach);
+                    if (!cells.TryGetValue(cell, out var list))
+                        cells[cell] = list = new List<(int, Vector3)>();
+                    list.Add((i, probe.position));
+                }
+            // The closest pair of probes of each two units.
+            var closest = new Dictionary<(int a, int b), (float distance, Vector3 at, Vector3 other)>();
+            foreach (var entry in cells)
+                foreach (var (i, at) in entry.Value)
+                    for (int dx = -1; dx <= 1; dx++)
+                        for (int dz = -1; dz <= 1; dz++)
+                        {
+                            if (!cells.TryGetValue(new Vector2Int(entry.Key.x + dx, entry.Key.y + dz), out var list))
+                                continue;
+                            foreach (var (j, other) in list)
+                            {
+                                if (j <= i || Mathf.Abs(other.y - at.y) >= level)
+                                    continue;
+                                float across = new Vector2(other.x - at.x, other.z - at.z).magnitude;
+                                if (across < reach && (!closest.TryGetValue((i, j), out var was) || across < was.distance))
+                                    closest[(i, j)] = (across, at, other);
+                            }
+                        }
+            var merges = new List<MergeMove>();
+            var used = new HashSet<int>();
+            foreach (var pair in closest.OrderBy(pair => pair.Value.distance).ThenBy(pair => Hash(pair.Value.at)))
+            {
+                int a = pair.Key.a, b = pair.Key.b;
+                if (used.Contains(a) || used.Contains(b))
+                    continue;
+                // The unit with more probes stays (a pair over a probe alone); of two alike, the one tried less.
+                bool keepA = units[a].Count != units[b].Count ? units[a].Count > units[b].Count : !tried.Contains(units[a][0]) || tried.Contains(units[b][0]);
+                var kept = keepA ? units[a] : units[b];
+                var dropped = keepA ? units[b] : units[a];
+                if (tried.Contains(kept[0]) && tried.Contains(dropped[0]))
+                    continue;
+                var shift = ((keepA ? pair.Value.other : pair.Value.at) - (keepA ? pair.Value.at : pair.Value.other)) * .5f;
+                var to = kept.Select(probe => probe.position + shift).ToArray();
+                if (to.Any(point => (_surface != null && _surface.InExcluded(point)) || (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
+                    || (Solid != null && Solid(point))))
+                    continue;
+                // Probes on two sides of anything (a slab, a wall, a fence) are no one probe, and a probe moves through nothing.
+                if (Separated(pair.Value.at, pair.Value.other) || kept.Where((probe, k) => Separated(probe.position, to[k])).Any())
+                    continue;
+                used.Add(a);
+                used.Add(b);
+                merges.Add(new MergeMove
+                {
+                    kept = kept,
+                    dropped = dropped,
+                    from = kept.Select(probe => probe.position).ToArray(),
+                    to = to,
+                    Middle = (pair.Value.at + pair.Value.other) * .5f,
+                    Distance = pair.Value.distance,
+                });
+            }
+            return merges;
         }
 
         // The open space's own probes as units: the pair of one place (a low probe and the high one over it within the pair's
