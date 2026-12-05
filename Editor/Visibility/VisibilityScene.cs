@@ -313,9 +313,12 @@ namespace SashaRX.UnityMeshLab
             indices = null;
             captureLevel ??= ProbeNavMeshCapture.CaptureLevel;
             var triangles = new List<ProbeTriangle>();
+            // Unity's baked NavMesh of every open scene, read once: an additive scene's own capture leaves it out.
+            var baked = new List<ProbeTriangle>();
             if (SceneManager.sceneCount > 1)
             {
-                triangles.AddRange(ProbeNavMeshCapture.Capture(new Bounds(Vector3.zero, Vector3.one * 1e7f)));
+                baked.AddRange(ProbeNavMeshCapture.Capture(new Bounds(Vector3.zero, Vector3.one * 1e7f)));
+                triangles.AddRange(baked);
                 if (triangles.Count > 0)
                     scene.notes.Add("Places read from Unity's baked NavMesh of the open scenes.");
             }
@@ -329,7 +332,10 @@ namespace SashaRX.UnityMeshLab
                 var each = SceneManager.GetSceneAt(s);
                 if (!each.isLoaded) continue;
                 var local = captureLevel(each, out var source);
-                if (local.Count == 0 && ProbeNavMeshCapture.Available && NavigationRegion(scene, each, out var region))
+                // A scene whose region the baked NavMesh already covers keeps its authored bounds: no NavMesh is built from its
+                // colliders past where its own bake lets the player walk.
+                if (local.Count == 0 && ProbeNavMeshCapture.Available && NavigationRegion(scene, each, out var region)
+                    && !Covers(baked, region))
                 {
                     local = ProbeNavMeshCapture.KeepGround(
                         ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk)),
@@ -365,6 +371,14 @@ namespace SashaRX.UnityMeshLab
             }
             error = null;
             return true;
+        }
+
+        // Whether a triangle of the baked NavMesh lies in the region: the scene has a bake of its own there.
+        static bool Covers(List<ProbeTriangle> baked, Bounds region)
+        {
+            foreach (var t in baked)
+                if (region.Contains((t.a + t.b + t.c) / 3f)) return true;
+            return false;
         }
 
         // Only this scene's targets and solid colliders set its build bounds. Colliders include the floor below a raised
