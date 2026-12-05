@@ -229,6 +229,16 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// Whether any triangle crosses the ray before maxDist: the traversal stops at the first
+        /// hit, so a line-of-sight test does not pay for finding the closest one.
+        /// </summary>
+        internal bool Occluded(Vector3 origin, Vector3 direction, float maxDist)
+        {
+            var frame = new RayFrame(direction);
+            return OccludedRecursive(0, origin, direction, in frame, maxDist);
+        }
+
+        /// <summary>
         /// Closest intersection farther than minDist among the triangles of accepted
         /// groups (see FindNearestInGroups). minDist lets a ray leave the surface its
         /// origin lies on.
@@ -567,6 +577,26 @@ namespace SashaRX.UnityMeshLab
             OrderChildren(node, origin, dir, best.t, out int first, out int second);
             if (first >= 0) RaycastRecursive(first, origin, dir, in frame, ref best);
             if (second >= 0) RaycastRecursive(second, origin, dir, in frame, ref best);
+        }
+
+        bool OccludedRecursive(int nodeIdx, Vector3 origin, Vector3 dir, in RayFrame frame, float maxT)
+        {
+            ref Node node = ref nodes[nodeIdx];
+            if (!RayEntersAabb(origin, dir, node.bMin, node.bMax, maxT, out _))
+                return false;
+            if (node.left == -1)
+            {
+                for (int i = node.triStart; i < node.triStart + node.triCount; i++)
+                {
+                    int f = triIndices[i];
+                    if (Watertight(in frame, origin, verts[tris[f * 3]], verts[tris[f * 3 + 1]], verts[tris[f * 3 + 2]], maxT, out _, out _))
+                        return true;
+                }
+                return false;
+            }
+            OrderChildren(node, origin, dir, maxT, out int first, out int second);
+            return first >= 0 && OccludedRecursive(first, origin, dir, in frame, maxT)
+                || second >= 0 && OccludedRecursive(second, origin, dir, in frame, maxT);
         }
 
         void RaycastInGroupsRecursive(int nodeIdx, Vector3 origin, Vector3 dir, in RayFrame frame, float minDist, int[] groups, Func<int, bool> accept, ref RayHit best)

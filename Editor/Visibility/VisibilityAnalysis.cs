@@ -1,0 +1,191 @@
+// VisibilityAnalysis.cs — which objects of a VisibilityScene the player can see from anywhere they can stand. Points
+// are spread over each object's surface by area; a point is seen when a straight line from it to an eye on the NavMesh
+// meets no blocking triangle on the way (and, unless back faces count, the eye is in front of its face). An object is
+// judged by the share of its points seen from at least one eye. Pure data in and out: safe on a worker.
+
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal enum VisibilityState { Hidden, MostlyHidden, Visible }
+
+    internal sealed class VisibilityResult
+    {
+        public VisibilityTarget target;
+        public VisibilityState state;
+        public int samples, seen;
+        // Hidden, and a place the player stands on is over it: sunk under the ground or a floor.
+        public bool underGround;
+        // The nearest eye that saw a point of it, metres; -1 when none did.
+        public float nearestSeen = -1f;
+        public float Share => samples == 0 ? 0f : seen / (float)samples;
+    }
+
+    /// <summary>Progress of a run, written by the worker and read by the tab.</summary>
+    internal sealed class VisibilityProgress
+    {
+        public volatile string stage = "";
+        public int done, total;
+        public long rays;
+        public float Fraction => total <= 0 ? 0f : Mathf.Clamp01(done / (float)total);
+    }
+
+    internal static class VisibilityAnalysis
+    {
+        // A point is lifted this far off its face, so its own face (or a coincident one) does not hide it.
+        const float SurfaceOffset = .01f;
+        // An eye stays this far under a ceiling it would be in.
+        const float CeilingGap = .1f;
+
+        public static List<VisibilityResult> Run(VisibilityScene scene, VisibilitySettings settings, VisibilityProgress progress, CancellationToken cancel)
+        {
+            progress.stage = "Indexing the scene's triangles";
+            var bvh = new TriangleBvh(scene.vertices, scene.occluders, cancel);
+            cancel.ThrowIfCancellationRequested();
+
+            progress.stage = "Placing the eyes";
+            var eyes = Eyes(scene.ground, settings, bvh);
+
+            progress.stage = "Casting rays";
+            progress.total = scene.targets.Count;
+            var results = new VisibilityResult[scene.targets.Count];
+            var options = new ParallelOptions { CancellationToken = cancel };
+            Parallel.For(0, scene.targets.Count, options, i =>
+            {
+                results[i] = Judge(i, scene, eyes, settings, bvh, progress, cancel);
+                Interlocked.Increment(ref progress.done);
+            });
+
+            foreach (var result in results)
+                if (result.state == VisibilityState.Hidden)
+                    result.underGround = Under(result.target.bounds, scene.ground, scene.spacingUsed * .5f);
+            return new List<VisibilityResult>(results);
+        }
+
+        // An eye at each height over each place, lowered under a ceiling that is closer.
+        internal static Vector3[] Eyes(Vector3[] ground, VisibilitySettings settings, TriangleBvh bvh)
+        {
+            var heights = new List<float> { Mathf.Max(.05f, settings.eyeHeight) };
+            if (settings.secondEyeHeight > .05f && !Mathf.Approximately(settings.secondEyeHeight, settings.eyeHeight))
+                heights.Add(settings.secondEyeHeight);
+            var eyes = new Vector3[ground.Length * heights.Count];
+            for (int g = 0; g < ground.Length; g++)
+            {
+                var start = ground[g] + Vector3.up * .05f;
+                for (int h = 0; h < heights.Count; h++)
+                {
+                    float height = heights[h];
+                    var hit = bvh.Raycast(start, Vector3.up, height);
+                    float lift = hit.triangleIndex >= 0 ? Mathf.Max(.05f, hit.t - CeilingGap) : height - .05f;
+                    eyes[g * heights.Count + h] = start + Vector3.up * lift;
+                }
+            }
+            return eyes;
+        }
+
+        static VisibilityResult Judge(int index, VisibilityScene scene, Vector3[] eyes, VisibilitySettings settings, TriangleBvh bvh,
+            VisibilityProgress progress, CancellationToken cancel)
+        {
+            var target = scene.targets[index];
+            var result = new VisibilityResult { target = target, state = VisibilityState.Hidden };
+            var (points, normals) = Samples(target.triangles, scene.vertices, Mathf.Max(1, settings.samplesPerObject), index);
+            result.samples = points.Length;
+            if (points.Length == 0) return result;
+
+            // Eyes in reach of the object, the nearest first: a visible object is usually seen from close by.
+            float maxDistance = settings.maxDistance > 0f ? settings.maxDistance : float.MaxValue;
+            float radius = target.bounds.extents.magnitude;
+            var centre = target.bounds.center;
+            var order = new List<int>(Math.Min(eyes.Length, 4096));
+            var distance = new List<float>(order.Capacity);
+            for (int e = 0; e < eyes.Length; e++)
+            {
+                float d = Vector3.Distance(eyes[e], centre);
+                if (d - radius > maxDistance) continue;
+                order.Add(e);
+                distance.Add(d);
+            }
+            var keys = distance.ToArray();
+            var sorted = order.ToArray();
+            Array.Sort(keys, sorted);
+
+            long rays = 0;
+            float nearest = float.MaxValue;
+            for (int s = 0; s < points.Length; s++)
+            {
+                if ((s & 7) == 0) cancel.ThrowIfCancellationRequested();
+                Vector3 p = points[s], n = normals[s];
+                foreach (int e in sorted)
+                {
+                    var toEye = eyes[e] - p;
+                    float length = toEye.magnitude;
+                    if (length > maxDistance || length < 1e-4f) continue;
+                    float facing = Vector3.Dot(n, toEye);
+                    if (facing <= 0f && !settings.backFaces) continue;
+                    var start = p + (facing >= 0f ? n : -n) * SurfaceOffset;
+                    var ray = eyes[e] - start;
+                    float reach = ray.magnitude;
+                    if (reach < 1e-4f) continue;
+                    rays++;
+                    if (bvh.Occluded(start, ray / reach, reach)) continue;
+                    result.seen++;
+                    nearest = Mathf.Min(nearest, length);
+                    break;
+                }
+            }
+            Interlocked.Add(ref progress.rays, rays);
+            if (result.seen > 0) result.nearestSeen = nearest;
+            result.state = result.seen == 0 ? VisibilityState.Hidden
+                : result.Share < settings.mostlyHiddenShare ? VisibilityState.MostlyHidden : VisibilityState.Visible;
+            return result;
+        }
+
+        // Points spread over the triangles by area (seeded by the object, so a run repeats), with their faces' normals.
+        internal static (Vector3[] points, Vector3[] normals) Samples(int[] triangles, Vector3[] vertices, int count, int seed)
+        {
+            int faces = triangles.Length / 3;
+            var cumulative = new double[faces];
+            double total = 0;
+            for (int f = 0; f < faces; f++)
+            {
+                Vector3 a = vertices[triangles[f * 3]], b = vertices[triangles[f * 3 + 1]], c = vertices[triangles[f * 3 + 2]];
+                total += Vector3.Cross(b - a, c - a).magnitude * .5;
+                cumulative[f] = total;
+            }
+            if (faces == 0 || total <= 1e-12)
+                return (Array.Empty<Vector3>(), Array.Empty<Vector3>());
+
+            var random = new System.Random(unchecked(seed * 7919 + 17));
+            var points = new Vector3[count];
+            var normals = new Vector3[count];
+            for (int s = 0; s < count; s++)
+            {
+                // Stratified along the cumulative area: every part of a large object gets its share.
+                double pick = (s + random.NextDouble()) / count * total;
+                int f = Array.BinarySearch(cumulative, pick);
+                if (f < 0) f = ~f;
+                f = Math.Min(f, faces - 1);
+                Vector3 a = vertices[triangles[f * 3]], b = vertices[triangles[f * 3 + 1]], c = vertices[triangles[f * 3 + 2]];
+                float r1 = Mathf.Sqrt((float)random.NextDouble()), r2 = (float)random.NextDouble();
+                points[s] = a * (1f - r1) + b * (r1 * (1f - r2)) + c * (r1 * r2);
+                normals[s] = Vector3.Cross(b - a, c - a).normalized;
+            }
+            return (points, normals);
+        }
+
+        // Whether a place the player stands on is above the object, within its outline on the ground (widened by half the
+        // places' spacing, so a small object between two places is not missed).
+        static bool Under(Bounds bounds, Vector3[] ground, float margin)
+        {
+            Vector3 min = bounds.min, max = bounds.max;
+            foreach (var g in ground)
+                if (g.x >= min.x - margin && g.x <= max.x + margin && g.z >= min.z - margin && g.z <= max.z + margin && g.y > max.y + .05f)
+                    return true;
+            return false;
+        }
+    }
+}
