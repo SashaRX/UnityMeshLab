@@ -196,11 +196,20 @@ namespace SashaRX.UnityMeshLab
                         if (!rb && sewnFaces.Contains(b)) unsew.Add(b);
                     }
                     if (report != null) report.touching += revert.Count;
+                    var partlyUnsewn = new HashSet<int>();
                     foreach (int f in revert) {
                         projectedFaces.Remove(f);
                         Restore(f);
-                        foreach (int corner in sewnCorners.Where(p => p.Value == f).Select(p => p.Key).ToArray()) Unsew(corner);
+                        foreach (int corner in sewnCorners.Where(p => p.Value == f).Select(p => p.Key).ToArray()) {
+                            Unsew(corner);
+                            partlyUnsewn.Add(corner / 3);
+                        }
                     }
+                    // A face sewn to two rescues keeps the other rescue's corners
+                    // when one is reverted; that mix is checked again, and the face
+                    // is unsewn whole when it no longer holds.
+                    foreach (int f in partlyUnsewn)
+                        if (sewnFaces.Contains(f) && !SewnFaceHolds(f)) unsew.Add(f);
                     foreach (int f in unsew)
                         for (int corner = f * 3; corner < f * 3 + 3; ++corner) Unsew(corner);
                 }
@@ -222,10 +231,22 @@ namespace SashaRX.UnityMeshLab
                     if (!sewnCorners.Keys.Any(c => c / 3 == f)) sewnFaces.Remove(f);
                 }
 
+                // A sewn face keeps its legacy winding and stays within the bound,
+                // or within its legacy stretch when that was already past it.
+                bool SewnFaceHolds(int f) {
+                    int start = f * 3;
+                    var pa = positions[indices[start]]; var pb = positions[indices[start + 1]]; var pc = positions[indices[start + 2]];
+                    Vector2 la = legacyUv[indices[start]], lb = legacyUv[indices[start + 1]], lc = legacyUv[indices[start + 2]];
+                    double oldMetric = ForwardAnisotropy(pa, pb, pc, la, lb, lc, renderedFrame);
+                    double newMetric = ForwardAnisotropy(pa, pb, pc, uv[start], uv[start + 1], uv[start + 2], renderedFrame);
+                    bool sameWinding = System.Math.Sign(Cross(lb - la, lc - la))
+                        == System.Math.Sign(Cross(uv[start + 1] - uv[start], uv[start + 2] - uv[start]));
+                    return sameWinding && newMetric <= System.Math.Max(options.maxAnisotropy, oldMetric);
+                }
+
                 // Puts the legacy neighbour's corners at the vertices it shares
                 // with the rescue on the rescue's corners, so the two meet edge to
-                // edge. Kept only when the neighbour keeps its winding and stays
-                // within its own metric bound (the bound, or its legacy stretch).
+                // edge. Kept only when the neighbour still holds (SewnFaceHolds).
                 bool SewNeighbour(int rescuedFace, int neighbour) {
                     int start = neighbour * 3;
                     var before = new[] {uv[start], uv[start + 1], uv[start + 2]};
@@ -237,12 +258,7 @@ namespace SashaRX.UnityMeshLab
                             if (indices[r] == indices[corner] && uv[r] != uv[corner]) { uv[corner] = uv[r]; moved.Add(corner); break; }
                     }
                     if (moved.Count == 0) return false;
-                    var pa = positions[indices[start]]; var pb = positions[indices[start + 1]]; var pc = positions[indices[start + 2]];
-                    double oldMetric = ForwardAnisotropy(pa, pb, pc, legacyUv[indices[start]], legacyUv[indices[start + 1]],
-                        legacyUv[indices[start + 2]], renderedFrame);
-                    double newMetric = ForwardAnisotropy(pa, pb, pc, uv[start], uv[start + 1], uv[start + 2], renderedFrame);
-                    bool sameWinding = System.Math.Sign(Cross(before[1] - before[0], before[2] - before[0])) == System.Math.Sign(Cross(uv[start + 1] - uv[start], uv[start + 2] - uv[start]));
-                    if (!sameWinding || !(newMetric <= System.Math.Max(options.maxAnisotropy, oldMetric))) {
+                    if (!SewnFaceHolds(neighbour)) {
                         for (int k = 0; k < 3; ++k) uv[start + k] = before[k];
                         return false;
                     }
