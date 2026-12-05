@@ -207,6 +207,9 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (local.Length == 0) continue;
 
+                // A mirrored transform flips the winding (Unity renders it the other way round): the faces' order is swapped
+                // back so the sampled normals face out. BakeMesh's scale keeps the sign of the renderer's own scale.
+                bool mirrored = r.transform.localToWorldMatrix.determinant < 0f;
                 int first = verts.Count;
                 foreach (var v in local) verts.Add(matrix.MultiplyPoint3x4(v));
                 var materials = r.sharedMaterials;
@@ -219,6 +222,7 @@ namespace SashaRX.UnityMeshLab
                     for (int i = 0; i + 2 < tris.Length; i += 3)
                     {
                         int a = first + tris[i], b = first + tris[i + 1], c = first + tris[i + 2];
+                        if (mirrored) (b, c) = (c, b);
                         own.Add(a); own.Add(b); own.Add(c);
                         if (blocks) { occluders.Add(a); occluders.Add(b); occluders.Add(c); }
                     }
@@ -254,6 +258,8 @@ namespace SashaRX.UnityMeshLab
             int n = (res - 1) / step + 1;
             if ((n - 1) * step < res - 1) n++;
             Vector3 size = data.size, origin = terrain.GetPosition();
+            // Holes: true where the terrain is solid, one per heightmap cell.
+            var solid = data.GetHoles(0, 0, res - 1, res - 1);
             int first = verts.Count;
             int half = step / 2;
             for (int z = 0; z < n; z++)
@@ -272,6 +278,9 @@ namespace SashaRX.UnityMeshLab
             for (int z = 0; z + 1 < n; z++)
                 for (int x = 0; x + 1 < n; x++)
                 {
+                    // A quad over any hole is left out (a coarser quad can only see more, never less).
+                    if (AnyHole(solid, z * step, Mathf.Min((z + 1) * step, res - 1), x * step, Mathf.Min((x + 1) * step, res - 1)))
+                        continue;
                     int a = first + z * n + x, b = a + 1, c = a + n, d = c + 1;
                     occluders.Add(a); occluders.Add(c); occluders.Add(b);
                     occluders.Add(b); occluders.Add(c); occluders.Add(d);
@@ -294,6 +303,14 @@ namespace SashaRX.UnityMeshLab
             error = "Unity's AI module (com.unity.modules.ai) is off in this project: the tab needs the NavMesh to know where the player can stand.";
 #endif
             return error == null;
+        }
+
+        static bool AnyHole(bool[,] solid, int z0, int z1, int x0, int x1)
+        {
+            for (int z = z0; z < z1; z++)
+                for (int x = x0; x < x1; x++)
+                    if (!solid[z, x]) return true;
+            return false;
         }
 
         // Places on the NavMesh on a world grid of the spacing (one per cell and floor), a triangle smaller than a cell
