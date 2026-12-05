@@ -16,7 +16,6 @@ using UnityEngine.Rendering;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
-    [NonParallelizable]
     public class FbxChannelWriteTests
     {
         static float[] Positions(params (float x, float y)[] points) => points.SelectMany(p => new[] { p.x, p.y, 0f }).ToArray();
