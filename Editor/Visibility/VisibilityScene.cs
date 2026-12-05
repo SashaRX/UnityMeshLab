@@ -1,7 +1,7 @@
 // VisibilityScene.cs — what the Visibility tab reads from the open scenes on the main thread: the objects to judge (a
 // LODGroup is one object, judged by its first LOD that has renderers; any other renderer is one object), every triangle
 // that blocks the view in world space (opaque renderers, the terrains' heightmaps), and the places the player can stand
-// on, read from the baked NavMesh. The analysis runs on this copy off the main thread.
+// on, read from the NavMesh as the Light Probes tab reads it. The analysis runs on this copy off the main thread.
 
 using System;
 using System.Collections.Generic;
@@ -9,9 +9,6 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
-#if MESHLAB_AI_MODULE
-using UnityEngine.AI;
-#endif
 
 namespace SashaRX.UnityMeshLab
 {
@@ -304,22 +301,65 @@ namespace SashaRX.UnityMeshLab
                 }
         }
 
-        // The baked NavMesh's triangles; false with the reason when there are none or the AI module is off.
-        static bool ReadNavMesh(out Vector3[] vertices, out int[] indices, out string error)
+        // Where the player walks, read as the Light Probes tab reads it: Unity's baked NavMesh of the open scenes, else the A*
+        // Pathfinding Project's navmesh graphs of each loaded scene, else, per scene, a NavMesh built for the player from the
+        // colliders that stop them (Project Settings' probe scene rules: player layer, excluded objects) and dropped again,
+        // its pieces off the ground (roofs, wall tops) left out. False with the reason when none of them gives a triangle.
+        static bool ReadNavMesh(VisibilityScene scene, VisibilitySettings settings, out Vector3[] vertices, out int[] indices, out string error)
         {
-#if MESHLAB_AI_MODULE
-            var navMesh = NavMesh.CalculateTriangulation();
-            vertices = navMesh.vertices;
-            indices = navMesh.indices;
-            error = vertices == null || indices == null || indices.Length < 3
-                ? "The open scenes have no baked NavMesh: bake one (Window ▸ AI ▸ Navigation) so the tab knows where the player can stand."
-                : null;
-#else
             vertices = null;
             indices = null;
-            error = "Unity's AI module (com.unity.modules.ai) is off in this project: the tab needs the NavMesh to know where the player can stand.";
-#endif
-            return error == null;
+            if (!ProbeNavMeshCapture.Available)
+            {
+                error = "Unity's AI module (com.unity.modules.ai) is off in this project: the tab needs the NavMesh to know where the player can stand.";
+                return false;
+            }
+            var triangles = ProbeNavMeshCapture.Capture(new Bounds(Vector3.zero, Vector3.one * 1e7f));
+            string source = "Unity's baked NavMesh";
+            var loaded = new List<Scene>();
+            for (int s = 0; s < SceneManager.sceneCount; s++)
+                if (SceneManager.GetSceneAt(s).isLoaded) loaded.Add(SceneManager.GetSceneAt(s));
+            if (triangles.Count == 0)
+                foreach (var each in loaded)
+                {
+                    var graphs = ProbeAstarCapture.Capture(each, out var graphSource);
+                    if (graphs.Count == 0) continue;
+                    triangles.AddRange(graphs);
+                    source = graphSource ?? "the A* Pathfinding Project's navmesh graphs";
+                }
+            if (triangles.Count == 0)
+            {
+                var region = scene.targets[0].bounds;
+                foreach (var target in scene.targets) region.Encapsulate(target.bounds);
+                region.Expand(2f);
+                var rules = MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules();
+                var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, settings.eyeHeight) };
+                foreach (var each in loaded)
+                    triangles.AddRange(ProbeNavMeshCapture.KeepGround(
+                        ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk)),
+                        walk.GroundShare, out _, walk.MaxRaisedFloor));
+                source = "a NavMesh built for the player from the colliders (no baked one in the open scenes)";
+            }
+            if (triangles.Count == 0)
+            {
+                error = "The open scenes have no NavMesh (Unity's or A* Pathfinding's) and none could be built from their colliders: " +
+                    "bake one (Window ▸ AI ▸ Navigation) or check the player layer in Project Settings ▸ Mesh Lab, so the tab knows where the player can stand.";
+                return false;
+            }
+            vertices = new Vector3[triangles.Count * 3];
+            indices = new int[triangles.Count * 3];
+            for (int t = 0; t < triangles.Count; t++)
+            {
+                vertices[t * 3] = triangles[t].a;
+                vertices[t * 3 + 1] = triangles[t].b;
+                vertices[t * 3 + 2] = triangles[t].c;
+                indices[t * 3] = t * 3;
+                indices[t * 3 + 1] = t * 3 + 1;
+                indices[t * 3 + 2] = t * 3 + 2;
+            }
+            scene.notes.Add($"Places read from {source}.");
+            error = null;
+            return true;
         }
 
         static bool AnyHole(bool[,] solid, int z0, int z1, int x0, int x1)
@@ -334,7 +374,7 @@ namespace SashaRX.UnityMeshLab
         // giving its centre; the spacing is widened while there are more than the settings allow.
         static Vector3[] Viewpoints(VisibilitySettings settings, VisibilityScene scene, out string error)
         {
-            if (!ReadNavMesh(out var vertices, out var indices, out error))
+            if (!ReadNavMesh(scene, settings, out var vertices, out var indices, out error))
                 return null;
             float spacing = Mathf.Max(.25f, settings.viewpointSpacing);
             for (int attempt = 0; attempt < 8; attempt++)
