@@ -67,6 +67,8 @@ namespace SashaRX.UnityMeshLab
         public GameObject gameObject;
         // Every renderer the object turns off with (all LODs of a LODGroup).
         public Renderer[] renderers;
+        // The renderers whose geometry was judged (a LODGroup's first LOD with any renderable, wanted renderer).
+        public Renderer[] judged;
         public Bounds bounds;
         public int triangleCount;
         // Triangles of the judged geometry, as indices into VisibilityScene.vertices; sampled for points.
@@ -283,6 +285,7 @@ namespace SashaRX.UnityMeshLab
         static void AddTarget(VisibilityScene scene, VisibilityTarget target, Renderer[] judged, bool isTarget, Reader reader,
             List<Vector3> verts, List<int> occluders, List<string> unreadable, ref Mesh baked)
         {
+            target.judged = judged;
             var own = new List<int>();
             int vertexStart = verts.Count;
             bool any = false, seeThrough = false;
