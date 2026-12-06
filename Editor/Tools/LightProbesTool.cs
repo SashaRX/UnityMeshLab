@@ -480,7 +480,11 @@ namespace SashaRX.UnityMeshLab
             var scene = SceneManager.GetActiveScene();
             // The list belongs to the scene it was read from, like a result.
             double now = EditorApplication.timeSinceStartup;
-            if (!ZonesNeedReading(zones != null && zonesScene == scene, zonesStale, now, zonesReadAt))
+            bool cached = zones != null && zonesScene == scene;
+            // A list on screen is not replaced between the layout of the tab and its drawing: the next layout reads it again.
+            if (cached && Event.current != null && Event.current.type != EventType.Layout)
+                return zones;
+            if (!ZonesNeedReading(cached, zonesStale, now, zonesReadAt))
                 return zones;
             // A rebuilt room list must see the latest area rules even if their own timer has not elapsed.
             if (areaScopeStale)
@@ -520,6 +524,9 @@ namespace SashaRX.UnityMeshLab
                 ReplaceDraft(SceneManager.GetActiveScene());
                 RebindDraftRooms();
             }
+            // The Rooms step counts the ticked rooms before it lists them: both go by one reading of the scene.
+            if ((Step)state.step == Step.Calculate && Event.current.type == EventType.Layout)
+                Zones();
             bool running = run != null;
             DrawToolbar(running);
             DrawStatus(running);
