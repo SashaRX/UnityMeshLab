@@ -274,6 +274,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             results = finished.Result;
+            scene.ReleaseGeometry();
             DropPosed();
             stale = runStale || !active;
             resultScene = scene;
@@ -281,7 +282,7 @@ namespace SashaRX.UnityMeshLab
             eyeLines = null;
             listDirty = true;
             Count();
-            string rendered = byRender > 0 ? $", {byRender} shown in no rendered view, checked from their nearest eyes only" : "";
+            string rendered = byRender > 0 ? $", {byRender} shown in no rendered view, verified from all eyes in reach" : "";
             string message = $"{results.Count} objects from {scene.ground.Length} places in {clock.Elapsed.TotalSeconds:0.0} s ({rays:N0} rays{rendered}): " +
                 $"{hiddenCount} never seen ({underCount} under the ground), {mostlyCount} mostly hidden.";
             UvtLog.Info("[Visibility] " + message);
@@ -392,8 +393,8 @@ namespace SashaRX.UnityMeshLab
                     "A piece that never joins it (a roof) is left out."), s.walkIntoRooms);
                 s.render = EditorGUILayout.Toggle(new GUIContent("Render on the GPU",
                     "Renders the six views of every eye on the GPU first, as occlusion-culling bakers do: an object no view shows is checked " +
-                    "by rays from its 256 nearest eyes only, and the others cast rays only to eyes that showed them. Much faster on large scenes. " +
-                    "Off, or without compute shaders: rays alone."), s.render);
+                    "from its 256 nearest eyes first; the others start with eyes that showed them. If no surface point is seen, all remaining " +
+                    "eyes in reach are checked before Never seen. Hidden objects can cost as many rays as GPU off. Off, or without compute shaders: rays alone."), s.render);
                 if (s.render)
                     using (new EditorGUI.IndentLevelScope())
                         s.renderSize = Mathf.Clamp(EditorGUILayout.IntField(new GUIContent("View size, px",
@@ -491,7 +492,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (GUILayout.Button($"Select Listed ({listed.Count})", EditorStyles.miniButtonLeft))
                         SelectListed();
-                    using (new EditorGUI.DisabledScope(stale))
+                    using (new EditorGUI.DisabledScope(stale || task != null))
                     {
                         if (GUILayout.Button("Turn Off Listed Renderers…", EditorStyles.miniButtonRight))
                             TurnOffListed();
@@ -544,7 +545,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 state.maxNearest = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Seen from within, m",
                     "Only objects an eye saw from at most this far (the nearest that saw them). 0: any; never seen objects pass."), state.maxNearest));
-                state.underGroundOnly = EditorGUILayout.Toggle(new GUIContent("Under the ground only", "Never seen objects with a place over them."), state.underGroundOnly);
+                state.underGroundOnly = EditorGUILayout.Toggle(new GUIContent("Under the ground only", "Never seen objects with a place over them and no floor of a lower storey beneath (sunk under the ground)."), state.underGroundOnly);
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     GUILayout.FlexibleSpace();
@@ -660,7 +661,7 @@ namespace SashaRX.UnityMeshLab
                         Frame(r);
                 }
                 // Turning back on is always allowed; turning off only by a result that still describes the scene.
-                using (new EditorGUI.DisabledScope(go == null || (stale && !off)))
+                using (new EditorGUI.DisabledScope(go == null || ((stale || task != null) && !off)))
                 {
                     if (GUILayout.Button(off ? "On" : "Off", EditorStyles.miniButtonRight, GUILayout.Width(50)))
                         SetRenderers(new[] { r }, off, off ? "Turn renderers on" : "Turn hidden renderers off");
@@ -692,13 +693,21 @@ namespace SashaRX.UnityMeshLab
 
         void TurnOffListed()
         {
-            int renderers = 0;
+            if (stale || task != null) return;
+            int renderers = 0, never = 0, mostly = 0, visible = 0;
             foreach (var r in listed)
+            {
+                if (r.state == VisibilityState.Hidden) never++;
+                else if (r.state == VisibilityState.MostlyHidden) mostly++;
+                else visible++;
                 foreach (var renderer in r.target.renderers)
                     if (renderer != null && renderer.enabled) renderers++;
+            }
             if (renderers == 0) { SetStatus("The listed objects' renderers are already off.", false); return; }
             if (!EditorUtility.DisplayDialog("Turn off renderers",
-                    $"Turn off {renderers} renderer(s) of {listed.Count} listed object(s)? Their GameObjects and colliders stay on; Undo turns them back on.",
+                    $"Turn off {renderers} renderer(s) of {listed.Count} listed object(s)?\n\n" +
+                    $"{never} Never seen, {mostly} Mostly hidden, {visible} Visible. Never seen means no surface sample was visible from any sampled eye.\n\n" +
+                    "Their GameObjects and colliders stay on; Undo turns them back on.",
                     "Turn Off", "Cancel"))
                 return;
             SetRenderers(listed, false, "Turn hidden renderers off");
@@ -706,6 +715,9 @@ namespace SashaRX.UnityMeshLab
 
         void SetRenderers(IReadOnlyList<VisibilityResult> which, bool on, string undoName)
         {
+            // Check at the mutation boundary as well as in the UI: bulk and row actions must never consume a stale or
+            // unfinished calculation. Hidden results have already exhausted their remaining eyes in VisibilityAnalysis.
+            if (!on && (stale || task != null)) return;
             var renderers = new List<Renderer>();
             foreach (var r in which)
                 foreach (var renderer in r.target.renderers)
@@ -803,13 +815,14 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // BakeMesh with scale keeps the renderer's local space, so localToWorld places it as for a MeshRenderer.
+        // Baked as the analysis did (BakePosed: the bones' current pose; with scale, in the renderer's local space), so
+        // localToWorld places it as for a MeshRenderer.
         Mesh Posed(SkinnedMeshRenderer skinned)
         {
             if (skinned.sharedMesh == null) return null;
             if (paintPosed.TryGetValue(skinned, out var mesh) && mesh != null) return mesh;
             mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
-            skinned.BakeMesh(mesh, true);
+            RemeshSource.BakePosed(skinned, mesh);
             paintPosed[skinned] = mesh;
             return mesh;
         }

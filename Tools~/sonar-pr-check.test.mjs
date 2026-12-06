@@ -1,19 +1,25 @@
 // node --test Tools~/sonar-pr-check.test.mjs — the pure core of Tools~/sonar-pr-check.mjs.
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   annotationLines,
   buildFixPrompt,
   escapeData,
+  findingList,
   groupByRule,
   isAdvisory,
   isSevere,
   parseUnifiedDiff,
   reportMarkdown,
   resolveIssuePath,
+  selectFixFindings,
   selectNewFindings,
   summaryMarkdown,
   throwawayRun,
+  writeBundle,
 } from './sonar-pr-check.mjs';
 
 const DIFF = [
@@ -181,6 +187,86 @@ test('advisory rules are reported but never gate: sorted last, counted apart, ke
   const md = summaryMarkdown(found, { title: 'T' });
   assert.match(md, /\*\*1\*\* new finding\(s\) gate this check, \*\*0\*\* severe/);
   assert.match(md, /\*\*2\*\* advisory/);
+});
+
+const bundleFinding = (key, rule = 'csharpsquid:S1172') => ({
+  key, rule, label: 'MAJOR CODE_SMELL', path: 'Editor/A.cs', line: 1,
+  message: `Finding ${key}`, advisory: isAdvisory({ rule }), severe: false, rank: 2,
+});
+
+function writtenBundle(t, findings, { mode = 'pr', max } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'sonar-bundle-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const meta = { mode, pr: 533, head: 'a'.repeat(40), ...(max === undefined ? {} : { max }) };
+  const summary = summaryMarkdown(findings, { title: 'Sonar PR Check' });
+  const selected = writeBundle(dir, meta, findings, summary);
+  const read = (name) => readFileSync(join(dir, name), 'utf8');
+  return { selected, data: JSON.parse(read('findings.json')), text: read('selected.txt'), prompt: read('prompt.md'), summary: read('summary.md') };
+}
+
+test('advisory-only bundle retains the warning but creates no PR fix batch', (t) => {
+  const advisory = bundleFinding('complexity', 'csharpsquid:S3776');
+  const bundle = writtenBundle(t, [advisory]);
+  assert.deepEqual(bundle.data.findings, [advisory]);
+  assert.equal(bundle.data.meta.max, 12);
+  assert.deepEqual(bundle.selected, []);
+  assert.equal(bundle.text.trim(), '');
+  assert.doesNotMatch(bundle.prompt, /key=complexity/);
+  assert.match(bundle.summary, /\*\*0\*\* new finding\(s\) gate this check/);
+  assert.match(bundle.summary, /\*\*1\*\* advisory/);
+});
+
+test('mixed bundle keeps every finding while its text and prompt select the same bounded gating batch', (t) => {
+  const findings = [
+    bundleFinding('gate-a'), bundleFinding('advisory', 'csharpsquid:S3776'),
+    bundleFinding('gate-b'), bundleFinding('gate-c'),
+  ];
+  const bundle = writtenBundle(t, findings, { max: 2 });
+  assert.deepEqual(bundle.data.findings, findings);
+  assert.equal(bundle.data.meta.max, 2);
+  assert.deepEqual(bundle.selected.map((f) => f.key), ['gate-a', 'gate-b']);
+  assert.equal(bundle.text, findingList(bundle.selected));
+  assert.equal(bundle.prompt, buildFixPrompt(bundle.selected, { mode: 'pr', prNumber: 533 }));
+  assert.deepEqual(selectFixFindings(bundle.data.findings, bundle.data.meta), bundle.selected);
+  assert.doesNotMatch(bundle.text, /key=(advisory|gate-c)/);
+  assert.match(bundle.summary, /\*\*3\*\* new finding\(s\) gate this check/);
+  assert.match(bundle.summary, /\*\*1\*\* advisory/);
+});
+
+test('empty bundle remains explicit JSON with an empty selection and no invented findings', (t) => {
+  const bundle = writtenBundle(t, []);
+  assert.deepEqual(bundle.data.findings, []);
+  assert.deepEqual(bundle.selected, []);
+  assert.equal(bundle.text.trim(), '');
+  assert.doesNotMatch(bundle.prompt, /key=/);
+  assert.match(bundle.summary, /No new findings/);
+});
+
+test('selection uses the rule policy, never a stale advisory flag in the artifact', () => {
+  const gating = { ...bundleFinding('still-gating'), advisory: true };
+  const advisory = { ...bundleFinding('still-advisory', 'csharpsquid:S3776'), advisory: false };
+  assert.deepEqual(selectFixFindings([advisory, gating]), [gating]);
+});
+
+test('fix batch limits preserve order, clamp to 1..12 and reject malformed values', () => {
+  const findings = Array.from({ length: 14 }, (_, i) => bundleFinding(`gate-${i}`));
+  assert.deepEqual(selectFixFindings(findings), findings.slice(0, 12));
+  assert.deepEqual(selectFixFindings(findings, { max: 100 }), findings.slice(0, 12));
+  assert.deepEqual(selectFixFindings(findings, { max: 0 }), findings.slice(0, 1));
+  assert.deepEqual(selectFixFindings(findings, { max: '2' }), findings.slice(0, 2));
+  for (const max of [NaN, Infinity, 1.5, 'invalid', '', ' ', null, false]) {
+    assert.throws(() => selectFixFindings(findings, { max }), /limit must be an integer/);
+  }
+  assert.throws(() => selectFixFindings(findings, { mode: 'unknown' }), /Unknown autofix mode/);
+});
+
+test('explicit backlog cleanup still selects advisory findings and keeps its five-finding default', (t) => {
+  const findings = Array.from({ length: 6 }, (_, i) => bundleFinding(`advisory-${i}`, 'csharpsquid:S3776'));
+  const bundle = writtenBundle(t, findings, { mode: 'backlog' });
+  assert.equal(bundle.data.meta.max, 5);
+  assert.deepEqual(bundle.selected, findings.slice(0, 5));
+  assert.equal(bundle.text, findingList(bundle.selected));
+  assert.match(bundle.prompt, /Clean a small batch of existing SonarQube issues/);
 });
 
 test('throwaway project keys decode to their PR, run and attempt; other keys and other main projects do not', () => {
