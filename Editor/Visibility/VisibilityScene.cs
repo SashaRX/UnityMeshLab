@@ -448,21 +448,25 @@ namespace SashaRX.UnityMeshLab
                     source = "a NavMesh built for the player from the colliders";
                     built = true;
                 }
-                if (local.Count == 0) continue;
-                triangles.AddRange(local);
-                scene.notes.Add($"Places in {each.name} read from {source}.");
-                if (!built && settings.walkIntoRooms && ProbeNavMeshCapture.Available && NavigationRegion(scene, each, out var rooms))
+                if (local.Count > 0)
                 {
-                    var walked = ProbeNavMeshCapture.Build(each, rooms, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls);
-                    var reach = new List<ProbeTriangle>(local);
-                    reach.AddRange(baked);
-                    var added = Joined(walked, reach, RoomReach);
-                    if (added.Count == 0) continue;
-                    triangles.AddRange(added);
-                    float area = 0f;
-                    foreach (var t in added) area += t.Area;
-                    scene.notes.Add($"Places in {each.name} added past its NavMesh's edge (rooms behind doors), walked from the colliders: {area:0} m².");
+                    triangles.AddRange(local);
+                    scene.notes.Add($"Places in {each.name} read from {source}.");
                 }
+                // The scene's own walking, or with other scenes open the global bake (no triangle says its scene), is
+                // extended into the rooms behind its doors.
+                if (built || !settings.walkIntoRooms || local.Count == 0 && baked.Count == 0 || !ProbeNavMeshCapture.Available
+                    || !NavigationRegion(scene, each, out var rooms))
+                    continue;
+                var walked = ProbeNavMeshCapture.Build(each, rooms, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls);
+                var reach = new List<ProbeTriangle>(local);
+                reach.AddRange(baked);
+                var added = Joined(walked, reach, RoomReach);
+                if (added.Count == 0) continue;
+                triangles.AddRange(added);
+                float area = 0f;
+                foreach (var t in added) area += t.Area;
+                scene.notes.Add($"Places in {each.name} added past its NavMesh's edge (rooms behind doors), walked from the colliders: {area:0} m².");
             }
             if (triangles.Count == 0 && !ProbeNavMeshCapture.Available)
             {
@@ -503,6 +507,8 @@ namespace SashaRX.UnityMeshLab
             if (built.Count == 0 || level.Count == 0)
                 return result;
             var cells = new Dictionary<Vector2Int, List<int>>();
+            // Triangles wider than 64 cells a side are not put in cells: every point is tested against them.
+            var large = new List<int>();
             float size = Mathf.Max(2f, reach * 2f);
             for (int i = 0; i < level.Count; i++)
             {
@@ -510,18 +516,21 @@ namespace SashaRX.UnityMeshLab
                 // Grown by the reach: a point in a cell next to the triangle's still finds it.
                 var lo = Cell(box.min - new Vector3(reach, 0f, reach), size);
                 var hi = Cell(box.max + new Vector3(reach, 0f, reach), size);
-                // A huge triangle is put in at most 64×64 cells; its corners still match beyond them.
-                for (int x = lo.x; x <= Mathf.Min(hi.x, lo.x + 63); x++)
-                    for (int z = lo.y; z <= Mathf.Min(hi.y, lo.y + 63); z++)
+                if (hi.x - lo.x >= 64 || hi.y - lo.y >= 64)
+                {
+                    large.Add(i);
+                    continue;
+                }
+                for (int x = lo.x; x <= hi.x; x++)
+                    for (int z = lo.y; z <= hi.y; z++)
                     {
                         var key = new Vector2Int(x, z);
                         if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<int>();
                         list.Add(i);
                     }
             }
-            bool Near(Vector3 p)
+            bool Within(Vector3 p, List<int> list)
             {
-                if (!cells.TryGetValue(Cell(p, size), out var list)) return false;
                 foreach (int i in list)
                 {
                     var t = level[i];
@@ -529,6 +538,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 return false;
             }
+            bool Near(Vector3 p) => cells.TryGetValue(Cell(p, size), out var list) && Within(p, list) || Within(p, large);
 
             var corners = new Dictionary<Vector3Int, int>();
             var pieces = new DisjointSet(built.Count);
