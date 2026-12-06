@@ -29,11 +29,8 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // What a migrated tab still does against a rule, with what ends it. An entry that matches nothing any more
         // fails APendingExceptionIsStillNeeded: the debt is paid, remove the line.
-        static readonly (string file, string pattern, string until)[] Pending =
-        {
-            ("Editor/Tools/VisibilityTool.cs", @"DisplayProgressBar\(",
-                "the open scenes are read in one main-thread call under a modal bar, until the read moves to a UiJob in slices"),
-        };
+        // None now: Visibility's read of the open scenes was the last (a modal bar, until the read became a UiJob).
+        static readonly (string file, string pattern, string until)[] Pending = { };
 
         static string PackageRoot => UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(UvToolHub).Assembly).resolvedPath;
 

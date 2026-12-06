@@ -146,7 +146,7 @@ namespace SashaRX.UnityMeshLab
         // Poll ends the run (and lets reloads go) once the worker has actually stopped.
         protected override void OnDeactivating()
         {
-            if (task != null) Cancel();
+            if (Running) Cancel();
             SceneChanges(OnSceneChanged, false);
             SelectionChanges(OnSelectionChanged, false);
             Updates(PreviewStep, false);
@@ -164,33 +164,46 @@ namespace SashaRX.UnityMeshLab
 
         // ── Run ──
 
+        // A run in flight: the open scenes being read (the tab's job) or the calculation over them (task).
+        bool Running => task != null || Busy;
+
+        // The open scenes are read as a job, the objects a few a frame, so the editor stays live; the calculation starts
+        // when the read is over (Calculate).
         void Start()
         {
-            if (!IsActive || task != null) return;
+            if (!IsActive || Running) return;
             runSettings = state.settings.Clone();
-            VisibilityScene scene;
-            string error;
-            try
+            // The editor is live while the scenes are read: a change from here on makes the run's result stale.
+            runStale = false;
+            ownToggles.Clear();
+            var walking = preview.Current(runSettings);
+            var reading = new VisibilityScene.Reading(runSettings, walking);
+            var read = new UiJob(ToolName).InSlices("Reading the open scenes", reading.Objects);
+            // A NavMesh is read or built whole: the one call of the read that cannot be split.
+            if (walking == null) read.AtOnce("Reading where the player walks", reading.Walking);
+            read.OnWorker("Laying out the places", worker => reading.Places(worker.Token))
+                .Then((outcome, error) => Calculate(reading, outcome, error));
+            if (Run(read)) SetStatus("Reading the open scenes…", false);
+            else SetStatus(JobBlockedBy ?? "The read could not start.", true);
+        }
+
+        // The read is over, one way or another: the calculation starts over the scene it gave.
+        void Calculate(VisibilityScene.Reading reading, UiJobOutcome outcome, Exception error)
+        {
+            if (outcome == UiJobOutcome.Cancelled || !IsActive)
             {
-                EditorUtility.DisplayProgressBar("Visibility", "Reading the open scenes", 0f);
-                scene = VisibilityScene.Capture(runSettings, preview.Current(runSettings), out error);
+                SetStatus("Cancelled.", false);
+                return;
             }
-            catch (Exception ex)
-            {
-                scene = null;
-                error = ex.Message;
-                UvtLog.Error("[Visibility] " + ex);
-            }
-            finally { EditorUtility.ClearProgressBar(); }
+            // A stage that threw is in the log already (UiJob).
+            var scene = outcome == UiJobOutcome.Done ? reading.Scene : null;
             if (scene == null)
             {
-                SetStatus(error, true);
+                SetStatus(outcome == UiJobOutcome.Failed ? error.Message : reading.Error, true);
                 return;
             }
 
             running = scene;
-            runStale = false;
-            ownToggles.Clear();
             progress = new VisibilityProgress();
             cancel = new CancellationTokenSource();
             var token = cancel.Token;
@@ -266,6 +279,7 @@ namespace SashaRX.UnityMeshLab
 
         void Cancel()
         {
+            CancelJob();
             cancel?.Cancel();
             SetStatus("Cancelling…", false);
         }
@@ -275,13 +289,13 @@ namespace SashaRX.UnityMeshLab
 
         void OnSceneChanged(ref ObjectChangeEventStream stream)
         {
-            bool watched = task != null || (results != null && !stale) || (preview.Walking != null && !preview.Outdated) || preview.Failed;
+            bool watched = Running || (results != null && !stale) || (preview.Walking != null && !preview.Outdated) || preview.Failed;
             if (!watched || !VisibilityScene.Outdated(ref stream, ownToggles)) return;
             preview.SceneChanged();
-            if (task == null && (results == null || stale)) { Repaint(); return; }
+            if (!Running && (results == null || stale)) { Repaint(); return; }
             // The result shown goes stale either way; a run in flight gives a stale one too.
             if (results != null) stale = true;
-            if (task != null) runStale = true;
+            if (Running) runStale = true;
             Repaint();
         }
 
@@ -376,7 +390,7 @@ namespace SashaRX.UnityMeshLab
         // run is in flight.
         void PreviewStep()
         {
-            if (!IsActive || !state.showEyes || task != null) return;
+            if (!IsActive || !state.showEyes || Running) return;
             if (!preview.Step(state.settings)) return;
             Repaint();
             SceneView.RepaintAll();
@@ -426,7 +440,7 @@ namespace SashaRX.UnityMeshLab
         {
             GUILayout.Label(AboutLabel, EditorStyles.wordWrappedMiniLabel);
             var s = state.settings;
-            using (new EditorGUI.DisabledScope(task != null))
+            using (new EditorGUI.DisabledScope(Running))
             {
                 UiSection.Draw("Player", () => DrawPlayer(s));
                 UiSection.Draw("Places", () => DrawPlaces(s));
@@ -446,7 +460,7 @@ namespace SashaRX.UnityMeshLab
                 DrawResults();
                 return;
             }
-            if (task != null)
+            if (Running)
             {
                 UiEmptyState.Draw("Calculating…", "The list appears when the run is over. The editor stays usable meanwhile.");
                 return;
@@ -590,25 +604,37 @@ namespace SashaRX.UnityMeshLab
 
         void DrawRun()
         {
-            if (task == null)
+            if (!Running)
             {
-                if (UiActions.Primary("Calculate", CalculateTooltip)) Later(Start);
+                if (UiActions.Primary("Calculate", CalculateTooltip, JobBlockedBy)) Later(Start);
             }
             else
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     var rect = GUILayoutUtility.GetRect(UiTheme.NumberWidth, UiTheme.ActionHeight, GUILayout.ExpandWidth(true));
-                    EditorGUI.ProgressBar(rect, progress.Fraction, $"{progress.stage}  {progress.done}/{progress.total}  {progress.rays:N0} rays");
+                    DrawProgress(rect);
                     if (UiActions.Button("Cancel", "Stops the run. A result shown before it stays.", UiRole.Neutral, null, GUILayout.Width(UiTheme.NumberWidth)))
                         Cancel();
                 }
             UiStatus.Message(statusIsError ? UiState.Error : UiState.Ok, status);
-            if (task != null) return;
+            if (Running) return;
             if (resultScene != null)
                 foreach (var note in resultScene.notes)
                     UiStatus.Message(UiState.Warning, note);
             if (results != null && stale)
                 UiStatus.Message(UiState.Stale, "The scene changed since this result was calculated: it is listed as it was, and turning renderers off waits for Calculate.");
+        }
+
+        // The run's bar: the read's phase from the job's progress, then the calculation's own counts.
+        void DrawProgress(Rect rect)
+        {
+            if (task != null)
+            {
+                EditorGUI.ProgressBar(rect, progress.Fraction, $"{progress.stage}  {progress.done}/{progress.total}  {progress.rays:N0} rays");
+                return;
+            }
+            var read = UvProgress.Current;
+            EditorGUI.ProgressBar(rect, Mathf.Clamp01(read.fraction), read.phase ?? "");
         }
 
         // Top to bottom: which states and names are listed, the filter, what the Scene view shows, what to do with the
@@ -670,7 +696,7 @@ namespace SashaRX.UnityMeshLab
         // Why renderers cannot be turned off now; null when they can. Turning back on is always allowed.
         string TurnOffBlockedBy()
         {
-            if (task != null) return "A calculation is running.";
+            if (Running) return "A calculation is running.";
             return stale ? "The scene changed since this result was calculated: press Calculate." : null;
         }
 
@@ -837,7 +863,7 @@ namespace SashaRX.UnityMeshLab
 
         void TurnOffListed()
         {
-            if (stale || task != null) return;
+            if (stale || Running) return;
             int renderers = 0, never = 0, mostly = 0, visible = 0;
             foreach (var r in listed)
             {
@@ -861,7 +887,7 @@ namespace SashaRX.UnityMeshLab
         {
             // Check at the mutation boundary as well as in the UI: bulk and row actions must never consume a stale or
             // unfinished calculation. Hidden results have already exhausted their remaining eyes in VisibilityAnalysis.
-            if (!on && (stale || task != null)) return;
+            if (!on && (stale || Running)) return;
             var renderers = new List<Renderer>();
             foreach (var r in which)
                 foreach (var renderer in r.target.renderers)
@@ -997,7 +1023,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (Event.current.type != EventType.Repaint) return;
             // The places of the settings as they are (a run's own, until its settings change); the run's while there is none.
-            bool previewPlaces = state.showEyes && task == null && preview.Layout != null;
+            bool previewPlaces = state.showEyes && !Running && preview.Layout != null;
             if (previewPlaces) DrawPreviewPlaces();
             if (results == null) return;
             if (listDirty) RebuildList();
