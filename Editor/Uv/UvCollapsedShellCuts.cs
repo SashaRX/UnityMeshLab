@@ -12,6 +12,11 @@ namespace SashaRX.UnityMeshLab
     /// onto one plane (<see cref="XatlasRepack.ProjectCollapsedShell"/>), where the faces across
     /// it (the walls of a hole: a tube) fall to lines. Each piece holds faces within
     /// <see cref="MaxAngle"/> of the normal of the face it grew from, so its projection keeps them.
+    /// A shell that has UV area keeps it, but the collapsed strips extruded from it (faces on its
+    /// edge with no UV area, out to vertices no healthy face of the shell holds: the lip of a door
+    /// frame) are cut off it the same way: developed from the edge, two strips that meet at a
+    /// corner lay over each other. A collapsed bevel between healthy faces stays for
+    /// <see cref="BevelUvRecovery"/>, which develops it from both sides.
     /// </summary>
     internal static class UvCollapsedShellCuts
     {
@@ -23,9 +28,14 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Per face: its piece; faces of the same shell and piece share an id.</summary>
             internal int[] regions;
             internal int cuts, shells;
+            /// <summary>Collapsed strips cut off shells that have UV area, and the pieces they were cut into.</summary>
+            internal int strips, stripPieces;
         }
 
-        /// <summary>The pieces of the mesh's collapsed shells that face more than one way; every other shell is one piece.</summary>
+        /// <summary>
+        /// The pieces of the mesh's collapsed shells that face more than one way, and of the
+        /// collapsed strips extruded from the other shells; the rest of every shell is one piece.
+        /// </summary>
         internal static Plan Find(Vector2[] uv, int[] triangles, Vector3[] positions)
         {
             int faceCount = triangles.Length / 3;
@@ -40,11 +50,11 @@ namespace SashaRX.UnityMeshLab
             {
                 int first = next;
                 if (shell.faceIndices.Count > 1 && XatlasRepack.IsCollapsed(shell, triangles, positions, uvFlat))
-                    next = Grow(shell, triangles, positions, normals, cosMax, plan.regions, next);
+                    next = Grow(shell.faceIndices, triangles, positions, normals, cosMax, plan.regions, next);
                 else
                 {
                     foreach (int f in shell.faceIndices) plan.regions[f] = next;
-                    ++next;
+                    next = CutStrips(shell.faceIndices, uv, triangles, positions, normals, cosMax, plan, next + 1);
                 }
                 if (next - first > 1) { plan.cuts += next - first - 1; ++plan.shells; }
             }
@@ -53,11 +63,11 @@ namespace SashaRX.UnityMeshLab
 
         // Grows pieces across shared edges from the largest unassigned face, each keeping the
         // faces within the angle of that face's normal; returns the next free piece id.
-        static int Grow(UvShell shell, int[] triangles, Vector3[] positions, Vector3[] normals, float cosMax, int[] regions, int next)
+        static int Grow(List<int> faces, int[] triangles, Vector3[] positions, Vector3[] normals, float cosMax, int[] regions, int next)
         {
-            var byEdge = FacesByEdge(shell.faceIndices, triangles);
+            var byEdge = FacesByEdge(faces, triangles);
             var assigned = new HashSet<int>();
-            foreach (int seed in shell.faceIndices.OrderByDescending(f => FaceArea(f, triangles, positions)).ThenBy(f => f))
+            foreach (int seed in faces.OrderByDescending(f => FaceArea(f, triangles, positions)).ThenBy(f => f))
             {
                 if (!assigned.Add(seed)) continue;
                 GrowPiece(seed, next++, triangles, normals, cosMax, byEdge, assigned, regions);
@@ -85,6 +95,60 @@ namespace SashaRX.UnityMeshLab
                             open.Enqueue(g);
                         }
             }
+        }
+
+        // Cuts the collapsed strips off a shell that has UV area into pieces of their own;
+        // returns the next free piece id.
+        static int CutStrips(List<int> faces, Vector2[] uv, int[] triangles, Vector3[] positions, Vector3[] normals,
+            float cosMax, Plan plan, int next)
+        {
+            var collapsed = new List<int>();
+            var healthy = new HashSet<int>();
+            Classify(faces, uv, triangles, positions, normals, collapsed, healthy);
+            if (collapsed.Count == 0 || healthy.Count == 0) return next;
+            foreach (var component in Components(collapsed, triangles))
+            {
+                if (component.TrueForAll(f => OnHealthyFaces(f, triangles, healthy))) continue;
+                int before = next;
+                next = Grow(component, triangles, positions, normals, cosMax, plan.regions, next);
+                ++plan.strips;
+                plan.stripPieces += next - before;
+            }
+            return next;
+        }
+
+        // Splits a shell's faces into collapsed ones (UV0 anisotropy past BevelUvRecovery's limit)
+        // and the vertices of the healthy ones; a face without 3D area is neither, and stays with the shell.
+        static void Classify(List<int> faces, Vector2[] uv, int[] triangles, Vector3[] positions, Vector3[] normals,
+            List<int> collapsed, HashSet<int> healthy)
+        {
+            foreach (int f in faces)
+            {
+                if (normals[f] == Vector3.zero) continue;
+                int a = triangles[f * 3], b = triangles[f * 3 + 1], c = triangles[f * 3 + 2];
+                double metric = ReverseUvTransfer.TriangleAnisotropy(positions[a], positions[b], positions[c], uv[a], uv[b], uv[c]);
+                if (!double.IsFinite(metric) || metric > BevelUvRecovery.CollapsedAnisotropy) collapsed.Add(f);
+                else
+                {
+                    healthy.Add(a); healthy.Add(b); healthy.Add(c);
+                }
+            }
+        }
+
+        // A bevel between healthy faces has every vertex on one of them; a strip extruded from
+        // the shell reaches out to a vertex none holds.
+        static bool OnHealthyFaces(int face, int[] triangles, HashSet<int> healthy)
+            => healthy.Contains(triangles[face * 3]) && healthy.Contains(triangles[face * 3 + 1]) && healthy.Contains(triangles[face * 3 + 2]);
+
+        // The faces joined across shared edges, in the order of their first face.
+        static IEnumerable<List<int>> Components(List<int> faces, int[] triangles)
+        {
+            var slot = new Dictionary<int, int>(faces.Count);
+            for (int i = 0; i < faces.Count; ++i) slot.Add(faces[i], i);
+            var sets = new DisjointSet(faces.Count);
+            foreach (var shared in FacesByEdge(faces, triangles).Values)
+                for (int i = 1; i < shared.Count; ++i) sets.Union(slot[shared[0]], slot[shared[i]]);
+            return faces.GroupBy(f => sets.Find(slot[f])).Select(g => g.ToList());
         }
 
         // A face without a normal (no area) goes with its neighbour.
@@ -134,7 +198,8 @@ namespace SashaRX.UnityMeshLab
             var copy = ReverseUvMesh.Copy(source, triangles, tags);
             copy.name = source.name;
             UvtLog.Info(UvtLog.Category.Repack,
-                $"[CollapsedCuts] '{source.name}': {plan.shells} collapsed shell(s) facing more than one way cut into {plan.shells + plan.cuts} piece(s), each within {MaxAngle:0}° of one normal.");
+                $"[CollapsedCuts] '{source.name}': {plan.shells} shell(s) cut into {plan.shells + plan.cuts} piece(s): collapsed shells facing more than one way, " +
+                $"and {plan.strips} collapsed strip(s) extruded from shells with a UV0 ({plan.stripPieces} piece(s)); each collapsed piece within {MaxAngle:0}° of one normal.");
             return copy;
         }
     }

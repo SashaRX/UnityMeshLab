@@ -226,16 +226,56 @@ namespace SashaRX.UnityMeshLab.Tests
             return mesh;
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public void ADoorFramesExtrudedStripsTakeTheFramesDensity(bool relativeWeld)
+        [Test]
+        public void ADoorFramesExtrudedStripsAreCutOffItsWalls()
+        {
+            var frame = DoorFrame(out var stripFaces);
+            var plan = UvCollapsedShellCuts.Find(frame.uv, frame.triangles, frame.vertices);
+            Assert.AreEqual(4, plan.strips, "one strip off each wall");
+            var strips = new HashSet<int>(stripFaces);
+            var walls = Enumerable.Range(0, frame.triangles.Length / 3).Where(f => !strips.Contains(f)).ToList();
+            var wallRegions = new HashSet<int>(walls.Select(f => plan.regions[f]));
+            Assert.IsFalse(stripFaces.Any(f => wallRegions.Contains(plan.regions[f])), "no strip face stays with a wall");
+            for (int f = 0; f < walls.Count; f += 2)
+                Assert.AreEqual(plan.regions[walls[f]], plan.regions[walls[f + 1]], "a wall's quad stays whole");
+        }
+
+        [Test]
+        public void ACollapsedBevelBetweenHealthyFacesIsNotCut()
+        {
+            // A 1 m floor quad, a 0.1 m bevel up to a wall quad; the bevel's UV0 is the floor's edge.
+            var positions = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(1, 0, 1), new Vector3(0, 0, 1),
+                new Vector3(0, .1f, 1.1f), new Vector3(1, .1f, 1.1f), new Vector3(0, 1.1f, 1.1f), new Vector3(1, 1.1f, 1.1f),
+            };
+            var uv = new[]
+            {
+                new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1),
+                new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 2), new Vector2(1, 2),
+            };
+            // The bevel's far vertices have the floor edge's UV0 but positions of their own: vertices of their own.
+            var floorAndBevel = new[] { 0, 3, 2, 0, 2, 1, 3, 4, 5, 3, 5, 2 };
+            var wall = new[] { 4, 6, 7, 4, 7, 5 };
+            var bevel = UvCollapsedShellCuts.Find(uv, floorAndBevel.Concat(wall).ToArray(), positions);
+            Assert.AreEqual(0, bevel.cuts, "a bevel between the floor and the wall is left to the bevel recovery");
+            var lip = UvCollapsedShellCuts.Find(uv, floorAndBevel, positions);
+            Assert.AreEqual(1, lip.strips, "without the wall it is a lip extruded from the floor");
+            Assert.AreEqual(1, lip.cuts);
+            Assert.AreNotEqual(lip.regions[0], lip.regions[2]);
+            Assert.AreEqual(lip.regions[2], lip.regions[3]);
+        }
+
+        [Test]
+        public void ADoorFramesExtrudedStripsTakeTheFramesDensityWithoutOverlap()
         {
             // The pipeline's order: the UV0 edge weld, the collapsed cuts, the repack. With the weld
-            // of v1.2.235 (gaps up to 0.002 of UV0 joined) the four walls became one ring with their
-            // strips; the strips' faces got no chart and almost no lightmap.
+            // of v1.2.235 the walls became one ring with their strips, and the strips' faces got almost
+            // no lightmap; with the weld of v1.2.238 two walls stay joined at a corner, and developed
+            // from it their strips lay over each other.
             var frame = DoorFrame(out var stripFaces);
             Assert.AreEqual(24, stripFaces.Count, "twelve quads of the strips, as two triangles each");
-            var welded = Uv0Analyzer.UvEdgeWeld(frame, relativeToEdges: relativeWeld);
+            var welded = Uv0Analyzer.UvEdgeWeld(frame);
             if (welded != frame) owned.Add(welded);
             var mesh = UvCollapsedShellCuts.CopyForRepack(welded) ?? welded;
             if (mesh != welded) owned.Add(mesh);
@@ -260,22 +300,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var others = Enumerable.Range(0, triangles.Length / 3).Where(f => !strips.Contains(f)).ToList();
             double ratio = Density(stripFaces) / Density(others);
             var atlas = UvAtlasDiagnostics.Measure(UvAtlasDiagnostics.ShellGeometry(Enumerable.Range(0, triangles.Length / 3).ToList(), triangles, v => uv2[v]),
-                System.Threading.CancellationToken.None, comparisonBudget: 100000, collectConflicts: true);
-            TestContext.WriteLine($"relativeWeld={relativeWeld}: strip density {ratio:F3} of the rest, overlap pairs {atlas.pairs}, " +
-                $"coverage {XatlasRepack.ComputeUv2CoverageFraction(uv2.ToArray(), triangles):F3}, pair area {atlas.pairAreaSum:G3}");
-            string Face(int f)
-            {
-                int a = triangles[f * 3], b = triangles[f * 3 + 1], c = triangles[f * 3 + 2];
-                double uvArea = ((double)uv2[b].x - uv2[a].x) * ((double)uv2[c].y - uv2[a].y) - ((double)uv2[c].x - uv2[a].x) * ((double)uv2[b].y - uv2[a].y);
-                return $"f{f}(poly {f / 2}{(strips.Contains(f) ? " strip" : "")}, a3 {Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]).magnitude * .5:F3}, uv {uvArea * .5:G3}, " +
-                    $"[{uv2[a].x:F4},{uv2[a].y:F4}][{uv2[b].x:F4},{uv2[b].y:F4}][{uv2[c].x:F4},{uv2[c].y:F4}])";
-            }
-            foreach (var (a, b) in atlas.conflicts.Take(20)) TestContext.WriteLine($"  overlap {Face(a)} x {Face(b)}");
-            if (!relativeWeld)
-            {
-                Assert.Less(ratio, .5, "the defect this guards: the strips' faces got almost no lightmap");
-                return;
-            }
+                System.Threading.CancellationToken.None, comparisonBudget: 100000);
             Assert.That(ratio, Is.InRange(.5, 2.0), "the strips take about the frame's density");
             Assert.AreEqual(0, atlas.pairs, "no face lies over another");
         }
