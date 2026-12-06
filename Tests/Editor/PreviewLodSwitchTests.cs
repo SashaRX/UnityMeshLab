@@ -669,8 +669,9 @@ namespace SashaRX.UnityMeshLab.Tests
             // a result with other vertices fit the file's mesh, not the edit, so the save releases the edit.
             // An edit on the file's own faces and vertices (Mesh Optimize reorders only the triangles)
             // holds nothing the save does not write: released too, or every scene save would set it
-            // aside as unsaved (Univer_Interior_doors.011). An edit on vertices of its own that the
-            // result's vertices fit takes the channels; an edit with other faces is kept.
+            // aside as unsaved (Univer_Interior_doors.011), unless its normals or tangents are its own.
+            // An edit on vertices of its own that the result's vertices fit takes the channels; an
+            // edit with other faces is kept.
             string folder="Assets/__MeshLabSceneEditTests_"+System.Guid.NewGuid().ToString("N");
             var group=Group(true,out var renderer,out _); var filter=renderer.GetComponent<MeshFilter>(); var imported=filter.sharedMesh;
             UnityEditor.AssetDatabase.CreateFolder("Assets",folder.Substring("Assets/".Length));
@@ -686,6 +687,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 var sameVertices=Object.Instantiate(edited); owned.Add(sameVertices);
                 var faces=edited.triangles; edited.triangles=Enumerable.Range(0,faces.Length).Select(i=>faces[faces.Length-3-i/3*3+i%3]).ToArray(); // the faces in reverse order, each wound as before
                 Assert.IsTrue(MeshAssetOperations.SaveSupersedesEdit(entry,sameVertices),"an edit on the file's faces and vertices, its triangles reordered, holds nothing more");
+                // Shading the importer may calculate is left out of the write: an edit with its own normals keeps them.
+                var fileNormals=edited.normals; var ownNormals=edited.vertices.Select(_=>Vector3.up).ToArray(); ownNormals[0]=Vector3.right; edited.normals=ownNormals;
+                Assert.IsFalse(MeshAssetOperations.SaveSupersedesEdit(entry,sameVertices),"an edit with normals of its own is their only record");
+                edited.normals=fileNormals;
+                Assert.IsTrue(MeshAssetOperations.SaveSupersedesEdit(entry,sameVertices),"the file's normals again");
                 Assert.IsFalse(MeshAssetOperations.SaveSupersedesEdit(entry,edited),"a save of the edit itself writes its channels");
 
                 // The edit's vertices in another order than the file's: the same faces on vertices of its own.

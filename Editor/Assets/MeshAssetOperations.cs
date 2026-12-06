@@ -1233,14 +1233,45 @@ namespace SashaRX.UnityMeshLab
         // cannot: kept, it would show, and the next save write, the channels this save replaced.
         // The file has its faces and the written channels, so the save releases it as one it wrote.
         // An edit with the file's faces on the file's own vertices (Mesh Optimize only reorders the
-        // triangles) holds nothing this save does not write: kept, the scene save would set it
-        // aside as unsaved after every export, so the save releases it too.
+        // triangles) and the file's normals and tangents holds nothing this save does not write:
+        // kept, the scene save would set it aside as unsaved after every export, so the save
+        // releases it too.
         internal static bool SaveSupersedesEdit(MeshEntry e, Mesh result)
         {
             var edit = e?.sceneEditMesh;
             if (edit == null || e.fbxMesh == null || result == null || result == edit) return false;
             if (FbxStructureWrite.GeometryDiffers(e.fbxMesh, edit)) return false;
-            return !SameVertices(edit, result) || !EditChangesFileVertices(e);
+            return !SameVertices(edit, result) || !EditChangesFileVertices(e) && !EditChangesFileShading(e);
+        }
+
+        // Whether an edit's normals or tangents differ from the file mesh's (Cleanup's Apply
+        // Attributes): a channel the importer calculates is left out of the write, so the edit is
+        // its only record and stays. A file mesh that cannot be read keeps the edit too.
+        internal static bool EditChangesFileShading(MeshEntry e)
+        {
+            Mesh file = null;
+            bool isCopy = false;
+            try
+            {
+                file = MeshAccess.Readable(e.fbxMesh, out isCopy);
+                if (file == null) return true;
+                var edit = e.sceneEditMesh;
+                return !SameShading(file, edit, UnityEngine.Rendering.VertexAttribute.Normal, m => m.normals)
+                    || !SameShading(file, edit, UnityEngine.Rendering.VertexAttribute.Tangent, m => m.tangents);
+            }
+            catch (Exception ex)
+            {
+                UvtLog.Verbose($"[FBX Export] '{e.sceneEditMesh.name}': the file's shading could not be read ({ex.Message}).");
+                return true;
+            }
+            finally { if (isCopy) UnityEngine.Object.DestroyImmediate(file); }
+        }
+
+        static bool SameShading<T>(Mesh a, Mesh b, UnityEngine.Rendering.VertexAttribute attribute, Func<Mesh, T[]> values)
+        {
+            bool has = a.HasVertexAttribute(attribute);
+            if (has != b.HasVertexAttribute(attribute)) return false;
+            return !has || values(a).SequenceEqual(values(b));
         }
 
         // Whether a released edit had vertex changes of its own (a cleanup that removed or merged
