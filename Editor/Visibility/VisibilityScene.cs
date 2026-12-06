@@ -458,7 +458,8 @@ namespace SashaRX.UnityMeshLab
                 if (built || !settings.walkIntoRooms || local.Count == 0 && baked.Count == 0 || !ProbeNavMeshCapture.Available
                     || !NavigationRegion(scene, each, out var rooms))
                     continue;
-                var walked = ProbeNavMeshCapture.Build(each, rooms, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls);
+                // Every open scene's colliders block: a building of another scene stops this one's walking at its walls.
+                var walked = ProbeNavMeshCapture.Build(each, rooms, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls, Loaded());
                 var reach = new List<ProbeTriangle>(local);
                 reach.AddRange(baked);
                 var added = Joined(walked, reach, RoomReach);
@@ -493,6 +494,14 @@ namespace SashaRX.UnityMeshLab
             }
             error = null;
             return true;
+        }
+
+        static List<Scene> Loaded()
+        {
+            var scenes = new List<Scene>();
+            for (int s = 0; s < SceneManager.sceneCount; s++)
+                if (SceneManager.GetSceneAt(s).isLoaded) scenes.Add(SceneManager.GetSceneAt(s));
+            return scenes;
         }
 
         // How near a piece of the built walking must come to the level's own NavMesh to be reached from it, metres.
