@@ -27,8 +27,6 @@ namespace SashaRX.UnityMeshLab
         // A row of the list: the indent of a level of the tree, the eye, the tick, and the room's numbers at the right.
         const float RoomEdge = 4f, RoomIndent = 14f, EyeColumn = 18f, TickColumn = 18f, BadgeColumn = 92f;
         const float TickShownWidth = 70f;
-        // The chips and the click's choice share a line from this width of the pane.
-        const float RoomFiltersJoinWidth = 800f;
         const string SceneRulesPage = "Project/Mesh Lab";
 
         static readonly GUIContent[] ClickLabels =
@@ -141,7 +139,7 @@ namespace SashaRX.UnityMeshLab
             }
             float width = UiColumns.ResultWidth;
             UiFlow.Toolbars(width, () => DrawRoomTicks(all, rules), () => state.zoneFilter = UiFields.Search(state.zoneFilter));
-            UiFlow.Toolbars(width, () => DrawRoomFilters(rules), DrawRoomClick, RoomFiltersJoinWidth);
+            UiFlow.Toolbars(width, () => DrawRoomFilters(rules), DrawRoomClick);
 
             // Like the Hierarchy: each room under the objects that hold it; a search unfolds everything it keeps.
             bool filtered = !string.IsNullOrEmpty(state.zoneFilter) || state.onlyReferenceZones || AnyRoomFilter;
@@ -171,11 +169,12 @@ namespace SashaRX.UnityMeshLab
         void DrawRoomFilters(ProbeSceneRules rules)
         {
             GUILayout.Label(new GUIContent("Show only", "Keep the rooms that need a look; none pressed: every room"), GUILayout.ExpandWidth(false));
-            UiActions.Chip(ref state.filterEmpty, "Without probes", "Rooms the calculation took that have no probe", HealthState(ProbeRoomHealth.Empty));
-            UiActions.Chip(ref state.filterProblems, "With problems", "Rooms with places outside the probes or with light from behind a wall",
+            // Short names: the four fit the narrowest pane on one line.
+            UiActions.Chip(ref state.filterEmpty, "No probes", "Rooms the calculation took that have no probe", HealthState(ProbeRoomHealth.Empty));
+            UiActions.Chip(ref state.filterProblems, "Problems", "Rooms with places outside the probes or with light from behind a wall",
                 HealthState(ProbeRoomHealth.Problems));
             UiActions.Chip(ref state.filterNotCalculated, "Not calculated", "Rooms the last calculation did not take", HealthState(ProbeRoomHealth.NotCalculated));
-            UiActions.Chip(ref state.onlyReferenceZones, "Hand-placed",
+            UiActions.Chip(ref state.onlyReferenceZones, "By hand",
                 $"Rooms where probes were placed by hand (under {rules.referenceRoot}): there the result can be compared with them");
         }
 

@@ -91,9 +91,11 @@ namespace SashaRX.UnityMeshLab
         internal const float StepsWidth = 230f;
         // The list keeps a step's name and the action under it readable.
         internal const float StepsMinWidth = 170f;
-        // The list stands beside the step from the width that still leaves the step its two columns; a narrower window
-        // has the steps as a row of tabs over the step.
-        internal const float StepsBesideWidth = StackBelowWidth + StepsWidth + SplitWidth;
+        // A step's own two columns at their least: the settings at their default width, the divider, the result.
+        internal const float StepColumnsWidth = SettingsWidth + SplitWidth + ResultMinWidth;
+        // The list stands beside the step from the width that still leaves the step those; a narrower window has the
+        // steps as a row of tabs over the step.
+        internal const float StepsBesideWidth = StepColumnsWidth + StepsWidth + SplitWidth;
         /// <summary>Before a step that stands apart from the numbered ones.</summary>
         internal const float StepsApartGap = 8f;
         internal const int StepSummaryFontSize = 10;

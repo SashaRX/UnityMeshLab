@@ -67,7 +67,8 @@ another tab.
   under 170 px, never so wide that the step loses its two columns). The step beside
   it is a tab in small: `UiColumns.Draw` with the width `UiSteps` hands it, the
   settings and the primary action in the column, what the step works on and gives in
-  the pane. Under 996 px of window the steps are a row of tabs over the step, their
+  the pane. Under 1032 px of window, where the list would leave the step less than its
+  two columns (370 + 420 px), the steps are a row of tabs over the step, their
   summaries in the tooltips.
 - A field never stretches to the window: a 150 px label, then a 64 px number or a
   180 px slider, popup, text or object field, then free space. A row of several short

@@ -253,7 +253,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 {
                     float list = UiSteps.ListWidthFor(wanted, window);
                     Assert.That(list, Is.GreaterThanOrEqualTo(UiTheme.StepsMinWidth), "A step's name stays readable");
-                    Assert.IsFalse(UiColumns.Stacked(UiSteps.ContentWidthFor(window, list)), $"A {window} px window, the list asked to be {wanted} px");
+                    float step = UiSteps.ContentWidthFor(window, list);
+                    Assert.IsFalse(UiColumns.Stacked(step), $"A {window} px window, the list asked to be {wanted} px");
+                    Assert.That(UiColumns.ResultWidthFor(step, UiColumns.SettingsWidthFor(UiTheme.SettingsWidth, step)), Is.GreaterThanOrEqualTo(UiTheme.ResultMinWidth),
+                        "The step's result pane keeps its least width beside the list");
                 }
             Assert.AreEqual(UiTheme.StepsWidth, UiSteps.ListWidthFor(UiTheme.StepsWidth, 1900f), "The default width is kept where it fits");
             Assert.AreEqual(1900f - UiTheme.StepsWidth - UiTheme.SplitWidth, UiSteps.ContentWidthFor(1900f, UiTheme.StepsWidth));

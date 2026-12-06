@@ -72,7 +72,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static float ListWidthFor(float wanted, float windowWidth)
         {
-            float most = Mathf.Max(UiTheme.StepsMinWidth, windowWidth - UiTheme.SplitWidth - UiTheme.StackBelowWidth);
+            float most = Mathf.Max(UiTheme.StepsMinWidth, windowWidth - UiTheme.SplitWidth - UiTheme.StepColumnsWidth);
             return Mathf.Clamp(wanted, UiTheme.StepsMinWidth, most);
         }
 
