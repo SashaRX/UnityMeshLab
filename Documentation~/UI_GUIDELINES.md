@@ -1,0 +1,137 @@
+# Mesh Lab interface rules
+
+One look and one way of working for every tab of the Mesh Lab window. The rules are
+carried by the shared layer in `Editor/Ui/`; a tab follows them by drawing through
+that layer, not by repeating its numbers.
+
+A tab moves to the layer in its own pull request. Until then its old drawing code
+stays as it is; new interface code is written through the layer from the start.
+
+## The layer
+
+| Type | What it gives a tab |
+|------|---------------------|
+| `UiTheme` | Every colour and size: button roles (`UiRole`), states (`UiState`), heights, widths, spacing, the tab colours of the hub's tab bar |
+| `UiActions` | Buttons: `Primary` (30 px, bold, one per screen), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off |
+| `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Choice`, `Popup`, `Text`, `Object`, `Layers`, `Words`, `NumberRow` + `Number` |
+| `UiSection` | Groups: `Draw` (a titled box), `Fold` (the header says what is inside while closed), `Tuning` ("(changed)" and Defaults), `Debug` (only with Show Debug UI on) |
+| `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), or a message that asks for action (`Message`) |
+| `UiEmptyState` | What a tab shows with nothing to work on: what is missing, how to get it, a button when one click can |
+
+Never in a tab: a `new Color(...)` for a button or a status, `GUI.backgroundColor`,
+a numeric `GUILayout.Height` / `GUILayout.Width` for a button or a field, a private
+copy of a helper the layer has.
+
+## Layout
+
+- A full-window tab is two columns: the settings in a column `UiTheme.SettingsWidth`
+  (340 px) wide on the left, the result in the rest. Under `StackBelowWidth` (760 px)
+  of window the settings stand above the result.
+- A field never stretches to the window: a 150 px label, then a 64 px number or a
+  180 px slider, popup, text or object field, then free space. A row of several short
+  numbers has a 92 px label and 34 px numbers with their own small labels.
+- Order, top to bottom, the same in every tab:
+  1. what the tab works on, or the empty state;
+  2. the main settings, three to seven of them;
+  3. the primary action;
+  4. the result;
+  5. Fine-tuning, folded;
+  6. Debug, folded, only with Show Debug UI on.
+- No label repeating the tab's name at the top of the tab: the tab bar says it.
+
+## Groups and folds
+
+- Settings that belong together stand in one titled box (`UiSection.Draw`).
+- What is needed rarely is folded, and a closed fold's header says what is inside
+  ("What blocks the view: doors open, glass").
+- Fine-tuning holds what rarely changes. Its header says "(changed)" while a value
+  differs from the defaults; Defaults puts them back.
+- A fold stays as the user left it, per project (`UiSection.Fold(key, ...)` or the
+  tab's own window preferences).
+
+## Colour
+
+Colour says what a button does, never which tab it is in.
+
+| Role | Colour | Used for |
+|------|--------|----------|
+| `Primary` | blue (0.35, 0.75, 1.0) | the tab's main action: Calculate, Generate, Run. One per screen |
+| `Apply` | green (0.4, 0.8, 0.4) | writes the result or fixes what a check found: Apply, Fix, Save |
+| `Check` | pale blue (0.6, 0.75, 0.9) | looks and changes nothing: Check, Scan, Preview |
+| `Overwrite` | orange (0.95, 0.6, 0.2) | replaces a file on disk |
+| `Danger` | red (0.9, 0.3, 0.3) | removes or resets: Delete, Clear, Reset |
+| `Neutral` | none | everything else |
+
+States: ✓ green (fine), ! amber (look at it), ✗ red (blocks the next step), · grey
+(not run), ↻ grey (calculated before its inputs changed), … grey (running), ⏭ grey
+(skipped).
+
+Each tab has its own colour in the tab bar (`UiTheme.TabAccent`, by tool id). A new
+tab adds its id there; a test fails until it does.
+
+## Sizes
+
+| What | Size |
+|------|------|
+| Primary action | 30 px, bold 13 |
+| A section's action | 24 px |
+| A button in a list row | 18 px, mini |
+| A list row | 20 px |
+| Between sections | 6 px |
+| Between rows | 2 px |
+
+## Words
+
+- Every field has a tooltip: what the setting does and what a larger or smaller value
+  costs. The explanation of a setting is never a box under it.
+- A message box is for what the user has to act on: an error, a warning, a result
+  out of date.
+- A button that cannot be pressed says why (`blockedBy`): "Tick a room first", not a
+  grey button with no reason.
+- Interface text is English, sentence case for sentences, Title Case for buttons.
+
+## Guiding the user
+
+- The empty state says what to select and how.
+- One primary action per screen, in the same place in every tab.
+- Steps that follow each other show their state (`UiState`) and what the next one is.
+- A result calculated before its inputs changed is marked stale, never silently kept
+  or silently dropped.
+- Nothing destructive without the `Danger` or `Overwrite` colour, and scene changes
+  go through Undo.
+
+## The main thread
+
+The window never freezes the editor.
+
+- Drawing only draws. No scan of the scene, the selection or the asset database in
+  `OnGUI`: read on an event (selection changed, hierarchy changed, a button) and keep
+  the answer.
+- Work longer than about 100 ms is a job: Unity objects are read on the main thread
+  in slices of at most 16 ms a frame, the calculation runs on a worker over plain
+  arrays, the result is applied on the main thread.
+- Progress goes to the shared strip at the bottom of the window (`UvProgress`) with
+  Cancel; Esc cancels. No modal progress dialog.
+- While a job runs only the controls that touch its data are off; the rest of the
+  window, the Scene view and the other tabs keep working.
+- A call Unity only allows on the main thread and that cannot be sliced (an asset
+  import, an FBX write) says so before it starts: its button's tooltip, and the
+  strip while it runs.
+
+## Keys and mouse
+
+| Input | Does |
+|-------|------|
+| Ctrl+Enter | the tab's primary action |
+| Esc | cancels the running job, else clears the selection of the tab's list |
+| Tab | UV ↔ 3D in the canvas |
+| F | frames the selection |
+| Delete | removes the selected rows where the tab allows it |
+| Double click on a row | frames its object |
+| Right click on a row | the row's menu |
+
+A key works where the tab's primary action is visible, and is named in that action's
+tooltip.
+
+Tab and F work today; the others come with the shortcuts change and are listed here
+so that no tab takes these keys for something else.

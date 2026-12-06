@@ -1,0 +1,82 @@
+// UiStatus.cs — a state shown the same way in every tab: an icon in the state's
+// colour (✓ ! ✗ · ↻ … ⏭), a line of text after it, or a message that asks for action.
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal static class UiStatus
+    {
+        static GUIStyle iconStyle, lineStyle;
+
+        static GUIStyle IconStyle
+        {
+            get
+            {
+                if (iconStyle == null)
+                    iconStyle = new GUIStyle(EditorStyles.boldLabel) { alignment = TextAnchor.MiddleCenter };
+                return iconStyle;
+            }
+        }
+
+        static GUIStyle LineStyle
+        {
+            get
+            {
+                if (lineStyle == null)
+                    lineStyle = new GUIStyle(EditorStyles.miniLabel) { wordWrap = true };
+                return lineStyle;
+            }
+        }
+
+        /// <summary>The state's icon in a fixed-width cell, so rows of a list line up.</summary>
+        internal static void Icon(UiState state, string tooltip = null)
+        {
+            var previous = GUI.contentColor;
+            GUI.contentColor = UiTheme.StateColor(state);
+            GUILayout.Label(new GUIContent(UiTheme.Glyph(state), tooltip), IconStyle, GUILayout.Width(UiTheme.StateIconWidth));
+            GUI.contentColor = previous;
+        }
+
+        /// <summary>An icon and a line of small text: what a step or a check found.</summary>
+        internal static void Line(UiState state, string text, string tooltip = null)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Icon(state, tooltip);
+                GUILayout.Label(new GUIContent(text, tooltip), LineStyle);
+            }
+        }
+
+        /// <summary>
+        /// A message box, for what the user has to act on. An explanation of a field is
+        /// its tooltip, never a box. Nothing is drawn for an empty text.
+        /// </summary>
+        internal static void Message(UiState state, string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            EditorGUILayout.HelpBox(text, Box(state));
+        }
+
+        internal static MessageType Box(UiState state) => state switch
+        {
+            UiState.Error => MessageType.Error,
+            UiState.Warning => MessageType.Warning,
+            UiState.Stale => MessageType.Warning,
+            _ => MessageType.Info,
+        };
+
+        /// <summary>The worst of two states, for a header that sums up its rows.</summary>
+        internal static UiState Worst(UiState a, UiState b) => Rank(a) >= Rank(b) ? a : b;
+
+        static int Rank(UiState state) => state switch
+        {
+            UiState.Error => 5,
+            UiState.Warning => 4,
+            UiState.Stale => 3,
+            UiState.Running => 2,
+            UiState.Ok => 1,
+            _ => 0,
+        };
+    }
+}
