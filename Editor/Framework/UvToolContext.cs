@@ -435,9 +435,21 @@ namespace SashaRX.UnityMeshLab
             => StandaloneMesh && renderer && MeshEntries.Exists(e => e != null && e.renderer == renderer);
 
         /// <summary>
+        /// True when <paramref name="go"/> is the shown model without a LODGroup or anything under its
+        /// root (a mesh, a group, a collision node), or the single renderer shown: selecting it keeps
+        /// the model and its working meshes, as selecting a LOD keeps its LODGroup.
+        /// </summary>
+        public bool ShowsStandalone(GameObject go)
+        {
+            if (!StandaloneMesh || !go) return false;
+            if (StandaloneRoot) return go == StandaloneRoot || go.transform.IsChildOf(StandaloneRoot.transform);
+            return ShowsStandalone(go.GetComponent<MeshRenderer>());
+        }
+
+        /// <summary>
         /// The renderers under <paramref name="root"/> a model without a LODGroup takes a UV2 for:
-        /// active, with a mesh, neither a collision node nor inside a LODGroup (that one's workflow
-        /// owns it).
+        /// active, with a mesh, neither a collision object (by its name or a collision node above it) nor
+        /// inside a LODGroup (that one's workflow owns it).
         /// </summary>
         internal static List<MeshRenderer> StandaloneRenderers(GameObject root)
         {
@@ -445,13 +457,24 @@ namespace SashaRX.UnityMeshLab
             if (!root) return renderers;
             foreach (var r in root.GetComponentsInChildren<MeshRenderer>(false))
             {
-                if (!r.enabled || MeshNaming.IsCollision(r.name)) continue;
+                if (!r.enabled || UnderCollisionNode(r.transform, root.transform)) continue;
                 if (r.GetComponentInParent<LODGroup>() != null) continue;
                 var mf = r.GetComponent<MeshFilter>();
                 if (mf == null || mf.sharedMesh == null || mf.sharedMesh.vertexCount == 0) continue;
                 renderers.Add(r);
             }
             return renderers;
+        }
+
+        // A collision object by its own name or by a collision node it hangs under ("Door_COL/Hull1").
+        static bool UnderCollisionNode(Transform node, Transform root)
+        {
+            for (var t = node; t; t = t.parent)
+            {
+                if (MeshNaming.IsCollision(t.name)) return true;
+                if (t == root) break;
+            }
+            return false;
         }
 
         void RefreshStandalone(GameObject root, IReadOnlyList<MeshRenderer> renderers)

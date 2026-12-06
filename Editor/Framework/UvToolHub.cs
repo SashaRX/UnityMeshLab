@@ -327,8 +327,7 @@ namespace SashaRX.UnityMeshLab
 
                     // Skip if already showing this standalone renderer, or the model without a
                     // LODGroup it belongs to (as a click on a LOD keeps its LODGroup).
-                    bool alreadyShown = isStandaloneMesh ? ctx.ShowsStandalone(mr)
-                        : ctx.StandaloneMesh && ctx.StandaloneRoot == go;
+                    bool alreadyShown = ctx.ShowsStandalone(go);
                     if (alreadyShown) { /* no-op */ }
                     else
                     {

@@ -296,6 +296,7 @@ namespace SashaRX.UnityMeshLab
         int setupStandaloneSelectionId = -1;
         int setupStandaloneMeshCount;
         List<(GameObject go, int lodIndex)> setupStandaloneSiblings;
+        int setupStandaloneParentCount = -1;
         readonly List<(GameObject go, int lodIndex, int rendererCount, int triangleCount)> cachedSetupDetectedLods =
             new List<(GameObject, int, int, int)>();
 
@@ -652,9 +653,15 @@ namespace SashaRX.UnityMeshLab
                         GUIUtility.ExitGUI();
                     }
                 }
-                else if (selected != null && selected != root && meshes > 1
-                    && UiActions.Button("All " + meshes + " Meshes Under '" + selected.name + "'", TakeWithoutLodGroupTooltip(selected)))
-                    TakeWithoutLodGroup(selected);
+                else if (!root && selected != null)
+                {
+                    // One mesh shown: offer the model it belongs to, the selection's or its parent's meshes.
+                    var model = meshes > 1 ? selected : selected.transform.parent ? selected.transform.parent.gameObject : null;
+                    int modelMeshes = model == selected ? meshes : SetupStandaloneParentMeshCount(model);
+                    if (modelMeshes > 1 && UiActions.Button("All " + modelMeshes + " Meshes Under '" + model.name + "'",
+                            TakeWithoutLodGroupTooltip(model)))
+                        TakeWithoutLodGroup(model);
+                }
 
                 if (!UiSection.Fold(StandaloneMeshesFold, "Meshes", count <= 8, count.ToString())) return;
                 foreach (var e in ctx.MeshEntries)
@@ -689,8 +696,18 @@ namespace SashaRX.UnityMeshLab
                 setupStandaloneSelectionId = selectionId;
                 setupStandaloneMeshCount = UvToolContext.StandaloneRenderers(selected).Count;
                 setupStandaloneSiblings = selected != null ? LodGroupUtility.FindLodSiblings(selected) : null;
+                setupStandaloneParentCount = -1;
             }
             return (setupStandaloneSiblings, setupStandaloneMeshCount);
+        }
+
+        // The meshes under the selection's parent, read with the selection's (SetupStandaloneSelection
+        // is called first and resets it when the selection changes).
+        int SetupStandaloneParentMeshCount(GameObject parent)
+        {
+            if (setupStandaloneParentCount < 0)
+                setupStandaloneParentCount = UvToolContext.StandaloneRenderers(parent).Count;
+            return setupStandaloneParentCount;
         }
 
         void DrawAddLodGroupByNameButton(GameObject selected)

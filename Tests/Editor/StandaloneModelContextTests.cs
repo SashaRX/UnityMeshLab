@@ -69,7 +69,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var root = Node("Doors", mesh: false);
             var leaf = Node("Door_Leaf", root.transform);
             var frame = Node("Door_Frame", root.transform);
-            Node("Door_COL", root.transform);
+            var col = Node("Door_COL", root.transform);
+            Node("Hull1", col.transform);
             Node("Hidden", root.transform).SetActive(false);
             RendererOf(Node("Disabled", root.transform)).enabled = false;
             var lods = Node("Handle", root.transform, mesh: false);
