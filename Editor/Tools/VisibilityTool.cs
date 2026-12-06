@@ -304,6 +304,7 @@ namespace SashaRX.UnityMeshLab
             var scene = running;
             long rays = progress.rays;
             int byRender = progress.byRender;
+            string timing = Timing(progress);
             EndRun();
             if (finished.IsCanceled) { SetStatus("Cancelled.", false); return; }
             if (finished.IsFaulted)
@@ -330,10 +331,17 @@ namespace SashaRX.UnityMeshLab
             string rendered = byRender > 0 ? $", {byRender} shown in no rendered view, verified from all eyes in reach" : "";
             string message = $"{results.Count} objects from {scene.ground.Length} places in {clock.Elapsed.TotalSeconds:0.0} s ({rays:N0} rays{rendered}): " +
                 $"{hiddenCount} never seen ({underCount} under the ground), {mostlyCount} mostly hidden.";
-            UvtLog.Info("[Visibility] " + message);
+            UvtLog.Info("[Visibility] " + message + " " + timing);
             SetStatus(message, false);
             SceneView.RepaintAll();
         }
+
+        // Where a run's time went, for the log: rendering, rays, the rays that proved objects hidden, the recent blockers' share.
+        static string Timing(VisibilityProgress p) =>
+            $"Rendering {p.renderSeconds:0.0} s, rays {p.castSeconds:0.0} s; {Percent(p.hiddenRays, p.rays):0}% of the rays proved objects " +
+            $"never seen, {Percent(p.blockerHits, p.rays):0}% were answered by a recent blocker.";
+
+        static double Percent(long part, long whole) => whole > 0 ? 100.0 * part / whole : 0.0;
 
         void EndRun()
         {
