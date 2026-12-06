@@ -564,7 +564,10 @@ namespace SashaRX.UnityMeshLab
 
             if (entry.edgeWelded)
             {
-                var welded = Uv0Analyzer.UvEdgeWeld(mesh);
+                // The weld the entry was made with, so its UV2 meets the same vertices: an entry
+                // older than the edge-relative weld replays the weld without that limit.
+                var welded = Uv0Analyzer.UvEdgeWeld(mesh,
+                    relativeToEdges: entry.schemaVersion >= Uv2DataAsset.EdgeRelativeWeldSchemaVersion);
                 if (welded != null && welded != mesh)
                 {
                     mesh.Clear();

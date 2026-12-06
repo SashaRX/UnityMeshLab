@@ -260,7 +260,14 @@ namespace SashaRX.UnityMeshLab
     [CreateAssetMenu(menuName = "Mesh Lab/UV2 Data (internal)", fileName = "uv2data")]
     public class Uv2DataAsset : ScriptableObject, ISerializationCallbackReceiver
     {
-        public const int CurrentSchemaVersion = 3;
+        public const int CurrentSchemaVersion = 4;
+
+        /// <summary>
+        /// The first schema whose edge weld holds each gap to the UV edges it joins
+        /// (<see cref="Uv0Analyzer.SeamGapPerEdgeLength"/>): an entry written before it replays
+        /// the weld without that limit, the one it was made with.
+        /// </summary>
+        public const int EdgeRelativeWeldSchemaVersion = 4;
 
         public void OnBeforeSerialize() { }
 
