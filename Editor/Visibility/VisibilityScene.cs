@@ -48,6 +48,9 @@ namespace SashaRX.UnityMeshLab
         public bool render = true;
         // Pixels a side of each of the six views of an eye.
         public int renderSize = 256;
+        // A level's own NavMesh (a bots' A* graph, a bake) often stops at a building's door: the rooms past it, walked on a
+        // NavMesh built from the colliders with the doors open, are added where they join the level's walking.
+        public bool walkIntoRooms = true;
 
         public VisibilitySettings Clone()
         {
@@ -433,6 +436,7 @@ namespace SashaRX.UnityMeshLab
                 var each = SceneManager.GetSceneAt(s);
                 if (!each.isLoaded) continue;
                 var local = captureLevel(each, out var source);
+                bool built = false;
                 // A scene whose region the baked NavMesh already covers keeps its authored bounds: no NavMesh is built from its
                 // colliders past where its own bake lets the player walk.
                 if (local.Count == 0 && ProbeNavMeshCapture.Available && !HasOwnBake(each)
@@ -442,10 +446,23 @@ namespace SashaRX.UnityMeshLab
                         ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls),
                         walk.GroundShare, out _, walk.MaxRaisedFloor);
                     source = "a NavMesh built for the player from the colliders";
+                    built = true;
                 }
                 if (local.Count == 0) continue;
                 triangles.AddRange(local);
                 scene.notes.Add($"Places in {each.name} read from {source}.");
+                if (!built && settings.walkIntoRooms && ProbeNavMeshCapture.Available && NavigationRegion(scene, each, out var rooms))
+                {
+                    var walked = ProbeNavMeshCapture.Build(each, rooms, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls);
+                    var reach = new List<ProbeTriangle>(local);
+                    reach.AddRange(baked);
+                    var added = Joined(walked, reach, RoomReach);
+                    if (added.Count == 0) continue;
+                    triangles.AddRange(added);
+                    float area = 0f;
+                    foreach (var t in added) area += t.Area;
+                    scene.notes.Add($"Places in {each.name} added past its NavMesh's edge (rooms behind doors), walked from the colliders: {area:0} m².");
+                }
             }
             if (triangles.Count == 0 && !ProbeNavMeshCapture.Available)
             {
@@ -472,6 +489,77 @@ namespace SashaRX.UnityMeshLab
             }
             error = null;
             return true;
+        }
+
+        // How near a piece of the built walking must come to the level's own NavMesh to be reached from it, metres.
+        internal const float RoomReach = 1f;
+
+        // The pieces of the built walking that touch the level's walking (come within reach of one of its triangles), less
+        // their triangles the level's walking already has: the rooms behind its doors. A piece it never touches (a roof, a
+        // closed courtyard) is left out, as the level's own NavMesh left it out.
+        internal static List<ProbeTriangle> Joined(List<ProbeTriangle> built, List<ProbeTriangle> level, float reach)
+        {
+            var result = new List<ProbeTriangle>();
+            if (built.Count == 0 || level.Count == 0)
+                return result;
+            var cells = new Dictionary<Vector2Int, List<int>>();
+            float size = Mathf.Max(2f, reach * 2f);
+            for (int i = 0; i < level.Count; i++)
+            {
+                var box = level[i].Bounds;
+                // Grown by the reach: a point in a cell next to the triangle's still finds it.
+                var lo = Cell(box.min - new Vector3(reach, 0f, reach), size);
+                var hi = Cell(box.max + new Vector3(reach, 0f, reach), size);
+                // A huge triangle is put in at most 64×64 cells; its corners still match beyond them.
+                for (int x = lo.x; x <= Mathf.Min(hi.x, lo.x + 63); x++)
+                    for (int z = lo.y; z <= Mathf.Min(hi.y, lo.y + 63); z++)
+                    {
+                        var key = new Vector2Int(x, z);
+                        if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<int>();
+                        list.Add(i);
+                    }
+            }
+            bool Near(Vector3 p)
+            {
+                if (!cells.TryGetValue(Cell(p, size), out var list)) return false;
+                foreach (int i in list)
+                {
+                    var t = level[i];
+                    if ((TriangleBvh.ClosestPointOnTriangle(p, t.a, t.b, t.c, out _) - p).sqrMagnitude <= reach * reach) return true;
+                }
+                return false;
+            }
+
+            var corners = new Dictionary<Vector3Int, int>();
+            var pieces = new DisjointSet(built.Count);
+            for (int i = 0; i < built.Count; i++)
+            {
+                Join(corners, pieces, built[i].a, i);
+                Join(corners, pieces, built[i].b, i);
+                Join(corners, pieces, built[i].c, i);
+            }
+            var labels = pieces.Labels(out int count);
+            var touches = new bool[count];
+            var known = new bool[built.Count];
+            for (int i = 0; i < built.Count; i++)
+            {
+                var t = built[i];
+                known[i] = Near(t.Center);
+                if (known[i] || Near(t.a) || Near(t.b) || Near(t.c)) touches[labels[i]] = true;
+            }
+            for (int i = 0; i < built.Count; i++)
+                if (touches[labels[i]] && !known[i]) result.Add(built[i]);
+            return result;
+        }
+
+        static Vector2Int Cell(Vector3 p, float size) => new Vector2Int(Mathf.FloorToInt(p.x / size), Mathf.FloorToInt(p.z / size));
+
+        static void Join(Dictionary<Vector3Int, int> corners, DisjointSet pieces, Vector3 corner, int i)
+        {
+            // Corners closer than a centimetre are one: the builder's tiles meet at the same points.
+            var key = Vector3Int.RoundToInt(corner * 100f);
+            if (corners.TryGetValue(key, out int other)) pieces.Union(i, other);
+            else corners.Add(key, i);
         }
 
         // Whether a triangle of the baked NavMesh reaches into the region: another scene's bake already walks there. A

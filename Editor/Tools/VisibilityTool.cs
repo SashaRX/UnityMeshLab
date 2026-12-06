@@ -365,6 +365,10 @@ namespace SashaRX.UnityMeshLab
                 if (s.doorsOpen)
                     using (new EditorGUI.IndentLevelScope())
                         s.doorWords = WordList(new GUIContent("Door words", "Comma separated, case ignored: \"door\" takes Door_01, Doors, DoorLeft, not Indoor."), s.doorWords);
+                s.walkIntoRooms = EditorGUILayout.Toggle(new GUIContent("Walk into rooms",
+                    "The level's NavMesh (a bots' A* graph, a bake) often stops at a building's door. A NavMesh is also built from the " +
+                    "colliders, the doors open, and its pieces that join the level's walking add places: the rooms behind the doors. " +
+                    "A piece that never joins it (a roof) is left out."), s.walkIntoRooms);
                 s.render = EditorGUILayout.Toggle(new GUIContent("Render on the GPU",
                     "Renders the six views of every eye on the GPU first, as occlusion-culling bakers do: an object no view shows is checked " +
                     "by rays from its 256 nearest eyes only, and the others cast rays only to eyes that showed them. Much faster on large scenes. " +
