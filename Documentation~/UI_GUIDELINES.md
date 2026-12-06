@@ -110,7 +110,9 @@ The window never freezes the editor.
   `OnGUI`: read on an event (selection changed, hierarchy changed, a button) and keep
   the answer.
 - Work longer than about 100 ms is a `UiJob`: Unity objects are read on the main
-  thread in slices of at most 16 ms a frame (`InSlices`), the calculation runs on a
+  thread in short steps, as many as fit 16 ms of a frame (`InSlices`: the budget is
+  checked between steps, so a step is one mesh or one object, never a loop over all
+  of them), the calculation runs on a
   worker over plain arrays (`OnWorker`), the result is applied on the main thread,
   in slices again when it is many objects.
 - Progress goes to the shared strip at the bottom of the window (`UvProgress`) with

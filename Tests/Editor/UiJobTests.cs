@@ -189,6 +189,56 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AStepThatCancelsItsJobEndsItAsCancelled()
+        {
+            int done = 0;
+            bool next = false;
+            UiJobOutcome? outcome = null;
+            job = new UiJob("Cancelled by a step")
+                .InSlices("Read", () => Steps(3, i => { done++; if (i == 1) job.Cancel(); }))
+                .InSlices("Write", () => { next = true; return Steps(1, i => { }); })
+                .Then((result, error) => outcome = result);
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+
+            Assert.AreEqual(2, done, "No step ran after the one that cancelled");
+            Assert.IsFalse(next, "The next stage did not begin");
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+        }
+
+        [Test]
+        public void ACancelInTheLastStepOrCallIsNotDone()
+        {
+            UiJobOutcome? outcome = null;
+            job = new UiJob("Cancelled in its last step")
+                .InSlices("Read", () => Steps(2, i => { if (i == 1) job.Cancel(); }))
+                .Then((result, error) => outcome = result);
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome, "The last step of the last stage cancelled");
+
+            bool wrote = false;
+            outcome = null;
+            job = new UiJob("Cancelled in a call")
+                .AtOnce("Check", () => job.Cancel())
+                .AtOnce("Write", () => wrote = true)
+                .Then((result, error) => outcome = result);
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+            Assert.IsFalse(wrote, "Nothing is written after a call that cancelled");
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+
+            outcome = null;
+            job = new UiJob("Cancelled in its only call")
+                .AtOnce("Check", () => job.Cancel())
+                .Then((result, error) => outcome = result);
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+            Assert.IsNull(UiJob.BusyReason);
+        }
+
+        [Test]
         public void CancelInTheStripReachesTheJob()
         {
             int done = 0;
