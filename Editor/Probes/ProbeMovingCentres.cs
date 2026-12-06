@@ -231,7 +231,7 @@ namespace SashaRX.UnityMeshLab
         {
             for (var current = renderer.transform; current != null; current = current.parent)
             {
-                var (along, up, across) = Axes(current, renderer);
+                var (along, _, across) = Axes(current, renderer);
                 float lo = float.PositiveInfinity, hi = float.NegativeInfinity, near = float.PositiveInfinity, far = float.NegativeInfinity;
                 foreach (var corner in Corners(renderer))
                 {

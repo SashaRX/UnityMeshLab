@@ -1690,7 +1690,9 @@ namespace SashaRX.UnityMeshLab
                         break;
                     var fresh = new HashSet<Vector3>(added.Select(support => support.position));
                     var kept = new HashSet<ProbeCandidate>(added);
-                    for (int pass = 0; ; pass++)
+                    // Each pass takes back at least one support, so the loop ends with kept or back empty.
+                    int pass = 0;
+                    while (true)
                     {
                         foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
                             yield return step;
@@ -1709,6 +1711,7 @@ namespace SashaRX.UnityMeshLab
                             kept.Remove(support);
                             SupportsTakenBack++;
                         }
+                        pass++;
                     }
                     if (kept.Count > 0 && now.RoomPointsBad >= badBefore)
                     {
