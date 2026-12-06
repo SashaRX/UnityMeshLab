@@ -312,7 +312,8 @@ namespace SashaRX.UnityMeshLab
 
         public static void DetectUv2Overlaps(Mesh targetMesh, Vector2[] uv2,
             ValidationReport report,
-            GroupedShellTransfer.TransferResult transferResult = null)
+            GroupedShellTransfer.TransferResult transferResult = null,
+            bool log = true)
         {
             if (uv2 == null || uv2.Length == 0) return;
             var tris = targetMesh.triangles;
@@ -485,6 +486,8 @@ namespace SashaRX.UnityMeshLab
                     if (f < report.perTriangle.Length)
                         report.perTriangle[f] |= TriIssue.Overlap;
             }
+
+            if (!log) return;
 
             if (overlapPairsDiffSrc > 0)
             {
