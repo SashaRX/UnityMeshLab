@@ -93,6 +93,17 @@ namespace SashaRX.UnityMeshLab
 
         const int TerrainGridMax = 512;
 
+        /// <summary>
+        /// Drops what only the calculation reads (the scene's triangles, the targets' faces): a kept result lists, paints and
+        /// turns off without them, and a level's copy runs to hundreds of megabytes.
+        /// </summary>
+        internal void ReleaseGeometry()
+        {
+            vertices = Array.Empty<Vector3>();
+            occluders = Array.Empty<int>();
+            foreach (var target in targets) target.triangles = Array.Empty<int>();
+        }
+
         /// <summary>Reads the open scenes. Returns null with an error when there is nothing to work on.</summary>
         public static VisibilityScene Capture(VisibilitySettings settings, out string error)
         {
@@ -297,22 +308,7 @@ namespace SashaRX.UnityMeshLab
                 Matrix4x4 matrix = r.transform.localToWorldMatrix;
                 try
                 {
-                    if (r is SkinnedMeshRenderer skinned)
-                    {
-                        // The pose as it stands in the editor. useScale: true compensates the renderer's scale (Unity 6: "the baked
-                        // Mesh is the same size as the original"), so the vertices are in the renderer's local space and the full
-                        // localToWorld matrix (parent scale and mirroring included) places them, as for a MeshRenderer.
-                        if (baked == null) baked = new Mesh { hideFlags = HideFlags.HideAndDontSave };
-                        skinned.BakeMesh(baked, true);
-                        local = baked.vertices;
-                        submeshes = new int[baked.subMeshCount][];
-                        for (int s = 0; s < submeshes.Length; s++)
-                            submeshes[s] = baked.GetTopology(s) == MeshTopology.Triangles ? baked.GetTriangles(s) : Array.Empty<int>();
-                    }
-                    else
-                    {
-                        (local, submeshes) = ProbeMeshReader.Read(r.GetComponent<MeshFilter>().sharedMesh);
-                    }
+                    (local, submeshes) = ReadRenderer(r, ref baked);
                 }
                 catch (InvalidOperationException)
                 {
@@ -353,6 +349,27 @@ namespace SashaRX.UnityMeshLab
             target.vertexEnd = verts.Count;
             target.seeThrough = seeThrough;
             scene.targets.Add(target);
+        }
+
+        /// <summary>
+        /// A renderer's triangles in its local space: a MeshRenderer's mesh as it is, a skinned one in the pose its bones stand
+        /// in now. baked is the reused mesh a skinned renderer is baked into. Throws InvalidOperationException for a mesh that
+        /// cannot be read.
+        /// </summary>
+        internal static (Vector3[] local, int[][] submeshes) ReadRenderer(Renderer r, ref Mesh baked)
+        {
+            if (!(r is SkinnedMeshRenderer skinned))
+                return ProbeMeshReader.Read(r.GetComponent<MeshFilter>().sharedMesh);
+            // The pose as it stands in the editor. useScale: true compensates the renderer's scale (Unity 6: "the baked Mesh is
+            // the same size as the original"), so the vertices are in the renderer's local space and the full localToWorld
+            // matrix (parent scale and mirroring included) places them, as for a MeshRenderer. BakePosed: in edit mode a plain
+            // BakeMesh can return the last evaluated pose, not the bones' current one.
+            if (baked == null) baked = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+            RemeshSource.BakePosed(skinned, baked);
+            var submeshes = new int[baked.subMeshCount][];
+            for (int s = 0; s < submeshes.Length; s++)
+                submeshes[s] = baked.GetTopology(s) == MeshTopology.Triangles ? baked.GetTriangles(s) : Array.Empty<int>();
+            return (baked.vertices, submeshes);
         }
 
         // Materials past the last submesh draw it again (Unity's multi-pass): the last submesh blocks if any of them does.

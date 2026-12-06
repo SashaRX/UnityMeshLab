@@ -274,6 +274,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             results = finished.Result;
+            scene.ReleaseGeometry();
             DropPosed();
             stale = runStale || !active;
             resultScene = scene;
@@ -803,13 +804,14 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // BakeMesh with scale keeps the renderer's local space, so localToWorld places it as for a MeshRenderer.
+        // Baked as the analysis did (BakePosed: the bones' current pose; with scale, in the renderer's local space), so
+        // localToWorld places it as for a MeshRenderer.
         Mesh Posed(SkinnedMeshRenderer skinned)
         {
             if (skinned.sharedMesh == null) return null;
             if (paintPosed.TryGetValue(skinned, out var mesh) && mesh != null) return mesh;
             mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
-            skinned.BakeMesh(mesh, true);
+            RemeshSource.BakePosed(skinned, mesh);
             paintPosed[skinned] = mesh;
             return mesh;
         }

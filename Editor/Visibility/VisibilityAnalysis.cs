@@ -154,18 +154,86 @@ namespace SashaRX.UnityMeshLab
             bool shown = seen != null && !unshown && shownFrom != null;
             if (result.seen == 0 && shown)
                 result.seen = Cast(points, normals, eyes, null, centre, radius, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest);
-            Interlocked.Add(ref progress.rays, rays);
-            if (result.seen > 0) result.nearestSeen = nearest;
             result.state = result.seen == 0 ? VisibilityState.Hidden
                 : result.Share < settings.mostlyHiddenShare ? VisibilityState.MostlyHidden : VisibilityState.Visible;
-            // A view showed a pixel of it that no point of it reached: a sliver shows.
-            // (Back faces are drawn too: with them not counting, a view showing only a back is no sight of it.)
-            // A view's corner reaches past the view distance: only a view from an eye in reach counts.
-            if (result.seen == 0 && shown && settings.backFaces
-                && InReach(target.bounds, eyes, shownFrom, maxDistance))
+            // A view showed a pixel of it that no point of it reached: a sliver may show.
+            if (result.seen == 0 && shown && Sliver(target, scene.vertices, eyes, shownFrom, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest))
                 result.state = VisibilityState.MostlyHidden;
+            Interlocked.Add(ref progress.rays, rays);
+            if (nearest < float.MaxValue) result.nearestSeen = nearest;
             if (unshown && result.seen == 0) Interlocked.Increment(ref progress.byRender);
             return result;
+        }
+
+        // Faces of an object a view showed that are tried for a sliver, the nearest to the eyes that showed it first.
+        const int SliverFaces = 1024;
+
+        // Whether an object a view showed, though none of its points reached an eye, shows a sliver. Back faces counting, the
+        // view's pixel is enough (a view draws a back as well as a front), from an eye in reach: a view's corner reaches past
+        // the view distance. Otherwise its points missed it or the view showed only a back: points on each of its faces (a
+        // corner of a large object out of the ground, its points all on the buried rest) are tried from the eyes that showed
+        // it, and only a front reached counts. A wrong "never seen" turns off what the player sees.
+        static bool Sliver(VisibilityTarget target, Vector3[] vertices, Vector3[] eyes, int[] shownFrom, float maxDistance, bool backFaces,
+            TriangleBvh bvh, CancellationToken cancel, ref long rays, ref float nearest)
+        {
+            if (backFaces) return InReach(target.bounds, eyes, shownFrom, maxDistance);
+            var sorted = Nearest(eyes, shownFrom, target.bounds.center, target.bounds.extents.magnitude, maxDistance);
+            if (sorted.Length == 0) return false;
+            var (points, normals) = FacePoints(target.triangles, vertices, SliverFaces, eyes, sorted);
+            for (int s = 0; s < points.Length; s++)
+            {
+                if ((s & 7) == 0) cancel.ThrowIfCancellationRequested();
+                if (Sees(points[s], normals[s], eyes, sorted, maxDistance, false, bvh, ref rays, ref nearest)) return true;
+            }
+            return false;
+        }
+
+        // Where on a face its points lie, as weights of its corners: the middle, and one towards each corner.
+        static readonly Vector3[] FaceWeights =
+        {
+            new Vector3(1f / 3f, 1f / 3f, 1f / 3f), new Vector3(.7f, .15f, .15f), new Vector3(.15f, .7f, .15f), new Vector3(.15f, .15f, .7f),
+        };
+
+        // How many of the eyes (the nearest to the object first) choose the faces of an object with more than the limit.
+        const int FaceChoiceEyes = 16;
+
+        // Points on every face of the triangles with an area, with their faces' normals. More faces than the limit: the limit
+        // nearest to the first of the eyes (a part that shows is usually the part towards whoever sees it).
+        internal static (Vector3[] points, Vector3[] normals) FacePoints(int[] triangles, Vector3[] vertices, int limit, Vector3[] eyes, int[] toward)
+        {
+            int faces = triangles.Length / 3;
+            var chosen = new int[faces];
+            for (int f = 0; f < faces; f++) chosen[f] = f;
+            if (faces > limit && toward != null && toward.Length > 0)
+            {
+                int near = Math.Min(FaceChoiceEyes, toward.Length);
+                var keys = new float[faces];
+                for (int f = 0; f < faces; f++)
+                {
+                    var centre = (vertices[triangles[f * 3]] + vertices[triangles[f * 3 + 1]] + vertices[triangles[f * 3 + 2]]) / 3f;
+                    float best = float.MaxValue;
+                    for (int e = 0; e < near; e++) best = Mathf.Min(best, (eyes[toward[e]] - centre).sqrMagnitude);
+                    keys[f] = best;
+                }
+                Array.Sort(keys, chosen);
+            }
+            int taken = Math.Min(faces, Math.Max(1, limit));
+            var points = new List<Vector3>(taken * FaceWeights.Length);
+            var normals = new List<Vector3>(points.Capacity);
+            for (int i = 0; i < taken; i++)
+            {
+                int f = chosen[i];
+                Vector3 a = vertices[triangles[f * 3]], b = vertices[triangles[f * 3 + 1]], c = vertices[triangles[f * 3 + 2]];
+                var normal = Vector3.Cross(b - a, c - a);
+                if (normal.sqrMagnitude < 1e-12f) continue;
+                normal.Normalize();
+                foreach (var w in FaceWeights)
+                {
+                    points.Add(a * w.x + b * w.y + c * w.z);
+                    normals.Add(normal);
+                }
+            }
+            return (points.ToArray(), normals.ToArray());
         }
 
         // How many points reach one of the eyes (all of them when which is null), the nearest first; the nearest sight kept.
