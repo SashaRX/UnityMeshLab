@@ -13,7 +13,9 @@ import tempfile
 LITERALS_AND_COMMENTS = re.compile(
     r'/\*[\s\S]*?\*/|//[^\r\n]*|@"(?:""|[^"])*"|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\''
 )
-TOOL = re.compile(r'(?:(?:public|internal|private|protected|sealed|abstract|static|partial|new)\s+)*class\s+(\w+)[^{;]*:\s*[^{;]*\bIUvTool\b')
+# A class with a base list: its modifiers, its name, the list (with any `where` clauses after it).
+CLASS = re.compile(r'((?:(?:public|internal|private|protected|sealed|abstract|static|partial|new)\s+)*)class\s+(\w+)(?:\s*<[^<>{;]*>)?\s*:\s*([^{;]*)')
+TOOL_CONTRACT = 'IUvTool'
 ATTRIBUTES = re.compile(r'(?:\[[^\]]*\]\s*)+$')
 SCOPES = re.compile(
     r'\bnamespace\s+([\w.]+)\s*([;{])'
@@ -57,6 +59,45 @@ def sees(namespace, file_namespaces, usings):
             or any(f == namespace or f.startswith(namespace + '.') for f in file_namespaces))
 
 
+def outer_types(bases):
+    """A base list without its generic arguments: Box<Base> names Box, not Base."""
+    depth = 0
+    outer = []
+    for char in bases:
+        if char == '<':
+            depth += 1
+        elif char == '>':
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            outer.append(char)
+    return ''.join(outer)
+
+
+def tools(sources):
+    """The tabs: (path, declaration) of every concrete class that is an IUvTool.
+
+    A tab names IUvTool in its base list or derives from an abstract class that does
+    (a shared base of tabs, itself derived from one or not). Such a base is a contract
+    like the interface: it needs no declaration and tabs may name it.
+    """
+    classes = [(path, match) for path, code in sources.items() for match in CLASS.finditer(code)]
+
+    def names_one_of(match, contracts):
+        bases = outer_types(re.split(r'\bwhere\b', match.group(3))[0])
+        return any(re.search(r'\b' + re.escape(contract) + r'\b', bases) for contract in contracts)
+
+    contracts = {TOOL_CONTRACT}
+    grew = True
+    while grew:
+        grew = False
+        for _, match in classes:
+            if 'abstract' in match.group(1).split() and match.group(2) not in contracts and names_one_of(match, contracts):
+                contracts.add(match.group(2))
+                grew = True
+    return [(path, match) for path, match in classes
+            if 'abstract' not in match.group(1).split() and names_one_of(match, contracts)]
+
+
 def scan(root):
     sources = {
         path: LITERALS_AND_COMMENTS.sub(lambda match: '\n' * match.group().count('\n'), path.read_text(encoding='utf-8-sig'))
@@ -64,14 +105,14 @@ def scan(root):
     }
     owners = {}
     findings = []
-    for path, code in sources.items():
-        for declaration in TOOL.finditer(code):
-            name = declaration.group(1)
-            owners[name] = path
-            attributes = ATTRIBUTES.search(code[:declaration.start()])
-            if attributes is None or not re.search(r'\bMeshLabTool(?:Attribute)?\b', attributes.group()):
-                findings.append((path, code.count('\n', 0, declaration.start()) + 1,
-                                 f'{name} needs a MeshLabTool library dependency declaration'))
+    for path, declaration in tools(sources):
+        code = sources[path]
+        name = declaration.group(2)
+        owners[name] = path
+        attributes = ATTRIBUTES.search(code[:declaration.start()])
+        if attributes is None or not re.search(r'\bMeshLabTool(?:Attribute)?\b', attributes.group()):
+            findings.append((path, code.count('\n', 0, declaration.start()) + 1,
+                             f'{name} needs a MeshLabTool library dependency declaration'))
     for name, owner in owners.items():
         reference = re.compile(r'\b' + re.escape(name) + r'\b')
         for path, code in sources.items():
@@ -169,33 +210,53 @@ def main():
             assert scan(root)[1], 'A partial class of the same name in another namespace is not the tool'
             library.write_text('namespace A { public partial class Tab { Tab self; } }', encoding='utf-8')
             assert not scan(root)[1], 'A part in the tool namespace is the tool'
+            base = 'public abstract class Base : IUvTool {}\n'
+            tool.write_text(base + '[MeshLabTool("tab")] public class Tab : Base {}', encoding='utf-8')
+            library.write_text('class Library { Base contract; }', encoding='utf-8')
+            assert set(scan(root)[0]) == {'Tab'} and not scan(root)[1], \
+                'A tab on an abstract base is a tool; the base is a contract tabs and libraries may name'
+            library.write_text('class Library { Tab tool; }', encoding='utf-8')
+            assert any('direct dependency on Tab' in item[2] for item in scan(root)[1]), 'A tab on a base is still no dependency'
+            library.write_text('class Library {}', encoding='utf-8')
+            tool.write_text(base + 'public class Tab : Base {}', encoding='utf-8')
+            assert [item[1] for item in scan(root)[1]] == [2], 'A tab on a base still needs its declaration'
+            tool.write_text(base + 'abstract class Panel<T> : Base where T : class {}\n[MeshLabTool("tab")] sealed class Tab : Panel<int> {}',
+                            encoding='utf-8')
+            assert set(scan(root)[0]) == {'Tab'} and not scan(root)[1], 'A base of a base is a contract too'
+            tool.write_text(base + '[MeshLabTool("tab")] public class Tab : Base {}', encoding='utf-8')
+            library.write_text('class Box<T> {}\nclass Library : Box<Base> {}', encoding='utf-8')
+            assert set(scan(root)[0]) == {'Tab'} and not scan(root)[1], \
+                'A contract as a generic argument of a base is no inheritance: the class is no tab'
+            library.write_text('class Library {}', encoding='utf-8')
+            tool.write_text('class Holder<T> where T : IUvTool {}\ninterface IUvToolBusy {}\nclass Gate : IUvToolBusy {}', encoding='utf-8')
+            assert not scan(root)[0] and not scan(root)[1], 'A constraint or a longer name is not the contract'
             tool.write_text('[MeshLabTool("tab")] public partial class Tab : IUvTool {}', encoding='utf-8')
             library.write_text('class Library {}', encoding='utf-8')
-            tools = root / TOOLS_DIR
-            tools.mkdir()
+            tools_folder = root / TOOLS_DIR
+            tools_folder.mkdir()
 
             def tool_folder(code):
                 library.write_text(code, encoding='utf-8')
                 return [item for item in scan(root)[1] if 'from Tools/' in item[2]]
 
             tool.write_text('[MeshLabTool("tab")] public class Tab : IUvTool { enum Kind { A } }', encoding='utf-8')
-            (tools / 'Panel.cs').write_text('namespace N {\n class Panel { struct Result {} }\n}', encoding='utf-8')
+            (tools_folder / 'Panel.cs').write_text('namespace N {\n class Panel { struct Result {} }\n}', encoding='utf-8')
             assert not tool_folder('namespace N { class Library { enum Kind { B } Result result; } }'), \
                 'Nested types are not tool-folder dependencies'
             assert tool_folder('namespace N { class Library { Panel panel; } }'), 'Library use of a tool-folder type must fail'
             assert not tool_folder('class Library { Panel panel; }'), 'A namespace the file cannot see is not a dependency'
-            (tools / 'Other.cs').write_text('namespace N { class Other { Panel panel; } }', encoding='utf-8')
+            (tools_folder / 'Other.cs').write_text('namespace N { class Other { Panel panel; } }', encoding='utf-8')
             assert not tool_folder('class Library {}'), 'Tool-folder types may be shared between tool-folder files'
-            (tools / 'Intent.cs').write_text('namespace N;\npublic enum Intent { None }\nclass Holder { class Inner {} }', encoding='utf-8')
+            (tools_folder / 'Intent.cs').write_text('namespace N;\npublic enum Intent { None }\nclass Holder { class Inner {} }', encoding='utf-8')
             assert tool_folder('namespace N { class Library { Intent intent; } }'), 'File-scoped namespace types count as top-level'
             assert not tool_folder('namespace N { class Library { Inner inner; } }'), \
                 'A type nested under a file-scoped namespace is not top-level'
-            (tools / 'Deep.cs').write_text('namespace A { namespace B { enum Deep { X } } }', encoding='utf-8')
+            (tools_folder / 'Deep.cs').write_text('namespace A { namespace B { enum Deep { X } } }', encoding='utf-8')
             assert tool_folder('namespace A.B.C { class Library { Deep deep; } }'), 'Types in nested namespace blocks count as top-level'
             assert tool_folder('using A.B;\nclass Library { Deep deep; }'), 'A using directive makes a tool-folder type visible'
             assert tool_folder('class Library { A.B.Deep deep; }'), 'Qualified references must fail'
             assert not tool_folder('namespace A { class Library { Deep deep; } }'), 'A parent namespace does not see child types'
-            (tools / 'Settings.cs').write_text('namespace ToolUi { class Settings {} }', encoding='utf-8')
+            (tools_folder / 'Settings.cs').write_text('namespace ToolUi { class Settings {} }', encoding='utf-8')
             (root / 'Shared.cs').write_text('namespace Shared { class Settings {} }', encoding='utf-8')
             assert not tool_folder('namespace Shared { class Library { Settings settings; } }'), \
                 'A same-named type in another namespace is not a dependency'
@@ -203,10 +264,10 @@ def main():
                 'An ambiguous simple name is left to the compiler'
             assert tool_folder('namespace Shared { class Library { ToolUi.Settings settings; } }'), \
                 'A qualified reference to the tool-folder type still fails'
-            (tools / 'Pair.cs').write_text('namespace N { public readonly record struct Pair(int A); }', encoding='utf-8')
+            (tools_folder / 'Pair.cs').write_text('namespace N { public readonly record struct Pair(int A); }', encoding='utf-8')
             found = tool_folder('namespace N { class Library { Pair pair; } }')
             assert any('Pair from Tools/' in item[2] for item in found), 'Record declarations capture the type name'
-            (tools / 'Callback.cs').write_text('namespace N { public delegate Task<bool> ExportCallback(int a); }', encoding='utf-8')
+            (tools_folder / 'Callback.cs').write_text('namespace N { public delegate Task<bool> ExportCallback(int a); }', encoding='utf-8')
             found = tool_folder('namespace N { class Library { ExportCallback callback; } }')
             assert any('ExportCallback from Tools/' in item[2] for item in found), 'Delegate declarations are types'
             assert not tool_folder('namespace N { class Library { void M() { System.Action a = delegate (int x) { }; } } }'), \

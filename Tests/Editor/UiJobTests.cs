@@ -1,0 +1,459 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine.TestTools;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    /// <summary>
+    /// A tab's long operation as UiJob runs it: sliced on the main thread, on a worker,
+    /// cancelled, failed. The tests advance the job themselves, a frame per call.
+    /// </summary>
+    public class UiJobTests
+    {
+        const int TimeoutMs = 10000;
+
+        UiJob job;
+
+        [SetUp]
+        public void SetUp()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+            job = null;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            LogAssert.ignoreFailingMessages = false;
+            if (job == null || !job.IsRunning) return;
+            job.Cancel();
+            Pump(job);
+        }
+
+        // Editor frames until the job is over; the number of frames it took.
+        static int Pump(UiJob running)
+        {
+            var clock = Stopwatch.StartNew();
+            int frames = 0;
+            while (running.IsRunning && clock.ElapsedMilliseconds < TimeoutMs)
+            {
+                running.Advance();
+                frames++;
+                if (running.IsRunning) Thread.Sleep(1);
+            }
+            Assert.IsFalse(running.IsRunning, "The job ended");
+            return frames;
+        }
+
+        static void PumpUntil(UiJob running, Func<bool> reached, string what)
+        {
+            var clock = Stopwatch.StartNew();
+            while (!reached() && running.IsRunning && clock.ElapsedMilliseconds < TimeoutMs)
+            {
+                running.Advance();
+                Thread.Sleep(1);
+            }
+            Assert.IsTrue(reached(), what);
+        }
+
+        // A step's cost: the main thread kept for that long, as a real step keeps it.
+        static void Work(int milliseconds)
+        {
+            var clock = Stopwatch.StartNew();
+            SpinWait.SpinUntil(() => clock.ElapsedMilliseconds >= milliseconds);
+        }
+
+        static IEnumerator<float> Steps(int count, Action<int> step)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                step(i);
+                yield return (i + 1f) / count;
+            }
+        }
+
+        [Test]
+        public void StagesRunInOrderEachOnItsThread()
+        {
+            int main = Thread.CurrentThread.ManagedThreadId;
+            var order = new List<string>();
+            int readThread = 0, workThread = 0, writeThread = 0, thenThread = 0;
+            UiJobOutcome? outcome = null;
+            Exception failure = null;
+
+            job = new UiJob("Stages in order")
+                .InSlices("Read", () => Steps(3, i => { order.Add("read" + i); readThread = Thread.CurrentThread.ManagedThreadId; }))
+                .OnWorker("Work", worker => { lock (order) order.Add("work"); workThread = Thread.CurrentThread.ManagedThreadId; })
+                .AtOnce("Write", () => { order.Add("write"); writeThread = Thread.CurrentThread.ManagedThreadId; })
+                .Then((result, error) => { outcome = result; failure = error; thenThread = Thread.CurrentThread.ManagedThreadId; order.Add("then"); });
+
+            Assert.IsTrue(job.Start(pump: false));
+            Assert.IsTrue(job.IsRunning);
+            Assert.AreSame(job, UiJob.Current);
+            Assert.IsTrue(UvProgress.IsActive, "The strip shows the job");
+            Assert.AreEqual("Stages in order", UvProgress.Current.title);
+            Assert.IsTrue(UvProgress.Current.cancelable);
+            CollectionAssert.IsEmpty(order, "Starting runs nothing: the first frame does");
+
+            Pump(job);
+
+            CollectionAssert.AreEqual(new[] { "read0", "read1", "read2", "work", "write", "then" }, order);
+            Assert.AreEqual(main, readThread);
+            Assert.AreNotEqual(main, workThread, "The calculation is off the main thread");
+            Assert.AreEqual(main, writeThread);
+            Assert.AreEqual(main, thenThread);
+            Assert.AreEqual(UiJobOutcome.Done, outcome);
+            Assert.IsNull(failure);
+            Assert.IsNull(UiJob.Current);
+            Assert.IsNull(UiJob.BusyReason);
+            Assert.IsFalse(UvProgress.IsActive);
+            Assert.AreEqual(Progress.Status.Succeeded, UvProgress.Last.status);
+        }
+
+        [Test]
+        public void ASlicedStageGivesTheFrameBack()
+        {
+            // 20 steps of 5 ms: 100 ms of main-thread work must not run in one frame. Counted in steps, not on a clock: a
+            // step takes at least its 5 ms however busy the machine is, so a frame's slice never holds more than these.
+            const int stepMs = 5;
+            int stepsASliceHolds = (int)Math.Ceiling(UiJob.SliceSeconds * 1000 / stepMs);
+            int done = 0;
+            int mostInAFrame = 0;
+            job = new UiJob("Slices").InSlices("Read", () => Steps(20, i => { Work(stepMs); done++; }));
+            Assert.IsTrue(job.Start(pump: false));
+
+            int frames = 0;
+            var total = Stopwatch.StartNew();
+            while (job.IsRunning && total.ElapsedMilliseconds < TimeoutMs)
+            {
+                int before = done;
+                job.Advance();
+                mostInAFrame = Math.Max(mostInAFrame, done - before);
+                frames++;
+                if (job.IsRunning)
+                {
+                    Assert.That(done, Is.GreaterThan(0), "Every frame makes progress");
+                    Assert.That(UvProgress.Current.fraction, Is.EqualTo(done / 20f).Within(1e-4f), "The strip follows the steps");
+                }
+            }
+
+            Assert.AreEqual(20, done);
+            Assert.That(frames, Is.GreaterThanOrEqualTo(3), "The work was spread over frames");
+            Assert.That(mostInAFrame, Is.LessThanOrEqualTo(stepsASliceHolds), "No frame ran more steps than its slice holds");
+        }
+
+        [Test]
+        public void ManyCheapStepsShareOneFrame()
+        {
+            int done = 0;
+            job = new UiJob("Cheap steps").InSlices("Read", () => Steps(200, i => done++));
+            Assert.IsTrue(job.Start(pump: false));
+            job.Advance();
+            Assert.AreEqual(200, done, "Steps far shorter than a slice do not wait a frame each");
+            Assert.IsFalse(job.IsRunning);
+        }
+
+        [Test]
+        public void CancelStopsTheWorkerAndTheStagesAfterIt()
+        {
+            bool wrote = false, sawCancel = false;
+            UiJobOutcome? outcome = null;
+            using (var started = new ManualResetEventSlim())
+            {
+                job = new UiJob("Cancelled work")
+                    .OnWorker("Work", worker =>
+                    {
+                        started.Set();
+                        sawCancel = worker.Token.WaitHandle.WaitOne(TimeoutMs);
+                        worker.ThrowIfCancelled();
+                    })
+                    .AtOnce("Write", () => wrote = true)
+                    .Then((result, error) => outcome = result);
+                Assert.IsTrue(job.Start(pump: false));
+                Assert.IsTrue(started.Wait(TimeoutMs), "The worker started");
+
+                job.Advance();
+                Assert.IsTrue(job.IsRunning);
+                job.Cancel();
+                Assert.IsTrue(UvProgress.Current.cancelRequested, "The strip says the cancel was taken");
+                Pump(job);
+            }
+
+            Assert.IsTrue(sawCancel, "The worker saw the cancel token");
+            Assert.IsFalse(wrote, "Nothing is written after a cancel");
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+            Assert.AreEqual(Progress.Status.Canceled, UvProgress.Last.status);
+            Assert.IsNull(UiJob.BusyReason);
+        }
+
+        [Test]
+        public void AStepThatCancelsItsJobEndsItAsCancelled()
+        {
+            int done = 0;
+            bool next = false;
+            UiJobOutcome? outcome = null;
+            job = new UiJob("Cancelled by a step")
+                .InSlices("Read", () => Steps(3, i => { done++; if (i == 1) job.Cancel(); }))
+                .InSlices("Write", () => { next = true; return Steps(1, i => { }); })
+                .Then((result, error) => outcome = result);
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+
+            Assert.AreEqual(2, done, "No step ran after the one that cancelled");
+            Assert.IsFalse(next, "The next stage did not begin");
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+        }
+
+        [Test]
+        public void ACancelInTheLastStepOrCallIsNotDone()
+        {
+            UiJobOutcome? outcome = null;
+            job = new UiJob("Cancelled in its last step")
+                .InSlices("Read", () => Steps(2, i => { if (i == 1) job.Cancel(); }))
+                .Then((result, error) => outcome = result);
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome, "The last step of the last stage cancelled");
+
+            bool wrote = false;
+            outcome = null;
+            job = new UiJob("Cancelled in a call")
+                .AtOnce("Check", () => job.Cancel())
+                .AtOnce("Write", () => wrote = true)
+                .Then((result, error) => outcome = result);
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+            Assert.IsFalse(wrote, "Nothing is written after a call that cancelled");
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+
+            outcome = null;
+            job = new UiJob("Cancelled in its only call")
+                .AtOnce("Check", () => job.Cancel())
+                .Then((result, error) => outcome = result);
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+            Assert.IsNull(UiJob.BusyReason);
+        }
+
+        [Test]
+        public void CancelInTheStripReachesTheJob()
+        {
+            int done = 0;
+            UiJobOutcome? outcome = null;
+            job = new UiJob("Cancelled from the strip")
+                .InSlices("Read", () => Steps(1000, i => { Work(2); done++; }))
+                .Then((result, error) => outcome = result);
+            Assert.IsTrue(job.Start(pump: false));
+            job.Advance();
+            int before = done;
+
+            UvProgress.RequestCancel();
+            Pump(job);
+
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+            Assert.AreEqual(before, done, "No step ran after the cancel");
+        }
+
+        [Test]
+        public void AWorkerThatThrowsFailsTheJob()
+        {
+            LogAssert.ignoreFailingMessages = true;
+            bool wrote = false;
+            UiJobOutcome? outcome = null;
+            Exception failure = null;
+            job = new UiJob("Failing work")
+                .OnWorker("Work", worker => throw new InvalidOperationException("no faces left"))
+                .AtOnce("Write", () => wrote = true)
+                .Then((result, error) => { outcome = result; failure = error; });
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+
+            Assert.AreEqual(UiJobOutcome.Failed, outcome);
+            Assert.IsInstanceOf<InvalidOperationException>(failure, "The worker's own exception, unwrapped");
+            Assert.AreEqual("no faces left", failure.Message);
+            Assert.IsFalse(wrote);
+            Assert.AreEqual(Progress.Status.Failed, UvProgress.Last.status);
+            Assert.IsNull(UiJob.BusyReason, "A failed job frees the strip");
+        }
+
+        [Test]
+        public void AMainThreadStageThatThrowsFailsTheJob()
+        {
+            LogAssert.ignoreFailingMessages = true;
+            var outcomes = new List<UiJobOutcome>();
+            job = new UiJob("Failing read")
+                .InSlices("Read", () => Steps(5, i => { if (i == 2) throw new InvalidOperationException("mesh is not readable"); }))
+                .Then((result, error) => outcomes.Add(result));
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+            CollectionAssert.AreEqual(new[] { UiJobOutcome.Failed }, outcomes);
+
+            // A stage that cannot even begin: Start reports the job as started and failed.
+            job = new UiJob("Failing start")
+                .InSlices("Read", () => throw new InvalidOperationException("nothing selected"))
+                .Then((result, error) => outcomes.Add(result));
+            Assert.IsTrue(job.Start(pump: false));
+            Assert.IsFalse(job.IsRunning);
+            CollectionAssert.AreEqual(new[] { UiJobOutcome.Failed, UiJobOutcome.Failed }, outcomes);
+            Assert.IsNull(UiJob.BusyReason);
+
+            job = new UiJob("Failing write")
+                .AtOnce("Write", () => throw new InvalidOperationException("file is read-only"))
+                .Then((result, error) => outcomes.Add(result));
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+            Assert.AreEqual(3, outcomes.Count);
+            Assert.AreEqual(UiJobOutcome.Failed, outcomes[2]);
+        }
+
+        // An iterator a stage can hand over whose clean-up fails, as a `finally` in an iterator method can.
+        sealed class BrokenSteps : IEnumerator<float>
+        {
+            readonly bool failInStep;
+            int step;
+
+            public BrokenSteps(bool failInStep) { this.failInStep = failInStep; }
+            public float Current => 0.5f;
+            object System.Collections.IEnumerator.Current => Current;
+
+            public bool MoveNext()
+            {
+                if (failInStep) throw new InvalidOperationException("mesh is gone");
+                step++;
+                return step < 2;
+            }
+
+            public void Reset() => step = 0;
+            public void Dispose() => throw new InvalidOperationException("clean-up failed");
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AStageWhoseCleanUpThrowsStillFreesTheEditor(bool failInStep)
+        {
+            LogAssert.ignoreFailingMessages = true;
+            UiJobOutcome? outcome = null;
+            bool wrote = false;
+            job = new UiJob("Broken clean-up")
+                .InSlices("Read", () => new BrokenSteps(failInStep))
+                .AtOnce("Write", () => wrote = true)
+                .Then((result, error) => outcome = result);
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+
+            Assert.AreEqual(UiJobOutcome.Failed, outcome);
+            Assert.IsFalse(wrote);
+            Assert.IsNull(UiJob.Current);
+            Assert.IsNull(UiJob.BusyReason, "The strip is free");
+            Assert.IsFalse(UvProgress.IsActive);
+
+            var next = new UiJob("After it").AtOnce("Write", () => wrote = true);
+            Assert.IsTrue(next.Start(pump: false), "The next job can start");
+            Pump(next);
+            Assert.IsTrue(wrote);
+        }
+
+        [Test]
+        public void OneJobAtATime()
+        {
+            using (var release = new ManualResetEventSlim())
+            {
+                job = new UiJob("First").OnWorker("Work", worker => release.Wait(worker.Token));
+                var second = new UiJob("Second").AtOnce("Write", () => { });
+                Assert.IsTrue(job.Start(pump: false));
+
+                StringAssert.Contains("First", UiJob.BusyReason, "A blocked button names what it waits for");
+                Assert.IsFalse(second.Start(pump: false));
+                Assert.IsFalse(second.IsRunning);
+                Assert.AreSame(job, UiJob.Current);
+
+                release.Set();
+                Pump(job);
+                Assert.IsNull(UiJob.BusyReason);
+                Assert.IsTrue(second.Start(pump: false));
+                Pump(second);
+            }
+            Assert.IsFalse(job.Start(pump: false), "A job runs once");
+            Assert.IsFalse(new UiJob("Empty").Start(pump: false), "A job without stages does not start");
+        }
+
+        [Test]
+        public void AnOlderOperationOnTheStripBlocksAJob()
+        {
+            UvProgress.Begin("Older operation");
+            try
+            {
+                StringAssert.Contains("Older operation", UiJob.BusyReason);
+                job = new UiJob("Blocked").AtOnce("Write", () => { });
+                Assert.IsFalse(job.Start(pump: false));
+            }
+            finally { UvProgress.End(); }
+            Assert.IsNull(UiJob.BusyReason);
+        }
+
+        [Test]
+        public void AWorkersProgressReachesTheStrip()
+        {
+            using (var reported = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                job = new UiJob("Reported work").OnWorker("Simplifying", worker =>
+                {
+                    worker.Report(0.5f, "LOD 2 of 4");
+                    reported.Set();
+                    release.Wait(worker.Token);
+                });
+                Assert.IsTrue(job.Start(pump: false));
+                Assert.AreEqual("Simplifying", UvProgress.Current.phase);
+                Assert.That(UvProgress.Current.fraction, Is.LessThan(0f), "Unknown until the worker reports");
+                Assert.IsTrue(reported.Wait(TimeoutMs));
+
+                PumpUntil(job, () => UvProgress.Current.fraction >= 0.5f, "The worker's progress is shown from the next frame");
+                Assert.AreEqual("LOD 2 of 4", UvProgress.Current.detail);
+                Assert.IsTrue(job.IsRunning);
+
+                release.Set();
+                Pump(job);
+            }
+        }
+
+        [Test]
+        public void AThenThatThrowsDoesNotStopTheOthers()
+        {
+            LogAssert.ignoreFailingMessages = true;
+            bool second = false;
+            job = new UiJob("Callbacks")
+                .AtOnce("Write", () => { })
+                .Then((result, error) => throw new InvalidOperationException("the window is closed"))
+                .Then((result, error) => second = true);
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+            Assert.IsTrue(second);
+            Assert.IsNull(UiJob.BusyReason);
+        }
+
+        [Test]
+        public void AJobCanStartFromThen()
+        {
+            UiJob next = null;
+            bool nextRan = false;
+            job = new UiJob("First")
+                .AtOnce("Write", () => { })
+                .Then((result, error) =>
+                {
+                    next = new UiJob("Next").AtOnce("Write", () => nextRan = true);
+                    Assert.IsTrue(next.Start(pump: false), "The strip is free by the time Then runs");
+                });
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+            Assert.IsNotNull(next);
+            Pump(next);
+            Assert.IsTrue(nextRan);
+        }
+    }
+}

@@ -3,6 +3,7 @@
 //   Primary  30 px, bold, one per screen: the action the tab exists for.
 //   Button   24 px: a section's action.
 //   Row      18 px mini: a button in a list or table row.
+//   Chip     18 px mini toggle: what a list shows; Segments: one of several.
 //
 // A button that cannot be pressed says why: pass the reason instead of a bare
 // `enabled` and it becomes the tooltip (and, under the primary action, a line of text).
@@ -65,6 +66,47 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>The tooltip of a button: why it is off when it is, what it does otherwise.</summary>
+        /// <summary>
+        /// A small toggle in the row over a list: a state the list shows, a layer of the
+        /// Scene view. With a <paramref name="state"/> its text is in that state's colour, as
+        /// the rows it lets through. True when it was switched.
+        /// </summary>
+        internal static bool Chip(ref bool on, string label, string tooltip, UiState? state = null)
+        {
+            var previous = GUI.contentColor;
+            if (state.HasValue) GUI.contentColor = UiTheme.StateColor(state.Value);
+            bool now = GUILayout.Toggle(on, new GUIContent(label, tooltip), EditorStyles.miniButton,
+                GUILayout.Height(UiTheme.RowButtonHeight), GUILayout.ExpandWidth(false));
+            GUI.contentColor = previous;
+            if (now == on) return false;
+            on = now;
+            return true;
+        }
+
+        /// <summary>
+        /// One of several, as a row of joined small buttons with the chosen one pressed.
+        /// Returns the chosen index: only a button just pressed changes it.
+        /// </summary>
+        internal static int Segments(int current, GUIContent[] options)
+        {
+            int chosen = current;
+            for (int i = 0; i < options.Length; i++)
+            {
+                bool on = current == i;
+                bool pressed = GUILayout.Toggle(on, options[i], SegmentStyle(i, options.Length),
+                    GUILayout.Height(UiTheme.RowButtonHeight), GUILayout.ExpandWidth(false));
+                if (pressed && !on) chosen = i;
+            }
+            return chosen;
+        }
+
+        static GUIStyle SegmentStyle(int index, int count)
+        {
+            if (count == 1) return EditorStyles.miniButton;
+            if (index == 0) return EditorStyles.miniButtonLeft;
+            return index == count - 1 ? EditorStyles.miniButtonRight : EditorStyles.miniButtonMid;
+        }
+
         internal static string Tooltip(string tooltip, string blockedBy) => string.IsNullOrEmpty(blockedBy) ? tooltip : blockedBy;
 
         static GUIContent Content(string label, string tooltip, string blockedBy) => new GUIContent(label, Tooltip(tooltip, blockedBy));

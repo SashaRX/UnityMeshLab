@@ -13,6 +13,30 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class UiFields
     {
+        // The settings column being drawn, as wide as the user dragged it or the window left it (UiColumns); 0 outside one.
+        static float column;
+
+        /// <summary>
+        /// The width of a wide field (a slider, popup, text or object field) now: the theme's, and more in a settings
+        /// column wider than the default, so a column the user widens gives its fields the room.
+        /// </summary>
+        internal static float FieldWidth => FieldWidthIn(column);
+
+        /// <summary>A wide field's width in a settings column this wide (0: no column): never under the theme's, never over its limit.</summary>
+        internal static float FieldWidthIn(float columnWidth) => columnWidth <= 0f
+            ? UiTheme.FieldWidth
+            : Mathf.Clamp(UiTheme.FieldWidth + columnWidth - UiTheme.SettingsWidth, UiTheme.FieldWidth, UiTheme.FieldMaxWidth);
+
+        /// <summary>The fields drawn from here on stand in a column this wide; returns what to hand to <see cref="EndColumn"/>.</summary>
+        internal static float BeginColumn(float width)
+        {
+            float outer = column;
+            column = width;
+            return outer;
+        }
+
+        internal static void EndColumn(float outer) => column = outer;
+
         internal static void Label(string label, string tooltip, float width = UiTheme.LabelWidth) =>
             GUILayout.Label(new GUIContent(label, tooltip), GUILayout.Width(width));
 
@@ -54,7 +78,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Label(label, tooltip);
-                value = EditorGUILayout.Slider(value, min, max, GUILayout.Width(UiTheme.FieldWidth));
+                value = EditorGUILayout.Slider(value, min, max, GUILayout.Width(FieldWidth));
                 GUILayout.FlexibleSpace();
             }
             return value;
@@ -65,7 +89,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Label(label, tooltip);
-                value = EditorGUILayout.IntSlider(value, min, max, GUILayout.Width(UiTheme.FieldWidth));
+                value = EditorGUILayout.IntSlider(value, min, max, GUILayout.Width(FieldWidth));
                 GUILayout.FlexibleSpace();
             }
             return value;
@@ -76,7 +100,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Label(label, tooltip);
-                value = (T)EditorGUILayout.EnumPopup(value, GUILayout.Width(UiTheme.FieldWidth));
+                value = (T)EditorGUILayout.EnumPopup(value, GUILayout.Width(FieldWidth));
                 GUILayout.FlexibleSpace();
             }
             return value;
@@ -87,7 +111,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Label(label, tooltip);
-                index = EditorGUILayout.Popup(index, options, GUILayout.Width(UiTheme.FieldWidth));
+                index = EditorGUILayout.Popup(index, options, GUILayout.Width(FieldWidth));
                 GUILayout.FlexibleSpace();
             }
             return index;
@@ -99,7 +123,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Label(label, tooltip);
-                value = EditorGUILayout.DelayedTextField(value ?? "", GUILayout.Width(UiTheme.FieldWidth));
+                value = EditorGUILayout.DelayedTextField(value ?? "", GUILayout.Width(FieldWidth));
                 GUILayout.FlexibleSpace();
             }
             return value;
@@ -110,11 +134,33 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Label(label, tooltip);
-                value = (T)EditorGUILayout.ObjectField(value, typeof(T), allowSceneObjects, GUILayout.Width(UiTheme.FieldWidth));
+                value = (T)EditorGUILayout.ObjectField(value, typeof(T), allowSceneObjects, GUILayout.Width(FieldWidth));
                 GUILayout.FlexibleSpace();
             }
             return value;
         }
+
+        /// <summary>
+        /// A from–to pair inside a bound, in whole numbers (a share in percent, a count):
+        /// a slider with two handles and both numbers, together as wide as a field.
+        /// </summary>
+        internal static void Range(string label, string tooltip, ref float low, ref float high, float min, float max)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                EditorGUILayout.MinMaxSlider(ref low, ref high, min, max, GUILayout.Width(UiTheme.RangeSliderWidth + FieldWidth - UiTheme.FieldWidth));
+                low = EditorGUILayout.FloatField(low, GUILayout.Width(UiTheme.SmallNumberWidth));
+                high = EditorGUILayout.FloatField(high, GUILayout.Width(UiTheme.SmallNumberWidth));
+                GUILayout.FlexibleSpace();
+            }
+            OrderRange(ref low, ref high, min, max);
+        }
+
+        /// <summary>The search box of a list: one width in every tab, narrower only where the row has no room.</summary>
+        internal static string Search(string text) =>
+            EditorGUILayout.TextField(text ?? "", EditorStyles.toolbarSearchField,
+                GUILayout.MinWidth(UiTheme.SearchMinWidth), GUILayout.MaxWidth(UiTheme.SearchWidth));
 
         internal static int Layers(string label, string tooltip, int mask)
         {
@@ -134,7 +180,7 @@ namespace SashaRX.UnityMeshLab
             {
                 Label(label, tooltip);
                 string joined = JoinWords(words);
-                string edited = EditorGUILayout.DelayedTextField(joined, GUILayout.Width(UiTheme.FieldWidth));
+                string edited = EditorGUILayout.DelayedTextField(joined, GUILayout.Width(FieldWidth));
                 GUILayout.FlexibleSpace();
                 if (edited != joined) return ParseWords(edited);
             }
@@ -160,6 +206,13 @@ namespace SashaRX.UnityMeshLab
         {
             GUILayout.Label(label, EditorStyles.miniLabel, GUILayout.Width(UiTheme.SmallLabelWidth));
             return EditorGUILayout.FloatField(value, GUILayout.Width(UiTheme.SmallNumberWidth));
+        }
+
+        /// <summary>A from–to pair as <see cref="Range"/> leaves it: whole, inside the bound, from not over to.</summary>
+        internal static void OrderRange(ref float low, ref float high, float min, float max)
+        {
+            high = Mathf.Clamp(Mathf.Round(high), min, max);
+            low = Mathf.Clamp(Mathf.Round(low), min, high);
         }
 
         internal static string JoinWords(List<string> words) => words == null ? "" : string.Join(", ", words);
@@ -217,7 +270,7 @@ namespace SashaRX.UnityMeshLab
             var names = UnityEditorInternal.InternalEditorUtility.layers;
             var layers = new int[names.Length];
             for (int i = 0; i < names.Length; i++) layers[i] = LayerMask.NameToLayer(names[i]);
-            int compact = EditorGUILayout.MaskField(CompactMask(mask, layers), names, GUILayout.Width(UiTheme.FieldWidth));
+            int compact = EditorGUILayout.MaskField(CompactMask(mask, layers), names, GUILayout.Width(FieldWidth));
             return EditedMask(mask, compact, layers);
         }
     }

@@ -1,0 +1,99 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Text.RegularExpressions;
+using NUnit.Framework;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    /// <summary>
+    /// A tab that moved to the shared interface layer stays on it: its file holds no colour
+    /// literal, no tint of its own, no numeric size, no help box and no copy of a helper
+    /// (Documentation~/UI_GUIDELINES.md). A tab's pull request adds its files to the list.
+    /// </summary>
+    public class UiMigratedTabsTests
+    {
+        static readonly string[] Migrated =
+        {
+            "Editor/Tools/VisibilityTool.cs",
+        };
+
+        static readonly (string pattern, string instead)[] Banned =
+        {
+            (@"new\s+Color(32)?\s*\(", "a colour literal: name a UiRole or a UiState; a Scene view colour goes to the tab's palette"),
+            (@"\bGUI\.(backgroundColor|contentColor|color)\s*=", "a tint set by hand: UiActions and UiStatus colour by role and state"),
+            (@"GUILayout\.(Min|Max)?(Width|Height)\(\s*[0-9.]", "a numeric size: UiTheme, or a named column of the tab's list"),
+            (@"EditorGUILayout\.HelpBox\(", "a help box: UiStatus.Message or UiEmptyState"),
+            (@"Display(Cancelable)?ProgressBar\(", "a modal progress dialog: UiJob"),
+            (@"\bclass\s+Ui[A-Z]\w*", "a private copy of a helper of Editor/Ui"),
+        };
+
+        // What a migrated tab still does against a rule, with what ends it. An entry that matches nothing any more
+        // fails APendingExceptionIsStillNeeded: the debt is paid, remove the line.
+        // None now: Visibility's read of the open scenes was the last (a modal bar, until the read became a UiJob).
+        static readonly (string file, string pattern, string until)[] Pending = { };
+
+        static string PackageRoot => UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(UvToolHub).Assembly).resolvedPath;
+
+        // The lines of a source that break a rule, each with what to use instead. Comment lines do not count.
+        static List<string> Violations(string source, string file = null)
+        {
+            var found = new List<string>();
+            string[] lines = source.Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (line.StartsWith("//") || IsPending(file, line)) continue;
+                foreach (var (pattern, instead) in Banned)
+                    if (Regex.IsMatch(line, pattern))
+                        found.Add($"line {i + 1}: {instead}: {line}");
+            }
+            return found;
+        }
+
+        static bool IsPending(string file, string line)
+        {
+            foreach (var (pendingFile, pattern, _) in Pending)
+                if (pendingFile == file && Regex.IsMatch(line, pattern)) return true;
+            return false;
+        }
+
+        [TestCaseSource(nameof(Migrated))]
+        public void AMigratedTabDrawsThroughTheLayer(string file)
+        {
+            string path = Path.Combine(PackageRoot, file);
+            Assert.IsTrue(File.Exists(path), "The migrated tab's file is where the list says: " + path);
+            var violations = Violations(File.ReadAllText(path), file);
+            Assert.IsEmpty(violations, file + " left the shared layer:\n" + string.Join("\n", violations));
+        }
+
+        [Test]
+        public void APendingExceptionIsStillNeeded()
+        {
+            foreach (var (file, pattern, until) in Pending)
+            {
+                string source = File.ReadAllText(Path.Combine(PackageRoot, file));
+                Assert.IsTrue(Regex.IsMatch(source, pattern), $"{file} no longer needs its exception ({until}): remove it from Pending");
+                Assert.Contains(file, Migrated);
+            }
+        }
+
+        [Test]
+        public void TheRulesCatchWhatTheyName()
+        {
+            Assert.AreEqual(1, Violations("var c = new Color(1f, 0f, 0f);").Count);
+            Assert.AreEqual(1, Violations("GUI.backgroundColor = tint;").Count);
+            Assert.AreEqual(1, Violations("GUI.contentColor = colour;").Count);
+            Assert.AreEqual(1, Violations("GUILayout.Button(label, GUILayout.Height(30));").Count);
+            Assert.AreEqual(1, Violations("GUILayout.Label(text, GUILayout.MaxWidth(200f));").Count);
+            Assert.AreEqual(1, Violations("EditorGUILayout.HelpBox(text, MessageType.Info);").Count);
+            Assert.AreEqual(1, Violations("EditorUtility.DisplayProgressBar(title, info, 0.5f);").Count);
+            Assert.AreEqual(1, Violations("static class UiFields").Count);
+
+            Assert.IsEmpty(Violations("// GUI.backgroundColor = tint; was here before"));
+            Assert.IsEmpty(Violations("GUILayout.Label(text, GUILayout.Width(UiTheme.LabelWidth));"));
+            Assert.IsEmpty(Violations("GUILayout.Label(text, GUILayout.Width(StateColumn));"));
+            Assert.IsEmpty(Violations("Handles.color = VisibilityPalette.Of(r.state);"));
+            Assert.IsEmpty(Violations("var previous = GUI.contentColor;"));
+        }
+    }
+}

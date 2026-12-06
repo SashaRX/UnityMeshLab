@@ -78,6 +78,10 @@ namespace SashaRX.UnityMeshLab
         float resizeStartX, resizeStartWidth;
         Vector2 rightSideScroll;
         Vector2 toolTabsScroll;
+        // The tab and the row width the tab row was last scrolled for: a change of either brings the active tab into view.
+        int shownTab = -1;
+        float shownTabsWidth = -1f;
+        static readonly GUIContent AllTabsLabel = new GUIContent("", "All tabs: the window is too narrow to show every one in the row.");
         int _cachedLodCount;
         int _cachedRendererCount;
         int cachedLodRendererKey;
@@ -625,33 +629,9 @@ namespace SashaRX.UnityMeshLab
                 SwitchTool(tools.FindIndex(t => !(t is IUvToolDebugOnly)));
             float brandWidth = position.width >= 1100 ? 220 : 0;
             float controlsWidth = 154 + brandWidth;
-            float tabsWidth = Mathf.Max(0, position.width - controlsWidth);
-            float contentWidth = 0;
-            foreach (var tool in tools)
-                if (debug || !(tool is IUvToolDebugOnly)) contentWidth += Mathf.Max(80, EditorStyles.toolbarButton.CalcSize(new GUIContent(tool.ToolName)).x);
-            toolTabsScroll = GUI.BeginScrollView(new Rect(0, 0, tabsWidth, height), toolTabsScroll,
-                new Rect(0, 0, contentWidth, height), false, false, GUIStyle.none, GUIStyle.none);
-            float x = 0;
-            for (int i = 0; i < tools.Count; i++)
-            {
-                if (!debug && tools[i] is IUvToolDebugOnly) continue;
-                var bg = GUI.backgroundColor;
-                bool selected = i == activeToolIndex;
-                Color accent = UiTheme.TabAccent(tools[i].ToolId);
-                float tint = EditorGUIUtility.isProSkin ? (selected ? .7f : .35f) : (selected ? .4f : .2f);
-                GUI.backgroundColor = bg * Color.Lerp(Color.white, accent, tint);
-                float width = Mathf.Max(80, EditorStyles.toolbarButton.CalcSize(new GUIContent(tools[i].ToolName)).x);
-                if (GUI.Button(new Rect(x, 0, width, height), tools[i].ToolName, EditorStyles.toolbarButton))
-                {
-                    if (i != activeToolIndex)
-                        SwitchTool(i);
-                }
-                GUI.backgroundColor = bg;
-                if (selected) EditorGUI.DrawRect(new Rect(x + 1, height - 2, width - 2, 2), accent);
-                x += width;
-            }
-            GUI.EndScrollView();
-            x = tabsWidth;
+            float rowWidth = Mathf.Max(0, position.width - controlsWidth);
+            DrawTabRow(rowWidth, height, debug);
+            float x = rowWidth;
             if (brandWidth > 0) {
                 GUI.Label(new Rect(x, 0, brandWidth, height), BuildWindowBrandText(), EditorStyles.miniLabel);
                 x += brandWidth;
@@ -663,6 +643,86 @@ namespace SashaRX.UnityMeshLab
             GUI.Label(new Rect(x + 62, 0, 24, height), "Log:", EditorStyles.miniLabel);
             var lvl = (UvtLog.Level)EditorGUI.EnumPopup(new Rect(x + 86, 0, 64, height), UvtLog.Current, EditorStyles.toolbarPopup);
             if (lvl != UvtLog.Current) UvtLog.Current = lvl;
+        }
+
+        // The tabs, in a row that scrolls when the window is too narrow for every one: the wheel over it moves it (either
+        // axis), the active tab is brought into view when it or the row's width changes, and a menu at the row's end
+        // lists every tab.
+        void DrawTabRow(float rowWidth, float height, bool debug)
+        {
+            float contentWidth = MeasureTabs(debug, out float activeStart, out float activeWidth);
+            bool overflows = HubTabBar.Overflows(contentWidth, rowWidth);
+            float tabsWidth = overflows ? Mathf.Max(0, rowWidth - HubTabBar.MenuWidth) : rowWidth;
+            if (shownTab != activeToolIndex || !Mathf.Approximately(shownTabsWidth, tabsWidth))
+            {
+                toolTabsScroll.x = HubTabBar.Reveal(toolTabsScroll.x, activeStart, activeWidth, contentWidth, tabsWidth);
+                shownTab = activeToolIndex;
+                shownTabsWidth = tabsWidth;
+            }
+            var e = Event.current;
+            if (overflows && e.type == EventType.ScrollWheel && new Rect(0, 0, tabsWidth, height).Contains(e.mousePosition))
+            {
+                toolTabsScroll.x = HubTabBar.Wheel(toolTabsScroll.x, e.delta, contentWidth, tabsWidth);
+                e.Use();
+                Repaint();
+            }
+            toolTabsScroll.x = HubTabBar.Clamp(toolTabsScroll.x, contentWidth, tabsWidth);
+            toolTabsScroll = GUI.BeginScrollView(new Rect(0, 0, tabsWidth, height), toolTabsScroll,
+                new Rect(0, 0, contentWidth, height), false, false, GUIStyle.none, GUIStyle.none);
+            float x = 0;
+            for (int i = 0; i < tools.Count; i++)
+            {
+                if (!debug && tools[i] is IUvToolDebugOnly) continue;
+                float width = TabWidth(tools[i]);
+                DrawTab(i, new Rect(x, 0, width, height));
+                x += width;
+            }
+            GUI.EndScrollView();
+            if (overflows) DrawTabMenu(new Rect(tabsWidth, 0, HubTabBar.MenuWidth, height), debug);
+        }
+
+        // The width of every tab shown, and where the active one stands among them.
+        float MeasureTabs(bool debug, out float activeStart, out float activeWidth)
+        {
+            float contentWidth = 0;
+            activeStart = activeWidth = 0;
+            for (int i = 0; i < tools.Count; i++)
+            {
+                if (!debug && tools[i] is IUvToolDebugOnly) continue;
+                float width = TabWidth(tools[i]);
+                if (i == activeToolIndex) { activeStart = contentWidth; activeWidth = width; }
+                contentWidth += width;
+            }
+            return contentWidth;
+        }
+
+        void DrawTab(int index, Rect rect)
+        {
+            var bg = GUI.backgroundColor;
+            bool selected = index == activeToolIndex;
+            Color accent = UiTheme.TabAccent(tools[index].ToolId);
+            float tint = EditorGUIUtility.isProSkin ? (selected ? .7f : .35f) : (selected ? .4f : .2f);
+            GUI.backgroundColor = bg * Color.Lerp(Color.white, accent, tint);
+            if (GUI.Button(rect, tools[index].ToolName, EditorStyles.toolbarButton) && index != activeToolIndex)
+                SwitchTool(index);
+            GUI.backgroundColor = bg;
+            if (selected) EditorGUI.DrawRect(new Rect(rect.x + 1, rect.yMax - 2, rect.width - 2, 2), accent);
+        }
+
+        static float TabWidth(IUvTool tool) => Mathf.Max(80, EditorStyles.toolbarButton.CalcSize(new GUIContent(tool.ToolName)).x);
+
+        // Every tab by name, the active one ticked: what the row cannot show is one click away.
+        void DrawTabMenu(Rect rect, bool debug)
+        {
+            if (!EditorGUI.DropdownButton(rect, AllTabsLabel, FocusType.Passive, EditorStyles.toolbarDropDown)) return;
+            var menu = new GenericMenu();
+            for (int i = 0; i < tools.Count; i++)
+            {
+                if (!debug && tools[i] is IUvToolDebugOnly) continue;
+                int index = i;
+                menu.AddItem(new GUIContent(tools[i].ToolName), i == activeToolIndex, () => SwitchTool(index));
+            }
+            menu.DropDown(rect);
         }
 
         // ════════════════════════════════════════════════════════════

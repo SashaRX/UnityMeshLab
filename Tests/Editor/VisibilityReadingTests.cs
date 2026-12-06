@@ -1,0 +1,142 @@
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // The read of the open scenes as the Visibility tab's job runs it (VisibilityScene.Reading): an object a step, the
+    // editor live between two. The walking is given, so no NavMesh is needed.
+    public sealed class VisibilityReadingTests
+    {
+        const int FixtureLayer = 31;
+        const int Cubes = 4;
+        static readonly Vector3 Origin = new Vector3(-2400f, 50f, 900f);
+        readonly List<GameObject> cubes = new List<GameObject>();
+
+        [SetUp]
+        public void CreateCubes()
+        {
+            // In the test runner's own scene; only this layer is read.
+            for (int i = 0; i < Cubes; i++)
+            {
+                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cube.name = "Reading fixture " + i;
+                cube.layer = FixtureLayer;
+                cube.transform.position = Origin + new Vector3(3f * i, .5f, 0f);
+                cubes.Add(cube);
+            }
+        }
+
+        [TearDown]
+        public void DestroyCubes()
+        {
+            foreach (var cube in cubes)
+                if (cube != null) Object.DestroyImmediate(cube);
+            cubes.Clear();
+        }
+
+        static VisibilitySettings Settings() => new VisibilitySettings { layers = 1 << FixtureLayer, terrainOccludes = false };
+
+        // A floor under the cubes, as the tab's preview hands a walking to a run.
+        static VisibilityWalking Floor(VisibilitySettings settings) => new VisibilityWalking
+        {
+            vertices = new[]
+            {
+                Origin + new Vector3(-2f, 0f, -4f), Origin + new Vector3(12f, 0f, -4f),
+                Origin + new Vector3(12f, 0f, 4f), Origin + new Vector3(-2f, 0f, 4f),
+            },
+            indices = new[] { 0, 2, 1, 0, 3, 2 },
+            key = VisibilityWalking.Key(settings),
+        };
+
+        static List<float> Steps(IEnumerator<float> objects)
+        {
+            var shares = new List<float>();
+            using (objects)
+                while (objects.MoveNext()) shares.Add(objects.Current);
+            return shares;
+        }
+
+        [Test]
+        public void TheReadInStepsGivesWhatTheWholeReadGives()
+        {
+            var settings = Settings();
+            var whole = VisibilityScene.Capture(settings, Floor(settings), out string error);
+            Assert.IsNotNull(whole, error);
+            Assert.AreEqual(Cubes, whole.targets.Count);
+            Assert.IsNotEmpty(whole.ground);
+
+            var reading = new VisibilityScene.Reading(settings, Floor(settings));
+            var shares = Steps(reading.Objects());
+            Assert.AreEqual(Cubes, shares.Count, "An object a step");
+            Assert.That(shares, Is.Ordered);
+            Assert.AreEqual(1f, shares[shares.Count - 1], 1e-6f);
+            Assert.IsNull(reading.Scene, "No scene before the places are laid out");
+            reading.Walking();
+            reading.Places();
+
+            Assert.IsNull(reading.Error);
+            var stepped = reading.Scene;
+            Assert.IsNotNull(stepped);
+            CollectionAssert.AreEqual(whole.targets.Select(t => t.name), stepped.targets.Select(t => t.name));
+            CollectionAssert.AreEqual(whole.vertices, stepped.vertices);
+            CollectionAssert.AreEqual(whole.occluders, stepped.occluders);
+            CollectionAssert.AreEqual(whole.ground, stepped.ground);
+        }
+
+        [Test]
+        public void AnObjectDestroyedBetweenTwoStepsIsLeftOut()
+        {
+            var settings = Settings();
+            var reading = new VisibilityScene.Reading(settings, Floor(settings));
+            using (var objects = reading.Objects())
+            {
+                Assert.IsTrue(objects.MoveNext());
+                // What the user may do while the read waits for its next frame.
+                Object.DestroyImmediate(cubes[2]);
+                Object.DestroyImmediate(cubes[3].GetComponent<MeshRenderer>());
+                bool more;
+                do more = objects.MoveNext();
+                while (more);
+            }
+            reading.Walking();
+            reading.Places();
+
+            Assert.IsNull(reading.Error);
+            Assert.IsNotNull(reading.Scene);
+            CollectionAssert.AreEquivalent(new[] { cubes[0].name, cubes[1].name }, reading.Scene.targets.Select(t => t.name));
+        }
+
+        [Test]
+        public void NothingToJudgeIsAnErrorAndNoPlacesAreLaidOut()
+        {
+            var settings = Settings();
+            settings.layers = 0;
+            var reading = new VisibilityScene.Reading(settings, Floor(settings));
+            Assert.IsEmpty(Steps(reading.Objects()));
+            Assert.IsNotNull(reading.Error);
+            string error = reading.Error;
+            reading.Walking();
+            reading.Places();
+            Assert.AreEqual(error, reading.Error);
+            Assert.IsNull(reading.Scene);
+        }
+
+        [Test]
+        public void AReadGivenUpHalfWayCanBeStartedAgain()
+        {
+            var settings = Settings();
+            var given = new VisibilityScene.Reading(settings, Floor(settings));
+            var objects = given.Objects();
+            Assert.IsTrue(objects.MoveNext());
+            // A cancelled job disposes the stage in flight.
+            objects.Dispose();
+            Assert.IsNull(given.Scene);
+
+            var again = VisibilityScene.Capture(settings, Floor(settings), out string error);
+            Assert.IsNotNull(again, error);
+            Assert.AreEqual(Cubes, again.targets.Count);
+        }
+    }
+}
