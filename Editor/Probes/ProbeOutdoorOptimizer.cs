@@ -971,11 +971,16 @@ namespace SashaRX.UnityMeshLab
             float bottom = lowest - _settings.MeasureHeight + _settings.LowHeight;
             float top = highest - _settings.MeasureHeight + _settings.HighHeight + _settings.EnvelopeMargin;
             var grid = EnvelopeGrid(ground, bottom, top);
-            return SelectEnvelope(grid, bottom, candidates);
+            return SelectEnvelope(grid, bottom, candidates, top);
         }
 
+        // A point of the shell's bottom that stands in the ground (the level's lowest place is lower than the ground at this
+        // side) rises to the first free height, in steps of EnvelopeLiftStep up to the top: left out, it left the places at
+        // that side outside the probes.
+        internal const float EnvelopeLiftStep = .5f;
+
         internal List<ProbeCandidate> SelectEnvelope(IEnumerable<(Vector3 point, bool corner, float distance)> grid,
-            float bottom, List<ProbeCandidate> candidates)
+            float bottom, List<ProbeCandidate> candidates, float top = float.NaN)
         {
             var existing = new SpatialSet(_rooms, _settings.DuplicateDistance, _cancel);
             foreach (var candidate in candidates)
@@ -1003,20 +1008,38 @@ namespace SashaRX.UnityMeshLab
                 float spacing = Mathf.Min(_settings.EnvelopeFarSpacing, _settings.EnvelopeSpacing + _settings.EnvelopeGrowth * distance);
                 if (!corner && Crowded(point, spacing))
                     continue;
-                if (existing.Near(point) || _surface != null && _surface.InExcluded(point) || _geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
+                var at = point;
+                if (_geometry != null && !_geometry.IsFree(at, _settings.MinClearance) && !(at.y <= bottom + 1f && Lift(ref at, top)))
+                    continue;
+                if (existing.Near(at) || _surface != null && _surface.InExcluded(at))
                     continue;
                 envelope.Add(new ProbeCandidate
                 {
-                    position = point, found = point, purpose = ProbeCandidatePurpose.OutdoorHigh, status = ProbeCandidateStatus.Accepted,
+                    position = at, found = point, purpose = ProbeCandidatePurpose.OutdoorHigh, status = ProbeCandidateStatus.Accepted,
                     reason = point.y > bottom + 1f ? EnvelopeReason + ", over the highest place" : EnvelopeReason + ", low at its side",
                 });
-                existing.Add(point);
-                if (!kept.TryGetValue(Cell(point), out var cellPoints))
-                    kept[Cell(point)] = cellPoints = new List<Vector3>();
-                cellPoints.Add(point);
+                existing.Add(at);
+                if (!kept.TryGetValue(Cell(at), out var cellPoints))
+                    kept[Cell(at)] = cellPoints = new List<Vector3>();
+                cellPoints.Add(at);
             }
             _cancel.ThrowIfCancellationRequested();
             return envelope;
+        }
+
+        private bool Lift(ref Vector3 point, float top)
+        {
+            for (float y = point.y + EnvelopeLiftStep; y <= top; y += EnvelopeLiftStep)
+            {
+                _cancel.ThrowIfCancellationRequested();
+                var lifted = new Vector3(point.x, y, point.z);
+                if (_geometry.IsFree(lifted, _settings.MinClearance))
+                {
+                    point = lifted;
+                    return true;
+                }
+            }
+            return false;
         }
 
         // The shell's grid: the top at every node, the bottom along the rim; each with whether it is a corner of the region and
