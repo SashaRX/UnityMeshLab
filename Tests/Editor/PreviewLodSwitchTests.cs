@@ -2026,6 +2026,58 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         /// <summary>
+        /// Without a LODGroup the meshes under a root are LOD0 sources of their own: Full Pipeline makes a
+        /// new UV2 for every one of them with no LODs to transfer it to, and the scene gets no LODGroup.
+        /// Collision objects stay out. Picking one of the set's objects, a mesh or a group, keeps the set
+        /// and its results.
+        /// </summary>
+        [Test]
+        public void FullPipelineWithoutLodGroupRepacksEveryMeshUnderTheRoot()
+        {
+            var root = new GameObject("Room"); owned.Add(root);
+            var wall = Lod(root.transform, "Wall", Quad("Wall", false));
+            var floor = Lod(root.transform, "Floor", Quad("Floor", false));
+            floor.transform.localPosition = new Vector3(3, 0, 0);
+            var shelf = new GameObject("Shelf"); shelf.transform.SetParent(root.transform, false);
+            var board = Lod(shelf.transform, "Shelf_Board", Quad("Shelf_Board", false));
+            Lod(root.transform, "Wall_COL", Quad("Wall_COL", false));
+
+            hub = ScriptableObject.CreateInstance<UvToolHub>();
+            Call(hub, "SelectToolById", "uv2_transfer");
+            var ctx = Get<UvToolContext>(hub, "ctx");
+            ctx.RefreshStandaloneHierarchy(root);
+            Call(hub, "OnPreviewChannelChanged", 1);
+            Call(hub, "CollectCanvasEntries");
+            CollectionAssert.AreEquivalent(new Renderer[] { wall, floor, board }, ctx.MeshEntries.Select(e => e.renderer).ToArray());
+            Assert.IsTrue(ctx.MeshEntries.All(e => e.lodIndex == 0));
+            Assert.IsTrue(ctx.StandaloneMesh); Assert.IsNull(ctx.LodGroup); Assert.AreEqual(1, ctx.LodCount);
+            Assert.AreSame(root, ctx.StandaloneRoot);
+
+            ctx.AtlasResolution = 64; ctx.InternalOversample = 1; ctx.RepackResolutionMode = ResolutionMode.Manual;
+            var completed = ((System.Threading.Tasks.Task<bool>)CallWorkflow("ExecFullPipelineCoreImpl", false)).GetAwaiter().GetResult();
+            Assert.IsTrue(completed);
+            Assert.IsTrue(ctx.HasRepack); Assert.IsFalse(ctx.HasTransfer);
+            foreach (var entry in ctx.MeshEntries)
+            {
+                Assert.IsNotNull(entry.repackedMesh, entry.renderer.name + " gets a new UV2");
+                var uv2 = entry.repackedMesh.uv2;
+                Assert.AreEqual(entry.repackedMesh.vertexCount, uv2.Length, entry.renderer.name);
+                Assert.IsTrue(uv2.All(p => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1), entry.renderer.name + ": UV2 inside the unit square");
+                Assert.Greater(XatlasRepack.ComputeUv2CoverageFraction(uv2, entry.repackedMesh.triangles), 0, entry.renderer.name);
+            }
+            Assert.IsNull(root.GetComponentInChildren<LODGroup>(true), "the scene gets no LODGroup");
+
+            foreach (var picked in new[] { board.gameObject, shelf })
+            {
+                UnityEditor.Selection.activeGameObject = picked;
+                Call(hub, "OnSelectionChange");
+                Assert.AreSame(root, ctx.StandaloneRoot, "picking " + picked.name + " keeps the set");
+                Assert.AreEqual(3, ctx.MeshEntries.Count);
+                Assert.IsTrue(ctx.MeshEntries.All(e => e.repackedMesh != null), "and its new UV2");
+            }
+        }
+
+        /// <summary>
         /// With the Repack stage off, Full Pipeline transfers the source LOD's own UV2 instead of
         /// skipping Transfer for want of a repacked atlas.
         /// </summary>

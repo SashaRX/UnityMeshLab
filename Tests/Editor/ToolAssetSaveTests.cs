@@ -292,6 +292,43 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ApplyWithoutLodGroupWritesEveryMeshOfTheModelAndKeepsIt(bool persistent)
+        {
+            PostprocessorDefineManager.SetEnabled(persistent);
+            var source = Source("NoLods", secondMesh: true);
+            Assert.IsNull(source.instance.GetComponentInChildren<LODGroup>());
+            var context = new UvToolContext();
+            context.RefreshStandaloneHierarchy(source.instance);
+            Assert.IsTrue(context.StandaloneMesh);
+            Assert.AreSame(source.instance, context.StandaloneRoot);
+            Assert.AreEqual(2, context.MeshEntries.Count);
+            var expected = new Dictionary<string, Vector2[]>();
+            float shift = 0f;
+            foreach (var entry in context.MeshEntries)
+            {
+                Assert.AreEqual(0, entry.lodIndex);
+                var packed = Object.Instantiate(entry.fbxMesh); owned.Add(packed);
+                var uv2 = new[] { new Vector2(.1f + shift, .1f), new Vector2(.4f + shift, .1f), new Vector2(.1f + shift, .4f) };
+                packed.uv2 = uv2; entry.repackedMesh = packed;
+                expected[entry.fbxMesh.name] = uv2;
+                shift += .5f;
+            }
+            context.HasRepack = true;
+            var bytes = File.ReadAllBytes(source.path);
+            context.Assets.ApplyUv2Public();
+            CollectionAssert.AreEqual(bytes, File.ReadAllBytes(source.path), "Apply does not change the FBX document.");
+            Assert.IsTrue(context.StandaloneMesh, "The model stays in Mesh Lab after Apply.");
+            Assert.AreSame(source.instance, context.StandaloneRoot);
+            Assert.AreEqual(2, context.MeshEntries.Count);
+            foreach (var entry in context.MeshEntries)
+            {
+                CollectionAssert.AreEqual(expected[entry.fbxMesh.name], entry.fbxMesh.uv2);
+                Assert.AreSame(entry.fbxMesh, entry.meshFilter.sharedMesh);
+            }
+        }
+
         [TestCase("geometry")] [TestCase("face order")] [TestCase("winding")]
         [TestCase("uv channel")] [TestCase("corrupt JSON")] [TestCase("surface identity")]
         [TestCase("face count")] [TestCase("valid")] [TestCase("vertex order")]
