@@ -795,8 +795,9 @@ namespace SashaRX.UnityMeshLab
 
         void OnSelectionChanged() => RequestRepaint?.Invoke();
 
-        // The result of the selected object, or of the nearest parent that is one, while it is listed; null when it is none
-        // or the list leaves it out (a parent's result does not stand for a child the list leaves out).
+        // The result of the selected object, or of the nearest parent that is one and holds a renderer at or under the
+        // selection (a LOD of a LODGroup), while it is listed; null otherwise. A parent's result does not stand for a child
+        // the list leaves out, nor for one the run did not judge.
         VisibilityResult SelectedResult()
         {
             if (results == null) return null;
@@ -805,8 +806,20 @@ namespace SashaRX.UnityMeshLab
             if (listDirty) RebuildList();
             if (byObject == null) byObject = ByObject(results);
             for (var t = go.transform; t != null; t = t.parent)
-                if (byObject.TryGetValue(t.gameObject, out var own)) return ListedOf(own);
+            {
+                if (!byObject.TryGetValue(t.gameObject, out var own)) continue;
+                return t == go.transform || Holds(own, go.transform) ? ListedOf(own) : null;
+            }
             return null;
+        }
+
+        // Whether one of the results turns off a renderer at or under the object.
+        static bool Holds(List<VisibilityResult> own, Transform under)
+        {
+            foreach (var r in own)
+                foreach (var renderer in r.target.renderers)
+                    if (renderer != null && renderer.transform.IsChildOf(under)) return true;
+            return false;
         }
 
         static Dictionary<GameObject, List<VisibilityResult>> ByObject(List<VisibilityResult> all)
