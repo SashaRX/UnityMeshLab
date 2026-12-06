@@ -49,7 +49,7 @@ foreach ($visFile in @('VisibilityAnalysisTests.cs', 'VisibilityGpuVerificationT
     }
 }
 $visExpectedCases = [ordered]@{
-    'SashaRX.UnityMeshLab.Tests.VisibilityAnalysisTests' = 17
+    'SashaRX.UnityMeshLab.Tests.VisibilityAnalysisTests' = 20
     'SashaRX.UnityMeshLab.Tests.VisibilityGpuVerificationTests' = 15
     'SashaRX.UnityMeshLab.Tests.VisibilityTurnOffTests' = 5
 }

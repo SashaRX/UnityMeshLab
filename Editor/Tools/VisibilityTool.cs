@@ -545,7 +545,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 state.maxNearest = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Seen from within, m",
                     "Only objects an eye saw from at most this far (the nearest that saw them). 0: any; never seen objects pass."), state.maxNearest));
-                state.underGroundOnly = EditorGUILayout.Toggle(new GUIContent("Under the ground only", "Never seen objects with a place over them."), state.underGroundOnly);
+                state.underGroundOnly = EditorGUILayout.Toggle(new GUIContent("Under the ground only", "Never seen objects with a place over them and no floor of a lower storey beneath (sunk under the ground)."), state.underGroundOnly);
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     GUILayout.FlexibleSpace();

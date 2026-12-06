@@ -239,6 +239,36 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ObjectOnALowerStoreyIsNotUnderTheGround()
+        {
+            // A cabinet on the ground floor of a two-storey building: the floor at 0 and the storey above at 3 m share the grid
+            // column next to it (the NavMesh leaves no place under the cabinet itself).
+            var cabinet = new Bounds(new Vector3(.5f, 1f, 0f), new Vector3(1f, 2f, 1f));
+            var ground = new[] { new Vector3(-.75f, 0f, 0f), new Vector3(-.75f, 3.2f, 0f), new Vector3(.75f, 3.2f, 0f) };
+
+            Assert.IsFalse(VisibilityAnalysis.Under(cabinet, ground, 1.5f));
+        }
+
+        [Test]
+        public void ObjectSunkUnderASlopeIsUnderTheGround()
+        {
+            // A rock buried in a hillside: the places downhill are lower than its top, but no place has another over it.
+            var rock = new Bounds(new Vector3(0f, -.5f, 0f), new Vector3(1f, 1f, 1f));
+            var ground = new[] { new Vector3(-.75f, .5f, 0f), new Vector3(.75f, -.6f, 0f), new Vector3(2f, -1.4f, 0f) };
+
+            Assert.IsTrue(VisibilityAnalysis.Under(rock, ground, 1.5f));
+        }
+
+        [Test]
+        public void ObjectWithNoPlaceOverItIsNotUnderTheGround()
+        {
+            var box = new Bounds(new Vector3(0f, .5f, 0f), Vector3.one);
+            var ground = new[] { new Vector3(-.75f, 0f, 0f), new Vector3(.75f, 0f, 0f) };
+
+            Assert.IsFalse(VisibilityAnalysis.Under(box, ground, 1.5f));
+        }
+
+        [Test]
         public void EyeIsLoweredUnderALowCeiling()
         {
             var vertices = new List<Vector3>();
