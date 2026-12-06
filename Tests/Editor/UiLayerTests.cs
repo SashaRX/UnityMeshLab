@@ -217,6 +217,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 }
             Assert.AreEqual(3, UiFlow.RowsIn(0, 2, 5));
             Assert.AreEqual(2, UiFlow.RowsIn(1, 2, 5));
+            Assert.AreEqual(2, UiFlow.RowsIn(1, 4, 6), "Six rows in four columns: two, two, one, one");
+            Assert.AreEqual(1, UiFlow.RowsIn(2, 4, 6));
 
             // A column of the flow is wider than the default settings column: its wide fields take the room.
             float pane = 2.5f * UiTheme.SettingsWidth;

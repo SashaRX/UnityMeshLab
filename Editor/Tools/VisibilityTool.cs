@@ -709,7 +709,9 @@ namespace SashaRX.UnityMeshLab
 
         void DrawFilterFields(string set)
         {
-            // In as many columns as the pane holds: the box is as wide as the pane, with none of it left empty.
+            // In as many columns as the pane holds, Clear the last of them: the box is as wide as the pane, with none of
+            // it left empty.
+            bool clear = false;
             UiFlow.Fields(UiColumns.ResultWidth - UiTheme.SettingsChrome,
                 () => UiFields.Range("Seen, %", "The share of the object's points an eye saw: from, to.", ref state.minSeen, ref state.maxSeen, 0f, 100f),
                 () => state.minTriangles = Mathf.Max(0, UiFields.Int("Triangles at least", "0: any.", state.minTriangles)),
@@ -721,10 +723,10 @@ namespace SashaRX.UnityMeshLab
                 () => state.maxNearest = Mathf.Max(0f, UiFields.Float("Seen from within, m",
                     "Only objects an eye saw from at most this far (the nearest that saw them). 0: any; never seen objects pass.", state.maxNearest)),
                 () => state.underGroundOnly = UiFields.Check("Under the ground only",
-                    "Never seen objects with a place over them and no floor of a lower storey beneath (sunk under the ground).", state.underGroundOnly));
-            if (!UiActions.Row("Clear", "Every object of the listed states passes again.", UiTheme.DefaultsWidth, UiRole.Neutral,
-                    set == null ? "No filter is set." : null))
-                return;
+                    "Never seen objects with a place over them and no floor of a lower storey beneath (sunk under the ground).", state.underGroundOnly),
+                () => clear = UiActions.Row("Clear", "Every object of the listed states passes again.", UiTheme.DefaultsWidth, UiRole.Neutral,
+                    set == null ? "No filter is set." : null));
+            if (!clear) return;
             state.minSeen = 0f;
             state.maxSeen = 100f;
             state.minSize = 0f;
