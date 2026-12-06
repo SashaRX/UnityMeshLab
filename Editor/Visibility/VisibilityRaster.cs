@@ -1,7 +1,7 @@
 // VisibilityRaster.cs — the views from the eyes rendered on the GPU, as occlusion-culling bakers do: each eye draws the six
 // faces of a cube around it, every blocking triangle in the colour of the object it belongs to (VisibilityId.shader), and
-// a compute kernel (VisibilityMark.compute) sets a bit for each object a view shows. The analysis then needs no ray for an
-// object no view shows, and casts the rays of the others only to eyes that showed them. Main thread only: the tab advances
+// a compute kernel (VisibilityMark.compute) sets a bit for each object a view shows. The analysis uses those eyes first,
+// then verifies all remaining eyes before calling an object hidden. Main thread only: the tab advances
 // it a slice at a time from the editor's update while the worker waits for its answer (VisibilitySeen).
 
 using System;

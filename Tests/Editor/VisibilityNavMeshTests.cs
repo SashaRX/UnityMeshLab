@@ -15,7 +15,6 @@ using Object = UnityEngine.Object;
 namespace SashaRX.UnityMeshLab.Tests
 {
     // Native NavMesh builds and actual additive scenes: none of these tests substitutes a walkability predicate.
-    [NonParallelizable]
     public sealed class VisibilityNavMeshTests
     {
         const int FixtureLayer = 31;

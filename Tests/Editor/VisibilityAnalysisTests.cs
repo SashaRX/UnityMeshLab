@@ -86,6 +86,137 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(VisibilityState.Visible, Run(scene, new VisibilitySettings { backFaces = true })[0].state);
         }
 
+        // A large panel behind a wall and, as part of the same object, a corner of it 5 cm a side in front of the wall: its
+        // area is too small for the object's points, and a rendered view (faked here) showed it from the eye.
+        private static VisibilityScene SliverScene(bool withCorner)
+        {
+            var vertices = new List<Vector3>();
+            var occluders = new List<int>();
+            var wall = Quad(vertices, new Vector3(0, 1.7f, 10), Vector3.back, 20f);
+            var panel = Quad(vertices, new Vector3(0, 1.7f, 15), Vector3.back, 5f);
+            var corner = Quad(vertices, new Vector3(3, 1.7f, 5), Vector3.back, .025f);
+            occluders.AddRange(wall);
+            occluders.AddRange(panel);
+            var own = new List<int>(panel);
+            if (withCorner)
+            {
+                occluders.AddRange(corner);
+                own.AddRange(corner);
+            }
+            var scene = new VisibilityScene
+            {
+                vertices = vertices.ToArray(), occluders = occluders.ToArray(), ground = new[] { Vector3.zero }, spacingUsed = 3f,
+            };
+            var target = Target("panel", own.ToArray(), new Vector3(0, 1.7f, 15), 5f);
+            target.bounds.Encapsulate(new Vector3(3, 1.7f, 5));
+            scene.targets.Add(target);
+            return scene;
+        }
+
+        private static VisibilitySeen ShownFromTheEye(Vector3[] eyes, CancellationToken cancel) =>
+            new VisibilitySeen { eyes = new[] { new[] { 0 } }, pixelAngle = Mathf.PI * .5f / 256f };
+
+        [Test]
+        public void SliverOfALargeObjectAViewShowedIsNotNeverSeen()
+        {
+            var settings = new VisibilitySettings { crouchEyeHeight = 0f, jumpHeight = 0f };
+            var result = VisibilityAnalysis.Run(SliverScene(true), settings, new VisibilityProgress(), CancellationToken.None, ShownFromTheEye)[0];
+
+            // The object's own points all fell on the panel behind the wall.
+            Assert.AreEqual(0, result.seen);
+            Assert.AreEqual(VisibilityState.MostlyHidden, result.state);
+            Assert.Greater(result.nearestSeen, 0f);
+        }
+
+        [Test]
+        public void ObjectAViewShowedThatNoFaceReachesStaysHidden()
+        {
+            var settings = new VisibilitySettings { crouchEyeHeight = 0f, jumpHeight = 0f };
+            var result = VisibilityAnalysis.Run(SliverScene(false), settings, new VisibilityProgress(), CancellationToken.None, ShownFromTheEye)[0];
+
+            Assert.AreEqual(VisibilityState.Hidden, result.state);
+            Assert.AreEqual(-1f, result.nearestSeen);
+        }
+
+        [Test]
+        public void FacePointsPastTheLimitComeFromTheFacesNearestTheEyes()
+        {
+            var vertices = new List<Vector3>();
+            var far = Quad(vertices, new Vector3(0, 0, 50), Vector3.back, 1f);
+            var near = Quad(vertices, new Vector3(0, 0, 5), Vector3.back, 1f);
+            var triangles = new List<int>(far);
+            triangles.AddRange(near);
+
+            var (points, normals) = VisibilityAnalysis.FacePoints(triangles.ToArray(), vertices.ToArray(), 2, new[] { Vector3.zero }, new[] { 0 });
+
+            Assert.AreEqual(8, points.Length);
+            Assert.AreEqual(points.Length, normals.Length);
+            foreach (var p in points) Assert.AreEqual(5f, p.z, 1e-4f);
+        }
+
+        [Test]
+        public void FacePointsSkipFacesWithoutArea()
+        {
+            var vertices = new[] { Vector3.zero, Vector3.right, Vector3.right * 2f, Vector3.up };
+            var (points, _) = VisibilityAnalysis.FacePoints(new[] { 0, 1, 2, 0, 3, 1 }, vertices, 10, new[] { Vector3.back }, new[] { 0 });
+
+            Assert.AreEqual(4, points.Length);
+        }
+
+        [Test]
+        public void ReleasedSceneKeepsTargetsAndPlaces()
+        {
+            var scene = WallScene(true);
+
+            scene.ReleaseGeometry();
+
+            Assert.AreEqual(0, scene.vertices.Length);
+            Assert.AreEqual(0, scene.occluders.Length);
+            Assert.AreEqual(2, scene.targets.Count);
+            Assert.AreEqual(0, scene.targets[0].triangles.Length);
+            Assert.AreEqual(2, scene.targets[0].triangleCount);
+            Assert.AreEqual(1, scene.ground.Length);
+        }
+
+        [Test]
+        public void SkinnedRendererIsReadInItsBonesCurrentPose()
+        {
+            var root = new GameObject("visibility skin");
+            var bone = new GameObject("bone");
+            bone.transform.SetParent(root.transform, false);
+            var mesh = new Mesh { name = "visibility skin" };
+            Mesh baked = null;
+            try
+            {
+                mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up };
+                mesh.triangles = new[] { 0, 1, 2 };
+                mesh.bindposes = new[] { Matrix4x4.identity };
+                var weight = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+                mesh.boneWeights = new[] { weight, weight, weight };
+                var skin = root.AddComponent<SkinnedMeshRenderer>();
+                skin.sharedMesh = mesh;
+                skin.bones = new[] { bone.transform };
+                skin.rootBone = root.transform;
+                // Read once in the bind pose, then the bone moves: the next read follows it.
+                VisibilityScene.ReadRenderer(skin, ref baked);
+                bone.transform.localPosition = new Vector3(0f, 5f, 0f);
+
+                var (local, submeshes) = VisibilityScene.ReadRenderer(skin, ref baked);
+
+                Assert.AreEqual(3, local.Length);
+                Assert.AreEqual(1, submeshes.Length);
+                CollectionAssert.AreEqual(new[] { 0, 1, 2 }, submeshes[0]);
+                for (int i = 0; i < local.Length; i++)
+                    Assert.That(Vector3.Distance(mesh.vertices[i] + new Vector3(0f, 5f, 0f), local[i]), Is.LessThan(1e-3f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+                if (baked != null) Object.DestroyImmediate(baked);
+            }
+        }
+
         [Test]
         public void ObjectSunkUnderTheFloorIsHiddenUnderTheGround()
         {
