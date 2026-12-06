@@ -128,6 +128,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void DrawingTheLayerFieldDoesNotChangeTheMask()
+        {
+            int[] layers = { 0, 4, 9 };
+            int withUnnamed = 1 | (1 << 7);
+            Assert.AreEqual(withUnnamed, UiFields.EditedMask(withUnnamed, UiFields.CompactMask(withUnnamed, layers), layers),
+                "An untouched popup leaves a layer without a name in the mask");
+            Assert.AreEqual(~0, UiFields.EditedMask(~0, UiFields.CompactMask(~0, layers), layers),
+                "An untouched popup leaves Everything as it is");
+
+            Assert.AreEqual((1 << 4) | (1 << 7), UiFields.EditedMask(withUnnamed, 0b010, layers),
+                "A change sets the named layers and keeps the unnamed ones");
+            Assert.AreEqual(0, UiFields.EditedMask(withUnnamed, 0, layers), "Nothing is no layer at all");
+            Assert.AreEqual(~0, UiFields.EditedMask(withUnnamed, -1, layers), "Everything is every layer");
+        }
+
+        [Test]
         public void AFoldIsKeptBetweenSessions()
         {
             string prefs = UiFolds.PrefsKey(FoldKey);

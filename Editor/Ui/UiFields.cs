@@ -198,13 +198,27 @@ namespace SashaRX.UnityMeshLab
             return mask;
         }
 
+        /// <summary>
+        /// The layer mask after the popup answered <paramref name="compact"/>: the mask itself
+        /// while the popup changed nothing, so drawing the field never rewrites a setting;
+        /// after a change the layers without a name stay as they were, unless the answer is
+        /// Nothing or Everything.
+        /// </summary>
+        internal static int EditedMask(int mask, int compact, int[] layers)
+        {
+            if (compact == CompactMask(mask, layers)) return mask;
+            if (compact == 0 || compact == -1) return ExpandMask(compact, layers);
+            int named = ExpandMask(CompactMask(~0, layers), layers);
+            return (mask & ~named) | ExpandMask(compact, layers);
+        }
+
         static int LayerMaskField(int mask)
         {
             var names = UnityEditorInternal.InternalEditorUtility.layers;
             var layers = new int[names.Length];
             for (int i = 0; i < names.Length; i++) layers[i] = LayerMask.NameToLayer(names[i]);
             int compact = EditorGUILayout.MaskField(CompactMask(mask, layers), names, GUILayout.Width(UiTheme.FieldWidth));
-            return ExpandMask(compact, layers);
+            return EditedMask(mask, compact, layers);
         }
     }
 }
