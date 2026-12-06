@@ -165,41 +165,49 @@ namespace SashaRX.UnityMeshLab
             // A view showed a pixel of it that no point of it reached: a sliver may show.
             if (result.seen == 0 && shown && Sliver(target, scene.vertices, eyes, shownFrom, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest, from))
                 result.state = VisibilityState.MostlyHidden;
+            // The places that saw it: the eyes its rays reached and, confirmed by a line of sight, those whose views showed it
+            // (the views' own list: an object with glass keeps it, though its rays took every eye).
             if (result.state != VisibilityState.Hidden)
-            {
-                (Vector3[] points, Vector3[] normals)? fronts = null;
-                if (!settings.backFaces) fronts = (points, normals);
-                result.seenFrom = SeenFrom(from, shown, shownFrom, eyes, target.bounds, maxDistance, fronts);
-            }
+                result.seenFrom = SeenFrom(Confirm(seen?.eyes[index], from, (points, normals), eyes, settings, bvh, ref rays));
             Interlocked.Add(ref progress.rays, rays);
             if (nearest < float.MaxValue) result.nearestSeen = nearest;
             if (unshown && result.seen == 0) Interlocked.Increment(ref progress.byRender);
             return result;
         }
 
-        // The eyes that saw an object: those its lines of sight reached, and, when shown, those whose rendered views showed it
-        // (shownFrom) within the view distance of its bounds, in ascending order. The views draw back faces too: unless back
-        // faces count (fronts given), a view's eye counts only in front of one of the object's points (a panel's eyes behind
-        // it do not).
-        internal static int[] SeenFrom(HashSet<int> reached, bool shown, int[] shownFrom, Vector3[] eyes, Bounds bounds, float maxDistance,
-            (Vector3[] points, Vector3[] normals)? fronts)
+        // Adds to reached the eyes of the rendered views (null: none) that a line of sight from one of the object's points
+        // reaches, as the analysis counts one: within the view distance, in front of its face unless back faces count. A
+        // view's pixel alone is not enough: the views draw back faces, and a view's corner reaches past the view distance.
+        internal static HashSet<int> Confirm(int[] rendered, HashSet<int> reached, (Vector3[] points, Vector3[] normals) samples,
+            Vector3[] eyes, VisibilitySettings settings, TriangleBvh bvh, ref long rays)
         {
-            var all = new HashSet<int>(reached);
-            if (shown && shownFrom != null)
-                foreach (int e in shownFrom)
-                    if (Mathf.Sqrt(bounds.SqrDistance(eyes[e])) <= maxDistance && (fronts == null || InFront(eyes[e], fronts.Value)))
-                        all.Add(e);
-            var sorted = new int[all.Count];
-            all.CopyTo(sorted);
-            Array.Sort(sorted);
-            return sorted;
+            if (rendered == null) return reached;
+            foreach (int e in rendered)
+                if (!reached.Contains(e) && Reaches(e, samples, eyes, settings, bvh, ref rays)) reached.Add(e);
+            return reached;
         }
 
-        static bool InFront(Vector3 eye, (Vector3[] points, Vector3[] normals) fronts)
+        // Whether a line of sight from one of the points reaches the eye.
+        internal static bool Reaches(int eye, (Vector3[] points, Vector3[] normals) samples, Vector3[] eyes, VisibilitySettings settings,
+            TriangleBvh bvh, ref long rays)
         {
-            for (int i = 0; i < fronts.points.Length; i++)
-                if (Vector3.Dot(fronts.normals[i], eye - fronts.points[i]) > 0f) return true;
+            float maxDistance = settings.maxDistance > 0f ? settings.maxDistance : float.MaxValue;
+            var only = new[] { eye };
+            float nearest = float.MaxValue;
+            for (int s = 0; s < samples.points.Length; s++)
+                if (Sees(samples.points[s], samples.normals[s], eyes, only, maxDistance, settings.backFaces, bvh, CancellationToken.None,
+                    ref rays, ref nearest, null))
+                    return true;
             return false;
+        }
+
+        // The eyes in ascending order.
+        internal static int[] SeenFrom(HashSet<int> eyes)
+        {
+            var sorted = new int[eyes.Count];
+            eyes.CopyTo(sorted);
+            Array.Sort(sorted);
+            return sorted;
         }
 
         // Faces of an object a view showed that are tried for a sliver, the nearest to the eyes that showed it first.

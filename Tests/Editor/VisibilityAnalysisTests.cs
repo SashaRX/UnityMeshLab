@@ -97,32 +97,62 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(results[1].seenFrom);
         }
 
-        [Test]
-        public void SeenFromJoinsRaysAndViewsInReach()
+        // A panel facing -z at z = 5, eyes at 1.7 m over three places: in front, in front off to the side, behind.
+        private static VisibilityScene PanelWithPlacesAround(out int[] panel)
         {
-            var eyes = new[] { Vector3.zero, new Vector3(5, 0, 0), new Vector3(500, 0, 0), new Vector3(2, 0, 0) };
-            var bounds = new Bounds(Vector3.zero, Vector3.one);
+            var vertices = new List<Vector3>();
+            panel = Quad(vertices, new Vector3(0, 1.7f, 5), Vector3.back, .5f);
+            var scene = new VisibilityScene
+            {
+                vertices = vertices.ToArray(), occluders = (int[])panel.Clone(), spacingUsed = 3f,
+                ground = new[] { Vector3.zero, new Vector3(3, 0, 0), new Vector3(0, 0, 10) },
+            };
+            scene.targets.Add(Target("panel", panel, new Vector3(0, 1.7f, 5), .5f));
+            return scene;
+        }
 
-            var both = VisibilityAnalysis.SeenFrom(new HashSet<int> { 3 }, true, new[] { 2, 1, 3 }, eyes, bounds, 100f, null);
-            var raysOnly = VisibilityAnalysis.SeenFrom(new HashSet<int> { 3 }, false, new[] { 1 }, eyes, bounds, 100f, null);
+        private static VisibilitySeen AllViewsShowIt(Vector3[] eyes) =>
+            new VisibilitySeen { eyes = new[] { new[] { 0, 1, 2 } }, pixelAngle = .001f };
 
-            CollectionAssert.AreEqual(new[] { 1, 3 }, both);
-            CollectionAssert.AreEqual(new[] { 3 }, raysOnly);
+        [Test]
+        public void ViewsThatShowedAnObjectCountOnlyWithALineOfSightToItsFront()
+        {
+            var scene = PanelWithPlacesAround(out _);
+            var settings = new VisibilitySettings { crouchEyeHeight = 0f, jumpHeight = 0f };
+
+            var result = VisibilityAnalysis.Run(scene, settings, new VisibilityProgress(), CancellationToken.None,
+                (eyes, cancel) => AllViewsShowIt(eyes))[0];
+
+            // The view from behind drew the panel's back: not a place that saw it.
+            CollectionAssert.AreEqual(new[] { 0, 1 }, result.seenFrom);
         }
 
         [Test]
-        public void ViewsBehindAPanelDoNotSeeItUnlessBackFacesCount()
+        public void ObjectWithGlassKeepsThePlacesItsViewsShowed()
         {
-            // A panel facing -z; a view in front of it and one behind showed it (the views draw back faces).
-            var eyes = new[] { new Vector3(0, 0, -5), new Vector3(0, 0, 5) };
-            var bounds = new Bounds(Vector3.zero, new Vector3(1, 1, .01f));
-            var fronts = (new[] { Vector3.zero }, new[] { Vector3.back });
+            var scene = PanelWithPlacesAround(out _);
+            scene.targets[0].seeThrough = true;
+            var settings = new VisibilitySettings { crouchEyeHeight = 0f, jumpHeight = 0f };
 
-            var frontOnly = VisibilityAnalysis.SeenFrom(new HashSet<int>(), true, new[] { 0, 1 }, eyes, bounds, 100f, fronts);
-            var backsCount = VisibilityAnalysis.SeenFrom(new HashSet<int>(), true, new[] { 0, 1 }, eyes, bounds, 100f, null);
+            var result = VisibilityAnalysis.Run(scene, settings, new VisibilityProgress(), CancellationToken.None,
+                (eyes, cancel) => AllViewsShowIt(eyes))[0];
 
-            CollectionAssert.AreEqual(new[] { 0 }, frontOnly);
-            CollectionAssert.AreEqual(new[] { 0, 1 }, backsCount);
+            CollectionAssert.AreEqual(new[] { 0, 1 }, result.seenFrom);
+        }
+
+        [Test]
+        public void ViewPastTheViewDistanceDoesNotReachTheObject()
+        {
+            var vertices = new List<Vector3>();
+            var panel = Quad(vertices, new Vector3(0, 1.7f, 5), Vector3.back, .5f);
+            var bvh = new TriangleBvh(vertices.ToArray(), panel);
+            var eyes = new[] { new Vector3(0, 1.7f, 0), new Vector3(0, 1.7f, -50) };
+            var samples = (new[] { new Vector3(0, 1.7f, 5) }, new[] { Vector3.back });
+            var settings = new VisibilitySettings { maxDistance = 20f };
+            long rays = 0;
+
+            Assert.IsTrue(VisibilityAnalysis.Reaches(0, samples, eyes, settings, bvh, ref rays));
+            Assert.IsFalse(VisibilityAnalysis.Reaches(1, samples, eyes, settings, bvh, ref rays));
         }
 
         [Test]
