@@ -1642,7 +1642,50 @@ namespace SashaRX.UnityMeshLab
         static bool RecoverWithoutArap(UvShell shell, int[] tris, Vector3[] positions, float[] uvFlat,
             System.Threading.CancellationToken token)
             => RecoverBoundaryBevel(shell, tris, positions, uvFlat, token)
-               || ProjectCollapsedShell(shell, tris, positions, uvFlat);
+               || ProjectCollapsedShell(shell, tris, positions, uvFlat)
+               || ProjectFlatShell(shell, tris, positions, uvFlat);
+
+        /// <summary>The stretch a projected face may take (a face 75° off the plane): the recovery limit.</summary>
+        const double FlatProjectionStretch = 4;
+
+        /// <summary>
+        /// Gives a shell with faces collapsed in UV0 (to a line or a point) among faces that are not
+        /// the projection of its vertices onto its principal plane, when ARAP and the bevel recovery
+        /// could not unwrap it and too much of it has UV area for <see cref="ProjectCollapsedShell"/>.
+        /// The density pass scales a shell as one, by the edges it has (<see cref="TexelDensityNormalizer"/>):
+        /// the collapsed faces take no texel, and the healthy edges stop the shell's growth, so a
+        /// wall half collapsed in UV0 stayed 200 times under the density (Univer_Interior_Core:
+        /// three collapsed pieces sewn into one shell; a strip 58 times longer in UV0 than wide).
+        /// Taken only when the shell is flat enough that no face stretches past the recovery limit,
+        /// no face overlaps another more than before and none is left collapsed.
+        /// </summary>
+        internal static bool ProjectFlatShell(UvShell shell, int[] tris, Vector3[] positions, float[] uvFlat)
+        {
+            if (shell?.faceIndices == null || shell.vertexIndices == null || shell.vertexIndices.Count < 3) return false;
+            var vertices = shell.vertexIndices.Where(v => (uint)v < (uint)positions.Length && (uint)(v * 2 + 1) < (uint)uvFlat.Length).ToList();
+            if (vertices.Count != shell.vertexIndices.Count) return false;
+            var original = vertices.ToDictionary(v => v, v => new Vector2(uvFlat[v * 2], uvFlat[v * 2 + 1]));
+            var before = TransferCandidateQuality.Measure(shell, tris, positions, original);
+            if (!(before.worstAnisotropy > BevelUvRecovery.CollapsedAnisotropy)) return false;
+            PrincipalPlane(vertices, positions, out double[] centre, out Vector3 axisU, out Vector3 axisV);
+            if (axisU == Vector3.zero || axisV == Vector3.zero) return false;
+            var projected = new Dictionary<int, Vector2>(vertices.Count);
+            foreach (int v in vertices)
+            {
+                var p = positions[v];
+                double dx = p.x - centre[0], dy = p.y - centre[1], dz = p.z - centre[2];
+                projected[v] = new Vector2((float)(dx * axisU.x + dy * axisU.y + dz * axisU.z),
+                    (float)(dx * axisV.x + dy * axisV.y + dz * axisV.z));
+            }
+            var after = TransferCandidateQuality.Measure(shell, tris, positions, projected);
+            if (!after.overlapScanComplete || after.invalidFaces > before.invalidFaces || after.overlapPairs > before.overlapPairs
+                || after.overlapArea > before.overlapArea * 1.001 + 1e-14 || !(after.worstAnisotropy <= FlatProjectionStretch)) return false;
+            foreach (var pair in projected)
+            { uvFlat[pair.Key * 2] = pair.Value.x; uvFlat[pair.Key * 2 + 1] = pair.Value.y; }
+            UvtLog.Verbose(UvtLog.Category.Repack,
+                $"[Repack] Shell with collapsed faces ({shell.faceIndices.Count} faces) projected onto its plane: worst stretch {before.worstAnisotropy:G3} → {after.worstAnisotropy:G3}");
+            return true;
+        }
 
         /// <summary>
         /// Gives a shell whose UV0 is collapsed (to a point or a line: no UV area while its faces
