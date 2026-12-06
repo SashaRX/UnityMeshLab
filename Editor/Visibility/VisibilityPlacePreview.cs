@@ -16,6 +16,9 @@ namespace SashaRX.UnityMeshLab
     {
         // Seconds a walking setting stays unchanged before the walking is read for it (typing a door word, a height).
         const double Settle = .5;
+        // Seconds a place setting stays unchanged before the places are laid out again; a layout under way for older
+        // settings is cancelled.
+        const double LayoutSettle = .2;
 
         // The walking read last, and its places for the place settings of LayoutKey.
         public VisibilityWalking Walking { get; private set; }
@@ -30,8 +33,8 @@ namespace SashaRX.UnityMeshLab
         public bool Busy => placing != null;
 
         int walkStamp;
-        string layoutKey, failedWalkKey, pendingWalkKey;
-        double settleAt;
+        string layoutKey, failedWalkKey, pendingWalkKey, pendingLayoutKey;
+        double settleAt, layoutAt;
         Task<VisibilityPlaces.Layout> placing;
         string placingKey;
         CancellationTokenSource placingCancel;
@@ -56,10 +59,29 @@ namespace SashaRX.UnityMeshLab
                 Read(settings, walkKey);
                 changed = true;
             }
-            if (Walking == null) return changed;
-            string key = LayoutKey(settings);
-            if (key != layoutKey && placing == null) Lay(settings, key);
+            if (Walking != null) Relay(settings);
             return changed;
+        }
+
+        // Lays the places out again once the place settings have settled, cancelling a layout made for older ones.
+        void Relay(VisibilitySettings settings)
+        {
+            string key = LayoutKey(settings);
+            if (key == layoutKey || (placing != null && key == placingKey)) return;
+            double now = EditorApplication.timeSinceStartup;
+            if (key != pendingLayoutKey)
+            {
+                pendingLayoutKey = key;
+                layoutAt = now + LayoutSettle;
+                return;
+            }
+            if (now < layoutAt) return;
+            if (placing != null)
+            {
+                placingCancel?.Cancel();
+                return;
+            }
+            Lay(settings, key);
         }
 
         /// <summary>The walking a run with these settings can take instead of reading it again (null: read it).</summary>
@@ -81,7 +103,7 @@ namespace SashaRX.UnityMeshLab
             Outdated = false;
             Walking = null;
             Error = null;
-            failedWalkKey = pendingWalkKey = null;
+            failedWalkKey = pendingWalkKey = pendingLayoutKey = null;
             layoutKey = null;
         }
 
