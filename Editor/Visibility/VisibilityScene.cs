@@ -238,7 +238,11 @@ namespace SashaRX.UnityMeshLab
                 Error = error;
             }
 
-            /// <summary>The places on the walking: pure data, safe on a worker. Throws when cancelled.</summary>
+            /// <summary>
+            /// The places on the walking's NavMesh (VisibilityPlaces), the fine grid under them and the notes into the scene;
+            /// the spacing is widened while there are more than the settings allow. Pure data, no Unity object is read: safe
+            /// on a worker. Throws when cancelled.
+            /// </summary>
             internal void Places(System.Threading.CancellationToken cancel = default)
             {
                 if (Error != null) return;
@@ -247,14 +251,25 @@ namespace SashaRX.UnityMeshLab
                     Error = "Where the player walks was not read.";
                     return;
                 }
-                scene.ground = Viewpoints(settings, scene, walking, cancel, out string error);
-                Error = error;
+                scene.notes.AddRange(walking.notes);
+                var layout = VisibilityPlaces.Place(walking.vertices, walking.indices, settings, cancel);
+                if (layout == null)
+                {
+                    Error = "The NavMesh is too large for the place limit even at a wide spacing.";
+                    return;
+                }
+                scene.spacingUsed = layout.spacing;
+                scene.floor = layout.floor;
+                scene.floorSpacing = layout.edgeSpacing;
+                if (layout.widened)
+                    scene.notes.Add($"The NavMesh gave more than {settings.maxViewpoints} places; spacing widened to {PlaceSpacing(layout)}.");
+                scene.ground = layout.places;
                 placed = scene.ground != null;
             }
-        }
 
-        // A terrain that is there to block the view (not destroyed since the objects were listed, on, with its data).
-        static bool TerrainBlocks(Terrain terrain) => terrain != null && terrain.enabled && terrain.terrainData != null;
+            // A terrain that is there to block the view (not destroyed since the objects were listed, on, with its data).
+            static bool TerrainBlocks(Terrain terrain) => terrain != null && terrain.enabled && terrain.terrainData != null;
+        }
 
         // What the capture skipped or took as see-through, as notes.
         static void AddNotes(VisibilityScene scene, List<string> unreadable, Reader reader)
@@ -920,27 +935,6 @@ namespace SashaRX.UnityMeshLab
                 for (int x = x0; x < x1; x++)
                     if (!solid[z, x]) return true;
             return false;
-        }
-
-        // Places on the walking's NavMesh (VisibilityPlaces), the fine grid under them and the notes into the scene; the
-        // spacing is widened while there are more than the settings allow. No Unity object is read.
-        static Vector3[] Viewpoints(VisibilitySettings settings, VisibilityScene scene, VisibilityWalking walking,
-            System.Threading.CancellationToken cancel, out string error)
-        {
-            scene.notes.AddRange(walking.notes);
-            var layout = VisibilityPlaces.Place(walking.vertices, walking.indices, settings, cancel);
-            if (layout == null)
-            {
-                error = "The NavMesh is too large for the place limit even at a wide spacing.";
-                return null;
-            }
-            error = null;
-            scene.spacingUsed = layout.spacing;
-            scene.floor = layout.floor;
-            scene.floorSpacing = layout.edgeSpacing;
-            if (layout.widened)
-                scene.notes.Add($"The NavMesh gave more than {settings.maxViewpoints} places; spacing widened to {PlaceSpacing(layout)}.");
-            return layout.places;
         }
 
         internal static string PlaceSpacing(VisibilityPlaces.Layout layout) =>
