@@ -151,7 +151,8 @@ namespace SashaRX.UnityMeshLab
             {
                 using (ProbeMeshReader.Session())
                 {
-                    foreach (var listed in ListObjects(settings, out var terrains))
+                    var objects = ListObjects(settings, out var terrains);
+                    foreach (var listed in objects)
                     {
                         var go = listed.gameObject;
                         var target = new VisibilityTarget { name = go.name, path = PathOf(go.transform), gameObject = go, renderers = listed.all };
