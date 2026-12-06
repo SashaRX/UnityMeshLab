@@ -88,6 +88,9 @@ namespace SashaRX.UnityMeshLab
         public List<VisibilityTarget> targets = new List<VisibilityTarget>();
         // Where the player stands (on the NavMesh); the eyes are above.
         public Vector3[] ground = Array.Empty<Vector3>();
+        // The eyes of the run over the places (standing, crouching, jumping): a result's seenFrom indexes them. Kept by
+        // ReleaseGeometry.
+        public Vector3[] eyes = Array.Empty<Vector3>();
         public float spacingUsed;
         public readonly List<string> notes = new List<string>();
 

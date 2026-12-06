@@ -64,6 +64,53 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ResultKeepsThePlacesThatSawIt()
+        {
+            // One place in front of the panel, one behind the wall: only the first saw it.
+            var vertices = new List<Vector3>();
+            var panel = Quad(vertices, new Vector3(0, 1.7f, 5), Vector3.back, .5f);
+            var wall = Quad(vertices, new Vector3(0, 1.7f, 10), Vector3.back, 20f);
+            var occluders = new List<int>(panel);
+            occluders.AddRange(wall);
+            var scene = new VisibilityScene
+            {
+                vertices = vertices.ToArray(), occluders = occluders.ToArray(), spacingUsed = 3f,
+                ground = new[] { Vector3.zero, new Vector3(0, 0, 20) },
+            };
+            scene.targets.Add(Target("panel", panel, new Vector3(0, 1.7f, 5), .5f));
+            var settings = new VisibilitySettings { crouchEyeHeight = 0f, jumpHeight = 0f, backFaces = true };
+
+            var result = Run(scene, settings)[0];
+
+            Assert.AreEqual(2, scene.eyes.Length);
+            CollectionAssert.AreEqual(new[] { 0 }, result.seenFrom);
+            Assert.AreEqual(0f, scene.eyes[0].x, 1e-4f);
+            Assert.AreEqual(0f, scene.eyes[0].z, 1e-4f);
+        }
+
+        [Test]
+        public void HiddenObjectKeepsNoPlaces()
+        {
+            var results = Run(WallScene(true), new VisibilitySettings());
+
+            Assert.IsNotEmpty(results[0].seenFrom);
+            Assert.IsEmpty(results[1].seenFrom);
+        }
+
+        [Test]
+        public void SeenFromJoinsRaysAndViewsInReach()
+        {
+            var eyes = new[] { Vector3.zero, new Vector3(5, 0, 0), new Vector3(500, 0, 0), new Vector3(2, 0, 0) };
+            var bounds = new Bounds(Vector3.zero, Vector3.one);
+
+            var both = VisibilityAnalysis.SeenFrom(new HashSet<int> { 3 }, true, new[] { 2, 1, 3 }, eyes, bounds, 100f);
+            var raysOnly = VisibilityAnalysis.SeenFrom(new HashSet<int> { 3 }, false, new[] { 1 }, eyes, bounds, 100f);
+
+            CollectionAssert.AreEqual(new[] { 1, 3 }, both);
+            CollectionAssert.AreEqual(new[] { 3 }, raysOnly);
+        }
+
+        [Test]
         public void ObjectIsSeenOnceTheWallIsGone()
         {
             var results = Run(WallScene(false), new VisibilitySettings());

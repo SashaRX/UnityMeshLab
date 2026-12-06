@@ -22,6 +22,10 @@ namespace SashaRX.UnityMeshLab
         public bool underGround;
         // The nearest eye that saw a point of it, metres; -1 when none did.
         public float nearestSeen = -1f;
+        // The eyes (indices into the scene's eyes) a line of sight from one of its points reached, and, rendered on the GPU,
+        // those whose views showed it (up to VisibilityRaster.EyesKept of them, spread over all); empty when nothing saw it.
+        // Every eye a point reached is not tried: a point stops at the first, so the list is the eyes found, not all.
+        public int[] seenFrom = Array.Empty<int>();
         public float Share => samples == 0 ? 0f : seen / (float)samples;
     }
 
@@ -56,6 +60,7 @@ namespace SashaRX.UnityMeshLab
 
             progress.stage = "Placing the eyes";
             var eyes = Eyes(scene.ground, settings, bvh, cancel);
+            scene.eyes = eyes;
 
             VisibilitySeen seen = null;
             if (render != null && eyes.Length > 0)
@@ -146,23 +151,40 @@ namespace SashaRX.UnityMeshLab
             if (target.seeThrough) shownFrom = null;
             long rays = 0;
             float nearest = float.MaxValue;
-            result.seen = Cast(points, normals, eyes, shownFrom, centre, radius, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest);
+            var from = new HashSet<int>();
+            result.seen = Cast(points, normals, eyes, shownFrom, centre, radius, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest, from);
             // Both the nearest-eye prefix and the rendered-eye reservoir are incomplete. When neither reaches a sample,
             // continue with the other eyes without casting any of the prefix's rays twice. Positive results keep their
             // sampled share; a Hidden result has the same eye coverage as rays alone.
             bool shown = seen != null && !unshown && shownFrom != null;
             if (result.seen == 0 && shownFrom != null && shownFrom.Length < eyes.Length)
                 result.seen = Cast(points, normals, eyes, null, centre, radius, maxDistance, settings.backFaces, bvh, cancel,
-                    ref rays, ref nearest, shownFrom);
+                    ref rays, ref nearest, from, shownFrom);
             result.state = result.seen == 0 ? VisibilityState.Hidden
                 : result.Share < settings.mostlyHiddenShare ? VisibilityState.MostlyHidden : VisibilityState.Visible;
             // A view showed a pixel of it that no point of it reached: a sliver may show.
-            if (result.seen == 0 && shown && Sliver(target, scene.vertices, eyes, shownFrom, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest))
+            if (result.seen == 0 && shown && Sliver(target, scene.vertices, eyes, shownFrom, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest, from))
                 result.state = VisibilityState.MostlyHidden;
+            if (result.state != VisibilityState.Hidden)
+                result.seenFrom = SeenFrom(from, shown, shownFrom, eyes, target.bounds, maxDistance);
             Interlocked.Add(ref progress.rays, rays);
             if (nearest < float.MaxValue) result.nearestSeen = nearest;
             if (unshown && result.seen == 0) Interlocked.Increment(ref progress.byRender);
             return result;
+        }
+
+        // The eyes that saw an object: those its lines of sight reached, and, when shown, those whose rendered views showed it
+        // (shownFrom) within the view distance of its bounds, in ascending order.
+        internal static int[] SeenFrom(HashSet<int> reached, bool shown, int[] shownFrom, Vector3[] eyes, Bounds bounds, float maxDistance)
+        {
+            var all = new HashSet<int>(reached);
+            if (shown && shownFrom != null)
+                foreach (int e in shownFrom)
+                    if (Mathf.Sqrt(bounds.SqrDistance(eyes[e])) <= maxDistance) all.Add(e);
+            var sorted = new int[all.Count];
+            all.CopyTo(sorted);
+            Array.Sort(sorted);
+            return sorted;
         }
 
         // Faces of an object a view showed that are tried for a sliver, the nearest to the eyes that showed it first.
@@ -174,7 +196,7 @@ namespace SashaRX.UnityMeshLab
         // corner of a large object out of the ground, its points all on the buried rest) are tried from the eyes that showed
         // it, and only a front reached counts. A wrong "never seen" turns off what the player sees.
         static bool Sliver(VisibilityTarget target, Vector3[] vertices, Vector3[] eyes, int[] shownFrom, float maxDistance, bool backFaces,
-            TriangleBvh bvh, CancellationToken cancel, ref long rays, ref float nearest)
+            TriangleBvh bvh, CancellationToken cancel, ref long rays, ref float nearest, HashSet<int> from)
         {
             if (backFaces) return InReach(target.bounds, eyes, shownFrom, maxDistance);
             var sorted = Nearest(eyes, shownFrom, target.bounds.center, target.bounds.extents.magnitude, maxDistance, cancel, null);
@@ -183,7 +205,7 @@ namespace SashaRX.UnityMeshLab
             for (int s = 0; s < points.Length; s++)
             {
                 if ((s & 7) == 0) cancel.ThrowIfCancellationRequested();
-                if (Sees(points[s], normals[s], eyes, sorted, maxDistance, false, bvh, cancel, ref rays, ref nearest)) return true;
+                if (Sees(points[s], normals[s], eyes, sorted, maxDistance, false, bvh, cancel, ref rays, ref nearest, from)) return true;
             }
             return false;
         }
@@ -239,14 +261,14 @@ namespace SashaRX.UnityMeshLab
         // How many points reach one of the eyes (all of them when which is null), the nearest first; the nearest sight kept.
         // except contains eyes already tried for every sample by a pass that saw nothing.
         static int Cast(Vector3[] points, Vector3[] normals, Vector3[] eyes, int[] which, Vector3 centre, float radius, float maxDistance,
-            bool backFaces, TriangleBvh bvh, CancellationToken cancel, ref long rays, ref float nearest, int[] except = null)
+            bool backFaces, TriangleBvh bvh, CancellationToken cancel, ref long rays, ref float nearest, HashSet<int> from, int[] except = null)
         {
             var sorted = Nearest(eyes, which, centre, radius, maxDistance, cancel, except);
             int seen = 0;
             for (int s = 0; s < points.Length; s++)
             {
                 if ((s & 7) == 0) cancel.ThrowIfCancellationRequested();
-                if (Sees(points[s], normals[s], eyes, sorted, maxDistance, backFaces, bvh, cancel, ref rays, ref nearest)) seen++;
+                if (Sees(points[s], normals[s], eyes, sorted, maxDistance, backFaces, bvh, cancel, ref rays, ref nearest, from)) seen++;
             }
             return seen;
         }
@@ -275,9 +297,10 @@ namespace SashaRX.UnityMeshLab
             return sorted;
         }
 
-        // Whether a straight line from the point reaches one of the eyes, in front of its face unless back faces count.
+        // Whether a straight line from the point reaches one of the eyes, in front of its face unless back faces count; the eye
+        // it reached goes into from.
         static bool Sees(Vector3 p, Vector3 n, Vector3[] eyes, int[] sorted, float maxDistance, bool backFaces, TriangleBvh bvh,
-            CancellationToken cancel, ref long rays, ref float nearest)
+            CancellationToken cancel, ref long rays, ref float nearest, HashSet<int> from)
         {
             for (int i = 0; i < sorted.Length; i++)
             {
@@ -295,6 +318,7 @@ namespace SashaRX.UnityMeshLab
                 rays++;
                 if (bvh.Occluded(start, ray / reach, reach)) continue;
                 nearest = Mathf.Min(nearest, length);
+                from?.Add(e);
                 return true;
             }
             return false;
