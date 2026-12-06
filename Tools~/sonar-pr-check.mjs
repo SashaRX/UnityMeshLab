@@ -64,6 +64,26 @@ export function isAdvisory(finding) {
   return ADVISORY_RULES.has(finding.rule);
 }
 
+function fixLimit(max) {
+  if ((typeof max !== 'number' && typeof max !== 'string')
+    || (typeof max === 'string' && max.trim() === '')
+    || !Number.isInteger(Number(max))) {
+    throw new Error('The autofix batch limit must be an integer.');
+  }
+  return Math.max(1, Math.min(12, Number(max)));
+}
+
+// Shared by the scanner and the autofix consumer. An advisory-only PR has no fix
+// batch, even though all of its findings remain in findings.json and summary.md.
+// The separate, explicitly requested backlog cleanup may include advisory rules.
+export function selectFixFindings(findings, { mode = 'pr', max = 12 } = {}) {
+  if (mode !== 'pr' && mode !== 'backlog') {
+    throw new Error(`Unknown autofix mode: ${mode}`);
+  }
+  const limit = fixLimit(max);
+  return (mode === 'pr' ? findings.filter((f) => !isAdvisory(f)) : findings).slice(0, limit);
+}
+
 const IMPACT_RANK = { BLOCKER: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
 const LEGACY_RANK = { BLOCKER: 0, CRITICAL: 1, MAJOR: 2, MINOR: 3, INFO: 4 };
 
@@ -646,12 +666,18 @@ function writeStepSummary(markdown) {
   }
 }
 
-function writeBundle(outDir, meta, all, selected, prompt, summary) {
+// Derive both fixer inputs from the same JSON selection contract. Persist the
+// limit so a consumer can rebuild them if a text file is missing or empty.
+export function writeBundle(outDir, meta, all, summary) {
+  const max = fixLimit(meta.max ?? (meta.mode === 'backlog' ? 5 : 12));
+  const selected = selectFixFindings(all, { mode: meta.mode, max });
+  const prompt = buildFixPrompt(selected, { mode: meta.mode, prNumber: meta.pr });
   mkdirSync(outDir, { recursive: true });
-  writeFileSync(join(outDir, 'findings.json'), JSON.stringify({ meta, findings: all }, null, 2) + '\n');
+  writeFileSync(join(outDir, 'findings.json'), JSON.stringify({ meta: { ...meta, max }, findings: all }, null, 2) + '\n');
   writeFileSync(join(outDir, 'prompt.md'), prompt);
   writeFileSync(join(outDir, 'selected.txt'), findingList(selected));
   writeFileSync(join(outDir, 'summary.md'), summary);
+  return selected;
 }
 
 async function cmdWait(opts) {
@@ -662,7 +688,7 @@ async function cmdWait(opts) {
 }
 
 async function cmdPrFindings(opts) {
-  const max = Math.max(1, Math.min(12, Number(opts.max ?? 12)));
+  const max = fixLimit(opts.max ?? 12);
   const head = opts.head ?? 'HEAD';
   const changed = parseUnifiedDiff(git(['diff', '--unified=0', '--no-color', '--no-ext-diff', '-M', opts.base, head]));
   const files = knownFiles();
@@ -673,8 +699,7 @@ async function cmdPrFindings(opts) {
     issues.push(...found);
   }
   const findings = selectNewFindings(issues, changed, files);
-  const gating = findings.filter((f) => !f.advisory);
-  const selected = gating.slice(0, max);
+  const gating = findings.filter((f) => !isAdvisory(f));
   const summary = summaryMarkdown(findings, {
     title: 'Sonar PR Check (self-hosted SonarQube)',
     note: `Issues of the throwaway PR project (${opts.project.join(', ')}) on lines this PR adds or modifies; `
@@ -682,8 +707,8 @@ async function cmdPrFindings(opts) {
       + '❌ = security / reliability / BLOCKER-HIGH maintainability, ℹ️ = advisory rule '
       + `(${[...ADVISORY_RULES].map((r) => r.split(':')[1]).join(', ')}: reported, not gating).`,
   });
-  const meta = { mode: 'pr', pr: Number(opts.pr ?? 0), base: git(['rev-parse', opts.base]).trim(), head: git(['rev-parse', head]).trim(), projects: opts.project };
-  writeBundle(opts['out-dir'], meta, findings, selected, buildFixPrompt(selected, { mode: 'pr', prNumber: opts.pr }), summary);
+  const meta = { mode: 'pr', pr: Number(opts.pr ?? 0), base: git(['rev-parse', opts.base]).trim(), head: git(['rev-parse', head]).trim(), projects: opts.project, max };
+  writeBundle(opts['out-dir'], meta, findings, summary);
   for (const line of annotationLines(findings)) {
     console.log(line);
   }
@@ -697,17 +722,17 @@ async function cmdPrFindings(opts) {
 }
 
 async function cmdBacklog(opts) {
-  const max = Math.max(1, Math.min(12, Number(opts.max ?? 5)));
+  const max = fixLimit(opts.max ?? 5);
   const files = knownFiles();
   const issues = [];
   for (const project of opts.project) {
     issues.push(...await fetchOpenIssues(project));
   }
   const findings = sortFindings(issues.map((i) => normalizeIssue(i, files)).filter((f) => f.resolved));
-  const selected = findings.slice(0, max);
+  const selected = selectFixFindings(findings, { mode: 'backlog', max });
   const summary = summaryMarkdown(selected, { title: `Sonar backlog batch (${opts.project.join(', ')})`, note: `${findings.length} open issue(s) in total.` });
-  const meta = { mode: 'backlog', projects: opts.project, head: git(['rev-parse', 'HEAD']).trim() };
-  writeBundle(opts['out-dir'], meta, findings, selected, buildFixPrompt(selected, { mode: 'backlog' }), summary);
+  const meta = { mode: 'backlog', projects: opts.project, head: git(['rev-parse', 'HEAD']).trim(), max };
+  writeBundle(opts['out-dir'], meta, findings, summary);
   writeStepSummary(summary);
   setOutputs({ count: selected.length, has_findings: selected.length > 0 ? 'true' : 'false' });
 }
