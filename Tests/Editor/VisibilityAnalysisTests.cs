@@ -260,6 +260,17 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void BuriedObjectAroundABasementFloorIsUnderTheGround()
+        {
+            // A buried foundation 1 to 6 m down with a basement inside its outline: the basement floor at -4 m shares the
+            // column of the ground at 0, but it lies inside the foundation's height, not under it.
+            var foundation = new Bounds(new Vector3(0f, -3.5f, 0f), new Vector3(4f, 5f, 4f));
+            var ground = new[] { new Vector3(0f, 0f, 0f), new Vector3(0f, -4f, 0f) };
+
+            Assert.IsTrue(VisibilityAnalysis.Under(foundation, ground, 1.5f));
+        }
+
+        [Test]
         public void ObjectWithNoPlaceOverItIsNotUnderTheGround()
         {
             var box = new Bounds(new Vector3(0f, .5f, 0f), Vector3.one);

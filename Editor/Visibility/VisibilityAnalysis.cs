@@ -427,9 +427,10 @@ namespace SashaRX.UnityMeshLab
 
         // Whether the object is under the ground: a place the player stands on is above it, within its outline on the ground
         // (widened by half the places' spacing, so a small object between two places is not missed), and none of those places
-        // is a floor under another floor of the same column with the object between them. An object hidden on a building's
+        // is a floor under another floor of the same column with the object standing over it. An object hidden on a building's
         // lower storey has its storey's floor below and the upper one above; one sunk under the ground, even on a slope (one
-        // place per column), has no floor beneath it.
+        // place per column), has no floor beneath it, and a floor inside its height (a large buried object around a basement)
+        // is not one it stands on.
         internal static bool Under(Bounds bounds, Vector3[] ground, float margin)
         {
             Vector3 min = bounds.min, max = bounds.max;
@@ -441,7 +442,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (g.x < min.x - margin || g.x > max.x + margin || g.z < min.z - margin || g.z > max.z + margin) continue;
                 if (g.y > max.y + AboveGap) above.Add(Column(g));
-                else if (g.y < max.y) below.Add(g);
+                else if (g.y < max.y && g.y <= min.y + FloorReach) below.Add(g);
             }
             if (above.Count == 0) return false;
             foreach (var floor in below)
@@ -451,6 +452,9 @@ namespace SashaRX.UnityMeshLab
 
         // How far over an object's top a place stands to be over it, metres.
         const float AboveGap = .05f;
+        // How far over an object's bottom a floor beneath it may lie (the NavMesh floats over the floor, an object sinks into
+        // it), metres.
+        const float FloorReach = .5f;
         // Places of one grid column (two floors of a building) share x and z exactly; a column is keyed to this, metres.
         const float SameColumn = 1e-3f;
 
