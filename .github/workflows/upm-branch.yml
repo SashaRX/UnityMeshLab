@@ -1,0 +1,124 @@
+name: UPM Branch
+
+# The `upm` branch is the package as a Unity project installs it: main's files
+# that a project compiles, imports or reads (Tools~/upm_package.sh), about a
+# fifth of the repository. Unity installs a git URL by a shallow clone of one
+# commit and copies its whole tree into Library/PackageCache, so installing main
+# downloads the documentation images, research data, tools, native sources and
+# tests too; `#upm` downloads only the package.
+#
+# Commits are appended to `upm`, never rewritten: a project's packages-lock.json
+# holds the commit it installed, and that commit has to stay reachable.
+#
+# A push to main is published, unless Auto Version Bump runs on it: that run
+# commits the new version, and its end starts this workflow again (workflow_run)
+# to publish main with that version. A tag v* gets its own tag upm/v* (a commit
+# beside the branch, so a release can be pinned as `#upm/v1.2.3`).
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_run:
+    workflows: ['Auto Version Bump']
+    types: [completed]
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Package contents
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      # Fails when a new top-level entry is neither shipped nor kept on main.
+      - name: Every top-level entry shipped or kept on main
+        run: bash "Tools~/upm_package.sh" > /dev/null
+
+  publish:
+    name: Publish to upm
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: upm-branch-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # A tag is published as it is; anything else publishes main as it is
+          # now (after a version bump, the bumped commit).
+          ref: ${{ github.ref_type == 'tag' && github.ref || 'main' }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Leave it to the version bump
+        id: gate
+        if: github.event_name == 'push' && github.ref_type != 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          # version-bump.yml runs on the same push when it touches Editor/,
+          # Plugins/ or Native~/ and its message has no "Bump version"; publishing
+          # now would ship the new code under the old version.
+          skip=false
+          case "$MESSAGE" in
+            *"Bump version"*) ;;
+            *)
+              if FILES=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${AFTER}" --jq '.files[].filename' 2>/dev/null) \
+                && grep -q -E '^(Editor|Plugins|Native~)/' <<< "$FILES"; then
+                skip=true
+              fi
+              ;;
+          esac
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          if [ "$skip" = true ]; then
+            echo "::notice::Auto Version Bump runs on this push; its end publishes main with the new version."
+          fi
+
+      - name: Commit the package to upm
+        if: steps.gate.outputs.skip != 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TREE=$(bash "Tools~/upm_package.sh")
+          VERSION=$(jq -r '.version' package.json)
+          SOURCE=$(git rev-parse HEAD)
+          REMOTE="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          export GIT_AUTHOR_NAME="github-actions[bot]" GIT_COMMITTER_NAME="github-actions[bot]"
+          export GIT_AUTHOR_EMAIL="github-actions[bot]@users.noreply.github.com" GIT_COMMITTER_EMAIL="github-actions[bot]@users.noreply.github.com"
+
+          PARENT=""
+          if git fetch -q --depth=1 "$REMOTE" refs/heads/upm 2>/dev/null; then
+            PARENT=$(git rev-parse FETCH_HEAD)
+          fi
+
+          if [ -n "$PARENT" ] && [ "$(git rev-parse "${PARENT}^{tree}")" = "$TREE" ]; then
+            COMMIT="$PARENT"
+            echo "upm already holds this package (${PARENT})."
+          else
+            COMMIT=$(git commit-tree "$TREE" ${PARENT:+-p "$PARENT"} \
+              -m "Mesh Lab ${VERSION}" \
+              -m "The package from ${SOURCE} (${REF_NAME}), built by Tools~/upm_package.sh.")
+          fi
+
+          if [ "$REF_TYPE" = tag ]; then
+            git push "$REMOTE" "${COMMIT}:refs/tags/upm/${REF_NAME}"
+            echo "### upm/${REF_NAME}: Mesh Lab ${VERSION} (${COMMIT})" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$COMMIT" != "$PARENT" ]; then
+            git push "$REMOTE" "${COMMIT}:refs/heads/upm"
+            echo "### upm: Mesh Lab ${VERSION} (${COMMIT}) from main ${SOURCE}" >> "$GITHUB_STEP_SUMMARY"
+          fi
