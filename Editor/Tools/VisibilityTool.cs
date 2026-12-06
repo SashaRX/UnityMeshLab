@@ -27,7 +27,9 @@ namespace SashaRX.UnityMeshLab
         sealed class State
         {
             public VisibilitySettings settings = new VisibilitySettings();
-            public bool showSettings = true, showHidden = true, showMostly = true, showVisible;
+            public bool showHidden = true, showMostly = true, showVisible;
+            // The settings' folds: what blocks the view, Fine-tuning.
+            public bool showBlockers, showTuning;
             public bool showInScene = true, showEyes;
             // The places that saw the selected object, marked in the Scene view.
             public bool showSeenFrom = true;
@@ -57,7 +59,8 @@ namespace SashaRX.UnityMeshLab
                 "and floors included, so hidden objects show from anywhere. A renderer turned off is not painted."),
         };
         static readonly GUIContent BoxesLabel = new GUIContent("Boxes", "A wire box in the state's colour around each listed object, drawn through walls.");
-        static readonly GUIContent PlacesLabel = new GUIContent("Places", "A line from each place on the NavMesh up to eye height: where the eyes stood.");
+        static readonly GUIContent PlacesLabel = new GUIContent("Places", "A line from each place on the NavMesh up to eye height: the places for the settings as they " +
+            "are, yellow where they are denser (at walls, corners, doorways, ledges), blue in the open.");
         static readonly GUIContent SeenFromLabel = new GUIContent("Who sees it", "Select a listed object (in the list or the Hierarchy): " +
             "the places whose eyes saw it are marked in the Scene view, with lines to it. A point stops at the first eye that sees it, " +
             "so these are the places found, not every one; with Render on the GPU, also those whose views showed it.");
@@ -70,6 +73,13 @@ namespace SashaRX.UnityMeshLab
         readonly Dictionary<SkinnedMeshRenderer, Mesh> paintPosed = new Dictionary<SkinnedMeshRenderer, Mesh>();
 
         readonly State state = MeshLabWindowPreferences.Load<State>(PreferencesSection);
+
+        // The places a run would take for the settings as they are, drawn while Places is on and no run is in flight.
+        readonly VisibilityPlacePreview preview = new VisibilityPlacePreview();
+        // The preview's lines as drawn (places at the edges, in the open) and what they were made from.
+        VisibilityPlaces.Layout drawnLayout;
+        float drawnEye = -1f;
+        Vector3[] edgeLines, openLines;
 
         // The run in flight.
         Task<List<VisibilityResult>> task;
@@ -129,6 +139,7 @@ namespace SashaRX.UnityMeshLab
             SelectionChanges(OnSelectionChanged, true);
             AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
             AssemblyReloadEvents.beforeAssemblyReload += DropPaint;
+            Updates(PreviewStep, true);
             SceneView.RepaintAll();
         }
 
@@ -140,6 +151,9 @@ namespace SashaRX.UnityMeshLab
             if (task != null) Cancel();
             SceneChanges(OnSceneChanged, false);
             SelectionChanges(OnSelectionChanged, false);
+            Updates(PreviewStep, false);
+            // The walking may change while the tab is away; it is read again when it comes back.
+            preview.Refresh();
             // Changes while the tab is away are not watched: a result kept over that is stale.
             if (results != null) stale = true;
             AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
@@ -167,7 +181,7 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 EditorUtility.DisplayProgressBar("Visibility", "Reading the open scenes", 0f);
-                scene = VisibilityScene.Capture(runSettings, out error);
+                scene = VisibilityScene.Capture(runSettings, preview.Current(runSettings), out error);
             }
             catch (Exception ex)
             {
@@ -269,8 +283,10 @@ namespace SashaRX.UnityMeshLab
 
         void OnSceneChanged(ref ObjectChangeEventStream stream)
         {
-            if (task == null && (results == null || stale)) return;
-            if (!VisibilityScene.Outdated(ref stream, ownToggles)) return;
+            bool watched = task != null || (results != null && !stale) || (preview.Walking != null && !preview.Outdated) || preview.Failed;
+            if (!watched || !VisibilityScene.Outdated(ref stream, ownToggles)) return;
+            preview.SceneChanged();
+            if (task == null && (results == null || stale)) { RequestRepaint?.Invoke(); return; }
             // The result shown goes stale either way; a run in flight gives a stale one too.
             if (results != null) stale = true;
             if (task != null) runStale = true;
@@ -364,6 +380,16 @@ namespace SashaRX.UnityMeshLab
             RequestRepaint?.Invoke();
         }
 
+        // The place preview, from the editor update while the tab is shown: it follows the settings while Places is on and no
+        // run is in flight.
+        void PreviewStep()
+        {
+            if (!active || !state.showEyes || task != null) return;
+            if (!preview.Step(state.settings)) return;
+            RequestRepaint?.Invoke();
+            SceneView.RepaintAll();
+        }
+
         // The editor's update and delayed calls are static: the tab joins and leaves them here, never twice.
         static void Updates(EditorApplication.CallbackFunction step, bool on)
         {
@@ -394,120 +420,377 @@ namespace SashaRX.UnityMeshLab
 
         // ── Window ──
 
+        // ── Layout: the settings in a column on the left, the result on the right; a narrow window stacks them. ──
+
+        const float SettingsWidth = 340f, StackBelowWidth = 760f, PaneGap = 6f;
+        static readonly Color CalculateColor = new Color(.35f, .75f, 1f);
+        const float CalculateHeight = 30f;
+        static readonly GUIContent AboutLabel = new GUIContent("Finds the objects the player never sees.  (?)",
+            "Eyes stand over the places the player walks (the NavMesh), and each object (a LODGroup or a renderer) is seen when a straight " +
+            "line from a point on its surface reaches an eye. Glass, transparent and cutout materials and open doors do not block the view " +
+            "by default, so a mistake leans to \"visible\". Nothing changes in the scene until you turn renderers off in the result (with Undo).");
+        Vector2 settingsScroll;
+
         public void OnDrawWindowContent()
         {
-            EditorGUILayout.HelpBox(
-                "Finds the objects the player never sees: eyes stand over the baked NavMesh, and each object (a LODGroup or a renderer) " +
-                "is seen when a straight line from a point on its surface reaches an eye. Glass, transparent and cutout materials and open doors " +
-                "do not block the view by default, so a mistake leans to \"visible\". Nothing changes in the scene until you turn renderers off below (with Undo).",
-                MessageType.None);
-            DrawSettings();
+            if (EditorGUIUtility.currentViewWidth < StackBelowWidth)
+            {
+                settingsScroll = EditorGUILayout.BeginScrollView(settingsScroll);
+                DrawSettingsColumn();
+                EditorGUILayout.Space(4);
+                DrawResultPane();
+                EditorGUILayout.EndScrollView();
+                return;
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUILayout.VerticalScope(GUILayout.Width(SettingsWidth)))
+                {
+                    settingsScroll = EditorGUILayout.BeginScrollView(settingsScroll);
+                    DrawSettingsColumn();
+                    EditorGUILayout.EndScrollView();
+                }
+                GUILayout.Space(PaneGap);
+                using (new EditorGUILayout.VerticalScope())
+                    DrawResultPane();
+            }
+        }
+
+        // Top to bottom: what the tab does, the settings, Calculate, the run's state and notes.
+        void DrawSettingsColumn()
+        {
+            GUILayout.Label(AboutLabel, EditorStyles.wordWrappedMiniLabel);
+            var s = state.settings;
+            float labelWidth = EditorGUIUtility.labelWidth;
+            EditorGUIUtility.labelWidth = UiFields.LabelWidth;
+            try
+            {
+                using (new EditorGUI.DisabledScope(task != null))
+                {
+                    UiSection.Draw("Player", () => DrawPlayer(s));
+                    UiSection.Draw("Places", () => DrawPlaces(s));
+                    UiSection.Draw("Objects", () => DrawObjects(s));
+                    if (UiSection.Fold(ref state.showBlockers, "What blocks the view", BlockersSummary(s)))
+                        UiSection.Draw(null, () => DrawBlockers(s));
+                    DrawTuning(s);
+                }
+            }
+            finally { EditorGUIUtility.labelWidth = labelWidth; }
             EditorGUILayout.Space(4);
             DrawRun();
+        }
+
+        void DrawResultPane()
+        {
             if (results != null)
             {
-                EditorGUILayout.Space(4);
                 DrawResults();
+                return;
+            }
+            if (task != null) return;
+            EditorGUILayout.HelpBox(state.showEyes
+                ? "Press Calculate. The places drawn in the Scene view are the ones the run takes."
+                : "Press Calculate. Show in Scene view, under Places, draws the places the run takes before it starts.", MessageType.None);
+        }
+
+        static void DrawPlayer(VisibilitySettings s)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                UiFields.Label("Eye height, m", "Stand: the eye over the NavMesh, lowered under a ceiling. Crouch: another eye over each place, " +
+                    "0 when the player does not crouch. Jump: another eye, the standing one at the top of a jump, 0 when the player does not jump.", UiFields.RowLabelWidth);
+                s.eyeHeight = Mathf.Max(.05f, UiFields.Number("Stand", s.eyeHeight));
+                s.crouchEyeHeight = Mathf.Max(0f, UiFields.Number("Crouch", s.crouchEyeHeight));
+                s.jumpHeight = Mathf.Max(0f, UiFields.Number("Jump", s.jumpHeight));
+                GUILayout.FlexibleSpace();
+            }
+            s.maxDistance = Mathf.Max(0f, UiFields.Float("Max view distance, m", "0: no limit.", s.maxDistance));
+        }
+
+        // Where the player stands: the places, shown live in the Scene view.
+        void DrawPlaces(VisibilitySettings s)
+        {
+            s.denserAtEdges = UiFields.Check("Denser at edges",
+                "What the player sees changes fastest by walls, corners, doorways and ledges, and barely in the open: places stand closer " +
+                "there and further apart in the open, so a run takes fewer places for the same findings. Off: one grid.", s.denserAtEdges);
+            if (s.denserAtEdges)
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    UiFields.Label("Spacing, m", "At edges: metres between places at an edge of the walking. In the open: the most, reached half a " +
+                        "metre of gap per metre away from an edge. Smaller finds more, slower.", UiFields.RowLabelWidth);
+                    s.edgeSpacing = Mathf.Max(.25f, UiFields.Number("Edges", s.edgeSpacing));
+                    s.viewpointSpacing = Mathf.Max(.25f, UiFields.Number("Open", s.viewpointSpacing));
+                    s.edgeSpacing = Mathf.Min(s.edgeSpacing, s.viewpointSpacing);
+                    GUILayout.FlexibleSpace();
+                }
+            else
+                s.viewpointSpacing = Mathf.Max(.25f, UiFields.Float("Spacing, m",
+                    "Metres between two places the player stands on, one grid over the NavMesh. Smaller finds more, slower.", s.viewpointSpacing));
+            s.walkIntoRooms = UiFields.Check("Walk into rooms",
+                "The level's NavMesh (a bots' A* graph, a bake) often stops at a building's door. A NavMesh is also built from the " +
+                "colliders, the doors open, and its pieces that join the level's walking add places: the rooms behind the doors. " +
+                "A piece that never joins it (a roof) is left out.", s.walkIntoRooms);
+            bool show = UiFields.Check("Show in Scene view",
+                "The places a run takes for these settings, drawn as they change: a line from each place up to the standing eye, " +
+                "yellow where the places are denser, blue in the open.", state.showEyes);
+            if (show != state.showEyes) { state.showEyes = show; SceneView.RepaintAll(); }
+            DrawPlaceCount(s);
+        }
+
+        // ≈ N places for these settings, or why there are none; Refresh after the scenes changed.
+        void DrawPlaceCount(VisibilitySettings s)
+        {
+            if (!state.showEyes) return;
+            var layout = preview.Layout;
+            string text;
+            if (preview.Error != null) text = preview.Error;
+            else if (layout == null) text = "Reading where the player walks…";
+            else
+            {
+                bool current = preview.Shows(s) && !preview.Busy;
+                text = $"{(current ? "" : "≈ ")}{layout.places.Length:N0} places, {VisibilityScene.PlaceSpacing(layout)}";
+                if (layout.floor.Length > layout.places.Length) text += $"; a {layout.edgeSpacing:0.##} m grid takes {layout.floor.Length:N0}";
+                if (layout.widened) text += "; widened to fit the place limit";
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.LabelField(text, EditorStyles.wordWrappedMiniLabel);
+                if (preview.Outdated && GUILayout.Button(new GUIContent("Refresh", "The scene changed since the places were read: read them again."),
+                    EditorStyles.miniButton, GUILayout.Width(UiFields.NumberWidth)))
+                {
+                    preview.Refresh();
+                    Updates(PreviewStep, true);
+                }
             }
         }
 
-        void DrawSettings()
+        static void DrawObjects(VisibilitySettings s)
         {
-            state.showSettings = EditorGUILayout.Foldout(state.showSettings, "Settings", true);
-            if (!state.showSettings) return;
-            var s = state.settings;
-            using (new EditorGUI.DisabledScope(task != null))
-            using (new EditorGUI.IndentLevelScope())
+            s.layers = UiFields.Layers("Layers", "Objects on these layers are judged and block the view.", s.layers);
+            s.staticOnly = UiFields.Check("Static only", "Only objects with a static flag are judged; the others still block the view.", s.staticOnly);
+            s.mostlyHiddenShare = UiFields.Slider("Mostly hidden under, %",
+                "An object seen at fewer of its points than this is listed as mostly hidden.", s.mostlyHiddenShare * 100f, 0f, 100f) / 100f;
+        }
+
+        // The blockers' fold header: what is on, so the fold can stay shut.
+        static string BlockersSummary(VisibilitySettings s)
+        {
+            var on = new List<string>();
+            if (s.cutoutOccludes) on.Add("cutout blocks");
+            if (s.terrainOccludes) on.Add("terrain blocks");
+            if (s.glassClear) on.Add("glass clear");
+            if (s.doorsOpen) on.Add("doors open");
+            return on.Count == 0 ? "everything blocks" : string.Join(", ", on);
+        }
+
+        static void DrawBlockers(VisibilitySettings s)
+        {
+            s.cutoutOccludes = UiFields.Check("Cutout blocks the view",
+                "Alpha-cutout materials (foliage, fences) block lines of sight. Transparent ones never do.", s.cutoutOccludes);
+            s.terrainOccludes = UiFields.Check("Terrain blocks the view", "The terrains' heightmaps, at most 512 quads a side.", s.terrainOccludes);
+            s.glassClear = UiFields.Check("Glass does not block",
+                "Windows: a material that is glass by Project Settings ▸ Mesh Lab ▸ Light Probes: Scene (glass words, transparent queue), " +
+                "or set up as transparent (URP / HDRP surface type, RenderType tag) whatever its queue, does not block the view.", s.glassClear);
+            s.doorsOpen = UiFields.Check("Doors are open",
+                "An object whose name or a parent's has a word starting with a door word below, or that carries a component of " +
+                "Probe at Centre in Project Settings (a network door), blocks neither the view nor the walk of a NavMesh built " +
+                "from the colliders. It is still judged itself.", s.doorsOpen);
+            if (s.doorsOpen)
+                s.doorWords = UiFields.Words("Door words", "Comma separated, case ignored: \"door\" takes Door_01, Doors, DoorLeft, not Indoor.", s.doorWords);
+        }
+
+        // Fine-tuning: what rarely changes, folded, with Defaults when anything differs.
+        void DrawTuning(VisibilitySettings s)
+        {
+            var d = new VisibilitySettings();
+            bool isDefault = s.maxViewpoints == d.maxViewpoints && s.samplesPerObject == d.samplesPerObject && s.backFaces == d.backFaces
+                && s.render == d.render && s.renderSize == d.renderSize;
+            void Reset()
             {
-                s.viewpointSpacing = Mathf.Max(.25f, EditorGUILayout.FloatField(new GUIContent("Place spacing, m",
-                    "Metres between two places the player stands on, a grid over the NavMesh. Smaller finds more, slower."), s.viewpointSpacing));
-                s.eyeHeight = Mathf.Max(.05f, EditorGUILayout.FloatField(new GUIContent("Eye height, m", "Over the NavMesh; lowered under a ceiling."), s.eyeHeight));
-                s.crouchEyeHeight = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Crouch eye height, m",
-                    "Another eye over each place, the player crouching. 0: the player does not crouch."), s.crouchEyeHeight));
-                s.jumpHeight = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Jump height, m",
-                    "Another eye over each place, the standing eye at the top of a jump. 0: the player does not jump."), s.jumpHeight));
-                s.maxDistance = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Max view distance, m", "0: no limit."), s.maxDistance));
-                s.samplesPerObject = Mathf.Clamp(EditorGUILayout.IntField(new GUIContent("Points per object",
-                    "Points spread over each object's surface by area. More catches a small visible corner of a large object."), s.samplesPerObject), 1, 512);
-                s.mostlyHiddenShare = EditorGUILayout.Slider(new GUIContent("Mostly hidden under, %",
-                    "An object seen at fewer of its points than this is listed as mostly hidden."), s.mostlyHiddenShare * 100f, 0f, 100f) / 100f;
-                s.layers = LayerMaskField(new GUIContent("Layers", "Objects on these layers are judged and block the view."), s.layers);
-                s.staticOnly = EditorGUILayout.Toggle(new GUIContent("Static only", "Only objects with a static flag."), s.staticOnly);
-                s.backFaces = EditorGUILayout.Toggle(new GUIContent("Back faces count",
-                    "A face seen from behind counts as seen (double-sided materials, foliage cards)."), s.backFaces);
-                s.cutoutOccludes = EditorGUILayout.Toggle(new GUIContent("Cutout blocks the view",
-                    "Alpha-cutout materials (foliage, fences) block lines of sight. Transparent ones never do."), s.cutoutOccludes);
-                s.terrainOccludes = EditorGUILayout.Toggle(new GUIContent("Terrain blocks the view", "The terrains' heightmaps, at most 512 quads a side."), s.terrainOccludes);
-                s.glassClear = EditorGUILayout.Toggle(new GUIContent("Glass does not block",
-                    "Windows: a material that is glass by Project Settings ▸ Mesh Lab ▸ Light Probes: Scene (glass words, transparent queue), " +
-                    "or set up as transparent (URP / HDRP surface type, RenderType tag) whatever its queue, does not block the view."), s.glassClear);
-                s.doorsOpen = EditorGUILayout.Toggle(new GUIContent("Doors are open",
-                    "An object whose name or a parent's has a word starting with a door word below, or that carries a component of " +
-                    "Probe at Centre in Project Settings (a network door), blocks neither the view nor the walk of a NavMesh built " +
-                    "from the colliders. It is still judged itself."), s.doorsOpen);
-                if (s.doorsOpen)
-                    using (new EditorGUI.IndentLevelScope())
-                        s.doorWords = WordList(new GUIContent("Door words", "Comma separated, case ignored: \"door\" takes Door_01, Doors, DoorLeft, not Indoor."), s.doorWords);
-                s.walkIntoRooms = EditorGUILayout.Toggle(new GUIContent("Walk into rooms",
-                    "The level's NavMesh (a bots' A* graph, a bake) often stops at a building's door. A NavMesh is also built from the " +
-                    "colliders, the doors open, and its pieces that join the level's walking add places: the rooms behind the doors. " +
-                    "A piece that never joins it (a roof) is left out."), s.walkIntoRooms);
-                s.render = EditorGUILayout.Toggle(new GUIContent("Render on the GPU",
+                s.maxViewpoints = d.maxViewpoints;
+                s.samplesPerObject = d.samplesPerObject;
+                s.backFaces = d.backFaces;
+                s.render = d.render;
+                s.renderSize = d.renderSize;
+            }
+            if (!UiSection.Tuning(ref state.showTuning, isDefault, Reset)) return;
+            UiSection.Draw(null, () =>
+            {
+                s.maxViewpoints = Mathf.Max(100, UiFields.Int("Place limit", "More places than this and the spacing is widened until they fit.", s.maxViewpoints));
+                s.samplesPerObject = Mathf.Clamp(UiFields.Int("Points per object",
+                    "Points spread over each object's surface by area. More catches a small visible corner of a large object.", s.samplesPerObject), 1, 512);
+                s.backFaces = UiFields.Check("Back faces count", "A face seen from behind counts as seen (double-sided materials, foliage cards).", s.backFaces);
+                s.render = UiFields.Check("Render on the GPU",
                     "Renders the six views of every eye on the GPU first, as occlusion-culling bakers do: an object no view shows is checked " +
                     "from its 256 nearest eyes first; the others start with eyes that showed them. If no surface point is seen, all remaining " +
-                    "eyes in reach are checked before Never seen. Hidden objects can cost as many rays as GPU off. Off, or without compute shaders: rays alone."), s.render);
+                    "eyes in reach are checked before Never seen. Off, or without compute shaders: rays alone.", s.render);
                 if (s.render)
-                    using (new EditorGUI.IndentLevelScope())
-                        s.renderSize = Mathf.Clamp(EditorGUILayout.IntField(new GUIContent("View size, px",
-                            "Pixels a side of each of the six views. An object narrower than 3 pixels from its nearest eye is checked by rays anyway."),
-                            s.renderSize), 32, 1024);
-                s.maxViewpoints = Mathf.Max(100, EditorGUILayout.IntField(new GUIContent("Place limit",
-                    "More places than this and the spacing is widened until they fit."), s.maxViewpoints));
+                    s.renderSize = Mathf.Clamp(UiFields.Int("View size, px",
+                        "Pixels a side of each of the six views. An object narrower than 3 pixels from its nearest eye is checked by rays anyway.", s.renderSize), 32, 1024);
+            });
+        }
+
+        // The settings' fields at fixed widths (a label, a number, a slider, a popup), never stretched to the window.
+        static class UiFields
+        {
+            // A label; a number; a slider or a popup after a label; a row of short numbers, its label and each one's.
+            internal const float LabelWidth = 150f, NumberWidth = 64f, FieldWidth = 180f, RowLabelWidth = 92f, SmallLabelWidth = 38f,
+                SmallNumberWidth = 34f, CheckWidth = 16f;
+
+            internal static void Label(string label, string tooltip, float width = LabelWidth) =>
+                GUILayout.Label(new GUIContent(label, tooltip), GUILayout.Width(width));
+
+            // A short number with a small label in a row of several (Stand / Crouch / Jump).
+            internal static float Number(string label, float value)
+            {
+                GUILayout.Label(label, EditorStyles.miniLabel, GUILayout.Width(SmallLabelWidth));
+                return EditorGUILayout.FloatField(value, GUILayout.Width(SmallNumberWidth));
+            }
+
+            internal static float Float(string label, string tooltip, float value)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    Label(label, tooltip);
+                    value = EditorGUILayout.FloatField(value, GUILayout.Width(NumberWidth));
+                    GUILayout.FlexibleSpace();
+                }
+                return value;
+            }
+
+            internal static int Int(string label, string tooltip, int value)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    Label(label, tooltip);
+                    value = EditorGUILayout.IntField(value, GUILayout.Width(NumberWidth));
+                    GUILayout.FlexibleSpace();
+                }
+                return value;
+            }
+
+            internal static bool Check(string label, string tooltip, bool value)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    Label(label, tooltip);
+                    value = EditorGUILayout.Toggle(value, GUILayout.Width(CheckWidth));
+                    GUILayout.FlexibleSpace();
+                }
+                return value;
+            }
+
+            internal static float Slider(string label, string tooltip, float value, float min, float max)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    Label(label, tooltip);
+                    value = EditorGUILayout.Slider(value, min, max, GUILayout.Width(FieldWidth));
+                    GUILayout.FlexibleSpace();
+                }
+                return value;
+            }
+
+            internal static int Layers(string label, string tooltip, int mask)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    Label(label, tooltip);
+                    mask = LayerMaskField(mask);
+                    GUILayout.FlexibleSpace();
+                }
+                return mask;
+            }
+
+            internal static List<string> Words(string label, string tooltip, List<string> words)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    Label(label, tooltip);
+                    words = WordList(words);
+                    GUILayout.FlexibleSpace();
+                }
+                return words;
+            }
+
+            static List<string> WordList(List<string> words)
+            {
+                string joined = words == null ? "" : string.Join(", ", words);
+                string edited = EditorGUILayout.DelayedTextField(joined, GUILayout.Width(FieldWidth));
+                if (edited == joined) return words ?? new List<string>();
+                var result = new List<string>();
+                foreach (var part in edited.Split(','))
+                    if (part.Trim().Length > 0) result.Add(part.Trim());
+                return result;
+            }
+
+            static int LayerMaskField(int mask)
+            {
+                var names = UnityEditorInternal.InternalEditorUtility.layers;
+                int compact = 0;
+                for (int i = 0; i < names.Length; i++)
+                    if ((mask & (1 << LayerMask.NameToLayer(names[i]))) != 0) compact |= 1 << i;
+                compact = EditorGUILayout.MaskField(compact, names, GUILayout.Width(FieldWidth));
+                if (compact == -1) return ~0;
+                int result = 0;
+                for (int i = 0; i < names.Length; i++)
+                    if ((compact & (1 << i)) != 0) result |= 1 << LayerMask.NameToLayer(names[i]);
+                return result;
             }
         }
 
-        static List<string> WordList(GUIContent label, List<string> words)
+        // A group of settings in a box with its title; a fold with a summary in its header; Fine-tuning with Defaults.
+        static class UiSection
         {
-            string joined = words == null ? "" : string.Join(", ", words);
-            string edited = EditorGUILayout.DelayedTextField(label, joined);
-            if (edited == joined) return words ?? new List<string>();
-            var result = new List<string>();
-            foreach (var part in edited.Split(','))
-                if (part.Trim().Length > 0) result.Add(part.Trim());
-            return result;
-        }
+            internal const float DefaultsWidth = 70f;
 
-        static int LayerMaskField(GUIContent label, int mask)
-        {
-            var names = UnityEditorInternal.InternalEditorUtility.layers;
-            int compact = 0;
-            for (int i = 0; i < names.Length; i++)
-                if ((mask & (1 << LayerMask.NameToLayer(names[i]))) != 0) compact |= 1 << i;
-            compact = EditorGUILayout.MaskField(label, compact, names);
-            if (compact == -1) return ~0;
-            int result = 0;
-            for (int i = 0; i < names.Length; i++)
-                if ((compact & (1 << i)) != 0) result |= 1 << LayerMask.NameToLayer(names[i]);
-            return result;
+            internal static void Draw(string title, Action body)
+            {
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    if (title != null) GUILayout.Label(title, EditorStyles.boldLabel);
+                    body();
+                }
+            }
+
+            internal static bool Fold(ref bool open, string title, string summary)
+            {
+                open = EditorGUILayout.Foldout(open, new GUIContent(open ? title : $"{title}: {summary}"), true, EditorStyles.foldoutHeader);
+                return open;
+            }
+
+            internal static bool Tuning(ref bool open, bool isDefault, Action reset)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    open = EditorGUILayout.Foldout(open, isDefault ? "Fine-tuning" : "Fine-tuning (changed)", true, EditorStyles.foldoutHeader);
+                    GUILayout.FlexibleSpace();
+                    using (new EditorGUI.DisabledScope(isDefault))
+                        if (GUILayout.Button("Defaults", EditorStyles.miniButton, GUILayout.Width(DefaultsWidth)))
+                            reset();
+                }
+                return open;
+            }
         }
 
         void DrawRun()
         {
-            using (new EditorGUILayout.HorizontalScope())
+            if (task == null)
             {
-                if (task == null)
+                var background = GUI.backgroundColor;
+                GUI.backgroundColor = CalculateColor;
+                if (GUILayout.Button("Calculate", GUILayout.Height(CalculateHeight)))
+                    Later(Start);
+                GUI.backgroundColor = background;
+            }
+            else
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    if (GUILayout.Button("Calculate", GUILayout.Height(24)))
-                        Later(Start);
-                }
-                else
-                {
-                    var rect = GUILayoutUtility.GetRect(100f, 24f, GUILayout.ExpandWidth(true));
+                    var rect = GUILayoutUtility.GetRect(100f, CalculateHeight, GUILayout.ExpandWidth(true));
                     EditorGUI.ProgressBar(rect, progress.Fraction, $"{progress.stage}  {progress.done}/{progress.total}  {progress.rays:N0} rays");
-                    if (GUILayout.Button("Cancel", GUILayout.Width(80), GUILayout.Height(24)))
+                    if (GUILayout.Button("Cancel", GUILayout.Width(UiFields.NumberWidth), GUILayout.Height(CalculateHeight)))
                         Cancel();
                 }
-            }
             if (!string.IsNullOrEmpty(status))
                 EditorGUILayout.HelpBox(status, statusIsError ? MessageType.Error : MessageType.Info);
             if (task == null && resultScene != null)
@@ -586,6 +869,7 @@ namespace SashaRX.UnityMeshLab
             state.showFilter = EditorGUILayout.Foldout(state.showFilter, any ? "Filter (on)" : "Filter", true);
             if (!state.showFilter) return false;
             EditorGUI.BeginChangeCheck();
+            using (new EditorGUILayout.VerticalScope(GUILayout.MaxWidth(SettingsWidth * 1.4f)))
             using (new EditorGUI.IndentLevelScope())
             {
                 float lo = state.minSeen, hi = state.maxSeen;
@@ -937,7 +1221,11 @@ namespace SashaRX.UnityMeshLab
 
         public void OnSceneGUI(SceneView sv)
         {
-            if (Event.current.type != EventType.Repaint || results == null) return;
+            if (Event.current.type != EventType.Repaint) return;
+            // The places of the settings as they are (a run's own, until its settings change); the run's while there is none.
+            bool previewPlaces = state.showEyes && task == null && preview.Layout != null;
+            if (previewPlaces) DrawPreviewPlaces();
+            if (results == null) return;
             if (listDirty) RebuildList();
             if (state.paint != PaintMode.Off) Paint();
             var oldZ = Handles.zTest;
@@ -954,7 +1242,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             if (state.showSeenFrom) DrawSeenFrom();
-            if (state.showEyes && resultScene != null)
+            if (state.showEyes && resultScene != null && !previewPlaces)
             {
                 if (eyeLines == null)
                 {
@@ -969,6 +1257,38 @@ namespace SashaRX.UnityMeshLab
                 Handles.color = new Color(.3f, .8f, 1f, .8f);
                 Handles.DrawLines(eyeLines);
             }
+            Handles.zTest = oldZ;
+        }
+
+        static readonly Color EdgePlaceColor = new Color(1f, .85f, .3f, .9f), OpenPlaceColor = new Color(.3f, .8f, 1f, .8f);
+
+        // The preview's places: a line from each up to the standing eye, the denser ones at the edges in their own colour.
+        void DrawPreviewPlaces()
+        {
+            var layout = preview.Layout;
+            float eye = state.settings.eyeHeight;
+            if (layout != drawnLayout || !Mathf.Approximately(eye, drawnEye))
+            {
+                drawnLayout = layout;
+                drawnEye = eye;
+                var edge = new List<Vector3>();
+                var open = new List<Vector3>();
+                float dense = layout.edgeSpacing + (layout.spacing - layout.edgeSpacing) * .5f;
+                for (int i = 0; i < layout.places.Length; i++)
+                {
+                    var lines = layout.edgeSpacing < layout.spacing - 1e-4f && layout.gaps[i] < dense ? edge : open;
+                    lines.Add(layout.places[i]);
+                    lines.Add(layout.places[i] + Vector3.up * eye);
+                }
+                edgeLines = edge.ToArray();
+                openLines = open.ToArray();
+            }
+            var oldZ = Handles.zTest;
+            Handles.zTest = UnityEngine.Rendering.CompareFunction.Always;
+            Handles.color = EdgePlaceColor;
+            if (edgeLines.Length > 0) Handles.DrawLines(edgeLines);
+            Handles.color = OpenPlaceColor;
+            if (openLines.Length > 0) Handles.DrawLines(openLines);
             Handles.zTest = oldZ;
         }
 

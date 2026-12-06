@@ -1,0 +1,170 @@
+// VisibilityPlacePreview.cs — the places a run would take for the Visibility tab's settings, kept up to date while the
+// settings change, so the tab shows them in the Scene view before a run. Where the player walks is read on the main thread
+// (it may build a NavMesh from the colliders) once a setting it depends on has stopped changing; the places are laid out
+// on a worker (VisibilityPlaces) each time a place setting changes. A change in the scenes marks the walking out of date
+// and the tab offers to read it again: a NavMesh build is too slow to follow every edit.
+
+using System;
+using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEditor;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed class VisibilityPlacePreview
+    {
+        // Seconds a walking setting stays unchanged before the walking is read for it (typing a door word, a height).
+        const double Settle = .5;
+        // Seconds a place setting stays unchanged before the places are laid out again; a layout under way for older
+        // settings is cancelled.
+        const double LayoutSettle = .2;
+
+        // The walking read last, and its places for the place settings of LayoutKey.
+        public VisibilityWalking Walking { get; private set; }
+        public VisibilityPlaces.Layout Layout { get; private set; }
+        // Why there is no walking or no layout (null: none of that).
+        public string Error { get; private set; }
+        // The scenes changed since the walking was read: it is still shown, and read again on Refresh.
+        public bool Outdated { get; private set; }
+        // The last read found no walking: a change in the scenes may give one.
+        public bool Failed => Walking == null && failedWalkKey != null;
+        // A layout is being made for settings other than the shown one's.
+        public bool Busy => placing != null;
+
+        int walkStamp;
+        string layoutKey, failedWalkKey, pendingWalkKey, pendingLayoutKey;
+        double settleAt, layoutAt;
+        Task<VisibilityPlaces.Layout> placing;
+        string placingKey;
+        CancellationTokenSource placingCancel;
+
+        /// <summary>
+        /// Advances the preview for the settings, from the editor update; true when the layout or the error changed.
+        /// </summary>
+        public bool Step(VisibilitySettings settings)
+        {
+            bool changed = Collect();
+            string walkKey = VisibilityWalking.Key(settings);
+            if (!Outdated && (Walking == null || Walking.key != walkKey) && failedWalkKey != walkKey)
+            {
+                double now = EditorApplication.timeSinceStartup;
+                if (pendingWalkKey != walkKey)
+                {
+                    pendingWalkKey = walkKey;
+                    // The first read (the tab opened, places turned on) does not wait.
+                    settleAt = Walking == null && Error == null ? now : now + Settle;
+                }
+                if (now < settleAt) return changed;
+                Read(settings, walkKey);
+                changed = true;
+            }
+            if (Walking != null) Relay(settings);
+            return changed;
+        }
+
+        // Lays the places out again once the place settings have settled, cancelling a layout made for older ones.
+        void Relay(VisibilitySettings settings)
+        {
+            string key = LayoutKey(settings);
+            if (key == layoutKey || (placing != null && key == placingKey)) return;
+            double now = EditorApplication.timeSinceStartup;
+            if (key != pendingLayoutKey)
+            {
+                pendingLayoutKey = key;
+                layoutAt = now + LayoutSettle;
+                return;
+            }
+            if (now < layoutAt) return;
+            if (placing != null)
+            {
+                placingCancel?.Cancel();
+                return;
+            }
+            Lay(settings, key);
+        }
+
+        /// <summary>The walking a run with these settings can take instead of reading it again (null: read it).</summary>
+        public VisibilityWalking Current(VisibilitySettings settings) =>
+            Walking != null && !Outdated && Walking.key == VisibilityWalking.Key(settings) ? Walking : null;
+
+        /// <summary>The layout shown is the one of these settings.</summary>
+        public bool Shows(VisibilitySettings settings) => Layout != null && Current(settings) != null && layoutKey == LayoutKey(settings);
+
+        public void SceneChanged()
+        {
+            if (Walking != null) Outdated = true;
+            failedWalkKey = null;
+        }
+
+        /// <summary>Reads the walking again on the next step.</summary>
+        public void Refresh()
+        {
+            Outdated = false;
+            Walking = null;
+            Error = null;
+            failedWalkKey = pendingWalkKey = pendingLayoutKey = null;
+            layoutKey = null;
+        }
+
+        void Read(VisibilitySettings settings, string walkKey)
+        {
+            pendingWalkKey = null;
+            VisibilityWalking walking;
+            string error;
+            try
+            {
+                EditorUtility.DisplayProgressBar("Visibility", "Reading where the player walks", 0f);
+                walking = VisibilityScene.ReadWalking(settings.Clone(), out error);
+            }
+            catch (Exception ex)
+            {
+                walking = null;
+                error = ex.Message;
+                UvtLog.Warn("[Visibility] Reading the places for the preview failed: " + ex.Message);
+            }
+            finally { EditorUtility.ClearProgressBar(); }
+            Walking = walking;
+            Error = error;
+            failedWalkKey = walking == null ? walkKey : null;
+            walkStamp++;
+            layoutKey = null;
+            if (walking == null) Layout = null;
+        }
+
+        void Lay(VisibilitySettings settings, string key)
+        {
+            var walking = Walking;
+            var copy = settings.Clone();
+            placingKey = key;
+            placingCancel = new CancellationTokenSource();
+            var token = placingCancel.Token;
+            placing = Task.Run(() => VisibilityPlaces.Place(walking.vertices, walking.indices, copy, token), token);
+        }
+
+        // Takes a finished layout; true when the shown one changed.
+        bool Collect()
+        {
+            if (placing == null || !placing.IsCompleted) return false;
+            var done = placing;
+            placing = null;
+            placingCancel?.Dispose();
+            placingCancel = null;
+            if (done.IsCanceled) return false;
+            layoutKey = placingKey;
+            if (done.IsFaulted)
+            {
+                Layout = null;
+                Error = done.Exception?.GetBaseException().Message;
+                return true;
+            }
+            Layout = done.Result;
+            Error = Layout == null ? "The NavMesh is too large for the place limit even at a wide spacing." : null;
+            return true;
+        }
+
+        string LayoutKey(VisibilitySettings s) => string.Join("|", walkStamp.ToString(CultureInfo.InvariantCulture),
+            s.viewpointSpacing.ToString("R", CultureInfo.InvariantCulture), s.denserAtEdges,
+            s.edgeSpacing.ToString("R", CultureInfo.InvariantCulture), s.maxViewpoints.ToString(CultureInfo.InvariantCulture));
+    }
+}
