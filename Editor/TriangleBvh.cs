@@ -11,7 +11,7 @@ namespace SashaRX.UnityMeshLab
 {
     public class TriangleBvh
     {
-        struct Node
+        internal struct Node
         {
             public Vector3 bMin, bMax;
             public int left;   // child index or -1
@@ -25,6 +25,16 @@ namespace SashaRX.UnityMeshLab
         Vector3[] verts;
         int[] tris;
         int nodeCount;
+        int levels = -1;
+
+        // The tree as arrays, for a kernel that walks it outside managed code (Editor/Burst): read only.
+        internal Node[] Nodes => nodes;
+        internal int[] TriangleOrder => triIndices;
+        internal Vector3[] Vertices => verts;
+        internal int[] Triangles => tris;
+
+        // The most nodes on a path from the root to a leaf.
+        internal int PathNodes => Depth + 1;
 
         // Leaves: the SAH decides (a split must beat C_INT × count), with a hard cap so
         // piles of coincident triangles still terminate; below MIN_SPLIT nothing is tried.
@@ -258,7 +268,7 @@ namespace SashaRX.UnityMeshLab
             }
             int blocker = OccludedBy(0, origin, direction, in frame, maxDist);
             if (blocker < 0) return false;
-            ToFront(recent, recent.Length - 1, blocker);
+            if (recent.Length > 0) ToFront(recent, recent.Length - 1, blocker);
             return true;
         }
 
@@ -796,7 +806,7 @@ namespace SashaRX.UnityMeshLab
             => RayEntersAabb(origin, dir, bMin, bMax, maxT, out _);
 
         // Slab test that also reports the entry distance (0 when the origin is inside).
-        static bool RayEntersAabb(Vector3 origin, Vector3 dir, Vector3 bMin, Vector3 bMax, float maxT, out float tEnter)
+        internal static bool RayEntersAabb(Vector3 origin, Vector3 dir, Vector3 bMin, Vector3 bMax, float maxT, out float tEnter)
         {
             float tmin = 0f;
             float tmax = maxT;
@@ -816,9 +826,10 @@ namespace SashaRX.UnityMeshLab
                 }
                 else
                 {
+                    // In double, as Mono evaluates it: the Burst kernel calls this too (see Watertight).
                     float invD = 1f / d;
-                    float t1 = (lo - o) * invD;
-                    float t2 = (hi - o) * invD;
+                    float t1 = (float)(((double)lo - o) * invD);
+                    float t2 = (float)(((double)hi - o) * invD);
                     if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
                     tmin = Mathf.Max(tmin, t1);
                     tmax = Mathf.Min(tmax, t2);
@@ -862,37 +873,33 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Watertight two-sided ray–triangle test (Woop, Benthin, Wald 2013). Vertices
         /// are translated to the ray origin, sheared so the ray becomes (0,0,1), and
-        /// tested with three 2D edge functions; an edge that evaluates to exactly 0 is
-        /// re-evaluated in double precision, and a 0 that survives counts as inside, so
+        /// tested with three 2D edge functions, evaluated in double precision; a 0 counts as inside, so
         /// adjacent triangles never leak a ray between them (no cracks along shared
         /// edges or at shared vertices, which Möller–Trumbore does not guarantee). The
         /// hit is accepted when 0 ≤ t &lt; maxT; bary holds the weights of a, b, c.
         /// </summary>
+        // Every expression of more than one operation is written in double and rounded to float where it is stored: the
+        // way the editor's Mono evaluates float arithmetic, so the Burst kernel (Editor/Burst), which calls this same code,
+        // reaches the same answer on a grazing line.
         public static bool Watertight(in RayFrame k, Vector3 origin, Vector3 a, Vector3 b, Vector3 c, float maxT, out float t, out Vector3 bary)
         {
             t = 0f; bary = default;
             a -= origin; b -= origin; c -= origin;
             float az = GetComponent(a, k.kz), bz = GetComponent(b, k.kz), cz = GetComponent(c, k.kz);
-            float ax = GetComponent(a, k.kx) - k.sx * az, ay = GetComponent(a, k.ky) - k.sy * az;
-            float bx = GetComponent(b, k.kx) - k.sx * bz, by = GetComponent(b, k.ky) - k.sy * bz;
-            float cx = GetComponent(c, k.kx) - k.sx * cz, cy = GetComponent(c, k.ky) - k.sy * cz;
-            float U = cx * by - cy * bx;
-            float V = ax * cy - ay * cx;
-            float W = bx * ay - by * ax;
-            if (U == 0f || V == 0f || W == 0f)
-            {
-                U = (float)((double)cx * by - (double)cy * bx);
-                V = (float)((double)ax * cy - (double)ay * cx);
-                W = (float)((double)bx * ay - (double)by * ax);
-            }
+            float ax = (float)(GetComponent(a, k.kx) - (double)k.sx * az), ay = (float)(GetComponent(a, k.ky) - (double)k.sy * az);
+            float bx = (float)(GetComponent(b, k.kx) - (double)k.sx * bz), by = (float)(GetComponent(b, k.ky) - (double)k.sy * bz);
+            float cx = (float)(GetComponent(c, k.kx) - (double)k.sx * cz), cy = (float)(GetComponent(c, k.ky) - (double)k.sy * cz);
+            float U = (float)((double)cx * by - (double)cy * bx);
+            float V = (float)((double)ax * cy - (double)ay * cx);
+            float W = (float)((double)bx * ay - (double)by * ax);
             if ((U < 0f || V < 0f || W < 0f) && (U > 0f || V > 0f || W > 0f)) return false;
-            float det = U + V + W;
+            float det = (float)((double)U + V + W);
             if (det == 0f) return false;   // ray in the triangle's plane, or a degenerate triangle
-            float T = U * (k.sz * az) + V * (k.sz * bz) + W * (k.sz * cz);
+            float T = (float)(U * ((double)k.sz * az) + V * ((double)k.sz * bz) + W * ((double)k.sz * cz));
             // Scaled depth test with the determinant's sign folded in (two-sided).
             float sign = det < 0f ? -1f : 1f;
             float Ts = T * sign, dets = det * sign;
-            if (Ts < 0f || Ts >= maxT * dets) return false;
+            if (Ts < 0f || Ts >= (double)maxT * dets) return false;
             float rcp = 1f / det;
             t = T * rcp;
             bary = new Vector3(U * rcp, V * rcp, W * rcp);
@@ -999,18 +1006,27 @@ namespace SashaRX.UnityMeshLab
         {
             get
             {
-                int depth = 0;
-                var pending = new System.Collections.Generic.Stack<(int node, int level)>();
-                pending.Push((0, 0));
-                while (pending.Count > 0)
+                lock (nodes)
                 {
-                    var (node, level) = pending.Pop();
-                    depth = Math.Max(depth, level);
-                    if (nodes[node].left >= 0) pending.Push((nodes[node].left, level + 1));
-                    if (nodes[node].right >= 0) pending.Push((nodes[node].right, level + 1));
+                    if (levels < 0) levels = Levels();
+                    return levels;
                 }
-                return depth;
             }
+        }
+
+        int Levels()
+        {
+            int depth = 0;
+            var pending = new System.Collections.Generic.Stack<(int node, int level)>();
+            pending.Push((0, 0));
+            while (pending.Count > 0)
+            {
+                var (node, level) = pending.Pop();
+                depth = Math.Max(depth, level);
+                if (nodes[node].left >= 0) pending.Push((nodes[node].left, level + 1));
+                if (nodes[node].right >= 0) pending.Push((nodes[node].right, level + 1));
+            }
+            return depth;
         }
 
         public void GetGPUData(out GPUNode[] gpuNodes, out int[] gpuTriIndices,

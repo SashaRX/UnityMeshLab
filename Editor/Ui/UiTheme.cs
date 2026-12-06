@@ -1,0 +1,157 @@
+// UiTheme.cs — the one place for the colours and sizes of Mesh Lab's tabs.
+//
+// A tab never writes a colour literal, a button height or a field width: it names
+// a role (UiRole) or a state (UiState) and the theme answers. The rules behind the
+// numbers are in Documentation~/UI_GUIDELINES.md.
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    /// <summary>What a button does, which decides its colour. Most buttons are <see cref="Neutral"/>.</summary>
+    internal enum UiRole
+    {
+        /// <summary>No colour: everything that is not one of the roles below.</summary>
+        Neutral,
+        /// <summary>The tab's main action (Calculate, Generate, Run): one per screen.</summary>
+        Primary,
+        /// <summary>Writes the result where it belongs, or fixes what a check found (Apply, Fix, Save).</summary>
+        Apply,
+        /// <summary>Looks and changes nothing (Check, Scan, Preview).</summary>
+        Check,
+        /// <summary>Replaces a file on disk (Overwrite FBX).</summary>
+        Overwrite,
+        /// <summary>Removes or resets something that cannot be read back from the screen (Delete, Clear, Reset).</summary>
+        Danger,
+    }
+
+    /// <summary>The state of a step, a check or a row, shown as an icon and a colour.</summary>
+    internal enum UiState
+    {
+        /// <summary>Not run yet.</summary>
+        NotRun,
+        Ok,
+        /// <summary>Works, and the user should look at it.</summary>
+        Warning,
+        /// <summary>Blocks the next step.</summary>
+        Error,
+        /// <summary>Calculated before its inputs changed.</summary>
+        Stale,
+        Running,
+        /// <summary>Turned off or not needed for this input.</summary>
+        Skipped,
+    }
+
+    internal static class UiTheme
+    {
+        // ── Buttons ──
+        /// <summary>The tab's main action.</summary>
+        internal const float PrimaryHeight = 30f;
+        /// <summary>A section's action.</summary>
+        internal const float ActionHeight = 24f;
+        /// <summary>A button in a list or table row.</summary>
+        internal const float RowButtonHeight = 18f;
+        internal const int PrimaryFontSize = 13;
+
+        // ── Lists ──
+        internal const float RowHeight = 20f;
+        internal const float StateIconWidth = 16f;
+
+        // ── Spacing ──
+        /// <summary>Between sections.</summary>
+        internal const float SectionGap = 6f;
+        /// <summary>Between rows of one section.</summary>
+        internal const float RowGap = 2f;
+
+        // ── The settings column of a full-window tab ──
+        internal const float SettingsWidth = 340f;
+        /// <summary>A window narrower than this stacks the settings above the result.</summary>
+        internal const float StackBelowWidth = 760f;
+
+        // ── Fields: fixed, never stretched to the window ──
+        internal const float LabelWidth = 150f;
+        internal const float NumberWidth = 64f;
+        /// <summary>A slider, a popup, a text or an object field after a label.</summary>
+        internal const float FieldWidth = 180f;
+        /// <summary>The label of a row that holds several short numbers.</summary>
+        internal const float RowLabelWidth = 92f;
+        internal const float SmallLabelWidth = 38f;
+        internal const float SmallNumberWidth = 34f;
+        internal const float CheckWidth = 16f;
+        internal const float DefaultsWidth = 70f;
+
+        // ── Roles ──
+        static readonly Color PrimaryColor = new Color(.35f, .75f, 1f);
+        static readonly Color ApplyColor = new Color(.4f, .8f, .4f);
+        static readonly Color CheckColor = new Color(.6f, .75f, .9f);
+        static readonly Color OverwriteColor = new Color(.95f, .6f, .2f);
+        static readonly Color DangerColor = new Color(.9f, .3f, .3f);
+
+        // ── States (text colours, readable on both skins) ──
+        static readonly Color OkColor = new Color(.35f, .78f, .35f);
+        static readonly Color WarningColor = new Color(.95f, .7f, .2f);
+        static readonly Color ErrorColor = new Color(.95f, .35f, .3f);
+        static readonly Color MutedColor = new Color(.6f, .6f, .6f);
+
+        /// <summary>The line between two blocks of a panel.</summary>
+        internal static readonly Color Separator = new Color(.3f, .3f, .3f);
+
+        static readonly Color DefaultTabAccent = new Color(.70f, .76f, .82f);
+
+        /// <summary>A button's background tint, or null when the role has none.</summary>
+        internal static Color? Tint(UiRole role) => role switch
+        {
+            UiRole.Primary => PrimaryColor,
+            UiRole.Apply => ApplyColor,
+            UiRole.Check => CheckColor,
+            UiRole.Overwrite => OverwriteColor,
+            UiRole.Danger => DangerColor,
+            _ => (Color?)null,
+        };
+
+        internal static Color StateColor(UiState state) => state switch
+        {
+            UiState.Ok => OkColor,
+            UiState.Warning => WarningColor,
+            UiState.Error => ErrorColor,
+            _ => MutedColor,
+        };
+
+        internal static string Glyph(UiState state) => state switch
+        {
+            UiState.Ok => "✓",
+            UiState.Warning => "!",
+            UiState.Error => "✗",
+            UiState.Stale => "↻",
+            UiState.Running => "…",
+            UiState.Skipped => "⏭",
+            _ => "·",
+        };
+
+        /// <summary>
+        /// A tab's colour in the hub's tab bar, by its stable tool id, so a tab keeps it
+        /// when tabs are reordered or modules are hidden. The accent marks where the
+        /// user is; inside a tab the buttons are coloured by role, never by the tab.
+        /// </summary>
+        internal static Color TabAccent(string toolId) => toolId switch
+        {
+            "uv2_transfer" => new Color(.45f, .72f, .96f),
+            "lod_generation" => new Color(.55f, .82f, .60f),
+            "remesh_bake" => new Color(.96f, .66f, .43f),
+            "collision_mesh" => new Color(.91f, .54f, .57f),
+            "uv1_hierarchy" => new Color(.67f, .59f, .91f),
+            "prefab_builder" => new Color(.45f, .81f, .79f),
+            "cleanup" => new Color(.85f, .80f, .50f),
+            "vertex_color_baking" => new Color(.87f, .58f, .80f),
+            "foliage_normals" => new Color(.68f, .82f, .43f),
+            "texture_channel_packer" => new Color(.51f, .76f, .86f),
+            "prepare" => new Color(.93f, .75f, .42f),
+            "light_probes" => new Color(.95f, .87f, .47f),
+            "visibility" => new Color(.47f, .86f, .70f),
+            "diagnostics" => new Color(.72f, .72f, .78f),
+            _ => DefaultTabAccent,
+        };
+
+        /// <summary>Whether a tool id has its own tab colour (a new tab adds one to <see cref="TabAccent"/>).</summary>
+        internal static bool HasTabAccent(string toolId) => TabAccent(toolId) != DefaultTabAccent;
+    }
+}
