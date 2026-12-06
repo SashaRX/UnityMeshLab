@@ -757,7 +757,7 @@ namespace SashaRX.UnityMeshLab
             Handles.zTest = oldZ;
         }
 
-        // The listed objects' meshes (a LODGroup's first LOD) drawn in their state's colour, a pass per state.
+        // The listed objects' judged meshes (a LODGroup's first LOD the analysis took) drawn in their state's colour, a pass per state.
         void Paint()
         {
             if (paintMaterial == null)
@@ -781,7 +781,7 @@ namespace SashaRX.UnityMeshLab
                     if (drawn >= PaintLimit) break;
                     if (r.state != which || r.target.gameObject == null) continue;
                     drawn++;
-                    foreach (var renderer in FirstLod(r.target))
+                    foreach (var renderer in r.target.judged ?? r.target.renderers)
                     {
                         if (renderer == null || !renderer.enabled) continue;
                         var mesh = renderer is SkinnedMeshRenderer skinned ? Posed(skinned)
@@ -811,16 +811,6 @@ namespace SashaRX.UnityMeshLab
             foreach (var mesh in paintPosed.Values)
                 if (mesh != null) UnityEngine.Object.DestroyImmediate(mesh);
             paintPosed.Clear();
-        }
-
-        static Renderer[] FirstLod(VisibilityTarget target)
-        {
-            if (target.gameObject.TryGetComponent<LODGroup>(out var group))
-            {
-                var lods = group.GetLODs();
-                if (lods.Length > 0) return lods[0].renderers;
-            }
-            return target.renderers;
         }
     }
 }
