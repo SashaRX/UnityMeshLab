@@ -43,8 +43,8 @@ namespace SashaRX.UnityMeshLab
         // Glass does not block the view: Project Settings' glass words and transparent materials, and a material set up as
         // transparent (URP / HDRP surface, RenderType tag) whatever its render queue.
         public bool glassClear = true;
-        // The views from the eyes rendered on the GPU first (VisibilityRaster): an object no view shows is hidden without a ray,
-        // and the rays of the others go only to the eyes that showed it. Off, or without compute shaders: rays alone.
+        // The views from the eyes rendered on the GPU first (VisibilityRaster) choose which eyes get rays first;
+        // all remaining eyes are checked before an object is called hidden. Off, or without compute shaders: rays alone.
         public bool render = true;
         // Pixels a side of each of the six views of an eye.
         public int renderSize = 256;
