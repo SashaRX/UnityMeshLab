@@ -378,7 +378,11 @@ namespace SashaRX.UnityMeshLab
                     "Calculate Open Space fills this pane: the probes by what they are for, the places to look at, and Take Result into the Draft.");
                 return;
             }
-            DrawResultScrolled();
+            // Under the settings in a narrow window the two scroll as one: no scroll view of the result's own inside it.
+            if (UiColumns.ResultStacked)
+                DrawResultPanel();
+            else
+                DrawResultScrolled();
         }
 
         void DrawGround()
