@@ -167,8 +167,11 @@ namespace SashaRX.UnityMeshLab
                 result.state = VisibilityState.MostlyHidden;
             // The places that saw it: the eyes its rays reached and, confirmed by a line of sight, those whose views showed it
             // (the views' own list: an object with glass keeps it, though its rays took every eye).
+            // Those rays only mark the places, they judge nothing: they are kept out of the run's ray count, which measures the
+            // judgement.
+            long markerRays = 0;
             if (result.state != VisibilityState.Hidden)
-                result.seenFrom = SeenFrom(Confirm(seen?.eyes[index], from, (points, normals), eyes, settings, bvh, ref rays));
+                result.seenFrom = SeenFrom(Confirm(seen?.eyes[index], from, (points, normals), eyes, settings, bvh, ref markerRays));
             Interlocked.Add(ref progress.rays, rays);
             if (nearest < float.MaxValue) result.nearestSeen = nearest;
             if (unshown && result.seen == 0) Interlocked.Increment(ref progress.byRender);
