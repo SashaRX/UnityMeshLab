@@ -77,16 +77,10 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Note(predictionVerdicts);
             UiStatus.Note(prediction.hasOcclusion ? "Probe occlusion (Shadowmask from Mixed lights) is measured too."
                 : "No varying probe occlusion was found: only the light in the probes is measured.");
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                UiStatus.Line(gaps.Count > 0 ? UiState.Warning : UiState.Ok, $"{MeshValidation.Plural(gaps.Count, "gap", "gaps")} where a probe is missing, "
-                    + $"{gaps.Count(gap => gap.shadowmask)} across Shadowmask ({gaps.Count(gap => gap.sun)} confirmed as the sun's shadow); the most smeared first.",
-                    $"A gap is an edge between probes lit very differently, no wall between them, its middle at most {GapReach:0.#} m over a floor.");
-                if (UiActions.Chip(ref state.showPrediction, "Mark", "Mark the probes and the gaps in the Scene view"))
-                    SceneView.RepaintAll();
-            }
-            if (state.showPrediction)
-                DrawPredictionLegend();
+            UiStatus.Line(gaps.Count > 0 ? UiState.Warning : UiState.Ok, $"{MeshValidation.Plural(gaps.Count, "gap", "gaps")} where a probe is missing, "
+                + $"{gaps.Count(gap => gap.shadowmask)} across Shadowmask ({gaps.Count(gap => gap.sun)} confirmed as the sun's shadow); the most smeared first.",
+                $"A gap is an edge between probes lit very differently, no wall between them, its middle at most {GapReach:0.#} m over a floor.");
+            DrawPredictionMarks();
             DrawGapRoom();
             var shown = ShownGaps().ToList();
             DrawPredictionDraftEdits(shown);
@@ -96,11 +90,18 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Note($"and {shown.Count - GapsShown} more{(state.showPrediction ? ", all marked in the Scene view" : "")}");
         }
 
-        // The marks of the measurement in the Scene view.
-        void DrawPredictionLegend()
+        // The marks of the measurement in the Scene view: the switch, and while it is on what each colour stands for.
+        void DrawPredictionMarks()
         {
             using (new EditorGUILayout.HorizontalScope())
             {
+                if (UiActions.Chip(ref state.showPrediction, "Mark", "Mark the probes and the gaps in the Scene view"))
+                    SceneView.RepaintAll();
+                if (!state.showPrediction)
+                {
+                    GUILayout.FlexibleSpace();
+                    return;
+                }
                 UiStatus.Swatch(ProbePalette.Undersampled, $"missing a probe next to {predictionUndersampled}", "A probe the others predict badly: the light changes "
                     + "there faster than the probes follow");
                 UiStatus.Swatch(ProbePalette.Redundant, $"redundant {predictionRedundant}", "A probe the others predict well: it gives no light they do not give already");
@@ -242,19 +243,38 @@ namespace SashaRX.UnityMeshLab
                 ReadPredictionDraft(shown);
             if (predictionMissing > 0)
                 UiStatus.Note($"{MeshValidation.Plural(predictionMissing, "baked probe is", "baked probes are")} not in the draft: left as they are.");
-            using (new EditorGUILayout.HorizontalScope())
+            // Side by side where the pane holds both, one under the other in a narrow one; never stretched across the pane.
+            if (UiFlow.Joined(UiColumns.ResultWidth, UiTheme.ToolbarJoinWidth))
             {
-                if (UiActions.Button($"Take {predictionTakeOut.Count} Redundant Out of the Draft",
-                        "The redundant probes no two of which share a tetrahedron: each was measured with the probes around it in place, so they can go together. "
-                        + "Deleted from the draft (a recalculation leaves their places empty); pinned probes stay. Write the draft and bake, then measure again for the next ones.",
-                        UiRole.Neutral, predictionTakeOut.Count == 0 ? "No redundant probe of the draft can go now: none here, pinned, or taken out already." : null))
-                    Later(TakeRedundantOut);
-                if (UiActions.Button($"Add {predictionToAdd.Count} at the Gaps to the Draft",
-                        "A probe in the middle of each gap listed (the room chosen), pinned, in the room of the probe the gap starts at. "
-                        + "Gaps nearer than half the length set are one: write the draft and bake, then measure again for what is left.",
-                        UiRole.Neutral, predictionToAdd.Count == 0 ? "No gap listed is without a probe." : null))
-                    Later(AddAtGaps);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    DrawTakeRedundantOut();
+                    DrawAddAtGaps();
+                    GUILayout.FlexibleSpace();
+                }
+                return;
             }
+            DrawTakeRedundantOut();
+            DrawAddAtGaps();
+        }
+
+        void DrawTakeRedundantOut()
+        {
+            if (UiActions.Button($"Take {predictionTakeOut.Count} Redundant Out of the Draft",
+                    "The redundant probes no two of which share a tetrahedron: each was measured with the probes around it in place, so they can go together. "
+                    + "Deleted from the draft (a recalculation leaves their places empty); pinned probes stay. Write the draft and bake, then measure again for the next ones.",
+                    UiRole.Neutral, predictionTakeOut.Count == 0 ? "No redundant probe of the draft can go now: none here, pinned, or taken out already." : null,
+                    GUILayout.ExpandWidth(false)))
+                Later(TakeRedundantOut);
+        }
+
+        void DrawAddAtGaps()
+        {
+            if (UiActions.Button($"Add {predictionToAdd.Count} at the Gaps to the Draft",
+                    "A probe in the middle of each gap listed (the room chosen), pinned, in the room of the probe the gap starts at. "
+                    + "Gaps nearer than half the length set are one: write the draft and bake, then measure again for what is left.",
+                    UiRole.Neutral, predictionToAdd.Count == 0 ? "No gap listed is without a probe." : null, GUILayout.ExpandWidth(false)))
+                Later(AddAtGaps);
         }
 
         // What the draft already took from this measurement, by the draft's own record (Undo and Redo restore it with the

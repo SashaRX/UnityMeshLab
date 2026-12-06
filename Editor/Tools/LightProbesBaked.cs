@@ -209,15 +209,9 @@ namespace SashaRX.UnityMeshLab
                 darkRoom = null;
             UiFlow.Fields(UiColumns.ResultWidth - UiTheme.SettingsChrome, () => DrawDarkRoom(rooms, picked), DrawDarkKind);
             var shown = ShownDark().ToList();
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                UiStatus.Line(UiState.Warning, $"{MeshValidation.Plural(shown.Count, "dark probe", "dark probes")}{(darkRoom != null ? " in " + darkRoom.Value.label : "")} "
-                    + $"of {measured.Count} baked. After moving or deleting one, bake the probes again.");
-                if (UiActions.Chip(ref state.showDark, "Mark", "Mark the dark probes in the Scene view: black spheres with a ring in the colour of their kind"))
-                    SceneView.RepaintAll();
-            }
-            if (state.showDark)
-                DrawDarkLegend();
+            UiStatus.Line(UiState.Warning, $"{MeshValidation.Plural(shown.Count, "dark probe", "dark probes")}{(darkRoom != null ? " in " + darkRoom.Value.label : "")} "
+                + $"of {measured.Count} baked. After moving or deleting one, bake the probes again.");
+            DrawDarkMarks();
             foreach (var finding in shown.Take(DarkShown).ToList())
                 DrawDarkRow(finding);
             if (shown.Count > DarkShown)
@@ -248,11 +242,18 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
-        // The rings round the dark probes in the Scene view, by kind.
-        static void DrawDarkLegend()
+        // The marks of the dark probes in the Scene view: the switch, and while it is on the ring of each kind.
+        void DrawDarkMarks()
         {
             using (new EditorGUILayout.HorizontalScope())
             {
+                if (UiActions.Chip(ref state.showDark, "Mark", "Mark the dark probes in the Scene view: black spheres with a ring in the colour of their kind"))
+                    SceneView.RepaintAll();
+                if (!state.showDark)
+                {
+                    GUILayout.FlexibleSpace();
+                    return;
+                }
                 UiStatus.Swatch(ProbePalette.Dark(BakedProbeCheck.Darkness.Zero), "exactly 0 0 0", "Every coefficient is zero: nothing reached the probe or it was never baked");
                 UiStatus.Swatch(ProbePalette.Dark(BakedProbeCheck.Darkness.Black), "black", "Almost no light from any side");
                 UiStatus.Swatch(ProbePalette.Dark(BakedProbeCheck.Darkness.Darker), "darker than its neighbours", "Lit, but many times darker than the probes around it");
