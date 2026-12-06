@@ -191,6 +191,35 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheDividerIsSeenBeforeThePointerFindsIt()
+        {
+            Assert.That(UiTheme.SplitBar, Is.Not.EqualTo(UiTheme.Separator), "A divider is no thin line of a panel: it has its own bar");
+            Assert.That(UiTheme.SplitHover, Is.Not.EqualTo(UiTheme.SplitBar), "It answers the pointer");
+            Assert.That(UiTheme.SplitDragged, Is.Not.EqualTo(UiTheme.SplitHover), "And the drag");
+            Assert.That(UiTheme.SplitGrip, Is.Not.EqualTo(UiTheme.SplitBar), "The grip stands out on the bar");
+
+            foreach (bool vertical in new[] { true, false })
+            {
+                Rect strip = vertical ? new Rect(370f, 40f, UiTheme.SplitWidth, 800f) : new Rect(10f, 300f, 600f, UiTheme.SplitWidth);
+                Vector2 sum = Vector2.zero;
+                for (int i = 0; i < UiTheme.SplitGripDots; i++)
+                {
+                    Rect dot = UiSplit.GripDot(strip, vertical, i);
+                    Assert.That(dot.xMin >= strip.xMin && dot.xMax <= strip.xMax && dot.yMin >= strip.yMin && dot.yMax <= strip.yMax,
+                        $"Dot {i} lies on the bar (vertical: {vertical})");
+                    if (i > 0)
+                    {
+                        Rect before = UiSplit.GripDot(strip, vertical, i - 1);
+                        Assert.That(vertical ? dot.yMin - before.yMax : dot.xMin - before.xMax, Is.EqualTo(UiTheme.SplitGripDot), "A dot apart");
+                    }
+                    sum += dot.center;
+                }
+                Vector2 middle = sum / UiTheme.SplitGripDots;
+                Assert.That(Vector2.Distance(middle, strip.center), Is.LessThanOrEqualTo(1f), "The grip is in the middle of the bar");
+            }
+        }
+
+        [Test]
         public void TheDividerKeepsBothPanesUsable()
         {
             const float wide = 1900f;

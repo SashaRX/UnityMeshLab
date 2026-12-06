@@ -41,9 +41,12 @@ another tab.
   column's scrollbar), the result in the rest. Under `StackBelowWidth` (760 px) of
   window the settings stand above the result. `UiColumns.Draw` does both; the column
   scrolls up and down only.
-- Panes are divided by a line the user drags (`UiSplit`), never by a fixed gap: the
-  pointer turns into the resize arrows over it, a double click gives the pane its
-  default size back, and the size is kept per project (`UiSizes`). `UiColumns` draws
+- Panes are divided by a bar the user drags (`UiSplit`), never by a fixed gap or a
+  thin line: the bar is darker than the panes and has a grip of dots in its middle, so
+  it is seen before the pointer finds it; it lights up under the pointer (which turns
+  into the resize arrows), takes the primary colour while dragged, and its tooltip says
+  what it does. A double click gives the pane its default size back, and the size is
+  kept per project (`UiSizes`). `UiColumns` draws
   the one between the settings and the result: the settings keep at least a label and
   a field (366 px: fields keep their widths, so the column is widened, not squeezed),
   the result at least 420 px. A tab with panes of its own (a tree
