@@ -270,11 +270,13 @@ namespace SashaRX.UnityMeshLab
             return (axes[width], up, axes[thin]);
         }
 
-        // The corners of a renderer's own box in the world.
+        // The corners of a renderer's own box in the world: its mesh's box turned with it, or the world box for a renderer
+        // without a mesh filter.
         private static IEnumerable<Vector3> Corners(Renderer renderer)
         {
-            var local = renderer.localBounds;
-            var matrix = renderer.transform.localToWorldMatrix;
+            var mesh = renderer.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+            var local = mesh != null ? mesh.bounds : renderer.bounds;
+            var matrix = mesh != null ? renderer.transform.localToWorldMatrix : Matrix4x4.identity;
             for (int i = 0; i < 8; i++)
             {
                 var sign = new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1);
