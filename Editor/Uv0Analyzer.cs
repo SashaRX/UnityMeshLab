@@ -676,6 +676,15 @@ namespace SashaRX.UnityMeshLab
         //  No source mesh needed. Works purely in UV space.
         // ═══════════════════════════════════════════════════════════
 
+        // The widest gap the weld joins between two UV edges on one mesh edge: the threshold, and
+        // no more than a share of the shorter edge (doors.007 of SM_Univer_A_Interior_Blocking: its
+        // four walls 0.0004 apart in UV0 were joined into a closed ring, packed folded flat).
+        static float SeamGapLimit(Vector2[] uv0, (int vA, int vB) eA, (int vA, int vB) eB, float uvThreshold)
+        {
+            float shorter = Mathf.Min(Vector2.Distance(uv0[eA.vA], uv0[eA.vB]), Vector2.Distance(uv0[eB.vA], uv0[eB.vB]));
+            return Mathf.Min(uvThreshold, Mathf.Max(SeamGapPerEdgeLength * shorter, MinSeamGap));
+        }
+
         // Lines and points have no triangles to weld through; such a mesh is left as it is.
         static bool CanWeld(SubmeshTopology topology, Mesh mesh, string pass)
         {
@@ -684,7 +693,23 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        public static Mesh UvEdgeWeld(Mesh mesh, float uvThreshold = 0.002f)
+        /// <summary>
+        /// Largest gap between two corners the weld joins, as a share of the shorter of the two
+        /// UV edges they end. A chart a few texels wide (a trim-sheet texel: a whole tube in
+        /// 0.0004 of UV0) has its real seams under <c>uvThreshold</c>; against its own edges they
+        /// are as wide as the edges, which a gap of float noise never is.
+        /// </summary>
+        internal const float SeamGapPerEdgeLength = 0.25f;
+
+        /// <summary>The gap a UV edge without length (a collapsed chart) still joins across.</summary>
+        internal const float MinSeamGap = 1e-6f;
+
+        /// <param name="relativeToEdges">
+        /// Hold each gap to <see cref="SeamGapPerEdgeLength"/> of the edges it joins as well as to
+        /// <paramref name="uvThreshold"/>. Off only to replay the weld of a sidecar entry written
+        /// before <see cref="Uv2DataAsset.EdgeRelativeWeldSchemaVersion"/>.
+        /// </param>
+        public static Mesh UvEdgeWeld(Mesh mesh, float uvThreshold = 0.002f, bool relativeToEdges = true)
         {
             if (mesh == null) return null;
 
@@ -890,8 +915,9 @@ namespace SashaRX.UnityMeshLab
                         // Check UV distance at both endpoints
                         float dA = Vector2.Distance(uv0[eA.vA], uv0[eB.vA]);
                         float dB = Vector2.Distance(uv0[eA.vB], uv0[eB.vB]);
+                        float limit = relativeToEdges ? SeamGapLimit(uv0, eA, eB, uvThreshold) : uvThreshold;
 
-                        if (dA <= uvThreshold && dB <= uvThreshold)
+                        if (dA <= limit && dB <= limit)
                         {
                             // Instance-pair guard: if endpoints land in
                             // two distinct shells flagged as instance
