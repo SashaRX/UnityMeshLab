@@ -188,14 +188,17 @@ namespace SashaRX.UnityMeshLab.Tests
             "24:0.992996395;0.774523497,25:0.992996395;0.774560392,29:0.992996395;0.774560392,28:0.992996395;0.774523497";
 
         // The frame as imported (a vertex per point and UV0, quads as two triangles); the faces of
-        // the extruded strips (no UV0 area) listed in stripFaces.
-        Mesh DoorFrame(out List<int> stripFaces)
+        // the extruded strips (no UV0 area) listed in stripFaces. With quads, as imported with Keep
+        // Quads (the tool turns it on for an FBX it re-saves): the walls and the strips each a Quads
+        // submesh, their triangles in the same order.
+        Mesh DoorFrame(out List<int> stripFaces, bool quads = false)
         {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             var points = FramePoints.Split(' ').Select(t => t.Split(';').Select(x => float.Parse(x, inv)).ToArray())
                 .Select(c => new Vector3(c[0], c[1], c[2])).ToArray();
             var vertices = new List<Vector3>(); var uv = new List<Vector2>(); var triangles = new List<int>();
             var vertexOf = new Dictionary<(int, Vector2), int>();
+            var quadsOf = new[] { new List<int>(), new List<int>() };
             stripFaces = new List<int>();
             int polygonIndex = 0;
             foreach (string polygon in FrameFaces.Split(' '))
@@ -213,6 +216,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 }).ToArray();
                 // The file's last twelve polygons are the strips.
                 bool strip = polygonIndex++ >= 8;
+                quadsOf[strip ? 1 : 0].AddRange(corners);
                 for (int k = 1; k + 1 < corners.Length; ++k)
                 {
                     if (strip) stripFaces.Add(triangles.Count / 3);
@@ -220,7 +224,15 @@ namespace SashaRX.UnityMeshLab.Tests
                 }
             }
             var mesh = new Mesh { name = "Univer_Interior_doors.002" };
-            mesh.SetVertices(vertices); mesh.SetUVs(0, uv); mesh.SetTriangles(triangles, 0);
+            mesh.SetVertices(vertices); mesh.SetUVs(0, uv);
+            if (quads)
+            {
+                mesh.subMeshCount = 2;
+                mesh.SetIndices(quadsOf[0], MeshTopology.Quads, 0);
+                mesh.SetIndices(quadsOf[1], MeshTopology.Quads, 1);
+                CollectionAssert.AreEqual(triangles, mesh.triangles, "Unity splits a quad as the fixture does: (a, b, c), (a, c, d)");
+            }
+            else mesh.SetTriangles(triangles, 0);
             mesh.RecalculateNormals();
             owned.Add(mesh);
             return mesh;
@@ -302,18 +314,99 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void ADoorFramesExtrudedStripsTakeTheFramesDensityWithoutOverlap()
+        public void ACutKeepsEverySubmeshAndVertexAttribute()
+        {
+            // Three submeshes: a floor and the lip extruded from it as quads; a plate as triangles;
+            // a quad whose second triangle has its UV0 on an edge of the first, out to a corner of
+            // its own, so the cut parts the quad's triangles and that submesh becomes triangles.
+            var positions = new List<Vector3>
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(1, 0, 1), new Vector3(0, 0, 1),
+                new Vector3(0, .1f, 1.1f), new Vector3(1, .1f, 1.1f),
+                new Vector3(3, 0, 0), new Vector3(4, 0, 0), new Vector3(4, 0, 1), new Vector3(3, 0, 1),
+                new Vector3(6, 0, 0), new Vector3(7, 0, 0), new Vector3(7, 0, 1), new Vector3(6, .2f, 1),
+            };
+            var uv0 = new List<Vector2>
+            {
+                new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1),
+                new Vector2(0, 1), new Vector2(1, 1),
+                new Vector2(2, 0), new Vector2(3, 0), new Vector2(3, 1), new Vector2(2, 1),
+                new Vector2(4, 0), new Vector2(5, 0), new Vector2(5, 1), new Vector2(4.5f, 0),
+            };
+            int n = positions.Count;
+            var mesh = new Mesh { name = "Mixed_LOD0" }; owned.Add(mesh);
+            mesh.SetVertices(positions);
+            mesh.SetUVs(0, uv0);
+            mesh.SetUVs(2, Enumerable.Range(0, n).Select(i => new Vector4(i, -i, i * .5f, 1)).ToList());
+            mesh.SetColors(Enumerable.Range(0, n).Select(i => new Color32((byte)(i * 10), (byte)(255 - i), 7, 200)).ToList());
+            mesh.SetNormals(Enumerable.Range(0, n).Select(i => new Vector3(0, 1, i * .01f).normalized).ToList());
+            mesh.SetTangents(Enumerable.Range(0, n).Select(i => new Vector4(1, 0, 0, i % 2 == 0 ? 1 : -1)).ToList());
+            mesh.subMeshCount = 3;
+            mesh.SetIndices(new[] { 0, 3, 2, 1, 3, 4, 5, 2 }, MeshTopology.Quads, 0);
+            mesh.SetTriangles(new[] { 6, 8, 7, 6, 9, 8 }, 1);
+            mesh.SetIndices(new[] { 10, 12, 11, 13 }, MeshTopology.Quads, 2);
+            // Unity splits (10, 12, 11, 13) into (10, 12, 11) and (10, 11, 13): the second has its UV0 on the edge 10-11.
+
+            var plan = UvCollapsedShellCuts.Find(mesh.uv, mesh.triangles, mesh.vertices);
+            Assert.AreEqual(2, plan.strips, "the lip and the half quad");
+            var copy = UvCollapsedShellCuts.CopyForRepack(mesh);
+            Assert.IsNotNull(copy);
+            owned.Add(copy);
+
+            Assert.AreEqual(3, copy.subMeshCount, "every submesh (material slot) stays, in its order");
+            Assert.AreEqual(MeshTopology.Quads, copy.GetTopology(0), "no cut parts these quads");
+            Assert.AreEqual(8, copy.GetIndexCount(0));
+            Assert.AreEqual(MeshTopology.Triangles, copy.GetTopology(1));
+            Assert.AreEqual(6, copy.GetIndexCount(1));
+            Assert.AreEqual(MeshTopology.Triangles, copy.GetTopology(2), "a quad parted by a cut becomes its two triangles");
+            Assert.AreEqual(6, copy.GetIndexCount(2));
+            for (int sub = 0; sub < 3; ++sub)
+                Assert.AreEqual(mesh.GetTriangles(sub).Length, copy.GetTriangles(sub).Length, $"submesh {sub} keeps its faces");
+
+            // Every corner keeps every attribute of its vertex (UV1 is the cut's own channel, which the repack writes over).
+            var from = mesh.triangles; var to = copy.triangles;
+            Assert.AreEqual(from.Length, to.Length);
+            var sourceUv2 = new List<Vector4>(); mesh.GetUVs(2, sourceUv2);
+            var copyUv2 = new List<Vector4>(); copy.GetUVs(2, copyUv2);
+            var sourceColors = mesh.colors32; var copyColors = copy.colors32;
+            var sourceNormals = mesh.normals; var copyNormals = copy.normals;
+            var sourceTangents = mesh.tangents; var copyTangents = copy.tangents;
+            var sourceUv0 = mesh.uv; var copyUv0 = copy.uv;
+            var sourcePositions = mesh.vertices; var copyPositions = copy.vertices;
+            for (int i = 0; i < from.Length; ++i)
+            {
+                int a = from[i], b = to[i];
+                Assert.AreEqual(sourcePositions[a], copyPositions[b], $"corner {i}: position");
+                Assert.AreEqual(sourceUv0[a], copyUv0[b], $"corner {i}: UV0");
+                Assert.AreEqual(sourceUv2[a], copyUv2[b], $"corner {i}: UV2");
+                Assert.AreEqual(sourceColors[a], copyColors[b], $"corner {i}: colour");
+                Assert.AreEqual(sourceNormals[a], copyNormals[b], $"corner {i}: normal");
+                Assert.AreEqual(sourceTangents[a], copyTangents[b], $"corner {i}: tangent");
+            }
+            Assert.AreEqual(n + 2 + 2, copy.vertexCount, "the lip's edge and the half quad's diagonal on vertices of their own");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ADoorFramesExtrudedStripsTakeTheFramesDensityWithoutOverlap(bool quads)
         {
             // The pipeline's order: the UV0 edge weld, the collapsed cuts, the repack. With the weld
             // of v1.2.235 the walls became one ring with their strips, and the strips' faces got almost
             // no lightmap; with the weld of v1.2.238 two walls stay joined at a corner, and developed
             // from it their strips lay over each other.
-            var frame = DoorFrame(out var stripFaces);
+            var frame = DoorFrame(out var stripFaces, quads);
             Assert.AreEqual(24, stripFaces.Count, "twelve quads of the strips, as two triangles each");
             var welded = Uv0Analyzer.UvEdgeWeld(frame);
             if (welded != frame) owned.Add(welded);
-            var mesh = UvCollapsedShellCuts.CopyForRepack(welded) ?? welded;
-            if (mesh != welded) owned.Add(mesh);
+            var mesh = UvCollapsedShellCuts.CopyForRepack(welded);
+            Assert.IsNotNull(mesh, "the strips are cut off");
+            owned.Add(mesh);
+            Assert.AreEqual(frame.subMeshCount, mesh.subMeshCount, "the submeshes (the materials) stay");
+            for (int sub = 0; sub < frame.subMeshCount; ++sub)
+            {
+                Assert.AreEqual(frame.GetTopology(sub), mesh.GetTopology(sub), "no cut parts a quad's two triangles");
+                Assert.AreEqual(frame.GetIndexCount(sub), mesh.GetIndexCount(sub));
+            }
             var result = XatlasRepack.RepackSingle(mesh, RepackOptions.Default);
             Assert.IsTrue(result.ok, result.error);
             var uv2 = new List<Vector2>(); mesh.GetUVs(1, uv2);
