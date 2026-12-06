@@ -180,6 +180,9 @@ namespace SashaRX.UnityMeshLab.Tests
             var copies = ProbeGroupsOverview.Duplicates(groups);
             Assert.AreEqual(2, copies.Values.Sum(list => list.Count), "the twin in A and B's probe on A's");
             Assert.IsFalse(copies.Keys.Any(info => info.group == off), "a group that is off is not baked: not compared");
+            // The runner makes no Undo step between tests: without one of its own, the Undo below also takes back what the fixtures
+            // before this one recorded, objects destroyed since among them, and the editor crashes restoring their hierarchy.
+            UnityEditor.Undo.IncrementCurrentGroup();
             Assert.AreEqual(2, ProbeGroupsOverview.RemoveDuplicates(groups));
             Assert.AreEqual(2, a.probePositions.Length);
             Assert.AreEqual(1, b.probePositions.Length);
