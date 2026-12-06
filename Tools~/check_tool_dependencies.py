@@ -59,6 +59,20 @@ def sees(namespace, file_namespaces, usings):
             or any(f == namespace or f.startswith(namespace + '.') for f in file_namespaces))
 
 
+def outer_types(bases):
+    """A base list without its generic arguments: Box<Base> names Box, not Base."""
+    depth = 0
+    outer = []
+    for char in bases:
+        if char == '<':
+            depth += 1
+        elif char == '>':
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            outer.append(char)
+    return ''.join(outer)
+
+
 def tools(sources):
     """The tabs: (path, declaration) of every concrete class that is an IUvTool.
 
@@ -69,7 +83,7 @@ def tools(sources):
     classes = [(path, match) for path, code in sources.items() for match in CLASS.finditer(code)]
 
     def names_one_of(match, contracts):
-        bases = re.split(r'\bwhere\b', match.group(3))[0]
+        bases = outer_types(re.split(r'\bwhere\b', match.group(3))[0])
         return any(re.search(r'\b' + re.escape(contract) + r'\b', bases) for contract in contracts)
 
     contracts = {TOOL_CONTRACT}
@@ -209,6 +223,11 @@ def main():
             tool.write_text(base + 'abstract class Panel<T> : Base where T : class {}\n[MeshLabTool("tab")] sealed class Tab : Panel<int> {}',
                             encoding='utf-8')
             assert set(scan(root)[0]) == {'Tab'} and not scan(root)[1], 'A base of a base is a contract too'
+            tool.write_text(base + '[MeshLabTool("tab")] public class Tab : Base {}', encoding='utf-8')
+            library.write_text('class Box<T> {}\nclass Library : Box<Base> {}', encoding='utf-8')
+            assert set(scan(root)[0]) == {'Tab'} and not scan(root)[1], \
+                'A contract as a generic argument of a base is no inheritance: the class is no tab'
+            library.write_text('class Library {}', encoding='utf-8')
             tool.write_text('class Holder<T> where T : IUvTool {}\ninterface IUvToolBusy {}\nclass Gate : IUvToolBusy {}', encoding='utf-8')
             assert not scan(root)[0] and not scan(root)[1], 'A constraint or a longer name is not the contract'
             tool.write_text('[MeshLabTool("tab")] public partial class Tab : IUvTool {}', encoding='utf-8')
