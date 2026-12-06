@@ -762,16 +762,13 @@ namespace SashaRX.UnityMeshLab
         {
             if (paintMaterial == null)
             {
-                var shader = Shader.Find("Hidden/Internal-Colored");
+                // One colour, the mesh's vertex colours ignored (Internal-Colored multiplies by them).
+                var shader = Shader.Find("Hidden/MeshLab/VisibilityPaint");
                 if (shader == null) return;
                 paintMaterial = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
-                paintMaterial.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-                paintMaterial.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-                paintMaterial.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
-                paintMaterial.SetInt("_ZWrite", 0);
             }
             bool xray = state.paint == PaintMode.XRay;
-            paintMaterial.SetInt("_ZTest", (int)(xray ? UnityEngine.Rendering.CompareFunction.Always : UnityEngine.Rendering.CompareFunction.LessEqual));
+            paintMaterial.SetFloat("_ZTest", (int)(xray ? UnityEngine.Rendering.CompareFunction.Always : UnityEngine.Rendering.CompareFunction.LessEqual));
             foreach (VisibilityState which in new[] { VisibilityState.Visible, VisibilityState.MostlyHidden, VisibilityState.Hidden })
             {
                 var colour = which == VisibilityState.Hidden ? HiddenColor : which == VisibilityState.MostlyHidden ? MostlyColor : VisibleColor;
