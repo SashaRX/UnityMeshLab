@@ -44,6 +44,8 @@ namespace SashaRX.UnityMeshLab
         enum PaintMode { Off, Solid, XRay }
         const int PaintLimit = 6000;
         static Material paintMaterial;
+        // A skinned renderer's posed mesh for the paint, baked once as the analysis did (its sharedMesh is the bind pose).
+        readonly Dictionary<SkinnedMeshRenderer, Mesh> paintPosed = new Dictionary<SkinnedMeshRenderer, Mesh>();
 
         readonly State state = MeshLabWindowPreferences.Load<State>(PreferencesSection);
 
@@ -103,6 +105,7 @@ namespace SashaRX.UnityMeshLab
             SceneChanges(OnSceneChanged, false);
             // Changes while the tab is away are not watched: a result kept over that is stale.
             if (results != null) stale = true;
+            DropPosed();
             SaveWindowPreferences();
             SceneView.RepaintAll();
         }
@@ -267,6 +270,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             results = finished.Result;
+            DropPosed();
             stale = runStale || !active;
             resultScene = scene;
             resultSettings = runSettings;
@@ -783,7 +787,7 @@ namespace SashaRX.UnityMeshLab
                     foreach (var renderer in FirstLod(r.target))
                     {
                         if (renderer == null || !renderer.enabled) continue;
-                        var mesh = renderer is SkinnedMeshRenderer skinned ? skinned.sharedMesh
+                        var mesh = renderer is SkinnedMeshRenderer skinned ? Posed(skinned)
                             : renderer.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
                         if (mesh == null) continue;
                         var matrix = renderer.transform.localToWorldMatrix;
@@ -792,6 +796,24 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
             }
+        }
+
+        // BakeMesh with scale keeps the renderer's local space, so localToWorld places it as for a MeshRenderer.
+        Mesh Posed(SkinnedMeshRenderer skinned)
+        {
+            if (skinned.sharedMesh == null) return null;
+            if (paintPosed.TryGetValue(skinned, out var mesh) && mesh != null) return mesh;
+            mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+            skinned.BakeMesh(mesh, true);
+            paintPosed[skinned] = mesh;
+            return mesh;
+        }
+
+        void DropPosed()
+        {
+            foreach (var mesh in paintPosed.Values)
+                if (mesh != null) UnityEngine.Object.DestroyImmediate(mesh);
+            paintPosed.Clear();
         }
 
         static Renderer[] FirstLod(VisibilityTarget target)
