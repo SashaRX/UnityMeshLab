@@ -10,7 +10,7 @@ Open the window with **Tools → Mesh Lab → Open Mesh Lab**. The toolbar selec
 
 | Tab | Purpose |
 |-----|---------|
-| **UV2 Transfer** | Build a UV2 lightmap layout by repacking the UV0 shells of LOD0, then transfer it to the other LODs; export to FBX or the sidecar |
+| **UV2 Transfer** | Build a UV2 lightmap layout by repacking the UV0 shells of LOD0, then transfer it to the other LODs (or only build it, for meshes without a LODGroup); export to FBX or the sidecar |
 | **LOD Gen** | Generate LOD meshes with meshoptimizer simplification, UV2 preserved; create the LODGroup |
 | **Remesh & Bake** | Experimental: voxel remesh → simplify → new UV0 → bake materials or the lit scene onto a fresh low-poly model, saved as FBX / mesh + material + prefab + maps |
 | **Foliage Normals** | Build a smooth voxel envelope with uniform proxy triangles, or use a sphere/open hemisphere, then transfer normals to selected leaf cards; preview, Undo apply and separate mesh assets |
@@ -64,6 +64,10 @@ The **Setup** tab presents the pipeline as a numbered list of toggleable stages,
 5. **Transfer to LODs** — propagate UV2 onto every included target LOD.
 
 **▶ Run Full Pipeline** executes every enabled stage in order, asynchronously: progress streams to the status bar and Unity's Background Tasks panel, and Cancel works mid-flight, including inside the xatlas pack and the shell transfer. Each stage row then shows `…` running, `✓` success, `✗` failed or `⏭` skipped.
+
+### Without a LODGroup
+
+A model without LODs (an interior part, a prop) needs no LODGroup. Select a mesh, or a GameObject whose children hold the meshes and press **New UV2 without LODGroup**: every active mesh under it outside a LODGroup, collision meshes left out, counts as LOD0. Stages 1–4 run as for a LODGroup's source LOD and build one new UV2 atlas for them (one atlas per mesh with **Per-mesh repack**); Transfer is left out, and **Apply UV2** follows in Setup. Selecting one of its meshes keeps the model, as selecting a LOD keeps its LODGroup. When LOD objects are found next to the mesh, Setup offers **Add LOD Group** to transfer to them instead.
 
 ### Saving
 

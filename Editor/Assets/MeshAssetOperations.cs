@@ -137,6 +137,13 @@ namespace SashaRX.UnityMeshLab
                 Mesh pathMesh = e.fbxMesh ?? e.originalMesh;
                 string fbxPath = AssetDatabase.GetAssetPath(pathMesh);
                 if (string.IsNullOrEmpty(fbxPath)) continue;
+                // A built-in or .asset mesh (more likely among a model's meshes without a LODGroup)
+                // has no model import to replay a sidecar into.
+                if (!(AssetImporter.GetAtPath(fbxPath) is ModelImporter))
+                {
+                    UvtLog.Warn($"[Apply] '{pathMesh.name}' is not from a model file ({fbxPath}); its UV2 is not applied.");
+                    continue;
+                }
 
                 if (TryBuildSidecarEntry(e, resultMesh, out var sidecarEntry))
                 {
