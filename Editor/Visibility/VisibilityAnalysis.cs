@@ -35,6 +35,10 @@ namespace SashaRX.UnityMeshLab
         public volatile string stage = "";
         public int done, total;
         public long rays;
+        // Of those, the ones a recent blocker answered without the scene's tree, and the ones cast for objects found hidden.
+        public long blockerHits, hiddenRays;
+        // Seconds spent rendering the views and casting the rays.
+        public double renderSeconds, castSeconds;
         // Objects no rendered view showed, confirmed hidden by checking every eye in reach.
         public int byRender;
         public float Fraction => total <= 0 ? 0f : Mathf.Clamp01(done / (float)total);
@@ -68,7 +72,9 @@ namespace SashaRX.UnityMeshLab
                 progress.stage = "Rendering the views from the eyes";
                 progress.done = 0;
                 progress.total = eyes.Length;
+                var renderClock = System.Diagnostics.Stopwatch.StartNew();
                 seen = render(eyes, cancel);
+                progress.renderSeconds = renderClock.Elapsed.TotalSeconds;
                 cancel.ThrowIfCancellationRequested();
             }
 
@@ -77,11 +83,13 @@ namespace SashaRX.UnityMeshLab
             progress.total = scene.targets.Count;
             var results = new VisibilityResult[scene.targets.Count];
             var options = new ParallelOptions { CancellationToken = cancel };
+            var castClock = System.Diagnostics.Stopwatch.StartNew();
             Parallel.For(0, scene.targets.Count, options, i =>
             {
                 results[i] = Judge(i, scene, eyes, seen, settings, bvh, progress, cancel);
                 Interlocked.Increment(ref progress.done);
             });
+            progress.castSeconds = castClock.Elapsed.TotalSeconds;
 
             foreach (var result in results)
             {
@@ -163,16 +171,18 @@ namespace SashaRX.UnityMeshLab
             result.state = result.seen == 0 ? VisibilityState.Hidden
                 : result.Share < settings.mostlyHiddenShare ? VisibilityState.MostlyHidden : VisibilityState.Visible;
             // A view showed a pixel of it that no point of it reached: a sliver may show.
-            if (result.seen == 0 && shown && Sliver(target, scene.vertices, eyes, shownFrom, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest, from.eyes))
+            if (result.seen == 0 && shown && Sliver(target, scene.vertices, eyes, shownFrom, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest, from))
                 result.state = VisibilityState.MostlyHidden;
             // The places that saw it: the eyes its rays reached and, confirmed by a line of sight, those whose views showed it
             // (the views' own list: an object with glass keeps it, though its rays took every eye).
             // Those rays only mark the places, they judge nothing: they are kept out of the run's ray count, which measures the
             // judgement. A point that missed every eye of a pass is not tried again: that pass took the views' eyes in reach.
+            Interlocked.Add(ref progress.blockerHits, from.blockerHits);
             if (result.state != VisibilityState.Hidden)
                 result.seenFrom = SeenFrom(Confirm(seen?.eyes[index], from, (points, normals), eyes, settings, bvh, cancel));
             // The nearest sight stays the judgement's, as a run without views finds it: the places marked can be nearer.
             Interlocked.Add(ref progress.rays, rays);
+            if (result.state == VisibilityState.Hidden) Interlocked.Add(ref progress.hiddenRays, rays);
             if (nearest < float.MaxValue) result.nearestSeen = nearest;
             if (unshown && result.seen == 0) Interlocked.Increment(ref progress.byRender);
             return result;
@@ -180,12 +190,26 @@ namespace SashaRX.UnityMeshLab
 
         // What an object's rays found: the eyes they reached, and its points that reached none of the eyes they tried. A
         // missed point was tried from every eye of the rendered views in reach (the first pass takes those, or every eye).
+        // blockers: the triangles that blocked its lines lately, tried before the scene's tree (the walls, floor and ceiling
+        // around a hidden object block nearly all of them); blockerHits: the lines they answered.
         internal sealed class Sightings
         {
             public readonly HashSet<int> eyes = new HashSet<int>();
             public readonly bool[] missed;
+            public readonly int[] blockers = Blockers();
+            public long blockerHits;
 
             public Sightings(int samples) { missed = new bool[samples]; }
+
+            // How many recent blockers an object keeps: a room's walls, floor and ceiling, a few triangles each.
+            const int RecentBlockers = 16;
+
+            static int[] Blockers()
+            {
+                var recent = new int[RecentBlockers];
+                for (int i = 0; i < recent.Length; i++) recent[i] = -1;
+                return recent;
+            }
         }
 
         // Adds to the sightings' eyes those of the rendered views (null: none) that a line of sight from one of the object's
@@ -216,7 +240,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (sight != null && sight.missed[s]) continue;
                 if (Sees(samples.points[s], samples.normals[s], eyes, only, maxDistance, settings.backFaces, bvh, cancel,
-                    ref rays, ref nearest, null))
+                    ref rays, ref nearest, sight))
                     return true;
             }
             return false;
@@ -240,7 +264,7 @@ namespace SashaRX.UnityMeshLab
         // corner of a large object out of the ground, its points all on the buried rest) are tried from the eyes that showed
         // it, and only a front reached counts. A wrong "never seen" turns off what the player sees.
         static bool Sliver(VisibilityTarget target, Vector3[] vertices, Vector3[] eyes, int[] shownFrom, float maxDistance, bool backFaces,
-            TriangleBvh bvh, CancellationToken cancel, ref long rays, ref float nearest, HashSet<int> from)
+            TriangleBvh bvh, CancellationToken cancel, ref long rays, ref float nearest, Sightings from)
         {
             if (backFaces) return InReach(target.bounds, eyes, shownFrom, maxDistance);
             var sorted = Nearest(eyes, shownFrom, target.bounds.center, target.bounds.extents.magnitude, maxDistance, cancel, null);
@@ -313,7 +337,7 @@ namespace SashaRX.UnityMeshLab
             for (int s = 0; s < points.Length; s++)
             {
                 if ((s & 7) == 0) cancel.ThrowIfCancellationRequested();
-                if (Sees(points[s], normals[s], eyes, sorted, maxDistance, backFaces, bvh, cancel, ref rays, ref nearest, from?.eyes)) seen++;
+                if (Sees(points[s], normals[s], eyes, sorted, maxDistance, backFaces, bvh, cancel, ref rays, ref nearest, from)) seen++;
                 else if (from != null) from.missed[s] = true;
             }
             return seen;
@@ -344,9 +368,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Whether a straight line from the point reaches one of the eyes, in front of its face unless back faces count; the eye
-        // it reached goes into from.
+        // it reached goes into from, whose recent blockers are tried first (null: none).
         static bool Sees(Vector3 p, Vector3 n, Vector3[] eyes, int[] sorted, float maxDistance, bool backFaces, TriangleBvh bvh,
-            CancellationToken cancel, ref long rays, ref float nearest, HashSet<int> from)
+            CancellationToken cancel, ref long rays, ref float nearest, Sightings from)
         {
             for (int i = 0; i < sorted.Length; i++)
             {
@@ -362,9 +386,13 @@ namespace SashaRX.UnityMeshLab
                 float reach = ray.magnitude;
                 if (reach < 1e-4f) continue;
                 rays++;
-                if (bvh.Occluded(start, ray / reach, reach)) continue;
+                var direction = ray / reach;
+                bool blocked = from != null
+                    ? bvh.Occluded(start, direction, reach, from.blockers, ref from.blockerHits)
+                    : bvh.Occluded(start, direction, reach);
+                if (blocked) continue;
                 nearest = Mathf.Min(nearest, length);
-                from?.Add(e);
+                from?.eyes.Add(e);
                 return true;
             }
             return false;

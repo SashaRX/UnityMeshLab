@@ -239,6 +239,57 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// Occluded, trying first the triangles that blocked lately (indices, -1 for none; the walls around a place block
+        /// most of the lines from it): the one that blocks, or the one the traversal finds, moves to the front. The same
+        /// answer as without them, each triangle tested as the traversal tests it; hits counts the answers they gave.
+        /// </summary>
+        internal bool Occluded(Vector3 origin, Vector3 direction, float maxDist, int[] recent, ref long hits)
+        {
+            var frame = new RayFrame(direction);
+            for (int i = 0; i < recent.Length; i++)
+            {
+                int f = recent[i];
+                if (f < 0) break;
+                if (!Watertight(in frame, origin, verts[tris[f * 3]], verts[tris[f * 3 + 1]], verts[tris[f * 3 + 2]], maxDist, out _, out _))
+                    continue;
+                ToFront(recent, i, f);
+                hits++;
+                return true;
+            }
+            int blocker = OccludedBy(0, origin, direction, in frame, maxDist);
+            if (blocker < 0) return false;
+            ToFront(recent, recent.Length - 1, blocker);
+            return true;
+        }
+
+        static void ToFront(int[] recent, int from, int triangle)
+        {
+            Array.Copy(recent, 0, recent, 1, from);
+            recent[0] = triangle;
+        }
+
+        // The first triangle found that crosses the ray before maxT; -1 when none does.
+        int OccludedBy(int nodeIdx, Vector3 origin, Vector3 dir, in RayFrame frame, float maxT)
+        {
+            ref Node node = ref nodes[nodeIdx];
+            if (!RayEntersAabb(origin, dir, node.bMin, node.bMax, maxT, out _))
+                return -1;
+            if (node.left == -1)
+            {
+                for (int i = node.triStart; i < node.triStart + node.triCount; i++)
+                {
+                    int f = triIndices[i];
+                    if (Watertight(in frame, origin, verts[tris[f * 3]], verts[tris[f * 3 + 1]], verts[tris[f * 3 + 2]], maxT, out _, out _))
+                        return f;
+                }
+                return -1;
+            }
+            OrderChildren(node, origin, dir, maxT, out int first, out int second);
+            int hit = first >= 0 ? OccludedBy(first, origin, dir, in frame, maxT) : -1;
+            return hit >= 0 || second < 0 ? hit : OccludedBy(second, origin, dir, in frame, maxT);
+        }
+
+        /// <summary>
         /// Closest intersection farther than minDist among the triangles of accepted
         /// groups (see FindNearestInGroups). minDist lets a ray leave the surface its
         /// origin lies on.
