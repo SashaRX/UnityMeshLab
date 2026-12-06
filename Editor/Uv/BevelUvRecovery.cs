@@ -9,6 +9,9 @@ namespace SashaRX.UnityMeshLab
     // new point is fixed by an existing full edge and the triangle's rest metric.
     internal static class BevelUvRecovery
     {
+        /// <summary>The UV0 anisotropy past which a face counts as collapsed (no UV shape to keep).</summary>
+        internal const double CollapsedAnisotropy = 10000;
+
         /// <summary>Develops collapsed faces from immutable anchors; returns a complete candidate or null without changing the input.</summary>
         internal static Dictionary<int, Vector2> TryRecover(UvShell shell, int[] indices,
             Vector3[] positions, Dictionary<int, Vector2> original, CancellationToken token)
@@ -24,7 +27,7 @@ namespace SashaRX.UnityMeshLab
                     positions[a], positions[b], positions[c], original[a], original[b], original[c]);
                 // Only develop effectively collapsed faces. Moderately stretched
                 // neighbours still provide a valid boundary and must stay fixed.
-                if (!double.IsFinite(metric) || metric > 10000) pending.Add(face);
+                if (!double.IsFinite(metric) || metric > CollapsedAnisotropy) pending.Add(face);
                 else { fixedVertices.Add(a); fixedVertices.Add(b); fixedVertices.Add(c); }
                 for (int k = 0; k < 3; ++k)
                 {
