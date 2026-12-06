@@ -1233,19 +1233,14 @@ namespace SashaRX.UnityMeshLab
 
             // ── Action ─────────────────────────────────────────────────
             EditorGUILayout.Space(6);
-            var src = ctx.ForLod(ctx.SourceLodIndex);
             ctx.RepackPerMesh = EditorGUILayout.ToggleLeft(
                 new GUIContent("Per-mesh repack",
                     "Pack each mesh group into its own [0,1] atlas instead of sharing one."),
                 ctx.RepackPerMesh);
             using (new EditorGUI.DisabledScope(_pipelineInFlight))
             {
-                ColorBtn(new Color(.3f,.8f,.4f), "Repack All", 26, () =>
-                {
-                    FireAndForget(
-                        () => ctx.RepackPerMesh ? ExecRepackPerMeshAsync(src) : ExecRepackAsync(src),
-                        "Repack All");
-                });
+                // Copies of one FBX mesh are packed once, as in Run Repack only and the full pipeline.
+                ColorBtn(new Color(.3f,.8f,.4f), "Repack All", 26, () => FireAndForget(ExecRepackOnlyAsync, "Repack All"));
             }
             if (!HasForwardSourceAtlas()) return;
             if (!WithoutLodGroup)

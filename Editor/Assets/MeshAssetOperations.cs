@@ -75,13 +75,13 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             // After the write the model is read again and every working mesh released: a result Apply
-            // cannot store would be lost with it, so nothing is written until it is left out.
-            var notFromModels = ResultsNotFromModelFiles();
-            if (notFromModels.Count > 0)
+            // cannot store, beside one it writes, would be lost with it, so nothing is written until it is left out.
+            var unstored = ResultsApplyCannotStore(out bool writesAny);
+            if (writesAny && unstored.Count > 0)
             {
-                UvtLog.Error("[Apply] Not applied: " + string.Join(", ", notFromModels) +
-                    (notFromModels.Count == 1 ? " is" : " are") + " not from a model file, so its new UV2 cannot be stored " +
-                    "and would be lost after the write. Turn " + (notFromModels.Count == 1 ? "it" : "them") +
+                UvtLog.Warn("[Apply] Not applied: " + string.Join(", ", unstored) +
+                    (unstored.Count == 1 ? " is" : " are") + " not from a model file, so the new UV2 cannot be stored there " +
+                    "and would be lost after the write. Turn " + (unstored.Count == 1 ? "it" : "them") +
                     " off under Meshes and apply again.");
                 return;
             }
@@ -121,17 +121,19 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The included meshes with a result whose file is an asset but not a model (a .asset mesh).
-        List<string> ResultsNotFromModelFiles()
+        // The included meshes with a result Apply cannot store (a mesh with no file, a .asset mesh), and
+        // whether it stores any: one from a model file.
+        List<string> ResultsApplyCannotStore(out bool writesAny)
         {
             var names = new List<string>();
+            writesAny = false;
             foreach (var e in ctx.MeshEntries)
             {
                 if (!e.include || GetResultMesh(e) == null) continue;
                 Mesh pathMesh = e.fbxMesh ?? e.originalMesh;
                 string path = pathMesh ? AssetDatabase.GetAssetPath(pathMesh) : null;
-                if (!string.IsNullOrEmpty(path) && !(AssetImporter.GetAtPath(path) is ModelImporter))
-                    names.Add("'" + (e.renderer ? e.renderer.name : pathMesh.name) + "'");
+                if (!string.IsNullOrEmpty(path) && AssetImporter.GetAtPath(path) is ModelImporter) writesAny = true;
+                else names.Add("'" + (e.renderer ? e.renderer.name : pathMesh ? pathMesh.name : "?") + "'");
             }
             return names;
         }
