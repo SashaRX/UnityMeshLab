@@ -38,6 +38,17 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void RoomMeetingDoorAtTJunctionIsAdded()
+        {
+            var street = new List<ProbeTriangle>(Quad(0, 0, 10, 10));
+            var built = new List<ProbeTriangle>();
+            built.AddRange(Quad(10, 4, 12, 6));             // the doorway: its corners lie on the room's edge, not on its corners
+            built.AddRange(Quad(12, 0, 20, 10));            // the room in one quad
+            var added = VisibilityScene.Joined(built, street, VisibilityScene.RoomReach);
+            Assert.IsTrue(added.Exists(t => t.Center.x > 14f), "A T-junction joins the room to the doorway.");
+        }
+
+        [Test]
         public void NothingJoinedWithoutLevelWalking()
         {
             Assert.IsEmpty(VisibilityScene.Joined(new List<ProbeTriangle>(Quad(0, 0, 4, 4)), new List<ProbeTriangle>(), 1f));

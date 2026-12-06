@@ -540,14 +540,7 @@ namespace SashaRX.UnityMeshLab
             }
             bool Near(Vector3 p) => cells.TryGetValue(Cell(p, size), out var list) && Within(p, list) || Within(p, large);
 
-            var corners = new Dictionary<Vector3Int, int>();
-            var pieces = new DisjointSet(built.Count);
-            for (int i = 0; i < built.Count; i++)
-            {
-                Join(corners, pieces, built[i].a, i);
-                Join(corners, pieces, built[i].b, i);
-                Join(corners, pieces, built[i].c, i);
-            }
+            var pieces = Pieces(built);
             var labels = pieces.Labels(out int count);
             var touches = new bool[count];
             var known = new bool[built.Count];
@@ -558,7 +551,8 @@ namespace SashaRX.UnityMeshLab
             {
                 var t = built[i];
                 float edge = Mathf.Max((t.b - t.a).magnitude, Mathf.Max((t.c - t.b).magnitude, (t.a - t.c).magnitude));
-                int n = Mathf.Clamp(Mathf.CeilToInt(edge / reach), 1, 32);
+                // No cap below a reach a step: the builder's tiles keep a triangle's edges to tens of metres.
+                int n = Mathf.Clamp(Mathf.CeilToInt(edge / reach), 1, 512);
                 bool all = true, any = false;
                 for (int u = 0; u <= n; u++)
                     for (int v = 0; v <= n - u; v++)
@@ -577,12 +571,45 @@ namespace SashaRX.UnityMeshLab
 
         static Vector2Int Cell(Vector3 p, float size) => new Vector2Int(Mathf.FloorToInt(p.x / size), Mathf.FloorToInt(p.z / size));
 
-        static void Join(Dictionary<Vector3Int, int> corners, DisjointSet pieces, Vector3 corner, int i)
+        // How near a corner must lie to another triangle for the two to be one piece, metres.
+        const float PieceWeld = .02f;
+
+        // The built walking's pieces: two triangles are one when a corner of either lies on the other (a shared corner, or a
+        // T-junction where a corner meets the middle of an edge: Unity's triangulation does not promise shared vertices).
+        static DisjointSet Pieces(List<ProbeTriangle> built)
         {
-            // Corners closer than a centimetre are one: the builder's tiles meet at the same points.
-            var key = Vector3Int.RoundToInt(corner * 100f);
-            if (corners.TryGetValue(key, out int other)) pieces.Union(i, other);
-            else corners.Add(key, i);
+            var pieces = new DisjointSet(built.Count);
+            const float size = 2f;
+            var cells = new Dictionary<Vector2Int, List<int>>();
+            for (int i = 0; i < built.Count; i++)
+            {
+                var box = built[i].Bounds;
+                var lo = Cell(box.min - new Vector3(PieceWeld, 0f, PieceWeld), size);
+                var hi = Cell(box.max + new Vector3(PieceWeld, 0f, PieceWeld), size);
+                for (int x = lo.x; x <= hi.x; x++)
+                    for (int z = lo.y; z <= hi.y; z++)
+                    {
+                        var key = new Vector2Int(x, z);
+                        if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<int>();
+                        list.Add(i);
+                    }
+            }
+            for (int i = 0; i < built.Count; i++)
+            {
+                var t = built[i];
+                foreach (var corner in new[] { t.a, t.b, t.c })
+                {
+                    if (!cells.TryGetValue(Cell(corner, size), out var list)) continue;
+                    foreach (int j in list)
+                    {
+                        if (j == i) continue;
+                        var o = built[j];
+                        if ((TriangleBvh.ClosestPointOnTriangle(corner, o.a, o.b, o.c, out _) - corner).sqrMagnitude <= PieceWeld * PieceWeld)
+                            pieces.Union(i, j);
+                    }
+                }
+            }
+            return pieces;
         }
 
         // Whether a triangle of the baked NavMesh reaches into the region: another scene's bake already walks there. A
