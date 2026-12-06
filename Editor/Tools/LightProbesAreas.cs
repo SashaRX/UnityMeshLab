@@ -405,14 +405,14 @@ namespace SashaRX.UnityMeshLab
             GUILayout.BeginArea(area, EditorStyles.helpBox);
             GUILayout.Label(ShowsDraft ? $"Light Probes: the draft, {draft.probes.Count}" : result != null ? $"Light Probes: the result, {result.Accepted.Count()}" : "Light Probes",
                 EditorStyles.miniBoldLabel);
-            for (int role = 0; role < RoleColors.Length; role += 2)
+            for (int role = 0; role < ProbePalette.Roles.Length; role += 2)
             {
                 using (new GUILayout.HorizontalScope())
                 {
-                    for (int r = role; r < Math.Min(role + 2, RoleColors.Length); r++)
+                    for (int r = role; r < Math.Min(role + 2, ProbePalette.Roles.Length); r++)
                     {
                         var rect = GUILayoutUtility.GetRect(10f, 10f, GUILayout.Width(10f), GUILayout.Height(14f));
-                        EditorGUI.DrawRect(new Rect(rect.x, rect.y + 3f, 9f, 9f), RoleColors[r]);
+                        EditorGUI.DrawRect(new Rect(rect.x, rect.y + 3f, 9f, 9f), ProbePalette.Roles[r]);
                         GUILayout.Label(RoleShort[r], EditorStyles.miniLabel, GUILayout.Width(width * .5f - 22f));
                     }
                 }
