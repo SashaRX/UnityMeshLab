@@ -18,7 +18,7 @@ namespace SashaRX.UnityMeshLab
         public VisibilityTarget target;
         public VisibilityState state;
         public int samples, seen;
-        // Hidden, and a place the player stands on is over it: sunk under the ground or a floor.
+        // Hidden, and a place the player stands on is over it with no floor of a lower storey beneath it: sunk under the ground.
         public bool underGround;
         // The nearest eye that saw a point of it, metres; -1 when none did.
         public float nearestSeen = -1f;
@@ -425,15 +425,39 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // Whether a place the player stands on is above the object, within its outline on the ground (widened by half the
-        // places' spacing, so a small object between two places is not missed).
-        static bool Under(Bounds bounds, Vector3[] ground, float margin)
+        // Whether the object is under the ground: a place the player stands on is above it, within its outline on the ground
+        // (widened by half the places' spacing, so a small object between two places is not missed), and none of those places
+        // is a floor under another floor of the same column with the object standing over it. An object hidden on a building's
+        // lower storey has its storey's floor below and the upper one above; one sunk under the ground, even on a slope (one
+        // place per column), has no floor beneath it, and a floor inside its height (a large buried object around a basement)
+        // is not one it stands on.
+        internal static bool Under(Bounds bounds, Vector3[] ground, float margin)
         {
             Vector3 min = bounds.min, max = bounds.max;
+            // The columns of the places over it, so each place under its top is one lookup (a slope under a large object holds
+            // thousands of each).
+            var above = new HashSet<(int, int)>();
+            var below = new List<Vector3>();
             foreach (var g in ground)
-                if (g.x >= min.x - margin && g.x <= max.x + margin && g.z >= min.z - margin && g.z <= max.z + margin && g.y > max.y + .05f)
-                    return true;
-            return false;
+            {
+                if (g.x < min.x - margin || g.x > max.x + margin || g.z < min.z - margin || g.z > max.z + margin) continue;
+                if (g.y > max.y + AboveGap) above.Add(Column(g));
+                else if (g.y < max.y && g.y <= min.y + FloorReach) below.Add(g);
+            }
+            if (above.Count == 0) return false;
+            foreach (var floor in below)
+                if (above.Contains(Column(floor))) return false;
+            return true;
         }
+
+        // How far over an object's top a place stands to be over it, metres.
+        const float AboveGap = .05f;
+        // How far over an object's bottom a floor beneath it may lie (the NavMesh floats over the floor, an object sinks into
+        // it), metres.
+        const float FloorReach = .5f;
+        // Places of one grid column (two floors of a building) share x and z exactly; a column is keyed to this, metres.
+        const float SameColumn = 1e-3f;
+
+        static (int, int) Column(Vector3 place) => (Mathf.RoundToInt(place.x / SameColumn), Mathf.RoundToInt(place.z / SameColumn));
     }
 }
