@@ -51,9 +51,10 @@ namespace SashaRX.UnityMeshLab
         {
             new GUIContent("No fill", "The listed objects' meshes are not painted."),
             new GUIContent("Fill", "The listed objects' meshes painted in their state's colour where the camera sees them. A never-seen " +
-                "object is behind a wall or under a floor, so this shows it only once the camera is in its room."),
+                "object is usually behind a wall or under a floor, so this often shows it only once the camera is near it (one in the " +
+                "open but past the view distance from every place shows from anywhere)."),
             new GUIContent("Fill through walls", "The listed objects' meshes painted in their state's colour over everything, walls " +
-                "and floors included, so hidden objects show from anywhere."),
+                "and floors included, so hidden objects show from anywhere. A renderer turned off is not painted."),
         };
         static readonly GUIContent BoxesLabel = new GUIContent("Boxes", "A wire box in the state's colour around each listed object, drawn through walls.");
         static readonly GUIContent PlacesLabel = new GUIContent("Places", "A line from each place on the NavMesh up to eye height: where the eyes stood.");
