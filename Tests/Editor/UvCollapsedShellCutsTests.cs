@@ -267,6 +267,41 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACutMeshKeepsItsQuadSubmeshes()
+        {
+            // A model whose FBX the tool re-saves is imported with its quads: a floor and the lip
+            // extruded from it (its UV0 the floor's edge) as quads, and a plate as triangles.
+            var mesh = new Mesh { name = "Lip_LOD0" }; owned.Add(mesh);
+            mesh.SetVertices(new List<Vector3>
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(1, 0, 1), new Vector3(0, 0, 1),
+                new Vector3(0, .1f, 1.1f), new Vector3(1, .1f, 1.1f),
+                new Vector3(3, 0, 0), new Vector3(4, 0, 0), new Vector3(4, 0, 1), new Vector3(3, 0, 1),
+            });
+            mesh.SetUVs(0, new List<Vector2>
+            {
+                new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1),
+                new Vector2(0, 1), new Vector2(1, 1),
+                new Vector2(2, 0), new Vector2(3, 0), new Vector2(3, 1), new Vector2(2, 1),
+            });
+            mesh.subMeshCount = 2;
+            mesh.SetIndices(new[] { 0, 3, 2, 1, 3, 4, 5, 2 }, MeshTopology.Quads, 0);
+            mesh.SetTriangles(new[] { 6, 8, 7, 6, 9, 8 }, 1);
+
+            var copy = UvCollapsedShellCuts.CopyForRepack(mesh);
+            Assert.IsNotNull(copy, "the lip is cut off the floor");
+            owned.Add(copy);
+            Assert.AreEqual(2, copy.subMeshCount);
+            Assert.AreEqual(MeshTopology.Quads, copy.GetTopology(0), "no cut parts a quad's two triangles");
+            Assert.AreEqual(8, copy.GetIndexCount(0));
+            Assert.AreEqual(MeshTopology.Triangles, copy.GetTopology(1));
+            Assert.AreEqual(6, copy.GetIndexCount(1));
+            Assert.AreEqual(mesh.vertexCount + 2, copy.vertexCount, "the lip's edge on vertices of its own");
+            CollectionAssert.AreEqual(mesh.triangles.Select(v => mesh.vertices[v]).ToArray(), copy.triangles.Select(v => copy.vertices[v]).ToArray(),
+                "every face keeps its place and its corners");
+        }
+
+        [Test]
         public void ADoorFramesExtrudedStripsTakeTheFramesDensityWithoutOverlap()
         {
             // The pipeline's order: the UV0 edge weld, the collapsed cuts, the repack. With the weld
