@@ -668,6 +668,72 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        [TestCase(true, 14, 3)]
+        [TestCase(false, 8, 1)]
+        public void UvEdgeWeldKeepsTheSeamsOfAChartAsSmallAsItsGaps(bool relativeToEdges, int expectedVertices, int expectedShells)
+        {
+            // Univer_Interior_doors.007 (SM_Univer_A_Interior_Blocking): a square tube of four
+            // walls, each on its own rectangle of one trim-sheet texel, 0.0004 of UV0 across. The
+            // gaps between the walls' rectangles are under the 0.002 threshold but as wide as the
+            // walls' edges: welded, the walls were one closed ring that packed folded flat (195%
+            // atlas coverage). Held to a quarter of the edges, only the two walls 0.00005 apart join.
+            var corners = new[] { new Vector3(-10.1289f, -7.8095f, 5.1446f), new Vector3(-13.9352f, -7.3725f, 2.9071f),
+                new Vector3(-10.086f, -7.3725f, 5.1446f), new Vector3(-13.9781f, -7.8095f, 2.9071f),
+                new Vector3(-10.002f, -7.8095f, 4.6402f), new Vector3(-13.9781f, -7.8095f, 2.3526f),
+                new Vector3(-9.959f, -7.3725f, 4.6402f), new Vector3(-13.9352f, -7.3725f, 2.3526f) };
+            int[][] walls = { new[] { 3, 0, 2, 1 }, new[] { 5, 7, 6, 4 }, new[] { 2, 6, 7, 1 }, new[] { 3, 5, 4, 0 } };
+            Vector2[][] wallUvs = {
+                new[] { new Vector2(0.993376f, 0.758866f), new Vector2(0.992999f, 0.758866f), new Vector2(0.992996f, 0.758829f), new Vector2(0.993372f, 0.758829f) },
+                new[] { new Vector2(0.993385f, 0.758536f), new Vector2(0.993382f, 0.758573f), new Vector2(0.992996f, 0.758573f), new Vector2(0.992999f, 0.758536f) },
+                new[] { new Vector2(0.993394f, 0.758494f), new Vector2(0.993382f, 0.758536f), new Vector2(0.992996f, 0.758531f), new Vector2(0.993018f, 0.758494f) },
+                new[] { new Vector2(0.993372f, 0.758452f), new Vector2(0.993394f, 0.758489f), new Vector2(0.993008f, 0.758494f), new Vector2(0.992996f, 0.758452f) } };
+            var vertices = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var triangles = new List<int>();
+            for (int w = 0; w < walls.Length; ++w)
+            {
+                int first = vertices.Count;
+                for (int c = 0; c < 4; ++c) { vertices.Add(corners[walls[w][c]]); uv.Add(wallUvs[w][c]); }
+                triangles.AddRange(new[] { first, first + 1, first + 2, first, first + 2, first + 3 });
+            }
+            var mesh = new Mesh { name = "Trim tube", vertices = vertices.ToArray(), uv = uv.ToArray(), triangles = triangles.ToArray() };
+            Mesh welded = null;
+            try
+            {
+                welded = Uv0Analyzer.UvEdgeWeld(mesh, relativeToEdges: relativeToEdges);
+                Assert.AreEqual(expectedVertices, welded.vertexCount);
+                Assert.AreEqual(expectedShells, UvShellExtractor.Extract(welded.uv, welded.triangles).Count);
+            }
+            finally
+            {
+                if (welded != mesh) Object.DestroyImmediate(welded);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
+        public void UvEdgeWeldJoinsAGapOfNoiseAcrossALongEdge()
+        {
+            // Two quads on one edge, their UV0 0.0001 apart there along a UV edge 0.5 long.
+            var mesh = new Mesh { name = "Near seam" };
+            Mesh welded = null;
+            try
+            {
+                mesh.vertices = new[] { Vector3.zero, Vector3.right, new Vector3(1, 1, 0), Vector3.up,
+                    Vector3.right, new Vector3(2, 0, 0), new Vector3(2, 1, 0), new Vector3(1, 1, 0) };
+                mesh.uv = new[] { Vector2.zero, new Vector2(.5f, 0), new Vector2(.5f, .5f), new Vector2(0, .5f),
+                    new Vector2(.5001f, 0), new Vector2(1, 0), new Vector2(1, .5f), new Vector2(.5001f, .5f) };
+                mesh.triangles = new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 };
+                welded = Uv0Analyzer.UvEdgeWeld(mesh);
+                Assert.AreEqual(6, welded.vertexCount);
+            }
+            finally
+            {
+                if (welded != mesh) Object.DestroyImmediate(welded);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
         [TestCase(.6f, 0)]
         [TestCase(0f, 0)]
         [TestCase(-.2f, 1)]

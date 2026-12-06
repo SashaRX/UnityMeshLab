@@ -273,7 +273,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         string WriteSource(bool binary, string version = "FBX201400", bool withCollision = false, bool withMaterial = false,
-            string collisionName = "Part_COL")
+            string collisionName = "Part_COL", string emptyName = null)
         {
             string path = Path.Combine(folder, "source.fbx");
             using var manager = FbxManager.Create();
@@ -334,6 +334,20 @@ namespace SashaRX.UnityMeshLab.Tests
                 var collision = FbxNode.Create(scene, collisionName);
                 collision.SetNodeAttribute(FbxStructureEdit.CreateMesh(scene, collisionName, data));
                 scene.GetRootNode().AddChild(collision);
+            }
+            if (emptyName != null)
+            {
+                // A node whose geometry has no points or polygons, its UV set and lightmap set
+                // empty, as Blender writes an object whose faces were all deleted.
+                var empty = FbxMesh.Create(scene, emptyName);
+                empty.CreateLayer();
+                var emptyUv = FbxLayerElementUV.Create(empty, "UVMap");
+                emptyUv.SetMappingMode(FbxLayerElement.EMappingMode.eByPolygonVertex);
+                emptyUv.SetReferenceMode(FbxLayerElement.EReferenceMode.eIndexToDirect);
+                empty.GetLayer(0).SetUVs(emptyUv, FbxLayerElement.EType.eTextureDiffuse);
+                var emptyNode = FbxNode.Create(scene, emptyName);
+                emptyNode.SetNodeAttribute(empty);
+                scene.GetRootNode().AddChild(emptyNode);
             }
             using var exporter = FbxExporter.Create(manager, "Write");
             int format = manager.GetIOPluginRegistry().FindWriterIDByDescription(binary ? "FBX binary (*.fbx)" : "FBX ascii (*.fbx)");
@@ -2074,6 +2088,45 @@ namespace SashaRX.UnityMeshLab.Tests
                 CollectionAssert.AreEqual(TriangleUvRecords(working), TriangleUvRecords(meshes.Single(m => m.name == partName)));
                 CollectionAssert.AreEqual(doorBefore, TriangleUvRecords(meshes.Single(m => m.name == doorName)),
                     "The unloaded mesh keeps its lightmap UVs once Unity no longer generates them.");
+            }
+            finally
+            {
+                if (working) UnityEngine.Object.DestroyImmediate(working);
+                AssetDatabase.DeleteAsset(assetFolder);
+            }
+        }
+
+        [Test]
+        public void ChannelWrite_BakingGeneratedUv1SkipsAnUnloadedMeshWithoutVertices()
+        {
+            // An object of the same file whose geometry has no polygons imports as a mesh without
+            // vertices. It has no lightmap UVs to keep and no corners to pair, so the save goes on
+            // (SM_Univer_A_Interior_Blocking: 'Front Doorframe_005.001' refused the whole save).
+            string assetFolder = "Assets/MeshLabGeneratedUv1Empty_" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", assetFolder.Substring(7));
+            string path = assetFolder + "/source.fbx";
+            const string emptyName = "Doorframe_Empty";
+            Mesh working = null;
+            try
+            {
+                File.WriteAllBytes(path, File.ReadAllBytes(WriteSource(true, emptyName: emptyName)));
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                importer.isReadable = true; importer.generateSecondaryUV = true; importer.SaveAndReimport();
+                var meshes = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().ToArray();
+                var empty = meshes.SingleOrDefault(m => m.name == emptyName);
+                Assert.IsNotNull(empty, "Unity imports the empty geometry as a mesh");
+                Assert.AreEqual(0, empty.vertexCount);
+                var imported = meshes.Single(m => m.name != emptyName);
+                string partName = imported.name;
+                working = UnityEngine.Object.Instantiate(imported);
+                working.uv2 = working.uv.Select(uv => uv * .5f).ToArray();
+                var entry = new MeshEntry { fbxMesh = imported, originalMesh = working };
+
+                Assert.IsTrue(FbxChannelWrite.Write(path, new[] { entry }, FbxExportIntent.UV1, path, null));
+                Assert.IsFalse(((ModelImporter)AssetImporter.GetAtPath(path)).generateSecondaryUV);
+                meshes = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().ToArray();
+                CollectionAssert.AreEqual(TriangleUvRecords(working), TriangleUvRecords(meshes.Single(m => m.name == partName)));
             }
             finally
             {
