@@ -1,7 +1,7 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-Run the Visibility/NavMesh regressions in a new, isolated Unity 6000.2.6f2 project.
+Run the Visibility/NavMesh and Walk into rooms regressions in a new, isolated Unity 6000.2.6f2 project.
 .PARAMETER PackagePath
 UnityMeshLab checkout containing the patch. Defaults to this script's package.
 The code, fixtures, plugins and shaders are copied to the temporary project.
@@ -19,6 +19,8 @@ Maximum time for package import, compilation and tests, in seconds.
 Requires an activated Unity installation and package registry access or cached
 packages. The temporary project, package snapshot, XML and logs are retained.
 No game project is opened; tests create and remove their own additive scenes.
+Native physics and NavMesh tests are required: missing, skipped or inconclusive
+cases fail the run, including a missing MESHLAB_AI_MODULE test fixture.
 #>
 [CmdletBinding()]
 param(
@@ -37,6 +39,8 @@ $navExpectedCases = [ordered]@{
     'SashaRX.UnityMeshLab.Tests.VisibilityNavMeshTests' = 9
     'SashaRX.UnityMeshLab.Tests.ProbeNavMeshCaptureTests' = 13
     'SashaRX.UnityMeshLab.Tests.VisibilityAnalysisTests' = 11
+    'SashaRX.UnityMeshLab.Tests.VisibilityRoomWalkTests' = 5
+    'SashaRX.UnityMeshLab.Tests.VisibilityRoomWalkPhysicsTests' = 12
 }
 foreach ($navFixture in $navExpectedCases.Keys) {
     $navName = $navFixture.Split('.')[-1]
