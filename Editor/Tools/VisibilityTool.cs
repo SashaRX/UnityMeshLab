@@ -338,8 +338,16 @@ namespace SashaRX.UnityMeshLab
 
         // Where a run's time went, for the log: rendering, rays, the rays that proved objects hidden, the recent blockers' share.
         static string Timing(VisibilityProgress p) =>
-            $"Rendering {p.renderSeconds:0.0} s, rays {p.castSeconds:0.0} s; {Percent(p.hiddenRays, p.rays):0}% of the rays proved objects " +
-            $"never seen, {Percent(p.blockerHits, p.rays):0}% were answered by a recent blocker.";
+            $"Rendering {p.renderSeconds:0.0} s, rays {p.castSeconds:0.0} s {RaysRanIn(p)}; {Percent(p.hiddenRays, p.rays):0}% of the rays " +
+            $"proved objects never seen, {Percent(p.blockerHits, p.rays):0}% were answered by a recent blocker.";
+
+        static string RaysRanIn(VisibilityProgress p)
+        {
+            if (p.rays == 0) return "(no rays)";
+            if (!p.burstOn) return "in C# (no Burst)";
+            if (p.burstObjects == 0) return "in Burst's managed copy (not compiled)";
+            return p.burstManaged == 0 ? "in Burst" : $"in Burst ({p.burstManaged} objects in its managed copy)";
+        }
 
         static double Percent(long part, long whole) => whole > 0 ? 100.0 * part / whole : 0.0;
 
