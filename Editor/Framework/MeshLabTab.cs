@@ -100,7 +100,7 @@ namespace SashaRX.UnityMeshLab
         protected bool Run(UiJob next)
         {
             if (Busy) return false;
-            next.Then(JobEnded);
+            next.Then((outcome, error) => JobEnded(next));
             job = next;
             if (!next.Start())
             {
@@ -120,9 +120,16 @@ namespace SashaRX.UnityMeshLab
             else action();
         }
 
-        void JobEnded(UiJobOutcome outcome, Exception error)
+        // A job of this tab is over. The tab's own Then ran before this and may have started
+        // the next job: that one is the tab's job now, and who waits for idle keeps waiting.
+        void JobEnded(UiJob ended)
         {
-            job = null;
+            if (job == ended) job = null;
+            if (Busy)
+            {
+                Repaint();
+                return;
+            }
             var waiting = whenIdle.ToArray();
             whenIdle.Clear();
             foreach (var action in waiting)

@@ -186,6 +186,39 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AJobStartedFromThenKeepsTheTabBusy()
+        {
+            var order = new List<string>();
+            var tab = new Tab();
+            IUvToolBusy busy = tab;
+            using (var release = new ManualResetEventSlim())
+            {
+                var second = new UiJob("Second")
+                    .OnWorker("Work", worker => release.Wait(worker.Token))
+                    .Then((outcome, error) => order.Add("second " + outcome));
+                var first = new UiJob("First")
+                    .AtOnce("Write", () => { })
+                    .Then((outcome, error) =>
+                    {
+                        order.Add("first " + outcome);
+                        Assert.IsTrue(tab.Start(second), "The tab can start its next job from Then");
+                    });
+                Assert.IsTrue(tab.Start(first));
+                busy.WhenIdle(() => order.Add("idle"));
+                Pump(first);
+
+                Assert.IsTrue(second.IsRunning);
+                Assert.IsTrue(busy.Busy, "The first job's end does not clear the job that replaced it");
+                CollectionAssert.AreEqual(new[] { "first Done" }, order, "Who waits for idle waits for the second job too");
+
+                tab.Stop();
+                Pump(second);
+                Assert.IsFalse(busy.Busy);
+                CollectionAssert.AreEqual(new[] { "first Done", "second Cancelled", "idle" }, order, "CancelJob reached the second job");
+            }
+        }
+
+        [Test]
         public void CancelJobCancelsTheTabsJob()
         {
             UiJobOutcome? outcome = null;

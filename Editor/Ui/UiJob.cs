@@ -233,8 +233,9 @@ namespace SashaRX.UnityMeshLab
             if (more) UvProgress.Report(steps.Current);
             else
             {
-                steps.Dispose();
+                var ended = steps;
                 steps = null;
+                ended.Dispose();
                 NextStage();
             }
         }
@@ -267,18 +268,20 @@ namespace SashaRX.UnityMeshLab
             else Begin(stages[index]);
         }
 
+        // The end, whichever way. What frees the editor comes first and cannot be skipped:
+        // nothing a stage left behind (an iterator whose Dispose throws) may keep the
+        // strip taken or script reloads locked.
         void Finish(UiJobOutcome outcome, Exception error)
         {
-            if (steps != null)
-            {
-                steps.Dispose();
-                steps = null;
-            }
+            var unfinished = steps;
+            steps = null;
             if (pumping) Unsubscribe(Advance);
             pumping = false;
-            cancellation.Dispose();
             Occupy(null);
             EditorApplication.UnlockReloadAssemblies();
+            cancellation.Dispose();
+            try { unfinished?.Dispose(); }
+            catch (Exception disposeError) { UvtLog.Error("[" + Title + "] Leaving a stage: " + disposeError); }
             if (outcome == UiJobOutcome.Done) UvProgress.End();
             else if (outcome == UiJobOutcome.Cancelled) UvProgress.Cancel();
             else

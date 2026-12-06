@@ -253,6 +253,53 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(UiJobOutcome.Failed, outcomes[2]);
         }
 
+        // An iterator a stage can hand over whose clean-up fails, as a `finally` in an iterator method can.
+        sealed class BrokenSteps : IEnumerator<float>
+        {
+            readonly bool failInStep;
+            int step;
+
+            public BrokenSteps(bool failInStep) { this.failInStep = failInStep; }
+            public float Current => 0.5f;
+            object System.Collections.IEnumerator.Current => Current;
+
+            public bool MoveNext()
+            {
+                if (failInStep) throw new InvalidOperationException("mesh is gone");
+                step++;
+                return step < 2;
+            }
+
+            public void Reset() => step = 0;
+            public void Dispose() => throw new InvalidOperationException("clean-up failed");
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AStageWhoseCleanUpThrowsStillFreesTheEditor(bool failInStep)
+        {
+            LogAssert.ignoreFailingMessages = true;
+            UiJobOutcome? outcome = null;
+            bool wrote = false;
+            job = new UiJob("Broken clean-up")
+                .InSlices("Read", () => new BrokenSteps(failInStep))
+                .AtOnce("Write", () => wrote = true)
+                .Then((result, error) => outcome = result);
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+
+            Assert.AreEqual(UiJobOutcome.Failed, outcome);
+            Assert.IsFalse(wrote);
+            Assert.IsNull(UiJob.Current);
+            Assert.IsNull(UiJob.BusyReason, "The strip is free");
+            Assert.IsFalse(UvProgress.IsActive);
+
+            var next = new UiJob("After it").AtOnce("Write", () => wrote = true);
+            Assert.IsTrue(next.Start(pump: false), "The next job can start");
+            Pump(next);
+            Assert.IsTrue(wrote);
+        }
+
         [Test]
         public void OneJobAtATime()
         {
