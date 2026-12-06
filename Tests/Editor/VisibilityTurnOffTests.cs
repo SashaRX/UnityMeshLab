@@ -3,9 +3,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -14,7 +12,6 @@ namespace SashaRX.UnityMeshLab.Tests
     public sealed class VisibilityTurnOffTests
     {
         const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
-        Scene previous, temporary;
         VisibilityTool tool;
         VisibilityResult result;
         GameObject root;
@@ -24,9 +21,8 @@ namespace SashaRX.UnityMeshLab.Tests
         [SetUp]
         public void CreateTemporaryObjects()
         {
-            previous = SceneManager.GetActiveScene();
-            temporary = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
-            SceneManager.SetActiveScene(temporary);
+            // In the test runner's own (untitled) scene: the editor holds one untitled scene at a time, so an additive new
+            // scene cannot be made beside it. The fixture's objects are destroyed after each test.
             root = new GameObject("Visibility turn-off fixture");
             collider = root.AddComponent<BoxCollider>();
             renderers = new Renderer[2];
@@ -45,15 +41,13 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [TearDown]
-        public void CloseTemporaryScene()
+        public void DestroyTemporaryObjects()
         {
             // Clear only this fixture's undo records, not the user's editor history.
             if (renderers != null)
                 foreach (var renderer in renderers)
                     if (renderer != null) Undo.ClearUndo(renderer);
             if (root != null) Object.DestroyImmediate(root);
-            if (previous.IsValid() && previous.isLoaded) SceneManager.SetActiveScene(previous);
-            if (temporary.IsValid() && temporary.isLoaded) EditorSceneManager.CloseScene(temporary, true);
         }
 
         void Set(string name, object value) => typeof(VisibilityTool).GetField(name, Private).SetValue(tool, value);
