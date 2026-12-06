@@ -834,6 +834,13 @@ namespace SashaRX.UnityMeshLab
                 DrawDebugScene(sv);
                 return;
             }
+            DrawResultScene();
+        }
+
+        // The result of a calculation: the links between the probes, each accepted probe as a button in its role's colour, and on a
+        // repaint what stands over them (the hand-placed probes, the problem places, the chosen probe's reason).
+        void DrawResultScene()
+        {
             bool repaint = Event.current.type == EventType.Repaint;
             if (state.showLinks && repaint)
             {
@@ -843,26 +850,7 @@ namespace SashaRX.UnityMeshLab
             }
             var candidates = result.Candidates;
             for (int i = 0; i < candidates.Count; i++)
-            {
-                var candidate = candidates[i];
-                if (candidate.status != ProbeCandidateStatus.Accepted || ProbeHidden(candidate.zone, candidate.position))
-                    continue;
-                Handles.color = RoleColors[(int)ProbeResultSummary.RoleOf(candidate.purpose)];
-                float size = HandleUtility.GetHandleSize(candidate.position) * .12f;
-                if (repaint && ProbeMarked(candidate.zone, candidate.position))
-                {
-                    var color = Handles.color;
-                    Handles.color = Color.white;
-                    Handles.DrawWireDisc(candidate.position, SceneView.currentDrawingSceneView != null
-                        ? SceneView.currentDrawingSceneView.camera.transform.forward : Vector3.up, size * 1.5f, 2f);
-                    Handles.color = color;
-                }
-                if (Handles.Button(candidate.position, Quaternion.identity, size, size, Handles.SphereHandleCap))
-                {
-                    selected = i;
-                    RequestRepaint?.Invoke();
-                }
-            }
+                DrawResultProbe(candidates[i], i, repaint);
             if (!repaint)
                 return;
             if (state.compareReference)
@@ -875,6 +863,27 @@ namespace SashaRX.UnityMeshLab
                 Handles.color = Color.white;
                 Handles.DrawWireDisc(probe.position, Vector3.up, .15f, 2f);
                 Handles.Label(probe.position + Vector3.up * .2f, $"{RoleNames[(int)ProbeResultSummary.RoleOf(probe.purpose)]}\n{probe.reason}", EditorStyles.helpBox);
+            }
+        }
+
+        // One accepted probe of the result: a sphere to click, ringed when its room is the marked one.
+        void DrawResultProbe(ProbeCandidate candidate, int index, bool repaint)
+        {
+            if (candidate.status != ProbeCandidateStatus.Accepted || ProbeHidden(candidate.zone, candidate.position))
+                return;
+            var color = RoleColors[(int)ProbeResultSummary.RoleOf(candidate.purpose)];
+            float size = HandleUtility.GetHandleSize(candidate.position) * .12f;
+            if (repaint && ProbeMarked(candidate.zone, candidate.position))
+            {
+                var view = SceneView.currentDrawingSceneView;
+                Handles.color = Color.white;
+                Handles.DrawWireDisc(candidate.position, view != null ? view.camera.transform.forward : Vector3.up, size * 1.5f, 2f);
+            }
+            Handles.color = color;
+            if (Handles.Button(candidate.position, Quaternion.identity, size, size, Handles.SphereHandleCap))
+            {
+                selected = index;
+                RequestRepaint?.Invoke();
             }
         }
 
