@@ -58,6 +58,16 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void SealedRoomBehindThinWallIsNotAdded()
+        {
+            var street = new List<ProbeTriangle>(Quad(0, 0, 10, 10));
+            var room = new List<ProbeTriangle>(Quad(10.8f, 0, 20, 10)); // 0.8 m away, past a wall at x = 10.4
+            bool Wall(Vector3 a, Vector3 b) => (a.x - 10.4f) * (b.x - 10.4f) < 0f;
+            Assert.IsEmpty(VisibilityScene.Joined(room, street, VisibilityScene.RoomReach, Wall), "A wall between the floors keeps the room out.");
+            Assert.IsNotEmpty(VisibilityScene.Joined(room, street, VisibilityScene.RoomReach), "Without the wall test the room is within reach.");
+        }
+
+        [Test]
         public void NothingJoinedWithoutLevelWalking()
         {
             Assert.IsEmpty(VisibilityScene.Joined(new List<ProbeTriangle>(Quad(0, 0, 4, 4)), new List<ProbeTriangle>(), 1f));

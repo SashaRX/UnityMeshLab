@@ -462,7 +462,8 @@ namespace SashaRX.UnityMeshLab
                 var walked = ProbeNavMeshCapture.Build(each, rooms, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls, Loaded());
                 var reach = new List<ProbeTriangle>(local);
                 reach.AddRange(baked);
-                var added = Joined(walked, reach, RoomReach);
+                Physics.SyncTransforms();
+                var added = Joined(walked, reach, RoomReach, (from, to) => Obstructed(from, to, walls));
                 if (added.Count == 0) continue;
                 triangles.AddRange(added);
                 float area = 0f;
@@ -507,10 +508,29 @@ namespace SashaRX.UnityMeshLab
         // How near a piece of the built walking must come to the level's own NavMesh to be reached from it, metres.
         internal const float RoomReach = 1f;
 
-        // The pieces of the built walking that touch the level's walking (come within reach of one of its triangles), less
-        // their triangles the level's walking already covers whole: the rooms behind its doors. A piece it never touches (a roof, a
-        // closed courtyard) is left out, as the level's own NavMesh left it out.
-        internal static List<ProbeTriangle> Joined(List<ProbeTriangle> built, List<ProbeTriangle> level, float reach)
+        // How high above both floors the line between a built point and the level's walking is tested for a wall, metres:
+        // over a kerb or a step, through a wall.
+        const float ConnectHeight = .5f;
+
+        // Whether a wall (a collider the walls test keeps: an open door is none) stands between two floor points.
+        static bool Obstructed(Vector3 from, Vector3 to, Func<Collider, bool> walls)
+        {
+            var a = from + Vector3.up * ConnectHeight;
+            var b = to + Vector3.up * ConnectHeight;
+            var d = b - a;
+            float length = d.magnitude;
+            if (length < 1e-4f) return false;
+            foreach (var hit in Physics.RaycastAll(a, d / length, length, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                if (walls == null || walls(hit.collider)) return true;
+            return false;
+        }
+
+        // The pieces of the built walking that touch the level's walking (come within reach of one of its triangles, with
+        // nothing that blocks between the two: a sealed room a thin wall away is not reached), less their triangles the level's
+        // walking already covers whole: the rooms behind its doors. A piece it never touches (a roof, a closed courtyard) is
+        // left out, as the level's own NavMesh left it out.
+        internal static List<ProbeTriangle> Joined(List<ProbeTriangle> built, List<ProbeTriangle> level, float reach,
+            Func<Vector3, Vector3, bool> blocked = null)
         {
             var result = new List<ProbeTriangle>();
             if (built.Count == 0 || level.Count == 0)
@@ -538,12 +558,17 @@ namespace SashaRX.UnityMeshLab
                         list.Add(i);
                     }
             }
+            // A point on the same floor (closer than a wall is thick) needs no wall test.
+            const float overlap = .05f;
             bool Within(Vector3 p, List<int> list)
             {
                 foreach (int i in list)
                 {
                     var t = level[i];
-                    if ((TriangleBvh.ClosestPointOnTriangle(p, t.a, t.b, t.c, out _) - p).sqrMagnitude <= reach * reach) return true;
+                    var q = TriangleBvh.ClosestPointOnTriangle(p, t.a, t.b, t.c, out _);
+                    float d = (q - p).sqrMagnitude;
+                    if (d > reach * reach) continue;
+                    if (blocked == null || d <= overlap * overlap || !blocked(p, q)) return true;
                 }
                 return false;
             }
