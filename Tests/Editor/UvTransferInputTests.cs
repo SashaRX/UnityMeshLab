@@ -224,6 +224,32 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotNull(ctx.MeshEntries[0].repackedMesh);
         }
 
+        [Test]
+        public void FullPipelineWithoutLodGroupBuildsANewUv2()
+        {
+            Object.DestroyImmediate(root.GetComponent<LODGroup>());
+            var mesh = ctx.MeshEntries[0].fbxMesh;
+            ctx = new UvToolContext();
+            ctx.RefreshStandalone(root.GetComponent<MeshRenderer>());
+            typeof(UvTransferWorkflow).GetField("ctx", Private).SetValue(workflow, ctx);
+            Assert.IsTrue(ctx.StandaloneMesh);
+            Assert.IsNull(ctx.LodGroup);
+            Assert.AreSame(mesh, ctx.MeshEntries[0].fbxMesh);
+            ctx.AtlasResolution = 128;
+            var task = (Task)typeof(UvTransferWorkflow).GetMethod("ExecFullPipelineImpl", Private)
+                .Invoke(workflow, new object[] { "Without LODGroup", false });
+            task.GetAwaiter().GetResult();
+            Assert.IsTrue(ctx.HasRepack);
+            Assert.IsFalse(ctx.HasTransfer);
+            var packed = ctx.MeshEntries[0].repackedMesh;
+            Assert.IsNotNull(packed);
+            var uv2 = packed.uv2;
+            Assert.AreEqual(packed.vertexCount, uv2.Length);
+            foreach (var uv in uv2)
+                Assert.That(uv.x >= 0f && uv.x <= 1f && uv.y >= 0f && uv.y <= 1f, "UV2 inside the atlas: " + uv);
+            CollectionAssert.AreEqual(fileBytes, File.ReadAllBytes(path), "The run does not write the FBX.");
+        }
+
         // A real ASCII FBX fixture, independent of the optional FBX Exporter package.
         const string Fbx = @"; FBX 7.4.0 project file
 FBXHeaderExtension: {

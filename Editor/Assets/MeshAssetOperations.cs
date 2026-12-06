@@ -50,11 +50,7 @@ namespace SashaRX.UnityMeshLab
                     SyncSceneEditChannels(entry, GetResultMesh(entry), intent, "Apply UV2");
                 }
             if (ctx.LodGroup != null) ctx.Refresh(ctx.LodGroup);
-            else if (ctx.StandaloneMesh)
-            {
-                var renderer = ctx.MeshEntries.FirstOrDefault(e => e?.renderer is MeshRenderer)?.renderer as MeshRenderer;
-                if (renderer != null) ctx.RefreshStandalone(renderer);
-            }
+            else if (ctx.StandaloneMesh) ctx.RefreshStandalone();
             foreach (var entry in ctx.MeshEntries)
             {
                 if (entry == null) continue;
@@ -76,6 +72,17 @@ namespace SashaRX.UnityMeshLab
             if (ctx?.MeshEntries == null || ctx.MeshEntries.Count == 0)
             {
                 UvtLog.Warn("[Apply] No meshes loaded.");
+                return;
+            }
+            // After the write the model is read again and every working mesh released: a result Apply
+            // cannot store, beside one it writes, would be lost with it, so nothing is written until it is left out.
+            var unstored = ResultsApplyCannotStore(out bool writesAny);
+            if (writesAny && unstored.Count > 0)
+            {
+                UvtLog.Warn("[Apply] Not applied: " + string.Join(", ", unstored) +
+                    (unstored.Count == 1 ? " is" : " are") + " not from a model file, so the new UV2 cannot be stored there " +
+                    "and would be lost after the write. Turn " + (unstored.Count == 1 ? "it" : "them") +
+                    " off under Meshes and apply again.");
                 return;
             }
             RestoreAllPreviews();
@@ -114,6 +121,23 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // The included meshes with a result Apply cannot store (a mesh with no file, a .asset mesh), and
+        // whether it stores any: one from a model file.
+        List<string> ResultsApplyCannotStore(out bool writesAny)
+        {
+            var names = new List<string>();
+            writesAny = false;
+            foreach (var e in ctx.MeshEntries)
+            {
+                if (!e.include || GetResultMesh(e) == null) continue;
+                Mesh pathMesh = e.fbxMesh ?? e.originalMesh;
+                string path = pathMesh ? AssetDatabase.GetAssetPath(pathMesh) : null;
+                if (!string.IsNullOrEmpty(path) && AssetImporter.GetAtPath(path) is ModelImporter) writesAny = true;
+                else names.Add("'" + (e.renderer ? e.renderer.name : pathMesh ? pathMesh.name : "?") + "'");
+            }
+            return names;
+        }
+
         HashSet<string> ApplySourceFbxPaths()
         {
             var fbxPathSet = new HashSet<string>();
@@ -141,6 +165,13 @@ namespace SashaRX.UnityMeshLab
                 Mesh pathMesh = e.fbxMesh ?? e.originalMesh;
                 string fbxPath = AssetDatabase.GetAssetPath(pathMesh);
                 if (string.IsNullOrEmpty(fbxPath)) continue;
+                // A built-in or .asset mesh (more likely among a model's meshes without a LODGroup)
+                // has no model import to replay a sidecar into.
+                if (!(AssetImporter.GetAtPath(fbxPath) is ModelImporter))
+                {
+                    UvtLog.Warn($"[Apply] '{pathMesh.name}' is not from a model file ({fbxPath}); its UV2 is not applied.");
+                    continue;
+                }
 
                 if (TryBuildSidecarEntry(e, resultMesh, out var sidecarEntry))
                 {
@@ -805,11 +836,10 @@ namespace SashaRX.UnityMeshLab
             if (ctx?.LodGroup != null) ctx.Refresh(ctx.LodGroup);
             else if (ctx != null && ctx.StandaloneMesh)
             {
-                // No LODGroup for the write to relink: the renderer takes its reimported mesh here.
-                var renderer = ctx.MeshEntries.FirstOrDefault(e => e?.renderer is MeshRenderer)?.renderer as MeshRenderer;
+                // No LODGroup for the write to relink: the renderers take their reimported meshes here.
                 ReleaseWorkingMeshes();
                 RelinkStandalone();
-                if (renderer != null) ctx.RefreshStandalone(renderer);
+                ctx.RefreshStandalone();
             }
             RestoreWorkingCopiesToScene();
             AfterWrite?.Invoke();
@@ -941,6 +971,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         static bool SameVertices(Mesh a, Mesh b) => a.vertexCount == b.vertexCount && a.vertices.SequenceEqual(b.vertices);
+
+        // How an edit's vertices differ from those a save wrote the channels for.
+        static string VerticesAgainst(Mesh edit, Mesh result) => edit.vertexCount == result.vertexCount
+            ? $"the same {edit.vertexCount} vertices as the channels were written for, in another order or place"
+            : $"{edit.vertexCount}; the channels were written for {result.vertexCount}";
 
         static FbxExportIntent UvIntent(int channel) => (uint)channel > 7u ? FbxExportIntent.None : (FbxExportIntent)(1 << channel);
 
@@ -1191,7 +1226,7 @@ namespace SashaRX.UnityMeshLab
                             UvtLog.Verbose($"[FBX Export] '{entry.sceneEditMesh.name}': released; the file has its faces and the written channels.");
                         else if (superseded.Contains(entry))
                             UvtLog.Warn($"[FBX Export] '{entry.sceneEditMesh.name}': the scene edit has the file's faces on other vertices " +
-                                $"({entry.sceneEditMesh.vertexCount}; the channels were written for {resultMesh.vertexCount}), so it cannot take them. " +
+                                $"({VerticesAgainst(entry.sceneEditMesh, resultMesh)}), so it cannot take them. " +
                                 "The renderer shows the file's mesh now; the edit's vertex changes (such as removed unused vertices) are not in the file, and Undo brings the edit back.");
                         else if (!reshaped.Contains(entry) && !welds.ContainsKey(entry)) SyncSceneEditChannels(entry, resultMesh, FbxChannelWrite.Supported, "FBX Export");
                     }
@@ -1227,11 +1262,46 @@ namespace SashaRX.UnityMeshLab
         // edit with the file's faces on other vertices (a cleanup that removed or merged vertices)
         // cannot: kept, it would show, and the next save write, the channels this save replaced.
         // The file has its faces and the written channels, so the save releases it as one it wrote.
+        // An edit with the file's faces on the file's own vertices (Mesh Optimize only reorders the
+        // triangles) and the file's normals and tangents holds nothing this save does not write:
+        // kept, the scene save would set it aside as unsaved after every export, so the save
+        // releases it too.
         internal static bool SaveSupersedesEdit(MeshEntry e, Mesh result)
         {
             var edit = e?.sceneEditMesh;
-            if (edit == null || e.fbxMesh == null || result == null || result == edit || SameVertices(edit, result)) return false;
-            return !FbxStructureWrite.GeometryDiffers(e.fbxMesh, edit);
+            if (edit == null || e.fbxMesh == null || result == null || result == edit) return false;
+            if (FbxStructureWrite.GeometryDiffers(e.fbxMesh, edit)) return false;
+            return !SameVertices(edit, result) || !EditChangesFileVertices(e) && !EditChangesFileShading(e);
+        }
+
+        // Whether an edit's normals or tangents differ from the file mesh's (Cleanup's Apply
+        // Attributes): a channel the importer calculates is left out of the write, so the edit is
+        // its only record and stays. A file mesh that cannot be read keeps the edit too.
+        internal static bool EditChangesFileShading(MeshEntry e)
+        {
+            Mesh file = null;
+            bool isCopy = false;
+            try
+            {
+                file = MeshAccess.Readable(e.fbxMesh, out isCopy);
+                if (file == null) return true;
+                var edit = e.sceneEditMesh;
+                return !SameShading(file, edit, UnityEngine.Rendering.VertexAttribute.Normal, m => m.normals)
+                    || !SameShading(file, edit, UnityEngine.Rendering.VertexAttribute.Tangent, m => m.tangents);
+            }
+            catch (Exception ex)
+            {
+                UvtLog.Verbose($"[FBX Export] '{e.sceneEditMesh.name}': the file's shading could not be read ({ex.Message}).");
+                return true;
+            }
+            finally { if (isCopy) UnityEngine.Object.DestroyImmediate(file); }
+        }
+
+        static bool SameShading<T>(Mesh a, Mesh b, UnityEngine.Rendering.VertexAttribute attribute, Func<Mesh, T[]> values)
+        {
+            bool has = a.HasVertexAttribute(attribute);
+            if (has != b.HasVertexAttribute(attribute)) return false;
+            return !has || values(a).SequenceEqual(values(b));
         }
 
         // Whether a released edit had vertex changes of its own (a cleanup that removed or merged

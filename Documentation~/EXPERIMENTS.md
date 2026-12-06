@@ -1,5 +1,50 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Repack: charts partly collapsed in UV0 reach the density — 2026-12-06
+
+Univer_Interior_Core LOD0 (log v1.2.243, SM_Univer_A_Interior_Blocking): the
+final pass left `min=2.45E-06(shell#40)` against a mean of 0.000497, maxRatio
+214x. A read-only copy run through the same Full Pipeline on DESKTOP-SASHA
+with per-shell diagnostics found three charts at 0.49 % of the target:
+
+- #44 (20 faces, 12.5 m²): 17 faces of a 66-face UV0 shell on a speck of
+  0.00023 × 0.000057 at (0.993, 0.787), 78 % of its 3D area on faces with no
+  UV area (`Classify` collapsed), the rest stretched 20 to 800 times.
+  `IsCollapsed` measures by shape and took the speck for a chart with UV area,
+  so only its strips were cut; the faces left between its collapsed bevels
+  (seven normal directions, 178° apart) stayed one piece, SewCuts added 3
+  faces. ARAP solved it (worst stretch 1e12 → 6.4) but overlaps 5 → 25 were
+  refused; nothing else applied; the density pass needed ×12133 and the edge
+  cap gave ×847.
+- #146, #148 (13 faces, 21.7 m² each): authored strips 58 times longer in UV0
+  than wide, flat in 3D with one sliver face (2.5e-6 m², three points almost
+  on a line). ARAP failed or was refused (the sliver holds the worst stretch
+  past 1e4); not collapsed by shape; capped at ×3.8 of the ×55 needed.
+
+Change, two parts:
+
+1. `XatlasRepack.ProjectFlatShell`, a third fallback after the bevel recovery
+   and `ProjectCollapsedShell`: a chart whose worst stretch is past
+   `CollapsedAnisotropy` takes its principal-plane projection when the overlap
+   scan is complete, no more pairs or invalid faces than before, its overlap
+   area as a share of the chart's own UV area does not grow (UV0 is a speck,
+   the projection is in metres: compared raw, almost every projection was
+   refused), and no face but a sliver (≤ 1e-6 of the chart's 3D area) stretches
+   past 4. A bent or folded chart keeps its UV0.
+2. `UvCollapsedShellCuts.Find`: a shell whose collapsed faces hold more than
+   half its 3D area is grown into ≤ 45° pieces like a collapsed shell, when
+   that gives more than one piece; one facing one way has its strips cut as
+   before.
+
+Core, same harness and settings, before → after: final maxRatio 214.5x →
+1.88x, within ±10 % 278/285 → 269/271; the former #44 is 20 charts at 0.95 to
+1.04 of the median, #146/#148 at 100 %; atlas-wide UV2 overlap 40 pairs
+(2 between charts) / 156 px² → 10 pairs (0 between) / 13.9 px²; atlas
+4096 px both. The 18 shells the second part sends to Grow all end at 0.95 to
+1.05 of the median with no overlap. Two 20-face charts stay at 56 % (ARAP adds
+overlaps, worst stretch 552 is under the gate), as before. doors.002: maxRatio
+1.01x, 0 overlaps, atlas 1024 px, unchanged.
+
 ## Repack: a collapsed shell facing more than one way is cut first — 2026-12-03
 
 Ventilation_Cabinet_Hole_A LOD0 (v1.2.181 pipeline): the walls of the hole, a

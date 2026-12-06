@@ -667,7 +667,11 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             // A cleanup that removes or merges vertices keeps the file's faces: channels a save writes for
             // a result with other vertices fit the file's mesh, not the edit, so the save releases the edit.
-            // An edit the result's vertices fit takes the channels; an edit with other faces is kept.
+            // An edit on the file's own faces and vertices (Mesh Optimize reorders only the triangles)
+            // holds nothing the save does not write: released too, or every scene save would set it
+            // aside as unsaved (Univer_Interior_doors.011), unless its normals or tangents are its own.
+            // An edit on vertices of its own that the result's vertices fit takes the channels; an
+            // edit with other faces is kept.
             string folder="Assets/__MeshLabSceneEditTests_"+System.Guid.NewGuid().ToString("N");
             var group=Group(true,out var renderer,out _); var filter=renderer.GetComponent<MeshFilter>(); var imported=filter.sharedMesh;
             UnityEditor.AssetDatabase.CreateFolder("Assets",folder.Substring("Assets/".Length));
@@ -681,8 +685,20 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsTrue(MeshAssetOperations.SaveSupersedesEdit(entry,result),"the file's faces on other vertices");
 
                 var sameVertices=Object.Instantiate(edited); owned.Add(sameVertices);
-                Assert.IsFalse(MeshAssetOperations.SaveSupersedesEdit(entry,sameVertices),"the edit takes the channels of a result with its vertices");
+                var faces=edited.triangles; edited.triangles=Enumerable.Range(0,faces.Length).Select(i=>faces[faces.Length-3-i/3*3+i%3]).ToArray(); // the faces in reverse order, each wound as before
+                Assert.IsTrue(MeshAssetOperations.SaveSupersedesEdit(entry,sameVertices),"an edit on the file's faces and vertices, its triangles reordered, holds nothing more");
+                // Shading the importer may calculate is left out of the write: an edit with its own normals keeps them.
+                var fileNormals=edited.normals; var ownNormals=edited.vertices.Select(_=>Vector3.up).ToArray(); ownNormals[0]=Vector3.right; edited.normals=ownNormals;
+                Assert.IsFalse(MeshAssetOperations.SaveSupersedesEdit(entry,sameVertices),"an edit with normals of its own is their only record");
+                edited.normals=fileNormals;
+                Assert.IsTrue(MeshAssetOperations.SaveSupersedesEdit(entry,sameVertices),"the file's normals again");
                 Assert.IsFalse(MeshAssetOperations.SaveSupersedesEdit(entry,edited),"a save of the edit itself writes its channels");
+
+                // The edit's vertices in another order than the file's: the same faces on vertices of its own.
+                var swapped=edited.vertices; (swapped[0],swapped[1])=(swapped[1],swapped[0]); edited.vertices=swapped;
+                edited.triangles=edited.triangles.Select(v=>v==0?1:v==1?0:v).ToArray();
+                var ownVertices=Object.Instantiate(edited); owned.Add(ownVertices);
+                Assert.IsFalse(MeshAssetOperations.SaveSupersedesEdit(entry,ownVertices),"an edit on vertices of its own takes the channels of a result with its vertices");
 
                 var moved=edited.vertices; moved[2]+=Vector3.forward; edited.vertices=moved;
                 Assert.IsFalse(MeshAssetOperations.SaveSupersedesEdit(entry,result),"an edit with other faces is the only record of them");
@@ -2007,6 +2023,58 @@ namespace SashaRX.UnityMeshLab.Tests
                 .Cast<object>().Select(s => s.ToString()).ToArray();
             hasRepack = ctx.HasRepack;
             return TransferMeshSnapshot.Capture(ctx.MeshEntries.Find(e => e.renderer == sourceRenderer).repackedMesh);
+        }
+
+        /// <summary>
+        /// Without a LODGroup the meshes under a root are LOD0 sources of their own: Full Pipeline makes a
+        /// new UV2 for every one of them with no LODs to transfer it to, and the scene gets no LODGroup.
+        /// Collision objects stay out. Picking one of the set's objects, a mesh or a group, keeps the set
+        /// and its results.
+        /// </summary>
+        [Test]
+        public void FullPipelineWithoutLodGroupRepacksEveryMeshUnderTheRoot()
+        {
+            var root = new GameObject("Room"); owned.Add(root);
+            var wall = Lod(root.transform, "Wall", Quad("Wall", false));
+            var floor = Lod(root.transform, "Floor", Quad("Floor", false));
+            floor.transform.localPosition = new Vector3(3, 0, 0);
+            var shelf = new GameObject("Shelf"); shelf.transform.SetParent(root.transform, false);
+            var board = Lod(shelf.transform, "Shelf_Board", Quad("Shelf_Board", false));
+            Lod(root.transform, "Wall_COL", Quad("Wall_COL", false));
+
+            hub = ScriptableObject.CreateInstance<UvToolHub>();
+            Call(hub, "SelectToolById", "uv2_transfer");
+            var ctx = Get<UvToolContext>(hub, "ctx");
+            ctx.RefreshStandaloneHierarchy(root);
+            Call(hub, "OnPreviewChannelChanged", 1);
+            Call(hub, "CollectCanvasEntries");
+            CollectionAssert.AreEquivalent(new Renderer[] { wall, floor, board }, ctx.MeshEntries.Select(e => e.renderer).ToArray());
+            Assert.IsTrue(ctx.MeshEntries.All(e => e.lodIndex == 0));
+            Assert.IsTrue(ctx.StandaloneMesh); Assert.IsNull(ctx.LodGroup); Assert.AreEqual(1, ctx.LodCount);
+            Assert.AreSame(root, ctx.StandaloneRoot);
+
+            ctx.AtlasResolution = 64; ctx.InternalOversample = 1; ctx.RepackResolutionMode = ResolutionMode.Manual;
+            var completed = ((System.Threading.Tasks.Task<bool>)CallWorkflow("ExecFullPipelineCoreImpl", false)).GetAwaiter().GetResult();
+            Assert.IsTrue(completed);
+            Assert.IsTrue(ctx.HasRepack); Assert.IsFalse(ctx.HasTransfer);
+            foreach (var entry in ctx.MeshEntries)
+            {
+                Assert.IsNotNull(entry.repackedMesh, entry.renderer.name + " gets a new UV2");
+                var uv2 = entry.repackedMesh.uv2;
+                Assert.AreEqual(entry.repackedMesh.vertexCount, uv2.Length, entry.renderer.name);
+                Assert.IsTrue(uv2.All(p => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1), entry.renderer.name + ": UV2 inside the unit square");
+                Assert.Greater(XatlasRepack.ComputeUv2CoverageFraction(uv2, entry.repackedMesh.triangles), 0, entry.renderer.name);
+            }
+            Assert.IsNull(root.GetComponentInChildren<LODGroup>(true), "the scene gets no LODGroup");
+
+            foreach (var picked in new[] { board.gameObject, shelf })
+            {
+                UnityEditor.Selection.activeGameObject = picked;
+                Call(hub, "OnSelectionChange");
+                Assert.AreSame(root, ctx.StandaloneRoot, "picking " + picked.name + " keeps the set");
+                Assert.AreEqual(3, ctx.MeshEntries.Count);
+                Assert.IsTrue(ctx.MeshEntries.All(e => e.repackedMesh != null), "and its new UV2");
+            }
         }
 
         /// <summary>
