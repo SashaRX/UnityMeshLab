@@ -152,5 +152,157 @@ namespace SashaRX.UnityMeshLab.Tests
             overlapPairs = atlas.pairs;
             return Density(Enumerable.Range(0, wallFaces)) / plate;
         }
+
+        // Univer_Interior_doors.002 (SM_Univer_A_Interior_Blocking), as in the FBX: a door frame whose
+        // four walls each lie on a rectangle of one trim-sheet texel, and from each wall a strip of
+        // three faces extruded on, its UV0 the wall's edge (no UV area, 0.3-0.6 m² each). Per
+        // corner: control point and UV0; Unity's import splits a point by its UV0.
+        static readonly string FramePoints = "1.799778;1.723038;0.2332678 1.799718;-1.816618;0.2332678 -2.12811;1.723038;0.2332678 " +
+            "-2.128169;-1.816618;0.2332678 -1.759729;1.723038;-0.5673966 1.799778;1.723038;-0.5673959 " +
+            "1.793619;-1.081262;-0.5729098 -1.759732;-1.062079;-0.5673966 -2.142646;1.37964;0.6262317 " +
+            "-2.099722;1.816618;0.6262317 -2.015668;1.37964;0.121769 -1.972744;1.816618;0.121769 " +
+            "2.142645;1.37964;0.6262317 2.142645;1.816618;0.6262317 2.142645;1.37964;0.121769 2.142645;1.816618;0.121769 " +
+            "-1.759729;1.274447;-0.5673966 -1.866662;1.381379;-0.6262319 3.410364;1.3882;0.6262317 " +
+            "3.28925;1.808059;0.6262317 3.410364;1.3882;0.121769 3.28925;1.808059;0.121769 4.153223;1.564468;0.6262317 " +
+            "3.904483;1.923743;0.6262317 4.153223;1.564468;0.121769 3.904483;1.923743;0.121769 5.247899;2.162474;0.605051 " +
+            "4.999159;2.521748;0.605051 5.247899;2.162474;0.1005883 4.999159;2.521748;0.1005883";
+        static readonly string FrameFaces = "2:0.993328214;0.776586533,3:0.993328214;0.776885569,1:0.992996395;0.776885569,0:0.992996395;0.776586533 " +
+            "5:0.992996395;0.777775645,4:0.9932971;0.777775645,2:0.993328214;0.777843297,0:0.992996395;0.777843297 " +
+            "16:0.993296921;0.781070054,17:0.993305981;0.781079113,4:0.99329704;0.781108022,5:0.992996395;0.781108618 " +
+            "8:0.992996395;0.774140418,10:0.993007123;0.774097741,14:0.993358433;0.774097741,12:0.993358433;0.774140418 " +
+            "11:0.993344069;0.77448076,9:0.993354797;0.774523437,13:0.992996395;0.774523437,15:0.992996395;0.77448076 " +
+            "10:0.993347645;0.774523497,11:0.993344009;0.774560392,15:0.992996395;0.774560392,14:0.992996395;0.774523497 " +
+            "9:0.993354797;0.774443984,8:0.993358433;0.774480879,12:0.992996395;0.774480879,13:0.992996395;0.774443984 " +
+            "16:0.993296921;0.781070054,5:0.992996395;0.781108618,6:0.992996395;0.780871749,7:0.993296504;0.780872703 " +
+            "15:0.992996395;0.77448076,13:0.992996395;0.774523437,19:0.992996395;0.774523437,21:0.992996395;0.77448076 " +
+            "13:0.992996395;0.774443984,12:0.992996395;0.774480879,18:0.992996395;0.774480879,19:0.992996395;0.774443984 " +
+            "12:0.993358433;0.774140418,14:0.993358433;0.774097741,20:0.993358433;0.774097741,18:0.993358433;0.774140418 " +
+            "14:0.992996395;0.774523497,15:0.992996395;0.774560392,21:0.992996395;0.774560392,20:0.992996395;0.774523497 " +
+            "20:0.992996395;0.774523497,21:0.992996395;0.774560392,25:0.992996395;0.774560392,24:0.992996395;0.774523497 " +
+            "21:0.992996395;0.77448076,19:0.992996395;0.774523437,23:0.992996395;0.774523437,25:0.992996395;0.77448076 " +
+            "19:0.992996395;0.774443984,18:0.992996395;0.774480879,22:0.992996395;0.774480879,23:0.992996395;0.774443984 " +
+            "18:0.993358433;0.774140418,20:0.993358433;0.774097741,24:0.993358433;0.774097741,22:0.993358433;0.774140418 " +
+            "25:0.992996395;0.77448076,23:0.992996395;0.774523437,27:0.992996395;0.774523437,29:0.992996395;0.77448076 " +
+            "23:0.992996395;0.774443984,22:0.992996395;0.774480879,26:0.992996395;0.774480879,27:0.992996395;0.774443984 " +
+            "22:0.993358433;0.774140418,24:0.993358433;0.774097741,28:0.993358433;0.774097741,26:0.993358433;0.774140418 " +
+            "24:0.992996395;0.774523497,25:0.992996395;0.774560392,29:0.992996395;0.774560392,28:0.992996395;0.774523497";
+
+        // The frame as imported (a vertex per point and UV0, quads as two triangles); the faces of
+        // the extruded strips (no UV0 area) listed in stripFaces.
+        Mesh DoorFrame(out List<int> stripFaces)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var points = FramePoints.Split(' ').Select(t => t.Split(';').Select(x => float.Parse(x, inv)).ToArray())
+                .Select(c => new Vector3(c[0], c[1], c[2])).ToArray();
+            var vertices = new List<Vector3>(); var uv = new List<Vector2>(); var triangles = new List<int>();
+            var vertexOf = new Dictionary<(int, Vector2), int>();
+            stripFaces = new List<int>();
+            int polygonIndex = 0;
+            foreach (string polygon in FrameFaces.Split(' '))
+            {
+                var corners = polygon.Split(',').Select(c =>
+                {
+                    var parts = c.Split(':'); var t = parts[1].Split(';');
+                    var key = (int.Parse(parts[0]), new Vector2(float.Parse(t[0], inv), float.Parse(t[1], inv)));
+                    if (!vertexOf.TryGetValue(key, out int v))
+                    {
+                        vertexOf.Add(key, v = vertices.Count);
+                        vertices.Add(points[key.Item1]); uv.Add(key.Item2);
+                    }
+                    return v;
+                }).ToArray();
+                // The file's last twelve polygons are the strips.
+                bool strip = polygonIndex++ >= 8;
+                for (int k = 1; k + 1 < corners.Length; ++k)
+                {
+                    if (strip) stripFaces.Add(triangles.Count / 3);
+                    triangles.AddRange(new[] { corners[0], corners[k], corners[k + 1] });
+                }
+            }
+            var mesh = new Mesh { name = "Univer_Interior_doors.002" };
+            mesh.SetVertices(vertices); mesh.SetUVs(0, uv); mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateNormals();
+            owned.Add(mesh);
+            return mesh;
+        }
+
+        [Test]
+        public void ADoorFramesExtrudedStripsAreCutOffItsWalls()
+        {
+            var frame = DoorFrame(out var stripFaces);
+            var plan = UvCollapsedShellCuts.Find(frame.uv, frame.triangles, frame.vertices);
+            Assert.AreEqual(4, plan.strips, "one strip off each wall");
+            var strips = new HashSet<int>(stripFaces);
+            var walls = Enumerable.Range(0, frame.triangles.Length / 3).Where(f => !strips.Contains(f)).ToList();
+            var wallRegions = new HashSet<int>(walls.Select(f => plan.regions[f]));
+            Assert.IsFalse(stripFaces.Any(f => wallRegions.Contains(plan.regions[f])), "no strip face stays with a wall");
+            for (int f = 0; f < walls.Count; f += 2)
+                Assert.AreEqual(plan.regions[walls[f]], plan.regions[walls[f + 1]], "a wall's quad stays whole");
+        }
+
+        [Test]
+        public void ACollapsedBevelBetweenHealthyFacesIsNotCut()
+        {
+            // A 1 m floor quad, a 0.1 m bevel up to a wall quad; the bevel's UV0 is the floor's edge.
+            var positions = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(1, 0, 1), new Vector3(0, 0, 1),
+                new Vector3(0, .1f, 1.1f), new Vector3(1, .1f, 1.1f), new Vector3(0, 1.1f, 1.1f), new Vector3(1, 1.1f, 1.1f),
+            };
+            var uv = new[]
+            {
+                new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1),
+                new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 2), new Vector2(1, 2),
+            };
+            // The bevel's far vertices have the floor edge's UV0 but positions of their own: vertices of their own.
+            var floorAndBevel = new[] { 0, 3, 2, 0, 2, 1, 3, 4, 5, 3, 5, 2 };
+            var wall = new[] { 4, 6, 7, 4, 7, 5 };
+            var bevel = UvCollapsedShellCuts.Find(uv, floorAndBevel.Concat(wall).ToArray(), positions);
+            Assert.AreEqual(0, bevel.cuts, "a bevel between the floor and the wall is left to the bevel recovery");
+            var lip = UvCollapsedShellCuts.Find(uv, floorAndBevel, positions);
+            Assert.AreEqual(1, lip.strips, "without the wall it is a lip extruded from the floor");
+            Assert.AreEqual(1, lip.cuts);
+            Assert.AreNotEqual(lip.regions[0], lip.regions[2]);
+            Assert.AreEqual(lip.regions[2], lip.regions[3]);
+        }
+
+        [Test]
+        public void ADoorFramesExtrudedStripsTakeTheFramesDensityWithoutOverlap()
+        {
+            // The pipeline's order: the UV0 edge weld, the collapsed cuts, the repack. With the weld
+            // of v1.2.235 the walls became one ring with their strips, and the strips' faces got almost
+            // no lightmap; with the weld of v1.2.238 two walls stay joined at a corner, and developed
+            // from it their strips lay over each other.
+            var frame = DoorFrame(out var stripFaces);
+            Assert.AreEqual(24, stripFaces.Count, "twelve quads of the strips, as two triangles each");
+            var welded = Uv0Analyzer.UvEdgeWeld(frame);
+            if (welded != frame) owned.Add(welded);
+            var mesh = UvCollapsedShellCuts.CopyForRepack(welded) ?? welded;
+            if (mesh != welded) owned.Add(mesh);
+            var result = XatlasRepack.RepackSingle(mesh, RepackOptions.Default);
+            Assert.IsTrue(result.ok, result.error);
+            var uv2 = new List<Vector2>(); mesh.GetUVs(1, uv2);
+            var positions = mesh.vertices; var triangles = mesh.triangles;
+            // The weld and the cuts keep the triangles in order: a strip face is the same face after them.
+            Assert.AreEqual(frame.triangles.Length, triangles.Length);
+            double Density(IEnumerable<int> faces)
+            {
+                double uvArea = 0, area3D = 0;
+                foreach (int f in faces)
+                {
+                    int a = triangles[f * 3], b = triangles[f * 3 + 1], c = triangles[f * 3 + 2];
+                    uvArea += Mathf.Abs((uv2[b].x - uv2[a].x) * (uv2[c].y - uv2[a].y) - (uv2[c].x - uv2[a].x) * (uv2[b].y - uv2[a].y)) * .5;
+                    area3D += Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]).magnitude * .5;
+                }
+                return uvArea / area3D;
+            }
+            var strips = new HashSet<int>(stripFaces);
+            var others = Enumerable.Range(0, triangles.Length / 3).Where(f => !strips.Contains(f)).ToList();
+            double ratio = Density(stripFaces) / Density(others);
+            var atlas = UvAtlasDiagnostics.Measure(UvAtlasDiagnostics.ShellGeometry(Enumerable.Range(0, triangles.Length / 3).ToList(), triangles, v => uv2[v]),
+                System.Threading.CancellationToken.None, comparisonBudget: 100000);
+            Assert.That(ratio, Is.InRange(.5, 2.0), "the strips take about the frame's density");
+            Assert.AreEqual(0, atlas.pairs, "no face lies over another");
+        }
     }
 }

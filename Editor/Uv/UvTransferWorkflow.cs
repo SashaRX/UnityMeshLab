@@ -2434,8 +2434,9 @@ namespace SashaRX.UnityMeshLab
                         var metric = SourceTextureUvMetric.Resolve(validEntries[i].renderer, validEntries[i].previewTexture, meshCopies[i]);
                         if (ctx.CorrectSourceTextureAspect && metric.conflictingAspects)
                             UvtLog.Warn(UvtLog.Category.Repack, $"[TextureAspect] '{meshCopies[i].name}': {metric.reason}");
-                        // A collapsed UV0 shell that faces more than one way (the walls of a hole) is
-                        // cut into pieces that each face one way before anything reads its charts.
+                        // A collapsed UV0 shell that faces more than one way (the walls of a hole), and a
+                        // collapsed strip extruded from a chart (a door frame's lip), are cut into pieces
+                        // that each face one way before anything reads its charts.
                         var collapsed = UvCollapsedShellCuts.CopyForRepack(meshCopies[i]);
                         if (collapsed)
                         {
