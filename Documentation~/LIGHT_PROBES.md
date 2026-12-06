@@ -60,7 +60,7 @@ it; one wider than 6 m holds many objects and gets none. One in a room's box is
 the room's calculation's; one outside every room is Open Space's, fixed as the
 rooms' probes are and outside its probe budget. Probes closer than the minimum
 spacing are one.
-
+
 A leaf that takes part in the bake (Contribute GI with Receive GI from the
 probes, casting shadows: the door leaves of Level_Plan) shades a probe inside it,
 and the bake darkens the probe at its centre. Such a leaf gets two probes
