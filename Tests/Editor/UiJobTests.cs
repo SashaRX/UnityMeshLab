@@ -60,6 +60,13 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(reached(), what);
         }
 
+        // A step's cost: the main thread kept for that long, as a real step keeps it.
+        static void Work(int milliseconds)
+        {
+            var clock = Stopwatch.StartNew();
+            SpinWait.SpinUntil(() => clock.ElapsedMilliseconds >= milliseconds);
+        }
+
         static IEnumerator<float> Steps(int count, Action<int> step)
         {
             for (int i = 0; i < count; i++)
@@ -113,7 +120,7 @@ namespace SashaRX.UnityMeshLab.Tests
             // 20 steps of 5 ms: 100 ms of main-thread work must not run in one frame.
             int done = 0;
             double longestFrame = 0;
-            job = new UiJob("Slices").InSlices("Read", () => Steps(20, i => { Thread.Sleep(5); done++; }));
+            job = new UiJob("Slices").InSlices("Read", () => Steps(20, i => { Work(5); done++; }));
             Assert.IsTrue(job.Start(pump: false));
 
             int frames = 0;
@@ -159,8 +166,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     .OnWorker("Work", worker =>
                     {
                         started.Set();
-                        while (!worker.Cancelled) Thread.Sleep(1);
-                        sawCancel = true;
+                        sawCancel = worker.Token.WaitHandle.WaitOne(TimeoutMs);
                         worker.ThrowIfCancelled();
                     })
                     .AtOnce("Write", () => wrote = true)
@@ -188,7 +194,7 @@ namespace SashaRX.UnityMeshLab.Tests
             int done = 0;
             UiJobOutcome? outcome = null;
             job = new UiJob("Cancelled from the strip")
-                .InSlices("Read", () => Steps(1000, i => { Thread.Sleep(2); done++; }))
+                .InSlices("Read", () => Steps(1000, i => { Work(2); done++; }))
                 .Then((result, error) => outcome = result);
             Assert.IsTrue(job.Start(pump: false));
             job.Advance();
