@@ -19,7 +19,7 @@ namespace SashaRX.UnityMeshLab
         const string StepsKey = "LightProbes.Steps", ColumnsKey = "LightProbes.Columns";
         // The result of a calculation of rooms stands over the rooms, a divider between: its height, kept the same way.
         const string ResultKey = "LightProbes.Result";
-        const float ResultHeight = 220f;
+        const float ResultHeight = 170f;
         const string RunningReason = "A calculation is running: Cancel stops it.";
         const string SceneNotChanged = "The scene is not changed.";
 
