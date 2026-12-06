@@ -49,6 +49,15 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void LargeBuiltTriangleTouchingSmallLevelPatchIsJoined()
+        {
+            var level = new List<ProbeTriangle>(Quad(1.5f, 1.5f, 2.5f, 2.5f));
+            var built = new List<ProbeTriangle> { T(new Vector3(0, 0, 0), new Vector3(0, 0, 128), new Vector3(128, 0, 0)) };
+            var added = VisibilityScene.Joined(built, level, VisibilityScene.RoomReach);
+            Assert.AreEqual(1, added.Count, "A 128 m triangle over a 1 m patch is found by its samples, not dropped, and kept: the patch covers little of it.");
+        }
+
+        [Test]
         public void NothingJoinedWithoutLevelWalking()
         {
             Assert.IsEmpty(VisibilityScene.Joined(new List<ProbeTriangle>(Quad(0, 0, 4, 4)), new List<ProbeTriangle>(), 1f));
