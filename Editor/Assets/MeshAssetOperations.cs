@@ -942,6 +942,11 @@ namespace SashaRX.UnityMeshLab
 
         static bool SameVertices(Mesh a, Mesh b) => a.vertexCount == b.vertexCount && a.vertices.SequenceEqual(b.vertices);
 
+        // How an edit's vertices differ from those a save wrote the channels for.
+        static string VerticesAgainst(Mesh edit, Mesh result) => edit.vertexCount == result.vertexCount
+            ? $"the same {edit.vertexCount} vertices as the channels were written for, in another order or place"
+            : $"{edit.vertexCount}; the channels were written for {result.vertexCount}";
+
         static FbxExportIntent UvIntent(int channel) => (uint)channel > 7u ? FbxExportIntent.None : (FbxExportIntent)(1 << channel);
 
         // The entry's file reference, found again through its scene edit's link when a reimport the
@@ -1191,7 +1196,7 @@ namespace SashaRX.UnityMeshLab
                             UvtLog.Verbose($"[FBX Export] '{entry.sceneEditMesh.name}': released; the file has its faces and the written channels.");
                         else if (superseded.Contains(entry))
                             UvtLog.Warn($"[FBX Export] '{entry.sceneEditMesh.name}': the scene edit has the file's faces on other vertices " +
-                                $"({entry.sceneEditMesh.vertexCount}; the channels were written for {resultMesh.vertexCount}), so it cannot take them. " +
+                                $"({VerticesAgainst(entry.sceneEditMesh, resultMesh)}), so it cannot take them. " +
                                 "The renderer shows the file's mesh now; the edit's vertex changes (such as removed unused vertices) are not in the file, and Undo brings the edit back.");
                         else if (!reshaped.Contains(entry) && !welds.ContainsKey(entry)) SyncSceneEditChannels(entry, resultMesh, FbxChannelWrite.Supported, "FBX Export");
                     }
@@ -1227,11 +1232,15 @@ namespace SashaRX.UnityMeshLab
         // edit with the file's faces on other vertices (a cleanup that removed or merged vertices)
         // cannot: kept, it would show, and the next save write, the channels this save replaced.
         // The file has its faces and the written channels, so the save releases it as one it wrote.
+        // An edit with the file's faces on the file's own vertices (Mesh Optimize only reorders the
+        // triangles) holds nothing this save does not write: kept, the scene save would set it
+        // aside as unsaved after every export, so the save releases it too.
         internal static bool SaveSupersedesEdit(MeshEntry e, Mesh result)
         {
             var edit = e?.sceneEditMesh;
-            if (edit == null || e.fbxMesh == null || result == null || result == edit || SameVertices(edit, result)) return false;
-            return !FbxStructureWrite.GeometryDiffers(e.fbxMesh, edit);
+            if (edit == null || e.fbxMesh == null || result == null || result == edit) return false;
+            if (FbxStructureWrite.GeometryDiffers(e.fbxMesh, edit)) return false;
+            return !SameVertices(edit, result) || !EditChangesFileVertices(e);
         }
 
         // Whether a released edit had vertex changes of its own (a cleanup that removed or merged

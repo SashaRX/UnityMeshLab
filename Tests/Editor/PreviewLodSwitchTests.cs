@@ -667,7 +667,10 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             // A cleanup that removes or merges vertices keeps the file's faces: channels a save writes for
             // a result with other vertices fit the file's mesh, not the edit, so the save releases the edit.
-            // An edit the result's vertices fit takes the channels; an edit with other faces is kept.
+            // An edit on the file's own faces and vertices (Mesh Optimize reorders only the triangles)
+            // holds nothing the save does not write: released too, or every scene save would set it
+            // aside as unsaved (Univer_Interior_doors.011). An edit on vertices of its own that the
+            // result's vertices fit takes the channels; an edit with other faces is kept.
             string folder="Assets/__MeshLabSceneEditTests_"+System.Guid.NewGuid().ToString("N");
             var group=Group(true,out var renderer,out _); var filter=renderer.GetComponent<MeshFilter>(); var imported=filter.sharedMesh;
             UnityEditor.AssetDatabase.CreateFolder("Assets",folder.Substring("Assets/".Length));
@@ -681,8 +684,15 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsTrue(MeshAssetOperations.SaveSupersedesEdit(entry,result),"the file's faces on other vertices");
 
                 var sameVertices=Object.Instantiate(edited); owned.Add(sameVertices);
-                Assert.IsFalse(MeshAssetOperations.SaveSupersedesEdit(entry,sameVertices),"the edit takes the channels of a result with its vertices");
+                var faces=edited.triangles; edited.triangles=Enumerable.Range(0,faces.Length).Select(i=>faces[faces.Length-3-i/3*3+i%3]).ToArray(); // the faces in reverse order, each wound as before
+                Assert.IsTrue(MeshAssetOperations.SaveSupersedesEdit(entry,sameVertices),"an edit on the file's faces and vertices, its triangles reordered, holds nothing more");
                 Assert.IsFalse(MeshAssetOperations.SaveSupersedesEdit(entry,edited),"a save of the edit itself writes its channels");
+
+                // The edit's vertices in another order than the file's: the same faces on vertices of its own.
+                var swapped=edited.vertices; (swapped[0],swapped[1])=(swapped[1],swapped[0]); edited.vertices=swapped;
+                edited.triangles=edited.triangles.Select(v=>v==0?1:v==1?0:v).ToArray();
+                var ownVertices=Object.Instantiate(edited); owned.Add(ownVertices);
+                Assert.IsFalse(MeshAssetOperations.SaveSupersedesEdit(entry,ownVertices),"an edit on vertices of its own takes the channels of a result with its vertices");
 
                 var moved=edited.vertices; moved[2]+=Vector3.forward; edited.vertices=moved;
                 Assert.IsFalse(MeshAssetOperations.SaveSupersedesEdit(entry,result),"an edit with other faces is the only record of them");
