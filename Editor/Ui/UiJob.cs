@@ -5,7 +5,10 @@
 //
 //   InSlices  on the main thread, a few steps per editor frame: an iterator that
 //             reads Unity objects (meshes, the scene) or writes them back, yielding
-//             its progress after each piece. At most SliceSeconds of it run a frame.
+//             its progress after each piece. Steps run until SliceSeconds of a frame
+//             are spent: the budget is checked between steps, so a step must be
+//             short (one mesh, one object), and a long one holds the frame for as
+//             long as it takes.
 //   OnWorker  on a worker thread: the calculation, over plain arrays. No Unity
 //             objects there. It reports progress and watches the cancel token.
 //   AtOnce    on the main thread in one call: what Unity does not let us split
@@ -79,7 +82,10 @@ namespace SashaRX.UnityMeshLab
 
     internal sealed class UiJob
     {
-        /// <summary>How long a sliced stage may run in one editor frame.</summary>
+        /// <summary>
+        /// The time a sliced stage's steps may take of one editor frame before the rest wait for the next. Checked
+        /// between steps: one step longer than this still runs whole.
+        /// </summary>
         internal const double SliceSeconds = 0.016;
 
         sealed class Stage
@@ -229,8 +235,10 @@ namespace SashaRX.UnityMeshLab
             {
                 more = steps.MoveNext();
             }
-            while (more && clock.Elapsed.TotalSeconds < SliceSeconds);
-            if (more) UvProgress.Report(steps.Current);
+            while (more && !cancelRequested && clock.Elapsed.TotalSeconds < SliceSeconds);
+            // A step may cancel its own job: nothing runs after it, also when it was the stage's last.
+            if (cancelRequested) Finish(UiJobOutcome.Cancelled, null);
+            else if (more) UvProgress.Report(steps.Current);
             else
             {
                 var ended = steps;
@@ -263,6 +271,12 @@ namespace SashaRX.UnityMeshLab
         {
             var current = stages[index];
             if (current.once != null) current.once();
+            // The call may cancel its own job: the stages after it do not run, and the job does not end as Done.
+            if (cancelRequested)
+            {
+                Finish(UiJobOutcome.Cancelled, null);
+                return;
+            }
             index++;
             if (index >= stages.Count) Finish(UiJobOutcome.Done, null);
             else Begin(stages[index]);
