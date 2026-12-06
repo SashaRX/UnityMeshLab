@@ -159,10 +159,7 @@ namespace SashaRX.UnityMeshLab
                         AddTarget(scene, target, listed.judged, listed.isTarget, reader, verts, occluders, unreadable, ref baked);
                     }
 
-                    if (settings.terrainOccludes)
-                        foreach (var terrain in terrains)
-                            if (terrain.enabled && terrain.terrainData != null)
-                                AddTerrain(terrain, verts, occluders);
+                    if (settings.terrainOccludes) AddTerrains(terrains, verts, occluders);
                 }
             }
             finally
@@ -170,13 +167,7 @@ namespace SashaRX.UnityMeshLab
                 if (baked != null) UnityEngine.Object.DestroyImmediate(baked);
             }
 
-            if (unreadable.Count > 0)
-                scene.notes.Add($"{unreadable.Count} object(s) skipped, their meshes cannot be read: " +
-                    string.Join(", ", unreadable.GetRange(0, Math.Min(5, unreadable.Count))) + (unreadable.Count > 5 ? ", …" : ""));
-            if (reader.doors.Count > 0)
-                scene.notes.Add($"{reader.doors.Count} door(s) taken as open, they do not block the view: " + Sample(reader.doors));
-            if (reader.glass.Count > 0)
-                scene.notes.Add($"{reader.glass.Count} material(s) taken as glass, they do not block the view: " + Sample(reader.glass));
+            AddNotes(scene, unreadable, reader);
             scene.vertices = verts.ToArray();
             scene.occluders = occluders.ToArray();
             if (scene.targets.Count == 0)
@@ -188,6 +179,25 @@ namespace SashaRX.UnityMeshLab
             scene.ground = Viewpoints(settings, reader, scene, walking, out error);
             if (scene.ground == null) return null;
             return scene;
+        }
+
+        static void AddTerrains(List<Terrain> terrains, List<Vector3> verts, List<int> occluders)
+        {
+            foreach (var terrain in terrains)
+                if (terrain.enabled && terrain.terrainData != null)
+                    AddTerrain(terrain, verts, occluders);
+        }
+
+        // What the capture skipped or took as see-through, as notes.
+        static void AddNotes(VisibilityScene scene, List<string> unreadable, Reader reader)
+        {
+            if (unreadable.Count > 0)
+                scene.notes.Add($"{unreadable.Count} object(s) skipped, their meshes cannot be read: " +
+                    string.Join(", ", unreadable.GetRange(0, Math.Min(5, unreadable.Count))) + (unreadable.Count > 5 ? ", …" : ""));
+            if (reader.doors.Count > 0)
+                scene.notes.Add($"{reader.doors.Count} door(s) taken as open, they do not block the view: " + Sample(reader.doors));
+            if (reader.glass.Count > 0)
+                scene.notes.Add($"{reader.glass.Count} material(s) taken as glass, they do not block the view: " + Sample(reader.glass));
         }
 
         // An object of the open scenes as a run takes it: a LODGroup (every LOD's renderers, judged by its first LOD with any)
@@ -205,16 +215,11 @@ namespace SashaRX.UnityMeshLab
             var groups = new List<LODGroup>();
             var renderers = new List<Renderer>();
             terrains = new List<Terrain>();
-            for (int s = 0; s < SceneManager.sceneCount; s++)
+            foreach (var root in LoadedRoots())
             {
-                var loaded = SceneManager.GetSceneAt(s);
-                if (!loaded.isLoaded) continue;
-                foreach (var root in loaded.GetRootGameObjects())
-                {
-                    groups.AddRange(root.GetComponentsInChildren<LODGroup>(false));
-                    renderers.AddRange(root.GetComponentsInChildren<Renderer>(false));
-                    terrains.AddRange(root.GetComponentsInChildren<Terrain>(false));
-                }
+                groups.AddRange(root.GetComponentsInChildren<LODGroup>(false));
+                renderers.AddRange(root.GetComponentsInChildren<Renderer>(false));
+                terrains.AddRange(root.GetComponentsInChildren<Terrain>(false));
             }
 
             var listed = new List<Listed>();
@@ -234,6 +239,17 @@ namespace SashaRX.UnityMeshLab
                 listed.Add(new Listed { gameObject = r.gameObject, all = new[] { r }, judged = new[] { r }, isTarget = Judged(r.gameObject, settings) });
             }
             return listed;
+        }
+
+        static List<GameObject> LoadedRoots()
+        {
+            var roots = new List<GameObject>();
+            for (int s = 0; s < SceneManager.sceneCount; s++)
+            {
+                var loaded = SceneManager.GetSceneAt(s);
+                if (loaded.isLoaded) roots.AddRange(loaded.GetRootGameObjects());
+            }
+            return roots;
         }
 
         // A LODGroup's renderers into all, each once; the first LOD's with any renderable, wanted one (null: none).

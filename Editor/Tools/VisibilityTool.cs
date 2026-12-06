@@ -510,7 +510,7 @@ namespace SashaRX.UnityMeshLab
         // Where the player stands: the places, shown live in the Scene view.
         void DrawPlaces(VisibilitySettings s)
         {
-            s.denserAtEdges = UiFields.Toggle("Denser at edges",
+            s.denserAtEdges = UiFields.Check("Denser at edges",
                 "What the player sees changes fastest by walls, corners, doorways and ledges, and barely in the open: places stand closer " +
                 "there and further apart in the open, so a run takes fewer places for the same findings. Off: one grid.", s.denserAtEdges);
             if (s.denserAtEdges)
@@ -526,11 +526,11 @@ namespace SashaRX.UnityMeshLab
             else
                 s.viewpointSpacing = Mathf.Max(.25f, UiFields.Float("Spacing, m",
                     "Metres between two places the player stands on, one grid over the NavMesh. Smaller finds more, slower.", s.viewpointSpacing));
-            s.walkIntoRooms = UiFields.Toggle("Walk into rooms",
+            s.walkIntoRooms = UiFields.Check("Walk into rooms",
                 "The level's NavMesh (a bots' A* graph, a bake) often stops at a building's door. A NavMesh is also built from the " +
                 "colliders, the doors open, and its pieces that join the level's walking add places: the rooms behind the doors. " +
                 "A piece that never joins it (a roof) is left out.", s.walkIntoRooms);
-            bool show = UiFields.Toggle("Show in Scene view",
+            bool show = UiFields.Check("Show in Scene view",
                 "The places a run takes for these settings, drawn as they change: a line from each place up to the standing eye, " +
                 "yellow where the places are denser, blue in the open.", state.showEyes);
             if (show != state.showEyes) { state.showEyes = show; SceneView.RepaintAll(); }
@@ -567,7 +567,7 @@ namespace SashaRX.UnityMeshLab
         static void DrawObjects(VisibilitySettings s)
         {
             s.layers = UiFields.Layers("Layers", "Objects on these layers are judged and block the view.", s.layers);
-            s.staticOnly = UiFields.Toggle("Static only", "Only objects with a static flag are judged; the others still block the view.", s.staticOnly);
+            s.staticOnly = UiFields.Check("Static only", "Only objects with a static flag are judged; the others still block the view.", s.staticOnly);
             s.mostlyHiddenShare = UiFields.Slider("Mostly hidden under, %",
                 "An object seen at fewer of its points than this is listed as mostly hidden.", s.mostlyHiddenShare * 100f, 0f, 100f) / 100f;
         }
@@ -585,13 +585,13 @@ namespace SashaRX.UnityMeshLab
 
         static void DrawBlockers(VisibilitySettings s)
         {
-            s.cutoutOccludes = UiFields.Toggle("Cutout blocks the view",
+            s.cutoutOccludes = UiFields.Check("Cutout blocks the view",
                 "Alpha-cutout materials (foliage, fences) block lines of sight. Transparent ones never do.", s.cutoutOccludes);
-            s.terrainOccludes = UiFields.Toggle("Terrain blocks the view", "The terrains' heightmaps, at most 512 quads a side.", s.terrainOccludes);
-            s.glassClear = UiFields.Toggle("Glass does not block",
+            s.terrainOccludes = UiFields.Check("Terrain blocks the view", "The terrains' heightmaps, at most 512 quads a side.", s.terrainOccludes);
+            s.glassClear = UiFields.Check("Glass does not block",
                 "Windows: a material that is glass by Project Settings ▸ Mesh Lab ▸ Light Probes: Scene (glass words, transparent queue), " +
                 "or set up as transparent (URP / HDRP surface type, RenderType tag) whatever its queue, does not block the view.", s.glassClear);
-            s.doorsOpen = UiFields.Toggle("Doors are open",
+            s.doorsOpen = UiFields.Check("Doors are open",
                 "An object whose name or a parent's has a word starting with a door word below, or that carries a component of " +
                 "Probe at Centre in Project Settings (a network door), blocks neither the view nor the walk of a NavMesh built " +
                 "from the colliders. It is still judged itself.", s.doorsOpen);
@@ -619,8 +619,8 @@ namespace SashaRX.UnityMeshLab
                 s.maxViewpoints = Mathf.Max(100, UiFields.Int("Place limit", "More places than this and the spacing is widened until they fit.", s.maxViewpoints));
                 s.samplesPerObject = Mathf.Clamp(UiFields.Int("Points per object",
                     "Points spread over each object's surface by area. More catches a small visible corner of a large object.", s.samplesPerObject), 1, 512);
-                s.backFaces = UiFields.Toggle("Back faces count", "A face seen from behind counts as seen (double-sided materials, foliage cards).", s.backFaces);
-                s.render = UiFields.Toggle("Render on the GPU",
+                s.backFaces = UiFields.Check("Back faces count", "A face seen from behind counts as seen (double-sided materials, foliage cards).", s.backFaces);
+                s.render = UiFields.Check("Render on the GPU",
                     "Renders the six views of every eye on the GPU first, as occlusion-culling bakers do: an object no view shows is checked " +
                     "from its 256 nearest eyes first; the others start with eyes that showed them. If no surface point is seen, all remaining " +
                     "eyes in reach are checked before Never seen. Off, or without compute shaders: rays alone.", s.render);
@@ -669,7 +669,7 @@ namespace SashaRX.UnityMeshLab
                 return value;
             }
 
-            internal static bool Toggle(string label, string tooltip, bool value)
+            internal static bool Check(string label, string tooltip, bool value)
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {

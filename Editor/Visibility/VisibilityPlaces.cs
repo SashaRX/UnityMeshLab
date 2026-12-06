@@ -51,24 +51,31 @@ namespace SashaRX.UnityMeshLab
             for (int attempt = 0; attempt < 8; attempt++, open *= 1.5f, edge *= 1.5f)
             {
                 cancel.ThrowIfCancellationRequested();
-                bool widened = attempt > 0;
-                if (edge >= open - 1e-4f)
-                {
-                    var grid = Cells(vertices, indices, open, limit);
-                    if (grid == null) continue;
-                    var places = Flatten(grid);
-                    var gaps = new float[places.Length];
-                    for (int i = 0; i < gaps.Length; i++) gaps[i] = open;
-                    return new Layout { places = places, floor = places, gaps = gaps, spacing = open, edgeSpacing = open, widened = widened };
-                }
-                var cells = Cells(vertices, indices, edge, (long)limit * CandidateFactor > int.MaxValue ? int.MaxValue : limit * CandidateFactor);
-                if (cells == null) continue;
-                var layout = Thin(cells, edge, open, cancel);
-                if (layout.places.Length > limit) continue;
-                layout.widened = widened;
+                var layout = edge >= open - 1e-4f ? OneGrid(vertices, indices, open, limit) : Denser(vertices, indices, edge, open, limit, cancel);
+                if (layout == null) continue;
+                layout.widened = attempt > 0;
                 return layout;
             }
             return null;
+        }
+
+        static Layout OneGrid(Vector3[] vertices, int[] indices, float spacing, int limit)
+        {
+            var grid = Cells(vertices, indices, spacing, limit);
+            if (grid == null) return null;
+            var places = Flatten(grid);
+            var gaps = new float[places.Length];
+            for (int i = 0; i < gaps.Length; i++) gaps[i] = spacing;
+            return new Layout { places = places, floor = places, gaps = gaps, spacing = spacing, edgeSpacing = spacing };
+        }
+
+        static Layout Denser(Vector3[] vertices, int[] indices, float edge, float open, int limit, CancellationToken cancel)
+        {
+            int candidates = (long)limit * CandidateFactor > int.MaxValue ? int.MaxValue : limit * CandidateFactor;
+            var cells = Cells(vertices, indices, edge, candidates);
+            if (cells == null) return null;
+            var layout = Thin(cells, edge, open, cancel);
+            return layout.places.Length > limit ? null : layout;
         }
 
         /// <summary>
@@ -261,20 +268,26 @@ namespace SashaRX.UnityMeshLab
                 steps[n] = edge ? 0 : int.MaxValue;
                 if (edge) queue.Enqueue(n);
             }
-            while (queue.Count > 0)
-            {
-                int n = queue.Dequeue();
-                foreach (int m in joined[n])
-                    if (steps[m] == int.MaxValue)
-                    {
-                        steps[m] = steps[n] + 1;
-                        queue.Enqueue(m);
-                    }
-            }
+            Spread(steps, joined, queue);
             // A walking with no edge at all (never on a real level): everything is open.
             for (int n = 0; n < steps.Length; n++)
                 if (steps[n] == int.MaxValue) steps[n] = 1 << 20;
             return steps;
+        }
+
+        // The distance from the edges, a step at a time through the joined places.
+        static void Spread(int[] steps, List<int>[] joined, Queue<int> queue)
+        {
+            while (queue.Count > 0)
+            {
+                int n = queue.Dequeue();
+                foreach (int m in joined[n])
+                {
+                    if (steps[m] != int.MaxValue) continue;
+                    steps[m] = steps[n] + 1;
+                    queue.Enqueue(m);
+                }
+            }
         }
 
         // The places of the eight neighbouring cells n steps to; edge: one of those cells has none.

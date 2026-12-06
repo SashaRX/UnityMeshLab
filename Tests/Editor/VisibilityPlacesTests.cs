@@ -136,7 +136,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(layout.widened);
             Assert.LessOrEqual(layout.places.Length, 200);
             Assert.Greater(layout.edgeSpacing, .5f);
-            Assert.AreEqual(layout.spacing / layout.edgeSpacing, 4f, 1e-3f);
+            Assert.AreEqual(4f, layout.spacing / layout.edgeSpacing, 1e-3f);
         }
 
         // A 30 m yard: a closed room (never seen), a room with a window (seen through it), a crate behind a free-standing wall
