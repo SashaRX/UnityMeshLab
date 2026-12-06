@@ -125,6 +125,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var ctx = new UvToolContext();
             ctx.RefreshStandalone(RendererOf(single));
             Assert.IsTrue(ctx.StandaloneMesh);
+            Assert.IsTrue(ctx.StandaloneTakesUv2);
             Assert.IsNull(ctx.StandaloneRoot);
             Assert.AreEqual(1, ctx.MeshEntries.Count);
 
@@ -136,14 +137,55 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACollisionMeshOrARendererTurnedOffAloneIsShownButTakesNoUv2()
+        {
+            var col = Node("Door_COL");
+            var hull = Node("Hull1", col.transform);
+            var off = Node("Crate");
+            RendererOf(off).enabled = false;
+            var ctx = new UvToolContext();
+            foreach (var go in new[] { col, hull, off })
+            {
+                ctx.RefreshStandalone(RendererOf(go));
+                Assert.IsTrue(ctx.StandaloneMesh, go.name + " is still shown.");
+                Assert.IsFalse(ctx.StandaloneTakesUv2, go.name + " takes no new UV2.");
+            }
+        }
+
+        [Test]
+        public void AModelIsReadAgainOnlyWhenTheMeshesUnderItsRootChanged()
+        {
+            var root = Node("Doors", mesh: false);
+            Node("Door_Leaf", root.transform);
+            var ctx = new UvToolContext();
+            ctx.RefreshStandaloneHierarchy(root);
+            Assert.IsTrue(ctx.StandaloneTakesUv2);
+            Assert.IsFalse(ctx.RefreshStandaloneIfChanged(), "Nothing changed.");
+
+            var added = Node("Door_Frame", root.transform);
+            Assert.IsTrue(ctx.RefreshStandaloneIfChanged());
+            Assert.AreEqual(2, ctx.MeshEntries.Count);
+            Assert.IsTrue(ctx.ShowsStandalone(RendererOf(added)));
+
+            RendererOf(added).enabled = false;
+            Assert.IsTrue(ctx.RefreshStandaloneIfChanged());
+            Assert.AreEqual(1, ctx.MeshEntries.Count);
+        }
+
+        [Test]
         public void EmptyRootLeavesNoStandaloneModel()
         {
             var root = Node("Empty", mesh: false);
-            var ctx = new UvToolContext();
+            var ctx = new UvToolContext { SourceFbxPath = "Assets/Earlier.fbx" };
             ctx.RefreshStandaloneHierarchy(root);
             Assert.IsFalse(ctx.StandaloneMesh);
             Assert.IsNull(ctx.StandaloneRoot);
             Assert.IsEmpty(ctx.MeshEntries);
+            Assert.IsNull(ctx.SourceFbxPath, "The model shown before leaves no path behind.");
+
+            ctx.SourceFbxPath = "Assets/Earlier.fbx";
+            ctx.Refresh(null);
+            Assert.IsNull(ctx.SourceFbxPath);
         }
 
         [Test]

@@ -74,6 +74,17 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn("[Apply] No meshes loaded.");
                 return;
             }
+            // After the write the model is read again and every working mesh released: a result Apply
+            // cannot store would be lost with it, so nothing is written until it is left out.
+            var notFromModels = ResultsNotFromModelFiles();
+            if (notFromModels.Count > 0)
+            {
+                UvtLog.Error("[Apply] Not applied: " + string.Join(", ", notFromModels) +
+                    (notFromModels.Count == 1 ? " is" : " are") + " not from a model file, so its new UV2 cannot be stored " +
+                    "and would be lost after the write. Turn " + (notFromModels.Count == 1 ? "it" : "them") +
+                    " off under Meshes and apply again.");
+                return;
+            }
             RestoreAllPreviews();
             UvtLog.Info("[Apply] Applying UV2 to FBX...");
 
@@ -108,6 +119,21 @@ namespace SashaRX.UnityMeshLab
                     e.fbxMesh = SceneEditRegistry.TryGetImported(e.meshFilter, shown, out var imported) ? imported : shown;
                 }
             }
+        }
+
+        // The included meshes with a result whose file is an asset but not a model (a .asset mesh).
+        List<string> ResultsNotFromModelFiles()
+        {
+            var names = new List<string>();
+            foreach (var e in ctx.MeshEntries)
+            {
+                if (!e.include || GetResultMesh(e) == null) continue;
+                Mesh pathMesh = e.fbxMesh ?? e.originalMesh;
+                string path = pathMesh ? AssetDatabase.GetAssetPath(pathMesh) : null;
+                if (!string.IsNullOrEmpty(path) && !(AssetImporter.GetAtPath(path) is ModelImporter))
+                    names.Add("'" + (e.renderer ? e.renderer.name : pathMesh.name) + "'");
+            }
+            return names;
         }
 
         HashSet<string> ApplySourceFbxPaths()

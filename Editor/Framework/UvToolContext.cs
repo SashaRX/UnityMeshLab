@@ -335,6 +335,9 @@ namespace SashaRX.UnityMeshLab
             LodGroup = lodGroup;
             StandaloneMesh = false;
             StandaloneRoot = null;
+            StandaloneTakesUv2 = false;
+            // No path of the model shown before survives, even when nothing is shown now.
+            SourceFbxPath = null;
             if (LodGroup == null) return;
 
             CompactLodArray(LodGroup);
@@ -404,6 +407,13 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         public GameObject StandaloneRoot { get; private set; }
 
+        /// <summary>
+        /// True when the meshes shown without a LODGroup can take a new UV2: always for a root's
+        /// renderers, and for a single renderer only under the rules of <see cref="StandaloneRenderers"/>.
+        /// A collision mesh, a renderer turned off or one inside a LODGroup can still be looked at alone.
+        /// </summary>
+        public bool StandaloneTakesUv2 { get; private set; }
+
         /// <summary>Populate context from a single MeshRenderer without LODGroup.</summary>
         public void RefreshStandalone(MeshRenderer mr)
             => RefreshStandalone(null, mr != null ? new[] { mr } : Array.Empty<MeshRenderer>());
@@ -428,6 +438,21 @@ namespace SashaRX.UnityMeshLab
             if (!renderer) return false;
             RefreshStandalone(renderer);
             return StandaloneMesh;
+        }
+
+        /// <summary>
+        /// Read a model without a LODGroup again when the meshes under its root are no longer the ones
+        /// it holds (a mesh added, removed or turned off since it was read). True when it was read again;
+        /// a single renderer is left as it is.
+        /// </summary>
+        public bool RefreshStandaloneIfChanged()
+        {
+            if (!StandaloneMesh || !StandaloneRoot) return false;
+            var now = StandaloneRenderers(StandaloneRoot);
+            if (now.Count == MeshEntries.Count && now.TrueForAll(r => MeshEntries.Exists(e => e != null && e.renderer == r)))
+                return false;
+            RefreshStandalone();
+            return true;
         }
 
         /// <summary>True when this standalone context shows <paramref name="renderer"/>.</summary>
@@ -456,14 +481,17 @@ namespace SashaRX.UnityMeshLab
             var renderers = new List<MeshRenderer>();
             if (!root) return renderers;
             foreach (var r in root.GetComponentsInChildren<MeshRenderer>(false))
-            {
-                if (!r.enabled || UnderCollisionNode(r.transform, root.transform)) continue;
-                if (r.GetComponentInParent<LODGroup>() != null) continue;
-                var mf = r.GetComponent<MeshFilter>();
-                if (mf == null || mf.sharedMesh == null || mf.sharedMesh.vertexCount == 0) continue;
-                renderers.Add(r);
-            }
+                if (TakesNewUv2(r, root.transform)) renderers.Add(r);
             return renderers;
+        }
+
+        // A renderer a model without a LODGroup takes; root bounds the collision nodes looked for above it.
+        static bool TakesNewUv2(MeshRenderer r, Transform root)
+        {
+            if (!r || !r.enabled || !r.gameObject.activeInHierarchy || UnderCollisionNode(r.transform, root)) return false;
+            if (r.GetComponentInParent<LODGroup>() != null) return false;
+            var mf = r.GetComponent<MeshFilter>();
+            return mf != null && mf.sharedMesh != null && mf.sharedMesh.vertexCount > 0;
         }
 
         // A collision object by its own name or by a collision node it hangs under ("Door_COL/Hull1").
@@ -498,6 +526,9 @@ namespace SashaRX.UnityMeshLab
             LodGroup = null;
             StandaloneMesh = false;
             StandaloneRoot = null;
+            StandaloneTakesUv2 = false;
+            // Do not reuse a previously valid FBX path from another selection, even when nothing is shown now.
+            SourceFbxPath = null;
 
             var uv2Check = new List<Vector2>();
             foreach (var mr in renderers)
@@ -525,12 +556,12 @@ namespace SashaRX.UnityMeshLab
             if (MeshEntries.Count == 0) return;
             StandaloneMesh = true;
             StandaloneRoot = root;
+            // A root's renderers are already the ones that take a UV2; a renderer selected alone may not be.
+            StandaloneTakesUv2 = root || (renderers.Count == 1 && TakesNewUv2(renderers[0], null));
             PreviewLod = 0;
             SourceLodIndex = 0;
 
             // Resolve source FBX path for the CURRENT standalone renderers.
-            // Do not reuse a previously valid FBX path from another selection.
-            SourceFbxPath = null;
             foreach (var e in MeshEntries)
             {
                 // The entry's file reference, not the shown mesh: after a scene edit the renderer shows an unsaved clone.

@@ -57,11 +57,25 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// A model the pipeline can run on: a LODGroup, or meshes without one
         /// (<see cref="UvToolContext.StandaloneMesh"/>), which take a new UV2 and transfer nothing.
+        /// A collision mesh or a renderer turned off, selected alone, is shown but takes no UV2.
         /// </summary>
-        bool HasModel => ctx != null && (ctx.LodGroup != null || ctx.StandaloneMesh);
+        bool HasModel => ctx != null && (ctx.LodGroup != null || ctx.StandaloneMesh && ctx.StandaloneTakesUv2);
 
         /// <summary>Meshes without a LODGroup: no LODs to transfer to.</summary>
         bool WithoutLodGroup => ctx != null && ctx.LodGroup == null && ctx.StandaloneMesh;
+
+        /// <summary>
+        /// Before a run: a model without a LODGroup is read again when meshes were added under its root,
+        /// removed or turned off since it was taken, so the run covers what is there now.
+        /// </summary>
+        void TakeModelChanges()
+        {
+            string model = ctx.StandaloneRoot ? ctx.StandaloneRoot.name : null;
+            if (!ctx.RefreshStandaloneIfChanged()) return;
+            if (!ctx.StandaloneMesh) ctx.Refresh(null);
+            UvtLog.Info($"[Pipeline] The meshes under '{model}' changed: read again, {MeshCount(ctx.MeshEntries.Count)}.");
+            OnRefresh();
+        }
 
         void RefreshModel()
         {
@@ -187,6 +201,9 @@ namespace SashaRX.UnityMeshLab
         readonly List<System.Action> whenIdle = new List<System.Action>();
 
         bool IUvToolBusy.Busy => _pipelineInFlight;
+
+        /// <summary>Why an action that changes the model or writes its UV2 is off while the pipeline runs.</summary>
+        string PipelineBusy => _pipelineInFlight ? "Wait for the pipeline to finish." : null;
 
         void IUvToolBusy.WhenIdle(System.Action action)
         {
@@ -633,18 +650,23 @@ namespace SashaRX.UnityMeshLab
             string model = root ? "'" + root.name + "'" : first ? "'" + first.name + "'" : "This mesh";
             UiSection.Draw("Without LODGroup", () =>
             {
-                UiStatus.Line(UiState.Ok, model + ": " + MeshCount(count) + " as LOD0, a new UV2",
-                    "Run Full Pipeline builds one new UV2 atlas for these meshes (one per mesh with Per-mesh repack): " +
-                    "Analyze, Weld, Symmetry Split and Repack as for a LODGroup's source LOD. There are no LODs to transfer to; " +
-                    "Apply UV2 writes the result.");
+                bool takes = ctx.StandaloneTakesUv2;
+                if (takes)
+                    UiStatus.Line(UiState.Ok, model + ": " + MeshCount(count) + " as LOD0, a new UV2",
+                        "Run Full Pipeline builds one new UV2 atlas for these meshes (one per mesh with Per-mesh repack): " +
+                        "Analyze, Weld, Symmetry Split and Repack as for a LODGroup's source LOD. There are no LODs to transfer to; " +
+                        "Apply UV2 writes the result.");
+                else
+                    UiStatus.Message(UiState.Warning, model + " takes no new UV2: a collision mesh, a renderer turned off " +
+                        "or one inside a LODGroup is only shown. Select the model it belongs to.");
 
                 var (siblings, meshes) = SetupStandaloneSelection(selected);
-                if (siblings != null && siblings.Count > 0)
+                if (takes && siblings != null && siblings.Count > 0)
                 {
                     UiStatus.Message(UiState.Warning, "LOD objects found next to it. Add a LODGroup to transfer the UV2 to them.");
                     if (UiActions.Button("Add LOD Group",
                             "Create a LODGroup from the LOD objects found next to the selection; the pipeline then transfers the UV2 to them.",
-                            UiRole.Apply))
+                            UiRole.Apply, PipelineBusy))
                     {
                         var lodGroup = LodGroupUtility.CreateLodGroupStatic(siblings);
                         ctx.Refresh(lodGroup);
@@ -659,7 +681,7 @@ namespace SashaRX.UnityMeshLab
                     var model = meshes > 1 ? selected : selected.transform.parent ? selected.transform.parent.gameObject : null;
                     int modelMeshes = model == selected ? meshes : SetupStandaloneParentMeshCount(model);
                     if (modelMeshes > 1 && UiActions.Button("All " + modelMeshes + " Meshes Under '" + model.name + "'",
-                            TakeWithoutLodGroupTooltip(model)))
+                            TakeWithoutLodGroupTooltip(model), blockedBy: PipelineBusy))
                         TakeWithoutLodGroup(model);
                 }
 
@@ -859,6 +881,9 @@ namespace SashaRX.UnityMeshLab
             bool hasTargets = ctx.LodGroup != null && HasIncludedTransferTargets(ctx.MeshEntries, ctx.SourceLodIndex);
             if (WithoutLodGroup)
             {
+                // Repack makes the new UV2 here: without it the run ends with nothing to apply.
+                if (!stageRunRepack)
+                    UiStatus.Message(UiState.Warning, "Repack is off: without a LODGroup the pipeline then builds no new UV2.");
                 // The step stays in the list, marked as not needed, so the order reads the same.
                 UiStatus.Line(UiState.Skipped, "5  Transfer to LODs: no LODGroup, nothing to transfer",
                     "A model without a LODGroup has only LOD0: its new UV2 is the result of Repack.");
@@ -1013,7 +1038,7 @@ namespace SashaRX.UnityMeshLab
             // active. FireAndForget catches Task faults so an exception
             // mid-pipeline can't leave the strip stuck on a stale phase.
             EditorGUILayout.Space(6);
-            using (new EditorGUI.DisabledScope(_pipelineInFlight))
+            using (new EditorGUI.DisabledScope(_pipelineInFlight || !HasModel))
             {
                 ColorBtn(new Color(.2f, .75f, .95f), "▶ Run Full Pipeline", 30,
                     () => FireAndForget(ExecFullPipelineAsync, "Run Full Pipeline"));
@@ -1030,12 +1055,7 @@ namespace SashaRX.UnityMeshLab
                         if (GUILayout.Button(new GUIContent("Run Repack only",
                                 "Skip Analyze / Weld / SymSplit and run only Repack on the source LOD."),
                                 GUILayout.Height(22)))
-                        {
-                            var src = ctx.ForLod(ctx.SourceLodIndex);
-                            FireAndForget(
-                                () => ctx.RepackPerMesh ? ExecRepackPerMeshAsync(src) : ExecRepackAsync(src),
-                                "Run Repack only");
-                        }
+                            FireAndForget(ExecRepackOnlyAsync, "Run Repack only");
                     }
                     if (!WithoutLodGroup) DrawRunTransferOnlyButton(hasTargets);
                 }
@@ -1620,15 +1640,15 @@ namespace SashaRX.UnityMeshLab
             {
                 if (UiActions.Button("Apply UV2 to FBX",
                         "Write the new UV2 into the model: stored for its import (the sidecar when sidecars are on) and the FBX reimported. " +
-                        "Runs on the main thread: the reimport cannot be split.", UiRole.Apply))
+                        "Runs on the main thread: the reimport cannot be split.", UiRole.Apply, PipelineBusy))
                     ApplyUv2ToFbx();
                 EditorGUILayout.Space(UiTheme.RowGap);
                 if (UiActions.Button("Reset UV2 (Delete Sidecar)",
-                        "Delete the model's sidecar, keeping collision placement, and reimport: the FBX's own UV2 comes back.", UiRole.Danger))
+                        "Delete the model's sidecar, keeping collision placement, and reimport: the FBX's own UV2 comes back.", UiRole.Danger, PipelineBusy))
                     ResetUv2FromFbx();
                 EditorGUILayout.Space(UiTheme.RowGap);
                 if (UiActions.Button("Reset Pipeline State",
-                        "Delete every sidecar of the model and reimport, after a confirmation.", UiRole.Danger))
+                        "Delete every sidecar of the model and reimport, after a confirmation.", UiRole.Danger, PipelineBusy))
                     ResetPipelineState();
             });
         }
@@ -1845,6 +1865,8 @@ namespace SashaRX.UnityMeshLab
         async Task ExecFullPipelineImpl(string runLabel, bool useAsync)
         {
             if (!HasModel) return;
+            TakeModelChanges();
+            if (!HasModel) return;
             using var previewChange = PreservePreviewDuringMeshChange();
             PrepareTransferInputs();
             var capture = TransferCaseCapture.Begin(ctx, this, runLabel);
@@ -1998,6 +2020,31 @@ namespace SashaRX.UnityMeshLab
             finally
             {
                 copySources = null;
+                foreach (var copy in copies.Keys) copy.include = true;
+            }
+        }
+
+        /// <summary>
+        /// Run Repack only on the source LOD. As in the full pipeline, renderers showing copies of
+        /// one FBX mesh are packed once and the copies take the result: the file holds one mesh,
+        /// so two places in the atlas for it could not both be applied.
+        /// </summary>
+        async Task ExecRepackOnlyAsync()
+        {
+            TakeModelChanges();
+            if (!HasModel) return;
+            var copies = MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex)
+                .Where(kv => kv.Key.lodIndex == ctx.SourceLodIndex && kv.Value.lodIndex == ctx.SourceLodIndex)
+                .ToDictionary(kv => kv.Key, kv => kv.Value);
+            foreach (var copy in copies.Keys) copy.include = false;
+            try
+            {
+                var src = ctx.ForLod(ctx.SourceLodIndex);
+                await (ctx.RepackPerMesh ? ExecRepackPerMeshAsync(src) : ExecRepackAsync(src));
+                ShareCopyResults(copies);
+            }
+            finally
+            {
                 foreach (var copy in copies.Keys) copy.include = true;
             }
         }
