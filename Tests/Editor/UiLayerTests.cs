@@ -1,0 +1,159 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    /// <summary>The shared interface layer (Editor/Ui): its numbers and words, away from any tab.</summary>
+    public class UiLayerTests
+    {
+        const string FoldKey = "UiLayerTests.Fold";
+
+        [SetUp]
+        public void SetUp() => UiFolds.Forget(FoldKey);
+
+        [TearDown]
+        public void TearDown() => UiFolds.Forget(FoldKey);
+
+        static IEnumerable<string> ToolIds() => MeshLabModuleRegistry.ToolTypes()
+            .Where(type => type.Assembly == typeof(UvToolHub).Assembly)
+            .Select(type => MeshLabModuleRegistry.Metadata(type)?.Id)
+            .Where(id => !string.IsNullOrEmpty(id));
+
+        [Test]
+        public void EveryTabHasItsOwnColour()
+        {
+            var ids = ToolIds().ToList();
+            Assert.That(ids.Count, Is.GreaterThanOrEqualTo(14), "The package's tabs are found");
+            foreach (string id in ids)
+                Assert.IsTrue(UiTheme.HasTabAccent(id), $"The tab '{id}' has no colour in UiTheme.TabAccent");
+            var colours = ids.Select(UiTheme.TabAccent).Distinct().ToList();
+            Assert.AreEqual(ids.Count, colours.Count, "Two tabs share a colour");
+            Assert.IsFalse(UiTheme.HasTabAccent("no_such_tab"));
+        }
+
+        [Test]
+        public void OnlyNamedRolesAreTinted()
+        {
+            Assert.IsNull(UiTheme.Tint(UiRole.Neutral));
+            var tints = new List<Color>();
+            foreach (UiRole role in Enum.GetValues(typeof(UiRole)))
+            {
+                if (role == UiRole.Neutral) continue;
+                Color? tint = UiTheme.Tint(role);
+                Assert.IsTrue(tint.HasValue, role + " has a colour");
+                tints.Add(tint.Value);
+            }
+            Assert.AreEqual(tints.Count, tints.Distinct().Count(), "Two roles share a colour");
+        }
+
+        [Test]
+        public void EveryStateHasItsOwnIcon()
+        {
+            var glyphs = new List<string>();
+            foreach (UiState state in Enum.GetValues(typeof(UiState)))
+            {
+                string glyph = UiTheme.Glyph(state);
+                Assert.IsFalse(string.IsNullOrEmpty(glyph), state + " has an icon");
+                glyphs.Add(glyph);
+            }
+            Assert.AreEqual(glyphs.Count, glyphs.Distinct().Count(), "Two states share an icon");
+            Assert.AreNotEqual(UiTheme.StateColor(UiState.Ok), UiTheme.StateColor(UiState.Warning));
+            Assert.AreNotEqual(UiTheme.StateColor(UiState.Warning), UiTheme.StateColor(UiState.Error));
+            Assert.AreEqual(UiTheme.StateColor(UiState.NotRun), UiTheme.StateColor(UiState.Stale), "What is not a verdict stays grey");
+        }
+
+        [Test]
+        public void TheWorstStateWins()
+        {
+            Assert.AreEqual(UiState.Error, UiStatus.Worst(UiState.Warning, UiState.Error));
+            Assert.AreEqual(UiState.Warning, UiStatus.Worst(UiState.Warning, UiState.Ok));
+            Assert.AreEqual(UiState.Stale, UiStatus.Worst(UiState.Ok, UiState.Stale));
+            Assert.AreEqual(UiState.Ok, UiStatus.Worst(UiState.NotRun, UiState.Ok));
+            Assert.AreEqual(UiState.Ok, UiStatus.Worst(UiState.Ok, UiState.Skipped));
+        }
+
+        [Test]
+        public void OnlyWhatNeedsActionGetsAWarningBox()
+        {
+            Assert.AreEqual(MessageType.Error, UiStatus.Box(UiState.Error));
+            Assert.AreEqual(MessageType.Warning, UiStatus.Box(UiState.Warning));
+            Assert.AreEqual(MessageType.Warning, UiStatus.Box(UiState.Stale));
+            Assert.AreEqual(MessageType.Info, UiStatus.Box(UiState.Ok));
+        }
+
+        [Test]
+        public void AClosedFoldSaysWhatIsInside()
+        {
+            Assert.AreEqual("What blocks the view: doors open, glass", UiSection.HeaderText("What blocks the view", "doors open, glass", false));
+            Assert.AreEqual("What blocks the view", UiSection.HeaderText("What blocks the view", "doors open, glass", true));
+            Assert.AreEqual("Places", UiSection.HeaderText("Places", null, false));
+            Assert.AreEqual("Fine-tuning", UiSection.TuningText(true));
+            Assert.AreEqual("Fine-tuning (changed)", UiSection.TuningText(false));
+        }
+
+        [Test]
+        public void ABlockedButtonSaysWhy()
+        {
+            Assert.AreEqual("Calculates the probes.", UiActions.Tooltip("Calculates the probes.", null));
+            Assert.AreEqual("Calculates the probes.", UiActions.Tooltip("Calculates the probes.", ""));
+            Assert.AreEqual("Tick a room first.", UiActions.Tooltip("Calculates the probes.", "Tick a room first."));
+        }
+
+        [Test]
+        public void WordsAreSplitAtCommasAndTrimmed()
+        {
+            CollectionAssert.AreEqual(new[] { "door", "gate" }, UiFields.ParseWords(" door ,gate,, "));
+            CollectionAssert.IsEmpty(UiFields.ParseWords(""));
+            CollectionAssert.IsEmpty(UiFields.ParseWords(null));
+            Assert.AreEqual("door, gate", UiFields.JoinWords(new List<string> { "door", "gate" }));
+            Assert.AreEqual("", UiFields.JoinWords(null));
+            CollectionAssert.AreEqual(new[] { "door", "gate" }, UiFields.ParseWords(UiFields.JoinWords(new List<string> { "door", "gate" })));
+        }
+
+        [Test]
+        public void ALayerMaskSurvivesThePopupOfNamedLayers()
+        {
+            // Named layers 0, 4 and 9: the popup shows them as its bits 0, 1 and 2.
+            int[] layers = { 0, 4, 9 };
+            int mask = (1 << 4) | (1 << 9);
+            Assert.AreEqual(0b110, UiFields.CompactMask(mask, layers));
+            Assert.AreEqual(mask, UiFields.ExpandMask(0b110, layers));
+            Assert.AreEqual(0, UiFields.ExpandMask(0, layers));
+            Assert.AreEqual(~0, UiFields.ExpandMask(-1, layers), "Everything is every layer, the unnamed too");
+            Assert.AreEqual(0b001, UiFields.CompactMask(1 | (1 << 7), layers), "A layer without a name is not in the popup");
+        }
+
+        [Test]
+        public void AFoldIsKeptBetweenSessions()
+        {
+            string prefs = UiFolds.PrefsKey(FoldKey);
+            Assert.IsFalse(EditorPrefs.HasKey(prefs));
+            Assert.IsTrue(UiFolds.Get(FoldKey, true), "Unknown: the default");
+            Assert.IsFalse(EditorPrefs.HasKey(prefs), "Reading writes nothing");
+
+            UiFolds.Set(FoldKey, false);
+            Assert.IsFalse(UiFolds.Get(FoldKey, true));
+            Assert.IsTrue(EditorPrefs.HasKey(prefs));
+            Assert.IsFalse(EditorPrefs.GetBool(prefs, true));
+
+            UiFolds.Forget(FoldKey);
+            Assert.IsFalse(EditorPrefs.HasKey(prefs));
+            Assert.IsTrue(UiFolds.Get(FoldKey, true));
+        }
+
+        [Test]
+        public void ARowOfFieldsFitsTheSettingsColumn()
+        {
+            Assert.That(UiTheme.LabelWidth + UiTheme.FieldWidth, Is.LessThanOrEqualTo(UiTheme.SettingsWidth), "A label and a slider");
+            Assert.That(UiTheme.RowLabelWidth + 3 * (UiTheme.SmallLabelWidth + UiTheme.SmallNumberWidth), Is.LessThanOrEqualTo(UiTheme.SettingsWidth),
+                "A row of three short numbers");
+            Assert.That(2 * UiTheme.SettingsWidth, Is.LessThanOrEqualTo(UiTheme.StackBelowWidth), "Side by side, the result gets at least the settings' width");
+            Assert.That(UiTheme.PrimaryHeight, Is.GreaterThan(UiTheme.ActionHeight));
+            Assert.That(UiTheme.ActionHeight, Is.GreaterThan(UiTheme.RowButtonHeight));
+        }
+    }
+}

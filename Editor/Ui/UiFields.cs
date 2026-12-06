@@ -1,0 +1,210 @@
+// UiFields.cs — a tab's settings at fixed widths: a 150 px label, then a 64 px number
+// or a 180 px slider, popup, text or object field, and free space after it. A field
+// never stretches to the window, so a row reads the same at 800 and at 1900 px.
+//
+// Every field takes its tooltip: the explanation of a setting lives there, not in a
+// box under it.
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal static class UiFields
+    {
+        internal static void Label(string label, string tooltip, float width = UiTheme.LabelWidth) =>
+            GUILayout.Label(new GUIContent(label, tooltip), GUILayout.Width(width));
+
+        internal static float Float(string label, string tooltip, float value)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = EditorGUILayout.FloatField(value, GUILayout.Width(UiTheme.NumberWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
+        internal static int Int(string label, string tooltip, int value)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = EditorGUILayout.IntField(value, GUILayout.Width(UiTheme.NumberWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
+        internal static bool Check(string label, string tooltip, bool value)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = EditorGUILayout.Toggle(value, GUILayout.Width(UiTheme.CheckWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
+        internal static float Slider(string label, string tooltip, float value, float min, float max)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = EditorGUILayout.Slider(value, min, max, GUILayout.Width(UiTheme.FieldWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
+        internal static int IntSlider(string label, string tooltip, int value, int min, int max)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = EditorGUILayout.IntSlider(value, min, max, GUILayout.Width(UiTheme.FieldWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
+        internal static T Choice<T>(string label, string tooltip, T value) where T : Enum
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = (T)EditorGUILayout.EnumPopup(value, GUILayout.Width(UiTheme.FieldWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
+        internal static int Popup(string label, string tooltip, int index, string[] options)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                index = EditorGUILayout.Popup(index, options, GUILayout.Width(UiTheme.FieldWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return index;
+        }
+
+        /// <summary>A text applied on Enter or when the field loses focus, so typing does not start work per key.</summary>
+        internal static string Text(string label, string tooltip, string value)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = EditorGUILayout.DelayedTextField(value ?? "", GUILayout.Width(UiTheme.FieldWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
+        internal static T Object<T>(string label, string tooltip, T value, bool allowSceneObjects = true) where T : UnityEngine.Object
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = (T)EditorGUILayout.ObjectField(value, typeof(T), allowSceneObjects, GUILayout.Width(UiTheme.FieldWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
+        internal static int Layers(string label, string tooltip, int mask)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                mask = LayerMaskField(mask);
+                GUILayout.FlexibleSpace();
+            }
+            return mask;
+        }
+
+        /// <summary>A list of words typed with commas between them ("door, gate").</summary>
+        internal static List<string> Words(string label, string tooltip, List<string> words)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                string joined = JoinWords(words);
+                string edited = EditorGUILayout.DelayedTextField(joined, GUILayout.Width(UiTheme.FieldWidth));
+                GUILayout.FlexibleSpace();
+                if (edited != joined) return ParseWords(edited);
+            }
+            return words ?? new List<string>();
+        }
+
+        /// <summary>
+        /// A row of several short numbers under one label (Stand / Crouch / Jump): the
+        /// body draws each with <see cref="Number"/>.
+        /// </summary>
+        internal static void NumberRow(string label, string tooltip, Action body)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip, UiTheme.RowLabelWidth);
+                body();
+                GUILayout.FlexibleSpace();
+            }
+        }
+
+        /// <summary>A short number with a small label, inside a <see cref="NumberRow"/>.</summary>
+        internal static float Number(string label, float value)
+        {
+            GUILayout.Label(label, EditorStyles.miniLabel, GUILayout.Width(UiTheme.SmallLabelWidth));
+            return EditorGUILayout.FloatField(value, GUILayout.Width(UiTheme.SmallNumberWidth));
+        }
+
+        internal static string JoinWords(List<string> words) => words == null ? "" : string.Join(", ", words);
+
+        internal static List<string> ParseWords(string text)
+        {
+            var result = new List<string>();
+            if (string.IsNullOrEmpty(text)) return result;
+            foreach (var part in text.Split(','))
+            {
+                string word = part.Trim();
+                if (word.Length > 0) result.Add(word);
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// A layer mask as the mask of a popup that lists only the named layers:
+        /// bit i of the result is the layer <paramref name="layers"/>[i].
+        /// </summary>
+        internal static int CompactMask(int mask, int[] layers)
+        {
+            int compact = 0;
+            for (int i = 0; i < layers.Length; i++)
+                if ((mask & (1 << layers[i])) != 0) compact |= 1 << i;
+            return compact;
+        }
+
+        /// <summary>The reverse of <see cref="CompactMask"/>; the popup's Everything (-1) is every layer, named or not.</summary>
+        internal static int ExpandMask(int compact, int[] layers)
+        {
+            if (compact == -1) return ~0;
+            int mask = 0;
+            for (int i = 0; i < layers.Length; i++)
+                if ((compact & (1 << i)) != 0) mask |= 1 << layers[i];
+            return mask;
+        }
+
+        static int LayerMaskField(int mask)
+        {
+            var names = UnityEditorInternal.InternalEditorUtility.layers;
+            var layers = new int[names.Length];
+            for (int i = 0; i < names.Length; i++) layers[i] = LayerMask.NameToLayer(names[i]);
+            int compact = EditorGUILayout.MaskField(CompactMask(mask, layers), names, GUILayout.Width(UiTheme.FieldWidth));
+            return ExpandMask(compact, layers);
+        }
+    }
+}
