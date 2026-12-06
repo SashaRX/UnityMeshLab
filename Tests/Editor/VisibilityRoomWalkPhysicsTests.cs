@@ -16,7 +16,8 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     // These tests run the native builder, PhysX and the production Capture -> Analysis path.
     // The five pure Joined tests remain useful, but cannot exercise the connection raycast.
-    [NonParallelizable]
+    // No [NonParallelizable]: Unity's test framework ships NUnit 3.5, which has no such attribute (the
+    // assembly would not compile in the editor), and runs EditMode tests one after another anyway.
     public sealed partial class VisibilityRoomWalkPhysicsTests
     {
         const int FixtureLayer = 31, NonPlayerLayer = 30, IgnoreRaycastLayer = 2;
