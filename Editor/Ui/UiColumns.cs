@@ -4,6 +4,11 @@
 // at one width in every tab and keeps the width a user gave it, per project. A
 // window narrower than UiTheme.StackBelowWidth stacks the two, the settings first.
 //
+// The window is resized at will: the kept width is only limited to what the window
+// leaves (never overwritten by it, so it comes back when the window grows again),
+// the result takes the rest, and the wide fields of the settings follow their column
+// (UiFields.FieldWidth) up to a limit.
+//
 // The settings column scrolls by itself, up and down only; the result pane owns its
 // own scrolling (a list draws only the rows in view), so in a wide window it is not
 // wrapped.
@@ -40,7 +45,7 @@ namespace SashaRX.UnityMeshLab
             if (Stacked(window))
             {
                 scroll = BeginColumn(scroll);
-                Settings(settings);
+                Settings(settings, window);
                 UiSection.Gap();
                 result();
                 EditorGUILayout.EndScrollView();
@@ -52,7 +57,7 @@ namespace SashaRX.UnityMeshLab
                 using (new EditorGUILayout.VerticalScope(GUILayout.Width(width)))
                 {
                     scroll = BeginColumn(scroll);
-                    Settings(settings);
+                    Settings(settings, width);
                     EditorGUILayout.EndScrollView();
                 }
                 bool changed = UiSplit.Vertical(ref width, UiTheme.SettingsWidth, out bool released);
@@ -66,13 +71,19 @@ namespace SashaRX.UnityMeshLab
         static Vector2 BeginColumn(Vector2 scroll) =>
             EditorGUILayout.BeginScrollView(scroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
 
-        // Unity's own fields inside the column take the layer's label width too.
-        static void Settings(Action settings)
+        // Unity's own fields inside the column take the layer's label width too, and the layer's wide fields the room
+        // of a column wider than the default.
+        static void Settings(Action settings, float width)
         {
             float labelWidth = EditorGUIUtility.labelWidth;
+            float outer = UiFields.BeginColumn(width);
             EditorGUIUtility.labelWidth = UiTheme.LabelWidth;
             try { settings(); }
-            finally { EditorGUIUtility.labelWidth = labelWidth; }
+            finally
+            {
+                EditorGUIUtility.labelWidth = labelWidth;
+                UiFields.EndColumn(outer);
+            }
         }
     }
 }

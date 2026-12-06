@@ -51,6 +51,12 @@ another tab.
 - A field never stretches to the window: a 150 px label, then a 64 px number or a
   180 px slider, popup, text or object field, then free space. A row of several short
   numbers has a 92 px label and 34 px numbers with their own small labels.
+- The window is resized at will, and a tab follows it without code of its own: the
+  result takes what the settings leave, a list's stretching column and its search box
+  give way first, the settings column's kept width is limited to what the window
+  leaves (and comes back when the window grows again), and in a settings column wider
+  than the default the wide fields (slider, popup, text, object) grow with it, up to
+  360 px (`UiFields.FieldWidth`). A tab never sets a width from the window's size.
 - Order, top to bottom, the same in every tab:
   1. what the tab works on, or the empty state;
   2. the main settings, three to seven of them;

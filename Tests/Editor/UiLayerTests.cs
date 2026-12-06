@@ -214,6 +214,40 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AWideFieldFollowsItsColumnUpToALimit()
+        {
+            Assert.AreEqual(UiTheme.FieldWidth, UiFields.FieldWidthIn(0f), "Outside a settings column: the theme's width");
+            Assert.AreEqual(UiTheme.FieldWidth, UiFields.FieldWidthIn(UiTheme.SettingsWidth), "The default column");
+            Assert.AreEqual(UiTheme.FieldWidth, UiFields.FieldWidthIn(UiTheme.SettingsMinWidth), "The narrowest column: fields do not shrink");
+            Assert.AreEqual(UiTheme.FieldWidth + 100f, UiFields.FieldWidthIn(UiTheme.SettingsWidth + 100f), "A column dragged wider gives its fields the room");
+            Assert.AreEqual(UiTheme.FieldMaxWidth, UiFields.FieldWidthIn(5000f), "but a field is never stretched across the window");
+            // At every width the window can leave the column, a label and a field fit it with their surround.
+            for (float window = 800f; window <= 3840f; window += 40f)
+                foreach (float wanted in new[] { 0f, UiTheme.SettingsWidth, 520f, 5000f })
+                {
+                    float column = UiColumns.SettingsWidthFor(wanted, window);
+                    Assert.That(UiTheme.LabelWidth + UiFields.FieldWidthIn(column) + UiTheme.SettingsChrome, Is.LessThanOrEqualTo(column),
+                        $"window {window}, column {column}");
+                    Assert.That(window - column - UiTheme.SplitWidth, Is.GreaterThanOrEqualTo(UiTheme.ResultMinWidth), $"window {window}: the result keeps its minimum");
+                }
+
+            float outer = UiFields.BeginColumn(520f);
+            try { Assert.AreEqual(UiFields.FieldWidthIn(520f), UiFields.FieldWidth); }
+            finally { UiFields.EndColumn(outer); }
+            Assert.AreEqual(UiTheme.FieldWidth, UiFields.FieldWidth, "Left as it was after the column");
+        }
+
+        [Test]
+        public void AWidthKeptInAWideWindowComesBackWhenTheWindowGrowsAgain()
+        {
+            // The window only limits the kept width while it is narrow; nothing is written back.
+            UiSizes.Set(SizeKey, 700f, keep: false);
+            Assert.AreEqual(800f - UiTheme.SplitWidth - UiTheme.ResultMinWidth, UiColumns.SettingsWidthFor(UiSizes.Get(SizeKey, UiTheme.SettingsWidth), 800f));
+            Assert.AreEqual(700f, UiSizes.Get(SizeKey, UiTheme.SettingsWidth));
+            Assert.AreEqual(700f, UiColumns.SettingsWidthFor(UiSizes.Get(SizeKey, UiTheme.SettingsWidth), 1900f));
+        }
+
+        [Test]
         public void APaneSizeIsKeptOnlyWhenTheDragEnds()
         {
             string prefs = UiSizes.PrefsKey(SizeKey);
