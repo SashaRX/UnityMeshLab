@@ -260,6 +260,18 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TwoPanesOneAboveTheOtherBothKeepAHeight()
+        {
+            Assert.AreEqual(220f, UiSplit.AboveHeightFor(220f, 0f), "Not measured yet: as asked");
+            Assert.AreEqual(UiTheme.PaneMinHeight, UiSplit.AboveHeightFor(5f, 0f));
+            Assert.AreEqual(220f, UiSplit.AboveHeightFor(220f, 800f));
+            Assert.AreEqual(800f - UiTheme.SplitWidth - UiTheme.PaneMinHeight, UiSplit.AboveHeightFor(5000f, 800f), "The lower pane keeps its least height");
+            Assert.AreEqual(UiTheme.PaneMinHeight, UiSplit.AboveHeightFor(5000f, 100f), "Too little for both: the upper keeps its least");
+            Assert.IsFalse(UiColumns.ResultStacked, "Outside a result pane");
+            Assert.That(UiTheme.StackedListHeight, Is.GreaterThan(4f * UiTheme.RowHeight), "A list under the settings still shows a few rows");
+        }
+
+        [Test]
         public void AStepSaysItsNameAndWhatItHoldsNow()
         {
             var step = new UiStep { Title = "2  Rooms", Summary = "3 ticked", Tooltip = "Probes inside the buildings" };

@@ -57,6 +57,10 @@ namespace SashaRX.UnityMeshLab
         // ── Lists ──
         internal const float RowHeight = 20f;
         internal const float StateIconWidth = 16f;
+        // A list in a pane that stands under the settings in one scrolling column has no window height to fill.
+        internal const float StackedListHeight = 320f;
+        // The least height of either of two panes one above the other (UiSplit.Stack).
+        internal const float PaneMinHeight = 80f;
 
         // ── Spacing ──
         /// <summary>Between sections.</summary>

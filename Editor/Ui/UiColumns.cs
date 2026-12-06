@@ -29,6 +29,12 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static float ResultWidth { get; private set; }
 
+        /// <summary>
+        /// The result pane being drawn stands under the settings in one scrolling column (a narrow
+        /// window): it has no height of its own to fill, so a list in it takes a fixed one.
+        /// </summary>
+        internal static bool ResultStacked { get; private set; }
+
         /// <summary>The result pane's width in a window, beside a settings column this wide or under it.</summary>
         internal static float ResultWidthFor(float windowWidth, float settingsWidth) =>
             Stacked(windowWidth) ? windowWidth : Mathf.Max(0f, windowWidth - settingsWidth - UiTheme.SplitWidth);
@@ -66,7 +72,7 @@ namespace SashaRX.UnityMeshLab
                 scroll = BeginColumn(scroll);
                 Settings(settings, window);
                 UiSection.Gap();
-                Result(result, ResultWidthFor(window, window));
+                Result(result, ResultWidthFor(window, window), true);
                 EditorGUILayout.EndScrollView();
                 return;
             }
@@ -82,16 +88,22 @@ namespace SashaRX.UnityMeshLab
                 bool changed = UiSplit.Vertical(ref width, UiTheme.SettingsWidth, out bool released);
                 if (changed || released) UiSizes.Set(key, SettingsWidthFor(width, window), released);
                 using (new EditorGUILayout.VerticalScope())
-                    Result(result, ResultWidthFor(window, width));
+                    Result(result, ResultWidthFor(window, width), false);
             }
         }
 
-        static void Result(Action result, float width)
+        static void Result(Action result, float width, bool stacked)
         {
             float outer = ResultWidth;
+            bool outerStacked = ResultStacked;
             ResultWidth = width;
+            ResultStacked = stacked;
             try { result(); }
-            finally { ResultWidth = outer; }
+            finally
+            {
+                ResultWidth = outer;
+                ResultStacked = outerStacked;
+            }
         }
 
         // The column scrolls up and down only: its fields are made to fit its width.

@@ -29,6 +29,8 @@ namespace SashaRX.UnityMeshLab
         static float startPointer, startSize;
         // The divider under the pointer, so that a move over it or off it repaints once.
         static int hovered;
+        // The height two stacked panes share, by key, as measured at the last repaint.
+        static readonly Dictionary<string, float> Totals = new Dictionary<string, float>();
 
         /// <summary>
         /// A divider in a horizontal layout; <paramref name="size"/> is the width of the pane on
@@ -40,6 +42,38 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>As <see cref="Vertical"/>, in a vertical layout: the height of the pane above.</summary>
         internal static bool Horizontal(ref float size, float reset, out bool released) => Divider(false, ref size, reset, out released);
+
+        /// <summary>
+        /// Two panes one above the other with the divider between them: <paramref name="above"/>
+        /// keeps its height (per project, under <paramref name="key"/>; <paramref name="initial"/>
+        /// until the user drags), <paramref name="below"/> takes the rest. Each scrolls by itself.
+        /// </summary>
+        internal static void Stack(string key, float initial, Action above, Action below)
+        {
+            Totals.TryGetValue(key, out float total);
+            float height = AboveHeightFor(UiSizes.Get(key, initial), total);
+            Rect both = EditorGUILayout.BeginVertical(GUILayout.ExpandHeight(true));
+            using (new EditorGUILayout.VerticalScope(GUILayout.Height(height)))
+                above();
+            bool changed = Horizontal(ref height, initial, out bool released);
+            if (changed || released) UiSizes.Set(key, AboveHeightFor(height, total), released);
+            using (new EditorGUILayout.VerticalScope(GUILayout.ExpandHeight(true)))
+                below();
+            EditorGUILayout.EndVertical();
+            // The height both share is known once they were laid out: the upper pane is limited by it from the next draw on.
+            if (Event.current.type == EventType.Repaint && both.height > 1f) Totals[key] = both.height;
+        }
+
+        /// <summary>
+        /// The upper pane's height where both panes share <paramref name="total"/> (0: not measured
+        /// yet): what the user asked for, each pane keeping UiTheme.PaneMinHeight.
+        /// </summary>
+        internal static float AboveHeightFor(float wanted, float total)
+        {
+            if (total <= 0f) return Mathf.Max(wanted, UiTheme.PaneMinHeight);
+            float most = Mathf.Max(UiTheme.PaneMinHeight, total - UiTheme.SplitWidth - UiTheme.PaneMinHeight);
+            return Mathf.Clamp(wanted, UiTheme.PaneMinHeight, most);
+        }
 
         static bool Divider(bool vertical, ref float size, float reset, out bool released)
         {

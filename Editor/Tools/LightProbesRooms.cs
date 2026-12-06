@@ -1,7 +1,8 @@
-// LightProbesRooms.cs — the room list of the Light Probes tab as a working view: each room says how many probes it has in what
-// the Scene view shows and how many problem places, a click selects its probes, the eye hides them in the Scene view, filters
-// keep the rooms that need a look, and a right click calculates, selects or clears one room. A room is the object in the
-// Hierarchy, not its name: two buildings may each hold a room of one name.
+// LightProbesRooms.cs — the room list of the Light Probes tab as a working view: the rooms as a tree like the Hierarchy, ticked
+// for the calculation; each room says how many probes it has in what the Scene view shows and how many problem places, a click
+// selects its probes, the eye hides them in the Scene view, the search and the chips over the list keep the rooms that need a
+// look, and a right click calculates, selects or clears one room. A room is the object in the Hierarchy, not its name: two
+// buildings may each hold a room of one name. The list fills its pane and draws only the rows in view (UiList).
 
 using System;
 using System.Collections.Generic;
@@ -23,13 +24,22 @@ namespace SashaRX.UnityMeshLab
         Dictionary<string, ProbeRoomStat> roomStats;
         (object draft, int draftVersion, object result, object problems, object draftProblems) roomStatsKey;
 
-        static readonly Color[] HealthColors =
+        // A row of the list: the indent of a level of the tree, the eye, the tick, and the room's numbers at the right.
+        const float RoomEdge = 4f, RoomIndent = 14f, EyeColumn = 18f, TickColumn = 18f, BadgeColumn = 92f;
+        const float TickShownWidth = 70f;
+        // The chips and the click's choice share a line from this width of the pane.
+        const float RoomFiltersJoinWidth = 800f;
+        const string SceneRulesPage = "Project/Mesh Lab";
+
+        static readonly GUIContent[] ClickLabels =
         {
-            new Color(.6f, .6f, .6f), // not calculated
-            new Color(1f, .45f, .35f), // empty
-            new Color(1f, .7f, .2f), // problems
-            new Color(.35f, .85f, .45f), // fine
+            new GUIContent("Ticks the room", "A click on a room's name ticks it for Calculate, like its tick"),
+            new GUIContent("Selects its probes", "A click on a room's name selects its probes in the draft (or marks them in the result) and frames them; "
+                + "Shift+click adds the room. The tick still ticks it for Calculate."),
         };
+
+        Vector2 zoneScroll;
+        float zoneViewHeight;
 
         void ReadRooms(List<(Transform zone, Bounds bounds)> boxes, List<IReadOnlyList<(string name, string identity)>> chains, List<string> keys)
         {
@@ -116,26 +126,128 @@ namespace SashaRX.UnityMeshLab
 
         bool AnyRoomFilter => state.filterEmpty || state.filterProblems || state.filterNotCalculated;
 
-        void DrawRoomFilters()
+        // ── The list ──
+
+        void DrawZones()
         {
-            using (new EditorGUILayout.HorizontalScope())
+            var all = Zones();
+            var rules = Rules;
+            if (all.Count == 0)
             {
-                EditorGUILayout.LabelField("Click a name", GUILayout.Width(74f));
-                if (GUILayout.Toggle(!state.clickSelectsProbes, new GUIContent("Ticks the room", "A click on a room's name ticks it for Calculate, like its tick"),
-                        EditorStyles.miniButtonLeft))
-                    state.clickSelectsProbes = false;
-                if (GUILayout.Toggle(state.clickSelectsProbes, new GUIContent("Selects its probes", "A click on a room's name selects its probes in the draft (or marks "
-                        + "them in the result) and frames them; Shift+click adds the room. The tick still ticks it for Calculate."), EditorStyles.miniButtonRight))
-                    state.clickSelectsProbes = true;
+                if (UiEmptyState.Draw("No rooms in the open scene", $"The open scene has no object named {rules.zonePrefix}* with renderers. The zone prefix "
+                        + "and the rest of the scene layout are set in Scene Rules.", "Scene Rules", "Project Settings: how this project's scenes are laid out"))
+                    SettingsService.OpenProjectSettings(SceneRulesPage);
+                return;
             }
-            using (new EditorGUILayout.HorizontalScope())
+            float width = UiColumns.ResultWidth;
+            UiFlow.Toolbars(width, () => DrawRoomTicks(all, rules), () => state.zoneFilter = UiFields.Search(state.zoneFilter));
+            UiFlow.Toolbars(width, () => DrawRoomFilters(rules), DrawRoomClick, RoomFiltersJoinWidth);
+
+            // Like the Hierarchy: each room under the objects that hold it; a search unfolds everything it keeps.
+            bool filtered = !string.IsNullOrEmpty(state.zoneFilter) || state.onlyReferenceZones || AnyRoomFilter;
+            var tree = filtered ? ProbeZoneTree.Filter(zoneTree, ShownZone) : zoneTree;
+            var rows = ProbeZoneTree.Rows(tree, node => !filtered && state.foldedZoneGroups.Contains(node.path));
+            if (rows.Count == 0)
             {
-                EditorGUILayout.LabelField("Show only", GUILayout.Width(64f));
-                state.filterEmpty = GUILayout.Toggle(state.filterEmpty, new GUIContent("Without probes", "Rooms the calculation took that have no probe"), EditorStyles.miniButtonLeft);
-                state.filterProblems = GUILayout.Toggle(state.filterProblems, new GUIContent("With problems", "Rooms with places outside the probes or with light from behind a wall"),
-                    EditorStyles.miniButtonMid);
-                state.filterNotCalculated = GUILayout.Toggle(state.filterNotCalculated, new GUIContent("Not calculated", "Rooms the last calculation did not take"),
-                    EditorStyles.miniButtonRight);
+                UiEmptyState.Draw("No room matches", "Clear the search and the Show only chips to see every room.");
+                return;
+            }
+            UiList.Rows(ref zoneScroll, ref zoneViewHeight, rows, row => DrawZoneRow(row.node, row.depth, filtered));
+        }
+
+        // How many rooms are ticked, and the two buttons that tick the rooms shown or none.
+        void DrawRoomTicks(Dictionary<string, Bounds> all, ProbeSceneRules rules)
+        {
+            GUILayout.Label(new GUIContent($"Rooms: {state.zones.Count(all.ContainsKey)} of {all.Count} ticked",
+                $"The rooms are the objects named {rules.zonePrefix}* (Scene Rules). The ticked ones are calculated."), EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
+            if (UiActions.Row("All shown", "Tick every room in the list below", TickShownWidth))
+                foreach (string zone in Shown(all).Where(zone => !state.zones.Contains(zone)))
+                    state.zones.Add(zone);
+            if (UiActions.Row("None", "Untick every room", UiTheme.RowButtonWidth))
+                state.zones.Clear();
+        }
+
+        // The rooms the list keeps: each chip in the colour of the rooms it lets through.
+        void DrawRoomFilters(ProbeSceneRules rules)
+        {
+            GUILayout.Label(new GUIContent("Show only", "Keep the rooms that need a look; none pressed: every room"), GUILayout.ExpandWidth(false));
+            UiActions.Chip(ref state.filterEmpty, "Without probes", "Rooms the calculation took that have no probe", HealthState(ProbeRoomHealth.Empty));
+            UiActions.Chip(ref state.filterProblems, "With problems", "Rooms with places outside the probes or with light from behind a wall",
+                HealthState(ProbeRoomHealth.Problems));
+            UiActions.Chip(ref state.filterNotCalculated, "Not calculated", "Rooms the last calculation did not take", HealthState(ProbeRoomHealth.NotCalculated));
+            UiActions.Chip(ref state.onlyReferenceZones, "Hand-placed",
+                $"Rooms where probes were placed by hand (under {rules.referenceRoot}): there the result can be compared with them");
+        }
+
+        void DrawRoomClick()
+        {
+            GUILayout.Label(new GUIContent("Click a name", "What a click on a room's name does"), GUILayout.ExpandWidth(false));
+            state.clickSelectsProbes = UiActions.Segments(state.clickSelectsProbes ? 1 : 0, ClickLabels) == 1;
+        }
+
+        bool ShownZone(string name) =>
+            (string.IsNullOrEmpty(state.zoneFilter) || name.IndexOf(state.zoneFilter, StringComparison.OrdinalIgnoreCase) >= 0)
+            && (!state.onlyReferenceZones || zoneReference[name] > 0)
+            && PassesRoomFilters(name);
+
+        List<string> Shown(Dictionary<string, Bounds> all) => all.Keys
+            .Where(ShownZone)
+            .OrderBy(name => name, StringComparer.Ordinal).ToList();
+
+        // One row: the fold arrow of a group, then a tick for the room, or for every room under a group.
+        void DrawZoneRow(ProbeZoneNode node, int depth, bool filtered)
+        {
+            var row = GUILayoutUtility.GetRect(0f, UiTheme.RowHeight, GUILayout.ExpandWidth(true));
+            float indent = RoomEdge + depth * RoomIndent;
+            if (node.children.Count > 0)
+                DrawGroupFold(new Rect(row.x + indent, row.y, RoomIndent, row.height), node, filtered);
+            var tick = new Rect(row.x + indent + RoomIndent, row.y, Mathf.Max(0f, row.width - indent - RoomIndent), row.height);
+            if (node.zone != null && node.children.Count == 0)
+            {
+                DrawRoomRow(new Rect(row.x + indent, row.y, Mathf.Max(0f, row.width - indent), row.height), node, null);
+                return;
+            }
+            // A room that also holds rooms: the room's own controls, with the tick of the group.
+            if (node.zone != null)
+            {
+                DrawRoomRow(tick, node, box => DrawGroupTick(box, node, false));
+                return;
+            }
+            DrawGroupTick(tick, node, true);
+        }
+
+        // A group's arrow; a search unfolds everything it keeps, so the arrow is off meanwhile.
+        void DrawGroupFold(Rect arrow, ProbeZoneNode node, bool filtered)
+        {
+            bool folded = !filtered && state.foldedZoneGroups.Contains(node.path);
+            using (new EditorGUI.DisabledScope(filtered))
+            {
+                bool open = EditorGUI.Foldout(arrow, !folded, GUIContent.none, true);
+                if (open != folded)
+                    return;
+                if (open) state.foldedZoneGroups.Remove(node.path);
+                else state.foldedZoneGroups.Add(node.path);
+            }
+        }
+
+        // A group: ticked when all its rooms are, mixed when some are. Ticking it ticks the rooms the search shows.
+        void DrawGroupTick(Rect tick, ProbeZoneNode node, bool withName)
+        {
+            var under = ProbeZoneTree.ZonesUnder(node);
+            int tickedCount = under.Count(state.zones.Contains);
+            bool all = tickedCount == under.Count;
+            string text = node.zone != null ? $"{node.name} (room, {tickedCount}/{under.Count})" : $"{node.name} ({tickedCount}/{under.Count})";
+            EditorGUI.showMixedValue = tickedCount > 0 && !all;
+            bool now = withName
+                ? EditorGUI.ToggleLeft(tick, new GUIContent(text, node.label), all, EditorStyles.boldLabel)
+                : EditorGUI.Toggle(tick, new GUIContent("", $"{tickedCount} of {under.Count} rooms ticked"), all);
+            EditorGUI.showMixedValue = false;
+            if (now == all)
+                return;
+            foreach (string zone in under)
+            {
+                if (!now) state.zones.Remove(zone);
+                else if (!state.zones.Contains(zone)) state.zones.Add(zone);
             }
         }
 
@@ -145,10 +257,10 @@ namespace SashaRX.UnityMeshLab
         {
             string zone = node.zone;
             roomsByPath.TryGetValue(node.path, out var room);
-            var eye = new Rect(row.x, row.y, 18f, row.height);
-            var tick = new Rect(eye.xMax, row.y, 18f, row.height);
-            var badge = new Rect(row.xMax - 92f, row.y, 92f, row.height);
-            var name = new Rect(tick.xMax, row.y, Mathf.Max(0f, badge.x - tick.xMax - 4f), row.height);
+            var eye = new Rect(row.x, row.y, EyeColumn, row.height);
+            var tick = new Rect(eye.xMax, row.y, TickColumn, row.height);
+            var badge = new Rect(row.xMax - BadgeColumn, row.y, BadgeColumn, row.height);
+            var name = new Rect(tick.xMax, row.y, Mathf.Max(0f, badge.x - tick.xMax - RoomEdge), row.height);
 
             bool hidden = state.hiddenZones.Contains(node.path);
             if (GUI.Button(eye, new GUIContent(EditorGUIUtility.IconContent(hidden ? "scenevis_hidden" : "scenevis_visible").image,
@@ -212,10 +324,19 @@ namespace SashaRX.UnityMeshLab
                     text = stat.Problems > 0 ? $"{stat.Probes} · ⚠ {stat.Problems}" : $"{stat.Probes}";
                     break;
             }
-            var color = GUI.contentColor;
-            GUI.contentColor = HealthColors[(int)health];
-            GUI.Label(badge, new GUIContent(text, BadgeTooltip(health)), EditorStyles.miniLabel);
-            GUI.contentColor = color;
+            UiStatus.Badge(badge, HealthState(health), text, BadgeTooltip(health));
+        }
+
+        // A room's health as the state whose colour its numbers and its chip take.
+        static UiState HealthState(ProbeRoomHealth health)
+        {
+            switch (health)
+            {
+                case ProbeRoomHealth.NotCalculated: return UiState.NotRun;
+                case ProbeRoomHealth.Empty: return UiState.Error;
+                case ProbeRoomHealth.Problems: return UiState.Warning;
+                default: return UiState.Ok;
+            }
         }
 
         static string BadgeTooltip(ProbeRoomHealth health)

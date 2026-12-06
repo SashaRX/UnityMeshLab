@@ -47,6 +47,15 @@ namespace SashaRX.UnityMeshLab
             GUI.contentColor = previous;
         }
 
+        /// <summary>Small text in the state's colour at a place of the caller's: a row's numbers in a list it draws itself.</summary>
+        internal static void Badge(Rect cell, UiState state, string text, string tooltip = null)
+        {
+            var previous = GUI.contentColor;
+            GUI.contentColor = UiTheme.StateColor(state);
+            GUI.Label(cell, new GUIContent(text, tooltip), EditorStyles.miniLabel);
+            GUI.contentColor = previous;
+        }
+
         /// <summary>
         /// A few words of small text that say what a pane or a group is for, or what a choice
         /// comes to: no state, nothing to act on.

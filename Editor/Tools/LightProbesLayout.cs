@@ -17,6 +17,9 @@ namespace SashaRX.UnityMeshLab
 
         // What the widths the user gave the list of steps and a step's settings column are kept under.
         const string StepsKey = "LightProbes.Steps", ColumnsKey = "LightProbes.Columns";
+        // The result of a calculation of rooms stands over the rooms, a divider between: its height, kept the same way.
+        const string ResultKey = "LightProbes.Result";
+        const float ResultHeight = 220f;
         const string RunningReason = "A calculation is running: Cancel stops it.";
         const string SceneNotChanged = "The scene is not changed.";
 
@@ -246,13 +249,26 @@ namespace SashaRX.UnityMeshLab
         // What the step works on and gives: the result of the last calculation of rooms over the rooms themselves.
         void DrawRoomsPane(bool running)
         {
-            resultScroll = EditorGUILayout.BeginScrollView(resultScroll);
-            if (result != null && result.Outdoor == null && !running)
+            if (result == null || result.Outdoor != null || running)
+            {
+                DrawZones();
+                return;
+            }
+            // Under the settings in a narrow window the pane has no height to share: one after the other.
+            if (UiColumns.ResultStacked)
             {
                 DrawResultPanel();
                 UiSection.Gap();
+                DrawZones();
+                return;
             }
-            DrawZones();
+            UiSplit.Stack(ResultKey, ResultHeight, DrawResultScrolled, DrawZones);
+        }
+
+        void DrawResultScrolled()
+        {
+            resultScroll = EditorGUILayout.BeginScrollView(resultScroll);
+            DrawResultPanel();
             EditorGUILayout.EndScrollView();
         }
 
@@ -361,9 +377,7 @@ namespace SashaRX.UnityMeshLab
                     "Calculate Open Space fills this pane: the probes by what they are for, the places to look at, and Take Result into the Draft.");
                 return;
             }
-            resultScroll = EditorGUILayout.BeginScrollView(resultScroll);
-            DrawResultPanel();
-            EditorGUILayout.EndScrollView();
+            DrawResultScrolled();
         }
 
         void DrawGround()
