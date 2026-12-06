@@ -56,7 +56,9 @@ namespace SashaRX.UnityMeshLab
         public List<MeshEntry> MeshEntries = new List<MeshEntry>();
 
         /// <summary>Renderer placement in the isolated model, without the scene root's TRS.</summary>
-        internal Matrix4x4 PreviewMatrix(Transform source) => PreviewSpace.LocalToRoot(source, LodGroup ? LodGroup.transform : null);
+        // A model without a LODGroup shows its meshes in its root's frame, placed as in the scene.
+        internal Matrix4x4 PreviewMatrix(Transform source) => PreviewSpace.LocalToRoot(source,
+            LodGroup ? LodGroup.transform : StandaloneRoot ? StandaloneRoot.transform : null);
 
         // ── Settings (defaults from Project Settings > Mesh Lab) ──
         public UvTransferPipeline.PipelineSettings PipeSettings;

@@ -88,6 +88,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var root = Node("Doors", mesh: false);
             var leaf = Node("Door_Leaf", root.transform);
             var frame = Node("Door_Frame", root.transform);
+            root.transform.position = new Vector3(10, 0, 0);
+            frame.transform.localPosition = new Vector3(2, 0, 0);
             var ctx = new UvToolContext();
             ctx.RefreshStandaloneHierarchy(root);
 
@@ -100,6 +102,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(ctx.ShowsStandalone(RendererOf(leaf)));
             Assert.IsTrue(ctx.ShowsStandalone(RendererOf(frame)));
             Assert.AreEqual(2, ctx.BuildGroupKeys(0).Count, "Each mesh is a group of its own.");
+            Assert.AreEqual(new Vector3(2, 0, 0), (Vector3)ctx.PreviewMatrix(frame.transform).GetColumn(3),
+                "The meshes are shown where they stand in the root, not on top of each other.");
 
             // After an Undo or a write the root is read again: a mesh added under it joins.
             var added = Node("Door_Glass", root.transform);

@@ -587,23 +587,31 @@ namespace SashaRX.UnityMeshLab
         void DrawRendererLodGroupSetup(GameObject selected)
         {
             int meshes = SetupStandaloneSelection(selected).meshes;
-            if (meshes > 0)
+            if (meshes == 0)
             {
-                // A model without LODs needs no LODGroup: offered first, with Add LOD Group below.
-                if (UiEmptyState.Draw("No LODGroup on '" + selected.name + "'",
-                        "Its " + MeshCount(meshes) + " can take a new UV2 as they are, with nothing to transfer, " +
-                        "or be gathered into a LODGroup below.",
-                        "New UV2 Without LODGroup", TakeWithoutLodGroupTooltip(selected)))
-                    TakeWithoutLodGroup(selected);
-                UiSection.Gap();
+                EditorGUILayout.HelpBox(
+                    "No LOD siblings detected, but child renderers found.\n" +
+                    "Add LOD Group gathers them into one LODGroup: names ending _LOD{N} go to LOD N, the rest to LOD0; " +
+                    "LODGroups below are replaced.",
+                    MessageType.Info);
+                EditorGUILayout.Space(6);
+                DrawAddLodGroupByNameButton(selected);
+                return;
             }
-            EditorGUILayout.HelpBox(
-                "No LOD siblings detected, but child renderers found.\n" +
-                "Add LOD Group gathers them into one LODGroup: names ending _LOD{N} go to LOD N, the rest to LOD0; " +
-                "LODGroups below are replaced.",
-                MessageType.Info);
-            EditorGUILayout.Space(6);
-            DrawAddLodGroupByNameButton(selected);
+            // One block, two ways: a model without LODs needs no LODGroup, so that comes first.
+            if (UiEmptyState.Draw("No LODGroup on '" + selected.name + "'",
+                    "Its " + MeshCount(meshes) + " can take a new UV2 as they are, with nothing to transfer, " +
+                    "or be gathered into a LODGroup to transfer to their LODs.",
+                    "New UV2 Without LODGroup", TakeWithoutLodGroupTooltip(selected)))
+                TakeWithoutLodGroup(selected);
+            EditorGUILayout.Space(UiTheme.RowGap);
+            if (UiActions.Button("Add LOD Group",
+                    "Gather the renderers into one LODGroup on '" + selected.name + "': names ending _LOD{N} go to LOD N, " +
+                    "the rest to LOD0; LODGroups below are replaced. With Undo.", UiRole.Apply))
+            {
+                AddLodGroupByName(selected);
+                GUIUtility.ExitGUI();
+            }
         }
 
         // ──────────────── Setup without a LODGroup ────────────────
@@ -689,19 +697,19 @@ namespace SashaRX.UnityMeshLab
         {
             var bgc = GUI.backgroundColor;
             GUI.backgroundColor = new Color(.4f, .8f, .4f);
-            if (GUILayout.Button("Add LOD Group", GUILayout.Height(28)))
-            {
-                var lodGroup = LodHierarchy.CreateByName(selected, out int levels, out int removed);
-                if (lodGroup != null)
-                {
-                    UvtLog.Info($"[Setup] Created LODGroup on '{selected.name}': {levels} LOD level(s) by name" +
-                        (removed > 0 ? $", {removed} LODGroup(s) below replaced." : "."));
-                    ctx.Refresh(lodGroup);
-                    OnRefresh();
-                    RequestRepaint?.Invoke();
-                }
-            }
+            if (GUILayout.Button("Add LOD Group", GUILayout.Height(28))) AddLodGroupByName(selected);
             GUI.backgroundColor = bgc;
+        }
+
+        void AddLodGroupByName(GameObject selected)
+        {
+            var lodGroup = LodHierarchy.CreateByName(selected, out int levels, out int removed);
+            if (lodGroup == null) return;
+            UvtLog.Info($"[Setup] Created LODGroup on '{selected.name}': {levels} LOD level(s) by name" +
+                (removed > 0 ? $", {removed} LODGroup(s) below replaced." : "."));
+            ctx.Refresh(lodGroup);
+            OnRefresh();
+            RequestRepaint?.Invoke();
         }
 
         void DrawSetupLods()
