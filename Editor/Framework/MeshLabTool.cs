@@ -1,0 +1,135 @@
+// MeshLabTool.cs — the base of a Mesh Lab tab.
+//
+// IUvTool asks every tab for thirteen members; most tabs leave half of them empty
+// and each kept its own copy of the rest (the context, Repaint, Later, the window
+// preferences, the busy gate). A tab that derives from MeshLabTool names itself,
+// draws, and overrides only what it uses. IUvTool is unchanged: the hub does not
+// tell an old tab from a new one, so tabs move here one at a time.
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal abstract class MeshLabTool : IUvTool, IUvToolBusy
+    {
+        readonly List<Action> whenIdle = new List<Action>();
+        UiJob job;
+
+        // ── Identity ──
+        public abstract string ToolName { get; }
+        public abstract string ToolId { get; }
+        public abstract int ToolOrder { get; }
+
+        /// <summary>The hub's shared state; set while the tab is active.</summary>
+        protected UvToolContext Context { get; private set; }
+        protected UvCanvasView Canvas { get; private set; }
+        /// <summary>Between <see cref="OnActivated"/> and <see cref="OnDeactivating"/>.</summary>
+        protected bool IsActive { get; private set; }
+
+        public Action RequestRepaint { protected get; set; }
+
+        // ── Lifecycle ──
+        public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
+        {
+            Context = ctx;
+            Canvas = canvas;
+            IsActive = true;
+            OnActivated();
+        }
+
+        public void OnDeactivate()
+        {
+            if (IsActive) OnDeactivating();
+            IsActive = false;
+        }
+
+        /// <summary>The tab became the active one: <see cref="Context"/> and <see cref="Canvas"/> are set.</summary>
+        protected virtual void OnActivated() { }
+
+        /// <summary>The tab is being left or the window closes: give back what was changed in the scene and the canvas.</summary>
+        protected virtual void OnDeactivating() { }
+
+        public virtual void OnRefresh() { }
+
+        // ── Drawing: override what the tab has ──
+        public virtual void OnDrawSidebar() { }
+        public virtual void OnDrawToolbarExtra() { }
+        public virtual void OnDrawStatusBar() { }
+        public virtual void OnDrawCanvasOverlay(UvCanvasView canvas, float cx, float cy, float sz) { }
+        public virtual IEnumerable<UvCanvasView.FillModeEntry> GetFillModes() => Array.Empty<UvCanvasView.FillModeEntry>();
+        public virtual void OnSceneGUI(SceneView sv) { }
+
+        /// <summary>Asks the window to redraw. Safe before the hub set <see cref="RequestRepaint"/> and after the window closed.</summary>
+        protected void Repaint() => RequestRepaint?.Invoke();
+
+        /// <summary>
+        /// Runs <paramref name="call"/> after the current GUI event: what a button starts
+        /// when it must not run inside the layout pass (a dialog, a scene change, a job).
+        /// </summary>
+        protected static void Later(EditorApplication.CallbackFunction call) => EditorApplication.delayCall += call;
+
+        // ── Window preferences ──
+
+        /// <summary>
+        /// The section the tab's interface state is kept under (per project, in
+        /// EditorPrefs). A tab that kept preferences before it moved here returns the
+        /// name it used, so nothing the user set is lost.
+        /// </summary>
+        protected virtual string PreferencesSection => ToolId;
+
+        protected T LoadPreferences<T>() where T : class, new() => MeshLabWindowPreferences.Load<T>(PreferencesSection);
+
+        protected void SavePreferences(object value) => MeshLabWindowPreferences.Save(PreferencesSection, value);
+
+        // ── Long work ──
+
+        /// <summary>The tab's job is in flight: the hub keeps the context still meanwhile.</summary>
+        public bool Busy => job != null && job.IsRunning;
+
+        /// <summary>
+        /// Why the tab cannot start a job now, as a button's <c>blockedBy</c>; null when it can.
+        /// </summary>
+        protected static string JobBlockedBy => UiJob.BusyReason;
+
+        /// <summary>
+        /// Starts the tab's job (see <see cref="UiJob"/>): the window stays live, progress
+        /// and Cancel are in the strip at its bottom. False when another job is running.
+        /// </summary>
+        protected bool Run(UiJob next)
+        {
+            if (Busy) return false;
+            next.Then(JobEnded);
+            job = next;
+            if (!next.Start())
+            {
+                job = null;
+                return false;
+            }
+            Repaint();
+            return true;
+        }
+
+        /// <summary>Asks the tab's job to stop.</summary>
+        protected void CancelJob() => job?.Cancel();
+
+        public void WhenIdle(Action action)
+        {
+            if (Busy) whenIdle.Add(action);
+            else action();
+        }
+
+        void JobEnded(UiJobOutcome outcome, Exception error)
+        {
+            job = null;
+            var waiting = whenIdle.ToArray();
+            whenIdle.Clear();
+            foreach (var action in waiting)
+            {
+                try { action(); }
+                catch (Exception actionError) { UvtLog.Error("[" + ToolName + "] After the job: " + actionError); }
+            }
+            Repaint();
+        }
+    }
+}
