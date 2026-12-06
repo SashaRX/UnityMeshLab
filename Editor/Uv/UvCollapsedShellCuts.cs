@@ -53,9 +53,8 @@ namespace SashaRX.UnityMeshLab
                 if (shell.faceIndices.Count > 1 && XatlasRepack.IsCollapsed(shell, triangles, positions, uvFlat))
                     next = Grow(shell.faceIndices, triangles, positions, normals, cosMax, plan.regions, next);
                 // A shell mostly collapsed that faces one way keeps its UV area: its strips are cut as any shell's.
-                else if (shell.faceIndices.Count > 1 && MostlyCollapsed(shell.faceIndices, uv, triangles, positions, normals)
-                    && FacesMoreThanOneWay(shell.faceIndices, triangles, positions, normals, cosMax, plan.regions, ref next)) { }
-                else
+                else if (!(shell.faceIndices.Count > 1 && MostlyCollapsed(shell.faceIndices, uv, triangles, positions, normals)
+                    && FacesMoreThanOneWay(shell.faceIndices, triangles, positions, normals, cosMax, plan.regions, ref next)))
                 {
                     foreach (int f in shell.faceIndices) plan.regions[f] = next;
                     next = CutStrips(shell.faceIndices, uv, triangles, positions, normals, cosMax, plan, next + 1);
