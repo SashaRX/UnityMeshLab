@@ -419,7 +419,7 @@ namespace SashaRX.UnityMeshLab
             "by default, so a mistake leans to \"visible\". Nothing changes in the scene until you turn renderers off in the result (with Undo).");
         Vector2 settingsScroll;
 
-        public void OnDrawWindowContent() => UiColumns.Draw(ref settingsScroll, DrawSettingsColumn, DrawResultPane);
+        public void OnDrawWindowContent() => UiColumns.Draw("Visibility.Columns", ref settingsScroll, DrawSettingsColumn, DrawResultPane);
 
         // Top to bottom: what the tab does, the settings, Calculate, the run's state and notes.
         void DrawSettingsColumn()

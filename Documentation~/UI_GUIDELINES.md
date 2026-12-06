@@ -14,7 +14,8 @@ stays as it is; new interface code is written through the layer from the start.
 | `UiTheme` | Every colour and size: button roles (`UiRole`), states (`UiState`), heights, widths, spacing, the tab colours of the hub's tab bar |
 | `UiActions` | Buttons: `Primary` (30 px, bold, one per screen), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off. `Chip` (a small toggle over a list: a state it shows, a layer of the Scene view), `Segments` (one of several, as joined buttons) |
 | `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Range` (from–to), `Choice`, `Popup`, `Text`, `Object`, `Layers`, `Words`, `NumberRow` + `Number`; `Search` (a list's search box) |
-| `UiColumns` | A full-window tab's layout: the settings column and the result pane, stacked in a narrow window |
+| `UiColumns` | A full-window tab's layout: the settings column and the result pane with a divider the user drags, stacked in a narrow window |
+| `UiSplit` | A divider between two panes: `Vertical` (left / right), `Horizontal` (above / below); `UiSizes` keeps a pane's size per project |
 | `UiList` | A long list: `Header` (column titles), `Rows` (only the rows in view are drawn), `Row` (one row's scope) |
 | `UiSection` | Groups: `Draw` (a titled box), `Fold` (the header says what is inside while closed), `Tuning` ("(changed)" and Defaults), `Debug` (only with Show Debug UI on) |
 | `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), words in the state's colour (`Text`, a list's State column), or a message that asks for action (`Message`) |
@@ -40,6 +41,12 @@ another tab.
   column's scrollbar), the result in the rest. Under `StackBelowWidth` (760 px) of
   window the settings stand above the result. `UiColumns.Draw` does both; the column
   scrolls up and down only.
+- Panes are divided by a line the user drags (`UiSplit`), never by a fixed gap: the
+  pointer turns into the resize arrows over it, a double click gives the pane its
+  default size back, and the size is kept per project (`UiSizes`). `UiColumns` draws
+  the one between the settings and the result: the settings keep at least a label and
+  a number (250 px), the result at least 420 px. A tab with panes of its own (a tree
+  beside a list, a list over a detail view) divides them with `UiSplit` too.
 - A field never stretches to the window: a 150 px label, then a 64 px number or a
   180 px slider, popup, text or object field, then free space. A row of several short
   numbers has a 92 px label and 34 px numbers with their own small labels.

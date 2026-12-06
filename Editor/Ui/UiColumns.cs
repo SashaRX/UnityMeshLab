@@ -1,9 +1,12 @@
 // UiColumns.cs — the layout of a full-window tab: the settings in a column on the
-// left, at one width in every tab, and the result in the rest of the window. A
-// window narrower than UiTheme.StackBelowWidth stacks them, the settings first.
+// left, the result in the rest of the window, a divider between them that the user
+// drags (UiSplit; a double click gives the column its width back). The column starts
+// at one width in every tab and keeps the width a user gave it, per project. A
+// window narrower than UiTheme.StackBelowWidth stacks the two, the settings first.
 //
-// The settings column scrolls by itself; the result pane owns its own scrolling
-// (a list draws only the rows in view), so in a wide window it is not wrapped.
+// The settings column scrolls by itself, up and down only; the result pane owns its
+// own scrolling (a list draws only the rows in view), so in a wide window it is not
+// wrapped.
 using System;
 using UnityEditor;
 using UnityEngine;
@@ -16,12 +19,25 @@ namespace SashaRX.UnityMeshLab
         internal static bool Stacked(float windowWidth) => windowWidth < UiTheme.StackBelowWidth;
 
         /// <summary>
-        /// Draws <paramref name="settings"/> and <paramref name="result"/> side by side, or one
-        /// under the other in a narrow window. <paramref name="scroll"/> is the tab's to keep.
+        /// The settings column's width in a window: what the user asked for, between what the
+        /// settings need and what leaves the result its own minimum.
         /// </summary>
-        internal static void Draw(ref Vector2 scroll, Action settings, Action result)
+        internal static float SettingsWidthFor(float wanted, float windowWidth)
         {
-            if (Stacked(EditorGUIUtility.currentViewWidth))
+            float most = Mathf.Max(UiTheme.SettingsMinWidth, windowWidth - UiTheme.SplitWidth - UiTheme.ResultMinWidth);
+            return Mathf.Clamp(wanted, UiTheme.SettingsMinWidth, most);
+        }
+
+        /// <summary>
+        /// Draws <paramref name="settings"/> and <paramref name="result"/> side by side with the
+        /// divider between them, or one under the other in a narrow window.
+        /// <paramref name="key"/> ("Tab.Columns") is what the column's width is kept under;
+        /// <paramref name="scroll"/> is the tab's to keep.
+        /// </summary>
+        internal static void Draw(string key, ref Vector2 scroll, Action settings, Action result)
+        {
+            float window = EditorGUIUtility.currentViewWidth;
+            if (Stacked(window))
             {
                 scroll = BeginColumn(scroll);
                 Settings(settings);
@@ -30,15 +46,17 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.EndScrollView();
                 return;
             }
+            float width = SettingsWidthFor(UiSizes.Get(key, UiTheme.SettingsWidth), window);
             using (new EditorGUILayout.HorizontalScope())
             {
-                using (new EditorGUILayout.VerticalScope(GUILayout.Width(UiTheme.SettingsWidth)))
+                using (new EditorGUILayout.VerticalScope(GUILayout.Width(width)))
                 {
                     scroll = BeginColumn(scroll);
                     Settings(settings);
                     EditorGUILayout.EndScrollView();
                 }
-                GUILayout.Space(UiTheme.SectionGap);
+                bool changed = UiSplit.Vertical(ref width, UiTheme.SettingsWidth, out bool released);
+                if (changed || released) UiSizes.Set(key, SettingsWidthFor(width, window), released);
                 using (new EditorGUILayout.VerticalScope())
                     result();
             }

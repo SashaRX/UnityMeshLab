@@ -68,6 +68,11 @@ namespace SashaRX.UnityMeshLab
         // the column's own scrollbar: SettingsChrome is that surround.
         internal const float SettingsWidth = 370f;
         internal const float SettingsChrome = 36f;
+        // The divider between the two can be dragged: the settings keep a label and a number
+        // with their surround, the result the rows of a list with its buttons.
+        internal const float SettingsMinWidth = LabelWidth + NumberWidth + SettingsChrome;
+        internal const float ResultMinWidth = 420f;
+        internal const float SplitWidth = 6f;
         /// <summary>A window narrower than this stacks the settings above the result.</summary>
         internal const float StackBelowWidth = 760f;
 
@@ -103,6 +108,9 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The line between two blocks of a panel.</summary>
         internal static readonly Color Separator = new Color(.3f, .3f, .3f);
+
+        /// <summary>A divider between two panes while it is dragged: the primary colour.</summary>
+        internal static Color SplitDragged => PrimaryColor;
 
         static readonly Color DefaultTabAccent = new Color(.70f, .76f, .82f);
 

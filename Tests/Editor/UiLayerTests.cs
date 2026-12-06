@@ -11,12 +11,19 @@ namespace SashaRX.UnityMeshLab.Tests
     public class UiLayerTests
     {
         const string FoldKey = "UiLayerTests.Fold";
+        const string SizeKey = "UiLayerTests.Size";
 
         [SetUp]
-        public void SetUp() => UiFolds.Forget(FoldKey);
+        public void SetUp() => Forget();
 
         [TearDown]
-        public void TearDown() => UiFolds.Forget(FoldKey);
+        public void TearDown() => Forget();
+
+        static void Forget()
+        {
+            UiFolds.Forget(FoldKey);
+            UiSizes.Forget(SizeKey);
+        }
 
         static IEnumerable<string> ToolIds() => MeshLabModuleRegistry.ToolTypes()
             .Where(type => type.Assembly == typeof(UvToolHub).Assembly)
@@ -181,6 +188,44 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(UiColumns.Stacked(UiTheme.StackBelowWidth - 1f));
             Assert.IsFalse(UiColumns.Stacked(UiTheme.StackBelowWidth));
             Assert.IsFalse(UiColumns.Stacked(1900f));
+        }
+
+        [Test]
+        public void TheDividerKeepsBothPanesUsable()
+        {
+            const float wide = 1900f;
+            Assert.AreEqual(UiTheme.SettingsWidth, UiColumns.SettingsWidthFor(UiTheme.SettingsWidth, wide), "The default width is left as it is");
+            Assert.AreEqual(600f, UiColumns.SettingsWidthFor(600f, wide), "A wider column, as dragged");
+            Assert.AreEqual(UiTheme.SettingsMinWidth, UiColumns.SettingsWidthFor(40f, wide), "Dragged to the left edge: a label and a number still fit");
+            Assert.AreEqual(wide - UiTheme.SplitWidth - UiTheme.ResultMinWidth, UiColumns.SettingsWidthFor(5000f, wide),
+                "Dragged to the right edge: the result keeps its minimum");
+
+            // The narrowest window the hub allows: the default column still fits beside the result.
+            Assert.That(UiColumns.SettingsWidthFor(UiTheme.SettingsWidth, 800f), Is.EqualTo(UiTheme.SettingsWidth));
+            // A column dragged wide in a large window, then the window made small.
+            Assert.That(UiColumns.SettingsWidthFor(900f, 800f), Is.EqualTo(800f - UiTheme.SplitWidth - UiTheme.ResultMinWidth));
+            // No room for both minimums: the settings keep theirs.
+            Assert.AreEqual(UiTheme.SettingsMinWidth, UiColumns.SettingsWidthFor(300f, 500f));
+            Assert.That(UiTheme.SettingsMinWidth, Is.LessThan(UiTheme.SettingsWidth));
+        }
+
+        [Test]
+        public void APaneSizeIsKeptOnlyWhenTheDragEnds()
+        {
+            string prefs = UiSizes.PrefsKey(SizeKey);
+            Assert.AreEqual(370f, UiSizes.Get(SizeKey, 370f), "Unknown: the default");
+            Assert.IsFalse(EditorPrefs.HasKey(prefs), "Reading writes nothing");
+
+            UiSizes.Set(SizeKey, 410f, keep: false);
+            Assert.AreEqual(410f, UiSizes.Get(SizeKey, 370f), "While dragged the size is live");
+            Assert.IsFalse(EditorPrefs.HasKey(prefs), "and not yet written");
+
+            UiSizes.Set(SizeKey, 455f, keep: true);
+            Assert.AreEqual(455f, EditorPrefs.GetFloat(prefs, 0f), "Released: kept for the next session");
+
+            UiSizes.Forget(SizeKey);
+            Assert.IsFalse(EditorPrefs.HasKey(prefs));
+            Assert.AreEqual(370f, UiSizes.Get(SizeKey, 370f));
         }
 
         [Test]
