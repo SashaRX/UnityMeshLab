@@ -140,53 +140,121 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static VisibilityScene Capture(VisibilitySettings settings, VisibilityWalking walking, out string error)
         {
-            error = null;
-            var scene = new VisibilityScene();
-            var verts = new List<Vector3>(1 << 16);
-            var occluders = new List<int>(1 << 16);
-            var unreadable = new List<string>();
-            var reader = new Reader(settings);
-            Mesh baked = null;
-            try
+            var reading = new Reading(settings, walking);
+            using (var objects = reading.Objects())
             {
-                using (ProbeMeshReader.Session())
-                {
-                    var objects = ListObjects(settings, out var terrains);
-                    foreach (var listed in objects)
-                    {
-                        var go = listed.gameObject;
-                        var target = new VisibilityTarget { name = go.name, path = PathOf(go.transform), gameObject = go, renderers = listed.all };
-                        AddTarget(scene, target, listed.judged, listed.isTarget, reader, verts, occluders, unreadable, ref baked);
-                    }
-
-                    if (settings.terrainOccludes) AddTerrains(terrains, verts, occluders);
-                }
+                bool more;
+                do more = objects.MoveNext();
+                while (more);
             }
-            finally
-            {
-                if (baked != null) UnityEngine.Object.DestroyImmediate(baked);
-            }
-
-            AddNotes(scene, unreadable, reader);
-            scene.vertices = verts.ToArray();
-            scene.occluders = occluders.ToArray();
-            if (scene.targets.Count == 0)
-            {
-                error = "No renderers to judge in the open scenes (check Layers and Static only).";
-                return null;
-            }
-
-            scene.ground = Viewpoints(settings, reader, scene, walking, out error);
-            if (scene.ground == null) return null;
-            return scene;
+            reading.Walking();
+            reading.Places();
+            error = reading.Error;
+            return reading.Scene;
         }
 
-        static void AddTerrains(List<Terrain> terrains, List<Vector3> verts, List<int> occluders)
+        /// <summary>
+        /// A read of the open scenes in the pieces a job runs, so that the editor is not held meanwhile: Objects on the main
+        /// thread, an object a step; Walking on the main thread in one call (a NavMesh is read or built whole); Places on any
+        /// thread. Capture runs the three in one call. A piece does nothing once the read has failed (Error).
+        /// </summary>
+        internal sealed class Reading
         {
-            foreach (var terrain in terrains)
-                if (terrain.enabled && terrain.terrainData != null)
-                    AddTerrain(terrain, verts, occluders);
+            readonly VisibilitySettings settings;
+            readonly Reader reader;
+            readonly VisibilityScene scene = new VisibilityScene();
+            VisibilityWalking walking;
+            // The reused mesh a skinned renderer is baked into, while Objects runs.
+            Mesh baked;
+            bool placed;
+
+            internal Reading(VisibilitySettings settings, VisibilityWalking walking)
+            {
+                this.settings = settings;
+                this.walking = walking;
+                reader = new Reader(settings);
+            }
+
+            /// <summary>The scene read; null until Places ended well.</summary>
+            internal VisibilityScene Scene => placed ? scene : null;
+
+            /// <summary>Why there is nothing to work on; null while the read goes well.</summary>
+            internal string Error { get; private set; }
+
+            /// <summary>
+            /// The objects' triangles, then the terrains': a step each, its value the share done. An object destroyed between
+            /// two steps is left out. Dispose (also of a read given up half-way) drops the mesh cache and the baked mesh.
+            /// </summary>
+            internal IEnumerator<float> Objects()
+            {
+                var verts = new List<Vector3>(1 << 16);
+                var occluders = new List<int>(1 << 16);
+                var unreadable = new List<string>();
+                try
+                {
+                    using (ProbeMeshReader.Session())
+                    {
+                        var objects = ListObjects(settings, out var terrains);
+                        if (!settings.terrainOccludes) terrains.Clear();
+                        float steps = Mathf.Max(1, objects.Count + terrains.Count);
+                        for (int i = 0; i < objects.Count; i++)
+                        {
+                            AddObject(objects[i], verts, occluders, unreadable);
+                            yield return (i + 1) / steps;
+                        }
+
+                        for (int t = 0; t < terrains.Count; t++)
+                        {
+                            if (TerrainBlocks(terrains[t])) AddTerrain(terrains[t], verts, occluders);
+                            yield return (objects.Count + t + 1) / steps;
+                        }
+                    }
+                }
+                finally
+                {
+                    if (baked != null) UnityEngine.Object.DestroyImmediate(baked);
+                    baked = null;
+                }
+
+                AddNotes(scene, unreadable, reader);
+                scene.vertices = verts.ToArray();
+                scene.occluders = occluders.ToArray();
+                if (scene.targets.Count == 0) Error = "No renderers to judge in the open scenes (check Layers and Static only).";
+            }
+
+            void AddObject(Listed listed, List<Vector3> verts, List<int> occluders, List<string> unreadable)
+            {
+                var go = listed.gameObject;
+                if (go == null) return;
+                var target = new VisibilityTarget { name = go.name, path = PathOf(go.transform), gameObject = go, renderers = listed.all };
+                AddTarget(scene, target, listed.judged, listed.isTarget, reader, verts, occluders, unreadable, ref baked);
+            }
+
+            /// <summary>Where the player walks, unless the walking was given. Main thread.</summary>
+            internal void Walking()
+            {
+                if (Error != null || walking != null) return;
+                walking = ReadWalking(settings, reader, out string error);
+                Error = error;
+            }
+
+            /// <summary>The places on the walking: pure data, safe on a worker. Throws when cancelled.</summary>
+            internal void Places(System.Threading.CancellationToken cancel = default)
+            {
+                if (Error != null) return;
+                if (walking == null)
+                {
+                    Error = "Where the player walks was not read.";
+                    return;
+                }
+                scene.ground = Viewpoints(settings, scene, walking, cancel, out string error);
+                Error = error;
+                placed = scene.ground != null;
+            }
         }
+
+        // A terrain that is there to block the view (not destroyed since the objects were listed, on, with its data).
+        static bool TerrainBlocks(Terrain terrain) => terrain != null && terrain.enabled && terrain.terrainData != null;
 
         // What the capture skipped or took as see-through, as notes.
         static void AddNotes(VisibilityScene scene, List<string> unreadable, Reader reader)
@@ -393,6 +461,8 @@ namespace SashaRX.UnityMeshLab
             Bounds bounds = default;
             foreach (var r in judged)
             {
+                // Destroyed since the objects were listed: a read in steps lets the editor change the scene between two.
+                if (r == null) continue;
                 Vector3[] local;
                 int[][] submeshes;
                 Matrix4x4 matrix = r.transform.localToWorldMatrix;
@@ -852,17 +922,13 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        // Places on the NavMesh (VisibilityPlaces), from the walking read for these settings or the one given (the tab's
-        // preview of the same settings); the spacing is widened while there are more than the settings allow.
-        static Vector3[] Viewpoints(VisibilitySettings settings, Reader reader, VisibilityScene scene, VisibilityWalking walking, out string error)
+        // Places on the walking's NavMesh (VisibilityPlaces), the fine grid under them and the notes into the scene; the
+        // spacing is widened while there are more than the settings allow. No Unity object is read.
+        static Vector3[] Viewpoints(VisibilitySettings settings, VisibilityScene scene, VisibilityWalking walking,
+            System.Threading.CancellationToken cancel, out string error)
         {
-            if (walking == null)
-            {
-                walking = ReadWalking(settings, reader, out error);
-                if (walking == null) return null;
-            }
             scene.notes.AddRange(walking.notes);
-            var layout = VisibilityPlaces.Place(walking.vertices, walking.indices, settings);
+            var layout = VisibilityPlaces.Place(walking.vertices, walking.indices, settings, cancel);
             if (layout == null)
             {
                 error = "The NavMesh is too large for the place limit even at a wide spacing.";
