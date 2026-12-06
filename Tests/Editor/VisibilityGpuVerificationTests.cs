@@ -226,7 +226,6 @@ namespace SashaRX.UnityMeshLab.Tests
     // Selected separately by the GPU runner, which requires every case to pass. Ordinary all-tests headless runs may
     // skip a Null graphics device; the explicit GPU runner rejects that skip as well as any rendering failure.
     [Category("VisibilityGpu")]
-    [NonParallelizable]
     public sealed class VisibilityRasterVerificationTests
     {
         [SetUp]

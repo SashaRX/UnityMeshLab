@@ -12,7 +12,6 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     // Exercise Unity's actual Undo stack and the hub's subscribed OnUndoRedo callback.
     // Calling Cleanup.OnRefresh directly would hide a missing hub invalidation.
-    [NonParallelizable]
     public sealed class CleanupMeshCheckUndoTests
     {
         const BindingFlags Private = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;

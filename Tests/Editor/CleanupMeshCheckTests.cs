@@ -12,7 +12,6 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     // Run the same row action that the delayed GUI button invokes, on real meshes.
     // In particular, a cached OK result must not authorize a fix discovered by Check.
-    [NonParallelizable]
     public sealed class CleanupMeshCheckTests
     {
         const BindingFlags Private = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;

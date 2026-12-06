@@ -11,7 +11,6 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     // Both the list action and a row's Off button end at SetRenderers. Exercise that
     // mutation boundary without a modal dialog or any authored scene/prefab assets.
-    [NonParallelizable]
     public sealed class VisibilityTurnOffTests
     {
         const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
