@@ -99,7 +99,9 @@ namespace SashaRX.UnityMeshLab
             {
                 cancel.ThrowIfCancellationRequested();
                 if (result.state == VisibilityState.Hidden)
-                    result.underGround = Under(result.target.bounds, scene.ground, scene.spacingUsed * .5f);
+                    result.underGround = scene.floor != null
+                        ? Under(result.target.bounds, scene.floor, scene.floorSpacing * .5f)
+                        : Under(result.target.bounds, scene.ground, scene.spacingUsed * .5f);
             }
             return new List<VisibilityResult>(results);
         }
