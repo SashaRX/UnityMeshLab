@@ -116,6 +116,27 @@ namespace SashaRX.UnityMeshLab
             return value;
         }
 
+        /// <summary>
+        /// A from–to pair inside a bound, in whole numbers (a share in percent, a count):
+        /// a slider with two handles and both numbers, together as wide as a field.
+        /// </summary>
+        internal static void Range(string label, string tooltip, ref float low, ref float high, float min, float max)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                EditorGUILayout.MinMaxSlider(ref low, ref high, min, max, GUILayout.Width(UiTheme.RangeSliderWidth));
+                low = EditorGUILayout.FloatField(low, GUILayout.Width(UiTheme.SmallNumberWidth));
+                high = EditorGUILayout.FloatField(high, GUILayout.Width(UiTheme.SmallNumberWidth));
+                GUILayout.FlexibleSpace();
+            }
+            OrderRange(ref low, ref high, min, max);
+        }
+
+        /// <summary>The search box of a list: one width in every tab.</summary>
+        internal static string Search(string text) =>
+            EditorGUILayout.TextField(text ?? "", EditorStyles.toolbarSearchField, GUILayout.Width(UiTheme.SearchWidth));
+
         internal static int Layers(string label, string tooltip, int mask)
         {
             using (new EditorGUILayout.HorizontalScope())
@@ -160,6 +181,13 @@ namespace SashaRX.UnityMeshLab
         {
             GUILayout.Label(label, EditorStyles.miniLabel, GUILayout.Width(UiTheme.SmallLabelWidth));
             return EditorGUILayout.FloatField(value, GUILayout.Width(UiTheme.SmallNumberWidth));
+        }
+
+        /// <summary>A from–to pair as <see cref="Range"/> leaves it: whole, inside the bound, from not over to.</summary>
+        internal static void OrderRange(ref float low, ref float high, float min, float max)
+        {
+            high = Mathf.Clamp(Mathf.Round(high), min, max);
+            low = Mathf.Clamp(Mathf.Round(low), min, high);
         }
 
         internal static string JoinWords(List<string> words) => words == null ? "" : string.Join(", ", words);

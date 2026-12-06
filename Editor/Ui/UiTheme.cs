@@ -50,6 +50,7 @@ namespace SashaRX.UnityMeshLab
         internal const float ActionHeight = 24f;
         /// <summary>A button in a list or table row.</summary>
         internal const float RowButtonHeight = 18f;
+        internal const float RowButtonWidth = 50f;
         internal const int PrimaryFontSize = 13;
 
         // ── Lists ──
@@ -78,6 +79,9 @@ namespace SashaRX.UnityMeshLab
         internal const float SmallNumberWidth = 34f;
         internal const float CheckWidth = 16f;
         internal const float DefaultsWidth = 70f;
+        // A from–to slider with its two numbers is as wide as a field.
+        internal const float RangeSliderWidth = 104f;
+        internal const float SearchWidth = 220f;
 
         // ── Roles ──
         static readonly Color PrimaryColor = new Color(.35f, .75f, 1f);

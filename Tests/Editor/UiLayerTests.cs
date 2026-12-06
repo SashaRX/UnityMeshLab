@@ -170,6 +170,59 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(2 * UiTheme.SettingsWidth, Is.LessThanOrEqualTo(UiTheme.StackBelowWidth), "Side by side, the result gets at least the settings' width");
             Assert.That(UiTheme.PrimaryHeight, Is.GreaterThan(UiTheme.ActionHeight));
             Assert.That(UiTheme.ActionHeight, Is.GreaterThan(UiTheme.RowButtonHeight));
+            Assert.That(UiTheme.RangeSliderWidth + 2 * UiTheme.SmallNumberWidth, Is.LessThanOrEqualTo(UiTheme.FieldWidth),
+                "A from–to slider with its numbers is no wider than a field");
+        }
+
+        [Test]
+        public void ANarrowWindowStacksTheColumns()
+        {
+            Assert.IsTrue(UiColumns.Stacked(UiTheme.StackBelowWidth - 1f));
+            Assert.IsFalse(UiColumns.Stacked(UiTheme.StackBelowWidth));
+            Assert.IsFalse(UiColumns.Stacked(1900f));
+        }
+
+        [Test]
+        public void ARangeStaysWholeOrderedAndInsideItsBound()
+        {
+            float low = 12.4f, high = 55.6f;
+            UiFields.OrderRange(ref low, ref high, 0f, 100f);
+            Assert.AreEqual(12f, low);
+            Assert.AreEqual(56f, high);
+
+            low = 80f;
+            high = 30f;
+            UiFields.OrderRange(ref low, ref high, 0f, 100f);
+            Assert.AreEqual(30f, high, "To is what was typed");
+            Assert.AreEqual(30f, low, "From never passes to");
+
+            low = -5f;
+            high = 250f;
+            UiFields.OrderRange(ref low, ref high, 0f, 100f);
+            Assert.AreEqual(0f, low);
+            Assert.AreEqual(100f, high);
+        }
+
+        [Test]
+        public void AListDrawsOnlyTheRowsInView()
+        {
+            // A view of ten rows, scrolled to row 100 of 5000.
+            UiList.InView(100 * UiTheme.RowHeight, 10 * UiTheme.RowHeight, 5000, out int first, out int last);
+            Assert.AreEqual(100, first);
+            Assert.That(last - first, Is.InRange(10, 13), "The rows in view and a couple past its edge");
+
+            UiList.InView(0f, 10 * UiTheme.RowHeight, 3, out first, out last);
+            Assert.AreEqual(0, first);
+            Assert.AreEqual(3, last, "A short list is drawn whole");
+
+            // The list shrank under a scroll offset kept from before: nothing is drawn past its end.
+            UiList.InView(4000 * UiTheme.RowHeight, 10 * UiTheme.RowHeight, 20, out first, out last);
+            Assert.AreEqual(20, first);
+            Assert.AreEqual(20, last);
+
+            UiList.InView(0f, 0f, 0, out first, out last);
+            Assert.AreEqual(0, first);
+            Assert.AreEqual(0, last);
         }
     }
 }
