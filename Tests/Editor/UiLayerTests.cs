@@ -11,12 +11,19 @@ namespace SashaRX.UnityMeshLab.Tests
     public class UiLayerTests
     {
         const string FoldKey = "UiLayerTests.Fold";
+        const string SizeKey = "UiLayerTests.Size";
 
         [SetUp]
-        public void SetUp() => UiFolds.Forget(FoldKey);
+        public void SetUp() => Forget();
 
         [TearDown]
-        public void TearDown() => UiFolds.Forget(FoldKey);
+        public void TearDown() => Forget();
+
+        static void Forget()
+        {
+            UiFolds.Forget(FoldKey);
+            UiSizes.Forget(SizeKey);
+        }
 
         static IEnumerable<string> ToolIds() => MeshLabModuleRegistry.ToolTypes()
             .Where(type => type.Assembly == typeof(UvToolHub).Assembly)
@@ -164,12 +171,171 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ARowOfFieldsFitsTheSettingsColumn()
         {
-            Assert.That(UiTheme.LabelWidth + UiTheme.FieldWidth, Is.LessThanOrEqualTo(UiTheme.SettingsWidth), "A label and a slider");
-            Assert.That(UiTheme.RowLabelWidth + 3 * (UiTheme.SmallLabelWidth + UiTheme.SmallNumberWidth), Is.LessThanOrEqualTo(UiTheme.SettingsWidth),
+            float room = UiTheme.SettingsWidth - UiTheme.SettingsChrome;
+            Assert.That(UiTheme.LabelWidth + UiTheme.FieldWidth, Is.LessThanOrEqualTo(room), "A label and a slider, inside a section's box beside the scrollbar");
+            Assert.That(UiTheme.RowLabelWidth + 3 * (UiTheme.SmallLabelWidth + UiTheme.SmallNumberWidth), Is.LessThanOrEqualTo(room),
                 "A row of three short numbers");
             Assert.That(2 * UiTheme.SettingsWidth, Is.LessThanOrEqualTo(UiTheme.StackBelowWidth), "Side by side, the result gets at least the settings' width");
             Assert.That(UiTheme.PrimaryHeight, Is.GreaterThan(UiTheme.ActionHeight));
             Assert.That(UiTheme.ActionHeight, Is.GreaterThan(UiTheme.RowButtonHeight));
+            Assert.That(UiTheme.RangeSliderWidth + 2 * UiTheme.SmallNumberWidth, Is.LessThanOrEqualTo(UiTheme.FieldWidth),
+                "A from–to slider with its numbers is no wider than a field");
+        }
+
+        [Test]
+        public void ANarrowWindowStacksTheColumns()
+        {
+            Assert.IsTrue(UiColumns.Stacked(UiTheme.StackBelowWidth - 1f));
+            Assert.IsFalse(UiColumns.Stacked(UiTheme.StackBelowWidth));
+            Assert.IsFalse(UiColumns.Stacked(1900f));
+        }
+
+        [Test]
+        public void TheDividerIsSeenBeforeThePointerFindsIt()
+        {
+            Assert.That(UiTheme.SplitBar, Is.Not.EqualTo(UiTheme.Separator), "A divider is no thin line of a panel: it has its own bar");
+            Assert.That(UiTheme.SplitHover, Is.Not.EqualTo(UiTheme.SplitBar), "It answers the pointer");
+            Assert.That(UiTheme.SplitDragged, Is.Not.EqualTo(UiTheme.SplitHover), "And the drag");
+            Assert.That(UiTheme.SplitGrip, Is.Not.EqualTo(UiTheme.SplitBar), "The grip stands out on the bar");
+
+            foreach (bool vertical in new[] { true, false })
+            {
+                Rect strip = vertical ? new Rect(370f, 40f, UiTheme.SplitWidth, 800f) : new Rect(10f, 300f, 600f, UiTheme.SplitWidth);
+                Vector2 sum = Vector2.zero;
+                for (int i = 0; i < UiTheme.SplitGripDots; i++)
+                {
+                    Rect dot = UiSplit.GripDot(strip, vertical, i);
+                    Assert.That(dot.xMin >= strip.xMin && dot.xMax <= strip.xMax && dot.yMin >= strip.yMin && dot.yMax <= strip.yMax,
+                        $"Dot {i} lies on the bar (vertical: {vertical})");
+                    if (i > 0)
+                    {
+                        Rect before = UiSplit.GripDot(strip, vertical, i - 1);
+                        Assert.That(vertical ? dot.yMin - before.yMax : dot.xMin - before.xMax, Is.EqualTo(UiTheme.SplitGripDot), "A dot apart");
+                    }
+                    sum += dot.center;
+                }
+                Vector2 middle = sum / UiTheme.SplitGripDots;
+                Assert.That(Vector2.Distance(middle, strip.center), Is.LessThanOrEqualTo(1f), "The grip is in the middle of the bar");
+            }
+        }
+
+        [Test]
+        public void TheDividerKeepsBothPanesUsable()
+        {
+            const float wide = 1900f;
+            Assert.AreEqual(UiTheme.SettingsWidth, UiColumns.SettingsWidthFor(UiTheme.SettingsWidth, wide), "The default width is left as it is");
+            Assert.AreEqual(600f, UiColumns.SettingsWidthFor(600f, wide), "A wider column, as dragged");
+            Assert.AreEqual(UiTheme.SettingsMinWidth, UiColumns.SettingsWidthFor(40f, wide), "Dragged to the left edge: a label and a field still fit");
+            Assert.AreEqual(wide - UiTheme.SplitWidth - UiTheme.ResultMinWidth, UiColumns.SettingsWidthFor(5000f, wide),
+                "Dragged to the right edge: the result keeps its minimum");
+
+            // The narrowest window the hub allows: the default column still fits beside the result.
+            Assert.That(UiColumns.SettingsWidthFor(UiTheme.SettingsWidth, 800f), Is.EqualTo(UiTheme.SettingsWidth));
+            // A column dragged wide in a large window, then the window made small.
+            Assert.That(UiColumns.SettingsWidthFor(900f, 800f), Is.EqualTo(800f - UiTheme.SplitWidth - UiTheme.ResultMinWidth));
+            // No room for both minimums: the settings keep theirs.
+            Assert.AreEqual(UiTheme.SettingsMinWidth, UiColumns.SettingsWidthFor(300f, 500f));
+            // The fields keep their widths and the column has no horizontal scrollbar: the widest row fits the narrowest column.
+            Assert.That(UiTheme.SettingsMinWidth, Is.GreaterThanOrEqualTo(UiTheme.LabelWidth + UiTheme.FieldWidth + UiTheme.SettingsChrome));
+            Assert.That(UiTheme.SettingsMinWidth, Is.LessThanOrEqualTo(UiTheme.SettingsWidth));
+            Assert.That(UiTheme.SettingsMinWidth + UiTheme.SplitWidth + UiTheme.ResultMinWidth, Is.LessThanOrEqualTo(800f),
+                "Both minimums fit the narrowest window the hub allows");
+        }
+
+        [Test]
+        public void AWideFieldFollowsItsColumnUpToALimit()
+        {
+            Assert.AreEqual(UiTheme.FieldWidth, UiFields.FieldWidthIn(0f), "Outside a settings column: the theme's width");
+            Assert.AreEqual(UiTheme.FieldWidth, UiFields.FieldWidthIn(UiTheme.SettingsWidth), "The default column");
+            Assert.AreEqual(UiTheme.FieldWidth, UiFields.FieldWidthIn(UiTheme.SettingsMinWidth), "The narrowest column: fields do not shrink");
+            Assert.AreEqual(UiTheme.FieldWidth + 100f, UiFields.FieldWidthIn(UiTheme.SettingsWidth + 100f), "A column dragged wider gives its fields the room");
+            Assert.AreEqual(UiTheme.FieldMaxWidth, UiFields.FieldWidthIn(5000f), "but a field is never stretched across the window");
+            // At every width the window can leave the column, a label and a field fit it with their surround.
+            for (float window = 800f; window <= 3840f; window += 40f)
+                foreach (float wanted in new[] { 0f, UiTheme.SettingsWidth, 520f, 5000f })
+                {
+                    float column = UiColumns.SettingsWidthFor(wanted, window);
+                    Assert.That(UiTheme.LabelWidth + UiFields.FieldWidthIn(column) + UiTheme.SettingsChrome, Is.LessThanOrEqualTo(column),
+                        $"window {window}, column {column}");
+                    Assert.That(window - column - UiTheme.SplitWidth, Is.GreaterThanOrEqualTo(UiTheme.ResultMinWidth), $"window {window}: the result keeps its minimum");
+                }
+
+            float outer = UiFields.BeginColumn(520f);
+            try { Assert.AreEqual(UiFields.FieldWidthIn(520f), UiFields.FieldWidth); }
+            finally { UiFields.EndColumn(outer); }
+            Assert.AreEqual(UiTheme.FieldWidth, UiFields.FieldWidth, "Left as it was after the column");
+        }
+
+        [Test]
+        public void AWidthKeptInAWideWindowComesBackWhenTheWindowGrowsAgain()
+        {
+            // The window only limits the kept width while it is narrow; nothing is written back.
+            UiSizes.Set(SizeKey, 700f, keep: false);
+            Assert.AreEqual(800f - UiTheme.SplitWidth - UiTheme.ResultMinWidth, UiColumns.SettingsWidthFor(UiSizes.Get(SizeKey, UiTheme.SettingsWidth), 800f));
+            Assert.AreEqual(700f, UiSizes.Get(SizeKey, UiTheme.SettingsWidth));
+            Assert.AreEqual(700f, UiColumns.SettingsWidthFor(UiSizes.Get(SizeKey, UiTheme.SettingsWidth), 1900f));
+        }
+
+        [Test]
+        public void APaneSizeIsKeptOnlyWhenTheDragEnds()
+        {
+            string prefs = UiSizes.PrefsKey(SizeKey);
+            Assert.AreEqual(370f, UiSizes.Get(SizeKey, 370f), "Unknown: the default");
+            Assert.IsFalse(EditorPrefs.HasKey(prefs), "Reading writes nothing");
+
+            UiSizes.Set(SizeKey, 410f, keep: false);
+            Assert.AreEqual(410f, UiSizes.Get(SizeKey, 370f), "While dragged the size is live");
+            Assert.IsFalse(EditorPrefs.HasKey(prefs), "and not yet written");
+
+            UiSizes.Set(SizeKey, 455f, keep: true);
+            Assert.AreEqual(455f, EditorPrefs.GetFloat(prefs, 0f), "Released: kept for the next session");
+
+            UiSizes.Forget(SizeKey);
+            Assert.IsFalse(EditorPrefs.HasKey(prefs));
+            Assert.AreEqual(370f, UiSizes.Get(SizeKey, 370f));
+        }
+
+        [Test]
+        public void ARangeStaysWholeOrderedAndInsideItsBound()
+        {
+            float low = 12.4f, high = 55.6f;
+            UiFields.OrderRange(ref low, ref high, 0f, 100f);
+            Assert.AreEqual(12f, low);
+            Assert.AreEqual(56f, high);
+
+            low = 80f;
+            high = 30f;
+            UiFields.OrderRange(ref low, ref high, 0f, 100f);
+            Assert.AreEqual(30f, high, "To is what was typed");
+            Assert.AreEqual(30f, low, "From never passes to");
+
+            low = -5f;
+            high = 250f;
+            UiFields.OrderRange(ref low, ref high, 0f, 100f);
+            Assert.AreEqual(0f, low);
+            Assert.AreEqual(100f, high);
+        }
+
+        [Test]
+        public void AListDrawsOnlyTheRowsInView()
+        {
+            // A view of ten rows, scrolled to row 100 of 5000.
+            UiList.InView(100 * UiTheme.RowHeight, 10 * UiTheme.RowHeight, 5000, out int first, out int last);
+            Assert.AreEqual(100, first);
+            Assert.That(last - first, Is.InRange(10, 13), "The rows in view and a couple past its edge");
+
+            UiList.InView(0f, 10 * UiTheme.RowHeight, 3, out first, out last);
+            Assert.AreEqual(0, first);
+            Assert.AreEqual(3, last, "A short list is drawn whole");
+
+            // The list shrank under a scroll offset kept from before: nothing is drawn past its end.
+            UiList.InView(4000 * UiTheme.RowHeight, 10 * UiTheme.RowHeight, 20, out first, out last);
+            Assert.AreEqual(20, first);
+            Assert.AreEqual(20, last);
+
+            UiList.InView(0f, 0f, 0, out first, out last);
+            Assert.AreEqual(0, first);
+            Assert.AreEqual(0, last);
         }
     }
 }

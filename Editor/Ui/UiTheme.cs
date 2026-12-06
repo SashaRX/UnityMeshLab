@@ -3,6 +3,7 @@
 // A tab never writes a colour literal, a button height or a field width: it names
 // a role (UiRole) or a state (UiState) and the theme answers. The rules behind the
 // numbers are in Documentation~/UI_GUIDELINES.md.
+using UnityEditor;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -50,6 +51,7 @@ namespace SashaRX.UnityMeshLab
         internal const float ActionHeight = 24f;
         /// <summary>A button in a list or table row.</summary>
         internal const float RowButtonHeight = 18f;
+        internal const float RowButtonWidth = 50f;
         internal const int PrimaryFontSize = 13;
 
         // ── Lists ──
@@ -63,7 +65,19 @@ namespace SashaRX.UnityMeshLab
         internal const float RowGap = 2f;
 
         // ── The settings column of a full-window tab ──
-        internal const float SettingsWidth = 340f;
+        // A label and a field (150 + 180), a section's box and margins around them, and
+        // the column's own scrollbar: SettingsChrome is that surround.
+        internal const float SettingsWidth = 370f;
+        internal const float SettingsChrome = 36f;
+        // The divider between the two can be dragged: the settings keep a label and a field
+        // with their surround (the fields do not shrink, and the column has no horizontal
+        // scrollbar), the result the rows of a list with its buttons.
+        internal const float SettingsMinWidth = LabelWidth + FieldWidth + SettingsChrome;
+        internal const float ResultMinWidth = 420f;
+        internal const float SplitWidth = 6f;
+        // The grip in the middle of a divider: this many square dots, a dot apart.
+        internal const int SplitGripDots = 5;
+        internal const float SplitGripDot = 2f;
         /// <summary>A window narrower than this stacks the settings above the result.</summary>
         internal const float StackBelowWidth = 760f;
 
@@ -72,12 +86,19 @@ namespace SashaRX.UnityMeshLab
         internal const float NumberWidth = 64f;
         /// <summary>A slider, a popup, a text or an object field after a label.</summary>
         internal const float FieldWidth = 180f;
+        // In a settings column the user dragged wider, a wide field grows with it up to this (UiFields.FieldWidth).
+        internal const float FieldMaxWidth = 2f * FieldWidth;
         /// <summary>The label of a row that holds several short numbers.</summary>
         internal const float RowLabelWidth = 92f;
         internal const float SmallLabelWidth = 38f;
         internal const float SmallNumberWidth = 34f;
         internal const float CheckWidth = 16f;
         internal const float DefaultsWidth = 70f;
+        // A from–to slider with its two numbers is as wide as a field.
+        internal const float RangeSliderWidth = 104f;
+        // A list's search box: this wide where there is room, never under its minimum.
+        internal const float SearchWidth = 220f;
+        internal const float SearchMinWidth = 100f;
 
         // ── Roles ──
         static readonly Color PrimaryColor = new Color(.35f, .75f, 1f);
@@ -94,6 +115,22 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The line between two blocks of a panel.</summary>
         internal static readonly Color Separator = new Color(.3f, .3f, .3f);
+
+        // A divider between two panes: a bar darker than the panes on either skin, so that it
+        // reads as the edge of a pane, and the dots of its grip.
+        static readonly Color SplitBarDark = new Color(.13f, .13f, .13f);
+        static readonly Color SplitBarLight = new Color(.52f, .52f, .52f);
+        static readonly Color SplitGripDark = new Color(.55f, .55f, .55f);
+        static readonly Color SplitGripLight = new Color(.25f, .25f, .25f);
+
+        /// <summary>A divider between two panes at rest.</summary>
+        internal static Color SplitBar => EditorGUIUtility.isProSkin ? SplitBarDark : SplitBarLight;
+        /// <summary>The dots of a divider's grip.</summary>
+        internal static Color SplitGrip => EditorGUIUtility.isProSkin ? SplitGripDark : SplitGripLight;
+        /// <summary>A divider under the pointer: on the way to the primary colour.</summary>
+        internal static Color SplitHover => Color.Lerp(SplitBar, PrimaryColor, .55f);
+        /// <summary>A divider while it is dragged: the primary colour.</summary>
+        internal static Color SplitDragged => PrimaryColor;
 
         static readonly Color DefaultTabAccent = new Color(.70f, .76f, .82f);
 

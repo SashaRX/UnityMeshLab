@@ -12,26 +12,54 @@ stays as it is; new interface code is written through the layer from the start.
 | Type | What it gives a tab |
 |------|---------------------|
 | `UiTheme` | Every colour and size: button roles (`UiRole`), states (`UiState`), heights, widths, spacing, the tab colours of the hub's tab bar |
-| `UiActions` | Buttons: `Primary` (30 px, bold, one per screen), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off |
-| `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Choice`, `Popup`, `Text`, `Object`, `Layers`, `Words`, `NumberRow` + `Number` |
+| `UiActions` | Buttons: `Primary` (30 px, bold, one per screen), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off. `Chip` (a small toggle over a list: a state it shows, a layer of the Scene view), `Segments` (one of several, as joined buttons) |
+| `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Range` (from–to), `Choice`, `Popup`, `Text`, `Object`, `Layers`, `Words`, `NumberRow` + `Number`; `Search` (a list's search box) |
+| `UiColumns` | A full-window tab's layout: the settings column and the result pane with a divider the user drags, stacked in a narrow window |
+| `UiSplit` | A divider between two panes: `Vertical` (left / right), `Horizontal` (above / below); `UiSizes` keeps a pane's size per project |
+| `UiList` | A long list: `Header` (column titles), `Rows` (only the rows in view are drawn), `Row` (one row's scope) |
 | `UiSection` | Groups: `Draw` (a titled box), `Fold` (the header says what is inside while closed), `Tuning` ("(changed)" and Defaults), `Debug` (only with Show Debug UI on) |
-| `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), or a message that asks for action (`Message`) |
+| `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), words in the state's colour (`Text`, a list's State column), or a message that asks for action (`Message`) |
 | `UiEmptyState` | What a tab shows with nothing to work on: what is missing, how to get it, a button when one click can |
 | `UiJob` | A long operation that never holds the editor: stages `InSlices` (main thread, a few steps a frame), `OnWorker` (a worker thread), `AtOnce` (one main-thread call), progress and Cancel in the strip |
 | `MeshLabTab` (`Editor/Framework/`) | The base of a tab: `IUvTool` with nothing to implement but the identity, the context, `Repaint`, `Later`, the window preferences, `Run(job)` and the busy gate the hub reads |
 
-Never in a tab: a `new Color(...)` for a button or a status, `GUI.backgroundColor`,
-a numeric `GUILayout.Height` / `GUILayout.Width` for a button or a field, a private
+Never in a tab: a `new Color(...)`, `GUI.backgroundColor` or `GUI.contentColor` set
+by hand, a numeric `GUILayout.Height` / `GUILayout.Width` (a list's columns are named
+constants of the tab), `EditorGUILayout.HelpBox`, a modal progress bar, a private
 copy of a helper the layer has.
+
+A tab that moved to the layer is listed in `Tests/Editor/UiMigratedTabsTests.cs`,
+which reads its file and fails on any of these. What a listed tab still does against
+a rule is in that test's `Pending` list with what ends it, never left unsaid.
+Visibility (`Editor/Tools/VisibilityTool.cs`) is the reference: read it before moving
+another tab.
 
 ## Layout
 
 - A full-window tab is two columns: the settings in a column `UiTheme.SettingsWidth`
-  (340 px) wide on the left, the result in the rest. Under `StackBelowWidth` (760 px)
-  of window the settings stand above the result.
+  wide on the left (370 px: a label, a field, the section's box around them and the
+  column's scrollbar), the result in the rest. Under `StackBelowWidth` (760 px) of
+  window the settings stand above the result. `UiColumns.Draw` does both; the column
+  scrolls up and down only.
+- Panes are divided by a bar the user drags (`UiSplit`), never by a fixed gap or a
+  thin line: the bar is darker than the panes and has a grip of dots in its middle, so
+  it is seen before the pointer finds it; it lights up under the pointer (which turns
+  into the resize arrows), takes the primary colour while dragged, and its tooltip says
+  what it does. A double click gives the pane its default size back, and the size is
+  kept per project (`UiSizes`). `UiColumns` draws
+  the one between the settings and the result: the settings keep at least a label and
+  a field (366 px: fields keep their widths, so the column is widened, not squeezed),
+  the result at least 420 px. A tab with panes of its own (a tree
+  beside a list, a list over a detail view) divides them with `UiSplit` too.
 - A field never stretches to the window: a 150 px label, then a 64 px number or a
   180 px slider, popup, text or object field, then free space. A row of several short
   numbers has a 92 px label and 34 px numbers with their own small labels.
+- The window is resized at will, and a tab follows it without code of its own: the
+  result takes what the settings leave, a list's stretching column and its search box
+  give way first, the settings column's kept width is limited to what the window
+  leaves (and comes back when the window grows again), and in a settings column wider
+  than the default the wide fields (slider, popup, text, object) grow with it, up to
+  360 px (`UiFields.FieldWidth`). A tab never sets a width from the window's size.
 - Order, top to bottom, the same in every tab:
   1. what the tab works on, or the empty state;
   2. the main settings, three to seven of them;
@@ -68,6 +96,12 @@ States: ✓ green (fine), ! amber (look at it), ✗ red (blocks the next step), 
 (not run), ↻ grey (calculated before its inputs changed), … grey (running), ⏭ grey
 (skipped).
 
+What a tab finds has one of these states too, and takes its colour everywhere it is
+shown: in Visibility a never seen object is ✗ red in the list, its box and its fill
+in the Scene view. Colours that only the Scene view draws and that are no state
+(a kind of place, a mark on the selection) sit in one palette class next to the
+tab's calculation (`VisibilityPalette`), never across the tab's code.
+
 Each tab has its own colour in the tab bar (`UiTheme.TabAccent`, by tool id). A new
 tab adds its id there; a test fails until it does.
 
@@ -94,7 +128,12 @@ tab adds its id there; a test fails until it does.
 
 ## Guiding the user
 
-- The empty state says what to select and how.
+- The empty state says what to select and how; a result pane with no result yet
+  says what will fill it (`UiEmptyState`).
+- A button that is off says why in its tooltip (`blockedBy`): "A calculation is
+  running", "The scene changed since this result was calculated: press Calculate".
+- Over a list: chips for the states it shows, with their counts, and the search box
+  on the right; a Filter fold whose closed header says what is set.
 - One primary action per screen, in the same place in every tab.
 - Steps that follow each other show their state (`UiState`) and what the next one is.
 - A result calculated before its inputs changed is marked stale, never silently kept

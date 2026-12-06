@@ -52,6 +52,15 @@ namespace SashaRX.UnityMeshLab
         /// A message box, for what the user has to act on. An explanation of a field is
         /// its tooltip, never a box. Nothing is drawn for an empty text.
         /// </summary>
+        /// <summary>A row's state in words, in the state's colour: the State column of a list.</summary>
+        internal static void Text(UiState state, string text, float width, string tooltip = null)
+        {
+            var previous = GUI.contentColor;
+            GUI.contentColor = UiTheme.StateColor(state);
+            GUILayout.Label(new GUIContent(text, tooltip), GUILayout.Width(width));
+            GUI.contentColor = previous;
+        }
+
         internal static void Message(UiState state, string text)
         {
             if (string.IsNullOrEmpty(text)) return;
