@@ -18,7 +18,7 @@ stays as it is; new interface code is written through the layer from the start.
 | `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), or a message that asks for action (`Message`) |
 | `UiEmptyState` | What a tab shows with nothing to work on: what is missing, how to get it, a button when one click can |
 | `UiJob` | A long operation that never holds the editor: stages `InSlices` (main thread, a few steps a frame), `OnWorker` (a worker thread), `AtOnce` (one main-thread call), progress and Cancel in the strip |
-| `MeshLabTool` (`Editor/Framework/`) | The base of a tab: `IUvTool` with nothing to implement but the identity, the context, `Repaint`, `Later`, the window preferences, `Run(job)` and the busy gate the hub reads |
+| `MeshLabTab` (`Editor/Framework/`) | The base of a tab: `IUvTool` with nothing to implement but the identity, the context, `Repaint`, `Later`, the window preferences, `Run(job)` and the busy gate the hub reads |
 
 Never in a tab: a `new Color(...)` for a button or a status, `GUI.backgroundColor`,
 a numeric `GUILayout.Height` / `GUILayout.Width` for a button or a field, a private

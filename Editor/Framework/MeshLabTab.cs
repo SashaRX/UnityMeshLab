@@ -1,8 +1,9 @@
-// MeshLabTool.cs — the base of a Mesh Lab tab.
+// MeshLabTab.cs — the base of a Mesh Lab tab.
 //
 // IUvTool asks every tab for thirteen members; most tabs leave half of them empty
 // and each kept its own copy of the rest (the context, Repaint, Later, the window
-// preferences, the busy gate). A tab that derives from MeshLabTool names itself,
+// preferences, the busy gate). A tab that derives from MeshLabTab names itself
+// (and declares its libraries with [MeshLabTool], as every tab does),
 // draws, and overrides only what it uses. IUvTool is unchanged: the hub does not
 // tell an old tab from a new one, so tabs move here one at a time.
 using System;
@@ -11,7 +12,7 @@ using UnityEditor;
 
 namespace SashaRX.UnityMeshLab
 {
-    internal abstract class MeshLabTool : IUvTool, IUvToolBusy
+    internal abstract class MeshLabTab : IUvTool, IUvToolBusy
     {
         readonly List<Action> whenIdle = new List<Action>();
         UiJob job;

@@ -9,7 +9,7 @@ using UnityEditor;
 namespace SashaRX.UnityMeshLab.Tests
 {
     /// <summary>The base of a tab: what a tab gets without writing it.</summary>
-    public class MeshLabToolTests
+    public class MeshLabTabTests
     {
         const int TimeoutMs = 10000;
 
@@ -21,7 +21,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // A tab that overrides only its identity and what the tests look at.
-        sealed class Tab : MeshLabTool
+        sealed class Tab : MeshLabTab
         {
             public readonly List<string> Calls = new List<string>();
             public override string ToolName => "Base test";
@@ -41,7 +41,7 @@ namespace SashaRX.UnityMeshLab.Tests
             public void Save(TabState state) => SavePreferences(state);
         }
 
-        sealed class OldTab : MeshLabTool
+        sealed class OldTab : MeshLabTab
         {
             public override string ToolName => "Old tab";
             public override string ToolId => "old_tab";
