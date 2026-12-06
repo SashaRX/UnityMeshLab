@@ -196,7 +196,7 @@ namespace SashaRX.UnityMeshLab.Tests
             const float wide = 1900f;
             Assert.AreEqual(UiTheme.SettingsWidth, UiColumns.SettingsWidthFor(UiTheme.SettingsWidth, wide), "The default width is left as it is");
             Assert.AreEqual(600f, UiColumns.SettingsWidthFor(600f, wide), "A wider column, as dragged");
-            Assert.AreEqual(UiTheme.SettingsMinWidth, UiColumns.SettingsWidthFor(40f, wide), "Dragged to the left edge: a label and a number still fit");
+            Assert.AreEqual(UiTheme.SettingsMinWidth, UiColumns.SettingsWidthFor(40f, wide), "Dragged to the left edge: a label and a field still fit");
             Assert.AreEqual(wide - UiTheme.SplitWidth - UiTheme.ResultMinWidth, UiColumns.SettingsWidthFor(5000f, wide),
                 "Dragged to the right edge: the result keeps its minimum");
 
@@ -206,7 +206,11 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(UiColumns.SettingsWidthFor(900f, 800f), Is.EqualTo(800f - UiTheme.SplitWidth - UiTheme.ResultMinWidth));
             // No room for both minimums: the settings keep theirs.
             Assert.AreEqual(UiTheme.SettingsMinWidth, UiColumns.SettingsWidthFor(300f, 500f));
-            Assert.That(UiTheme.SettingsMinWidth, Is.LessThan(UiTheme.SettingsWidth));
+            // The fields keep their widths and the column has no horizontal scrollbar: the widest row fits the narrowest column.
+            Assert.That(UiTheme.SettingsMinWidth, Is.GreaterThanOrEqualTo(UiTheme.LabelWidth + UiTheme.FieldWidth + UiTheme.SettingsChrome));
+            Assert.That(UiTheme.SettingsMinWidth, Is.LessThanOrEqualTo(UiTheme.SettingsWidth));
+            Assert.That(UiTheme.SettingsMinWidth + UiTheme.SplitWidth + UiTheme.ResultMinWidth, Is.LessThanOrEqualTo(800f),
+                "Both minimums fit the narrowest window the hub allows");
         }
 
         [Test]

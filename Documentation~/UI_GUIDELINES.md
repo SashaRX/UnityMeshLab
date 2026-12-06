@@ -45,7 +45,8 @@ another tab.
   pointer turns into the resize arrows over it, a double click gives the pane its
   default size back, and the size is kept per project (`UiSizes`). `UiColumns` draws
   the one between the settings and the result: the settings keep at least a label and
-  a number (250 px), the result at least 420 px. A tab with panes of its own (a tree
+  a field (366 px: fields keep their widths, so the column is widened, not squeezed),
+  the result at least 420 px. A tab with panes of its own (a tree
   beside a list, a list over a detail view) divides them with `UiSplit` too.
 - A field never stretches to the window: a 150 px label, then a 64 px number or a
   180 px slider, popup, text or object field, then free space. A row of several short

@@ -68,9 +68,10 @@ namespace SashaRX.UnityMeshLab
         // the column's own scrollbar: SettingsChrome is that surround.
         internal const float SettingsWidth = 370f;
         internal const float SettingsChrome = 36f;
-        // The divider between the two can be dragged: the settings keep a label and a number
-        // with their surround, the result the rows of a list with its buttons.
-        internal const float SettingsMinWidth = LabelWidth + NumberWidth + SettingsChrome;
+        // The divider between the two can be dragged: the settings keep a label and a field
+        // with their surround (the fields do not shrink, and the column has no horizontal
+        // scrollbar), the result the rows of a list with its buttons.
+        internal const float SettingsMinWidth = LabelWidth + FieldWidth + SettingsChrome;
         internal const float ResultMinWidth = 420f;
         internal const float SplitWidth = 6f;
         /// <summary>A window narrower than this stacks the settings above the result.</summary>
