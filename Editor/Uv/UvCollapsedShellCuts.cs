@@ -6,8 +6,9 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     /// <summary>
-    /// Cuts a shell whose UV0 is collapsed (no UV area: its faces on one texel of a trim sheet)
-    /// and whose faces do not face one way into pieces that each do, before the repack. The
+    /// Cuts a shell whose UV0 is collapsed (no UV area: its faces on one texel of a trim sheet),
+    /// or whose faces collapsed in UV0 hold most of its 3D area, and whose faces do not face one
+    /// way into pieces that each do, before the repack. The
     /// repack has no UV0 shape to start such a shell from: ARAP fails and the shell is projected
     /// onto one plane (<see cref="XatlasRepack.ProjectCollapsedShell"/>), where the faces across
     /// it (the walls of a hole: a tube) fall to lines. Each piece holds faces within
@@ -51,7 +52,9 @@ namespace SashaRX.UnityMeshLab
                 int first = next;
                 if (shell.faceIndices.Count > 1 && XatlasRepack.IsCollapsed(shell, triangles, positions, uvFlat))
                     next = Grow(shell.faceIndices, triangles, positions, normals, cosMax, plan.regions, next);
-                else
+                // A shell mostly collapsed that faces one way keeps its UV area: its strips are cut as any shell's.
+                else if (!(shell.faceIndices.Count > 1 && MostlyCollapsed(shell.faceIndices, uv, triangles, positions, normals)
+                    && FacesMoreThanOneWay(shell.faceIndices, triangles, positions, normals, cosMax, plan.regions, ref next)))
                 {
                     foreach (int f in shell.faceIndices) plan.regions[f] = next;
                     next = CutStrips(shell.faceIndices, uv, triangles, positions, normals, cosMax, plan, next + 1);
@@ -59,6 +62,32 @@ namespace SashaRX.UnityMeshLab
                 if (next - first > 1) { plan.cuts += next - first - 1; ++plan.shells; }
             }
             return plan;
+        }
+
+        // Whether the faces collapsed in UV0 hold most of a shell's 3D area. Its UV0 then
+        // describes the least of it, whatever the rest's shape: a shell on a speck of a trim
+        // sheet (Univer_Interior_Core: 66 faces in 0.00023 x 0.000057 of UV0, 78 % of the area
+        // on faces with no UV area, the rest stretched 20 to 800 times) is cut like a collapsed
+        // one. Kept whole, the faces left between its collapsed bevels faced seven ways and no
+        // projection or ARAP could give it a shape: it stayed 200 times under the density.
+        static bool MostlyCollapsed(List<int> faces, Vector2[] uv, int[] triangles, Vector3[] positions, Vector3[] normals)
+        {
+            var collapsed = new List<int>();
+            Classify(faces, uv, triangles, positions, normals, collapsed, new HashSet<int>());
+            if (collapsed.Count == 0) return false;
+            double collapsedArea = collapsed.Sum(f => FaceArea(f, triangles, positions));
+            double total = faces.Sum(f => FaceArea(f, triangles, positions));
+            return collapsedArea > total * .5;
+        }
+
+        // Grows a shell's pieces and keeps them when there is more than one; otherwise leaves next as it was.
+        static bool FacesMoreThanOneWay(List<int> faces, int[] triangles, Vector3[] positions, Vector3[] normals, float cosMax,
+            int[] regions, ref int next)
+        {
+            int grown = Grow(faces, triangles, positions, normals, cosMax, regions, next);
+            if (grown - next < 2) return false;
+            next = grown;
+            return true;
         }
 
         // Grows pieces across shared edges from the largest unassigned face, each keeping the
