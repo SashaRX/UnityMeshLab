@@ -4,9 +4,11 @@
 //   UiSplit.Vertical    between a pane on the left and one on the right
 //   UiSplit.Horizontal  between a pane above and one below
 //
-// The divider is a thin line in a strip UiTheme.SplitWidth wide: the pointer turns
-// into the resize arrows over it, a drag changes the size of the pane before it, a
-// double click gives the pane its default size back. The caller clamps the size it is
+// The divider is a bar UiTheme.SplitWidth wide, darker than the panes, with a grip of
+// dots in its middle, so that it is seen before the pointer finds it: it lights up
+// under the pointer (which turns into the resize arrows) and takes the primary colour
+// while it is dragged, its tooltip says what it does. A drag changes the size of the
+// pane before it, a double click gives the pane its default size back. The caller clamps the size it is
 // handed and keeps it: UiSizes holds a pane's size per project, like UiFolds a fold.
 // UiColumns draws the divider of a full-window tab; a tab calls UiSplit itself only
 // for panes of its own.
@@ -21,8 +23,12 @@ namespace SashaRX.UnityMeshLab
         static readonly int VerticalHash = "MeshLab.UiSplit.Vertical".GetHashCode();
         static readonly int HorizontalHash = "MeshLab.UiSplit.Horizontal".GetHashCode();
 
+        static readonly GUIContent Tip = new GUIContent(string.Empty, "Drag to resize the panes. Double-click for the default size.");
+
         // The drag in flight: where the pointer and the pane's size were when it began.
         static float startPointer, startSize;
+        // The divider under the pointer, so that a move over it or off it repaints once.
+        static int hovered;
 
         /// <summary>
         /// A divider in a horizontal layout; <paramref name="size"/> is the width of the pane on
@@ -43,6 +49,7 @@ namespace SashaRX.UnityMeshLab
                 : GUILayoutUtility.GetRect(0f, UiTheme.SplitWidth, GUILayout.Height(UiTheme.SplitWidth), GUILayout.ExpandWidth(true));
             int id = GUIUtility.GetControlID(vertical ? VerticalHash : HorizontalHash, FocusType.Passive, strip);
             EditorGUIUtility.AddCursorRect(strip, vertical ? MouseCursor.ResizeHorizontal : MouseCursor.ResizeVertical);
+            GUI.Label(strip, Tip, GUIStyle.none);
 
             var e = Event.current;
             bool dragged = GUIUtility.hotControl == id;
@@ -50,7 +57,11 @@ namespace SashaRX.UnityMeshLab
             switch (e.GetTypeForControl(id))
             {
                 case EventType.Repaint:
-                    EditorGUI.DrawRect(Line(strip, vertical), dragged ? UiTheme.SplitDragged : UiTheme.Separator);
+                    Paint(strip, vertical, dragged, hovered == id);
+                    return false;
+                case EventType.MouseMove:
+                case EventType.MouseLeaveWindow:
+                    Hover(id, e.type == EventType.MouseMove && strip.Contains(e.mousePosition));
                     return false;
                 case EventType.MouseDown when e.button == 0 && strip.Contains(e.mousePosition):
                     e.Use();
@@ -81,10 +92,38 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The line drawn in the middle of the strip, one pixel thick.
-        static Rect Line(Rect strip, bool vertical) => vertical
-            ? new Rect(Mathf.Floor(strip.center.x), strip.y, 1f, strip.height)
-            : new Rect(strip.x, Mathf.Floor(strip.center.y), strip.width, 1f);
+        // The bar over the whole strip and the grip in its middle.
+        static void Paint(Rect strip, bool vertical, bool dragged, bool over)
+        {
+            Color bar = UiTheme.SplitBar;
+            if (dragged) bar = UiTheme.SplitDragged;
+            else if (over) bar = UiTheme.SplitHover;
+            EditorGUI.DrawRect(strip, bar);
+            Color grip = dragged || over ? UiTheme.SplitBar : UiTheme.SplitGrip;
+            for (int i = 0; i < UiTheme.SplitGripDots; i++)
+                EditorGUI.DrawRect(GripDot(strip, vertical, i), grip);
+        }
+
+        // A move onto the divider or off it repaints the window once; the moves between do not.
+        static void Hover(int id, bool over)
+        {
+            if (over == (hovered == id)) return;
+            if (over) hovered = id;
+            else hovered = 0;
+            HandleUtility.Repaint();
+        }
+
+        /// <summary>
+        /// A dot of the grip: UiTheme.SplitGripDots of them in a row along the divider,
+        /// around the middle of the strip.
+        /// </summary>
+        internal static Rect GripDot(Rect strip, bool vertical, int index)
+        {
+            float dot = UiTheme.SplitGripDot;
+            float along = (index - (UiTheme.SplitGripDots - 1) * .5f) * 2f * dot;
+            Vector2 centre = strip.center + (vertical ? new Vector2(0f, along) : new Vector2(along, 0f));
+            return new Rect(Mathf.Round(centre.x - dot * .5f), Mathf.Round(centre.y - dot * .5f), dot, dot);
+        }
     }
 
     /// <summary>The size of a pane the user set with a divider, kept per project under a key ("Tab.Pane").</summary>

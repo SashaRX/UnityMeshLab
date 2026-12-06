@@ -3,6 +3,7 @@
 // A tab never writes a colour literal, a button height or a field width: it names
 // a role (UiRole) or a state (UiState) and the theme answers. The rules behind the
 // numbers are in Documentation~/UI_GUIDELINES.md.
+using UnityEditor;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -74,6 +75,9 @@ namespace SashaRX.UnityMeshLab
         internal const float SettingsMinWidth = LabelWidth + FieldWidth + SettingsChrome;
         internal const float ResultMinWidth = 420f;
         internal const float SplitWidth = 6f;
+        // The grip in the middle of a divider: this many square dots, a dot apart.
+        internal const int SplitGripDots = 5;
+        internal const float SplitGripDot = 2f;
         /// <summary>A window narrower than this stacks the settings above the result.</summary>
         internal const float StackBelowWidth = 760f;
 
@@ -112,7 +116,20 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The line between two blocks of a panel.</summary>
         internal static readonly Color Separator = new Color(.3f, .3f, .3f);
 
-        /// <summary>A divider between two panes while it is dragged: the primary colour.</summary>
+        // A divider between two panes: a bar darker than the panes on either skin, so that it
+        // reads as the edge of a pane, and the dots of its grip.
+        static readonly Color SplitBarDark = new Color(.13f, .13f, .13f);
+        static readonly Color SplitBarLight = new Color(.52f, .52f, .52f);
+        static readonly Color SplitGripDark = new Color(.55f, .55f, .55f);
+        static readonly Color SplitGripLight = new Color(.25f, .25f, .25f);
+
+        /// <summary>A divider between two panes at rest.</summary>
+        internal static Color SplitBar => EditorGUIUtility.isProSkin ? SplitBarDark : SplitBarLight;
+        /// <summary>The dots of a divider's grip.</summary>
+        internal static Color SplitGrip => EditorGUIUtility.isProSkin ? SplitGripDark : SplitGripLight;
+        /// <summary>A divider under the pointer: on the way to the primary colour.</summary>
+        internal static Color SplitHover => Color.Lerp(SplitBar, PrimaryColor, .55f);
+        /// <summary>A divider while it is dragged: the primary colour.</summary>
         internal static Color SplitDragged => PrimaryColor;
 
         static readonly Color DefaultTabAccent = new Color(.70f, .76f, .82f);
