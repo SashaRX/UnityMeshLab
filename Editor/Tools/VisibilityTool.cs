@@ -29,6 +29,8 @@ namespace SashaRX.UnityMeshLab
             public VisibilitySettings settings = new VisibilitySettings();
             public bool showSettings = true, showHidden = true, showMostly = true, showVisible;
             public bool showInScene = true, showEyes;
+            // The places that saw the selected object, marked in the Scene view.
+            public bool showSeenFrom = true;
             public string filter = "";
             // How the listed objects are painted in the Scene view: off, their own colour over their meshes, or through walls
             // (the default: a never-seen object is behind a wall or under a floor, so a fill that walls hide shows nothing).
@@ -56,6 +58,11 @@ namespace SashaRX.UnityMeshLab
         };
         static readonly GUIContent BoxesLabel = new GUIContent("Boxes", "A wire box in the state's colour around each listed object, drawn through walls.");
         static readonly GUIContent PlacesLabel = new GUIContent("Places", "A line from each place on the NavMesh up to eye height: where the eyes stood.");
+        static readonly GUIContent SeenFromLabel = new GUIContent("Who sees it", "Select a listed object (in the list or the Hierarchy): " +
+            "the places whose eyes saw it are marked in the Scene view, with lines to it. A point stops at the first eye that sees it, " +
+            "so these are the places found, not every one; with Render on the GPU, also those whose views showed it.");
+        static readonly Color SeenFromColor = new Color(1f, .9f, .2f);
+        const int SeenFromLimit = 2000;
         const int PaintLimit = 6000;
         // Released with the posed meshes when the tab goes away or scripts reload (HideAndDontSave is never unloaded).
         Material paintMaterial;
@@ -91,6 +98,17 @@ namespace SashaRX.UnityMeshLab
         VisibilityScene resultScene;
         VisibilitySettings resultSettings;
         Vector3[] eyeLines;
+        // Every result by its object, to find the selection's; built when first asked for after a run. A LODGroup and a
+        // renderer on its root that is in no LOD are two results of one object: the first listed counts, and the row clicked
+        // (picked) wins while it is listed. listedSet: the listed ones, rebuilt with the list.
+        Dictionary<GameObject, List<VisibilityResult>> byObject;
+        readonly HashSet<VisibilityResult> listedSet = new HashSet<VisibilityResult>();
+        VisibilityResult picked;
+        // What DrawSeenFrom draws for seenFor, built once per selection or result: the places' lines up to the eyes, the lines
+        // to the object, the eyes, and how many places.
+        VisibilityResult seenFor;
+        Vector3[] seenUp, seenTo, seenEyes;
+        int seenPlaces;
         readonly List<VisibilityResult> listed = new List<VisibilityResult>();
         bool listDirty = true;
         int hiddenCount, mostlyCount, visibleCount, underCount;
@@ -108,6 +126,7 @@ namespace SashaRX.UnityMeshLab
         {
             active = true;
             SceneChanges(OnSceneChanged, true);
+            SelectionChanges(OnSelectionChanged, true);
             AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
             AssemblyReloadEvents.beforeAssemblyReload += DropPaint;
             SceneView.RepaintAll();
@@ -120,6 +139,7 @@ namespace SashaRX.UnityMeshLab
             active = false;
             if (task != null) Cancel();
             SceneChanges(OnSceneChanged, false);
+            SelectionChanges(OnSelectionChanged, false);
             // Changes while the tab is away are not watched: a result kept over that is stale.
             if (results != null) stale = true;
             AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
@@ -263,6 +283,13 @@ namespace SashaRX.UnityMeshLab
             if (on) ObjectChangeEvents.changesPublished += handler;
         }
 
+        // Selection.selectionChanged is a static delegate field, not an event: set from a static method.
+        static void SelectionChanges(Action handler, bool on)
+        {
+            Selection.selectionChanged -= handler;
+            if (on) Selection.selectionChanged += handler;
+        }
+
         void Poll()
         {
             if (task == null) { Updates(Poll, false); return; }
@@ -294,6 +321,10 @@ namespace SashaRX.UnityMeshLab
             resultScene = scene;
             resultSettings = runSettings;
             eyeLines = null;
+            byObject = null;
+            listedSet.Clear();
+            picked = null;
+            seenFor = null;
             listDirty = true;
             Count();
             string rendered = byRender > 0 ? $", {byRender} shown in no rendered view, verified from all eyes in reach" : "";
@@ -493,11 +524,13 @@ namespace SashaRX.UnityMeshLab
                 var paint = PaintButtons(state.paint);
                 GUILayout.Space(8);
                 bool scene = GUILayout.Toggle(state.showInScene, BoxesLabel, EditorStyles.miniButtonLeft, GUILayout.ExpandWidth(false));
-                bool eyes = GUILayout.Toggle(state.showEyes, PlacesLabel, EditorStyles.miniButtonRight, GUILayout.ExpandWidth(false));
-                if (scene != state.showInScene || eyes != state.showEyes || paint != state.paint)
+                bool eyes = GUILayout.Toggle(state.showEyes, PlacesLabel, EditorStyles.miniButtonMid, GUILayout.ExpandWidth(false));
+                bool seenFrom = GUILayout.Toggle(state.showSeenFrom, SeenFromLabel, EditorStyles.miniButtonRight, GUILayout.ExpandWidth(false));
+                if (scene != state.showInScene || eyes != state.showEyes || seenFrom != state.showSeenFrom || paint != state.paint)
                 {
                     state.showInScene = scene;
                     state.showEyes = eyes;
+                    state.showSeenFrom = seenFrom;
                     state.paint = paint;
                     SceneView.RepaintAll();
                 }
@@ -513,6 +546,7 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
             }
+            if (state.showSeenFrom) DrawSeenFromLine();
 
             DrawList();
         }
@@ -592,6 +626,7 @@ namespace SashaRX.UnityMeshLab
         {
             listDirty = false;
             listed.Clear();
+            listedSet.Clear();
             if (results == null) return;
             string filter = state.filter?.Trim() ?? "";
             foreach (var r in results)
@@ -609,6 +644,7 @@ namespace SashaRX.UnityMeshLab
                 c = a.Share.CompareTo(b.Share);
                 return c != 0 ? c : b.target.triangleCount.CompareTo(a.target.triangleCount);
             });
+            listedSet.UnionWith(listed);
         }
 
         bool Shown(VisibilityState which)
@@ -664,6 +700,7 @@ namespace SashaRX.UnityMeshLab
                 var content = new GUIContent(go == null ? "(destroyed)" : (off ? "(off) " : "") + r.target.name, r.target.path);
                 if (GUILayout.Button(content, EditorStyles.label, GUILayout.ExpandWidth(true)) && go != null)
                 {
+                    picked = r;
                     Selection.activeGameObject = go;
                     EditorGUIUtility.PingObject(go);
                 }
@@ -672,7 +709,10 @@ namespace SashaRX.UnityMeshLab
                 using (new EditorGUI.DisabledScope(go == null))
                 {
                     if (GUILayout.Button("Frame", EditorStyles.miniButtonLeft, GUILayout.Width(50)))
+                    {
+                        picked = r;
                         Frame(r);
+                    }
                 }
                 // Turning back on is always allowed; turning off only by a result that still describes the scene.
                 using (new EditorGUI.DisabledScope(go == null || ((stale || task != null) && !off)))
@@ -753,6 +793,114 @@ namespace SashaRX.UnityMeshLab
             RequestRepaint?.Invoke();
         }
 
+        void OnSelectionChanged() => RequestRepaint?.Invoke();
+
+        // The result of the selected object, or of the nearest parent that is one and holds a renderer at or under the
+        // selection (a LOD of a LODGroup), while it is listed; null otherwise. A parent's result does not stand for a child
+        // the list leaves out, nor for one the run did not judge.
+        VisibilityResult SelectedResult()
+        {
+            if (results == null) return null;
+            var go = Selection.activeGameObject;
+            if (go == null) return null;
+            if (listDirty) RebuildList();
+            if (byObject == null) byObject = ByObject(results);
+            for (var t = go.transform; t != null; t = t.parent)
+            {
+                if (!byObject.TryGetValue(t.gameObject, out var own)) continue;
+                return ListedOf(t == go.transform ? own : Holding(own, go.transform));
+            }
+            return null;
+        }
+
+        // The results that turn off a renderer at or under the object (a LODGroup's for its LOD, not a renderer's on its root).
+        static List<VisibilityResult> Holding(List<VisibilityResult> own, Transform under)
+        {
+            var holding = new List<VisibilityResult>(own.Count);
+            foreach (var r in own)
+                if (Array.Exists(r.target.renderers, renderer => renderer != null && renderer.transform.IsChildOf(under)))
+                    holding.Add(r);
+            return holding;
+        }
+
+        static Dictionary<GameObject, List<VisibilityResult>> ByObject(List<VisibilityResult> all)
+        {
+            var map = new Dictionary<GameObject, List<VisibilityResult>>();
+            foreach (var r in all)
+            {
+                var go = r.target.gameObject;
+                if (go == null) continue;
+                if (!map.TryGetValue(go, out var list))
+                {
+                    list = new List<VisibilityResult>(1);
+                    map.Add(go, list);
+                }
+                list.Add(r);
+            }
+            return map;
+        }
+
+        // Of one object's results, the row clicked if it is listed, else the first listed in the run's order; null when none is.
+        VisibilityResult ListedOf(List<VisibilityResult> own)
+        {
+            if (picked != null && own.Contains(picked) && listedSet.Contains(picked)) return picked;
+            foreach (var r in own)
+                if (listedSet.Contains(r)) return r;
+            return null;
+        }
+
+        // Builds what DrawSeenFrom draws for the result, unless it is built for it already.
+        void SeenFromLines(VisibilityResult r)
+        {
+            if (seenFor == r) return;
+            seenFor = r;
+            var eyes = resultScene.eyes;
+            var ground = resultScene.ground;
+            int perPlace = PerPlace();
+            int count = Math.Min(r.seenFrom.Length, SeenFromLimit);
+            var up = new List<Vector3>(count * 2);
+            var to = new List<Vector3>(count * 2);
+            var dots = new List<Vector3>(count);
+            var places = new HashSet<int>();
+            var centre = r.target.bounds.center;
+            for (int i = 0; i < r.seenFrom.Length; i++)
+            {
+                int e = r.seenFrom[i];
+                int place = e / perPlace;
+                if (e < 0 || e >= eyes.Length || place >= ground.Length) continue;
+                places.Add(place);
+                if (dots.Count >= count) continue;
+                up.Add(ground[place]);
+                up.Add(eyes[e]);
+                to.Add(eyes[e]);
+                to.Add(centre);
+                dots.Add(eyes[e]);
+            }
+            seenUp = up.ToArray();
+            seenTo = to.ToArray();
+            seenEyes = dots.ToArray();
+            seenPlaces = places.Count;
+        }
+
+        // The eyes over each place (the eyes run place by place, a height each).
+        int PerPlace() => resultScene == null || resultScene.ground.Length == 0 ? 1 : Math.Max(1, resultScene.eyes.Length / resultScene.ground.Length);
+
+        // Under the list: whom the selected object was seen by.
+        void DrawSeenFromLine()
+        {
+            var r = SelectedResult();
+            if (r == null) return;
+            string text;
+            if (r.state == VisibilityState.Hidden) text = $"{r.target.name}: no place saw it.";
+            else if (r.seenFrom.Length == 0) text = $"{r.target.name}: seen, but no place that saw it was kept.";
+            else
+            {
+                SeenFromLines(r);
+                text = $"{r.target.name}: seen from {seenPlaces} place(s), marked yellow in the Scene view.";
+            }
+            EditorGUILayout.LabelField(text, EditorStyles.miniLabel);
+        }
+
         // ── Scene view ──
 
         // The paint modes as one row of buttons, the chosen one pressed.
@@ -789,6 +937,7 @@ namespace SashaRX.UnityMeshLab
                     Handles.DrawWireCube(r.target.bounds.center, r.target.bounds.size);
                 }
             }
+            if (state.showSeenFrom) DrawSeenFrom();
             if (state.showEyes && resultScene != null)
             {
                 if (eyeLines == null)
@@ -805,6 +954,21 @@ namespace SashaRX.UnityMeshLab
                 Handles.DrawLines(eyeLines);
             }
             Handles.zTest = oldZ;
+        }
+
+        // The selected object's places that saw it: each eye's line up from its place, a dot at the eye, a faint line to the
+        // object. Drawn through walls, as the boxes.
+        void DrawSeenFrom()
+        {
+            var r = SelectedResult();
+            if (r == null || resultScene == null || r.seenFrom.Length == 0) return;
+            SeenFromLines(r);
+            Handles.color = SeenFromColor;
+            foreach (var eye in seenEyes)
+                Handles.DotHandleCap(0, eye, Quaternion.identity, HandleUtility.GetHandleSize(eye) * .04f, EventType.Repaint);
+            Handles.DrawLines(seenUp);
+            Handles.color = new Color(SeenFromColor.r, SeenFromColor.g, SeenFromColor.b, .3f);
+            Handles.DrawLines(seenTo);
         }
 
         // The listed objects' judged meshes (a LODGroup's first LOD the analysis took) drawn in their state's colour, a pass per state.

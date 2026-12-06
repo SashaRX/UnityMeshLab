@@ -64,6 +64,128 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ResultKeepsThePlacesThatSawIt()
+        {
+            // One place in front of the panel, one behind the wall: only the first saw it.
+            var vertices = new List<Vector3>();
+            var panel = Quad(vertices, new Vector3(0, 1.7f, 5), Vector3.back, .5f);
+            var wall = Quad(vertices, new Vector3(0, 1.7f, 10), Vector3.back, 20f);
+            var occluders = new List<int>(panel);
+            occluders.AddRange(wall);
+            var scene = new VisibilityScene
+            {
+                vertices = vertices.ToArray(), occluders = occluders.ToArray(), spacingUsed = 3f,
+                ground = new[] { Vector3.zero, new Vector3(0, 0, 20) },
+            };
+            scene.targets.Add(Target("panel", panel, new Vector3(0, 1.7f, 5), .5f));
+            var settings = new VisibilitySettings { crouchEyeHeight = 0f, jumpHeight = 0f, backFaces = true };
+
+            var result = Run(scene, settings)[0];
+
+            Assert.AreEqual(2, scene.eyes.Length);
+            CollectionAssert.AreEqual(new[] { 0 }, result.seenFrom);
+            Assert.AreEqual(0f, scene.eyes[0].x, 1e-4f);
+            Assert.AreEqual(0f, scene.eyes[0].z, 1e-4f);
+        }
+
+        [Test]
+        public void HiddenObjectKeepsNoPlaces()
+        {
+            var results = Run(WallScene(true), new VisibilitySettings());
+
+            Assert.IsNotEmpty(results[0].seenFrom);
+            Assert.IsEmpty(results[1].seenFrom);
+        }
+
+        // A panel facing -z at z = 5, eyes at 1.7 m over three places: in front, in front off to the side, behind.
+        private static VisibilityScene PanelWithPlacesAround(out int[] panel)
+        {
+            var vertices = new List<Vector3>();
+            panel = Quad(vertices, new Vector3(0, 1.7f, 5), Vector3.back, .5f);
+            var scene = new VisibilityScene
+            {
+                vertices = vertices.ToArray(), occluders = (int[])panel.Clone(), spacingUsed = 3f,
+                ground = new[] { Vector3.zero, new Vector3(3, 0, 0), new Vector3(0, 0, 10) },
+            };
+            scene.targets.Add(Target("panel", panel, new Vector3(0, 1.7f, 5), .5f));
+            return scene;
+        }
+
+        private static VisibilitySeen AllViewsShowIt(Vector3[] eyes) =>
+            new VisibilitySeen { eyes = new[] { new[] { 0, 1, 2 } }, pixelAngle = .001f };
+
+        [Test]
+        public void ViewsThatShowedAnObjectCountOnlyWithALineOfSightToItsFront()
+        {
+            var scene = PanelWithPlacesAround(out _);
+            var settings = new VisibilitySettings { crouchEyeHeight = 0f, jumpHeight = 0f };
+
+            var result = VisibilityAnalysis.Run(scene, settings, new VisibilityProgress(), CancellationToken.None,
+                (eyes, cancel) => AllViewsShowIt(eyes))[0];
+
+            // The view from behind drew the panel's back: not a place that saw it.
+            CollectionAssert.AreEqual(new[] { 0, 1 }, result.seenFrom);
+        }
+
+        [Test]
+        public void ObjectWithGlassKeepsThePlacesItsViewsShowed()
+        {
+            var scene = PanelWithPlacesAround(out _);
+            scene.targets[0].seeThrough = true;
+            var settings = new VisibilitySettings { crouchEyeHeight = 0f, jumpHeight = 0f };
+
+            var result = VisibilityAnalysis.Run(scene, settings, new VisibilityProgress(), CancellationToken.None,
+                (eyes, cancel) => AllViewsShowIt(eyes))[0];
+
+            CollectionAssert.AreEqual(new[] { 0, 1 }, result.seenFrom);
+        }
+
+        [Test]
+        public void ViewPastTheViewDistanceDoesNotReachTheObject()
+        {
+            var vertices = new List<Vector3>();
+            var panel = Quad(vertices, new Vector3(0, 1.7f, 5), Vector3.back, .5f);
+            var bvh = new TriangleBvh(vertices.ToArray(), panel);
+            var eyes = new[] { new Vector3(0, 1.7f, 0), new Vector3(0, 1.7f, -50) };
+            var samples = (new[] { new Vector3(0, 1.7f, 5) }, new[] { Vector3.back });
+            var settings = new VisibilitySettings { maxDistance = 20f };
+
+            Assert.IsTrue(VisibilityAnalysis.Reaches(0, null, samples, eyes, settings, bvh, CancellationToken.None));
+            Assert.IsFalse(VisibilityAnalysis.Reaches(1, null, samples, eyes, settings, bvh, CancellationToken.None));
+        }
+
+        [Test]
+        public void PointThatMissedEveryEyeIsNotTriedAgainForAView()
+        {
+            var vertices = new List<Vector3>();
+            var panel = Quad(vertices, new Vector3(0, 1.7f, 5), Vector3.back, .5f);
+            var bvh = new TriangleBvh(vertices.ToArray(), panel);
+            var eyes = new[] { new Vector3(0, 1.7f, 0) };
+            var samples = (new[] { new Vector3(0, 1.7f, 5) }, new[] { Vector3.back });
+            var sight = new VisibilityAnalysis.Sightings(1);
+            sight.missed[0] = true;
+
+            CollectionAssert.IsEmpty(VisibilityAnalysis.Confirm(new[] { 0 }, sight, samples, eyes, new VisibilitySettings(), bvh,
+                CancellationToken.None));
+        }
+
+        [Test]
+        public void ConfirmingTheViewsStopsWhenTheRunIsCancelled()
+        {
+            var vertices = new List<Vector3>();
+            var panel = Quad(vertices, new Vector3(0, 1.7f, 5), Vector3.back, .5f);
+            var bvh = new TriangleBvh(vertices.ToArray(), panel);
+            var eyes = new[] { new Vector3(0, 1.7f, 0) };
+            var samples = (new[] { new Vector3(0, 1.7f, 5) }, new[] { Vector3.back });
+            using (var cancel = new CancellationTokenSource())
+            {
+                cancel.Cancel();
+                Assert.Throws<System.OperationCanceledException>(() => VisibilityAnalysis.Confirm(new[] { 0 },
+                    new VisibilityAnalysis.Sightings(1), samples, eyes, new VisibilitySettings(), bvh, cancel.Token));
+            }
+        }
+
+        [Test]
         public void ObjectIsSeenOnceTheWallIsGone()
         {
             var results = Run(WallScene(false), new VisibilitySettings());

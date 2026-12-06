@@ -150,11 +150,11 @@ cancellation before publishing a classification.
 
 | Fixture | Headless | Gpu |
 |---|---:|---:|
-| `VisibilityAnalysisTests` | 21 | 21 |
+| `VisibilityAnalysisTests` | 28 | 28 |
 | `VisibilityGpuVerificationTests` | 15 | 15 |
 | `VisibilityTurnOffTests` | 5 | 5 |
 | `VisibilityRasterVerificationTests` | — | 3 |
-| **Required total** | **41** | **44** |
+| **Required total** | **48** | **51** |
 
 The script creates a new temporary project, copies the package into it,
 pins Test Framework 1.6.0 and FBX Exporter 5.1.5, and enables package tests.
@@ -188,7 +188,7 @@ and the analytical ray counts do not substitute for that run.
 Available local validation completed:
 
 - The runner's expected counts match the current C# test attributes:
-  41 headless cases and 44 with the three hardware raster cases.
+  48 headless cases and 51 with the three hardware raster cases.
 - An independent NumPy float32 reconstruction of the deterministic samples,
   with analytical segment/wall intersections, checked 10 geometry controls.
   They matched the expected visibility and query counts, including the
