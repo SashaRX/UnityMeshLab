@@ -133,9 +133,10 @@ namespace SashaRX.UnityMeshLab
             OrderRange(ref low, ref high, min, max);
         }
 
-        /// <summary>The search box of a list: one width in every tab.</summary>
+        /// <summary>The search box of a list: one width in every tab, narrower only where the row has no room.</summary>
         internal static string Search(string text) =>
-            EditorGUILayout.TextField(text ?? "", EditorStyles.toolbarSearchField, GUILayout.Width(UiTheme.SearchWidth));
+            EditorGUILayout.TextField(text ?? "", EditorStyles.toolbarSearchField,
+                GUILayout.MinWidth(UiTheme.SearchMinWidth), GUILayout.MaxWidth(UiTheme.SearchWidth));
 
         internal static int Layers(string label, string tooltip, int mask)
         {

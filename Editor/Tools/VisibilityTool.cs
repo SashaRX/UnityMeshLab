@@ -55,7 +55,7 @@ namespace SashaRX.UnityMeshLab
             new GUIContent("Fill", "The listed objects' meshes painted in their state's colour where the camera sees them. A never-seen " +
                 "object is usually behind a wall or under a floor, so this often shows it only once the camera is near it (one in the " +
                 "open but past the view distance from every place shows from anywhere)."),
-            new GUIContent("Fill through walls", "The listed objects' meshes painted in their state's colour over everything, walls " +
+            new GUIContent("X-ray", "Fill through walls: the listed objects' meshes painted in their state's colour over everything, walls " +
                 "and floors included, so hidden objects show from anywhere. A renderer turned off is not painted."),
         };
         static readonly GUIContent BoxesLabel = new GUIContent("Boxes", "A wire box in the state's colour around each listed object, drawn through walls.");
@@ -611,7 +611,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Top to bottom: which states and names are listed, the filter, what the Scene view shows, what to do with the
-        // listed objects, the list.
+        // listed objects, the list, whom the selected object was seen by. Every row fits the pane beside the settings
+        // in the narrowest window.
         void DrawResults()
         {
             bool changed = false;
@@ -634,7 +635,6 @@ namespace SashaRX.UnityMeshLab
             DrawSceneLayers();
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (state.showSeenFrom) DrawSeenFromLine();
                 GUILayout.FlexibleSpace();
                 string none = listed.Count == 0 ? "Nothing is listed." : null;
                 if (UiActions.Button($"Select Listed ({listed.Count})", "Selects the listed objects in the Hierarchy.", UiRole.Neutral, none,
@@ -645,6 +645,7 @@ namespace SashaRX.UnityMeshLab
                     TurnOffListed();
             }
             DrawList();
+            if (state.showSeenFrom) DrawSeenFromLine();
         }
 
         // What the Scene view shows of the result: the fill of the listed objects, their boxes, the places, who sees the selection.
@@ -784,7 +785,7 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Text(VisibilityPalette.Ui(r.state), StateWords(r), StateColumn);
                 bool off = !AnyRendererOn(r.target);
                 var content = new GUIContent(go == null ? "(destroyed)" : (off ? "(off) " : "") + r.target.name, r.target.path);
-                if (GUILayout.Button(content, EditorStyles.label, GUILayout.ExpandWidth(true)) && go != null)
+                if (GUILayout.Button(content, EditorStyles.label, GUILayout.MinWidth(UiTheme.RowLabelWidth), GUILayout.ExpandWidth(true)) && go != null)
                 {
                     picked = r;
                     Selection.activeGameObject = go;
@@ -973,7 +974,7 @@ namespace SashaRX.UnityMeshLab
         // The eyes over each place (the eyes run place by place, a height each).
         int PerPlace() => resultScene == null || resultScene.ground.Length == 0 ? 1 : Math.Max(1, resultScene.eyes.Length / resultScene.ground.Length);
 
-        // Over the list: whom the selected object was seen by.
+        // Under the list: whom the selected object was seen by.
         void DrawSeenFromLine()
         {
             var r = SelectedResult();
@@ -986,7 +987,7 @@ namespace SashaRX.UnityMeshLab
                 SeenFromLines(r);
                 text = $"{r.target.name}: seen from {seenPlaces} place(s), marked yellow in the Scene view.";
             }
-            GUILayout.Label(text, EditorStyles.miniLabel);
+            GUILayout.Label(text, EditorStyles.wordWrappedMiniLabel);
         }
 
         // ── Scene view ──
