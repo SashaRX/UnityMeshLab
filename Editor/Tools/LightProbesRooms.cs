@@ -138,7 +138,8 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             float width = UiColumns.ResultWidth;
-            UiFlow.Toolbars(width, () => DrawRoomTicks(all, rules), () => state.zoneFilter = UiFields.Search(state.zoneFilter));
+            // The count, its two buttons and the search fit the narrowest pane on one line.
+            UiFlow.Toolbars(width, () => DrawRoomTicks(all, rules), () => state.zoneFilter = UiFields.Search(state.zoneFilter), UiTheme.ResultMinWidth);
             UiFlow.Toolbars(width, () => DrawRoomFilters(rules), DrawRoomClick);
 
             // Like the Hierarchy: each room under the objects that hold it; a search unfolds everything it keeps.

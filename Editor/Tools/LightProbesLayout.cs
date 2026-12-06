@@ -265,9 +265,10 @@ namespace SashaRX.UnityMeshLab
             UiSplit.Stack(ResultKey, ResultHeight, DrawResultScrolled, DrawZones);
         }
 
+        // Up and down only: the result's lines are made to fit the pane's width.
         void DrawResultScrolled()
         {
-            resultScroll = EditorGUILayout.BeginScrollView(resultScroll);
+            resultScroll = EditorGUILayout.BeginScrollView(resultScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
             DrawResultPanel();
             EditorGUILayout.EndScrollView();
         }

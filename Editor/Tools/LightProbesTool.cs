@@ -635,34 +635,37 @@ namespace SashaRX.UnityMeshLab
             if (sceneChanged)
                 EditorGUILayout.HelpBox("The scene was changed during or after this calculation: the result and the checks of the draft go by the geometry "
                     + "as it was. Calculate again before taking the result into the draft.", MessageType.Warning);
-            // Count and colours in one line; a role's full name is its tooltip.
+            // Count and colours in one line where the pane holds both, the colours under the count in a narrow one; a role's full
+            // name is its tooltip.
+            bool oneLine = UiFlow.Joined(UiColumns.ResultWidth, UiTheme.ToolbarJoinWidth);
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.Label($"Result: {MeshValidation.Plural(roleCounts.Sum(), Probe, Probes)}", EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
-                GUILayout.Space(8f);
-                for (int role = 0; role < roleCounts.Length; role++)
+                if (oneLine)
                 {
-                    // A role no calculation of rooms gives is named only when the result has it.
-                    if (role >= (int)ProbeRole.Manual && roleCounts[role] == 0)
-                        continue;
-                    var rect = GUILayoutUtility.GetRect(12f, 12f, GUILayout.Width(12f), GUILayout.Height(EditorGUIUtility.singleLineHeight));
-                    EditorGUI.DrawRect(new Rect(rect.x, rect.y + 3f, 12f, 12f), RoleColors[role]);
-                    GUILayout.Label(new GUIContent($"{RoleShort[role]} {roleCounts[role]}", RoleNames[role]), GUILayout.ExpandWidth(false));
-                    GUILayout.Space(6f);
+                    GUILayout.Space(8f);
+                    DrawRoleLegend();
                 }
                 GUILayout.FlexibleSpace();
             }
+            if (!oneLine)
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    DrawRoleLegend();
+                    GUILayout.FlexibleSpace();
+                }
             EditorGUI.BeginChangeCheck();
             using (new EditorGUILayout.HorizontalScope())
             {
                 state.showLinks = GUILayout.Toggle(state.showLinks, new GUIContent("Links", "Yellow lines: the probes Unity blends light between, as a LightProbeGroup shows them"),
-                    EditorStyles.miniButtonLeft);
+                    EditorStyles.miniButtonLeft, GUILayout.ExpandWidth(false));
                 var reference = result.Reference;
                 using (new EditorGUI.DisabledScope(reference.InScope == 0))
                     state.compareReference = GUILayout.Toggle(state.compareReference, new GUIContent(
                         reference.InScope == 0 ? "Hand-placed: none" : $"Hand-placed: {reference.WithinFar} of {reference.InScope} matched",
                         $"Compare with the probes placed by hand: circles are theirs, a cross is one with no probe of the result within {ProbeReferenceMatch.Far} m"),
-                        EditorStyles.miniButtonRight);
+                        EditorStyles.miniButtonRight, GUILayout.ExpandWidth(false));
+                GUILayout.FlexibleSpace();
             }
             if (EditorGUI.EndChangeCheck())
                 SceneView.RepaintAll();
@@ -690,6 +693,21 @@ namespace SashaRX.UnityMeshLab
                 var probe = result.Candidates[selected];
                 EditorGUILayout.HelpBox($"Selected probe: {RoleNames[(int)ProbeResultSummary.RoleOf(probe.purpose)].ToLowerInvariant()}.\n{probe.reason}\nCheck: {probe.check}",
                     MessageType.None);
+            }
+        }
+
+        // The result's probes by what they are for: a swatch of the colour they have in the Scene view, the role and its count.
+        void DrawRoleLegend()
+        {
+            for (int role = 0; role < roleCounts.Length; role++)
+            {
+                // A role no calculation of rooms gives is named only when the result has it.
+                if (role >= (int)ProbeRole.Manual && roleCounts[role] == 0)
+                    continue;
+                var rect = GUILayoutUtility.GetRect(12f, 12f, GUILayout.Width(12f), GUILayout.Height(EditorGUIUtility.singleLineHeight));
+                EditorGUI.DrawRect(new Rect(rect.x, rect.y + 3f, 12f, 12f), RoleColors[role]);
+                GUILayout.Label(new GUIContent($"{RoleShort[role]} {roleCounts[role]}", RoleNames[role]), GUILayout.ExpandWidth(false));
+                GUILayout.Space(6f);
             }
         }
 
