@@ -808,18 +808,19 @@ namespace SashaRX.UnityMeshLab
             for (var t = go.transform; t != null; t = t.parent)
             {
                 if (!byObject.TryGetValue(t.gameObject, out var own)) continue;
-                return t == go.transform || Holds(own, go.transform) ? ListedOf(own) : null;
+                return ListedOf(t == go.transform ? own : Holding(own, go.transform));
             }
             return null;
         }
 
-        // Whether one of the results turns off a renderer at or under the object.
-        static bool Holds(List<VisibilityResult> own, Transform under)
+        // The results that turn off a renderer at or under the object (a LODGroup's for its LOD, not a renderer's on its root).
+        static List<VisibilityResult> Holding(List<VisibilityResult> own, Transform under)
         {
+            var holding = new List<VisibilityResult>(own.Count);
             foreach (var r in own)
-                foreach (var renderer in r.target.renderers)
-                    if (renderer != null && renderer.transform.IsChildOf(under)) return true;
-            return false;
+                if (Array.Exists(r.target.renderers, renderer => renderer != null && renderer.transform.IsChildOf(under)))
+                    holding.Add(r);
+            return holding;
         }
 
         static Dictionary<GameObject, List<VisibilityResult>> ByObject(List<VisibilityResult> all)
