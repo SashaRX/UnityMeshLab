@@ -15,6 +15,7 @@ stays as it is; new interface code is written through the layer from the start.
 | `UiActions` | Buttons: `Primary` (30 px, bold, one per screen), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off. `Chip` (a small toggle over a list: a state it shows, a layer of the Scene view), `Segments` (one of several, as joined buttons) |
 | `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Range` (from–to), `Choice`, `Popup`, `Text`, `Object`, `Layers`, `Words`, `NumberRow` + `Number`; `Search` (a list's search box) |
 | `UiColumns` | A full-window tab's layout: the settings column and the result pane with a divider the user drags, stacked in a narrow window |
+| `UiFlow` | What stands in a pane wider than a column: `Fields` (rows of fields in as many columns as fit), `Toolbars` (two rows of buttons on one line where both fit) |
 | `UiSplit` | A divider between two panes: `Vertical` (left / right), `Horizontal` (above / below); `UiSizes` keeps a pane's size per project |
 | `UiList` | A long list: `Header` (column titles), `Rows` (only the rows in view are drawn), `Row` (one row's scope) |
 | `UiSection` | Groups: `Draw` (a titled box), `Fold` (the header says what is inside while closed), `Tuning` ("(changed)" and Defaults), `Debug` (only with Show Debug UI on) |
@@ -41,6 +42,13 @@ another tab.
   column's scrollbar), the result in the rest. Under `StackBelowWidth` (760 px) of
   window the settings stand above the result. `UiColumns.Draw` does both; the column
   scrolls up and down only.
+- A pane uses its width. A block of fields in the result pane (a list's filter) is
+  drawn with `UiFlow.Fields`: as many columns as the pane holds (a column per 370 px),
+  sharing the width evenly, the wide fields growing with their column; its box is as
+  wide as the pane. Two short toolbars share a line where both fit (`UiFlow.Toolbars`,
+  from 700 px), the first at the left, the second at the right. Never a narrow box
+  with an empty half of the pane beside it. `UiColumns.ResultWidth` is the pane's
+  width while it is drawn.
 - Panes are divided by a bar the user drags (`UiSplit`), never by a fixed gap or a
   thin line: the bar is darker than the panes and has a grip of dots in its middle, so
   it is seen before the pointer finds it; it lights up under the pointer (which turns
