@@ -103,11 +103,26 @@ namespace SashaRX.UnityMeshLab.Tests
             var eyes = new[] { Vector3.zero, new Vector3(5, 0, 0), new Vector3(500, 0, 0), new Vector3(2, 0, 0) };
             var bounds = new Bounds(Vector3.zero, Vector3.one);
 
-            var both = VisibilityAnalysis.SeenFrom(new HashSet<int> { 3 }, true, new[] { 2, 1, 3 }, eyes, bounds, 100f);
-            var raysOnly = VisibilityAnalysis.SeenFrom(new HashSet<int> { 3 }, false, new[] { 1 }, eyes, bounds, 100f);
+            var both = VisibilityAnalysis.SeenFrom(new HashSet<int> { 3 }, true, new[] { 2, 1, 3 }, eyes, bounds, 100f, null);
+            var raysOnly = VisibilityAnalysis.SeenFrom(new HashSet<int> { 3 }, false, new[] { 1 }, eyes, bounds, 100f, null);
 
             CollectionAssert.AreEqual(new[] { 1, 3 }, both);
             CollectionAssert.AreEqual(new[] { 3 }, raysOnly);
+        }
+
+        [Test]
+        public void ViewsBehindAPanelDoNotSeeItUnlessBackFacesCount()
+        {
+            // A panel facing -z; a view in front of it and one behind showed it (the views draw back faces).
+            var eyes = new[] { new Vector3(0, 0, -5), new Vector3(0, 0, 5) };
+            var bounds = new Bounds(Vector3.zero, new Vector3(1, 1, .01f));
+            var fronts = (new[] { Vector3.zero }, new[] { Vector3.back });
+
+            var frontOnly = VisibilityAnalysis.SeenFrom(new HashSet<int>(), true, new[] { 0, 1 }, eyes, bounds, 100f, fronts);
+            var backsCount = VisibilityAnalysis.SeenFrom(new HashSet<int>(), true, new[] { 0, 1 }, eyes, bounds, 100f, null);
+
+            CollectionAssert.AreEqual(new[] { 0 }, frontOnly);
+            CollectionAssert.AreEqual(new[] { 0, 1 }, backsCount);
         }
 
         [Test]

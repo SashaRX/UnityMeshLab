@@ -166,7 +166,11 @@ namespace SashaRX.UnityMeshLab
             if (result.seen == 0 && shown && Sliver(target, scene.vertices, eyes, shownFrom, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest, from))
                 result.state = VisibilityState.MostlyHidden;
             if (result.state != VisibilityState.Hidden)
-                result.seenFrom = SeenFrom(from, shown, shownFrom, eyes, target.bounds, maxDistance);
+            {
+                (Vector3[] points, Vector3[] normals)? fronts = null;
+                if (!settings.backFaces) fronts = (points, normals);
+                result.seenFrom = SeenFrom(from, shown, shownFrom, eyes, target.bounds, maxDistance, fronts);
+            }
             Interlocked.Add(ref progress.rays, rays);
             if (nearest < float.MaxValue) result.nearestSeen = nearest;
             if (unshown && result.seen == 0) Interlocked.Increment(ref progress.byRender);
@@ -174,17 +178,28 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The eyes that saw an object: those its lines of sight reached, and, when shown, those whose rendered views showed it
-        // (shownFrom) within the view distance of its bounds, in ascending order.
-        internal static int[] SeenFrom(HashSet<int> reached, bool shown, int[] shownFrom, Vector3[] eyes, Bounds bounds, float maxDistance)
+        // (shownFrom) within the view distance of its bounds, in ascending order. The views draw back faces too: unless back
+        // faces count (fronts given), a view's eye counts only in front of one of the object's points (a panel's eyes behind
+        // it do not).
+        internal static int[] SeenFrom(HashSet<int> reached, bool shown, int[] shownFrom, Vector3[] eyes, Bounds bounds, float maxDistance,
+            (Vector3[] points, Vector3[] normals)? fronts)
         {
             var all = new HashSet<int>(reached);
             if (shown && shownFrom != null)
                 foreach (int e in shownFrom)
-                    if (Mathf.Sqrt(bounds.SqrDistance(eyes[e])) <= maxDistance) all.Add(e);
+                    if (Mathf.Sqrt(bounds.SqrDistance(eyes[e])) <= maxDistance && (fronts == null || InFront(eyes[e], fronts.Value)))
+                        all.Add(e);
             var sorted = new int[all.Count];
             all.CopyTo(sorted);
             Array.Sort(sorted);
             return sorted;
+        }
+
+        static bool InFront(Vector3 eye, (Vector3[] points, Vector3[] normals) fronts)
+        {
+            for (int i = 0; i < fronts.points.Length; i++)
+                if (Vector3.Dot(fronts.normals[i], eye - fronts.points[i]) > 0f) return true;
+            return false;
         }
 
         // Faces of an object a view showed that are tried for a sliver, the nearest to the eyes that showed it first.
