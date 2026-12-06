@@ -17,6 +17,8 @@ stays as it is; new interface code is written through the layer from the start.
 | `UiSection` | Groups: `Draw` (a titled box), `Fold` (the header says what is inside while closed), `Tuning` ("(changed)" and Defaults), `Debug` (only with Show Debug UI on) |
 | `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), or a message that asks for action (`Message`) |
 | `UiEmptyState` | What a tab shows with nothing to work on: what is missing, how to get it, a button when one click can |
+| `UiJob` | A long operation that never holds the editor: stages `InSlices` (main thread, a few steps a frame), `OnWorker` (a worker thread), `AtOnce` (one main-thread call), progress and Cancel in the strip |
+| `MeshLabTab` (`Editor/Framework/`) | The base of a tab: `IUvTool` with nothing to implement but the identity, the context, `Repaint`, `Later`, the window preferences, `Run(job)` and the busy gate the hub reads |
 
 Never in a tab: a `new Color(...)` for a button or a status, `GUI.backgroundColor`,
 a numeric `GUILayout.Height` / `GUILayout.Width` for a button or a field, a private
@@ -107,16 +109,23 @@ The window never freezes the editor.
 - Drawing only draws. No scan of the scene, the selection or the asset database in
   `OnGUI`: read on an event (selection changed, hierarchy changed, a button) and keep
   the answer.
-- Work longer than about 100 ms is a job: Unity objects are read on the main thread
-  in slices of at most 16 ms a frame, the calculation runs on a worker over plain
-  arrays, the result is applied on the main thread.
+- Work longer than about 100 ms is a `UiJob`: Unity objects are read on the main
+  thread in short steps, as many as fit 16 ms of a frame (`InSlices`: the budget is
+  checked between steps, so a step is one mesh or one object, never a loop over all
+  of them), the calculation runs on a
+  worker over plain arrays (`OnWorker`), the result is applied on the main thread,
+  in slices again when it is many objects.
 - Progress goes to the shared strip at the bottom of the window (`UvProgress`) with
   Cancel; Esc cancels. No modal progress dialog.
 - While a job runs only the controls that touch its data are off; the rest of the
-  window, the Scene view and the other tabs keep working.
+  window, the Scene view and the other tabs keep working. One job runs at a time: a
+  button that would start another is off and says which job it waits for
+  (`UiJob.BusyReason`).
+- A script reload waits for the job; a cancelled or failed job writes nothing after
+  the stage it stopped in.
 - A call Unity only allows on the main thread and that cannot be sliced (an asset
-  import, an FBX write) says so before it starts: its button's tooltip, and the
-  strip while it runs.
+  import, an FBX write) is an `AtOnce` stage and says so before it starts: its
+  button's tooltip, and the strip while it runs.
 
 ## Keys and mouse
 
