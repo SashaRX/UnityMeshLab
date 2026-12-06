@@ -25,7 +25,7 @@ A scene is read by its **Scene Rules** (the button next to Calculate, or
 | Glass words | `glass` | A material with one of these in its name is glass |
 | Transparent is glass | on | A transparent material is glass too |
 | Ignored namespaces | `MagicLightProbes` | Objects carrying components of these namespaces are skipped |
-| Probe at centre | none | An object carrying a component of one of these types (class name, or with its namespace) gets a probe at the centre of its moving renderers (below) |
+| Probe at centre | none | An object carrying a component of one of these types (class name, or with its namespace) gets a probe at the centre of its moving renderers, or two at the sides of a leaf in the bake (below) |
 | Reference root | `Probs` | Hand-placed probes under an object of this name are compared with the result |
 | Player layer | 3 | Colliders that collide with this layer stop the player |
 
@@ -60,6 +60,20 @@ it; one wider than 6 m holds many objects and gets none. One in a room's box is
 the room's calculation's; one outside every room is Open Space's, fixed as the
 rooms' probes are and outside its probe budget. Probes closer than the minimum
 spacing are one.
+
+A leaf that takes part in the bake (Contribute GI with Receive GI from the
+probes, casting shadows: the door leaves of Level_Plan) shades a probe inside it,
+and the bake darkens the probe at its centre. Such a leaf gets two probes
+instead, one at each side, at the height of its middle, as it stands in the
+scene. A leaf on a hinge (a transform of it at an edge of the leaf) gets them at
+the middle of the quarter it sweeps opening to that side: 4/3π of its width from
+the hinge along the closed leaf and off it (0.38 m for a 0.9 m leaf), where its
+renderer's centre is while it opens. A leaf with no hinge (it slides) gets them
+straight off its middle, half its width off, at most 0.6 m. Either is at least
+0.15 m off its face. A side in a collider comes in towards the leaf by 0.1 m at a
+time and is left out if it stays in one. The object's other renderers (a pane in
+the leaf) get no centre when it falls in the leaf; a leaf out of the bake keeps
+its probe at the centre.
 
 **Calculate** is for enclosed rooms. A room open to the outside is reported as
 not enclosed (see below) and gets fewer useful probes. The ground outside the
@@ -304,7 +318,7 @@ Probes are shown in the Scene view, coloured by role:
 | Blue | Over and by furniture |
 | White | Added by the checks (coverage, isolation) |
 | Magenta | Placed by hand |
-| Cyan | At the centre of a moving object (Probe at Centre) |
+| Cyan | At the centre of a moving object, or at a side of its leaf in the bake (Probe at Centre) |
 
 Click a probe to read why it is there and how it was checked. **Links** draws the
 lines between the probes Unity blends light between, as a `LightProbeGroup` shows

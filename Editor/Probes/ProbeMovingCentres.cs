@@ -1,20 +1,27 @@
 using System.Collections.Generic;
 using System.Linq;
+using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
-    // A moving object's probe: the centre of its renderers that are not baked into the lightmaps.
+    // A moving object's probe: the centre of its renderers that are not baked into the lightmaps, or a side of a leaf of it
+    // that takes part in the bake.
     internal struct ProbeMovingCentre
     {
         public Vector3 position;
         public string name;
+        // A side of a leaf that takes part in the bake (ProbeMovingCentres.Sides), not a centre.
+        public bool side;
     }
 
-    // The moving objects of a scene (ProbeSceneRules.centreComponents: a network door, a breakable pane) and the probe each
-    // gets at its centre. Their renderers take their light from the probes, and the probe at the centre is the light the
-    // object is in wherever it turns or breaks. Read on the main thread.
+    // The moving objects of a scene (ProbeSceneRules.centreComponents: a network door, a breakable pane) and the probes each
+    // gets. Their renderers take their light from the probes, and the probe at the centre is the light the object is in
+    // wherever it turns or breaks. A leaf that takes part in the bake (Contribute GI, Receive GI from the probes, casting
+    // shadows: a door's leaf on Level_Plan) shades a probe inside it, so a leaf gets two probes instead, one at each of its
+    // sides, where the leaf is while it opens. Read on the main thread.
     internal static class ProbeMovingCentres
     {
         // Wider than this the object is a holder of many (a level's network root with its leftovers), not one object.
@@ -22,10 +29,24 @@ namespace SashaRX.UnityMeshLab
         // A flat object (a mark on the floor) gets its probe this high over it, not in the floor.
         public const float FlatHeight = .1f;
         public const float FlatLift = .5f;
+        // A side's probe is at least this far off the leaf's face, out of the shade the leaf casts in the bake.
+        public const float SideGap = .15f;
+        // A leaf with no hinge (it slides, or turns about its middle): its sides this far off its middle at most.
+        public const float MaxSide = .6f;
+        // A hinged leaf opening to one side sweeps a quarter of a disc as wide as the leaf; the middle of that quarter is this
+        // share of the leaf's width from the hinge along the closed leaf and off it: 4 / 3π.
+        public static readonly float SweepMiddle = 4f / (3f * Mathf.PI);
+        // A transform of a leaf is its hinge when it stands at an edge of the leaf: within this share of the leaf's width of
+        // the edge, and within this of the leaf's plane.
+        public const float HingeEdge = .15f;
+        public const float HingePlane = .25f;
+        // Pulled in towards the leaf by this much while a side is in a collider.
+        private const float SideStep = .1f;
 
-        // Each moving object's probe, the objects of one place as one probe (closer than spacing). An object counts its own
+        // Each moving object's probes, the probes of one place as one (closer than spacing). An object counts its own
         // renderers, not those of a moving object under it (a pane in a door gets its own). Left out as the scene's capture
-        // leaves them: probe tooling, the hand-placed probes' root, an Exclude area's objects. skipped: why an object got none.
+        // leaves them: probe tooling, the hand-placed probes' root, an Exclude area's objects. skipped: why an object got none,
+        // or fewer.
         public static List<ProbeMovingCentre> Find(Scene scene, ProbeSceneRules rules, float spacing, List<string> skipped = null)
         {
             var centres = new List<ProbeMovingCentre>();
@@ -41,15 +62,8 @@ namespace SashaRX.UnityMeshLab
                         return current;
                 return null;
             }
-            var boxes = new Dictionary<Transform, Bounds>();
-            foreach (var renderer in all.SelectMany(transform => transform.GetComponents<Renderer>()))
+            void Grow(Dictionary<Transform, Bounds> boxes, Transform owner, Bounds bounds)
             {
-                if (!renderer.enabled || !ProbeRun.UsesSpatialProbes(renderer.lightProbeUsage) || ProbeRun.Baked(renderer))
-                    continue;
-                var owner = OwnerOf(renderer.transform);
-                if (owner == null)
-                    continue;
-                var bounds = renderer.bounds;
                 if (boxes.TryGetValue(owner, out var box))
                 {
                     box.Encapsulate(bounds);
@@ -57,36 +71,224 @@ namespace SashaRX.UnityMeshLab
                 }
                 boxes[owner] = bounds;
             }
+            var whole = new Dictionary<Transform, Bounds>();
+            var free = new Dictionary<Transform, Bounds>();
+            var inBake = new Dictionary<Transform, List<Renderer>>();
+            foreach (var renderer in all.SelectMany(transform => transform.GetComponents<Renderer>()))
+            {
+                if (!renderer.enabled || !ProbeRun.UsesSpatialProbes(renderer.lightProbeUsage) || ProbeRun.Baked(renderer))
+                    continue;
+                var owner = OwnerOf(renderer.transform);
+                if (owner == null)
+                    continue;
+                Grow(whole, owner, renderer.bounds);
+                if (ShadesInTheBake(renderer))
+                {
+                    if (!inBake.TryGetValue(owner, out var leaves))
+                        inBake[owner] = leaves = new List<Renderer>();
+                    leaves.Add(renderer);
+                }
+                else
+                    Grow(free, owner, renderer.bounds);
+            }
+            var solid = inBake.Count > 0 ? ProbeRun.ColliderTest(scene) : null;
             var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), spacing);
-            foreach (var owner in all.Where(boxes.ContainsKey))
+            void Add(Vector3 position, string name, bool side)
+            {
+                if (rules.Areas != null && rules.Areas.InExcludedBox(position) || kept.Near(position))
+                    return;
+                kept.Add(position);
+                centres.Add(new ProbeMovingCentre { position = position, name = name, side = side });
+            }
+            foreach (var owner in all.Where(whole.ContainsKey))
             {
                 if (reference != null && owner.IsChildOf(reference) || rules.IsIgnored(owner))
                     continue;
-                var box = boxes[owner];
+                var box = whole[owner];
                 float size = Mathf.Max(box.size.x, box.size.y, box.size.z);
                 if (size > MaxSize)
                 {
                     skipped?.Add($"{owner.name}: {size:0.#} m across, more than one object");
                     continue;
                 }
-                var position = box.center;
-                if (box.size.y < FlatHeight)
-                    position.y = box.max.y + FlatLift;
-                if (rules.Areas != null && rules.Areas.InExcludedBox(position))
+                var leaves = inBake.TryGetValue(owner, out var shading) ? Leaves(owner, shading) : new List<Leaf>();
+                foreach (var leaf in leaves)
+                {
+                    int sides = 0;
+                    foreach (var position in Sides(leaf, solid))
+                    {
+                        Add(position, owner.name, true);
+                        sides++;
+                    }
+                    if (sides < 2)
+                        skipped?.Add($"{owner.name}: {2 - sides} of a leaf's sides in a collider however near the leaf");
+                }
+                if (!free.TryGetValue(owner, out var rest))
                     continue;
-                if (kept.Near(position))
+                var centre = rest.center;
+                if (rest.size.y < FlatHeight)
+                    centre.y = rest.max.y + FlatLift;
+                if (leaves.Any(leaf => leaf.Holds(centre, SideGap)))
+                {
+                    skipped?.Add($"{owner.name}: the centre of its other renderers is in a leaf that takes part in the bake; the leaf's sides have its probes");
                     continue;
-                kept.Add(position);
-                centres.Add(new ProbeMovingCentre { position = position, name = owner.name });
+                }
+                Add(centre, owner.name, false);
             }
             return centres;
+        }
+
+        // Whether a renderer lit by the probes shades them in the bake: it contributes to the global illumination and casts
+        // shadows (one that casts none blocks no light).
+        internal static bool ShadesInTheBake(Renderer renderer) =>
+            GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI)
+            && renderer.shadowCastingMode != ShadowCastingMode.Off;
+
+        // A leaf as it stands in the scene, the pose it is baked in: its box along its width (along), height (up) and
+        // thickness (across), and the hinge it turns on, if it has one.
+        internal struct Leaf
+        {
+            public Vector3 centre, along, up, across, hinge;
+            public float width, height, thickness;
+            public bool hinged;
+
+            public bool Holds(Vector3 point, float margin)
+            {
+                var offset = point - centre;
+                return Mathf.Abs(Vector3.Dot(offset, along)) <= width * .5f + margin && Mathf.Abs(Vector3.Dot(offset, up)) <= height * .5f + margin
+                    && Mathf.Abs(Vector3.Dot(offset, across)) <= thickness * .5f + margin;
+            }
+        }
+
+        // The leaves of a moving object among its renderers that take part in the bake: those that turn on one hinge (the
+        // LODs of a leaf, its parts) as one leaf, those with none as one leaf about the biggest one's axes.
+        internal static List<Leaf> Leaves(Transform owner, List<Renderer> renderers)
+        {
+            var groups = new List<(Transform frame, Vector3 hinge, bool hinged, List<Renderer> renderers)>();
+            foreach (var renderer in renderers)
+            {
+                var hinge = HingeOf(renderer, owner);
+                var frame = hinge ?? renderers.OrderByDescending(other => other.bounds.size.sqrMagnitude).First().transform;
+                var at = hinge != null ? hinge.position : Vector3.zero;
+                int index = groups.FindIndex(group => group.hinged == (hinge != null) && (!group.hinged || (group.hinge - at).sqrMagnitude < .05f * .05f));
+                if (index < 0)
+                    groups.Add((frame, at, hinge != null, new List<Renderer> { renderer }));
+                else
+                    groups[index].renderers.Add(renderer);
+            }
+            var leaves = new List<Leaf>();
+            foreach (var group in groups)
+            {
+                var (along, up, across) = Axes(group.frame, group.renderers[0]);
+                var origin = group.hinged ? group.hinge : group.frame.position;
+                Vector3 min = Vector3.positiveInfinity, max = Vector3.negativeInfinity;
+                foreach (var corner in group.renderers.SelectMany(Corners))
+                {
+                    var offset = corner - origin;
+                    var local = new Vector3(Vector3.Dot(offset, along), Vector3.Dot(offset, up), Vector3.Dot(offset, across));
+                    min = Vector3.Min(min, local);
+                    max = Vector3.Max(max, local);
+                }
+                var middle = (min + max) * .5f;
+                leaves.Add(new Leaf
+                {
+                    centre = origin + along * middle.x + up * middle.y + across * middle.z,
+                    along = along, up = up, across = across, hinge = group.hinge, hinged = group.hinged,
+                    width = max.x - min.x, height = max.y - min.y, thickness = max.z - min.z,
+                });
+            }
+            return leaves;
+        }
+
+        // The probes at a leaf's two sides, at the height of its middle: of a hinged leaf the middle of the quarter it sweeps
+        // opening to that side (where its renderer's centre is while it opens), of one with no hinge off its middle across
+        // it; at least SideGap off its face. A side in a collider is pulled in towards the leaf, and left out if it stays in one.
+        internal static IEnumerable<Vector3> Sides(Leaf leaf, System.Func<Vector3, bool> solid)
+        {
+            var start = leaf.centre;
+            float off = Mathf.Max(Mathf.Min(leaf.width * .5f, MaxSide), leaf.thickness * .5f + SideGap);
+            if (leaf.hinged)
+            {
+                float fromHinge = Vector3.Dot(leaf.centre - leaf.hinge, leaf.along);
+                start += leaf.along * (Mathf.Sign(fromHinge) * SweepMiddle * leaf.width - fromHinge);
+                off = Mathf.Max(SweepMiddle * leaf.width, leaf.thickness * .5f + SideGap);
+            }
+            float least = leaf.thickness * .5f + SideGap;
+            foreach (float side in new[] { -1f, 1f })
+                for (float distance = off; distance >= least - 1e-4f; distance -= SideStep)
+                {
+                    var position = start + leaf.across * (side * Mathf.Max(distance, least));
+                    if (solid != null && solid(position))
+                        continue;
+                    yield return position;
+                    break;
+                }
+        }
+
+        // The transform a leaf turns on: the first of the renderer's and its parents' up to the object that stands at an edge
+        // of the renderer's box along its width, by the box's plane. None: the leaf slides, or turns about its middle.
+        private static Transform HingeOf(Renderer renderer, Transform owner)
+        {
+            for (var current = renderer.transform; current != null; current = current.parent)
+            {
+                var (along, up, across) = Axes(current, renderer);
+                float lo = float.PositiveInfinity, hi = float.NegativeInfinity, near = float.PositiveInfinity, far = float.NegativeInfinity;
+                foreach (var corner in Corners(renderer))
+                {
+                    var offset = corner - current.position;
+                    lo = Mathf.Min(lo, Vector3.Dot(offset, along));
+                    hi = Mathf.Max(hi, Vector3.Dot(offset, along));
+                    near = Mathf.Min(near, Vector3.Dot(offset, across));
+                    far = Mathf.Max(far, Vector3.Dot(offset, across));
+                }
+                float width = hi - lo;
+                bool atEdge = Mathf.Abs(lo) <= HingeEdge * width || Mathf.Abs(hi) <= HingeEdge * width;
+                if (width > 0f && atEdge && near <= HingePlane && far >= -HingePlane)
+                    return current;
+                if (current == owner)
+                    break;
+            }
+            return null;
+        }
+
+        // A frame's axes for a renderer: across its thinnest side, up the one nearest the world's up of the other two, along
+        // the last.
+        private static (Vector3 along, Vector3 up, Vector3 across) Axes(Transform frame, Renderer renderer)
+        {
+            var axes = new[] { frame.right, frame.up, frame.forward };
+            var extents = new float[3];
+            foreach (var corner in Corners(renderer))
+                for (int axis = 0; axis < 3; axis++)
+                    extents[axis] = Mathf.Max(extents[axis], Mathf.Abs(Vector3.Dot(corner - renderer.bounds.center, axes[axis])));
+            int thin = extents[0] <= extents[1] && extents[0] <= extents[2] ? 0 : extents[1] <= extents[2] ? 1 : 2;
+            int a = (thin + 1) % 3, b = (thin + 2) % 3;
+            int vertical = Mathf.Abs(Vector3.Dot(axes[a], Vector3.up)) >= Mathf.Abs(Vector3.Dot(axes[b], Vector3.up)) ? a : b;
+            int width = vertical == a ? b : a;
+            var up = axes[vertical];
+            if (Vector3.Dot(up, Vector3.up) < 0f)
+                up = -up;
+            return (axes[width], up, axes[thin]);
+        }
+
+        // The corners of a renderer's own box in the world.
+        private static IEnumerable<Vector3> Corners(Renderer renderer)
+        {
+            var local = renderer.localBounds;
+            var matrix = renderer.transform.localToWorldMatrix;
+            for (int i = 0; i < 8; i++)
+            {
+                var sign = new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1);
+                yield return matrix.MultiplyPoint3x4(local.center + Vector3.Scale(local.extents, sign));
+            }
         }
 
         // The probe of a moving object as a result's candidate: kept whatever the checks and the optimisation say.
         public static ProbeCandidate Candidate(ProbeMovingCentre centre, string zone) => new ProbeCandidate
         {
             position = centre.position, found = centre.position, zone = zone, purpose = ProbeCandidatePurpose.MovingCentre,
-            status = ProbeCandidateStatus.Accepted, reason = $"The centre of {centre.name}, a moving object lit by the probes",
+            status = ProbeCandidateStatus.Accepted, reason = centre.side
+                ? $"A side of a leaf of {centre.name}, a moving object lit by the probes: the leaf takes part in the bake and shades a probe inside it"
+                : $"The centre of {centre.name}, a moving object lit by the probes",
         };
     }
 }

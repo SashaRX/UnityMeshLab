@@ -66,6 +66,58 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ALeafInTheBakeGetsAProbeAtEachSideWhereItOpensNotAtItsCentre()
+        {
+            // A door 1 m wide, 2 m high, 5 cm thick on a hinge at its edge, lit by the probes and in the bake, a pane in it that
+            // is not: a probe at the centre would be in the leaf's shade in the bake.
+            var door = Marked("HingedDoor_Test", null);
+            var hinge = Hinge(door, new Vector3(-.5f, 0f, 0f));
+            InTheBake(Cube("Leaf", hinge, new Vector3(0f, 1f, 0f), new Vector3(1f, 2f, .05f)));
+            Cube("Pane", hinge, new Vector3(0f, 1.5f, 0f), new Vector3(.4f, .4f, .01f));
+            // A leaf that slides: no hinge, its sides straight off its middle.
+            var sliding = Marked("SlidingDoor_Test", null);
+            InTheBake(Cube("Slab", sliding, new Vector3(20f, 1f, 0f), new Vector3(2f, 2f, .1f)));
+            // A hinged leaf with a wall on one side: that side comes in towards the leaf, out of the wall.
+            var walled = Marked("WalledDoor_Test", null);
+            InTheBake(Cube("Leaf", Hinge(walled, new Vector3(39.5f, 0f, 0f)), new Vector3(40f, 1f, 0f), new Vector3(1f, 2f, .05f)));
+            Cube("Wall_Test", null, new Vector3(40f, 1f, .45f), new Vector3(3f, 3f, .3f));
+
+            var rules = new ProbeSceneRules { centreComponents = new List<string> { nameof(AudioSource) } };
+            var skipped = new List<string>();
+            var centres = ProbeMovingCentres.Find(SceneManager.GetActiveScene(), rules, .35f, skipped)
+                .Where(centre => (centre.position - Origin).magnitude < 100f).ToList();
+
+            float sweep = ProbeMovingCentres.SweepMiddle;
+            void Sides(string name, params Vector3[] expected)
+            {
+                var found = centres.Where(centre => centre.name == name).ToList();
+                Assert.IsTrue(found.All(centre => centre.side), name);
+                Assert.AreEqual(expected.Length, found.Count, $"{name}: {string.Join(", ", found.Select(centre => centre.position - Origin))}");
+                foreach (var at in expected)
+                    Assert.IsTrue(found.Any(centre => (centre.position - Origin - at).magnitude < 1e-3f),
+                        $"{name}: no probe at {at}, found {string.Join(", ", found.Select(centre => centre.position - Origin))}");
+            }
+            // The middle of the quarter the leaf sweeps to each side, at the height of its middle; nothing at its centre.
+            Sides("HingedDoor_Test", new Vector3(-.5f + sweep, 1f, -sweep), new Vector3(-.5f + sweep, 1f, sweep));
+            Assert.IsTrue(skipped.Any(why => why.StartsWith("HingedDoor_Test: the centre of its other renderers is in a leaf")), string.Join("; ", skipped));
+            Sides("SlidingDoor_Test", new Vector3(20f, 1f, -ProbeMovingCentres.MaxSide), new Vector3(20f, 1f, ProbeMovingCentres.MaxSide));
+            // The wall's face is .3 m off: the side steps in by .1 m till it is out of it.
+            Sides("WalledDoor_Test", new Vector3(39.5f + sweep, 1f, -sweep), new Vector3(39.5f + sweep, 1f, sweep - .2f));
+
+            var side = ProbeMovingCentres.Candidate(centres.First(centre => centre.side), null);
+            Assert.AreEqual(ProbeCandidatePurpose.MovingCentre, side.purpose);
+            StringAssert.StartsWith("A side of a leaf of", side.reason);
+
+            // Out of the bake the same leaf keeps its one probe at the centre.
+            var loose = Marked("LooseDoor_Test", null);
+            Cube("Leaf", Hinge(loose, new Vector3(59.5f, 0f, 0f)), new Vector3(60f, 1f, 0f), new Vector3(1f, 2f, .05f));
+            var looseCentres = ProbeMovingCentres.Find(SceneManager.GetActiveScene(), rules, .35f).Where(centre => centre.name == "LooseDoor_Test").ToList();
+            Assert.AreEqual(1, looseCentres.Count);
+            Assert.IsFalse(looseCentres[0].side);
+            Assert.AreEqual(0f, (looseCentres[0].position - (Origin + new Vector3(60f, 1f, 0f))).magnitude, 1e-3f);
+        }
+
+        [Test]
         public void TheOpenSpacesMovingCentresAreReplacedByItsNextResultAndTheRoomsStay()
         {
             var draft = Track(ProbeDraft.Create(SceneManager.GetActiveScene().path));
@@ -91,6 +143,21 @@ namespace SashaRX.UnityMeshLab.Tests
             gameObject.transform.SetParent(parent, false);
             gameObject.AddComponent<AudioSource>();
             return gameObject.transform;
+        }
+
+        private static Transform Hinge(Transform parent, Vector3 at)
+        {
+            var hinge = new GameObject("Hinge").transform;
+            hinge.SetParent(parent, false);
+            hinge.position = Origin + at;
+            return hinge;
+        }
+
+        // Lit by the probes and in the bake: Contribute GI, Receive GI from the probes.
+        private static void InTheBake(Transform leaf)
+        {
+            GameObjectUtility.SetStaticEditorFlags(leaf.gameObject, StaticEditorFlags.ContributeGI);
+            leaf.GetComponent<MeshRenderer>().receiveGI = ReceiveGI.LightProbes;
         }
 
         private Transform Cube(string name, Transform parent, Vector3 at, Vector3 size)
