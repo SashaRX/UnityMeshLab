@@ -87,8 +87,6 @@ namespace SashaRX.UnityMeshLab
         // A list's search box: this wide where there is room, never under its minimum.
         internal const float SearchWidth = 220f;
         internal const float SearchMinWidth = 100f;
-        // A list shows at least this many rows, also where it has no window height of its own to fill.
-        internal const int ListMinRows = 8;
 
         // ── Roles ──
         static readonly Color PrimaryColor = new Color(.35f, .75f, 1f);

@@ -43,8 +43,9 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static void Rows<T>(ref Vector2 scroll, ref float viewHeight, IReadOnlyList<T> rows, Action<T> row)
         {
-            scroll = EditorGUILayout.BeginScrollView(scroll, GUILayout.ExpandHeight(true),
-                GUILayout.MinHeight(UiTheme.ListMinRows * UiTheme.RowHeight));
+            // Up and down only: a row is made to fit the list's width, its name clipped before its numbers and buttons.
+            scroll = EditorGUILayout.BeginScrollView(scroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUI.skin.scrollView,
+                GUILayout.ExpandHeight(true));
             InView(scroll.y, viewHeight, rows.Count, out int first, out int last);
             GUILayout.Space(first * UiTheme.RowHeight);
             for (int i = first; i < last; i++) row(rows[i]);

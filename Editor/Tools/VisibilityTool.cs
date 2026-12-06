@@ -21,7 +21,8 @@ namespace SashaRX.UnityMeshLab
         const string Section = "Visibility";
         const int SceneBoxLimit = 4000;
         // The list's columns: the state in words, the share seen, the triangles, the row's two buttons.
-        const float StateColumn = 110f, ShareColumn = 50f, CountColumn = 60f, RowActionsColumn = 2f * UiTheme.RowButtonWidth + 10f;
+        // Narrow enough for a row to fit the pane beside the settings in an 800 px window.
+        const float StateColumn = 104f, ShareColumn = 40f, CountColumn = 52f, RowActionsColumn = 2f * UiTheme.RowButtonWidth + 8f;
 
         [Serializable]
         sealed class State
@@ -785,7 +786,7 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Text(VisibilityPalette.Ui(r.state), StateWords(r), StateColumn);
                 bool off = !AnyRendererOn(r.target);
                 var content = new GUIContent(go == null ? "(destroyed)" : (off ? "(off) " : "") + r.target.name, r.target.path);
-                if (GUILayout.Button(content, EditorStyles.label, GUILayout.MinWidth(UiTheme.RowLabelWidth), GUILayout.ExpandWidth(true)) && go != null)
+                if (GUILayout.Button(content, EditorStyles.label, GUILayout.MinWidth(UiTheme.NumberWidth), GUILayout.ExpandWidth(true)) && go != null)
                 {
                     picked = r;
                     Selection.activeGameObject = go;
