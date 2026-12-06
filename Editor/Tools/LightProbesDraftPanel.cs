@@ -202,13 +202,13 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.Label($"Selected: {draftSelection.Count}", GUILayout.ExpandWidth(false));
-                if (UiActions.Row("Delete", "Remove the selected probes; their places stay empty at the next Take Result", UiTheme.RowLabelWidth))
+                if (UiActions.Row("Delete", "Remove the selected probes; their places stay empty at the next Take Result", UiTheme.RowWideButtonWidth))
                     DeleteSelection();
                 if (UiActions.Row("Pin / Unpin", "A pinned probe survives a recalculation", UiTheme.RowLabelWidth))
                     PinSelection();
-                if (UiActions.Row("Show", "Frame the selected probes in the Scene view", UiTheme.RowLabelWidth))
+                if (UiActions.Row("Show", "Frame the selected probes in the Scene view", UiTheme.RowButtonWidth))
                     FrameAll(draftSelection.Select(index => draft.probes[index].position));
-                if (UiActions.Row("Deselect", "Clear the selection", UiTheme.RowLabelWidth))
+                if (UiActions.Row("Deselect", "Clear the selection", UiTheme.RowWideButtonWidth))
                 {
                     draftSelection.Clear();
                     SceneView.RepaintAll();

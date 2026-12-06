@@ -52,6 +52,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A button in a list or table row.</summary>
         internal const float RowButtonHeight = 18f;
         internal const float RowButtonWidth = 50f;
+        /// <summary>A row button whose word does not fit the short one (Delete, Deselect).</summary>
+        internal const float RowWideButtonWidth = 70f;
         internal const int PrimaryFontSize = 13;
 
         // ── Lists ──
