@@ -563,6 +563,74 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(UvArea(uv, QuadTriangles), Is.EqualTo((double)scale * scale).Within(1e-3).Percent);
         }
 
+        // A strip of four 1 m quads, rows of two vertices; UV0 healthy over its first two quads and
+        // collapsed onto a line over the last two (Univer_Interior_Core: collapsed pieces sewn to a
+        // piece with UV area). Too much of it has UV area to be taken for collapsed.
+        static void HalfCollapsedStrip(Func<int, int, Vector3> position, out Vector3[] positions, out int[] triangles, out Vector2[] uv)
+        {
+            positions = new Vector3[10];
+            uv = new Vector2[10];
+            for (int row = 0; row < 5; row++)
+                for (int col = 0; col < 2; col++)
+                {
+                    positions[row * 2 + col] = position(row, col);
+                    uv[row * 2 + col] = new Vector2(col * .1f, Mathf.Min(row, 2) * .1f);
+                }
+            var faces = new List<int>();
+            for (int row = 0; row < 4; row++)
+            {
+                int a = row * 2, b = a + 1, c = a + 3, d = a + 2;
+                faces.AddRange(new[] { a, b, c, a, c, d });
+            }
+            triangles = faces.ToArray();
+        }
+
+        [Test]
+        public void FlatShellWithCollapsedFaces_IsProjectedOntoItsPlane()
+        {
+            HalfCollapsedStrip((row, col) => new Vector3(col, row, .2f * col), out var positions, out var triangles, out var source);
+            var shell = UvShellExtractor.Extract(source, triangles).Single();
+            var uv = Flatten(source);
+            Assert.IsFalse(XatlasRepack.ProjectCollapsedShell(shell, triangles, positions, uv), "half the strip has UV area");
+
+            Assert.IsTrue(XatlasRepack.ProjectFlatShell(shell, triangles, positions, uv));
+            double area3D = 0;
+            for (int t = 0; t < triangles.Length; t += 3)
+                area3D += Vector3.Cross(positions[triangles[t + 1]] - positions[triangles[t]], positions[triangles[t + 2]] - positions[triangles[t]]).magnitude * .5;
+            Assert.That(UvArea(uv, triangles), Is.EqualTo(area3D).Within(1e-3).Percent, "every face takes its own area");
+            var projected = shell.vertexIndices.ToDictionary(v => v, v => ReadUv(uv, v));
+            var quality = TransferCandidateQuality.Measure(shell, triangles, positions, projected);
+            Assert.That(quality.worstAnisotropy, Is.LessThan(1.01), "a flat shell projects without stretch");
+            Assert.AreEqual(0, quality.overlapPairs);
+        }
+
+        [Test]
+        public void ShellWithCollapsedFacesFoldedOverItself_IsNotProjected()
+        {
+            // The collapsed half is folded back over the healthy half 0.3 m above it: a projection
+            // would lay the two halves on each other.
+            HalfCollapsedStrip((row, col) => row <= 2 ? new Vector3(col, row, 0) : new Vector3(col, 2 - (row - 2) * .5f, .3f),
+                out var positions, out var triangles, out var source);
+            var shell = UvShellExtractor.Extract(source, triangles).Single();
+            var uv = Flatten(source);
+            var before = (float[])uv.Clone();
+            Assert.IsFalse(XatlasRepack.ProjectFlatShell(shell, triangles, positions, uv));
+            CollectionAssert.AreEqual(before, uv);
+        }
+
+        [Test]
+        public void ShellWithoutCollapsedFaces_IsNotProjected()
+        {
+            // A chart with UV area on every face keeps its authored shape, however it is stretched.
+            var positions = new[] { Vector3.zero, Vector3.right, new Vector3(1, 1, 0), Vector3.up };
+            var source = new[] { Vector2.zero, new Vector2(.001f, 0), new Vector2(.001f, 1), Vector2.up };
+            var shell = UvShellExtractor.Extract(source, QuadTriangles).Single();
+            var uv = Flatten(source);
+            var before = (float[])uv.Clone();
+            Assert.IsFalse(XatlasRepack.ProjectFlatShell(shell, QuadTriangles, positions, uv));
+            CollectionAssert.AreEqual(before, uv);
+        }
+
         static Vector2 ReadUv(float[] uv, int i) => new Vector2(uv[i * 2], uv[i * 2 + 1]);
 
         static void AssertProjectedDistances(float[] uv, int[] indices, Vector2[] expected, float tolerance)
