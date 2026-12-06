@@ -64,7 +64,10 @@ namespace SashaRX.UnityMeshLab
         internal const float RowGap = 2f;
 
         // ── The settings column of a full-window tab ──
-        internal const float SettingsWidth = 340f;
+        // A label and a field (150 + 180), a section's box and margins around them, and
+        // the column's own scrollbar: SettingsChrome is that surround.
+        internal const float SettingsWidth = 370f;
+        internal const float SettingsChrome = 36f;
         /// <summary>A window narrower than this stacks the settings above the result.</summary>
         internal const float StackBelowWidth = 760f;
 

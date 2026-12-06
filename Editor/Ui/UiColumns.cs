@@ -23,7 +23,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (Stacked(EditorGUIUtility.currentViewWidth))
             {
-                scroll = EditorGUILayout.BeginScrollView(scroll);
+                scroll = BeginColumn(scroll);
                 Settings(settings);
                 UiSection.Gap();
                 result();
@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab
             {
                 using (new EditorGUILayout.VerticalScope(GUILayout.Width(UiTheme.SettingsWidth)))
                 {
-                    scroll = EditorGUILayout.BeginScrollView(scroll);
+                    scroll = BeginColumn(scroll);
                     Settings(settings);
                     EditorGUILayout.EndScrollView();
                 }
@@ -43,6 +43,10 @@ namespace SashaRX.UnityMeshLab
                     result();
             }
         }
+
+        // The column scrolls up and down only: its fields are made to fit its width.
+        static Vector2 BeginColumn(Vector2 scroll) =>
+            EditorGUILayout.BeginScrollView(scroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
 
         // Unity's own fields inside the column take the layer's label width too.
         static void Settings(Action settings)

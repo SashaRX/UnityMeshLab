@@ -164,8 +164,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ARowOfFieldsFitsTheSettingsColumn()
         {
-            Assert.That(UiTheme.LabelWidth + UiTheme.FieldWidth, Is.LessThanOrEqualTo(UiTheme.SettingsWidth), "A label and a slider");
-            Assert.That(UiTheme.RowLabelWidth + 3 * (UiTheme.SmallLabelWidth + UiTheme.SmallNumberWidth), Is.LessThanOrEqualTo(UiTheme.SettingsWidth),
+            float room = UiTheme.SettingsWidth - UiTheme.SettingsChrome;
+            Assert.That(UiTheme.LabelWidth + UiTheme.FieldWidth, Is.LessThanOrEqualTo(room), "A label and a slider, inside a section's box beside the scrollbar");
+            Assert.That(UiTheme.RowLabelWidth + 3 * (UiTheme.SmallLabelWidth + UiTheme.SmallNumberWidth), Is.LessThanOrEqualTo(room),
                 "A row of three short numbers");
             Assert.That(2 * UiTheme.SettingsWidth, Is.LessThanOrEqualTo(UiTheme.StackBelowWidth), "Side by side, the result gets at least the settings' width");
             Assert.That(UiTheme.PrimaryHeight, Is.GreaterThan(UiTheme.ActionHeight));
