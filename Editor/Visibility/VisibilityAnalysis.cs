@@ -433,30 +433,27 @@ namespace SashaRX.UnityMeshLab
         internal static bool Under(Bounds bounds, Vector3[] ground, float margin)
         {
             Vector3 min = bounds.min, max = bounds.max;
-            var above = new List<Vector3>();
+            // The columns of the places over it, so each place under its top is one lookup (a slope under a large object holds
+            // thousands of each).
+            var above = new HashSet<(int, int)>();
             var below = new List<Vector3>();
             foreach (var g in ground)
             {
                 if (g.x < min.x - margin || g.x > max.x + margin || g.z < min.z - margin || g.z > max.z + margin) continue;
-                if (g.y > max.y + AboveGap) above.Add(g);
+                if (g.y > max.y + AboveGap) above.Add(Column(g));
                 else if (g.y < max.y) below.Add(g);
             }
             if (above.Count == 0) return false;
             foreach (var floor in below)
-                if (UpperFloor(floor, above)) return false;
+                if (above.Contains(Column(floor))) return false;
             return true;
         }
 
         // How far over an object's top a place stands to be over it, metres.
         const float AboveGap = .05f;
-        // Places of one grid column (two floors of a building) share x and z exactly; this is room for rounding.
+        // Places of one grid column (two floors of a building) share x and z exactly; a column is keyed to this, metres.
         const float SameColumn = 1e-3f;
 
-        static bool UpperFloor(Vector3 floor, List<Vector3> above)
-        {
-            foreach (var upper in above)
-                if (Mathf.Abs(upper.x - floor.x) < SameColumn && Mathf.Abs(upper.z - floor.z) < SameColumn) return true;
-            return false;
-        }
+        static (int, int) Column(Vector3 place) => (Mathf.RoundToInt(place.x / SameColumn), Mathf.RoundToInt(place.z / SameColumn));
     }
 }
