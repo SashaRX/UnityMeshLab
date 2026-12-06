@@ -343,8 +343,10 @@ namespace SashaRX.UnityMeshLab
 
         static string RaysRanIn(VisibilityProgress p)
         {
-            if (p.burstObjects == 0 && p.burstManaged == 0) return "in C# (no Burst)";
-            return p.burstManaged == 0 ? "in Burst" : $"in Burst ({p.burstManaged} objects fell back to its managed copy)";
+            if (p.rays == 0) return "(no rays)";
+            if (!p.burstOn) return "in C# (no Burst)";
+            if (p.burstObjects == 0) return "in Burst's managed copy (not compiled)";
+            return p.burstManaged == 0 ? "in Burst" : $"in Burst ({p.burstManaged} objects in its managed copy)";
         }
 
         static double Percent(long part, long whole) => whole > 0 ? 100.0 * part / whole : 0.0;

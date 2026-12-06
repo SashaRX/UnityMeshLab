@@ -42,6 +42,8 @@ namespace SashaRX.UnityMeshLab
         // Objects whose lines ran in the Burst kernel, and those where it fell back to its managed copy (an object with no line
         // in reach is in neither).
         public int burstObjects, burstManaged;
+        // Whether the run had the Burst kernel (com.unity.burst in the project, its compilation on).
+        public bool burstOn;
         // Objects no rendered view showed, confirmed hidden by checking every eye in reach.
         public int byRender;
         public float Fraction => total <= 0 ? 0f : Mathf.Clamp01(done / (float)total);
@@ -80,6 +82,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             progress.stage = "Casting rays";
+            progress.burstOn = VisibilityRayAcceleration.Kernel != null;
             progress.done = 0;
             progress.total = scene.targets.Count;
             var results = new VisibilityResult[scene.targets.Count];
@@ -160,7 +163,8 @@ namespace SashaRX.UnityMeshLab
             if (target.seeThrough) shownFrom = null;
             long rays = 0;
             float nearest = float.MaxValue;
-            var from = new Sightings(points.Length) { kernel = VisibilityRayAcceleration.Kernel };
+            // The kernel chosen once for the run (Run), so every object of it runs its lines the same way.
+            var from = new Sightings(points.Length) { kernel = progress.burstOn ? VisibilityRayAcceleration.sees : null };
             result.seen = Cast(points, normals, eyes, shownFrom, centre, radius, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest, from);
             // Both the nearest-eye prefix and the rendered-eye reservoir are incomplete. When neither reaches a sample,
             // continue with the other eyes without casting any of the prefix's rays twice. Positive results keep their

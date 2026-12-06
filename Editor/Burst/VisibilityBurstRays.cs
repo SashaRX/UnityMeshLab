@@ -49,7 +49,7 @@ namespace SashaRX.UnityMeshLab
             in VisibilityRayAcceleration.Query query)
         {
             int depth = bvh.PathNodes;
-            if (depth > MaxDepth) return ManagedAnswer(bvh, eyes, sorted, recent, query);
+            if (depth > MaxDepth) return VisibilityRayAcceleration.ManagedSees(bvh, eyes, sorted, recent, in query);
             var q = query;
             var result = new Result();
             fixed (TriangleBvh.Node* nodes = bvh.Nodes)
@@ -63,27 +63,6 @@ namespace SashaRX.UnityMeshLab
             {
                 eye = result.eye, length = result.length, rays = result.rays, hits = result.hits, native = result.native == 1,
             };
-        }
-
-        // A tree too deep for the kernel's stack: the same lines through the managed walk, reported as not native.
-        static VisibilityRayAcceleration.Answer ManagedAnswer(TriangleBvh bvh, Vector3[] eyes, int[] sorted, int[] recent,
-            VisibilityRayAcceleration.Query query)
-        {
-            var answer = new VisibilityRayAcceleration.Answer { eye = -1 };
-            for (int i = query.start; i < query.start + query.count; i++)
-            {
-                int e = sorted[i];
-                if (!VisibilityLine.Cast(query.point, query.normal, eyes[e], query.maxDistance, query.backFaces, out var start, out var direction,
-                    out float reach, out float length))
-                    continue;
-                answer.rays++;
-                bool blocked = recent != null ? bvh.Occluded(start, direction, reach, recent, ref answer.hits) : bvh.Occluded(start, direction, reach);
-                if (blocked) continue;
-                answer.eye = e;
-                answer.length = length;
-                break;
-            }
-            return answer;
         }
 
         [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard, CompileSynchronously = true)]

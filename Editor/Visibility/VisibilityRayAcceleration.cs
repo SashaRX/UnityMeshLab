@@ -40,6 +40,27 @@ namespace SashaRX.UnityMeshLab
 
         // The kernel to use now, or null for the managed loop.
         internal static SeesFunc Kernel => !off && sees != null && enabled != null && enabled() ? sees : null;
+
+        // The kernel's lines in C#, through TriangleBvh.Occluded: what a kernel answers when it cannot run compiled, and what
+        // tests hold it to. Reported as not native.
+        internal static Answer ManagedSees(TriangleBvh bvh, Vector3[] eyes, int[] sorted, int[] recent, in Query query)
+        {
+            var answer = new Answer { eye = -1 };
+            for (int i = query.start; i < query.start + query.count; i++)
+            {
+                int e = sorted[i];
+                if (!VisibilityLine.Cast(query.point, query.normal, eyes[e], query.maxDistance, query.backFaces, out var start,
+                    out var direction, out float reach, out float length))
+                    continue;
+                answer.rays++;
+                bool blocked = recent != null ? bvh.Occluded(start, direction, reach, recent, ref answer.hits) : bvh.Occluded(start, direction, reach);
+                if (blocked) continue;
+                answer.eye = e;
+                answer.length = length;
+                break;
+            }
+            return answer;
+        }
     }
 
     // The line from a point to an eye as the analysis casts it, managed or in the Burst kernel (a class with no static
@@ -59,7 +80,8 @@ namespace SashaRX.UnityMeshLab
             var toEye = eye - p;
             length = Length(toEye);
             if (length > maxDistance || length < 1e-4f) return false;
-            float facing = Vector3.Dot(n, toEye);
+            // In double, as TriangleBvh.Watertight: Mono and Burst then round the same sum the same way.
+            float facing = (float)((double)n.x * toEye.x + (double)n.y * toEye.y + (double)n.z * toEye.z);
             if (facing <= 0f && !backFaces) return false;
             start = p + (facing >= 0f ? n : -n) * SurfaceOffset;
             var ray = eye - start;
