@@ -8,6 +8,12 @@ using UnityEngine.SceneManagement;
 namespace SashaRX.UnityMeshLab
 {
     // Reads a scene by its ProbeSceneRules without changing it: no temporary objects, colliders or physics queries. Main thread.
+    // The geometry inside the region is past ProbeSceneCapture.MaxTriangles: a smaller region may fit.
+    internal sealed class ProbeSnapshotTooLargeException : InvalidOperationException
+    {
+        public ProbeSnapshotTooLargeException(string message) : base(message) { }
+    }
+
     internal static class ProbeSceneCapture
     {
         public const long MaxTriangles = 8_000_000;
@@ -72,7 +78,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 snapshot.AddInstance(entry.mesh, entry.matrix, entry.sources);
                 if (snapshot.TriangleCount > MaxTriangles)
-                    throw new InvalidOperationException($"Geometry snapshot exceeds {MaxTriangles} triangles. Narrow the region.");
+                    throw new ProbeSnapshotTooLargeException($"Geometry snapshot exceeds {MaxTriangles} triangles. Narrow the region.");
             }
 
             foreach (var pair in objects)
@@ -219,6 +225,7 @@ namespace SashaRX.UnityMeshLab
                     transparent = transparent,
                     moves = moves,
                     castsShadows = castsShadows,
+                    material = submesh < materials.Length ? materials[submesh] : null,
                 };
             }
             return sources;

@@ -222,6 +222,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void EachSourceKeepsTheMaterialItsOwnRendererDrawsWithEvenWhenTwoShareAPath()
+        {
+            var zone = Node("Area_Hall", null);
+            var shell = Node("StaticModules", zone);
+            Box("Twin", shell, new Vector3(0f, 1.5f, 0f), new Vector3(4f, 3f, .2f), _opaque);
+            Box("Twin", shell, new Vector3(0f, 1.5f, 3f), new Vector3(1f, 1f, .02f), _glass);
+
+            var snapshot = ProbeSceneCapture.Capture(zone.gameObject.scene, Region(), new ProbeSceneRules());
+            var twins = snapshot.Sources.Where(source => source.path == "Area_Hall/StaticModules/Twin").ToList();
+
+            Assert.AreEqual(2, twins.Count);
+            CollectionAssert.AreEquivalent(new[] { _opaque, _glass }, twins.Select(source => source.material));
+            Assert.AreSame(_glass, twins.Single(source => source.transparent).material);
+        }
+
+        [Test]
         public void SmallFurnitureBecomesOneBoxWhenAskedFor()
         {
             var zone = Node("Area_Study", null);

@@ -39,6 +39,8 @@ namespace SashaRX.UnityMeshLab
         public bool moves;
         // Its renderer casts shadows (Cast Shadows not Off). With `moves`, whether it is in a baked sun's shadow.
         public bool castsShadows = true;
+        // The material the submesh renders with; null for a submesh past the renderer's materials.
+        public Material material;
     }
 
     // Copy of scene geometry taken on the main thread. Building triangles from it is safe on a worker.

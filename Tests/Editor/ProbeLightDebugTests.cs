@@ -46,6 +46,67 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheGeometryIsReadOverEveryRayTheProbesSend()
+        {
+            var probes = new Bounds(new Vector3(10f, 5f, -20f), new Vector3(80f, 12f, 60f));
+            var toSun = new Vector3(.6f, .3f, -.74f).normalized;
+            var region = ProbeLightDebug.Reach(probes, toSun, ProbeLightDebug.RayLength, ProbeLightDebug.SunLength);
+            var inflated = region;
+            inflated.Expand(.01f);
+            for (int i = 0; i < 8; i++)
+            {
+                var corner = probes.center + Vector3.Scale(probes.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
+                Assert.IsTrue(inflated.Contains(corner + toSun * ProbeLightDebug.SunLength), $"sun ray from corner {i}");
+                foreach (var direction in new[] { Vector3.up, Vector3.down, Vector3.left, Vector3.right, Vector3.forward, Vector3.back, new Vector3(1f, 1f, 1f).normalized })
+                    Assert.IsTrue(inflated.Contains(corner + direction * ProbeLightDebug.RayLength), $"ray {direction} from corner {i}");
+            }
+        }
+
+        [Test]
+        public void AMaterialsAlbedoIsItsLinearColourTimesItsTexturesMeanColour()
+        {
+            var colour = new Color(.5f, .8f, .3f, 1f);
+            var texel = new Color(1f, .5f, .25f, 1f);
+            var material = Track(new Material(Shader.Find("Standard")));
+            material.SetColor("_Color", colour);
+            material.SetTexture("_MainTex", Flat(texel, texel));
+            var temporary = new List<Object>();
+
+            var read = ProbeLightDebug.ReadAlbedo(material, temporary);
+            _created.AddRange(temporary);
+
+            var linear = QualitySettings.activeColorSpace == ColorSpace.Linear ? colour.linear : colour;
+            float expected = .2126f * linear.r * texel.r + .7152f * linear.g * texel.g + .0722f * linear.b * texel.b;
+            Assert.AreEqual(linear.g, read.colour.g, .01f);
+            Assert.AreEqual(texel.g, read.textureMean.g, .01f);
+            Assert.AreEqual(expected, read.albedo, .01f);
+        }
+
+        [Test]
+        public void AnAlphaClippedMaterialsHolesDoNotCountInItsAlbedo()
+        {
+            var material = Track(new Material(Shader.Find("Standard")));
+            material.SetColor("_Color", Color.white);
+            material.SetTexture("_MainTex", Flat(Color.white, new Color(0f, 0f, 0f, 0f)));
+            var temporary = new List<Object>();
+
+            float solid = ProbeLightDebug.ReadAlbedo(material, temporary).albedo;
+            material.EnableKeyword("_ALPHATEST_ON");
+            var clipped = ProbeLightDebug.ReadAlbedo(material, temporary);
+            _created.AddRange(temporary);
+
+            Assert.AreEqual(.5f, solid, .02f);
+            Assert.IsTrue(clipped.alphaWeighted);
+            Assert.AreEqual(1f, clipped.albedo, .02f);
+
+            material.SetTexture("_MainTex", Flat(new Color(1f, 1f, 1f, 0f), new Color(0f, 0f, 0f, 0f)));
+            var empty = ProbeLightDebug.ReadAlbedo(material, temporary);
+            _created.AddRange(temporary);
+            Assert.AreEqual(-1f, empty.albedo);
+            Assert.IsFalse(empty.unreadable);
+        }
+
+        [Test]
         public void TheExportWritesItsFilesAndLeavesTheSceneAsItWas()
         {
             var scene = SceneManager.GetActiveScene();
@@ -75,6 +136,18 @@ namespace SashaRX.UnityMeshLab.Tests
                 if (Directory.Exists(folder))
                     Directory.Delete(folder, true);
             }
+        }
+
+        // A 64 px linear texture, its left half one colour and its right half another.
+        private Texture2D Flat(Color left, Color right)
+        {
+            var texture = Track(new Texture2D(64, 64, TextureFormat.RGBA32, false, true) { filterMode = FilterMode.Point });
+            var pixels = new Color[64 * 64];
+            for (int i = 0; i < pixels.Length; i++)
+                pixels[i] = i % 64 < 32 ? left : right;
+            texture.SetPixels(pixels);
+            texture.Apply();
+            return texture;
         }
 
         private T Track<T>(T created) where T : Object
