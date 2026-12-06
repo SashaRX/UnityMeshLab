@@ -48,6 +48,9 @@ namespace SashaRX.UnityMeshLab
         public bool render = true;
         // Pixels a side of each of the six views of an eye.
         public int renderSize = 256;
+        // A level's own NavMesh (a bots' A* graph, a bake) often stops at a building's door: the rooms past it, walked on a
+        // NavMesh built from the colliders with the doors open, are added where they join the level's walking.
+        public bool walkIntoRooms = true;
 
         public VisibilitySettings Clone()
         {
@@ -431,11 +434,27 @@ namespace SashaRX.UnityMeshLab
             // The lowest pose the player takes: a passage only crouched through is walked too.
             float pose = settings.crouchEyeHeight > .05f ? Mathf.Min(settings.eyeHeight, settings.crouchEyeHeight) : settings.eyeHeight;
             var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, pose) };
+            // A collider the room build kept as a wall, the same test: it stops the player on any layer (Ignore Raycast too),
+            // is not in an excluded area, and is not open (a door).
+            var references = new Dictionary<Scene, (Transform root, ProbeSceneRules rules)>();
+            bool Blocks(Collider collider)
+            {
+                var owner = collider.gameObject.scene;
+                if (!references.TryGetValue(owner, out var reference))
+                {
+                    var own = rules.ForScene(owner);
+                    references[owner] = reference = (ProbeSceneCapture.ReferenceRoot(owner, own), own);
+                }
+                return ProbeColliderCapture.StopsPlayer(collider, reference.root, reference.rules.playerLayer)
+                    && !(reference.rules.Areas != null && reference.rules.Areas.IsExcluded(collider.transform))
+                    && (walls == null || walls(collider));
+            }
             for (int s = 0; s < SceneManager.sceneCount; s++)
             {
                 var each = SceneManager.GetSceneAt(s);
                 if (!each.isLoaded) continue;
                 var local = captureLevel(each, out var source);
+                bool built = false;
                 // A scene whose region the baked NavMesh already covers keeps its authored bounds: no NavMesh is built from its
                 // colliders past where its own bake lets the player walk.
                 if (local.Count == 0 && ProbeNavMeshCapture.Available && !HasOwnBake(each)
@@ -445,10 +464,29 @@ namespace SashaRX.UnityMeshLab
                         ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls),
                         walk.GroundShare, out _, walk.MaxRaisedFloor);
                     source = "a NavMesh built for the player from the colliders";
+                    built = true;
                 }
-                if (local.Count == 0) continue;
-                triangles.AddRange(local);
-                scene.notes.Add($"Places in {each.name} read from {source}.");
+                if (local.Count > 0)
+                {
+                    triangles.AddRange(local);
+                    scene.notes.Add($"Places in {each.name} read from {source}.");
+                }
+                // The scene's own walking, or with other scenes open the global bake (no triangle says its scene), is
+                // extended into the rooms behind its doors.
+                if (built || !settings.walkIntoRooms || local.Count == 0 && baked.Count == 0 || !ProbeNavMeshCapture.Available
+                    || !NavigationRegion(scene, each, out var rooms))
+                    continue;
+                // Every open scene's colliders block: a building of another scene stops this one's walking at its walls.
+                var walked = ProbeNavMeshCapture.Build(each, rooms, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls, Loaded());
+                var reach = new List<ProbeTriangle>(local);
+                reach.AddRange(baked);
+                Physics.SyncTransforms();
+                var added = Joined(walked, reach, RoomReach, (from, to) => Obstructed(from, to, Blocks));
+                if (added.Count == 0) continue;
+                triangles.AddRange(added);
+                float area = 0f;
+                foreach (var t in added) area += t.Area;
+                scene.notes.Add($"Places in {each.name} added past its NavMesh's edge (rooms behind doors), walked from the colliders: {area:0} m².");
             }
             if (triangles.Count == 0 && !ProbeNavMeshCapture.Available)
             {
@@ -475,6 +513,156 @@ namespace SashaRX.UnityMeshLab
             }
             error = null;
             return true;
+        }
+
+        static List<Scene> Loaded()
+        {
+            var scenes = new List<Scene>();
+            for (int s = 0; s < SceneManager.sceneCount; s++)
+                if (SceneManager.GetSceneAt(s).isLoaded) scenes.Add(SceneManager.GetSceneAt(s));
+            return scenes;
+        }
+
+        // How near a piece of the built walking must come to the level's own NavMesh to be reached from it, metres.
+        internal const float RoomReach = 1f;
+
+        // How high above both floors the line between a built point and the level's walking is tested for a wall, metres:
+        // over a kerb or a step, through a wall.
+        const float ConnectHeight = .5f;
+
+        // Whether a wall (a collider the blocks test keeps: an open door is none) stands between two floor points. Every
+        // layer is queried: a wall on Ignore Raycast still stops the player.
+        static bool Obstructed(Vector3 from, Vector3 to, Func<Collider, bool> blocks)
+        {
+            var a = from + Vector3.up * ConnectHeight;
+            var b = to + Vector3.up * ConnectHeight;
+            var d = b - a;
+            float length = d.magnitude;
+            if (length < 1e-4f) return false;
+            foreach (var hit in Physics.RaycastAll(a, d / length, length, Physics.AllLayers, QueryTriggerInteraction.Ignore))
+                if (blocks(hit.collider)) return true;
+            return false;
+        }
+
+        // The pieces of the built walking that touch the level's walking (come within reach of one of its triangles, with
+        // nothing that blocks between the two: a sealed room a thin wall away is not reached), less their triangles the level's
+        // walking already covers whole: the rooms behind its doors. A piece it never touches (a roof, a closed courtyard) is
+        // left out, as the level's own NavMesh left it out.
+        internal static List<ProbeTriangle> Joined(List<ProbeTriangle> built, List<ProbeTriangle> level, float reach,
+            Func<Vector3, Vector3, bool> blocked = null)
+        {
+            var result = new List<ProbeTriangle>();
+            if (built.Count == 0 || level.Count == 0)
+                return result;
+            var cells = new Dictionary<Vector2Int, List<int>>();
+            // Triangles wider than 64 cells a side are not put in cells: every point is tested against them.
+            var large = new List<int>();
+            float size = Mathf.Max(2f, reach * 2f);
+            for (int i = 0; i < level.Count; i++)
+            {
+                var box = level[i].Bounds;
+                // Grown by the reach: a point in a cell next to the triangle's still finds it.
+                var lo = Cell(box.min - new Vector3(reach, 0f, reach), size);
+                var hi = Cell(box.max + new Vector3(reach, 0f, reach), size);
+                if (hi.x - lo.x >= 64 || hi.y - lo.y >= 64)
+                {
+                    large.Add(i);
+                    continue;
+                }
+                for (int x = lo.x; x <= hi.x; x++)
+                    for (int z = lo.y; z <= hi.y; z++)
+                    {
+                        var key = new Vector2Int(x, z);
+                        if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<int>();
+                        list.Add(i);
+                    }
+            }
+            // A point on the same floor (closer than a wall is thick) needs no wall test.
+            const float overlap = .05f;
+            bool Within(Vector3 p, List<int> list)
+            {
+                foreach (int i in list)
+                {
+                    var t = level[i];
+                    var q = TriangleBvh.ClosestPointOnTriangle(p, t.a, t.b, t.c, out _);
+                    float d = (q - p).sqrMagnitude;
+                    if (d > reach * reach) continue;
+                    if (blocked == null || d <= overlap * overlap || !blocked(p, q)) return true;
+                }
+                return false;
+            }
+            bool Near(Vector3 p) => cells.TryGetValue(Cell(p, size), out var list) && Within(p, list) || Within(p, large);
+
+            var pieces = Pieces(built);
+            var labels = pieces.Labels(out int count);
+            var touches = new bool[count];
+            var known = new bool[built.Count];
+            // Each built triangle is tested at points a reach apart over its whole face: it touches the level's walking when
+            // one is near it (an overlap anywhere inside, whatever the two triangulations), and the level has it already only
+            // when every one is.
+            for (int i = 0; i < built.Count; i++)
+            {
+                var t = built[i];
+                float edge = Mathf.Max((t.b - t.a).magnitude, Mathf.Max((t.c - t.b).magnitude, (t.a - t.c).magnitude));
+                // No cap below a reach a step: the builder's tiles keep a triangle's edges to tens of metres.
+                int n = Mathf.Clamp(Mathf.CeilToInt(edge / reach), 1, 512);
+                bool all = true, any = false;
+                for (int u = 0; u <= n; u++)
+                    for (int v = 0; v <= n - u; v++)
+                    {
+                        var p = t.a + (t.b - t.a) * (u / (float)n) + (t.c - t.a) * (v / (float)n);
+                        if (Near(p)) any = true;
+                        else all = false;
+                    }
+                known[i] = all;
+                if (any) touches[labels[i]] = true;
+            }
+            for (int i = 0; i < built.Count; i++)
+                if (touches[labels[i]] && !known[i]) result.Add(built[i]);
+            return result;
+        }
+
+        static Vector2Int Cell(Vector3 p, float size) => new Vector2Int(Mathf.FloorToInt(p.x / size), Mathf.FloorToInt(p.z / size));
+
+        // How near a corner must lie to another triangle for the two to be one piece, metres.
+        const float PieceWeld = .02f;
+
+        // The built walking's pieces: two triangles are one when a corner of either lies on the other (a shared corner, or a
+        // T-junction where a corner meets the middle of an edge: Unity's triangulation does not promise shared vertices).
+        static DisjointSet Pieces(List<ProbeTriangle> built)
+        {
+            var pieces = new DisjointSet(built.Count);
+            const float size = 2f;
+            var cells = new Dictionary<Vector2Int, List<int>>();
+            for (int i = 0; i < built.Count; i++)
+            {
+                var box = built[i].Bounds;
+                var lo = Cell(box.min - new Vector3(PieceWeld, 0f, PieceWeld), size);
+                var hi = Cell(box.max + new Vector3(PieceWeld, 0f, PieceWeld), size);
+                for (int x = lo.x; x <= hi.x; x++)
+                    for (int z = lo.y; z <= hi.y; z++)
+                    {
+                        var key = new Vector2Int(x, z);
+                        if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<int>();
+                        list.Add(i);
+                    }
+            }
+            for (int i = 0; i < built.Count; i++)
+            {
+                var t = built[i];
+                foreach (var corner in new[] { t.a, t.b, t.c })
+                {
+                    if (!cells.TryGetValue(Cell(corner, size), out var list)) continue;
+                    foreach (int j in list)
+                    {
+                        if (j == i) continue;
+                        var o = built[j];
+                        if ((TriangleBvh.ClosestPointOnTriangle(corner, o.a, o.b, o.c, out _) - corner).sqrMagnitude <= PieceWeld * PieceWeld)
+                            pieces.Union(i, j);
+                    }
+                }
+            }
+            return pieces;
         }
 
         // Whether a triangle of the baked NavMesh reaches into the region: another scene's bake already walks there. A

@@ -1,0 +1,76 @@
+using System.Collections.Generic;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    public sealed class VisibilityRoomWalkTests
+    {
+        static ProbeTriangle T(Vector3 a, Vector3 b, Vector3 c) => new ProbeTriangle(a, b, c, Vector3.up, 0, false);
+
+        // A floor quad of two triangles from (x0, y, z0) to (x1, y, z1).
+        static IEnumerable<ProbeTriangle> Quad(float x0, float z0, float x1, float z1, float y = 0f)
+        {
+            Vector3 a = new Vector3(x0, y, z0), b = new Vector3(x0, y, z1), c = new Vector3(x1, y, z1), d = new Vector3(x1, y, z0);
+            yield return T(a, b, c);
+            yield return T(a, c, d);
+        }
+
+        [Test]
+        public void RoomJoinedThroughDoorIsAddedAndRoofIsNot()
+        {
+            var street = new List<ProbeTriangle>(Quad(0, 0, 10, 10));
+            var built = new List<ProbeTriangle>();
+            built.AddRange(Quad(0, 0, 10, 10));            // the street again: the level already has it
+            built.AddRange(Quad(10, 4, 12, 6));             // the doorway, sharing corners with the room
+            built.AddRange(Quad(12, 0, 20, 4));             // the room, in strips meeting the doorway's corners
+            built.AddRange(Quad(12, 4, 20, 6));
+            built.AddRange(Quad(12, 6, 20, 10));
+            built.AddRange(Quad(12, 0, 20, 10, 6f));        // its roof, never joined
+            var added = VisibilityScene.Joined(built, street, VisibilityScene.RoomReach);
+            Assert.IsNotEmpty(added);
+            foreach (var t in added)
+            {
+                Assert.Less(t.Center.y, 1f, "The roof is not reached from the street.");
+                Assert.Greater(t.Center.x, 9f, "The street's own triangles are not added twice.");
+            }
+            Assert.IsTrue(added.Exists(t => t.Center.x > 14f), "The room behind the door is added.");
+        }
+
+        [Test]
+        public void RoomMeetingDoorAtTJunctionIsAdded()
+        {
+            var street = new List<ProbeTriangle>(Quad(0, 0, 10, 10));
+            var built = new List<ProbeTriangle>();
+            built.AddRange(Quad(10, 4, 12, 6));             // the doorway: its corners lie on the room's edge, not on its corners
+            built.AddRange(Quad(12, 0, 20, 10));            // the room in one quad
+            var added = VisibilityScene.Joined(built, street, VisibilityScene.RoomReach);
+            Assert.IsTrue(added.Exists(t => t.Center.x > 14f), "A T-junction joins the room to the doorway.");
+        }
+
+        [Test]
+        public void LargeBuiltTriangleTouchingSmallLevelPatchIsJoined()
+        {
+            var level = new List<ProbeTriangle>(Quad(1.5f, 1.5f, 2.5f, 2.5f));
+            var built = new List<ProbeTriangle> { T(new Vector3(0, 0, 0), new Vector3(0, 0, 128), new Vector3(128, 0, 0)) };
+            var added = VisibilityScene.Joined(built, level, VisibilityScene.RoomReach);
+            Assert.AreEqual(1, added.Count, "A 128 m triangle over a 1 m patch is found by its samples, not dropped, and kept: the patch covers little of it.");
+        }
+
+        [Test]
+        public void SealedRoomBehindThinWallIsNotAdded()
+        {
+            var street = new List<ProbeTriangle>(Quad(0, 0, 10, 10));
+            var room = new List<ProbeTriangle>(Quad(10.8f, 0, 20, 10)); // 0.8 m away, past a wall at x = 10.4
+            bool Wall(Vector3 a, Vector3 b) => (a.x - 10.4f) * (b.x - 10.4f) < 0f;
+            Assert.IsEmpty(VisibilityScene.Joined(room, street, VisibilityScene.RoomReach, Wall), "A wall between the floors keeps the room out.");
+            Assert.IsNotEmpty(VisibilityScene.Joined(room, street, VisibilityScene.RoomReach), "Without the wall test the room is within reach.");
+        }
+
+        [Test]
+        public void NothingJoinedWithoutLevelWalking()
+        {
+            Assert.IsEmpty(VisibilityScene.Joined(new List<ProbeTriangle>(Quad(0, 0, 4, 4)), new List<ProbeTriangle>(), 1f));
+        }
+    }
+}

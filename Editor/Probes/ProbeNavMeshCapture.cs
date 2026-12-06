@@ -78,20 +78,30 @@ namespace SashaRX.UnityMeshLab
         // A NavMesh of the region built from the scene's colliders that stop the player (not the hand-placed probes' root, not
         // an excluded area's, not one walls turns down: an open door), for the agent; its triangles, the built data dropped
         // before this returns. Empty without the AI module or when nothing is walkable.
-        public static List<ProbeTriangle> Build(Scene scene, Bounds region, ProbeSceneRules rules, Agent agent, Func<Collider, bool> walls = null)
+        // also: other open scenes whose colliders in the region stop the walk too (a building of one scene standing on the
+        // ground of another), each read with its own reference root.
+        public static List<ProbeTriangle> Build(Scene scene, Bounds region, ProbeSceneRules rules, Agent agent, Func<Collider, bool> walls = null,
+            IReadOnlyList<Scene> also = null)
         {
 #if MESHLAB_AI_MODULE
             var colliders = new List<NavMeshBuildSource>();
-            var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
-            foreach (var root in scene.GetRootGameObjects())
+            var scenes = new List<Scene> { scene };
+            if (also != null)
+                foreach (var other in also)
+                    if (other != scene && other.isLoaded) scenes.Add(other);
+            foreach (var each in scenes)
             {
-                foreach (var collider in root.GetComponentsInChildren<Collider>(false))
+                var reference = ProbeSceneCapture.ReferenceRoot(each, rules);
+                foreach (var root in each.GetRootGameObjects())
                 {
-                    if (!ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) || !region.Intersects(collider.bounds)
-                        || rules.Areas != null && rules.Areas.IsExcluded(collider.transform) || walls != null && !walls(collider))
-                        continue;
-                    if (Source(collider) is NavMeshBuildSource source)
-                        colliders.Add(source);
+                    foreach (var collider in root.GetComponentsInChildren<Collider>(false))
+                    {
+                        if (!ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) || !region.Intersects(collider.bounds)
+                            || rules.Areas != null && rules.Areas.IsExcluded(collider.transform) || walls != null && !walls(collider))
+                            continue;
+                        if (Source(collider) is NavMeshBuildSource source)
+                            colliders.Add(source);
+                    }
                 }
             }
             if (colliders.Count == 0)
