@@ -33,24 +33,12 @@ namespace SashaRX.UnityMeshLab
         internal Vector3[] Vertices => verts;
         internal int[] Triangles => tris;
 
-        // The most nodes on a path from the root to a leaf, the root counted.
-        internal int Depth
+        // The most nodes on a path from the root to a leaf (Depth + 1), worked out once.
+        internal int PathNodes
         {
             get
             {
-                if (depth >= 0) return depth;
-                int deepest = 0;
-                var stack = new System.Collections.Generic.Stack<(int node, int level)>();
-                stack.Push((0, 1));
-                while (stack.Count > 0)
-                {
-                    var (node, level) = stack.Pop();
-                    deepest = Math.Max(deepest, level);
-                    if (nodes[node].left == -1) continue;
-                    stack.Push((nodes[node].left, level + 1));
-                    stack.Push((nodes[node].right, level + 1));
-                }
-                depth = deepest;
+                if (depth < 0) depth = Depth + 1;
                 return depth;
             }
         }

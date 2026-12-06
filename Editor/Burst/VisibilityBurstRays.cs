@@ -48,7 +48,7 @@ namespace SashaRX.UnityMeshLab
         static unsafe VisibilityRayAcceleration.Answer Sees(TriangleBvh bvh, Vector3[] eyes, int[] sorted, int[] recent,
             in VisibilityRayAcceleration.Query query)
         {
-            int depth = bvh.Depth;
+            int depth = bvh.PathNodes;
             if (depth > MaxDepth) return ManagedAnswer(bvh, eyes, sorted, recent, query);
             var q = query;
             var result = new Result();
