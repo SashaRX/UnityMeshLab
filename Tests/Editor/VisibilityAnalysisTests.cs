@@ -149,10 +149,40 @@ namespace SashaRX.UnityMeshLab.Tests
             var eyes = new[] { new Vector3(0, 1.7f, 0), new Vector3(0, 1.7f, -50) };
             var samples = (new[] { new Vector3(0, 1.7f, 5) }, new[] { Vector3.back });
             var settings = new VisibilitySettings { maxDistance = 20f };
-            long rays = 0;
 
-            Assert.IsTrue(VisibilityAnalysis.Reaches(0, samples, eyes, settings, bvh, ref rays));
-            Assert.IsFalse(VisibilityAnalysis.Reaches(1, samples, eyes, settings, bvh, ref rays));
+            Assert.IsTrue(VisibilityAnalysis.Reaches(0, null, samples, eyes, settings, bvh, CancellationToken.None));
+            Assert.IsFalse(VisibilityAnalysis.Reaches(1, null, samples, eyes, settings, bvh, CancellationToken.None));
+        }
+
+        [Test]
+        public void PointThatMissedEveryEyeIsNotTriedAgainForAView()
+        {
+            var vertices = new List<Vector3>();
+            var panel = Quad(vertices, new Vector3(0, 1.7f, 5), Vector3.back, .5f);
+            var bvh = new TriangleBvh(vertices.ToArray(), panel);
+            var eyes = new[] { new Vector3(0, 1.7f, 0) };
+            var samples = (new[] { new Vector3(0, 1.7f, 5) }, new[] { Vector3.back });
+            var sight = new VisibilityAnalysis.Sightings(1);
+            sight.missed[0] = true;
+
+            CollectionAssert.IsEmpty(VisibilityAnalysis.Confirm(new[] { 0 }, sight, samples, eyes, new VisibilitySettings(), bvh,
+                CancellationToken.None));
+        }
+
+        [Test]
+        public void ConfirmingTheViewsStopsWhenTheRunIsCancelled()
+        {
+            var vertices = new List<Vector3>();
+            var panel = Quad(vertices, new Vector3(0, 1.7f, 5), Vector3.back, .5f);
+            var bvh = new TriangleBvh(vertices.ToArray(), panel);
+            var eyes = new[] { new Vector3(0, 1.7f, 0) };
+            var samples = (new[] { new Vector3(0, 1.7f, 5) }, new[] { Vector3.back });
+            using (var cancel = new CancellationTokenSource())
+            {
+                cancel.Cancel();
+                Assert.Throws<System.OperationCanceledException>(() => VisibilityAnalysis.Confirm(new[] { 0 },
+                    new VisibilityAnalysis.Sightings(1), samples, eyes, new VisibilitySettings(), bvh, cancel.Token));
+            }
         }
 
         [Test]

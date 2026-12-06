@@ -151,7 +151,7 @@ namespace SashaRX.UnityMeshLab
             if (target.seeThrough) shownFrom = null;
             long rays = 0;
             float nearest = float.MaxValue;
-            var from = new HashSet<int>();
+            var from = new Sightings(points.Length);
             result.seen = Cast(points, normals, eyes, shownFrom, centre, radius, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest, from);
             // Both the nearest-eye prefix and the rendered-eye reservoir are incomplete. When neither reaches a sample,
             // continue with the other eyes without casting any of the prefix's rays twice. Positive results keep their
@@ -163,44 +163,62 @@ namespace SashaRX.UnityMeshLab
             result.state = result.seen == 0 ? VisibilityState.Hidden
                 : result.Share < settings.mostlyHiddenShare ? VisibilityState.MostlyHidden : VisibilityState.Visible;
             // A view showed a pixel of it that no point of it reached: a sliver may show.
-            if (result.seen == 0 && shown && Sliver(target, scene.vertices, eyes, shownFrom, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest, from))
+            if (result.seen == 0 && shown && Sliver(target, scene.vertices, eyes, shownFrom, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest, from.eyes))
                 result.state = VisibilityState.MostlyHidden;
             // The places that saw it: the eyes its rays reached and, confirmed by a line of sight, those whose views showed it
             // (the views' own list: an object with glass keeps it, though its rays took every eye).
             // Those rays only mark the places, they judge nothing: they are kept out of the run's ray count, which measures the
-            // judgement.
-            long markerRays = 0;
+            // judgement. A point that missed every eye of a pass is not tried again: that pass took the views' eyes in reach.
             if (result.state != VisibilityState.Hidden)
-                result.seenFrom = SeenFrom(Confirm(seen?.eyes[index], from, (points, normals), eyes, settings, bvh, ref markerRays));
+                result.seenFrom = SeenFrom(Confirm(seen?.eyes[index], from, (points, normals), eyes, settings, bvh, cancel));
+            // The nearest sight stays the judgement's, as a run without views finds it: the places marked can be nearer.
             Interlocked.Add(ref progress.rays, rays);
             if (nearest < float.MaxValue) result.nearestSeen = nearest;
             if (unshown && result.seen == 0) Interlocked.Increment(ref progress.byRender);
             return result;
         }
 
-        // Adds to reached the eyes of the rendered views (null: none) that a line of sight from one of the object's points
-        // reaches, as the analysis counts one: within the view distance, in front of its face unless back faces count. A
-        // view's pixel alone is not enough: the views draw back faces, and a view's corner reaches past the view distance.
-        internal static HashSet<int> Confirm(int[] rendered, HashSet<int> reached, (Vector3[] points, Vector3[] normals) samples,
-            Vector3[] eyes, VisibilitySettings settings, TriangleBvh bvh, ref long rays)
+        // What an object's rays found: the eyes they reached, and its points that reached none of the eyes they tried. A
+        // missed point was tried from every eye of the rendered views in reach (the first pass takes those, or every eye).
+        internal sealed class Sightings
         {
-            if (rendered == null) return reached;
-            foreach (int e in rendered)
-                if (!reached.Contains(e) && Reaches(e, samples, eyes, settings, bvh, ref rays)) reached.Add(e);
-            return reached;
+            public readonly HashSet<int> eyes = new HashSet<int>();
+            public readonly bool[] missed;
+
+            public Sightings(int samples) { missed = new bool[samples]; }
         }
 
-        // Whether a line of sight from one of the points reaches the eye.
-        internal static bool Reaches(int eye, (Vector3[] points, Vector3[] normals) samples, Vector3[] eyes, VisibilitySettings settings,
-            TriangleBvh bvh, ref long rays)
+        // Adds to the sightings' eyes those of the rendered views (null: none) that a line of sight from one of the object's
+        // points reaches, as the analysis counts one: within the view distance, in front of its face unless back faces count.
+        // A view's pixel alone is not enough: the views draw back faces, and a view's corner reaches past the view distance.
+        // The points that missed are not tried again.
+        internal static HashSet<int> Confirm(int[] rendered, Sightings sight, (Vector3[] points, Vector3[] normals) samples,
+            Vector3[] eyes, VisibilitySettings settings, TriangleBvh bvh, CancellationToken cancel)
+        {
+            if (rendered == null) return sight.eyes;
+            foreach (int e in rendered)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (!sight.eyes.Contains(e) && Reaches(e, sight, samples, eyes, settings, bvh, cancel)) sight.eyes.Add(e);
+            }
+            return sight.eyes;
+        }
+
+        // Whether a line of sight from one of the points (but those the sightings say missed; null: none) reaches the eye.
+        internal static bool Reaches(int eye, Sightings sight, (Vector3[] points, Vector3[] normals) samples, Vector3[] eyes,
+            VisibilitySettings settings, TriangleBvh bvh, CancellationToken cancel)
         {
             float maxDistance = settings.maxDistance > 0f ? settings.maxDistance : float.MaxValue;
             var only = new[] { eye };
+            long rays = 0;
             float nearest = float.MaxValue;
             for (int s = 0; s < samples.points.Length; s++)
-                if (Sees(samples.points[s], samples.normals[s], eyes, only, maxDistance, settings.backFaces, bvh, CancellationToken.None,
+            {
+                if (sight != null && sight.missed[s]) continue;
+                if (Sees(samples.points[s], samples.normals[s], eyes, only, maxDistance, settings.backFaces, bvh, cancel,
                     ref rays, ref nearest, null))
                     return true;
+            }
             return false;
         }
 
@@ -285,16 +303,18 @@ namespace SashaRX.UnityMeshLab
         }
 
         // How many points reach one of the eyes (all of them when which is null), the nearest first; the nearest sight kept.
-        // except contains eyes already tried for every sample by a pass that saw nothing.
+        // except contains eyes already tried for every sample by a pass that saw nothing. The eyes reached and the points that
+        // reached none go into from.
         static int Cast(Vector3[] points, Vector3[] normals, Vector3[] eyes, int[] which, Vector3 centre, float radius, float maxDistance,
-            bool backFaces, TriangleBvh bvh, CancellationToken cancel, ref long rays, ref float nearest, HashSet<int> from, int[] except = null)
+            bool backFaces, TriangleBvh bvh, CancellationToken cancel, ref long rays, ref float nearest, Sightings from, int[] except = null)
         {
             var sorted = Nearest(eyes, which, centre, radius, maxDistance, cancel, except);
             int seen = 0;
             for (int s = 0; s < points.Length; s++)
             {
                 if ((s & 7) == 0) cancel.ThrowIfCancellationRequested();
-                if (Sees(points[s], normals[s], eyes, sorted, maxDistance, backFaces, bvh, cancel, ref rays, ref nearest, from)) seen++;
+                if (Sees(points[s], normals[s], eyes, sorted, maxDistance, backFaces, bvh, cancel, ref rays, ref nearest, from?.eyes)) seen++;
+                else if (from != null) from.missed[s] = true;
             }
             return seen;
         }

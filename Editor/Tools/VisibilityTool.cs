@@ -98,10 +98,10 @@ namespace SashaRX.UnityMeshLab
         VisibilityScene resultScene;
         VisibilitySettings resultSettings;
         Vector3[] eyeLines;
-        // The listed results by their object, to find the selection's; built when first asked for after the list changes. A
-        // LODGroup and a renderer on its root that is in no LOD are two results of one object: the first listed is kept, and
-        // the row clicked (picked) wins while it is listed.
-        Dictionary<GameObject, VisibilityResult> byObject;
+        // Every result by its object, to find the selection's; built when first asked for after a run. A LODGroup and a
+        // renderer on its root that is in no LOD are two results of one object: the first listed counts, and the row clicked
+        // (picked) wins while it is listed. listedSet: the listed ones, rebuilt with the list.
+        Dictionary<GameObject, List<VisibilityResult>> byObject;
         readonly HashSet<VisibilityResult> listedSet = new HashSet<VisibilityResult>();
         VisibilityResult picked;
         // What DrawSeenFrom draws for seenFor, built once per selection or result: the places' lines up to the eyes, the lines
@@ -322,6 +322,7 @@ namespace SashaRX.UnityMeshLab
             resultSettings = runSettings;
             eyeLines = null;
             byObject = null;
+            listedSet.Clear();
             picked = null;
             seenFor = null;
             listDirty = true;
@@ -625,7 +626,7 @@ namespace SashaRX.UnityMeshLab
         {
             listDirty = false;
             listed.Clear();
-            byObject = null;
+            listedSet.Clear();
             if (results == null) return;
             string filter = state.filter?.Trim() ?? "";
             foreach (var r in results)
@@ -643,6 +644,7 @@ namespace SashaRX.UnityMeshLab
                 c = a.Share.CompareTo(b.Share);
                 return c != 0 ? c : b.target.triangleCount.CompareTo(a.target.triangleCount);
             });
+            listedSet.UnionWith(listed);
         }
 
         bool Shown(VisibilityState which)
@@ -793,26 +795,43 @@ namespace SashaRX.UnityMeshLab
 
         void OnSelectionChanged() => RequestRepaint?.Invoke();
 
-        // The result of the selected object, or of the nearest parent that is one; null when it is none.
+        // The result of the selected object, or of the nearest parent that is one, while it is listed; null when it is none
+        // or the list leaves it out (a parent's result does not stand for a child the list leaves out).
         VisibilityResult SelectedResult()
         {
             if (results == null) return null;
             var go = Selection.activeGameObject;
             if (go == null) return null;
             if (listDirty) RebuildList();
-            if (byObject == null)
-            {
-                byObject = new Dictionary<GameObject, VisibilityResult>();
-                listedSet.Clear();
-                foreach (var r in listed)
-                {
-                    listedSet.Add(r);
-                    if (r.target.gameObject != null && !byObject.ContainsKey(r.target.gameObject)) byObject.Add(r.target.gameObject, r);
-                }
-            }
-            if (picked != null && picked.target.gameObject == go && listedSet.Contains(picked)) return picked;
+            if (byObject == null) byObject = ByObject(results);
             for (var t = go.transform; t != null; t = t.parent)
-                if (byObject.TryGetValue(t.gameObject, out var found)) return found;
+                if (byObject.TryGetValue(t.gameObject, out var own)) return ListedOf(own);
+            return null;
+        }
+
+        static Dictionary<GameObject, List<VisibilityResult>> ByObject(List<VisibilityResult> all)
+        {
+            var map = new Dictionary<GameObject, List<VisibilityResult>>();
+            foreach (var r in all)
+            {
+                var go = r.target.gameObject;
+                if (go == null) continue;
+                if (!map.TryGetValue(go, out var list))
+                {
+                    list = new List<VisibilityResult>(1);
+                    map.Add(go, list);
+                }
+                list.Add(r);
+            }
+            return map;
+        }
+
+        // Of one object's results, the row clicked if it is listed, else the first listed in the run's order; null when none is.
+        VisibilityResult ListedOf(List<VisibilityResult> own)
+        {
+            if (picked != null && own.Contains(picked) && listedSet.Contains(picked)) return picked;
+            foreach (var r in own)
+                if (listedSet.Contains(r)) return r;
             return null;
         }
 
