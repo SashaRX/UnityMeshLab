@@ -247,6 +247,8 @@ namespace SashaRX.UnityMeshLab
         private IReadOnlyList<ProbeBox> _excluded;
         // How many times a NavMesh triangle was found over a column of the region; zero is no NavMesh here.
         private int _navMeshColumns;
+        // Floors under the NavMesh's unwalkable part (ProbeNavMeshCapture.Unwalkable): no walk goes in, none is reachable.
+        private bool[] _blocked;
 
         public int ColumnCount => SizeX * SizeZ;
 
@@ -871,9 +873,17 @@ namespace SashaRX.UnityMeshLab
         private void Reach(ProbeGeometryIndex colliders, IReadOnlyList<ProbeTriangle> navMesh, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
             var queue = new Queue<int>();
+            _blocked = new bool[Spans.Length];
             if (navMesh != null)
-                foreach (var triangle in navMesh)
+            {
+                foreach (var triangle in navMesh.Where(triangle => triangle.source == ProbeNavMeshCapture.Unwalkable))
+                    Block(triangle, settings.NavMeshReach);
+                int blocked = _blocked.Count(flag => flag);
+                if (blocked > 0)
+                    Notes.Add($"The NavMesh's unwalkable part keeps {blocked:N0} places out: no walk goes into it.");
+                foreach (var triangle in navMesh.Where(triangle => triangle.source != ProbeNavMeshCapture.Unwalkable))
                     Seed(triangle, settings.NavMeshReach, queue);
+            }
             cancel.ThrowIfCancellationRequested();
 
             // A NavMesh that is there but marks no floor (far over or under the colliders) is not the same as none: nothing is
@@ -925,8 +935,8 @@ namespace SashaRX.UnityMeshLab
             if (settings.GroundShare <= 0f)
             {
                 for (int i = 0; i < Spans.Length; i++)
-                    Spans[i].reachable = true;
-                ReachableCount = Spans.Length;
+                    Spans[i].reachable = !_blocked[i];
+                ReachableCount = Spans.Count(span => span.reachable);
                 if (Spans.Length > 0)
                     Notes.Add("No NavMesh in the region: every place with room to stand counts as reachable, roofs included.");
                 return;
@@ -940,7 +950,7 @@ namespace SashaRX.UnityMeshLab
             var queue = new Queue<int>();
             for (int first = 0; first < Spans.Length; first++)
             {
-                if (Spans[first].reachable)
+                if (Spans[first].reachable || _blocked[first])
                     continue;
                 Spans[first].reachable = true;
                 queue.Enqueue(first);
@@ -959,7 +969,7 @@ namespace SashaRX.UnityMeshLab
             ReachableCount = 0;
             for (int i = 0; i < Spans.Length; i++)
             {
-                Spans[i].reachable = sizes[piece[i]] >= least;
+                Spans[i].reachable = !_blocked[i] && sizes[piece[i]] >= least;
                 if (Spans[i].reachable) ReachableCount++;
                 else leftPlaces++;
             }
@@ -1002,8 +1012,38 @@ namespace SashaRX.UnityMeshLab
             int span = SpanAt(point, reach);
             if (span < 0 || Spans[span].reachable)
                 return;
+            // Where the walkable and the unwalkable parts meet, the walkable one wins.
+            _blocked[span] = false;
             Spans[span].reachable = true;
             queue.Enqueue(span);
+        }
+
+        // Marks the floors under an unwalkable NavMesh triangle: the columns whose centre it covers, and its corners and middle.
+        private void Block(ProbeTriangle triangle, float reach)
+        {
+            var box = triangle.Bounds;
+            int x0 = Mathf.Max(0, Mathf.CeilToInt((box.min.x - _originX) / ColumnSize)), x1 = Mathf.Min(SizeX - 1, Mathf.FloorToInt((box.max.x - _originX) / ColumnSize));
+            int z0 = Mathf.Max(0, Mathf.CeilToInt((box.min.z - _originZ) / ColumnSize)), z1 = Mathf.Min(SizeZ - 1, Mathf.FloorToInt((box.max.z - _originZ) / ColumnSize));
+            float area = Cross(triangle.b - triangle.a, triangle.c - triangle.a);
+            if (Mathf.Abs(area) < 1e-9f)
+                return;
+            void BlockAt(Vector3 point)
+            {
+                int span = SpanAt(point, reach);
+                if (span >= 0)
+                    _blocked[span] = true;
+            }
+            for (int z = z0; z <= z1; z++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    var p = new Vector3(_originX + x * ColumnSize, 0f, _originZ + z * ColumnSize);
+                    float u = Cross(triangle.b - p, triangle.c - p) / area, v = Cross(triangle.c - p, triangle.a - p) / area, w = 1f - u - v;
+                    if (u < 0f || v < 0f || w < 0f)
+                        continue;
+                    p.y = triangle.a.y * u + triangle.b.y * v + triangle.c.y * w;
+                    BlockAt(p);
+                }
+            BlockAt(triangle.Center);
         }
 
         // A wall, a fence or a railing thinner than a column stands between two columns' rays. It is looked for in the slab the
@@ -1039,7 +1079,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = Start[column]; i < Start[column + 1]; i++)
             {
                 var b = Spans[i];
-                if (b.reachable)
+                if (b.reachable || _blocked[i])
                     continue;
                 if (!IsStep(a, b, dx, dz, settings))
                     continue;

@@ -191,7 +191,10 @@ the player can stand on. It reads the scene by the same rules.
   with 1.7 m of free height over a surface no steeper than 45°. A bridge over a
   road is two floors.
 * Where the player gets to is spread from the scene's baked NavMesh over steps
-  and slopes, never through a wall or a fence. Without a baked NavMesh in the
+  and slopes, never through a wall or a fence. The part of an A* Pathfinding
+  graph its author made unwalkable (nodes that are not Walkable, drawn red in
+  the Scene view) is never walked into, even where the ground goes on into it;
+  a note counts the places it keeps out. Without a baked NavMesh in the
   region one is built for the player (their height, step and slope, a 0.2 m
   body) from the colliders that stop the player, read and dropped again: the
   scene and its NavMesh are unchanged. Pieces of it smaller than a tenth of the

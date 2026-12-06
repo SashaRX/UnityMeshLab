@@ -121,6 +121,29 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void NoWalkGoesIntoTheNavMeshsUnwalkablePart()
+        {
+            var scene = Ground(out _);
+            // Walkable over x 0..10; the author made x 20..40 unwalkable; x 10..20 is ground the NavMesh leaves out.
+            var navMesh = NavMesh(10f);
+            Vector3 a = new Vector3(20f, 0f, 0f), b = new Vector3(20f, 0f, 40f), c = new Vector3(40f, 0f, 40f), d = new Vector3(40f, 0f, 0f);
+            navMesh.Add(new ProbeTriangle(a, b, c, Vector3.up, ProbeNavMeshCapture.Unwalkable, false));
+            navMesh.Add(new ProbeTriangle(a, c, d, Vector3.up, ProbeNavMeshCapture.Unwalkable, false));
+
+            var surface = Build(scene, navMesh);
+
+            Assert.IsTrue(surface.Seeded);
+            Assert.IsTrue(Reachable(surface, new Vector3(15f, 0f, 5f)), "past the walkable part on the same ground");
+            Assert.IsFalse(Reachable(surface, new Vector3(30f, 0f, 30f)), "in the unwalkable part");
+            Assert.IsFalse(Reachable(surface, new Vector3(20.5f, 0f, 20f)), "just inside its edge");
+            Assert.IsTrue(surface.Notes.Any(note => note.StartsWith("The NavMesh's unwalkable part keeps")));
+            // Without a walkable part the ground is walked out of the colliders, still not into the unwalkable part.
+            var unwalkableOnly = Build(scene, navMesh.Skip(2).ToList());
+            Assert.IsTrue(Reachable(unwalkableOnly, new Vector3(5f, 0f, 5f)));
+            Assert.IsFalse(Reachable(unwalkableOnly, new Vector3(30f, 0f, 30f)));
+        }
+
+        [Test]
         public void ReachSpreadsFromTheNavMeshOverStepsAndSlopesButNotOverAWall()
         {
             var scene = Ground(out int ground);
