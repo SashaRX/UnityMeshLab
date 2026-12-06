@@ -117,8 +117,7 @@ namespace SashaRX.UnityMeshLab
         {
             active = true;
             SceneChanges(OnSceneChanged, true);
-            Selection.selectionChanged -= OnSelectionChanged;
-            Selection.selectionChanged += OnSelectionChanged;
+            SelectionChanges(OnSelectionChanged, true);
             AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
             AssemblyReloadEvents.beforeAssemblyReload += DropPaint;
             SceneView.RepaintAll();
@@ -131,7 +130,7 @@ namespace SashaRX.UnityMeshLab
             active = false;
             if (task != null) Cancel();
             SceneChanges(OnSceneChanged, false);
-            Selection.selectionChanged -= OnSelectionChanged;
+            SelectionChanges(OnSelectionChanged, false);
             // Changes while the tab is away are not watched: a result kept over that is stale.
             if (results != null) stale = true;
             AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
@@ -273,6 +272,13 @@ namespace SashaRX.UnityMeshLab
         {
             ObjectChangeEvents.changesPublished -= handler;
             if (on) ObjectChangeEvents.changesPublished += handler;
+        }
+
+        // Selection.selectionChanged is a static delegate field, not an event: set from a static method.
+        static void SelectionChanges(Action handler, bool on)
+        {
+            Selection.selectionChanged -= handler;
+            if (on) Selection.selectionChanged += handler;
         }
 
         void Poll()
