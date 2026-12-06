@@ -499,7 +499,7 @@ namespace SashaRX.UnityMeshLab
         internal const float RoomReach = 1f;
 
         // The pieces of the built walking that touch the level's walking (come within reach of one of its triangles), less
-        // their triangles the level's walking already has: the rooms behind its doors. A piece it never touches (a roof, a
+        // their triangles the level's walking already covers whole: the rooms behind its doors. A piece it never touches (a roof, a
         // closed courtyard) is left out, as the level's own NavMesh left it out.
         internal static List<ProbeTriangle> Joined(List<ProbeTriangle> built, List<ProbeTriangle> level, float reach)
         {
@@ -551,11 +551,24 @@ namespace SashaRX.UnityMeshLab
             var labels = pieces.Labels(out int count);
             var touches = new bool[count];
             var known = new bool[built.Count];
+            // Each built triangle is tested at points a reach apart over its whole face: it touches the level's walking when
+            // one is near it (an overlap anywhere inside, whatever the two triangulations), and the level has it already only
+            // when every one is.
             for (int i = 0; i < built.Count; i++)
             {
                 var t = built[i];
-                known[i] = Near(t.Center);
-                if (known[i] || Near(t.a) || Near(t.b) || Near(t.c)) touches[labels[i]] = true;
+                float edge = Mathf.Max((t.b - t.a).magnitude, Mathf.Max((t.c - t.b).magnitude, (t.a - t.c).magnitude));
+                int n = Mathf.Clamp(Mathf.CeilToInt(edge / reach), 1, 32);
+                bool all = true, any = false;
+                for (int u = 0; u <= n; u++)
+                    for (int v = 0; v <= n - u; v++)
+                    {
+                        var p = t.a + (t.b - t.a) * (u / (float)n) + (t.c - t.a) * (v / (float)n);
+                        if (Near(p)) any = true;
+                        else all = false;
+                    }
+                known[i] = all;
+                if (any) touches[labels[i]] = true;
             }
             for (int i = 0; i < built.Count; i++)
                 if (touches[labels[i]] && !known[i]) result.Add(built[i]);
