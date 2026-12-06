@@ -83,6 +83,8 @@ namespace SashaRX.UnityMeshLab
                 return null;
             if (run != null)
                 return RunningReason;
+            if (result == null)
+                return "No calculation yet: Calculate in the Rooms or the Open Space step.";
             if (sceneChanged)
                 return "The scene changed after this calculation: calculate again first.";
             if (runScene != SceneManager.GetActiveScene())
