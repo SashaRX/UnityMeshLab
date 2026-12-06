@@ -21,12 +21,16 @@ namespace SashaRX.UnityMeshLab
         internal static void Header(params (string title, float width)[] columns)
         {
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
                 foreach (var (title, width) in columns)
                 {
                     if (title == null) GUILayout.Space(width);
                     else if (width > 0f) GUILayout.Label(title, EditorStyles.miniLabel, GUILayout.Width(width));
                     else GUILayout.Label(title, EditorStyles.miniLabel, GUILayout.ExpandWidth(true));
                 }
+                // The rows end at the list's scrollbar: the titles stay over their columns.
+                GUILayout.Space(GUI.skin.verticalScrollbar.fixedWidth);
+            }
         }
 
         /// <summary>The scope of one row, at the list's row height.</summary>
