@@ -419,6 +419,33 @@ before the write, until the next bake. The mark is kept only while the editor
 runs: after a restart or a script reload there is no warning, though the bake
 is still the old one.
 
+### Export light debug
+
+**Tools > Mesh Lab > Diagnostics > Light Probes — Export Light Debug** writes what
+the open scene's bake holds into `Logs/MeshLabLightDebug/<scene>_<time>/`. It is
+for working on placement away from the project. It reads only: nothing in the
+scene or the assets changes. It takes about 1.5 minutes on Level_Plan. The
+folder holds tab-separated files:
+
+- `summary.txt`: the render pipeline, the mixed lighting mode, the lights, and
+  the count of reflection probes and of baked probes against the scene's. A
+  different count means the bake is of another layout.
+- `baked_probes.tsv`, one row per baked probe:
+  - its SH: L0 per channel and the L1 length;
+  - the open sky (cosine-weighted share of 160 rays that leave the geometry) and
+    whether it sees the sun;
+  - the mean albedo of the surfaces round it (all, below, above), the rays that
+    hit and their mean length;
+  - the baked and mixed point and spot lights round it, seen and unseen;
+  - the reflection probe it is in, and its room.
+- `reflection_probes.tsv`: each reflection probe's box, importance, blend and
+  baked texture, with the mean luminance of each face of its cubemap.
+- `materials.tsv`: each material's base colour, texture and the albedo read from
+  them. A shader or texture that did not load reads as white.
+- `lights.tsv`, `scene_probes.tsv` (the probes in the scene's groups), and
+  `moving.tsv` (the Probe at Centre probes, which are leaf sides, and why an
+  object got none).
+
 ### Interpolation
 
 **Measure Interpolation** asks of every baked probe how well the others tell its
