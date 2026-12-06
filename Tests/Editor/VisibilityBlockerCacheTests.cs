@@ -131,10 +131,10 @@ namespace SashaRX.UnityMeshLab.Tests
                     points.Add(new Vector3(b * 16f + 1f + s % 8, .5f + s / 8, b * 16f + 2f + s % 5));
             var lines = Lines(points.ToArray(), eyes);
 
-            long plain = Time(lines, l => bvh.Occluded(l.origin, l.direction, l.reach), out int plainBlocked);
+            long plain = Time(lines, l => bvh.Occluded(l.origin, l.direction, l.reach), null, out int plainBlocked);
             var recent = new[] { -1, -1, -1, -1, -1, -1, -1, -1 };
             long hits = 0;
-            long cached = Time(lines, l => bvh.Occluded(l.origin, l.direction, l.reach, recent, ref hits), out int cachedBlocked);
+            long cached = Time(lines, l => bvh.Occluded(l.origin, l.direction, l.reach, recent, ref hits), () => hits = 0, out int cachedBlocked);
 
             Assert.AreEqual(plainBlocked, cachedBlocked);
             TestContext.Out.WriteLine($"{lines.Count} lines, {plainBlocked} blocked: {plain} ms through the tree, {cached} ms with recent " +
@@ -143,9 +143,11 @@ namespace SashaRX.UnityMeshLab.Tests
 
         private delegate bool Query((Vector3 origin, Vector3 direction, float reach) line);
 
-        private static long Time(List<(Vector3 origin, Vector3 direction, float reach)> lines, Query query, out int blocked)
+        // The lines' time after a warm-up of the first thousand; warmed is called between the two.
+        private static long Time(List<(Vector3 origin, Vector3 direction, float reach)> lines, Query query, System.Action warmed, out int blocked)
         {
             for (int i = 0; i < Mathf.Min(1000, lines.Count); i++) query(lines[i]);
+            warmed?.Invoke();
             blocked = 0;
             var clock = Stopwatch.StartNew();
             foreach (var line in lines)

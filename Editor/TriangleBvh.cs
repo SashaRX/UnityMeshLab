@@ -25,7 +25,7 @@ namespace SashaRX.UnityMeshLab
         Vector3[] verts;
         int[] tris;
         int nodeCount;
-        int depth = -1;
+        readonly int pathNodes;
 
         // The tree as arrays, for a kernel that walks it outside managed code (Editor/Burst): read only.
         internal Node[] Nodes => nodes;
@@ -33,15 +33,8 @@ namespace SashaRX.UnityMeshLab
         internal Vector3[] Vertices => verts;
         internal int[] Triangles => tris;
 
-        // The most nodes on a path from the root to a leaf (Depth + 1), worked out once.
-        internal int PathNodes
-        {
-            get
-            {
-                if (depth < 0) depth = Depth + 1;
-                return depth;
-            }
-        }
+        // The most nodes on a path from the root to a leaf (Depth + 1), worked out with the tree.
+        internal int PathNodes => pathNodes;
 
         // Leaves: the SAH decides (a split must beat C_INT × count), with a hard cap so
         // piles of coincident triangles still terminate; below MIN_SPLIT nothing is tried.
@@ -83,6 +76,7 @@ namespace SashaRX.UnityMeshLab
             if (faceCount == 0) { nodes[nodeCount++] = new Node { left = -1, right = -1, triStart = 0, triCount = 0 }; }
             else BuildRecursive(0, faceCount);
             faceMin = faceMax = faceCentroid = null;
+            pathNodes = Depth + 1;
         }
         // Broad phase for proposed LOD faces. Returns local triangle IDs.
         internal void CollectOverlapping(Bounds bounds, System.Collections.Generic.List<int> output)

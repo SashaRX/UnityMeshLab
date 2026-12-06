@@ -54,16 +54,21 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { VisibilityRayAcceleration.off = off; }
         }
 
-        private static void RequireBurst()
+        // Inside the compiler's test scope: the kernel is there and runs compiled, or the test is ignored.
+        private static void RequireCompiledBurst()
         {
-            if (VisibilityRayAcceleration.sees == null) Assert.Ignore("com.unity.burst is not in the project.");
+            if (VisibilityRayAcceleration.Kernel == null) Assert.Ignore("com.unity.burst is not in the project, or its compilation is off.");
+            var bvh = new TriangleBvh(new[] { Vector3.zero, Vector3.right, Vector3.up }, new[] { 0, 1, 2 });
+            var query = new VisibilityRayAcceleration.Query { point = new Vector3(.2f, .2f, -1f), normal = Vector3.back, maxDistance = 10f, count = 1 };
+            var answer = VisibilityRayAcceleration.Kernel(bvh, new[] { new Vector3(.2f, .2f, 1f) }, new[] { 0 }, null, in query);
+            if (!answer.native) Assert.Ignore("Burst ran its managed copy: compilation is not available.");
         }
 
         [Test]
         public void KernelGivesTheManagedResultsRayForRay()
         {
-            RequireBurst();
             using var compiler = VisibilityRayAcceleration.beginTestScope?.Invoke();
+            RequireCompiledBurst();
             var scene = CratesInTown(6);
 
             var managed = Run(scene, false, out var managedProgress, out _);
@@ -92,8 +97,8 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void RunTimedInCSharpAndInBurst()
         {
-            RequireBurst();
             using var compiler = VisibilityRayAcceleration.beginTestScope?.Invoke();
+            RequireCompiledBurst();
             var scene = CratesInTown(10);
             Run(CratesInTown(2), true, out _, out _);
 

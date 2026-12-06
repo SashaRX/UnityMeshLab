@@ -39,7 +39,8 @@ namespace SashaRX.UnityMeshLab
         public long blockerHits, hiddenRays;
         // Seconds spent rendering the views and casting the rays.
         public double renderSeconds, castSeconds;
-        // Objects whose lines ran in the Burst kernel, and those where it fell back to its managed copy.
+        // Objects whose lines ran in the Burst kernel, and those where it fell back to its managed copy (an object with no line
+        // in reach is in neither).
         public int burstObjects, burstManaged;
         // Objects no rendered view showed, confirmed hidden by checking every eye in reach.
         public int byRender;
@@ -178,8 +179,8 @@ namespace SashaRX.UnityMeshLab
             // Those rays only mark the places, they judge nothing: they are kept out of the run's ray count, which measures the
             // judgement. A point that missed every eye of a pass is not tried again: that pass took the views' eyes in reach.
             Interlocked.Add(ref progress.blockerHits, from.blockerHits);
-            if (from.kernel != null && from.managed) Interlocked.Increment(ref progress.burstManaged);
-            else if (from.kernel != null) Interlocked.Increment(ref progress.burstObjects);
+            if (from.called && from.managed) Interlocked.Increment(ref progress.burstManaged);
+            else if (from.called) Interlocked.Increment(ref progress.burstObjects);
             if (result.state != VisibilityState.Hidden)
                 result.seenFrom = SeenFrom(Confirm(seen?.eyes[index], from, (points, normals), eyes, settings, bvh, cancel));
             // The nearest sight stays the judgement's, as a run without views finds it: the places marked can be nearer.
@@ -202,7 +203,7 @@ namespace SashaRX.UnityMeshLab
             public long blockerHits;
             // The Burst kernel its lines run in (null: the managed loop), and whether it ever fell back to managed code.
             public VisibilityRayAcceleration.SeesFunc kernel;
-            public bool managed;
+            public bool called, managed;
 
             public Sightings(int samples) { missed = new bool[samples]; }
 
@@ -411,6 +412,7 @@ namespace SashaRX.UnityMeshLab
                 query.start = start;
                 query.count = Math.Min(KernelSlice, sorted.Length - start);
                 var answer = from.kernel(bvh, eyes, sorted, from.blockers, in query);
+                from.called = true;
                 rays += answer.rays;
                 from.blockerHits += answer.hits;
                 if (!answer.native) from.managed = true;

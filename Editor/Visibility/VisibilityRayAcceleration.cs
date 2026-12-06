@@ -57,16 +57,20 @@ namespace SashaRX.UnityMeshLab
             start = direction = default;
             reach = 0f;
             var toEye = eye - p;
-            length = toEye.magnitude;
+            length = Length(toEye);
             if (length > maxDistance || length < 1e-4f) return false;
             float facing = Vector3.Dot(n, toEye);
             if (facing <= 0f && !backFaces) return false;
             start = p + (facing >= 0f ? n : -n) * SurfaceOffset;
             var ray = eye - start;
-            reach = ray.magnitude;
+            reach = Length(ray);
             if (reach < 1e-4f) return false;
             direction = ray / reach;
             return true;
         }
+
+        // A vector's length, its squares summed in double: Mono may keep the float sum in double where Burst rounds it to
+        // float, so Vector3.magnitude can differ in the last bit between the two.
+        static float Length(Vector3 v) => (float)Math.Sqrt((double)v.x * v.x + (double)v.y * v.y + (double)v.z * v.z);
     }
 }
