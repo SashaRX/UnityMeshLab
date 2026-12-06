@@ -387,7 +387,9 @@ namespace SashaRX.UnityMeshLab.Tests
             // Unity splits (10, 12, 11, 13) into (10, 12, 11) and (10, 11, 13): the second has its UV0 on the edge 10-11.
 
             var plan = UvCollapsedShellCuts.Find(mesh.uv, mesh.triangles, mesh.vertices);
-            Assert.AreEqual(2, plan.strips, "the lip and the half quad");
+            // The half quad's collapsed triangle holds half its area and faces away from the other:
+            // cut as a mostly collapsed shell rather than as a strip, the same two pieces.
+            Assert.AreEqual(2, plan.cuts, "the lip and the half quad are each cut off");
             var copy = UvCollapsedShellCuts.CopyForRepack(mesh);
             Assert.IsNotNull(copy);
             owned.Add(copy);
