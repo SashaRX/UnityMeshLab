@@ -12,6 +12,7 @@
 // handed and keeps it: UiSizes holds a pane's size per project, like UiFolds a fold.
 // UiColumns draws the divider of a full-window tab; a tab calls UiSplit itself only
 // for panes of its own.
+using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
