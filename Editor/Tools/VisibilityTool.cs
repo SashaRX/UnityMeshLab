@@ -43,7 +43,8 @@ namespace SashaRX.UnityMeshLab
 
         enum PaintMode { Off, Solid, XRay }
         const int PaintLimit = 6000;
-        static Material paintMaterial;
+        // Released with the posed meshes when the tab goes away or scripts reload (HideAndDontSave is never unloaded).
+        Material paintMaterial;
         // A skinned renderer's posed mesh for the paint, baked once as the analysis did (its sharedMesh is the bind pose).
         readonly Dictionary<SkinnedMeshRenderer, Mesh> paintPosed = new Dictionary<SkinnedMeshRenderer, Mesh>();
 
@@ -93,6 +94,8 @@ namespace SashaRX.UnityMeshLab
         {
             active = true;
             SceneChanges(OnSceneChanged, true);
+            AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
+            AssemblyReloadEvents.beforeAssemblyReload += DropPaint;
             SceneView.RepaintAll();
         }
 
@@ -105,7 +108,8 @@ namespace SashaRX.UnityMeshLab
             SceneChanges(OnSceneChanged, false);
             // Changes while the tab is away are not watched: a result kept over that is stale.
             if (results != null) stale = true;
-            DropPosed();
+            AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
+            DropPaint();
             SaveWindowPreferences();
             SceneView.RepaintAll();
         }
@@ -804,6 +808,13 @@ namespace SashaRX.UnityMeshLab
             skinned.BakeMesh(mesh, true);
             paintPosed[skinned] = mesh;
             return mesh;
+        }
+
+        void DropPaint()
+        {
+            DropPosed();
+            if (paintMaterial != null) UnityEngine.Object.DestroyImmediate(paintMaterial);
+            paintMaterial = null;
         }
 
         void DropPosed()
