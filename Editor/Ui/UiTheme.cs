@@ -74,6 +74,8 @@ namespace SashaRX.UnityMeshLab
         // scrollbar), the result the rows of a list with its buttons.
         internal const float SettingsMinWidth = LabelWidth + FieldWidth + SettingsChrome;
         internal const float ResultMinWidth = 420f;
+        // A result pane this wide holds two short toolbars on one line (UiFlow.Toolbars).
+        internal const float ToolbarJoinWidth = 700f;
         internal const float SplitWidth = 6f;
         // The grip in the middle of a divider: this many square dots, a dot apart.
         internal const int SplitGripDots = 5;

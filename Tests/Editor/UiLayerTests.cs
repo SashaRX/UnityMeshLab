@@ -191,6 +191,53 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void FieldsFlowIntoTheColumnsAPaneHolds()
+        {
+            Assert.AreEqual(1, UiFlow.Columns(UiTheme.ResultMinWidth, 5), "The narrowest result pane: one column");
+            Assert.AreEqual(1, UiFlow.Columns(2f * UiTheme.SettingsWidth - 1f, 5));
+            Assert.AreEqual(2, UiFlow.Columns(2f * UiTheme.SettingsWidth, 5), "Room for two columns of a label and a field");
+            Assert.AreEqual(4, UiFlow.Columns(4f * UiTheme.SettingsWidth + 20f, 5));
+            Assert.AreEqual(5, UiFlow.Columns(10000f, 5), "Never more columns than rows");
+            Assert.AreEqual(1, UiFlow.Columns(0f, 5));
+            Assert.AreEqual(1, UiFlow.Columns(10000f, 0));
+
+            // Down a column before the next one starts; the first columns take the remainder; every row is drawn once.
+            for (int rows = 1; rows <= 9; rows++)
+                for (int columns = 1; columns <= rows; columns++)
+                {
+                    int sum = 0;
+                    for (int column = 0; column < columns; column++)
+                    {
+                        int count = UiFlow.RowsIn(column, columns, rows);
+                        if (column > 0) Assert.That(count, Is.LessThanOrEqualTo(UiFlow.RowsIn(column - 1, columns, rows)), "No column is longer than the one before it");
+                        Assert.That(count, Is.GreaterThanOrEqualTo(1), $"{rows} rows in {columns} columns: no empty column");
+                        sum += count;
+                    }
+                    Assert.AreEqual(rows, sum, $"{rows} rows in {columns} columns");
+                }
+            Assert.AreEqual(3, UiFlow.RowsIn(0, 2, 5));
+            Assert.AreEqual(2, UiFlow.RowsIn(1, 2, 5));
+
+            // A column of the flow is wider than the default settings column: its wide fields take the room.
+            float pane = 2.5f * UiTheme.SettingsWidth;
+            float each = pane / UiFlow.Columns(pane, 5);
+            Assert.That(UiFields.FieldWidthIn(each), Is.GreaterThan(UiTheme.FieldWidth));
+        }
+
+        [Test]
+        public void TheResultPaneKnowsItsWidth()
+        {
+            Assert.AreEqual(0f, UiColumns.ResultWidth, "Outside a result pane");
+            Assert.AreEqual(1300f - UiTheme.SettingsWidth - UiTheme.SplitWidth, UiColumns.ResultWidthFor(1300f, UiTheme.SettingsWidth));
+            Assert.AreEqual(UiTheme.StackBelowWidth - 1f, UiColumns.ResultWidthFor(UiTheme.StackBelowWidth - 1f, UiTheme.SettingsWidth),
+                "Stacked: the result has the window's width");
+            Assert.That(UiColumns.ResultWidthFor(800f, UiColumns.SettingsWidthFor(UiTheme.SettingsWidth, 800f)), Is.GreaterThanOrEqualTo(UiTheme.ResultMinWidth));
+
+            Assert.IsFalse(UiFlow.Joined(UiTheme.ResultMinWidth, UiTheme.ToolbarJoinWidth), "The narrowest pane keeps two toolbars on two lines");
+            Assert.IsTrue(UiFlow.Joined(UiTheme.ToolbarJoinWidth, UiTheme.ToolbarJoinWidth));
+        }
+
+        [Test]
         public void TheDividerIsSeenBeforeThePointerFindsIt()
         {
             Assert.That(UiTheme.SplitBar, Is.Not.EqualTo(UiTheme.Separator), "A divider is no thin line of a panel: it has its own bar");

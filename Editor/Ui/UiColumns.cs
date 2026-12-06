@@ -9,6 +9,10 @@
 // the result takes the rest, and the wide fields of the settings follow their column
 // (UiFields.FieldWidth) up to a limit.
 //
+// What stands in the result pane uses its width (UiFlow, with ResultWidth): a block
+// of fields goes into as many columns as fit, never one narrow box beside an empty
+// half of the pane.
+//
 // The settings column scrolls by itself, up and down only; the result pane owns its
 // own scrolling (a list draws only the rows in view), so in a wide window it is not
 // wrapped.
@@ -20,6 +24,15 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class UiColumns
     {
+        /// <summary>
+        /// The width of the result pane being drawn, for what lays itself out by it (UiFlow); 0 outside one.
+        /// </summary>
+        internal static float ResultWidth { get; private set; }
+
+        /// <summary>The result pane's width in a window, beside a settings column this wide or under it.</summary>
+        internal static float ResultWidthFor(float windowWidth, float settingsWidth) =>
+            Stacked(windowWidth) ? windowWidth : Mathf.Max(0f, windowWidth - settingsWidth - UiTheme.SplitWidth);
+
         /// <summary>A window this wide puts the result under the settings.</summary>
         internal static bool Stacked(float windowWidth) => windowWidth < UiTheme.StackBelowWidth;
 
@@ -47,7 +60,7 @@ namespace SashaRX.UnityMeshLab
                 scroll = BeginColumn(scroll);
                 Settings(settings, window);
                 UiSection.Gap();
-                result();
+                Result(result, ResultWidthFor(window, window));
                 EditorGUILayout.EndScrollView();
                 return;
             }
@@ -63,8 +76,16 @@ namespace SashaRX.UnityMeshLab
                 bool changed = UiSplit.Vertical(ref width, UiTheme.SettingsWidth, out bool released);
                 if (changed || released) UiSizes.Set(key, SettingsWidthFor(width, window), released);
                 using (new EditorGUILayout.VerticalScope())
-                    result();
+                    Result(result, ResultWidthFor(window, width));
             }
+        }
+
+        static void Result(Action result, float width)
+        {
+            float outer = ResultWidth;
+            ResultWidth = width;
+            try { result(); }
+            finally { ResultWidth = outer; }
         }
 
         // The column scrolls up and down only: its fields are made to fit its width.

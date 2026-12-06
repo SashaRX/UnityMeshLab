@@ -659,18 +659,7 @@ namespace SashaRX.UnityMeshLab
             if (changed) { listDirty = true; SceneView.RepaintAll(); }
             if (listDirty) RebuildList();
 
-            DrawSceneLayers();
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                GUILayout.FlexibleSpace();
-                string none = listed.Count == 0 ? "Nothing is listed." : null;
-                if (UiActions.Button($"Select Listed ({listed.Count})", "Selects the listed objects in the Hierarchy.", UiRole.Neutral, none,
-                        GUILayout.ExpandWidth(false)))
-                    SelectListed();
-                if (UiActions.Button("Turn Off Listed Renderers…", "Turns off the renderers of the listed objects, after a question and with Undo. " +
-                        "Their GameObjects and colliders stay on.", UiRole.Apply, none ?? TurnOffBlockedBy(), GUILayout.ExpandWidth(false)))
-                    TurnOffListed();
-            }
+            UiFlow.Toolbars(UiColumns.ResultWidth, DrawSceneLayers, DrawListActions);
             DrawList();
             if (state.showSeenFrom) DrawSeenFromLine();
         }
@@ -678,19 +667,27 @@ namespace SashaRX.UnityMeshLab
         // What the Scene view shows of the result: the fill of the listed objects, their boxes, the places, who sees the selection.
         void DrawSceneLayers()
         {
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                GUILayout.Label(SceneViewLabel, GUILayout.ExpandWidth(false));
-                var paint = (PaintMode)UiActions.Segments((int)state.paint, PaintLabels);
-                bool changed = paint != state.paint;
-                state.paint = paint;
-                GUILayout.Space(UiTheme.SectionGap);
-                changed |= UiActions.Chip(ref state.showInScene, BoxesLabel.text, BoxesLabel.tooltip);
-                changed |= UiActions.Chip(ref state.showEyes, PlacesLabel.text, PlacesLabel.tooltip);
-                changed |= UiActions.Chip(ref state.showSeenFrom, SeenFromLabel.text, SeenFromLabel.tooltip);
-                GUILayout.FlexibleSpace();
-                if (changed) SceneView.RepaintAll();
-            }
+            GUILayout.Label(SceneViewLabel, GUILayout.ExpandWidth(false));
+            var paint = (PaintMode)UiActions.Segments((int)state.paint, PaintLabels);
+            bool changed = paint != state.paint;
+            state.paint = paint;
+            GUILayout.Space(UiTheme.SectionGap);
+            changed |= UiActions.Chip(ref state.showInScene, BoxesLabel.text, BoxesLabel.tooltip);
+            changed |= UiActions.Chip(ref state.showEyes, PlacesLabel.text, PlacesLabel.tooltip);
+            changed |= UiActions.Chip(ref state.showSeenFrom, SeenFromLabel.text, SeenFromLabel.tooltip);
+            if (changed) SceneView.RepaintAll();
+        }
+
+        // What is done with the listed objects.
+        void DrawListActions()
+        {
+            string none = listed.Count == 0 ? "Nothing is listed." : null;
+            if (UiActions.Button($"Select Listed ({listed.Count})", "Selects the listed objects in the Hierarchy.", UiRole.Neutral, none,
+                    GUILayout.ExpandWidth(false)))
+                SelectListed();
+            if (UiActions.Button("Turn Off Listed Renderers…", "Turns off the renderers of the listed objects, after a question and with Undo. " +
+                    "Their GameObjects and colliders stay on.", UiRole.Apply, none ?? TurnOffBlockedBy(), GUILayout.ExpandWidth(false)))
+                TurnOffListed();
         }
 
         // Why renderers cannot be turned off now; null when they can. Turning back on is always allowed.
@@ -706,24 +703,25 @@ namespace SashaRX.UnityMeshLab
             string set = FilterSummary();
             if (!UiSection.Fold(ref state.showFilter, "Filter", set ?? "off")) return false;
             EditorGUI.BeginChangeCheck();
-            using (new EditorGUILayout.VerticalScope(GUILayout.MaxWidth(UiTheme.SettingsWidth)))
-                UiSection.Draw(null, () => DrawFilterFields(set));
+            UiSection.Draw(null, () => DrawFilterFields(set));
             return EditorGUI.EndChangeCheck();
         }
 
         void DrawFilterFields(string set)
         {
-            UiFields.Range("Seen, %", "The share of the object's points an eye saw: from, to.", ref state.minSeen, ref state.maxSeen, 0f, 100f);
-            state.minTriangles = Mathf.Max(0, UiFields.Int("Triangles at least", "0: any.", state.minTriangles));
-            UiFields.NumberRow("Size, m", "The largest side of the object's bounds: from, to (0: no limit).", () =>
-            {
-                state.minSize = Mathf.Max(0f, UiFields.Number("From", state.minSize));
-                state.maxSize = Mathf.Max(0f, UiFields.Number("To", state.maxSize));
-            });
-            state.maxNearest = Mathf.Max(0f, UiFields.Float("Seen from within, m",
-                "Only objects an eye saw from at most this far (the nearest that saw them). 0: any; never seen objects pass.", state.maxNearest));
-            state.underGroundOnly = UiFields.Check("Under the ground only",
-                "Never seen objects with a place over them and no floor of a lower storey beneath (sunk under the ground).", state.underGroundOnly);
+            // In as many columns as the pane holds: the box is as wide as the pane, with none of it left empty.
+            UiFlow.Fields(UiColumns.ResultWidth - UiTheme.SettingsChrome,
+                () => UiFields.Range("Seen, %", "The share of the object's points an eye saw: from, to.", ref state.minSeen, ref state.maxSeen, 0f, 100f),
+                () => state.minTriangles = Mathf.Max(0, UiFields.Int("Triangles at least", "0: any.", state.minTriangles)),
+                () => UiFields.NumberRow("Size, m", "The largest side of the object's bounds: from, to (0: no limit).", () =>
+                {
+                    state.minSize = Mathf.Max(0f, UiFields.Number("From", state.minSize));
+                    state.maxSize = Mathf.Max(0f, UiFields.Number("To", state.maxSize));
+                }),
+                () => state.maxNearest = Mathf.Max(0f, UiFields.Float("Seen from within, m",
+                    "Only objects an eye saw from at most this far (the nearest that saw them). 0: any; never seen objects pass.", state.maxNearest)),
+                () => state.underGroundOnly = UiFields.Check("Under the ground only",
+                    "Never seen objects with a place over them and no floor of a lower storey beneath (sunk under the ground).", state.underGroundOnly));
             if (!UiActions.Row("Clear", "Every object of the listed states passes again.", UiTheme.DefaultsWidth, UiRole.Neutral,
                     set == null ? "No filter is set." : null))
                 return;
