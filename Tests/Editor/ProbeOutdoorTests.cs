@@ -706,6 +706,32 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, parked.UsersLeftOut.Count);
         }
 
+        // The shell's bottom is laid at the level's lowest place; where the ground at a side stands higher, that point is in the
+        // ground. It rises to the first free height instead of being left out, which left the places by that side outside the
+        // probes (Level_Plan's north-east edge).
+        [Test]
+        public void AShellPointInTheGroundRisesOverIt()
+        {
+            var scene = new ProbeTestGeometry(Matrix4x4.identity);
+            int source = scene.Source("", true, "Ground", 48f, .1f);
+            scene.Box(new Vector3(0f, -6f, 0f), new Vector3(10f, 2f, 10f), source);
+            var settings = new ProbeOutdoorSettings();
+            var optimizer = new ProbeOutdoorOptimizer(null, scene.Build(), scene.Sources, settings, null, null, CancellationToken.None);
+            var grid = new[]
+            {
+                (point: new Vector3(5f, -4.5f, 5f), corner: true, distance: 0f),
+                (point: new Vector3(20f, -4.5f, 20f), corner: true, distance: 0f),
+            };
+
+            var shell = optimizer.SelectEnvelope(grid, -4.5f, new List<ProbeCandidate>(), 10f);
+            Assert.AreEqual(2, shell.Count);
+            Assert.That(shell[0].position.y, Is.InRange(2f + settings.MinClearance, 2f + settings.MinClearance + ProbeOutdoorOptimizer.EnvelopeLiftStep), "over the raised ground");
+            Assert.AreEqual(-4.5f, shell[1].position.y, 1e-4f, "free where it was laid");
+            StringAssert.Contains("low at its side", shell[0].reason);
+
+            Assert.AreEqual(1, optimizer.SelectEnvelope(grid, -4.5f, new List<ProbeCandidate>()).Count, "with no top given, a point in the ground is left out");
+        }
+
         [TestCase(LightProbeUsage.Off, false)]
         [TestCase(LightProbeUsage.CustomProvided, false)]
         [TestCase(LightProbeUsage.BlendProbes, true)]

@@ -136,6 +136,11 @@ namespace SashaRX.UnityMeshLab
         // On the police replica at 2 %: 1.25 took out 657 of 4 660 probes, the piles 79 → 3, the sun's error 15.2 → 15.1 %.
         public float MergeDistance = 1.25f;
         public int MergeRounds = 3;
+        // The last step, over the whole set (the rooms' probes and the open space's): points round every probe of the rooms
+        // that take light through a wall or a slab from a probe on its far side get a support on their own side, one for each
+        // probe that lights them so, while the budget lasts and no place that passed fails for it (ProbeOutdoorOptimizer.Compose).
+        public bool Compose = true;
+        public int ComposeRounds = 8;
         // Objects lit by the probes more than UsersBelow under the lowest place of the ground or UsersAbove over the highest
         // are not the player's (a model parked out of sight): left out.
         public float UsersBelow = 10f;

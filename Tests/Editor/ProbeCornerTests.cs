@@ -798,6 +798,47 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.LessOrEqual(after, .1f, $"from behind the ceiling and the wall: {before:0.000} → {after:0.000}");
         }
 
+        // A closed room on the street with its probes a couple of metres in from the walls: the points round them by the walls
+        // fall in tetrahedra with the street's probes outside. The last step puts supports in the room until fewer of them
+        // take light through the wall; without it none is put.
+        [Test]
+        public void TheLastStepPutsSupportsInARoomTheStreetLightsThroughItsWall()
+        {
+            var scene = new ProbeTestGeometry(Matrix4x4.identity);
+            int ground = scene.Source("", true, "Ground", 48f, .1f);
+            scene.Quad(new Vector3(-4f, 0f, -4f), new Vector3(-4f, 0f, 44f), new Vector3(44f, 0f, 44f), new Vector3(44f, 0f, -4f), ground);
+            int walls = scene.Source("Area_Test", true, "Walls", 10f, 3.3f);
+            scene.Box(new Vector3(24f, 0f, 24f), new Vector3(24.3f, 3f, 36f), walls);
+            scene.Box(new Vector3(35.7f, 0f, 24f), new Vector3(36f, 3f, 36f), walls);
+            scene.Box(new Vector3(24.3f, 0f, 24f), new Vector3(35.7f, 3f, 24.3f), walls);
+            scene.Box(new Vector3(24.3f, 0f, 35.7f), new Vector3(35.7f, 3f, 36f), walls);
+            scene.Box(new Vector3(24f, 3f, 24f), new Vector3(36f, 3.3f, 36f), walls);
+            var room = new ProbeBox(new Vector3(24f, 0f, 24f), new Vector3(36f, 3.3f, 36f));
+            var rooms = new List<Vector3>();
+            foreach (float x in new[] { 27f, 33f })
+                foreach (float z in new[] { 27f, 33f })
+                    foreach (float y in new[] { .8f, 2.4f })
+                        rooms.Add(new Vector3(x, y, z));
+
+            var settings = new ProbeOutdoorSettings { SunDirection = Sun };
+            Probes(scene, settings, out var optimizer, out var candidates, rooms: rooms, interiors: new[] { room });
+            Assert.Greater(optimizer.RoomPoints.Count, 0, "points round the room's probes");
+            Assert.Greater(optimizer.RoomPointsBadFirst, 0, "the street's probes light some of them through the wall");
+            Assert.Greater(optimizer.Supports, 0);
+            Assert.Less(optimizer.Curve[optimizer.Curve.Count - 1].RoomPointsBad, optimizer.RoomPointsBadFirst);
+            var supports = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.reason.StartsWith(ProbeOutdoorOptimizer.ComposePrefix)).ToList();
+            Assert.AreEqual(optimizer.Supports, supports.Count);
+            Assert.IsTrue(supports.All(support => support.position.x > 24.3f && support.position.x < 35.7f && support.position.z > 24.3f && support.position.z < 35.7f && support.position.y < 3f),
+                "in the room: " + string.Join(", ", supports.Select(support => support.position)));
+            Assert.IsTrue(supports.All(ProbeOutdoorPlacement.Pinned), "the budget does not take them out unchecked");
+
+            var off = settings.Copy();
+            off.Compose = false;
+            Probes(scene, off, out var without, out _, rooms: rooms, interiors: new[] { room });
+            Assert.AreEqual(0, without.Supports);
+            Assert.AreEqual(-1, without.RoomPointsBadFirst);
+        }
+
         // The settings with the corners, at most as many probes as the street gets without them.
         private static ProbeOutdoorSettings AtTheBudgetWithoutCorners(ProbeTestGeometry scene, out int budget)
         {
