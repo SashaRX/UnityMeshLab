@@ -429,19 +429,31 @@ folder holds tab-separated files:
 
 - `summary.txt`: the render pipeline, the mixed lighting mode, the lights, and
   the count of reflection probes and of baked probes against the scene's. A
-  different count means the bake is of another layout.
+  different count means the bake is of another layout. It also gives the ray
+  lengths and the box the render geometry was read over.
 - `baked_probes.tsv`, one row per baked probe:
   - its SH: L0 per channel and the L1 length;
-  - the open sky (cosine-weighted share of 160 rays that leave the geometry) and
-    whether it sees the sun;
+  - the open sky (cosine-weighted share of 160 rays of 300 m that leave the
+    geometry) and whether it sees the sun (a ray of 1000 m);
   - the mean albedo of the surfaces round it (all, below, above), the rays that
     hit and their mean length;
   - the baked and mixed point and spot lights round it, seen and unseen;
   - the reflection probe it is in, and its room.
 - `reflection_probes.tsv`: each reflection probe's box, importance, blend and
   baked texture, with the mean luminance of each face of its cubemap.
-- `materials.tsv`: each material's base colour, texture and the albedo read from
-  them. A shader or texture that did not load reads as white.
+- `materials.tsv`: each material's base colour, its texture's mean colour and
+  the albedo read from them. The albedo is the luminance of the two multiplied
+  channel by channel, linear in a linear project. An alpha-clipped material's
+  texture is weighted by its alpha. A texture that cannot be read gives -1 and
+  is left out of the probes' means. A shader or texture that did not load reads
+  as white.
+
+The render geometry is read over the box that holds every ray from the baked
+probes, so a ray that leaves it has nothing in its way. If the geometry in that
+box is past the snapshot's limit, both lengths are halved (down to 50 m) and
+`summary.txt` says so. The rays pass what the bake does not see: objects
+without Contribute GI and glass. The sun's and the lamps' rays also pass what
+casts no shadows.
 - `lights.tsv`, `scene_probes.tsv` (the probes in the scene's groups), and
   `moving.tsv` (the Probe at Centre probes, which are leaf sides, and why an
   object got none).

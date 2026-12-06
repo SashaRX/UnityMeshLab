@@ -219,6 +219,7 @@ namespace SashaRX.UnityMeshLab
                     transparent = transparent,
                     moves = moves,
                     castsShadows = castsShadows,
+                    material = submesh < materials.Length ? materials[submesh] : null,
                 };
             }
             return sources;

@@ -21,11 +21,12 @@ namespace SashaRX.UnityMeshLab
         internal const string MenuPath = "Tools/Mesh Lab/Diagnostics/Light Probes — Export Light Debug";
         // Directions round each probe: a Fibonacci sphere.
         internal const int Rays = 160;
-        // How far a ray looks for a surface, and for the sun.
+        // How far a ray looks for a surface, and for the sun. The render geometry is read over the box that holds every such
+        // ray from the baked probes (Reach), so a ray that leaves it has nothing in its way.
         internal const float RayLength = 300f;
         internal const float SunLength = 1000f;
-        // The render geometry read round the baked probes this far past them.
-        internal const float Margin = 50f;
+        // When the geometry in that box is past the snapshot's limit, both lengths are halved, down to this.
+        internal const float MinReach = 50f;
         // A cubemap's faces are read at this size.
         private const int FaceSize = 32;
 
@@ -160,28 +161,34 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 Step("render geometry round the baked probes", .15f);
-                var region = new Bounds(positions[0], Vector3.zero);
+                var probesBox = new Bounds(positions[0], Vector3.zero);
                 foreach (var at in positions)
-                    region.Encapsulate(at);
-                region.Expand(Margin * 2f);
-                var snapshot = ProbeSceneCapture.Capture(scene, region, rules);
+                    probesBox.Encapsulate(at);
+                float rayLength = RayLength, sunLength = SunLength;
+                var (snapshot, region) = CaptureReach(scene, rules, probesBox, toSun, ref rayLength, ref sunLength);
                 var index = new ProbeGeometryIndex(snapshot.BuildTriangles(CancellationToken.None), CancellationToken.None);
-                var materials = SourceMaterials(scene, snapshot.Sources);
+                var sources = snapshot.Sources;
+                // What the bake sees: a moving object (no Contribute GI) and glass are not in its way; the sun's and the lamps'
+                // light also passes what casts no shadows.
+                Func<int, bool> inTheBake = source => !sources[source].moves && !sources[source].transparent;
+                Func<int, bool> shades = source => inTheBake(source) && sources[source].castsShadows;
+                summary.AppendLine($"rays: {Rays} round each probe, {rayLength:F0} m; sun ray {sunLength:F0} m; render geometry read over "
+                    + $"{region.size.x:F0} x {region.size.y:F0} x {region.size.z:F0} m, which holds every ray"
+                    + (rayLength < RayLength || sunLength < SunLength ? " (shortened: the geometry for the full lengths is past the snapshot's limit)" : ""));
                 var albedo = new Dictionary<Material, float>();
-                var materialRows = new StringBuilder("material\tshader\tcolour\ttexture\ttexture_mean\talbedo\n");
+                var materialRows = new StringBuilder("material\tshader\tcolour_r\tcolour_g\tcolour_b\ttexture\ttexture_r\ttexture_g\ttexture_b\talpha_weighted\talbedo\n");
                 float AlbedoOf(int source)
                 {
-                    var material = source >= 0 && source < materials.Length ? materials[source] : null;
+                    var material = sources[source].material;
                     if (material == null)
                         return -1f;
                     if (albedo.TryGetValue(material, out float known))
                         return known;
-                    var colour = material.HasProperty("_BaseColor") ? material.GetColor("_BaseColor") : material.HasProperty("_Color") ? material.GetColor("_Color") : Color.white;
-                    var map = material.HasProperty("_BaseMap") ? material.GetTexture("_BaseMap") : material.HasProperty("_MainTex") ? material.GetTexture("_MainTex") : null;
-                    float mean = map != null ? TextureMean(map, temporary) : 1f;
-                    float value = Mathf.Clamp01(Luma(colour) * Mathf.Max(mean, 0f));
-                    materialRows.Append($"{material.name}\t{material.shader.name}\t{Luma(colour):F4}\t{(map != null ? map.name : "none")}\t{mean:F4}\t{value:F4}\n");
-                    return albedo[material] = value;
+                    var read = ReadAlbedo(material, temporary);
+                    var texture = read.textureMean;
+                    materialRows.Append($"{material.name}\t{(material.shader != null ? material.shader.name : "none")}\t{read.colour.r:F4}\t{read.colour.g:F4}\t{read.colour.b:F4}\t");
+                    materialRows.Append($"{(read.map != null ? read.map.name : "none")}\t{texture.r:F4}\t{texture.g:F4}\t{texture.b:F4}\t{(read.alphaWeighted ? 1 : 0)}\t{read.albedo:F4}\n");
+                    return albedo[material] = read.albedo;
                 }
                 float LampLight(Vector3 at, bool baked2, bool seen)
                 {
@@ -196,7 +203,7 @@ namespace SashaRX.UnityMeshLab
                             continue;
                         if (lamp.type == LightType.Spot && Vector3.Angle(lamp.transform.forward, -to) > lamp.spotAngle * .5f)
                             continue;
-                        if (seen && index.Ray(at, to / distance, distance - .05f, out _))
+                        if (seen && index.Ray(at, to / distance, distance - .05f, out _, shades))
                             continue;
                         float fall = 1f - Mathf.Clamp01(distance / lamp.range);
                         sum += lamp.intensity * Luma(lamp.color) * fall * fall / (1f + distance * distance);
@@ -230,7 +237,7 @@ namespace SashaRX.UnityMeshLab
                     int hits = 0;
                     foreach (var direction in directions)
                     {
-                        bool hit = index.Ray(at, direction, RayLength, out var surface);
+                        bool hit = index.Ray(at, direction, rayLength, out var surface, inTheBake);
                         if (direction.y > 0f)
                         {
                             skyAll += direction.y;
@@ -249,7 +256,7 @@ namespace SashaRX.UnityMeshLab
                         if (direction.y < -.2f) { downSum += value; downCount++; }
                         else if (direction.y > .2f) { upSum += value; upCount++; }
                     }
-                    bool sunSeen = sun != null && !index.Ray(at, toSun, SunLength, out _);
+                    bool sunSeen = sun != null && !index.Ray(at, toSun, sunLength, out _, shades);
                     var coefficients = sh[p];
                     float l0 = (coefficients[0, 0] + coefficients[1, 0] + coefficients[2, 0]) / 3f;
                     float l1 = 0f;
@@ -262,9 +269,10 @@ namespace SashaRX.UnityMeshLab
                 }
                 File.WriteAllText(Path.Combine(folder, "baked_probes.tsv"), rows.ToString());
                 File.WriteAllText(Path.Combine(folder, "materials.tsv"), materialRows.ToString());
-                int withMaterial = materials.Count(material => material != null);
-                summary.AppendLine($"render geometry: {snapshot.Sources.Count} sources, {withMaterial} with a material, {albedo.Count} materials read "
-                    + $"({albedo.Values.Count(value => value >= .99f)} white: a shader or texture that did not load reads as white)");
+                int withMaterial = sources.Count(source => source.material != null);
+                summary.AppendLine($"render geometry: {sources.Count} sources, {withMaterial} with a material, {albedo.Count} materials met by the rays, "
+                    + $"{albedo.Values.Count(value => value < 0f)} with a texture that could not be read (albedo -1), "
+                    + $"{albedo.Values.Count(value => value >= .99f)} white (a shader or texture that did not load reads as white)");
                 File.WriteAllText(Path.Combine(folder, "summary.txt"), summary.ToString());
                 return summary.ToString();
             }
@@ -295,34 +303,92 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The material of each render-geometry source: its renderer by path, the source's place among that renderer's
-        // submeshes (a renderer's sources are added in submesh order). Two renderers of one path share the first's materials.
-        private static Material[] SourceMaterials(Scene scene, IReadOnlyList<ProbeGeometrySource> sources)
+        // The render geometry over the box that holds every ray from the probes, the lengths halved while it is past the
+        // snapshot's limit.
+        private static (ProbeGeometrySnapshot snapshot, Bounds region) CaptureReach(Scene scene, ProbeSceneRules rules, Bounds probes, Vector3 toSun,
+            ref float rayLength, ref float sunLength)
         {
-            var byPath = new Dictionary<string, Renderer>();
-            foreach (var renderer in scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Renderer>(false)))
+            while (true)
             {
-                string path = ProbeSceneCapture.PathOf(renderer.transform);
-                if (!byPath.ContainsKey(path))
-                    byPath[path] = renderer;
-            }
-            var materials = new Material[sources.Count];
-            for (int i = 0, submesh = 0; i < sources.Count; i++)
-            {
-                submesh = i > 0 && sources[i - 1].path == sources[i].path ? submesh + 1 : 0;
-                if (byPath.TryGetValue(sources[i].path, out var renderer))
+                var region = Reach(probes, toSun, rayLength, sunLength);
+                try
                 {
-                    var shared = renderer.sharedMaterials;
-                    if (submesh < shared.Length)
-                        materials[i] = shared[submesh];
+                    return (ProbeSceneCapture.Capture(scene, region, rules), region);
+                }
+                catch (InvalidOperationException) when (rayLength > MinReach || sunLength > MinReach)
+                {
+                    rayLength = Mathf.Max(MinReach, rayLength * .5f);
+                    sunLength = Mathf.Max(MinReach, sunLength * .5f);
                 }
             }
-            return materials;
         }
 
-        // The mean luminance of a texture drawn into a 64 px target: works for textures that are not readable or compressed.
-        private static float TextureMean(Texture texture, List<UnityEngine.Object> temporary)
+        // The box that holds every ray from the probes: rayLength each way round their box, sunLength towards the sun.
+        internal static Bounds Reach(Bounds probes, Vector3 toSun, float rayLength, float sunLength)
         {
+            var region = probes;
+            region.Expand(rayLength * 2f);
+            var sunward = probes;
+            sunward.center += toSun.normalized * sunLength;
+            region.Encapsulate(sunward);
+            return region;
+        }
+
+        internal struct AlbedoRead
+        {
+            public Color colour, textureMean;
+            public Texture map;
+            public bool alphaWeighted;
+            // -1: the texture could not be read.
+            public float albedo;
+        }
+
+        // A material's albedo: the luminance of its base colour times its base texture's mean colour, channel by channel. Both
+        // are linear in a project in linear colour space (the colour is stored as sRGB, the texture is sampled to linear); an
+        // alpha-clipped material's texture is weighted by its alpha, so the holes of a leaf card do not count.
+        internal static AlbedoRead ReadAlbedo(Material material, List<UnityEngine.Object> temporary)
+        {
+            var read = new AlbedoRead { colour = BaseColour(material), textureMean = Color.white, map = BaseMap(material), alphaWeighted = AlphaClipped(material) };
+            if (QualitySettings.activeColorSpace == ColorSpace.Linear)
+                read.colour = read.colour.linear;
+            if (read.map != null)
+            {
+                var mean = TextureMean(read.map, read.alphaWeighted, temporary);
+                if (mean == null)
+                {
+                    read.albedo = -1f;
+                    return read;
+                }
+                read.textureMean = mean.Value;
+            }
+            read.albedo = Mathf.Clamp01(Luma(new Color(read.colour.r * read.textureMean.r, read.colour.g * read.textureMean.g, read.colour.b * read.textureMean.b)));
+            return read;
+        }
+
+        private static Color BaseColour(Material material)
+        {
+            if (material.HasProperty("_BaseColor"))
+                return material.GetColor("_BaseColor");
+            return material.HasProperty("_Color") ? material.GetColor("_Color") : Color.white;
+        }
+
+        private static Texture BaseMap(Material material)
+        {
+            var map = material.HasProperty("_BaseMap") ? material.GetTexture("_BaseMap") : null;
+            if (map == null && material.HasProperty("_MainTex"))
+                map = material.GetTexture("_MainTex");
+            return map;
+        }
+
+        private static bool AlphaClipped(Material material) =>
+            material.IsKeywordEnabled("_ALPHATEST_ON") || (material.HasProperty("_AlphaClip") && material.GetFloat("_AlphaClip") > .5f);
+
+        // The mean colour of a 2D texture drawn into a 64 px target (its mips average the rest): works for textures that are
+        // not readable or compressed. Weighted by alpha when asked; null when it cannot be read or is all transparent.
+        private static Color? TextureMean(Texture texture, bool weighByAlpha, List<UnityEngine.Object> temporary)
+        {
+            if (texture.dimension != TextureDimension.Tex2D)
+                return null;
             var target = RenderTexture.GetTemporary(64, 64, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
             var read = new Texture2D(64, 64, TextureFormat.RGBA32, false, true);
             temporary.Add(read);
@@ -332,11 +398,21 @@ namespace SashaRX.UnityMeshLab
                 Graphics.Blit(texture, target);
                 RenderTexture.active = target;
                 read.ReadPixels(new Rect(0, 0, 64, 64), 0, 0);
-                return read.GetPixels().Average(colour => Luma(colour));
+                float r = 0f, g = 0f, b = 0f, weight = 0f;
+                foreach (var pixel in read.GetPixels())
+                {
+                    float w = weighByAlpha ? pixel.a : 1f;
+                    r += pixel.r * w;
+                    g += pixel.g * w;
+                    b += pixel.b * w;
+                    weight += w;
+                }
+                return weight > 0f ? new Color(r / weight, g / weight, b / weight, 1f) : (Color?)null;
             }
-            catch (Exception)
+            catch (Exception e)
             {
-                return -1f;
+                Debug.LogWarning($"Mesh Lab: {texture.name} could not be read for its albedo: {e.Message}");
+                return null;
             }
             finally
             {
