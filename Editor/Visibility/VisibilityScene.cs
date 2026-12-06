@@ -434,6 +434,21 @@ namespace SashaRX.UnityMeshLab
             // The lowest pose the player takes: a passage only crouched through is walked too.
             float pose = settings.crouchEyeHeight > .05f ? Mathf.Min(settings.eyeHeight, settings.crouchEyeHeight) : settings.eyeHeight;
             var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, pose) };
+            // A collider the room build kept as a wall, the same test: it stops the player on any layer (Ignore Raycast too),
+            // is not in an excluded area, and is not open (a door).
+            var references = new Dictionary<Scene, (Transform root, ProbeSceneRules rules)>();
+            bool Blocks(Collider collider)
+            {
+                var owner = collider.gameObject.scene;
+                if (!references.TryGetValue(owner, out var reference))
+                {
+                    var own = rules.ForScene(owner);
+                    references[owner] = reference = (ProbeSceneCapture.ReferenceRoot(owner, own), own);
+                }
+                return ProbeColliderCapture.StopsPlayer(collider, reference.root, reference.rules.playerLayer)
+                    && !(reference.rules.Areas != null && reference.rules.Areas.IsExcluded(collider.transform))
+                    && (walls == null || walls(collider));
+            }
             for (int s = 0; s < SceneManager.sceneCount; s++)
             {
                 var each = SceneManager.GetSceneAt(s);
@@ -466,7 +481,7 @@ namespace SashaRX.UnityMeshLab
                 var reach = new List<ProbeTriangle>(local);
                 reach.AddRange(baked);
                 Physics.SyncTransforms();
-                var added = Joined(walked, reach, RoomReach, (from, to) => Obstructed(from, to, walls));
+                var added = Joined(walked, reach, RoomReach, (from, to) => Obstructed(from, to, Blocks));
                 if (added.Count == 0) continue;
                 triangles.AddRange(added);
                 float area = 0f;
@@ -515,16 +530,17 @@ namespace SashaRX.UnityMeshLab
         // over a kerb or a step, through a wall.
         const float ConnectHeight = .5f;
 
-        // Whether a wall (a collider the walls test keeps: an open door is none) stands between two floor points.
-        static bool Obstructed(Vector3 from, Vector3 to, Func<Collider, bool> walls)
+        // Whether a wall (a collider the blocks test keeps: an open door is none) stands between two floor points. Every
+        // layer is queried: a wall on Ignore Raycast still stops the player.
+        static bool Obstructed(Vector3 from, Vector3 to, Func<Collider, bool> blocks)
         {
             var a = from + Vector3.up * ConnectHeight;
             var b = to + Vector3.up * ConnectHeight;
             var d = b - a;
             float length = d.magnitude;
             if (length < 1e-4f) return false;
-            foreach (var hit in Physics.RaycastAll(a, d / length, length, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
-                if (walls == null || walls(hit.collider)) return true;
+            foreach (var hit in Physics.RaycastAll(a, d / length, length, Physics.AllLayers, QueryTriggerInteraction.Ignore))
+                if (blocks(hit.collider)) return true;
             return false;
         }
 
