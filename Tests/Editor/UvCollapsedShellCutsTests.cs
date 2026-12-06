@@ -260,9 +260,17 @@ namespace SashaRX.UnityMeshLab.Tests
             var others = Enumerable.Range(0, triangles.Length / 3).Where(f => !strips.Contains(f)).ToList();
             double ratio = Density(stripFaces) / Density(others);
             var atlas = UvAtlasDiagnostics.Measure(UvAtlasDiagnostics.ShellGeometry(Enumerable.Range(0, triangles.Length / 3).ToList(), triangles, v => uv2[v]),
-                System.Threading.CancellationToken.None, comparisonBudget: 100000);
+                System.Threading.CancellationToken.None, comparisonBudget: 100000, collectConflicts: true);
             TestContext.WriteLine($"relativeWeld={relativeWeld}: strip density {ratio:F3} of the rest, overlap pairs {atlas.pairs}, " +
-                $"coverage {XatlasRepack.ComputeUv2CoverageFraction(uv2.ToArray(), triangles):F3}");
+                $"coverage {XatlasRepack.ComputeUv2CoverageFraction(uv2.ToArray(), triangles):F3}, pair area {atlas.pairAreaSum:G3}");
+            string Face(int f)
+            {
+                int a = triangles[f * 3], b = triangles[f * 3 + 1], c = triangles[f * 3 + 2];
+                double uvArea = ((double)uv2[b].x - uv2[a].x) * ((double)uv2[c].y - uv2[a].y) - ((double)uv2[c].x - uv2[a].x) * ((double)uv2[b].y - uv2[a].y);
+                return $"f{f}(poly {f / 2}{(strips.Contains(f) ? " strip" : "")}, a3 {Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]).magnitude * .5:F3}, uv {uvArea * .5:G3}, " +
+                    $"[{uv2[a].x:F4},{uv2[a].y:F4}][{uv2[b].x:F4},{uv2[b].y:F4}][{uv2[c].x:F4},{uv2[c].y:F4}])";
+            }
+            foreach (var (a, b) in atlas.conflicts.Take(20)) TestContext.WriteLine($"  overlap {Face(a)} x {Face(b)}");
             if (!relativeWeld)
             {
                 Assert.Less(ratio, .5, "the defect this guards: the strips' faces got almost no lightmap");
