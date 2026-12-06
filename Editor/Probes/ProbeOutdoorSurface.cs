@@ -1010,10 +1010,9 @@ namespace SashaRX.UnityMeshLab
             if (ColumnAt(point) >= 0 && Region.ContainsXZ(point))
                 _navMeshColumns++;
             int span = SpanAt(point, reach);
-            if (span < 0 || Spans[span].reachable)
+            // The unwalkable part wins over any walkable triangle on it, a NavMesh built from the colliders included.
+            if (span < 0 || Spans[span].reachable || _blocked[span])
                 return;
-            // Where the walkable and the unwalkable parts meet, the walkable one wins.
-            _blocked[span] = false;
             Spans[span].reachable = true;
             queue.Enqueue(span);
         }

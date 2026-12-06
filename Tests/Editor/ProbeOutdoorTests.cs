@@ -137,6 +137,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(Reachable(surface, new Vector3(30f, 0f, 30f)), "in the unwalkable part");
             Assert.IsFalse(Reachable(surface, new Vector3(20.5f, 0f, 20f)), "just inside its edge");
             Assert.IsTrue(surface.Notes.Any(note => note.StartsWith("The NavMesh's unwalkable part keeps")));
+            // A walkable NavMesh over it all (one built from the colliders when the graph has no walkable node) opens nothing.
+            var over = NavMesh(40f);
+            over.AddRange(navMesh.Skip(2));
+            Assert.IsFalse(Reachable(Build(scene, over), new Vector3(30f, 0f, 30f)), "under a walkable NavMesh laid over it");
             // A sliver narrower than a column covers no column's centre: its edges close the columns under it.
             var sliver = NavMesh(10f);
             sliver.Add(new ProbeTriangle(new Vector3(20f, 0f, 30.1f), new Vector3(39f, 0f, 30.3f), new Vector3(39f, 0f, 30.1f), Vector3.up, ProbeNavMeshCapture.Unwalkable, false));
