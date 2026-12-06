@@ -262,6 +262,25 @@ With a budget (the most probes) the check spends it where it still gains: it may
 go a quarter over it while adding, then takes out the probes the places lean on
 least, measuring again each time, until the budget holds.
 
+#### The whole set at the end
+
+Open Space runs with the rooms' probes already placed and does not move them,
+but Unity joins both into one set, and a room behind a facade or under a slab
+can end up in a tetrahedron with the street's probes or a neighbour's through
+the wall. The last step measures the whole set: points round every probe of the
+rooms (1 and 2 m off in eight directions, level with it and half a metre over
+it, seen from it with no wall between, in a room) on one tetrahedralization of
+the rooms' and the open space's probes. Points that take their heaviest light
+through a wall or a slab from one probe (two or more points for it) get one
+support among them, on their side of the wall, the most-blamed probes first,
+48 at a time, each probe tried once. A support a place of the street, a room's
+point by its opening or a point round the rooms that passed fails for goes
+back, and a round that leaves no fewer points failing goes back whole. The
+supports are pinned and count in the budget. **Compose** in the settings turns
+it off. On Level_Plan with the street at most 2,868 probes: 166 supports, the
+rooms' failing points from 2.45 % to 1.88 %, every point from 4.46 % to 4.08 %,
+the west vestibule's point from 0.129 to none through the ceiling.
+
 #### Inspect a point
 
 **Inspect a point** in the Scene view's panel: a click on a floor picks the

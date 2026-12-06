@@ -837,6 +837,7 @@ namespace SashaRX.UnityMeshLab
                 + $"{last.SkyBad}, light from behind a wall {last.Leaking}, outside the probes {last.Outside} (at the start {first.Outside}); mean error of the sun "
                 + $"{last.SunMean:0.000}, of the sky {last.SkyMean:0.000}."
                 + (last.RoomPlaces > 0 ? $" Points in the rooms by their openings checked with them: {last.RoomPlaces}, failing {last.RoomBad}; pairs taken back for making one fail: {optimizer.TakenBackForRooms}." : "")
+                + (optimizer.RoomPointsBadFirst >= 0 ? $" The whole set at the end: {optimizer.RoomPoints.Count} points round the rooms' probes, {optimizer.RoomPointsBadFirst} failing, {last.RoomPointsBad} after {optimizer.Supports} supports in the rooms against light through their walls ({optimizer.SupportsTakenBack} taken back)." : "")
                 + (optimizer.Removed > 0 ? $" Taken out as no place needed them: {optimizer.Removed}." : "")
                 + (optimizer.Merged > 0 ? $" Merged with a probe closer than {settings.MergeDistance:0.##} m into one between them: {optimizer.Merged}." : "")
                 + (optimizer.EnvelopeProbes > 0 ? $" A shell over the level's outer bounds, {settings.EnvelopeSpacing:0} m apart over the player's places and up to {settings.EnvelopeFarSpacing:0} m away from them, low at its sides and {settings.EnvelopeMargin:0.#} m over the highest place: {optimizer.EnvelopeProbes} probes." : "")
