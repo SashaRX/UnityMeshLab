@@ -295,7 +295,7 @@ namespace SashaRX.UnityMeshLab
         bool setupSelectionHasRenderers;
         int setupStandaloneSelectionId = -1;
         int setupStandaloneMeshCount;
-        bool standaloneMeshesFoldout = true;
+        List<(GameObject go, int lodIndex)> setupStandaloneSiblings;
         readonly List<(GameObject go, int lodIndex, int rendererCount, int triangleCount)> cachedSetupDetectedLods =
             new List<(GameObject, int, int, int)>();
 
@@ -586,15 +586,23 @@ namespace SashaRX.UnityMeshLab
 
         void DrawRendererLodGroupSetup(GameObject selected)
         {
-            int meshes = SetupStandaloneMeshCount(selected);
+            int meshes = SetupStandaloneSelection(selected).meshes;
+            if (meshes > 0)
+            {
+                // A model without LODs needs no LODGroup: offered first, with Add LOD Group below.
+                if (UiEmptyState.Draw("No LODGroup on '" + selected.name + "'",
+                        "Its " + MeshCount(meshes) + " can take a new UV2 as they are, with nothing to transfer, " +
+                        "or be gathered into a LODGroup below.",
+                        "New UV2 Without LODGroup", TakeWithoutLodGroupTooltip(selected)))
+                    TakeWithoutLodGroup(selected);
+                UiSection.Gap();
+            }
             EditorGUILayout.HelpBox(
                 "No LOD siblings detected, but child renderers found.\n" +
-                (meshes > 0 ? "Without a LODGroup: a new UV2 for its " + meshes + " mesh" + (meshes == 1 ? "" : "es") + ", nothing to transfer.\n" : "") +
                 "Add LOD Group gathers them into one LODGroup: names ending _LOD{N} go to LOD N, the rest to LOD0; " +
                 "LODGroups below are replaced.",
                 MessageType.Info);
             EditorGUILayout.Space(6);
-            if (meshes > 0) DrawTakeWithoutLodGroupButton(selected, meshes, primary: true);
             DrawAddLodGroupByNameButton(selected);
         }
 
@@ -603,6 +611,9 @@ namespace SashaRX.UnityMeshLab
         // A model without LODs (an interior part, a prop): its meshes all count as LOD0 and the
         // pipeline builds one new UV2 for them. Analyze, Weld, Symmetry Split and Repack run as for
         // a LODGroup's source LOD; there is nothing to transfer, and Apply UV2 follows right here.
+        // Drawn through the shared layer (Editor/Ui, Documentation~/UI_GUIDELINES.md).
+
+        const string StandaloneMeshesFold = "Uv2Transfer.WithoutLodGroup.Meshes";
 
         void DrawWithoutLodGroupSetup()
         {
@@ -610,68 +621,68 @@ namespace SashaRX.UnityMeshLab
             var root = ctx.StandaloneRoot;
             int count = ctx.MeshEntries.Count;
             var first = ctx.MeshEntries[0].renderer;
-            string what = root ? "the " + count + " mesh" + (count == 1 ? "" : "es") + " under '" + root.name + "'"
-                : first ? "'" + first.name + "'" : "this mesh";
-            EditorGUILayout.HelpBox("No LODGroup: Run Full Pipeline builds a new UV2 for " + what +
-                " (all as LOD0, packed into one atlas unless Per-mesh repack is on). There is nothing to transfer; " +
-                "Apply UV2 writes it.", MessageType.Info);
-
-            var siblings = LodGroupUtility.FindLodSiblings(selected);
-            if (siblings != null && siblings.Count > 0)
+            string model = root ? "'" + root.name + "'" : first ? "'" + first.name + "'" : "This mesh";
+            UiSection.Draw("Without LODGroup", () =>
             {
-                EditorGUILayout.HelpBox("LOD objects detected next to it. Add a LODGroup to transfer the UV2 to them.", MessageType.Warning);
-                if (GUILayout.Button("Add LOD Group", GUILayout.Height(20)))
+                UiStatus.Line(UiState.Ok, model + ": " + MeshCount(count) + " as LOD0, a new UV2",
+                    "Run Full Pipeline builds one new UV2 atlas for these meshes (one per mesh with Per-mesh repack): " +
+                    "Analyze, Weld, Symmetry Split and Repack as for a LODGroup's source LOD. There are no LODs to transfer to; " +
+                    "Apply UV2 writes the result.");
+
+                var (siblings, meshes) = SetupStandaloneSelection(selected);
+                if (siblings != null && siblings.Count > 0)
                 {
-                    var lodGroup = LodGroupUtility.CreateLodGroupStatic(siblings);
-                    ctx.Refresh(lodGroup);
-                    OnRefresh();
-                    RequestRepaint?.Invoke();
-                    GUIUtility.ExitGUI();
+                    UiStatus.Message(UiState.Warning, "LOD objects found next to it. Add a LODGroup to transfer the UV2 to them.");
+                    if (UiActions.Button("Add LOD Group",
+                            "Create a LODGroup from the LOD objects found next to the selection; the pipeline then transfers the UV2 to them.",
+                            UiRole.Apply))
+                    {
+                        var lodGroup = LodGroupUtility.CreateLodGroupStatic(siblings);
+                        ctx.Refresh(lodGroup);
+                        OnRefresh();
+                        RequestRepaint?.Invoke();
+                        GUIUtility.ExitGUI();
+                    }
                 }
-            }
-            else if (selected != null && selected != root)
-            {
-                // The selection holds more meshes than the one shown: offer them all.
-                int meshes = SetupStandaloneMeshCount(selected);
-                if (meshes > 1) DrawTakeWithoutLodGroupButton(selected, meshes, primary: false);
-            }
+                else if (selected != null && selected != root && meshes > 1
+                    && UiActions.Button("All " + meshes + " Meshes Under '" + selected.name + "'", TakeWithoutLodGroupTooltip(selected)))
+                    TakeWithoutLodGroup(selected);
 
-            EditorGUILayout.Space(2);
-            standaloneMeshesFoldout = EditorGUILayout.Foldout(standaloneMeshesFoldout, "Meshes  [" + count + "]", true);
-            if (!standaloneMeshesFoldout) return;
-            foreach (var e in ctx.MeshEntries)
-                if (e.renderer != null && e.originalMesh != null) DrawSetupMeshRow(e);
+                if (!UiSection.Fold(StandaloneMeshesFold, "Meshes", count <= 8, count.ToString())) return;
+                foreach (var e in ctx.MeshEntries)
+                    if (e.renderer != null && e.originalMesh != null) DrawSetupMeshRow(e);
+            });
         }
 
-        void DrawTakeWithoutLodGroupButton(GameObject selected, int meshes, bool primary)
+        static string MeshCount(int meshes) => meshes + " mesh" + (meshes == 1 ? "" : "es");
+
+        static string TakeWithoutLodGroupTooltip(GameObject selected) =>
+            "Take every active mesh under '" + selected.name + "' outside a LODGroup, collision meshes left out, " +
+            "as one model without LODs: the pipeline builds a new UV2 for them and transfers nothing.";
+
+        void TakeWithoutLodGroup(GameObject selected)
         {
-            var bgc = GUI.backgroundColor;
-            if (primary) GUI.backgroundColor = new Color(.4f, .8f, .4f);
-            string label = "New UV2 without LODGroup (" + meshes + " mesh" + (meshes == 1 ? "" : "es") + ")";
-            bool take = GUILayout.Button(new GUIContent(label,
-                    "Take every active mesh under '" + selected.name + "' outside a LODGroup, collision meshes left out, " +
-                    "as one model without LODs: the pipeline builds a new UV2 for them and transfers nothing."),
-                GUILayout.Height(primary ? 28 : 20));
-            GUI.backgroundColor = bgc;
-            if (!take) return;
             ctx.RefreshStandaloneHierarchy(selected);
-            UvtLog.Info($"[Setup] '{selected.name}' without a LODGroup: {ctx.MeshEntries.Count} mesh(es) take a new UV2.");
+            UvtLog.Info($"[Setup] '{selected.name}' without a LODGroup: {MeshCount(ctx.MeshEntries.Count)} take a new UV2.");
             OnRefresh();
             RequestRepaint?.Invoke();
             GUIUtility.ExitGUI();
         }
 
-        // How many meshes a model without a LODGroup would take from the selection; cached per
-        // selection, as GetComponentsInChildren on every repaint is not free.
-        int SetupStandaloneMeshCount(GameObject selected)
+        /// <summary>
+        /// The LOD objects next to the selection and how many meshes a model without a LODGroup
+        /// would take from it: read once per selection, not on every repaint.
+        /// </summary>
+        (List<(GameObject go, int lodIndex)> siblings, int meshes) SetupStandaloneSelection(GameObject selected)
         {
             int selectionId = selected != null ? selected.GetInstanceID() : -1;
             if (selectionId != setupStandaloneSelectionId)
             {
                 setupStandaloneSelectionId = selectionId;
                 setupStandaloneMeshCount = UvToolContext.StandaloneRenderers(selected).Count;
+                setupStandaloneSiblings = selected != null ? LodGroupUtility.FindLodSiblings(selected) : null;
             }
-            return setupStandaloneMeshCount;
+            return (setupStandaloneSiblings, setupStandaloneMeshCount);
         }
 
         void DrawAddLodGroupByNameButton(GameObject selected)
@@ -823,6 +834,9 @@ namespace SashaRX.UnityMeshLab
             bool hasTargets = ctx.LodGroup != null && HasIncludedTransferTargets(ctx.MeshEntries, ctx.SourceLodIndex);
             if (WithoutLodGroup)
             {
+                // The step stays in the list, marked as not needed, so the order reads the same.
+                UiStatus.Line(UiState.Skipped, "5  Transfer to LODs: no LODGroup, nothing to transfer",
+                    "A model without a LODGroup has only LOD0: its new UV2 is the result of Repack.");
                 DrawPipelineActions(false);
                 return;
             }
@@ -1194,7 +1208,8 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.HelpBox("Repack done. Preview UV1, then Transfer.", MessageType.Info);
                 return;
             }
-            EditorGUILayout.HelpBox("Repack done. Preview UV1, then Apply UV2: without a LODGroup there is nothing to transfer.", MessageType.Info);
+            UiStatus.Line(UiState.Ok, "Repack done. Preview UV1, then Apply UV2",
+                "Without a LODGroup there is nothing to transfer: the repacked UV2 is the result.");
             if (CanApplyUv2(ctx.HasRepack, ctx.HasTransfer)) DrawApplyUv2Actions();
         }
 
@@ -1422,8 +1437,8 @@ namespace SashaRX.UnityMeshLab
             H("UV Transfer (Source → Targets)");
             if (WithoutLodGroup)
             {
-                EditorGUILayout.HelpBox("No LODGroup: nothing to transfer. The new UV2 is built by Run Full Pipeline in Setup " +
-                    "or by Repack, and applied there.", MessageType.Info);
+                UiStatus.Line(UiState.Skipped, "No LODGroup: nothing to transfer",
+                    "The new UV2 is built by Run Full Pipeline in Setup or by Repack, and applied from there or here.");
                 if (CanApplyUv2(ctx.HasRepack, ctx.HasTransfer)) DrawApplyUv2Actions();
                 return;
             }
@@ -1571,17 +1586,26 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // Drawn through the shared layer (Editor/Ui): it ends the pipeline both with a LODGroup and
+        // without one. The source LOD can be applied right after Repack, with no LOD to transfer to.
         void DrawApplyUv2Actions()
         {
-            EditorGUILayout.Space(6);
-            // The source LOD can be applied immediately after repack,
-            // even when there are no included target LODs to transfer.
-            H("Apply UV2");
-            ColorBtn(new Color(.3f,.85f,.4f), "Apply UV2 to FBX", 26, ApplyUv2ToFbx);
-            EditorGUILayout.Space(2);
-            ColorBtn(new Color(.9f,.3f,.3f), "Reset UV2 (delete sidecar)", 20, ResetUv2FromFbx);
-            EditorGUILayout.Space(2);
-            ColorBtn(new Color(.5f,.15f,.15f), "Reset Pipeline State", 20, ResetPipelineState);
+            UiSection.Gap();
+            UiSection.Draw("Apply UV2", () =>
+            {
+                if (UiActions.Button("Apply UV2 to FBX",
+                        "Write the new UV2 into the model: stored for its import (the sidecar when sidecars are on) and the FBX reimported. " +
+                        "Runs on the main thread: the reimport cannot be split.", UiRole.Apply))
+                    ApplyUv2ToFbx();
+                EditorGUILayout.Space(UiTheme.RowGap);
+                if (UiActions.Button("Reset UV2 (Delete Sidecar)",
+                        "Delete the model's sidecar, keeping collision placement, and reimport: the FBX's own UV2 comes back.", UiRole.Danger))
+                    ResetUv2FromFbx();
+                EditorGUILayout.Space(UiTheme.RowGap);
+                if (UiActions.Button("Reset Pipeline State",
+                        "Delete every sidecar of the model and reimport, after a confirmation.", UiRole.Danger))
+                    ResetPipelineState();
+            });
         }
 
         static (int vertices, int transferred, int rejected, int overlaps) GetTransferTotals(IEnumerable<MeshEntry> entries)
