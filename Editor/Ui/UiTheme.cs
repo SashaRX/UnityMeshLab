@@ -83,6 +83,17 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A window narrower than this stacks the settings above the result.</summary>
         internal const float StackBelowWidth = 760f;
 
+        // ── The list of steps of a tab that works in steps (UiSteps) ──
+        internal const float StepsWidth = 230f;
+        // The list keeps a step's name and the action under it readable.
+        internal const float StepsMinWidth = 170f;
+        // The list stands beside the step from the width that still leaves the step its two columns; a narrower window
+        // has the steps as a row of tabs over the step.
+        internal const float StepsBesideWidth = StackBelowWidth + StepsWidth + SplitWidth;
+        /// <summary>Before a step that stands apart from the numbered ones.</summary>
+        internal const float StepsApartGap = 8f;
+        internal const int StepSummaryFontSize = 10;
+
         // ── Fields: fixed, never stretched to the window ──
         internal const float LabelWidth = 150f;
         internal const float NumberWidth = 64f;

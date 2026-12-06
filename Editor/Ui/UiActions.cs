@@ -89,15 +89,28 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static int Segments(int current, GUIContent[] options)
         {
-            int chosen = current;
+            int pressed = SegmentPressed(current, options);
+            return pressed < 0 ? current : pressed;
+        }
+
+        /// <summary>
+        /// <see cref="Segments"/> for a choice the tab makes itself until the user makes it: returns
+        /// the option clicked, the chosen one too (a click on it confirms it), or -1 for no click.
+        /// <paramref name="blockedBy"/> holds, per option, why it cannot be chosen now (null: it can).
+        /// </summary>
+        internal static int SegmentPressed(int current, GUIContent[] options, string[] blockedBy = null)
+        {
+            int pressed = -1;
             for (int i = 0; i < options.Length; i++)
             {
+                string blocked = blockedBy != null && i < blockedBy.Length ? blockedBy[i] : null;
                 bool on = current == i;
-                bool pressed = GUILayout.Toggle(on, options[i], SegmentStyle(i, options.Length),
-                    GUILayout.Height(UiTheme.RowButtonHeight), GUILayout.ExpandWidth(false));
-                if (pressed && !on) chosen = i;
+                using (new EditorGUI.DisabledScope(!string.IsNullOrEmpty(blocked)))
+                    if (GUILayout.Toggle(on, Content(options[i].text, options[i].tooltip, blocked), SegmentStyle(i, options.Length),
+                            GUILayout.Height(UiTheme.RowButtonHeight), GUILayout.ExpandWidth(false)) != on)
+                        pressed = i;
             }
-            return chosen;
+            return pressed;
         }
 
         static GUIStyle SegmentStyle(int index, int count)

@@ -12,7 +12,7 @@ using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
-    public sealed partial class LightProbesTool
+    internal sealed partial class LightProbesTool
     {
         // The rooms by their path in the room tree (ProbeZoneNode.path), from the last reading of the room list.
         Dictionary<string, ProbeRoomEntry> roomsByPath = new Dictionary<string, ProbeRoomEntry>();

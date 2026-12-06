@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
-    public sealed partial class LightProbesTool
+    internal sealed partial class LightProbesTool
     {
         bool inspecting;
         ProbeInfluence inspected;

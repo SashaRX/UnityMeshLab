@@ -16,17 +16,14 @@ using UnityEngine.SceneManagement;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("light_probes", MeshLabLibraries.Geometry)]
-    public sealed partial class LightProbesTool : IUvTool, IUvToolFullWindow, IUvToolWindowPreferences
+    internal sealed partial class LightProbesTool : MeshLabTab, IUvToolFullWindow, IUvToolWindowPreferences
     {
         // The noun every count of probes in the tab is written with.
         const string Probe = "probe", Probes = "probes";
 
         enum Pose { Prone, Crouch, Stand, Custom }
 
-        static readonly GUIContent[] PoseNames =
-        {
-            new GUIContent("Prone (r 0.2, h 0.5)"), new GUIContent("Crouch (r 0.45, h 1.36)"), new GUIContent("Stand (r 0.45, h 1.7)"), new GUIContent("Custom"),
-        };
+        static readonly string[] PoseNames = { "Prone (r 0.2, h 0.5)", "Crouch (r 0.45, h 1.36)", "Stand (r 0.45, h 1.7)", "Custom" };
 
         static readonly string[] RoleNames =
         {
@@ -36,7 +33,8 @@ namespace SashaRX.UnityMeshLab
         static readonly string[] RoleShort = { "openings", "corners", "furniture", "added", "by hand", "open space", "moving" };
         static readonly Color[] RoleColors = { new Color(.25f, .9f, .35f), new Color(1f, .6f, .1f), new Color(.35f, .75f, 1f), Color.white, new Color(1f, .35f, 1f), new Color(.95f, .9f, .3f), new Color(.2f, .95f, .95f) };
 
-        const string PreferencesSection = "LightProbes";
+        // The section the tab's state was kept under before the tab moved to MeshLabTab.
+        const string Section = "LightProbes";
         const float RowHeight = 20f;
         // The room list's height, dragged by the splitter under it and kept between sessions.
         const string ZoneListHeightPref = "SashaRX.UnityMeshLab.LightProbes.ZoneListHeight";
@@ -181,7 +179,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        readonly State state = MeshLabWindowPreferences.Load<State>(PreferencesSection);
+        readonly State state = MeshLabWindowPreferences.Load<State>(Section);
         readonly Dictionary<string, int> cursor = new Dictionary<string, int>(StringComparer.Ordinal);
         Dictionary<string, Bounds> zones;
         Dictionary<string, int> zoneReference;
@@ -195,7 +193,8 @@ namespace SashaRX.UnityMeshLab
         ProbeRunSettings runSettings;
         // The run's scene was changed since the run read it: the result is of the geometry as it was.
         bool sceneChanged;
-        bool active;
+        // The run going on is the open space's, not the rooms'.
+        bool runIsOutdoor;
         List<ProbeRoomProblems> problems;
         List<(string room, string note)> roomNotes;
         int[] roleCounts;
@@ -206,14 +205,13 @@ namespace SashaRX.UnityMeshLab
         Vector2 scroll, zoneScroll;
         float zoneListHeight = -1f, zoneDragStartY, zoneDragStartHeight;
 
-        public string ToolName => "Light Probes";
-        public string ToolId => "light_probes";
-        public int ToolOrder => 60;
-        public Action RequestRepaint { get; set; }
+        public override string ToolName => "Light Probes";
+        public override string ToolId => "light_probes";
+        public override int ToolOrder => 60;
+        protected override string PreferencesSection => Section;
 
-        public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
+        protected override void OnActivated()
         {
-            active = true;
             EditorApplication.hierarchyChanged += OnHierarchyChanged;
             MeshLabProjectSettings.Changed += ForgetZones;
             SceneChanges(OnSceneChanged, true);
@@ -222,9 +220,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A run does not outlive the tab: it holds script reloads off and nothing would show its progress.
-        public void OnDeactivate()
+        protected override void OnDeactivating()
         {
-            active = false;
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             MeshLabProjectSettings.Changed -= ForgetZones;
             if (run != null)
@@ -245,14 +242,7 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
-        public void SaveWindowPreferences() => MeshLabWindowPreferences.Save(PreferencesSection, state);
-
-        public void OnRefresh() { /* The tab works on the open scene, not on the LODGroup context. */ }
-        public void OnDrawSidebar() { /* Controls occupy the full window body. */ }
-        public void OnDrawToolbarExtra() { /* No mesh canvas toolbar. */ }
-        public void OnDrawStatusBar() { /* The status line is part of the tab. */ }
-        public void OnDrawCanvasOverlay(UvCanvasView canvas, float cx, float cy, float sz) { /* No mesh canvas. */ }
-        public IEnumerable<UvCanvasView.FillModeEntry> GetFillModes() => Array.Empty<UvCanvasView.FillModeEntry>();
+        public void SaveWindowPreferences() => SavePreferences(state);
 
         void ForgetZones()
         {
@@ -315,20 +305,17 @@ namespace SashaRX.UnityMeshLab
         {
             if ((run == null && result == null) || sceneChanged)
             {
-                if (!active)
+                if (!IsActive)
                     SceneChanges(OnSceneChanged, false);
                 return;
             }
             if (!ProbeSceneChanges.Affects(ref stream, runScene))
                 return;
             sceneChanged = true;
-            if (!active)
+            if (!IsActive)
                 SceneChanges(OnSceneChanged, false);
             RequestRepaint?.Invoke();
         }
-
-        // A run starts after the GUI event that asked for it, outside its layout.
-        static void Later(EditorApplication.CallbackFunction action) => EditorApplication.delayCall += action;
 
         // ── The run ──
 
@@ -338,7 +325,7 @@ namespace SashaRX.UnityMeshLab
         void StartRun(IEnumerable<string> asked)
         {
             // Asked for a moment ago: the tab may have been left since, or a run started.
-            if (!active || run != null)
+            if (!IsActive || run != null)
                 return;
             string blocked = ProbeRun.Blocked();
             if (blocked != null)
@@ -361,6 +348,7 @@ namespace SashaRX.UnityMeshLab
             runSettings = state.RunSettings();
             var boxes = Zones();
             runRoomBoxes = names.Select(name => (name, boxes[name])).ToList();
+            runIsOutdoor = false;
             run = new ProbeRun(scene, Rules, runSettings, names, Lightmapping.Tetrahedralize);
             Updates(Tick, true);
         }
@@ -371,7 +359,7 @@ namespace SashaRX.UnityMeshLab
         // street: the index of the one street area to calculate, -1 for every street (or the selection).
         void StartOutdoorRun(int street)
         {
-            if (!active || run != null)
+            if (!IsActive || run != null)
                 return;
             string blocked = ProbeRun.Blocked();
             if (blocked != null)
@@ -404,6 +392,7 @@ namespace SashaRX.UnityMeshLab
             // The rooms' probes of the draft join the open space's in the check, as Unity will join them.
             var rooms = draft != null ? draft.probes.Where(probe => !ProbeDraft.OfOpenSpace(probe.purpose, probe.zone)).Select(probe => probe.position) : null;
             var openings = draft != null ? draft.probes.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position) : null;
+            runIsOutdoor = true;
             run = ProbeRun.Outdoor(scene, rules, outdoor, within, Lightmapping.Tetrahedralize, rooms, street >= 0, openings);
             Updates(Tick, true);
         }
@@ -531,7 +520,7 @@ namespace SashaRX.UnityMeshLab
         public void OnDrawWindowContent()
         {
             // Synchronize the result and draft before drawing either of them.
-            if (active)
+            if (IsActive)
             {
                 ReplaceDraft(SceneManager.GetActiveScene());
                 RebindDraftRooms();
@@ -558,10 +547,6 @@ namespace SashaRX.UnityMeshLab
             }
             DrawActions(running);
         }
-
-        static GUIStyle bigButton;
-        static GUIStyle BigButton => bigButton ??= new GUIStyle(GUI.skin.button) { fontSize = 13, fontStyle = FontStyle.Bold, fixedHeight = 30f };
-        static readonly Color CalculateColor = new Color(.35f, .75f, 1f);
 
         // The two calculations as large buttons; while one runs, its progress bar and Cancel in their place.
         // A running calculation's bar and Cancel over the steps; the actions themselves are in their steps.
@@ -956,7 +941,7 @@ namespace SashaRX.UnityMeshLab
 
         // ── Scene view ──
 
-        public void OnSceneGUI(SceneView sv)
+        public override void OnSceneGUI(SceneView sv)
         {
             // The Scene view's own Gizmos switch hides it too, like any gizmo.
             if (run != null || !state.showInScene || !sv.drawGizmos)

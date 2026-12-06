@@ -15,6 +15,7 @@ stays as it is; new interface code is written through the layer from the start.
 | `UiActions` | Buttons: `Primary` (30 px, bold, one per screen), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off. `Chip` (a small toggle over a list: a state it shows, a layer of the Scene view), `Segments` (one of several, as joined buttons) |
 | `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Range` (from–to), `Choice`, `Popup`, `Text`, `Object`, `Layers`, `Words`, `NumberRow` + `Number`; `Search` (a list's search box) |
 | `UiColumns` | A full-window tab's layout: the settings column and the result pane with a divider the user drags, stacked in a narrow window |
+| `UiSteps` | A tab that works in steps: the steps in a list on the left (each with its state, what it holds now and its action), a divider the user drags, the chosen step beside it; a row of tabs over the step in a narrow window |
 | `UiFlow` | What stands in a pane wider than a column: `Fields` (rows of fields in as many columns as fit), `Toolbars` (two rows of buttons on one line where both fit) |
 | `UiSplit` | A divider between two panes: `Vertical` (left / right), `Horizontal` (above / below); `UiSizes` keeps a pane's size per project |
 | `UiList` | A long list: `Header` (column titles), `Rows` (only the rows in view are drawn), `Row` (one row's scope) |
@@ -59,6 +60,15 @@ another tab.
   a field (366 px: fields keep their widths, so the column is widened, not squeezed),
   the result at least 420 px. A tab with panes of its own (a tree
   beside a list, a list over a detail view) divides them with `UiSplit` too.
+- A tab that works in steps (Light Probes) has them in a list on the left, `UiSteps`:
+  each step a button with its state's icon, its name and what it holds now ("12
+  ticked, result 340"), the chosen one pressed, a step's action as a small button
+  under it. The list is 230 px, divided from the step by a bar the user drags (never
+  under 170 px, never so wide that the step loses its two columns). The step beside
+  it is a tab in small: `UiColumns.Draw` with the width `UiSteps` hands it, the
+  settings and the primary action in the column, what the step works on and gives in
+  the pane. Under 996 px of window the steps are a row of tabs over the step, their
+  summaries in the tooltips.
 - A field never stretches to the window: a 150 px label, then a 64 px number or a
   180 px slider, popup, text or object field, then free space. A row of several short
   numbers has a 92 px label and 34 px numbers with their own small labels.
@@ -143,7 +153,9 @@ tab adds its id there; a test fails until it does.
 - Over a list: chips for the states it shows, with their counts, and the search box
   on the right; a Filter fold whose closed header says what is set.
 - One primary action per screen, in the same place in every tab.
-- Steps that follow each other show their state (`UiState`) and what the next one is.
+- Steps that follow each other show their state (`UiState`) and what the next one is
+  (`UiSteps`: ✓ done, ! with places to look at, ↻ made before the scene changed,
+  … going on, · not made, ⏭ optional and left out).
 - A result calculated before its inputs changed is marked stale, never silently kept
   or silently dropped.
 - Nothing destructive without the `Danger` or `Overwrite` colour, and scene changes

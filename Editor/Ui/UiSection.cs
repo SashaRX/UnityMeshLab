@@ -16,12 +16,15 @@ namespace SashaRX.UnityMeshLab
         internal const string TuningTitle = "Fine-tuning";
         internal const string DebugTitle = "Debug";
 
-        /// <summary>A group of settings in a box under its title (no title: the box alone).</summary>
-        internal static void Draw(string title, Action body)
+        /// <summary>
+        /// A group of settings in a box under its title (no title: the box alone);
+        /// <paramref name="tooltip"/> says on the title what the group decides.
+        /// </summary>
+        internal static void Draw(string title, Action body, string tooltip = null)
         {
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                if (!string.IsNullOrEmpty(title)) GUILayout.Label(title, EditorStyles.boldLabel);
+                if (!string.IsNullOrEmpty(title)) GUILayout.Label(new GUIContent(title, tooltip), EditorStyles.boldLabel);
                 body();
             }
         }

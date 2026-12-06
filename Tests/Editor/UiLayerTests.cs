@@ -240,6 +240,40 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheStepsStandBesideAStepOnlyWhereItKeepsItsTwoColumns()
+        {
+            Assert.IsFalse(UiSteps.Beside(UiTheme.StepsBesideWidth - 1f), "Narrower: the steps are a row of tabs over the step");
+            Assert.IsTrue(UiSteps.Beside(UiTheme.StepsBesideWidth));
+            Assert.AreEqual(800f, UiSteps.ContentWidthFor(800f, UiTheme.StepsWidth), "Under a row of tabs the step has the window's width");
+            Assert.IsFalse(UiColumns.Stacked(UiSteps.ContentWidthFor(800f, UiTheme.StepsWidth)), "The narrowest window still has a step's two columns");
+
+            // From the width the list appears at, the step beside it is never stacked, wherever the divider is dragged.
+            foreach (float window in new[] { UiTheme.StepsBesideWidth, 1300f, 1900f })
+                foreach (float wanted in new[] { 0f, UiTheme.StepsWidth, 5000f })
+                {
+                    float list = UiSteps.ListWidthFor(wanted, window);
+                    Assert.That(list, Is.GreaterThanOrEqualTo(UiTheme.StepsMinWidth), "A step's name stays readable");
+                    Assert.IsFalse(UiColumns.Stacked(UiSteps.ContentWidthFor(window, list)), $"A {window} px window, the list asked to be {wanted} px");
+                }
+            Assert.AreEqual(UiTheme.StepsWidth, UiSteps.ListWidthFor(UiTheme.StepsWidth, 1900f), "The default width is kept where it fits");
+            Assert.AreEqual(1900f - UiTheme.StepsWidth - UiTheme.SplitWidth, UiSteps.ContentWidthFor(1900f, UiTheme.StepsWidth));
+        }
+
+        [Test]
+        public void AStepSaysItsNameAndWhatItHoldsNow()
+        {
+            var step = new UiStep { Title = "2  Rooms", Summary = "3 ticked", Tooltip = "Probes inside the buildings" };
+            StringAssert.StartsWith("<b>2  Rooms</b>", UiSteps.StepText(step));
+            StringAssert.Contains("3 ticked", UiSteps.StepText(step));
+            Assert.AreEqual("Probes inside the buildings: 3 ticked", UiSteps.TabTooltip(step), "In the row of tabs the summary moves to the tooltip");
+
+            var view = new UiStep { Title = "Groups", Tooltip = "Every group of the scene" };
+            Assert.AreEqual("<b>Groups</b>", UiSteps.StepText(view), "No summary: no empty second line");
+            Assert.AreEqual("Every group of the scene", UiSteps.TabTooltip(view));
+            Assert.IsNull(view.State, "A step is a view with no state until the tab gives it one");
+        }
+
+        [Test]
         public void TheDividerIsSeenBeforeThePointerFindsIt()
         {
             Assert.That(UiTheme.SplitBar, Is.Not.EqualTo(UiTheme.Separator), "A divider is no thin line of a panel: it has its own bar");

@@ -15,6 +15,8 @@ namespace SashaRX.UnityMeshLab.Tests
         static readonly string[] Migrated =
         {
             "Editor/Tools/VisibilityTool.cs",
+            // Light Probes moves file by file: its frame and the Rooms and Open Space steps first.
+            "Editor/Tools/LightProbesLayout.cs",
         };
 
         static readonly (string pattern, string instead)[] Banned =

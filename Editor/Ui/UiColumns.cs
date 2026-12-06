@@ -52,9 +52,15 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="key"/> ("Tab.Columns") is what the column's width is kept under;
         /// <paramref name="scroll"/> is the tab's to keep.
         /// </summary>
-        internal static void Draw(string key, ref Vector2 scroll, Action settings, Action result)
+        internal static void Draw(string key, ref Vector2 scroll, Action settings, Action result) =>
+            Draw(key, ref scroll, settings, result, EditorGUIUtility.currentViewWidth);
+
+        /// <summary>
+        /// As <see cref="Draw(string, ref Vector2, Action, Action)"/>, in a part of the window
+        /// <paramref name="window"/> wide: a step's content beside the list of steps (UiSteps).
+        /// </summary>
+        internal static void Draw(string key, ref Vector2 scroll, Action settings, Action result, float window)
         {
-            float window = EditorGUIUtility.currentViewWidth;
             if (Stacked(window))
             {
                 scroll = BeginColumn(scroll);

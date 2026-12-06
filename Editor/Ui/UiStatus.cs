@@ -38,6 +38,24 @@ namespace SashaRX.UnityMeshLab
             GUI.contentColor = previous;
         }
 
+        /// <summary>The state's icon at a place of the caller's (over a row it draws itself). Call on repaint.</summary>
+        internal static void Icon(Rect cell, UiState state)
+        {
+            var previous = GUI.contentColor;
+            GUI.contentColor = UiTheme.StateColor(state);
+            GUI.Label(cell, UiTheme.Glyph(state), IconStyle);
+            GUI.contentColor = previous;
+        }
+
+        /// <summary>
+        /// A few words of small text that say what a pane or a group is for, or what a choice
+        /// comes to: no state, nothing to act on.
+        /// </summary>
+        internal static void Note(string text)
+        {
+            if (!string.IsNullOrEmpty(text)) GUILayout.Label(text, LineStyle);
+        }
+
         /// <summary>An icon and a line of small text: what a step or a check found.</summary>
         internal static void Line(UiState state, string text, string tooltip = null)
         {

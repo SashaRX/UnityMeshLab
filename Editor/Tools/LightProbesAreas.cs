@@ -12,7 +12,7 @@ using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
-    public sealed partial class LightProbesTool
+    internal sealed partial class LightProbesTool
     {
         // Calculate: the rooms. Open Space came last: the values are saved.
         enum Step { Areas, Calculate, Draft, Bake, Groups, OpenSpace }
@@ -99,18 +99,6 @@ namespace SashaRX.UnityMeshLab
             areas.Save();
             ForgetZones();
             SceneView.RepaintAll();
-        }
-
-        // ── Steps ──
-
-        // A narrow tab: the steps as a row of tabs (a wide one has them in a column, LightProbesLayout).
-        void DrawSteps()
-        {
-            var labels = StepOrder.Select(step => new GUIContent(StepTitle(step).Replace("  ", " "), StepHelp(step) + ": " + StepState(step))).ToArray();
-            int index = Array.IndexOf(StepOrder, (Step)state.step);
-            int picked = GUILayout.Toolbar(index, labels);
-            if (picked != index && picked >= 0)
-                SelectStep(StepOrder[picked]);
         }
 
         // ── Areas ──
