@@ -50,11 +50,7 @@ namespace SashaRX.UnityMeshLab
                     SyncSceneEditChannels(entry, GetResultMesh(entry), intent, "Apply UV2");
                 }
             if (ctx.LodGroup != null) ctx.Refresh(ctx.LodGroup);
-            else if (ctx.StandaloneMesh)
-            {
-                var renderer = ctx.MeshEntries.FirstOrDefault(e => e?.renderer is MeshRenderer)?.renderer as MeshRenderer;
-                if (renderer != null) ctx.RefreshStandalone(renderer);
-            }
+            else if (ctx.StandaloneMesh) ctx.RefreshStandalone();
             foreach (var entry in ctx.MeshEntries)
             {
                 if (entry == null) continue;
@@ -805,11 +801,10 @@ namespace SashaRX.UnityMeshLab
             if (ctx?.LodGroup != null) ctx.Refresh(ctx.LodGroup);
             else if (ctx != null && ctx.StandaloneMesh)
             {
-                // No LODGroup for the write to relink: the renderer takes its reimported mesh here.
-                var renderer = ctx.MeshEntries.FirstOrDefault(e => e?.renderer is MeshRenderer)?.renderer as MeshRenderer;
+                // No LODGroup for the write to relink: the renderers take their reimported meshes here.
                 ReleaseWorkingMeshes();
                 RelinkStandalone();
-                if (renderer != null) ctx.RefreshStandalone(renderer);
+                ctx.RefreshStandalone();
             }
             RestoreWorkingCopiesToScene();
             AfterWrite?.Invoke();

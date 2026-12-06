@@ -325,9 +325,10 @@ namespace SashaRX.UnityMeshLab
                     var mf = go.GetComponent<MeshFilter>();
                     bool isStandaloneMesh = mr != null && mf != null && mf.sharedMesh != null;
 
-                    // Skip if already showing this standalone renderer
-                    bool alreadyShown = isStandaloneMesh && ctx.StandaloneMesh
-                        && ctx.MeshEntries.Count == 1 && ctx.MeshEntries[0].renderer == mr;
+                    // Skip if already showing this standalone renderer, or the model without a
+                    // LODGroup it belongs to (as a click on a LOD keeps its LODGroup).
+                    bool alreadyShown = isStandaloneMesh ? ctx.ShowsStandalone(mr)
+                        : ctx.StandaloneMesh && ctx.StandaloneRoot == go;
                     if (alreadyShown) { /* no-op */ }
                     else
                     {
@@ -423,16 +424,11 @@ namespace SashaRX.UnityMeshLab
                 _cachedRendererCount = CountValidRenderers(ctx.LodGroup);
                 ctx.PreviewLod = Mathf.Clamp(ctx.PreviewLod, 0, Mathf.Max(0, ctx.LodCount - 1));
             }
-            else if (ctx.StandaloneMesh)
+            else if (ctx.StandaloneMesh && !ctx.RefreshStandalone())
             {
-                if (ctx.MeshEntries.Count > 0 && ctx.MeshEntries[0].renderer != null)
-                    ctx.RefreshStandalone(ctx.MeshEntries[0].renderer as MeshRenderer);
-                else
-                {
-                    ctx.Refresh(null);
-                    _cachedLodCount = 0;
-                    _cachedRendererCount = 0;
-                }
+                ctx.Refresh(null);
+                _cachedLodCount = 0;
+                _cachedRendererCount = 0;
             }
 
             ActiveTool?.OnRefresh(); InvalidateViewportCaches();
