@@ -455,7 +455,18 @@ namespace SashaRX.UnityMeshLab
                 added++;
             }
             if (added > 0)
-                layout.Notes.Add($"Moving objects: {added} probes at the centres of their renderers that are not baked (network doors, breakable panes), kept whatever the checks say.");
+                layout.Notes.Add(MovingNote(centres.Where(centre => _zones.Any(name => zones.TryGetValue(name, out var box) && box.Contains(centre.position))).ToList(), "kept whatever the checks say."));
+        }
+
+        // What the moving objects' probes are: at the centres of their renderers that are not baked, or at the sides of their
+        // leaves that take part in the bake.
+        private static string MovingNote(List<ProbeMovingCentre> centres, string kept)
+        {
+            int sides = centres.Count(centre => centre.side);
+            string note = $"Moving objects: {centres.Count - sides} probes at the centres of their renderers that are not baked (network doors, breakable panes)";
+            if (sides > 0)
+                note += $", {sides} at the sides of their leaves that take part in the bake (Contribute GI: a probe at the centre would be in the leaf's shade)";
+            return note + ", " + kept;
         }
 
         // The open space: the scene is read here, the ground and the probes are worked out on a worker, the links between the
@@ -526,8 +537,7 @@ namespace SashaRX.UnityMeshLab
                 yield return step;
             found.candidates.AddRange(centres.Select(centre => ProbeMovingCentres.Candidate(centre, null)));
             if (centres.Count > 0)
-                measured.Notes.Add($"Moving objects: {centres.Count} probes at the centres of their renderers that are not baked (network doors, breakable panes), "
-                    + "kept whatever the checks say and outside the probe budget.");
+                measured.Notes.Add(MovingNote(centres, "kept whatever the checks say and outside the probe budget."));
             found.placed.Repaired = found.candidates.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted
                 && candidate.reason.StartsWith(ProbeOutdoorPlacement.RepairPrefix, StringComparison.Ordinal));
 
@@ -837,6 +847,7 @@ namespace SashaRX.UnityMeshLab
                 + $"{last.SkyBad}, light from behind a wall {last.Leaking}, outside the probes {last.Outside} (at the start {first.Outside}); mean error of the sun "
                 + $"{last.SunMean:0.000}, of the sky {last.SkyMean:0.000}."
                 + (last.RoomPlaces > 0 ? $" Points in the rooms by their openings checked with them: {last.RoomPlaces}, failing {last.RoomBad}; pairs taken back for making one fail: {optimizer.TakenBackForRooms}." : "")
+                + (optimizer.RoomPointsBadFirst >= 0 ? $" The whole set at the end: {optimizer.RoomPoints.Count} points round the rooms' probes, {optimizer.RoomPointsBadFirst} failing, {last.RoomPointsBad} after {optimizer.Supports} supports in the rooms against light through their walls ({optimizer.SupportsTakenBack} taken back)." : "")
                 + (optimizer.Removed > 0 ? $" Taken out as no place needed them: {optimizer.Removed}." : "")
                 + (optimizer.Merged > 0 ? $" Merged with a probe closer than {settings.MergeDistance:0.##} m into one between them: {optimizer.Merged}." : "")
                 + (optimizer.EnvelopeProbes > 0 ? $" A shell over the level's outer bounds, {settings.EnvelopeSpacing:0} m apart over the player's places and up to {settings.EnvelopeFarSpacing:0} m away from them, low at its sides and {settings.EnvelopeMargin:0.#} m over the highest place: {optimizer.EnvelopeProbes} probes." : "")

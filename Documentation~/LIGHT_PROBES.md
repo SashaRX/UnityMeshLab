@@ -25,7 +25,7 @@ A scene is read by its **Scene Rules** (the button next to Calculate, or
 | Glass words | `glass` | A material with one of these in its name is glass |
 | Transparent is glass | on | A transparent material is glass too |
 | Ignored namespaces | `MagicLightProbes` | Objects carrying components of these namespaces are skipped |
-| Probe at centre | none | An object carrying a component of one of these types (class name, or with its namespace) gets a probe at the centre of its moving renderers (below) |
+| Probe at centre | none | An object carrying a component of one of these types (class name, or with its namespace) gets a probe at the centre of its moving renderers, or two at the sides of a leaf in the bake (below) |
 | Reference root | `Probs` | Hand-placed probes under an object of this name are compared with the result |
 | Player layer | 3 | Colliders that collide with this layer stop the player |
 
@@ -60,6 +60,20 @@ it; one wider than 6 m holds many objects and gets none. One in a room's box is
 the room's calculation's; one outside every room is Open Space's, fixed as the
 rooms' probes are and outside its probe budget. Probes closer than the minimum
 spacing are one.
+
+A leaf that takes part in the bake (Contribute GI with Receive GI from the
+probes, casting shadows: the door leaves of Level_Plan) shades a probe inside it,
+and the bake darkens the probe at its centre. Such a leaf gets two probes
+instead, one at each side, at the height of its middle, as it stands in the
+scene. A leaf on a hinge (a transform of it at an edge of the leaf) gets them at
+the middle of the quarter it sweeps opening to that side: 4/3π of its width from
+the hinge along the closed leaf and off it (0.38 m for a 0.9 m leaf), where its
+renderer's centre is while it opens. A leaf with no hinge (it slides) gets them
+straight off its middle, half its width off, at most 0.6 m. Either is at least
+0.15 m off its face. A side in a collider comes in towards the leaf by 0.1 m at a
+time and is left out if it stays in one. The object's other renderers (a pane in
+the leaf) get no centre when it falls in the leaf; a leaf out of the bake keeps
+its probe at the centre.
 
 **Calculate** is for enclosed rooms. A room open to the outside is reported as
 not enclosed (see below) and gets fewer useful probes. The ground outside the
@@ -262,6 +276,25 @@ With a budget (the most probes) the check spends it where it still gains: it may
 go a quarter over it while adding, then takes out the probes the places lean on
 least, measuring again each time, until the budget holds.
 
+#### The whole set at the end
+
+Open Space runs with the rooms' probes already placed and does not move them,
+but Unity joins both into one set, and a room behind a facade or under a slab
+can end up in a tetrahedron with the street's probes or a neighbour's through
+the wall. The last step measures the whole set: points round every probe of the
+rooms (1 and 2 m off in eight directions, level with it and half a metre over
+it, seen from it with no wall between, in a room) on one tetrahedralization of
+the rooms' and the open space's probes. Points that take their heaviest light
+through a wall or a slab from one probe (two or more points for it) get one
+support among them, on their side of the wall, the most-blamed probes first,
+48 at a time, each probe tried once. A support a place of the street, a room's
+point by its opening or a point round the rooms that passed fails for goes
+back, and a round that leaves no fewer points failing goes back whole. The
+supports are pinned and count in the budget. **Compose** in the settings turns
+it off. On Level_Plan with the street at most 2,868 probes: 166 supports, the
+rooms' failing points from 2.45 % to 1.88 %, every point from 4.46 % to 4.08 %,
+the west vestibule's point from 0.129 to none through the ceiling.
+
 #### Inspect a point
 
 **Inspect a point** in the Scene view's panel: a click on a floor picks the
@@ -285,7 +318,7 @@ Probes are shown in the Scene view, coloured by role:
 | Blue | Over and by furniture |
 | White | Added by the checks (coverage, isolation) |
 | Magenta | Placed by hand |
-| Cyan | At the centre of a moving object (Probe at Centre) |
+| Cyan | At the centre of a moving object, or at a side of its leaf in the bake (Probe at Centre) |
 
 Click a probe to read why it is there and how it was checked. **Links** draws the
 lines between the probes Unity blends light between, as a `LightProbeGroup` shows
@@ -385,6 +418,33 @@ After a group is written, the tab warns that the baked probes are the ones from
 before the write, until the next bake. The mark is kept only while the editor
 runs: after a restart or a script reload there is no warning, though the bake
 is still the old one.
+
+### Export light debug
+
+**Tools > Mesh Lab > Diagnostics > Light Probes — Export Light Debug** writes what
+the open scene's bake holds into `Logs/MeshLabLightDebug/<scene>_<time>/`. It is
+for working on placement away from the project. It reads only: nothing in the
+scene or the assets changes. It takes about 1.5 minutes on Level_Plan. The
+folder holds tab-separated files:
+
+- `summary.txt`: the render pipeline, the mixed lighting mode, the lights, and
+  the count of reflection probes and of baked probes against the scene's. A
+  different count means the bake is of another layout.
+- `baked_probes.tsv`, one row per baked probe:
+  - its SH: L0 per channel and the L1 length;
+  - the open sky (cosine-weighted share of 160 rays that leave the geometry) and
+    whether it sees the sun;
+  - the mean albedo of the surfaces round it (all, below, above), the rays that
+    hit and their mean length;
+  - the baked and mixed point and spot lights round it, seen and unseen;
+  - the reflection probe it is in, and its room.
+- `reflection_probes.tsv`: each reflection probe's box, importance, blend and
+  baked texture, with the mean luminance of each face of its cubemap.
+- `materials.tsv`: each material's base colour, texture and the albedo read from
+  them. A shader or texture that did not load reads as white.
+- `lights.tsv`, `scene_probes.tsv` (the probes in the scene's groups), and
+  `moving.tsv` (the Probe at Centre probes, which are leaf sides, and why an
+  object got none).
 
 ### Interpolation
 
