@@ -117,19 +117,22 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ASlicedStageGivesTheFrameBack()
         {
-            // 20 steps of 5 ms: 100 ms of main-thread work must not run in one frame.
+            // 20 steps of 5 ms: 100 ms of main-thread work must not run in one frame. Counted in steps, not on a clock: a
+            // step takes at least its 5 ms however busy the machine is, so a frame's slice never holds more than these.
+            const int stepMs = 5;
+            int stepsASliceHolds = (int)Math.Ceiling(UiJob.SliceSeconds * 1000 / stepMs);
             int done = 0;
-            double longestFrame = 0;
-            job = new UiJob("Slices").InSlices("Read", () => Steps(20, i => { Work(5); done++; }));
+            int mostInAFrame = 0;
+            job = new UiJob("Slices").InSlices("Read", () => Steps(20, i => { Work(stepMs); done++; }));
             Assert.IsTrue(job.Start(pump: false));
 
             int frames = 0;
             var total = Stopwatch.StartNew();
             while (job.IsRunning && total.ElapsedMilliseconds < TimeoutMs)
             {
-                var frame = Stopwatch.StartNew();
+                int before = done;
                 job.Advance();
-                longestFrame = Math.Max(longestFrame, frame.Elapsed.TotalSeconds);
+                mostInAFrame = Math.Max(mostInAFrame, done - before);
                 frames++;
                 if (job.IsRunning)
                 {
@@ -140,8 +143,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.AreEqual(20, done);
             Assert.That(frames, Is.GreaterThanOrEqualTo(3), "The work was spread over frames");
-            // One slice and the step that crossed its end, with room for a slow machine.
-            Assert.That(longestFrame, Is.LessThan(UiJob.SliceSeconds + 0.06), "No frame held the editor for the whole stage");
+            Assert.That(mostInAFrame, Is.LessThanOrEqualTo(stepsASliceHolds), "No frame ran more steps than its slice holds");
         }
 
         [Test]
