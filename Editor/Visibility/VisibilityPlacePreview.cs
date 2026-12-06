@@ -24,6 +24,8 @@ namespace SashaRX.UnityMeshLab
         public string Error { get; private set; }
         // The scenes changed since the walking was read: it is still shown, and read again on Refresh.
         public bool Outdated { get; private set; }
+        // The last read found no walking: a change in the scenes may give one.
+        public bool Failed => Walking == null && failedWalkKey != null;
         // A layout is being made for settings other than the shown one's.
         public bool Busy => placing != null;
 

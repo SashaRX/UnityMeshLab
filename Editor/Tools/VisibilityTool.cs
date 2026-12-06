@@ -281,7 +281,7 @@ namespace SashaRX.UnityMeshLab
 
         void OnSceneChanged(ref ObjectChangeEventStream stream)
         {
-            bool watched = task != null || (results != null && !stale) || (preview.Walking != null && !preview.Outdated);
+            bool watched = task != null || (results != null && !stale) || (preview.Walking != null && !preview.Outdated) || preview.Failed;
             if (!watched || !VisibilityScene.Outdated(ref stream, ownToggles)) return;
             preview.SceneChanged();
             if (task == null && (results == null || stale)) { RequestRepaint?.Invoke(); return; }

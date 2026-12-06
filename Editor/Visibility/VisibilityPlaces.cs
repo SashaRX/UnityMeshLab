@@ -82,9 +82,9 @@ namespace SashaRX.UnityMeshLab
             int count = 0;
             for (int i = 0; i + 2 < indices.Length; i += 3)
             {
-                int added = OnGrid(cells, vertices[indices[i]], vertices[indices[i + 1]], vertices[indices[i + 2]], spacing, out bool any);
+                int added = OnGrid(cells, vertices[indices[i]], vertices[indices[i + 1]], vertices[indices[i + 2]], spacing, limit - count, out bool any);
+                if (added < 0) return null;
                 count += added;
-                if (count > limit) return null;
                 if (!any) small.Add(i);
             }
             // The centres of triangles smaller than a cell come after every grid place, so which is kept does not depend on
@@ -93,13 +93,16 @@ namespace SashaRX.UnityMeshLab
             {
                 var centre = (vertices[indices[i]] + vertices[indices[i + 1]] + vertices[indices[i + 2]]) / 3f;
                 var key = (Mathf.FloorToInt(centre.x / spacing), Mathf.FloorToInt(centre.z / spacing));
-                if (AddPlace(cells, key, centre, SmallTriangleGap) && ++count > limit) return null;
+                if (!AddPlace(cells, key, centre, SmallTriangleGap)) continue;
+                count++;
+                if (count > limit) return null;
             }
             return cells;
         }
 
-        // The grid's points on one triangle added to their cells; any: the triangle holds a grid point. Returns the places added.
-        static int OnGrid(Dictionary<(int, int), List<Vector3>> cells, Vector3 a, Vector3 b, Vector3 c, float spacing, out bool any)
+        // The grid's points on one triangle added to their cells; any: the triangle holds a grid point. Returns the places
+        // added, or -1 as soon as they pass room (the place limit left), so a huge triangle is never filled past it.
+        static int OnGrid(Dictionary<(int, int), List<Vector3>> cells, Vector3 a, Vector3 b, Vector3 c, float spacing, int room, out bool any)
         {
             any = false;
             int added = 0;
@@ -111,7 +114,9 @@ namespace SashaRX.UnityMeshLab
                     float px = (gx + .5f) * spacing, pz = (gz + .5f) * spacing;
                     if (!OnTriangleXZ(a, b, c, px, pz, out float y)) continue;
                     any = true;
-                    if (AddPlace(cells, (gx, gz), new Vector3(px, y, pz), FloorGap)) added++;
+                    if (!AddPlace(cells, (gx, gz), new Vector3(px, y, pz), FloorGap)) continue;
+                    added++;
+                    if (added > room) return -1;
                 }
             return added;
         }
