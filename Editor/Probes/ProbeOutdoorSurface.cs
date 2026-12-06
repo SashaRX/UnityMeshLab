@@ -1018,7 +1018,8 @@ namespace SashaRX.UnityMeshLab
             queue.Enqueue(span);
         }
 
-        // Marks the floors under an unwalkable NavMesh triangle: the columns whose centre it covers, and its corners and middle.
+        // Marks the floors under an unwalkable NavMesh triangle: the columns whose centre it covers, and those along its edges
+        // and under its middle, so a sliver narrower than a column that covers no centre is closed too.
         private void Block(ProbeTriangle triangle, float reach)
         {
             var box = triangle.Bounds;
@@ -1043,6 +1044,12 @@ namespace SashaRX.UnityMeshLab
                     p.y = triangle.a.y * u + triangle.b.y * v + triangle.c.y * w;
                     BlockAt(p);
                 }
+            foreach (var (from, to) in new[] { (triangle.a, triangle.b), (triangle.b, triangle.c), (triangle.c, triangle.a) })
+            {
+                int steps = Mathf.Max(1, Mathf.CeilToInt(Vector3.Distance(from, to) / (ColumnSize * .5f)));
+                for (int i = 0; i <= steps; i++)
+                    BlockAt(Vector3.Lerp(from, to, (float)i / steps));
+            }
             BlockAt(triangle.Center);
         }
 
