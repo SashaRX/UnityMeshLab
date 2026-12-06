@@ -1,0 +1,34 @@
+{
+  "meta": {
+    "mode": "pr",
+    "pr": 533,
+    "base": "9a52e81ed4379c4ba0988e8517bb3bbdf766f3d0",
+    "head": "963088b4931cf5530402df34915bd243d5febb1e",
+    "projects": [
+      "SashaRX_UnityMeshLab_pr533_r47643683839_1"
+    ]
+  },
+  "findings": [
+    {
+      "key": "12340863-f0ad-44ea-b16a-e74c70da8404",
+      "project": "SashaRX_UnityMeshLab_pr533_r47643683839_1",
+      "rule": "csharpsquid:S3776",
+      "type": "CODE_SMELL",
+      "severity": "CRITICAL",
+      "impacts": [
+        {
+          "softwareQuality": "MAINTAINABILITY",
+          "severity": "HIGH"
+        }
+      ],
+      "label": "HIGH MAINTAINABILITY",
+      "path": "Editor/Visibility/VisibilityAnalysis.cs",
+      "resolved": true,
+      "line": 314,
+      "message": "Refactor this method to reduce its Cognitive Complexity from 33 to the 15 allowed.",
+      "severe": true,
+      "rank": 1,
+      "advisory": true
+    }
+  ]
+}

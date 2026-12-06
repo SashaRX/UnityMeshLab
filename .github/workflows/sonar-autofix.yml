@@ -138,29 +138,10 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/sonar-pr-findings
 
-      - name: Read findings
-        if: steps.pr.outputs.eligible == 'true'
-        id: sonar
-        uses: actions/github-script@v9
-        env:
-          BUNDLE: ${{ runner.temp }}/sonar-pr-findings
-          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
-        with:
-          script: |
-            const fs = require('fs');
-            const { meta, findings } = JSON.parse(fs.readFileSync(`${process.env.BUNDLE}/findings.json`, 'utf8'));
-            if (!meta?.head || meta.head !== process.env.HEAD_SHA) {
-              core.notice(`Sonar autofix skipped: the findings bundle is for ${meta?.head ? meta.head.slice(0, 7) : 'an unknown head'}, the PR head is ${process.env.HEAD_SHA.slice(0, 7)}`);
-              core.setOutput('has_issues', 'false');
-              return;
-            }
-            core.setOutput('has_issues', findings.length > 0 ? 'true' : 'false');
-            core.setOutput('issue_count', String(findings.length));
-
       # The exact analysed commit, detached: the push below is then a plain fast-forward
       # of the PR branch, and GitHub rejects it if the branch moved.
       - name: Check out PR head
-        if: steps.sonar.outputs.has_issues == 'true'
+        if: steps.pr.outputs.eligible == 'true'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ steps.pr.outputs.head_sha }}
@@ -171,7 +152,7 @@ jobs:
       # SonarQube run or the manual dispatch ran on), not the PR head's: an older branch
       # may not carry them, and a branch cut before a fixer change would run the old one.
       - name: Fetch the tooling from this workflow's ref
-        if: steps.sonar.outputs.has_issues == 'true'
+        if: steps.pr.outputs.eligible == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -186,13 +167,34 @@ jobs:
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $b64" \
             git fetch -q --no-tags "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
-          for f in sonar-fix.sh compile_check.py check_undeclared_identifiers.py; do
+          for f in sonar-pr-check.mjs sonar-autofix.mjs sonar-fix.sh compile_check.py check_undeclared_identifiers.py; do
             if ! git show "FETCH_HEAD:Tools~/$f" > "$tooling/$f"; then
               echo "::error title=Sonar autofix::could not fetch Tools~/$f at ${GITHUB_SHA:0:7}; no fixer runs"
               exit 1
             fi
           done
-          echo "tooling: Tools~/{sonar-fix.sh,compile_check.py,check_undeclared_identifiers.py} @ ${GITHUB_SHA:0:7} (this workflow's ref)"
+          echo "tooling: findings reader, fixer and validation tools @ ${GITHUB_SHA:0:7} (this workflow's ref)"
+
+      # The JSON is authoritative. Rebuild the bounded gating selection AND prompt
+      # together, including for old artifacts with empty/missing text files. Advisory
+      # findings stay in the scan's artifact/summary but never start a PR fixer.
+      - name: Read findings
+        if: steps.pr.outputs.eligible == 'true'
+        id: sonar
+        uses: actions/github-script@v9
+        env:
+          BUNDLE: ${{ runner.temp }}/sonar-pr-findings
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        with:
+          script: |
+            const { pathToFileURL } = require('node:url');
+            const { prepareAutofixBundle, batchSummary } = await import(pathToFileURL(`${process.env.RUNNER_TEMP}/tooling/sonar-autofix.mjs`).href);
+            const batch = prepareAutofixBundle(process.env.BUNDLE, { head: process.env.HEAD_SHA, pr: Number(process.env.PR_NUMBER) });
+            core.setOutput('has_issues', batch.status === 'ready' ? 'true' : 'false');
+            core.setOutput('issue_count', String(batch.selected?.length ?? 0));
+            core.notice(batchSummary(batch));
+            await core.summary.addRaw(`## Sonar Autofix\n\n${batchSummary(batch)}\n`).write();
 
       # The prompt stays in RUNNER_TEMP (fed on stdin), so it can never be committed.
       # A patch is only worth anything for the head it was made on: the push below is a
@@ -430,9 +432,12 @@ jobs:
           PUSH_OUTCOME: ${{ steps.push.outcome }}
           RECHECK_OUTCOME: ${{ steps.recheck.outcome }}
           BUNDLE: ${{ runner.temp }}/sonar-pr-findings
+          SOURCE_RUN_ID: ${{ steps.pr.outputs.run_id }}
+          ARTIFACT_NAME: ${{ steps.pr.outputs.artifact }}
         with:
           script: |
-            const fs = require('fs');
+            const { pathToFileURL } = require('node:url');
+            const { readAutofixBundle, unresolvedComments } = await import(pathToFileURL(`${process.env.RUNNER_TEMP}/tooling/sonar-autofix.mjs`).href);
             const { owner, repo } = context.repo;
             const prNumber = Number(process.env.PR_NUMBER);
             const tried = process.env.TRIED ? `\`${process.env.TRIED}\`` : '(fixer did not run)';
@@ -453,20 +458,15 @@ jobs:
             else if (process.env.HAS_CHANGES === 'true' && process.env.VALIDATION_OK !== 'true') reason = 'the generated patch failed validation or touched a guarded file';
             else if (process.env.HAS_CHANGES === 'true') reason = 'the push was rejected (the branch moved?)';
 
-            const listPath = `${process.env.BUNDLE}/selected.txt`;
-            const summary = fs.existsSync(listPath)
-              ? fs.readFileSync(listPath, 'utf8').slice(0, 30000)
-              : '(scanner summary unavailable)';
-
-            await github.rest.issues.createComment({
-              owner, repo, issue_number: prNumber,
-              body: [
-                `🤖 Sonar autofix did not push changes: **${reason}**.`,
-                '',
-                `Providers: ${tried}`,
-                '',
-                'The findings were preserved in the repository-wide **Sonar Autofix Backlog** issue. Retry this workflow (Sonar Autofix ▸ Run workflow with the PR number) after a quota reset, or fix them interactively with the SonarQube MCP server (the Sonar runbook in SashaRX/Space (docs/sonar-autofix.md; here the tools live in Tools~/ and the config in ~/.config/meshlab/)).',
-              ].join('\n'),
+            const batch = readAutofixBundle(process.env.BUNDLE, { head: process.env.HEAD_SHA, pr: prNumber });
+            if (batch.status !== 'ready') {
+              core.notice('No matching gating batch to report; no backlog entry is created.');
+              return;
+            }
+            const reports = unresolvedComments(batch, {
+              reason, tried: process.env.TRIED,
+              runUrl: `https://github.com/${owner}/${repo}/actions/runs/${process.env.SOURCE_RUN_ID}`,
+              artifactName: process.env.ARTIFACT_NAME,
             });
 
             const title = 'Sonar Autofix Backlog';
@@ -486,20 +486,18 @@ jobs:
               })).data;
             }
 
+            // Persist first. Only claim preservation on the PR after every chunk
+            // reached the backlog; a large batch is never silently truncated.
+            for (const body of reports) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: backlog.number, body });
+            }
             await github.rest.issues.createComment({
-              owner, repo, issue_number: backlog.number,
+              owner, repo, issue_number: prNumber,
               body: [
-                `### PR #${prNumber} — unresolved Sonar batch`,
+                `🤖 Sonar autofix did not push changes: **${reason}**.`,
                 '',
-                `Head: \`${process.env.HEAD_SHA}\``,
-                `Reason: **${reason}**`,
                 `Providers: ${tried}`,
                 '',
-                '<details><summary>Findings</summary>',
-                '',
-                '```text',
-                summary.replace(/```/g, '~~~'),
-                '```',
-                '</details>',
+                `All ${batch.findings.length} findings (${batch.gating.length} gating, ${batch.advisory.length} advisory) were preserved in the repository-wide **Sonar Autofix Backlog** issue #${backlog.number}. Retry this workflow (Sonar Autofix ▸ Run workflow with the PR number) after a quota reset, or fix them interactively with the read-only SonarQube MCP server (Tools~/sonar-mcp.sh).`,
               ].join('\n'),
             });
