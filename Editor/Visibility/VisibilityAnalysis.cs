@@ -39,6 +39,8 @@ namespace SashaRX.UnityMeshLab
         public long blockerHits, hiddenRays;
         // Seconds spent rendering the views and casting the rays.
         public double renderSeconds, castSeconds;
+        // Objects whose lines ran in the Burst kernel, and those where it fell back to its managed copy.
+        public int burstObjects, burstManaged;
         // Objects no rendered view showed, confirmed hidden by checking every eye in reach.
         public int byRender;
         public float Fraction => total <= 0 ? 0f : Mathf.Clamp01(done / (float)total);
@@ -46,8 +48,6 @@ namespace SashaRX.UnityMeshLab
 
     internal static class VisibilityAnalysis
     {
-        // A point is lifted this far off its face, so its own face (or a coincident one) does not hide it.
-        const float SurfaceOffset = .01f;
         // An eye stays this far under a ceiling it would be in.
         const float CeilingGap = .1f;
 
@@ -159,7 +159,7 @@ namespace SashaRX.UnityMeshLab
             if (target.seeThrough) shownFrom = null;
             long rays = 0;
             float nearest = float.MaxValue;
-            var from = new Sightings(points.Length);
+            var from = new Sightings(points.Length) { kernel = VisibilityRayAcceleration.Kernel };
             result.seen = Cast(points, normals, eyes, shownFrom, centre, radius, maxDistance, settings.backFaces, bvh, cancel, ref rays, ref nearest, from);
             // Both the nearest-eye prefix and the rendered-eye reservoir are incomplete. When neither reaches a sample,
             // continue with the other eyes without casting any of the prefix's rays twice. Positive results keep their
@@ -178,6 +178,8 @@ namespace SashaRX.UnityMeshLab
             // Those rays only mark the places, they judge nothing: they are kept out of the run's ray count, which measures the
             // judgement. A point that missed every eye of a pass is not tried again: that pass took the views' eyes in reach.
             Interlocked.Add(ref progress.blockerHits, from.blockerHits);
+            if (from.kernel != null && from.managed) Interlocked.Increment(ref progress.burstManaged);
+            else if (from.kernel != null) Interlocked.Increment(ref progress.burstObjects);
             if (result.state != VisibilityState.Hidden)
                 result.seenFrom = SeenFrom(Confirm(seen?.eyes[index], from, (points, normals), eyes, settings, bvh, cancel));
             // The nearest sight stays the judgement's, as a run without views finds it: the places marked can be nearer.
@@ -198,6 +200,9 @@ namespace SashaRX.UnityMeshLab
             public readonly bool[] missed;
             public readonly int[] blockers = Blockers();
             public long blockerHits;
+            // The Burst kernel its lines run in (null: the managed loop), and whether it ever fell back to managed code.
+            public VisibilityRayAcceleration.SeesFunc kernel;
+            public bool managed;
 
             public Sightings(int samples) { missed = new bool[samples]; }
 
@@ -372,27 +377,46 @@ namespace SashaRX.UnityMeshLab
         static bool Sees(Vector3 p, Vector3 n, Vector3[] eyes, int[] sorted, float maxDistance, bool backFaces, TriangleBvh bvh,
             CancellationToken cancel, ref long rays, ref float nearest, Sightings from)
         {
+            if (from?.kernel != null)
+                return SeesInKernel(new VisibilityRayAcceleration.Query { point = p, normal = n, maxDistance = maxDistance, backFaces = backFaces },
+                    eyes, sorted, bvh, cancel, ref rays, ref nearest, from);
             for (int i = 0; i < sorted.Length; i++)
             {
                 if ((i & 255) == 0) cancel.ThrowIfCancellationRequested();
                 int e = sorted[i];
-                var toEye = eyes[e] - p;
-                float length = toEye.magnitude;
-                if (length > maxDistance || length < 1e-4f) continue;
-                float facing = Vector3.Dot(n, toEye);
-                if (facing <= 0f && !backFaces) continue;
-                var start = p + (facing >= 0f ? n : -n) * SurfaceOffset;
-                var ray = eyes[e] - start;
-                float reach = ray.magnitude;
-                if (reach < 1e-4f) continue;
+                if (!VisibilityLine.Cast(p, n, eyes[e], maxDistance, backFaces, out var start, out var direction, out float reach, out float length))
+                    continue;
                 rays++;
-                var direction = ray / reach;
                 bool blocked = from != null
                     ? bvh.Occluded(start, direction, reach, from.blockers, ref from.blockerHits)
                     : bvh.Occluded(start, direction, reach);
                 if (blocked) continue;
                 nearest = Mathf.Min(nearest, length);
                 from?.eyes.Add(e);
+                return true;
+            }
+            return false;
+        }
+
+        // Eyes a kernel takes at once: the run's cancellation is checked between slices.
+        const int KernelSlice = 4096;
+
+        // Sees, its lines in the Burst kernel: the same eyes in the same order, the same answer.
+        static bool SeesInKernel(VisibilityRayAcceleration.Query query, Vector3[] eyes, int[] sorted, TriangleBvh bvh,
+            CancellationToken cancel, ref long rays, ref float nearest, Sightings from)
+        {
+            for (int start = 0; start < sorted.Length; start += KernelSlice)
+            {
+                cancel.ThrowIfCancellationRequested();
+                query.start = start;
+                query.count = Math.Min(KernelSlice, sorted.Length - start);
+                var answer = from.kernel(bvh, eyes, sorted, from.blockers, in query);
+                rays += answer.rays;
+                from.blockerHits += answer.hits;
+                if (!answer.native) from.managed = true;
+                if (answer.eye < 0) continue;
+                nearest = Mathf.Min(nearest, answer.length);
+                from.eyes.Add(answer.eye);
                 return true;
             }
             return false;

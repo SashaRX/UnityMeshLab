@@ -10,7 +10,7 @@ namespace SashaRX.UnityMeshLab.Tests
     public sealed class VisibilityBlockerCacheTests
     {
         // A closed box: twelve triangles, faces outward.
-        private static int[] Box(List<Vector3> vertices, Vector3 min, Vector3 max)
+        internal static int[] Box(List<Vector3> vertices, Vector3 min, Vector3 max)
         {
             int first = vertices.Count;
             for (int i = 0; i < 8; i++)
@@ -35,7 +35,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // Closed buildings on a grid with streets between them, the ground under all; the streets' crossings as places.
-        private static (List<Vector3> vertices, List<int> occluders, List<Vector3> places) Town(int blocks)
+        internal static (List<Vector3> vertices, List<int> occluders, List<Vector3> places) Town(int blocks)
         {
             var vertices = new List<Vector3>();
             var occluders = new List<int>();

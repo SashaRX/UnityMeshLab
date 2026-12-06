@@ -11,7 +11,7 @@ namespace SashaRX.UnityMeshLab
 {
     public class TriangleBvh
     {
-        struct Node
+        internal struct Node
         {
             public Vector3 bMin, bMax;
             public int left;   // child index or -1
@@ -25,6 +25,35 @@ namespace SashaRX.UnityMeshLab
         Vector3[] verts;
         int[] tris;
         int nodeCount;
+        int depth = -1;
+
+        // The tree as arrays, for a kernel that walks it outside managed code (Editor/Burst): read only.
+        internal Node[] Nodes => nodes;
+        internal int[] TriangleOrder => triIndices;
+        internal Vector3[] Vertices => verts;
+        internal int[] Triangles => tris;
+
+        // The most nodes on a path from the root to a leaf, the root counted.
+        internal int Depth
+        {
+            get
+            {
+                if (depth >= 0) return depth;
+                int deepest = 0;
+                var stack = new System.Collections.Generic.Stack<(int node, int level)>();
+                stack.Push((0, 1));
+                while (stack.Count > 0)
+                {
+                    var (node, level) = stack.Pop();
+                    deepest = Math.Max(deepest, level);
+                    if (nodes[node].left == -1) continue;
+                    stack.Push((nodes[node].left, level + 1));
+                    stack.Push((nodes[node].right, level + 1));
+                }
+                depth = deepest;
+                return depth;
+            }
+        }
 
         // Leaves: the SAH decides (a split must beat C_INT × count), with a hard cap so
         // piles of coincident triangles still terminate; below MIN_SPLIT nothing is tried.
@@ -258,7 +287,7 @@ namespace SashaRX.UnityMeshLab
             }
             int blocker = OccludedBy(0, origin, direction, in frame, maxDist);
             if (blocker < 0) return false;
-            ToFront(recent, recent.Length - 1, blocker);
+            if (recent.Length > 0) ToFront(recent, recent.Length - 1, blocker);
             return true;
         }
 
@@ -796,7 +825,7 @@ namespace SashaRX.UnityMeshLab
             => RayEntersAabb(origin, dir, bMin, bMax, maxT, out _);
 
         // Slab test that also reports the entry distance (0 when the origin is inside).
-        static bool RayEntersAabb(Vector3 origin, Vector3 dir, Vector3 bMin, Vector3 bMax, float maxT, out float tEnter)
+        internal static bool RayEntersAabb(Vector3 origin, Vector3 dir, Vector3 bMin, Vector3 bMax, float maxT, out float tEnter)
         {
             float tmin = 0f;
             float tmax = maxT;
