@@ -30,8 +30,9 @@ namespace SashaRX.UnityMeshLab
             public bool showSettings = true, showHidden = true, showMostly = true, showVisible;
             public bool showInScene = true, showEyes;
             public string filter = "";
-            // How the listed objects are painted in the Scene view: off, their own colour over their meshes, or through walls.
-            public PaintMode paint = PaintMode.Solid;
+            // How the listed objects are painted in the Scene view: off, their own colour over their meshes, or through walls
+            // (the default: a never-seen object is behind a wall or under a floor, so a fill that walls hide shows nothing).
+            public PaintMode paint = PaintMode.XRay;
             // The list's filter beyond states and name: seen share, triangles, size (largest side), nearest eye that saw it,
             // under the ground only. A 0 upper bound is no limit.
             public bool showFilter;
@@ -41,7 +42,20 @@ namespace SashaRX.UnityMeshLab
             public bool underGroundOnly;
         }
 
+        // Stored as its number in the preferences: keep the order.
         enum PaintMode { Off, Solid, XRay }
+        static readonly GUIContent SceneViewLabel = new GUIContent("Scene view", "How the listed objects show in the Scene view.");
+        static readonly GUIContent[] PaintLabels =
+        {
+            new GUIContent("No fill", "The listed objects' meshes are not painted."),
+            new GUIContent("Fill", "The listed objects' meshes painted in their state's colour where the camera sees them. A never-seen " +
+                "object is usually behind a wall or under a floor, so this often shows it only once the camera is near it (one in the " +
+                "open but past the view distance from every place shows from anywhere)."),
+            new GUIContent("Fill through walls", "The listed objects' meshes painted in their state's colour over everything, walls " +
+                "and floors included, so hidden objects show from anywhere. A renderer turned off is not painted."),
+        };
+        static readonly GUIContent BoxesLabel = new GUIContent("Boxes", "A wire box in the state's colour around each listed object, drawn through walls.");
+        static readonly GUIContent PlacesLabel = new GUIContent("Places", "A line from each place on the NavMesh up to eye height: where the eyes stood.");
         const int PaintLimit = 6000;
         // Released with the posed meshes when the tab goes away or scripts reload (HideAndDontSave is never unloaded).
         Material paintMaterial;
@@ -475,11 +489,11 @@ namespace SashaRX.UnityMeshLab
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                var paint = (PaintMode)EditorGUILayout.EnumPopup(new GUIContent("", "Paint the listed objects in the Scene view in their " +
-                    "state's colour: Solid over their meshes, X-Ray through walls (rooms seen from outside). Off: nothing painted."),
-                    state.paint, GUILayout.Width(70));
-                bool scene = GUILayout.Toggle(state.showInScene, "Boxes", EditorStyles.miniButtonLeft);
-                bool eyes = GUILayout.Toggle(state.showEyes, "Eyes", EditorStyles.miniButtonRight);
+                GUILayout.Label(SceneViewLabel, GUILayout.ExpandWidth(false));
+                var paint = PaintButtons(state.paint);
+                GUILayout.Space(8);
+                bool scene = GUILayout.Toggle(state.showInScene, BoxesLabel, EditorStyles.miniButtonLeft, GUILayout.ExpandWidth(false));
+                bool eyes = GUILayout.Toggle(state.showEyes, PlacesLabel, EditorStyles.miniButtonRight, GUILayout.ExpandWidth(false));
                 if (scene != state.showInScene || eyes != state.showEyes || paint != state.paint)
                 {
                     state.showInScene = scene;
@@ -740,6 +754,22 @@ namespace SashaRX.UnityMeshLab
         }
 
         // ── Scene view ──
+
+        // The paint modes as one row of buttons, the chosen one pressed.
+        static PaintMode PaintButtons(PaintMode current)
+        {
+            var chosen = current;
+            for (int i = 0; i < PaintLabels.Length; i++)
+            {
+                GUIStyle style = EditorStyles.miniButtonMid;
+                if (i == 0) style = EditorStyles.miniButtonLeft;
+                else if (i == PaintLabels.Length - 1) style = EditorStyles.miniButtonRight;
+                // Only a button just pressed changes it (the pressed one stays on until another is).
+                bool on = current == (PaintMode)i;
+                if (GUILayout.Toggle(on, PaintLabels[i], style, GUILayout.ExpandWidth(false)) && !on) chosen = (PaintMode)i;
+            }
+            return chosen;
+        }
 
         public void OnSceneGUI(SceneView sv)
         {
