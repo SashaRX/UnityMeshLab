@@ -176,6 +176,7 @@ namespace SashaRX.UnityMeshLab
                     + $"{region.size.x:F0} x {region.size.y:F0} x {region.size.z:F0} m, which holds every ray"
                     + (rayLength < RayLength || sunLength < SunLength ? " (shortened: the geometry for the full lengths is past the snapshot's limit)" : ""));
                 var albedo = new Dictionary<Material, float>();
+                int unreadable = 0;
                 var materialRows = new StringBuilder("material\tshader\tcolour_r\tcolour_g\tcolour_b\ttexture\ttexture_r\ttexture_g\ttexture_b\talpha_weighted\talbedo\n");
                 float AlbedoOf(int source)
                 {
@@ -185,6 +186,8 @@ namespace SashaRX.UnityMeshLab
                     if (albedo.TryGetValue(material, out float known))
                         return known;
                     var read = ReadAlbedo(material, temporary);
+                    if (read.unreadable)
+                        unreadable++;
                     var texture = read.textureMean;
                     materialRows.Append($"{material.name}\t{(material.shader != null ? material.shader.name : "none")}\t{read.colour.r:F4}\t{read.colour.g:F4}\t{read.colour.b:F4}\t");
                     materialRows.Append($"{(read.map != null ? read.map.name : "none")}\t{texture.r:F4}\t{texture.g:F4}\t{texture.b:F4}\t{(read.alphaWeighted ? 1 : 0)}\t{read.albedo:F4}\n");
@@ -271,7 +274,7 @@ namespace SashaRX.UnityMeshLab
                 File.WriteAllText(Path.Combine(folder, "materials.tsv"), materialRows.ToString());
                 int withMaterial = sources.Count(source => source.material != null);
                 summary.AppendLine($"render geometry: {sources.Count} sources, {withMaterial} with a material, {albedo.Count} materials met by the rays, "
-                    + $"{albedo.Values.Count(value => value < 0f)} with a texture that could not be read (albedo -1), "
+                    + $"{unreadable} with a texture that could not be read and {albedo.Values.Count(value => value < 0f) - unreadable} with an all-transparent clipped one (albedo -1), "
                     + $"{albedo.Values.Count(value => value >= .99f)} white (a shader or texture that did not load reads as white)");
                 File.WriteAllText(Path.Combine(folder, "summary.txt"), summary.ToString());
                 return summary.ToString();
@@ -315,7 +318,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     return (ProbeSceneCapture.Capture(scene, region, rules), region);
                 }
-                catch (InvalidOperationException) when (rayLength > MinReach || sunLength > MinReach)
+                catch (ProbeSnapshotTooLargeException) when (rayLength > MinReach || sunLength > MinReach)
                 {
                     rayLength = Mathf.Max(MinReach, rayLength * .5f);
                     sunLength = Mathf.Max(MinReach, sunLength * .5f);
@@ -339,7 +342,9 @@ namespace SashaRX.UnityMeshLab
             public Color colour, textureMean;
             public Texture map;
             public bool alphaWeighted;
-            // -1: the texture could not be read.
+            // The texture could not be read.
+            public bool unreadable;
+            // -1: the texture could not be read, or an alpha-clipped one is transparent all over (nothing of it is drawn).
             public float albedo;
         }
 
@@ -353,7 +358,8 @@ namespace SashaRX.UnityMeshLab
                 read.colour = read.colour.linear;
             if (read.map != null)
             {
-                var mean = TextureMean(read.map, read.alphaWeighted, temporary);
+                var (mean, unreadable) = TextureMean(read.map, read.alphaWeighted, temporary);
+                read.unreadable = unreadable;
                 if (mean == null)
                 {
                     read.albedo = -1f;
@@ -384,11 +390,12 @@ namespace SashaRX.UnityMeshLab
             material.IsKeywordEnabled("_ALPHATEST_ON") || (material.HasProperty("_AlphaClip") && material.GetFloat("_AlphaClip") > .5f);
 
         // The mean colour of a 2D texture drawn into a 64 px target (its mips average the rest): works for textures that are
-        // not readable or compressed. Weighted by alpha when asked; null when it cannot be read or is all transparent.
-        private static Color? TextureMean(Texture texture, bool weighByAlpha, List<UnityEngine.Object> temporary)
+        // not readable or compressed. Weighted by alpha when asked; no mean when it cannot be read (unreadable) or, weighted,
+        // is transparent all over.
+        private static (Color? mean, bool unreadable) TextureMean(Texture texture, bool weighByAlpha, List<UnityEngine.Object> temporary)
         {
             if (texture.dimension != TextureDimension.Tex2D)
-                return null;
+                return (null, true);
             var target = RenderTexture.GetTemporary(64, 64, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
             var read = new Texture2D(64, 64, TextureFormat.RGBA32, false, true);
             temporary.Add(read);
@@ -407,12 +414,12 @@ namespace SashaRX.UnityMeshLab
                     b += pixel.b * w;
                     weight += w;
                 }
-                return weight > 0f ? new Color(r / weight, g / weight, b / weight, 1f) : (Color?)null;
+                return (weight > 0f ? new Color(r / weight, g / weight, b / weight, 1f) : (Color?)null, false);
             }
             catch (Exception e)
             {
                 Debug.LogWarning($"Mesh Lab: {texture.name} could not be read for its albedo: {e.Message}");
-                return null;
+                return (null, true);
             }
             finally
             {

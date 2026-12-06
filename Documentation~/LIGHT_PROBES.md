@@ -444,8 +444,9 @@ folder holds tab-separated files:
 - `materials.tsv`: each material's base colour, its texture's mean colour and
   the albedo read from them. The albedo is the luminance of the two multiplied
   channel by channel, linear in a linear project. An alpha-clipped material's
-  texture is weighted by its alpha. A texture that cannot be read gives -1 and
-  is left out of the probes' means. A shader or texture that did not load reads
+  texture is weighted by its alpha. A texture that cannot be read, or a clipped
+  one that is transparent all over, gives -1 and is left out of the probes'
+  means; `summary.txt` counts the two apart. A shader or texture that did not load reads
   as white.
 
 The render geometry is read over the box that holds every ray from the baked

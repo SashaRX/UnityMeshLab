@@ -98,6 +98,12 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(.5f, solid, .02f);
             Assert.IsTrue(clipped.alphaWeighted);
             Assert.AreEqual(1f, clipped.albedo, .02f);
+
+            material.SetTexture("_MainTex", Flat(new Color(1f, 1f, 1f, 0f), new Color(0f, 0f, 0f, 0f)));
+            var empty = ProbeLightDebug.ReadAlbedo(material, temporary);
+            _created.AddRange(temporary);
+            Assert.AreEqual(-1f, empty.albedo);
+            Assert.IsFalse(empty.unreadable);
         }
 
         [Test]
