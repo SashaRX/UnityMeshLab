@@ -16,8 +16,12 @@ namespace SashaRX.UnityMeshLab
     [Serializable]
     internal sealed class VisibilitySettings
     {
-        // Metres between two places the player stands on (a grid over the NavMesh).
+        // Metres between two places the player stands on (a grid over the NavMesh); with denserAtEdges, in the open.
         public float viewpointSpacing = 3f;
+        // Places denser at the walking's edges (walls, corners, doorways, ledges), edgeSpacing apart there, the gap growing
+        // to viewpointSpacing away from them (VisibilityPlaces). Off: one grid of viewpointSpacing.
+        public bool denserAtEdges = true;
+        public float edgeSpacing = 1f;
         // The standing eye over the NavMesh; a crouching eye; the standing eye raised by a jump. 0: no crouch, no jump.
         public float eyeHeight = 1.7f, crouchEyeHeight = 1f, jumpHeight = .5f;
         // The furthest an eye sees, 0: no limit.
@@ -60,6 +64,21 @@ namespace SashaRX.UnityMeshLab
         }
     }
 
+    /// <summary>Where the player walks, as a run reads it for its settings: the walkable triangles and how they were found.</summary>
+    internal sealed class VisibilityWalking
+    {
+        public Vector3[] vertices = Array.Empty<Vector3>();
+        public int[] indices = Array.Empty<int>();
+        public readonly List<string> notes = new List<string>();
+        // The settings it was read for, as Key words them.
+        public string key;
+
+        // The settings the walking depends on: the region's objects, the player's lowest pose, the rooms behind doors, the doors.
+        internal static string Key(VisibilitySettings s) => string.Join("|", s.layers, s.staticOnly, s.walkIntoRooms, s.doorsOpen,
+            s.doorWords == null ? "" : string.Join(",", s.doorWords), s.eyeHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+            s.crouchEyeHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     /// <summary>One object judged as a whole: a LODGroup or a renderer.</summary>
     internal sealed class VisibilityTarget
     {
@@ -88,6 +107,10 @@ namespace SashaRX.UnityMeshLab
         public List<VisibilityTarget> targets = new List<VisibilityTarget>();
         // Where the player stands (on the NavMesh); the eyes are above.
         public Vector3[] ground = Array.Empty<Vector3>();
+        // Every place of the fine grid ground was picked from, one per grid column and storey (null: ground itself), and
+        // that grid's spacing: what the under-the-ground check reads.
+        public Vector3[] floor;
+        public float floorSpacing;
         // The eyes of the run over the places (standing, crouching, jumping): a result's seenFrom indexes them. Kept by
         // ReleaseGeometry.
         public Vector3[] eyes = Array.Empty<Vector3>();
@@ -105,16 +128,22 @@ namespace SashaRX.UnityMeshLab
             vertices = Array.Empty<Vector3>();
             occluders = Array.Empty<int>();
             foreach (var target in targets) target.triangles = Array.Empty<int>();
+            floor = null;
         }
 
         /// <summary>Reads the open scenes. Returns null with an error when there is nothing to work on.</summary>
-        public static VisibilityScene Capture(VisibilitySettings settings, out string error)
+        public static VisibilityScene Capture(VisibilitySettings settings, out string error) => Capture(settings, null, out error);
+
+        /// <summary>
+        /// As Capture; walking, when given, is the walking read for these settings since the scenes last changed (the tab's
+        /// preview), and is not read again.
+        /// </summary>
+        internal static VisibilityScene Capture(VisibilitySettings settings, VisibilityWalking walking, out string error)
         {
             error = null;
             var scene = new VisibilityScene();
             var verts = new List<Vector3>(1 << 16);
             var occluders = new List<int>(1 << 16);
-            var handled = new HashSet<Renderer>();
             var unreadable = new List<string>();
             var reader = new Reader(settings);
             Mesh baked = null;
@@ -122,53 +151,11 @@ namespace SashaRX.UnityMeshLab
             {
                 using (ProbeMeshReader.Session())
                 {
-                    var groups = new List<LODGroup>();
-                    var renderers = new List<Renderer>();
-                    var terrains = new List<Terrain>();
-                    for (int s = 0; s < SceneManager.sceneCount; s++)
+                    foreach (var listed in ListObjects(settings, out var terrains))
                     {
-                        var loaded = SceneManager.GetSceneAt(s);
-                        if (!loaded.isLoaded) continue;
-                        foreach (var root in loaded.GetRootGameObjects())
-                        {
-                            groups.AddRange(root.GetComponentsInChildren<LODGroup>(false));
-                            renderers.AddRange(root.GetComponentsInChildren<Renderer>(false));
-                            terrains.AddRange(root.GetComponentsInChildren<Terrain>(false));
-                        }
-                    }
-
-                    foreach (var group in groups)
-                    {
-                        if (!group.enabled || !Wanted(group.gameObject, settings)) continue;
-                        bool isTarget = Judged(group.gameObject, settings);
-                        var lods = group.GetLODs();
-                        var all = new List<Renderer>();
-                        Renderer[] judged = null;
-                        foreach (var lod in lods)
-                        {
-                            var valid = new List<Renderer>();
-                            foreach (var r in lod.renderers)
-                                if (Renderable(r) && Wanted(r.gameObject, settings) && !all.Contains(r)) { all.Add(r); valid.Add(r); }
-                            if (judged == null && valid.Count > 0) judged = valid.ToArray();
-                        }
-                        if (judged == null) continue;
-                        foreach (var r in all) handled.Add(r);
-                        var target = new VisibilityTarget
-                        {
-                            name = group.name, path = PathOf(group.transform), gameObject = group.gameObject, renderers = all.ToArray(),
-                        };
-                        AddTarget(scene, target, judged, isTarget, reader, verts, occluders, unreadable, ref baked);
-                    }
-
-                    foreach (var r in renderers)
-                    {
-                        if (handled.Contains(r) || !Renderable(r) || !Wanted(r.gameObject, settings)) continue;
-                        bool isTarget = Judged(r.gameObject, settings);
-                        var target = new VisibilityTarget
-                        {
-                            name = r.name, path = PathOf(r.transform), gameObject = r.gameObject, renderers = new[] { r },
-                        };
-                        AddTarget(scene, target, target.renderers, isTarget, reader, verts, occluders, unreadable, ref baked);
+                        var go = listed.gameObject;
+                        var target = new VisibilityTarget { name = go.name, path = PathOf(go.transform), gameObject = go, renderers = listed.all };
+                        AddTarget(scene, target, listed.judged, listed.isTarget, reader, verts, occluders, unreadable, ref baked);
                     }
 
                     if (settings.terrainOccludes)
@@ -197,9 +184,92 @@ namespace SashaRX.UnityMeshLab
                 return null;
             }
 
-            scene.ground = Viewpoints(settings, reader, scene, out error);
+            scene.ground = Viewpoints(settings, reader, scene, walking, out error);
             if (scene.ground == null) return null;
             return scene;
+        }
+
+        // An object of the open scenes as a run takes it: a LODGroup (every LOD's renderers, judged by its first LOD with any)
+        // or a renderer in no LODGroup; isTarget: judged, not only blocking (Static only).
+        internal struct Listed
+        {
+            public GameObject gameObject;
+            public Renderer[] all, judged;
+            public bool isTarget;
+        }
+
+        // The open scenes' objects a run reads, in the order it reads them, and their terrains.
+        static List<Listed> ListObjects(VisibilitySettings settings, out List<Terrain> terrains)
+        {
+            var groups = new List<LODGroup>();
+            var renderers = new List<Renderer>();
+            terrains = new List<Terrain>();
+            for (int s = 0; s < SceneManager.sceneCount; s++)
+            {
+                var loaded = SceneManager.GetSceneAt(s);
+                if (!loaded.isLoaded) continue;
+                foreach (var root in loaded.GetRootGameObjects())
+                {
+                    groups.AddRange(root.GetComponentsInChildren<LODGroup>(false));
+                    renderers.AddRange(root.GetComponentsInChildren<Renderer>(false));
+                    terrains.AddRange(root.GetComponentsInChildren<Terrain>(false));
+                }
+            }
+
+            var listed = new List<Listed>();
+            var handled = new HashSet<Renderer>();
+            foreach (var group in groups)
+            {
+                if (!group.enabled || !Wanted(group.gameObject, settings)) continue;
+                var all = new List<Renderer>();
+                var judged = Lods(group, settings, all);
+                if (judged == null) continue;
+                foreach (var r in all) handled.Add(r);
+                listed.Add(new Listed { gameObject = group.gameObject, all = all.ToArray(), judged = judged, isTarget = Judged(group.gameObject, settings) });
+            }
+            foreach (var r in renderers)
+            {
+                if (handled.Contains(r) || !Renderable(r) || !Wanted(r.gameObject, settings)) continue;
+                listed.Add(new Listed { gameObject = r.gameObject, all = new[] { r }, judged = new[] { r }, isTarget = Judged(r.gameObject, settings) });
+            }
+            return listed;
+        }
+
+        // A LODGroup's renderers into all, each once; the first LOD's with any renderable, wanted one (null: none).
+        static Renderer[] Lods(LODGroup group, VisibilitySettings settings, List<Renderer> all)
+        {
+            Renderer[] judged = null;
+            foreach (var lod in group.GetLODs())
+            {
+                var valid = new List<Renderer>();
+                foreach (var r in lod.renderers)
+                    if (Renderable(r) && Wanted(r.gameObject, settings) && !all.Contains(r)) { all.Add(r); valid.Add(r); }
+                if (judged == null && valid.Count > 0) judged = valid.ToArray();
+            }
+            return judged;
+        }
+
+        /// <summary>
+        /// Where the player walks in the open scenes for these settings: the NavMesh (ReadNavMesh), its build region set by
+        /// the objects a run judges, read without their meshes. Null with an error when there is none.
+        /// </summary>
+        internal static VisibilityWalking ReadWalking(VisibilitySettings settings, out string error) =>
+            ReadWalking(settings, new Reader(settings), out error);
+
+        static VisibilityWalking ReadWalking(VisibilitySettings settings, Reader reader, out string error)
+        {
+            var region = new VisibilityScene();
+            foreach (var listed in ListObjects(settings, out _))
+            {
+                if (!listed.isTarget) continue;
+                var bounds = listed.judged[0].bounds;
+                foreach (var r in listed.judged) bounds.Encapsulate(r.bounds);
+                region.targets.Add(new VisibilityTarget { gameObject = listed.gameObject, bounds = bounds });
+            }
+            if (!ReadNavMesh(region, settings, out var vertices, out var indices, out error, walls: reader.Walls)) return null;
+            var walking = new VisibilityWalking { vertices = vertices, indices = indices, key = VisibilityWalking.Key(settings) };
+            walking.notes.AddRange(region.notes);
+            return walking;
         }
 
         static string Sample(ICollection<string> names)
@@ -765,77 +835,38 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        // Places on the NavMesh on a world grid of the spacing (one per cell and floor), a triangle smaller than a cell
-        // giving its centre; the spacing is widened while there are more than the settings allow.
-        static Vector3[] Viewpoints(VisibilitySettings settings, Reader reader, VisibilityScene scene, out string error)
+        // Places on the NavMesh (VisibilityPlaces), from the walking read for these settings or the one given (the tab's
+        // preview of the same settings); the spacing is widened while there are more than the settings allow.
+        static Vector3[] Viewpoints(VisibilitySettings settings, Reader reader, VisibilityScene scene, VisibilityWalking walking, out string error)
         {
-            if (!ReadNavMesh(scene, settings, out var vertices, out var indices, out error, walls: reader.Walls))
-                return null;
-            float spacing = Mathf.Max(.25f, settings.viewpointSpacing);
-            for (int attempt = 0; attempt < 8; attempt++)
+            if (walking == null)
             {
-                var points = GridOnTriangles(vertices, indices, spacing, settings.maxViewpoints);
-                if (points != null)
-                {
-                    scene.spacingUsed = spacing;
-                    if (spacing > settings.viewpointSpacing + 1e-4f)
-                        scene.notes.Add($"The NavMesh gave more than {settings.maxViewpoints} places at {settings.viewpointSpacing:0.##} m; spacing widened to {spacing:0.##} m.");
-                    return points;
-                }
-                spacing *= 1.5f;
+                walking = ReadWalking(settings, reader, out error);
+                if (walking == null) return null;
             }
-            error = "The NavMesh is too large for the place limit even at a wide spacing.";
-            return null;
+            scene.notes.AddRange(walking.notes);
+            var layout = VisibilityPlaces.Place(walking.vertices, walking.indices, settings);
+            if (layout == null)
+            {
+                error = "The NavMesh is too large for the place limit even at a wide spacing.";
+                return null;
+            }
+            error = null;
+            scene.spacingUsed = layout.spacing;
+            scene.floor = layout.floor;
+            scene.floorSpacing = layout.edgeSpacing;
+            if (layout.widened)
+                scene.notes.Add($"The NavMesh gave more than {settings.maxViewpoints} places; spacing widened to {PlaceSpacing(layout)}.");
+            return layout.places;
         }
 
-        // Points of one grid cell closer in height than this are one place; further apart, two floors.
-        const float FloorGap = .25f;
-        // A triangle smaller than a cell adds its centre only where no place of the cell is this close in height.
-        const float SmallTriangleGap = 1f;
+        internal static string PlaceSpacing(VisibilityPlaces.Layout layout) =>
+            layout.edgeSpacing < layout.spacing - 1e-4f ? $"{layout.edgeSpacing:0.##} m at the edges, {layout.spacing:0.##} m in the open" : $"{layout.spacing:0.##} m";
 
         internal static Vector3[] GridOnTriangles(Vector3[] vertices, int[] indices, float spacing, int limit)
         {
-            var cells = new Dictionary<(int, int), List<Vector3>>();
-            var small = new List<int>();
-            int count = 0;
-            for (int i = 0; i + 2 < indices.Length; i += 3)
-            {
-                Vector3 a = vertices[indices[i]], b = vertices[indices[i + 1]], c = vertices[indices[i + 2]];
-                bool any = false;
-                float minX = Mathf.Min(a.x, Mathf.Min(b.x, c.x)), maxX = Mathf.Max(a.x, Mathf.Max(b.x, c.x));
-                float minZ = Mathf.Min(a.z, Mathf.Min(b.z, c.z)), maxZ = Mathf.Max(a.z, Mathf.Max(b.z, c.z));
-                for (int gx = Mathf.CeilToInt(minX / spacing - .5f); (gx + .5f) * spacing <= maxX; gx++)
-                    for (int gz = Mathf.CeilToInt(minZ / spacing - .5f); (gz + .5f) * spacing <= maxZ; gz++)
-                    {
-                        float px = (gx + .5f) * spacing, pz = (gz + .5f) * spacing;
-                        if (!OnTriangleXZ(a, b, c, px, pz, out float y)) continue;
-                        any = true;
-                        if (AddPlace(cells, (gx, gz), new Vector3(px, y, pz), FloorGap) && ++count > limit) return null;
-                    }
-                if (!any) small.Add(i);
-            }
-            // The centres of triangles smaller than a cell come after every grid place, so which is kept does not depend on
-            // the triangles' order: a centre within SmallTriangleGap of a place of its cell (a step, a kerb) is the same floor.
-            foreach (int i in small)
-            {
-                var centre = (vertices[indices[i]] + vertices[indices[i + 1]] + vertices[indices[i + 2]]) / 3f;
-                var key = (Mathf.FloorToInt(centre.x / spacing), Mathf.FloorToInt(centre.z / spacing));
-                if (AddPlace(cells, key, centre, SmallTriangleGap) && ++count > limit) return null;
-            }
-            var result = new List<Vector3>(count);
-            foreach (var places in cells.Values) result.AddRange(places);
-            return result.ToArray();
-        }
-
-        // Adds the place to its cell unless one there is within gap in height (the same floor).
-        static bool AddPlace(Dictionary<(int, int), List<Vector3>> cells, (int, int) key, Vector3 place, float gap)
-        {
-            if (!cells.TryGetValue(key, out var places))
-                cells[key] = places = new List<Vector3>(1);
-            foreach (var other in places)
-                if (Mathf.Abs(other.y - place.y) < gap) return false;
-            places.Add(place);
-            return true;
+            var cells = VisibilityPlaces.Cells(vertices, indices, spacing, limit);
+            return cells == null ? null : VisibilityPlaces.Flatten(cells);
         }
 
         /// <summary>
@@ -868,19 +899,6 @@ namespace SashaRX.UnityMeshLab
             foreach (var material in renderer.sharedMaterials)
                 parts.Add(material == null ? "0" : material.GetInstanceID() + ":" + material.renderQueue);
             return string.Join("|", parts);
-        }
-
-        static bool OnTriangleXZ(Vector3 a, Vector3 b, Vector3 c, float x, float z, out float y)
-        {
-            y = 0f;
-            float d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
-            if (Mathf.Abs(d) < 1e-8f) return false;
-            float u = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / d;
-            float v = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / d;
-            float w = 1f - u - v;
-            if (u < 0f || v < 0f || w < 0f) return false;
-            y = u * a.y + v * b.y + w * c.y;
-            return true;
         }
 
         internal static string PathOf(Transform t)
