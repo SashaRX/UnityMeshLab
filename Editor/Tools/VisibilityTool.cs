@@ -1,8 +1,8 @@
 // VisibilityTool.cs — the Visibility tab: which objects of the open scenes the player never sees from anywhere they can
 // stand. The places come from the baked NavMesh, the eyes over them; each object (a LODGroup, or a renderer) is judged as a
 // whole by points on its surface and straight lines to the eyes (VisibilityAnalysis), on a worker so the editor stays
-// usable. The list selects, frames and turns off the hidden ones (their renderers, with Undo; colliders stay); the Scene
-// view boxes them. Nothing in the scene changes until a renderer is turned off by hand.
+// usable. The list, filtered by state, name, seen share, triangles, size and distance, selects, frames and turns off the
+// hidden ones (their renderers, with Undo; colliders stay); the Scene view paints them in their state's colour and boxes them. Nothing in the scene changes until a renderer is turned off by hand.
 
 using System;
 using System.Collections.Generic;
@@ -30,7 +30,20 @@ namespace SashaRX.UnityMeshLab
             public bool showSettings = true, showHidden = true, showMostly = true, showVisible;
             public bool showInScene = true, showEyes;
             public string filter = "";
+            // How the listed objects are painted in the Scene view: off, their own colour over their meshes, or through walls.
+            public PaintMode paint = PaintMode.Solid;
+            // The list's filter beyond states and name: seen share, triangles, size (largest side), nearest eye that saw it,
+            // under the ground only. A 0 upper bound is no limit.
+            public bool showFilter;
+            public float minSeen, maxSeen = 100f;
+            public int minTriangles;
+            public float minSize, maxSize, maxNearest;
+            public bool underGroundOnly;
         }
+
+        enum PaintMode { Off, Solid, XRay }
+        const int PaintLimit = 6000;
+        static Material paintMaterial;
 
         readonly State state = MeshLabWindowPreferences.Load<State>(PreferencesSection);
 
@@ -444,16 +457,21 @@ namespace SashaRX.UnityMeshLab
                 if (filter != state.filter) { state.filter = filter; changed = true; }
                 if (changed) { listDirty = true; SceneView.RepaintAll(); }
             }
+            if (DrawFilter()) { listDirty = true; SceneView.RepaintAll(); }
             if (listDirty) RebuildList();
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                bool scene = GUILayout.Toggle(state.showInScene, "Boxes in Scene", EditorStyles.miniButtonLeft);
-                bool eyes = GUILayout.Toggle(state.showEyes, "Eyes in Scene", EditorStyles.miniButtonRight);
-                if (scene != state.showInScene || eyes != state.showEyes)
+                var paint = (PaintMode)EditorGUILayout.EnumPopup(new GUIContent("", "Paint the listed objects in the Scene view in their " +
+                    "state's colour: Solid over their meshes, X-Ray through walls (rooms seen from outside). Off: nothing painted."),
+                    state.paint, GUILayout.Width(70));
+                bool scene = GUILayout.Toggle(state.showInScene, "Boxes", EditorStyles.miniButtonLeft);
+                bool eyes = GUILayout.Toggle(state.showEyes, "Eyes", EditorStyles.miniButtonRight);
+                if (scene != state.showInScene || eyes != state.showEyes || paint != state.paint)
                 {
                     state.showInScene = scene;
                     state.showEyes = eyes;
+                    state.paint = paint;
                     SceneView.RepaintAll();
                 }
                 GUILayout.FlexibleSpace();
@@ -483,6 +501,66 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
+        // The filter's fields, under a foldout; true when one changed.
+        bool DrawFilter()
+        {
+            bool any = state.minSeen > 0f || state.maxSeen < 100f || state.minTriangles > 0 || state.minSize > 0f || state.maxSize > 0f
+                || state.maxNearest > 0f || state.underGroundOnly;
+            state.showFilter = EditorGUILayout.Foldout(state.showFilter, any ? "Filter (on)" : "Filter", true);
+            if (!state.showFilter) return false;
+            EditorGUI.BeginChangeCheck();
+            using (new EditorGUI.IndentLevelScope())
+            {
+                float lo = state.minSeen, hi = state.maxSeen;
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUILayout.MinMaxSlider(new GUIContent("Seen, %", "The share of the object's points an eye saw."), ref lo, ref hi, 0f, 100f);
+                    lo = Mathf.Clamp(EditorGUILayout.FloatField(Mathf.Round(lo), GUILayout.Width(40)), 0f, hi);
+                    hi = Mathf.Clamp(EditorGUILayout.FloatField(Mathf.Round(hi), GUILayout.Width(40)), lo, 100f);
+                }
+                state.minSeen = lo;
+                state.maxSeen = hi;
+                state.minTriangles = Mathf.Max(0, EditorGUILayout.IntField(new GUIContent("Triangles at least", "0: any."), state.minTriangles));
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUILayout.PrefixLabel(new GUIContent("Size, m", "The largest side of the object's bounds: from, to (0: no limit)."));
+                    int indent = EditorGUI.indentLevel;
+                    EditorGUI.indentLevel = 0;
+                    state.minSize = Mathf.Max(0f, EditorGUILayout.FloatField(state.minSize));
+                    state.maxSize = Mathf.Max(0f, EditorGUILayout.FloatField(state.maxSize));
+                    EditorGUI.indentLevel = indent;
+                }
+                state.maxNearest = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Seen from within, m",
+                    "Only objects an eye saw from at most this far (the nearest that saw them). 0: any; never seen objects pass."), state.maxNearest));
+                state.underGroundOnly = EditorGUILayout.Toggle(new GUIContent("Under the ground only", "Never seen objects with a place over them."), state.underGroundOnly);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.FlexibleSpace();
+                    if (GUILayout.Button("Clear Filter", EditorStyles.miniButton))
+                    {
+                        state.minSeen = state.minSize = state.maxSize = state.maxNearest = 0f;
+                        state.maxSeen = 100f;
+                        state.minTriangles = 0;
+                        state.underGroundOnly = false;
+                        GUI.changed = true;
+                    }
+                }
+            }
+            return EditorGUI.EndChangeCheck();
+        }
+
+        bool Passes(VisibilityResult r)
+        {
+            float seen = r.Share * 100f;
+            if (seen < state.minSeen - .01f || seen > state.maxSeen + .01f) return false;
+            if (r.target.triangleCount < state.minTriangles) return false;
+            var size = r.target.bounds.size;
+            float side = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
+            if (side < state.minSize || state.maxSize > 0f && side > state.maxSize) return false;
+            if (state.maxNearest > 0f && r.nearestSeen > state.maxNearest) return false;
+            return !state.underGroundOnly || r.state == VisibilityState.Hidden && r.underGround;
+        }
+
         void RebuildList()
         {
             listDirty = false;
@@ -492,7 +570,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var r in results)
             {
                 if (r.target.gameObject == null) continue;
-                if (!Shown(r.state)) continue;
+                if (!Shown(r.state) || !Passes(r)) continue;
                 if (filter.Length > 0 && r.target.path.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
                 listed.Add(r);
             }
@@ -643,6 +721,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (Event.current.type != EventType.Repaint || results == null) return;
             if (listDirty) RebuildList();
+            if (state.paint != PaintMode.Off) Paint();
             var oldZ = Handles.zTest;
             Handles.zTest = UnityEngine.Rendering.CompareFunction.Always;
             if (state.showInScene)
@@ -672,6 +751,57 @@ namespace SashaRX.UnityMeshLab
                 Handles.DrawLines(eyeLines);
             }
             Handles.zTest = oldZ;
+        }
+
+        // The listed objects' meshes (a LODGroup's first LOD) drawn in their state's colour, a pass per state.
+        void Paint()
+        {
+            if (paintMaterial == null)
+            {
+                var shader = Shader.Find("Hidden/Internal-Colored");
+                if (shader == null) return;
+                paintMaterial = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+                paintMaterial.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                paintMaterial.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                paintMaterial.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+                paintMaterial.SetInt("_ZWrite", 0);
+            }
+            bool xray = state.paint == PaintMode.XRay;
+            paintMaterial.SetInt("_ZTest", (int)(xray ? UnityEngine.Rendering.CompareFunction.Always : UnityEngine.Rendering.CompareFunction.LessEqual));
+            foreach (VisibilityState which in new[] { VisibilityState.Visible, VisibilityState.MostlyHidden, VisibilityState.Hidden })
+            {
+                var colour = which == VisibilityState.Hidden ? HiddenColor : which == VisibilityState.MostlyHidden ? MostlyColor : VisibleColor;
+                colour.a = xray ? .45f : .7f;
+                paintMaterial.SetColor("_Color", colour);
+                paintMaterial.SetPass(0);
+                int drawn = 0;
+                foreach (var r in listed)
+                {
+                    if (drawn >= PaintLimit) break;
+                    if (r.state != which || r.target.gameObject == null) continue;
+                    drawn++;
+                    foreach (var renderer in FirstLod(r.target))
+                    {
+                        if (renderer == null || !renderer.enabled) continue;
+                        var mesh = renderer is SkinnedMeshRenderer skinned ? skinned.sharedMesh
+                            : renderer.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+                        if (mesh == null) continue;
+                        var matrix = renderer.transform.localToWorldMatrix;
+                        for (int sub = 0; sub < mesh.subMeshCount; sub++)
+                            Graphics.DrawMeshNow(mesh, matrix, sub);
+                    }
+                }
+            }
+        }
+
+        static Renderer[] FirstLod(VisibilityTarget target)
+        {
+            if (target.gameObject.TryGetComponent<LODGroup>(out var group))
+            {
+                var lods = group.GetLODs();
+                if (lods.Length > 0) return lods[0].renderers;
+            }
+            return target.renderers;
         }
     }
 }
