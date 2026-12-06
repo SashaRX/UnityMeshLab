@@ -20,6 +20,17 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbeRole.Outdoor, ProbeResultSummary.RoleOf(ProbeCandidatePurpose.OutdoorHigh));
         }
 
+        // The key under a result and the spheres in the scene take a role's colour from one palette: a role added without a
+        // colour would index past it, and two roles of one colour could not be told apart.
+        [Test]
+        public void EveryRoleHasAColourOfItsOwn()
+        {
+            int roles = System.Enum.GetValues(typeof(ProbeRole)).Length;
+            Assert.AreEqual(roles, ProbePalette.Roles.Length);
+            Assert.AreEqual(roles, ProbePalette.Roles.Distinct().Count());
+            Assert.AreEqual(ProbePalette.Roles[(int)ProbeRole.Outdoor], ProbePalette.Role(ProbeRole.Outdoor));
+        }
+
         [Test]
         public void OnlyAcceptedProbesAreCountedByRole()
         {

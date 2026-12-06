@@ -18,6 +18,7 @@ namespace SashaRX.UnityMeshLab.Tests
             // Light Probes moves file by file: its frame and the Rooms and Open Space steps first.
             "Editor/Tools/LightProbesLayout.cs",
             "Editor/Tools/LightProbesRooms.cs",
+            "Editor/Tools/LightProbesResult.cs",
         };
 
         static readonly (string pattern, string instead)[] Banned =

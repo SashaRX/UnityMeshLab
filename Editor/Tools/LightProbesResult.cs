@@ -1,0 +1,209 @@
+// LightProbesResult.cs — the Light Probes tab's result of a calculation, as the pane beside the settings shows it: how many
+// probes and what they are for (the key to the Scene view's colours), what the Scene view draws over them, the way on into the
+// draft, the places to look at room by room, and what the calculation says about itself.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed partial class LightProbesTool
+    {
+        // The folds of the result, kept per project. The places to look at start open: a fold nobody opened hides what the
+        // calculation found. Its notes start open where the result has the pane to itself (the open space), and closed over
+        // the room list, which they would push out of sight.
+        const string ProblemsFold = "LightProbes.Problems", NotesFold = "LightProbes.Notes", OutdoorNotesFold = "LightProbes.OpenSpaceNotes";
+
+        void DrawResultPanel()
+        {
+            if (sceneChanged)
+                UiStatus.Message(UiState.Stale, "The scene was changed during or after this calculation: the result and the checks of the draft go by the "
+                    + "geometry as it was. Calculate again before taking the result into the draft.");
+            // Count and colours in one line where the pane holds both, the colours under the count in a narrow one; a role's full
+            // name is its tooltip.
+            bool oneLine = UiFlow.Joined(UiColumns.ResultWidth, UiTheme.ToolbarJoinWidth);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label($"Result: {MeshValidation.Plural(roleCounts.Sum(), Probe, Probes)}", EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
+                if (oneLine)
+                {
+                    GUILayout.Space(UiTheme.SectionGap);
+                    DrawRoleLegend();
+                }
+                GUILayout.FlexibleSpace();
+            }
+            if (!oneLine)
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    DrawRoleLegend();
+                    GUILayout.FlexibleSpace();
+                }
+            UiFlow.Toolbars(UiColumns.ResultWidth, DrawResultActions, DrawResultLayers);
+            UiSection.Gap();
+            DrawProblems();
+            DrawNotes();
+            if (DebugUi.Enabled)
+                DrawDebugPanel();
+            DrawSelectedProbe();
+        }
+
+        // The result's probes by what they are for: a swatch of the colour they have in the Scene view, the role and its count.
+        void DrawRoleLegend()
+        {
+            for (int role = 0; role < roleCounts.Length; role++)
+            {
+                // A role no calculation of rooms gives is named only when the result has it.
+                if (role >= (int)ProbeRole.Manual && roleCounts[role] == 0)
+                    continue;
+                UiStatus.Swatch(ProbePalette.Roles[role], $"{RoleShort[role]} {roleCounts[role]}", RoleNames[role]);
+                GUILayout.Space(UiTheme.SectionGap);
+            }
+        }
+
+        // What follows a calculation: its probes into the draft, or the whole of it into a file.
+        void DrawResultActions()
+        {
+            if (UiActions.Button("Take Result into the Draft ›", "The calculated probes go into the draft, where they are edited and written to a "
+                    + "LightProbeGroup. Your edits in the draft are kept.", UiRole.Neutral, TakeBlockedBy(), GUILayout.ExpandWidth(false)))
+                TakeResultIntoDraft();
+            if (UiActions.Button("Save Report", "Write the calculation as a text file under Library/: what was asked for, the numbers, the places a room is "
+                    + "not enclosed with the objects next to them, the openings the player cannot pass, every probe with its reason",
+                    UiRole.Neutral, null, GUILayout.ExpandWidth(false)))
+                SaveReport();
+        }
+
+        // Why the result cannot go into the draft now; null when it can.
+        string TakeBlockedBy()
+        {
+            if (CanTakeResult)
+                return null;
+            if (run != null)
+                return RunningReason;
+            if (sceneChanged)
+                return "The scene changed after this calculation: calculate again first.";
+            if (runScene != SceneManager.GetActiveScene())
+                return "This result is of another scene than the active one.";
+            if (result.Outdoor == null && !roleCounts.Any(count => count > 0))
+                return "The calculation gave no probes.";
+            return "The draft of this scene is not ready yet.";
+        }
+
+        // What the Scene view draws over the result's probes.
+        void DrawResultLayers()
+        {
+            bool changed = UiActions.Chip(ref state.showLinks, "Links", "Yellow lines: the probes Unity blends light between, as a LightProbeGroup shows them");
+            var reference = result.Reference;
+            using (new EditorGUI.DisabledScope(reference.InScope == 0))
+                changed |= UiActions.Chip(ref state.compareReference,
+                    reference.InScope == 0 ? "Hand-placed: none" : $"Hand-placed: {reference.WithinFar} of {reference.InScope} matched",
+                    $"Compare with the probes placed by hand: circles are theirs, a cross is one with no probe of the result within {ProbeReferenceMatch.Far} m");
+            if (changed)
+                SceneView.RepaintAll();
+        }
+
+        // The result as a text file, shown in the file browser: what one sends along with a question about a room.
+        void SaveReport()
+        {
+            try
+            {
+                string path = ProbeRunReport.Write(result, ProbeRunReport.Lines(result, runSettings, runScene, sceneChanged));
+                SetStatus($"Report saved: {path}", false);
+                EditorUtility.RevealInFinder(path);
+            }
+            catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException)
+            {
+                UvtLog.Error($"Light Probes: the report was not written. {e.Message}");
+                SetStatus($"The report was not written: {e.Message}", true);
+            }
+        }
+
+        // Problem places by room: a line per room and one button that walks the camera through its places.
+        void DrawProblems()
+        {
+            // What the check leaves out is said first; the places it measured follow, the open space's too.
+            UiStatus.Note(ProbeResultSummary.Unchecked(result));
+            if (result.Outdoor != null && result.Layout.Points.Count == 0)
+                return;
+            if (problems.Count == 0 && roomNotes.Count == 0)
+            {
+                UiStatus.Line(UiState.Ok, "No problems: every place the player can be at is inside the probes and no light from behind a wall is mixed in.");
+                return;
+            }
+            if (!UiSection.Fold(ProblemsFold, "Places to look at", true, ProblemsSummary()))
+                return;
+            UiStatus.Note("Orange dots in the scene are outside the probes (an object there is lit worse), red ones have light from behind a wall mixed in.");
+            foreach (var (room, note) in roomNotes)
+                UiStatus.Line(UiState.Warning, $"{room}: {note}", note);
+            foreach (var room in problems)
+            {
+                var parts = new List<string>();
+                if (room.Outside > 0)
+                    parts.Add($"outside the probes {room.Outside}");
+                if (room.Leaking > 0)
+                    parts.Add($"light from behind a wall {room.Leaking} (up to {room.MaxLeak:0.00})");
+                StepRow("problem/" + room.Room, $"{room.Room}: {string.Join(", ", parts)}", room.Places);
+            }
+        }
+
+        // What the closed fold says: how many places in how many rooms, and the rooms with a remark.
+        string ProblemsSummary()
+        {
+            int places = problems.Sum(room => room.Places.Count);
+            string summary = places > 0 ? $"{places} in {MeshValidation.Plural(problems.Count, "room", "rooms")}" : "none";
+            return roomNotes.Count > 0 ? summary + $"; remarks on {MeshValidation.Plural(roomNotes.Count, "room", "rooms")}" : summary;
+        }
+
+        // What the layout says about the run in words (the lines come from the calculation).
+        void DrawNotes()
+        {
+            var notes = result.Layout.Notes;
+            if (notes == null || notes.Count == 0)
+                return;
+            bool outdoor = result.Outdoor != null;
+            if (!UiSection.Fold(outdoor ? OutdoorNotesFold : NotesFold, "Notes of the calculation", outdoor, notes.Count.ToString()))
+                return;
+            foreach (string note in notes)
+                UiStatus.Note(note);
+        }
+
+        // The probe clicked in the Scene view: what it is for, why it stands there and what checked it.
+        void DrawSelectedProbe()
+        {
+            if (selected < 0 || selected >= result.Candidates.Count)
+                return;
+            var probe = result.Candidates[selected];
+            UiSection.Draw("Selected probe", () =>
+            {
+                var role = ProbeResultSummary.RoleOf(probe.purpose);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    UiStatus.Swatch(ProbePalette.Role(role), RoleNames[(int)role]);
+                    GUILayout.FlexibleSpace();
+                }
+                UiStatus.Note(probe.reason);
+                UiStatus.Note($"Check: {probe.check}");
+            }, "The probe clicked in the Scene view");
+        }
+
+        // One line and one button that walks through the places: each press shows the next one.
+        void StepRow(string key, string text, IReadOnlyList<Vector3> places, Action<int> shown = null)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.LabelField(new GUIContent(text, text), EditorStyles.miniLabel);
+                cursor.TryGetValue(key, out int at);
+                if (UiActions.Row("Show ›", places.Count > 1 ? $"Next place: {at % places.Count + 1} of {places.Count}" : "Frame it in the Scene view",
+                        UiTheme.RowButtonWidth))
+                {
+                    shown?.Invoke(at % places.Count);
+                    Frame(places[at % places.Count]);
+                    cursor[key] = at + 1;
+                }
+            }
+        }
+    }
+}

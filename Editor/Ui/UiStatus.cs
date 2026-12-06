@@ -65,6 +65,19 @@ namespace SashaRX.UnityMeshLab
             if (!string.IsNullOrEmpty(text)) GUILayout.Label(text, LineStyle);
         }
 
+        /// <summary>
+        /// A square of a colour and what it stands for: the key to what a Scene view draws in
+        /// a palette's colour (a probe's role, a kind of place). Never a state: that is an icon.
+        /// </summary>
+        internal static void Swatch(Color colour, string text, string tooltip = null)
+        {
+            float side = UiTheme.SwatchSize;
+            Rect cell = GUILayoutUtility.GetRect(side, EditorGUIUtility.singleLineHeight, GUILayout.Width(side));
+            if (Event.current.type == EventType.Repaint)
+                EditorGUI.DrawRect(new Rect(cell.x, cell.y + (cell.height - side) * .5f, side, side), colour);
+            GUILayout.Label(new GUIContent(text, tooltip), GUILayout.ExpandWidth(false));
+        }
+
         /// <summary>An icon and a line of small text: what a step or a check found.</summary>
         internal static void Line(UiState state, string text, string tooltip = null)
         {

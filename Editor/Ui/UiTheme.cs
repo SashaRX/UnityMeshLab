@@ -57,6 +57,8 @@ namespace SashaRX.UnityMeshLab
         // ── Lists ──
         internal const float RowHeight = 20f;
         internal const float StateIconWidth = 16f;
+        /// <summary>The side of a colour square in a key to the Scene view's colours (UiStatus.Swatch).</summary>
+        internal const float SwatchSize = 12f;
         // A list in a pane that stands under the settings in one scrolling column has no window height to fill.
         internal const float StackedListHeight = 320f;
         // The least height of either of two panes one above the other (UiSplit.Stack).
