@@ -12,7 +12,7 @@ using UnityEngine.Rendering;
 
 namespace SashaRX.UnityMeshLab
 {
-    public sealed partial class LightProbesTool
+    internal sealed partial class LightProbesTool
     {
         const int GapsShown = 15;
         // The most metres from a gap's middle down to a floor: a player's height and a little.

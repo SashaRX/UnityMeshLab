@@ -37,7 +37,8 @@ namespace SashaRX.UnityMeshLab
         internal static EditorGUILayout.HorizontalScope Row() => new EditorGUILayout.HorizontalScope(GUILayout.Height(UiTheme.RowHeight));
 
         /// <summary>
-        /// The rows in a scroll view that fills what is left of the window.
+        /// The rows in a scroll view that fills what is left of the window (in a result pane
+        /// stacked under the settings, where nothing is left to fill, UiTheme.StackedListHeight).
         /// <paramref name="scroll"/> and <paramref name="viewHeight"/> are the tab's to keep
         /// between draws (the height is measured on repaint).
         /// </summary>
@@ -45,7 +46,7 @@ namespace SashaRX.UnityMeshLab
         {
             // Up and down only: a row is made to fit the list's width, its name clipped before its numbers and buttons.
             scroll = EditorGUILayout.BeginScrollView(scroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUI.skin.scrollView,
-                GUILayout.ExpandHeight(true));
+                UiColumns.ResultStacked ? GUILayout.Height(UiTheme.StackedListHeight) : GUILayout.ExpandHeight(true));
             InView(scroll.y, viewHeight, rows.Count, out int first, out int last);
             GUILayout.Space(first * UiTheme.RowHeight);
             for (int i = first; i < last; i++) row(rows[i]);

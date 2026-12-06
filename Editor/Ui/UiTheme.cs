@@ -57,6 +57,10 @@ namespace SashaRX.UnityMeshLab
         // ── Lists ──
         internal const float RowHeight = 20f;
         internal const float StateIconWidth = 16f;
+        // A list in a pane that stands under the settings in one scrolling column has no window height to fill.
+        internal const float StackedListHeight = 320f;
+        // The least height of either of two panes one above the other (UiSplit.Stack).
+        internal const float PaneMinHeight = 80f;
 
         // ── Spacing ──
         /// <summary>Between sections.</summary>
@@ -82,6 +86,19 @@ namespace SashaRX.UnityMeshLab
         internal const float SplitGripDot = 2f;
         /// <summary>A window narrower than this stacks the settings above the result.</summary>
         internal const float StackBelowWidth = 760f;
+
+        // ── The list of steps of a tab that works in steps (UiSteps) ──
+        internal const float StepsWidth = 230f;
+        // The list keeps a step's name and the action under it readable.
+        internal const float StepsMinWidth = 170f;
+        // A step's own two columns at their least: the settings at their default width, the divider, the result.
+        internal const float StepColumnsWidth = SettingsWidth + SplitWidth + ResultMinWidth;
+        // The list stands beside the step from the width that still leaves the step those; a narrower window has the
+        // steps as a row of tabs over the step.
+        internal const float StepsBesideWidth = StepColumnsWidth + StepsWidth + SplitWidth;
+        /// <summary>Before a step that stands apart from the numbered ones.</summary>
+        internal const float StepsApartGap = 8f;
+        internal const int StepSummaryFontSize = 10;
 
         // ── Fields: fixed, never stretched to the window ──
         internal const float LabelWidth = 150f;

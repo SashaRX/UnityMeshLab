@@ -16,17 +16,14 @@ using UnityEngine.SceneManagement;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("light_probes", MeshLabLibraries.Geometry)]
-    public sealed partial class LightProbesTool : IUvTool, IUvToolFullWindow, IUvToolWindowPreferences
+    internal sealed partial class LightProbesTool : MeshLabTab, IUvToolFullWindow, IUvToolWindowPreferences
     {
         // The noun every count of probes in the tab is written with.
         const string Probe = "probe", Probes = "probes";
 
         enum Pose { Prone, Crouch, Stand, Custom }
 
-        static readonly GUIContent[] PoseNames =
-        {
-            new GUIContent("Prone (r 0.2, h 0.5)"), new GUIContent("Crouch (r 0.45, h 1.36)"), new GUIContent("Stand (r 0.45, h 1.7)"), new GUIContent("Custom"),
-        };
+        static readonly string[] PoseNames = { "Prone (r 0.2, h 0.5)", "Crouch (r 0.45, h 1.36)", "Stand (r 0.45, h 1.7)", "Custom" };
 
         static readonly string[] RoleNames =
         {
@@ -36,11 +33,8 @@ namespace SashaRX.UnityMeshLab
         static readonly string[] RoleShort = { "openings", "corners", "furniture", "added", "by hand", "open space", "moving" };
         static readonly Color[] RoleColors = { new Color(.25f, .9f, .35f), new Color(1f, .6f, .1f), new Color(.35f, .75f, 1f), Color.white, new Color(1f, .35f, 1f), new Color(.95f, .9f, .3f), new Color(.2f, .95f, .95f) };
 
-        const string PreferencesSection = "LightProbes";
-        const float RowHeight = 20f;
-        // The room list's height, dragged by the splitter under it and kept between sessions.
-        const string ZoneListHeightPref = "SashaRX.UnityMeshLab.LightProbes.ZoneListHeight";
-        internal const float ZoneListDefaultHeight = 220f, ZoneListMinHeight = 60f, ZoneListMaxHeight = 1600f, ZoneSplitterHeight = 6f;
+        // The section the tab's state was kept under before the tab moved to MeshLabTab.
+        const string Section = "LightProbes";
 
         // What the tab remembers between sessions, per project.
         [Serializable]
@@ -181,7 +175,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        readonly State state = MeshLabWindowPreferences.Load<State>(PreferencesSection);
+        readonly State state = MeshLabWindowPreferences.Load<State>(Section);
         readonly Dictionary<string, int> cursor = new Dictionary<string, int>(StringComparer.Ordinal);
         Dictionary<string, Bounds> zones;
         Dictionary<string, int> zoneReference;
@@ -195,7 +189,8 @@ namespace SashaRX.UnityMeshLab
         ProbeRunSettings runSettings;
         // The run's scene was changed since the run read it: the result is of the geometry as it was.
         bool sceneChanged;
-        bool active;
+        // The run going on is the open space's, not the rooms'.
+        bool runIsOutdoor;
         List<ProbeRoomProblems> problems;
         List<(string room, string note)> roomNotes;
         int[] roleCounts;
@@ -203,17 +198,15 @@ namespace SashaRX.UnityMeshLab
         bool statusIsError, showProblems, showNotes;
         int selected = -1;
         double lastRepaint;
-        Vector2 scroll, zoneScroll;
-        float zoneListHeight = -1f, zoneDragStartY, zoneDragStartHeight;
+        Vector2 scroll;
 
-        public string ToolName => "Light Probes";
-        public string ToolId => "light_probes";
-        public int ToolOrder => 60;
-        public Action RequestRepaint { get; set; }
+        public override string ToolName => "Light Probes";
+        public override string ToolId => "light_probes";
+        public override int ToolOrder => 60;
+        protected override string PreferencesSection => Section;
 
-        public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
+        protected override void OnActivated()
         {
-            active = true;
             EditorApplication.hierarchyChanged += OnHierarchyChanged;
             MeshLabProjectSettings.Changed += ForgetZones;
             SceneChanges(OnSceneChanged, true);
@@ -222,9 +215,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A run does not outlive the tab: it holds script reloads off and nothing would show its progress.
-        public void OnDeactivate()
+        protected override void OnDeactivating()
         {
-            active = false;
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             MeshLabProjectSettings.Changed -= ForgetZones;
             if (run != null)
@@ -245,14 +237,7 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
-        public void SaveWindowPreferences() => MeshLabWindowPreferences.Save(PreferencesSection, state);
-
-        public void OnRefresh() { /* The tab works on the open scene, not on the LODGroup context. */ }
-        public void OnDrawSidebar() { /* Controls occupy the full window body. */ }
-        public void OnDrawToolbarExtra() { /* No mesh canvas toolbar. */ }
-        public void OnDrawStatusBar() { /* The status line is part of the tab. */ }
-        public void OnDrawCanvasOverlay(UvCanvasView canvas, float cx, float cy, float sz) { /* No mesh canvas. */ }
-        public IEnumerable<UvCanvasView.FillModeEntry> GetFillModes() => Array.Empty<UvCanvasView.FillModeEntry>();
+        public void SaveWindowPreferences() => SavePreferences(state);
 
         void ForgetZones()
         {
@@ -315,20 +300,17 @@ namespace SashaRX.UnityMeshLab
         {
             if ((run == null && result == null) || sceneChanged)
             {
-                if (!active)
+                if (!IsActive)
                     SceneChanges(OnSceneChanged, false);
                 return;
             }
             if (!ProbeSceneChanges.Affects(ref stream, runScene))
                 return;
             sceneChanged = true;
-            if (!active)
+            if (!IsActive)
                 SceneChanges(OnSceneChanged, false);
             RequestRepaint?.Invoke();
         }
-
-        // A run starts after the GUI event that asked for it, outside its layout.
-        static void Later(EditorApplication.CallbackFunction action) => EditorApplication.delayCall += action;
 
         // ── The run ──
 
@@ -338,7 +320,7 @@ namespace SashaRX.UnityMeshLab
         void StartRun(IEnumerable<string> asked)
         {
             // Asked for a moment ago: the tab may have been left since, or a run started.
-            if (!active || run != null)
+            if (!IsActive || run != null)
                 return;
             string blocked = ProbeRun.Blocked();
             if (blocked != null)
@@ -361,6 +343,7 @@ namespace SashaRX.UnityMeshLab
             runSettings = state.RunSettings();
             var boxes = Zones();
             runRoomBoxes = names.Select(name => (name, boxes[name])).ToList();
+            runIsOutdoor = false;
             run = new ProbeRun(scene, Rules, runSettings, names, Lightmapping.Tetrahedralize);
             Updates(Tick, true);
         }
@@ -371,7 +354,7 @@ namespace SashaRX.UnityMeshLab
         // street: the index of the one street area to calculate, -1 for every street (or the selection).
         void StartOutdoorRun(int street)
         {
-            if (!active || run != null)
+            if (!IsActive || run != null)
                 return;
             string blocked = ProbeRun.Blocked();
             if (blocked != null)
@@ -404,6 +387,7 @@ namespace SashaRX.UnityMeshLab
             // The rooms' probes of the draft join the open space's in the check, as Unity will join them.
             var rooms = draft != null ? draft.probes.Where(probe => !ProbeDraft.OfOpenSpace(probe.purpose, probe.zone)).Select(probe => probe.position) : null;
             var openings = draft != null ? draft.probes.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position) : null;
+            runIsOutdoor = true;
             run = ProbeRun.Outdoor(scene, rules, outdoor, within, Lightmapping.Tetrahedralize, rooms, street >= 0, openings);
             Updates(Tick, true);
         }
@@ -496,7 +480,11 @@ namespace SashaRX.UnityMeshLab
             var scene = SceneManager.GetActiveScene();
             // The list belongs to the scene it was read from, like a result.
             double now = EditorApplication.timeSinceStartup;
-            if (!ZonesNeedReading(zones != null && zonesScene == scene, zonesStale, now, zonesReadAt))
+            bool cached = zones != null && zonesScene == scene;
+            // A list on screen is not replaced between the layout of the tab and its drawing: the next layout reads it again.
+            if (cached && Event.current != null && Event.current.type != EventType.Layout)
+                return zones;
+            if (!ZonesNeedReading(cached, zonesStale, now, zonesReadAt))
                 return zones;
             // A rebuilt room list must see the latest area rules even if their own timer has not elapsed.
             if (areaScopeStale)
@@ -531,11 +519,14 @@ namespace SashaRX.UnityMeshLab
         public void OnDrawWindowContent()
         {
             // Synchronize the result and draft before drawing either of them.
-            if (active)
+            if (IsActive)
             {
                 ReplaceDraft(SceneManager.GetActiveScene());
                 RebindDraftRooms();
             }
+            // The Rooms step counts the ticked rooms before it lists them: both go by one reading of the scene.
+            if ((Step)state.step == Step.Calculate && Event.current.type == EventType.Layout)
+                Zones();
             bool running = run != null;
             DrawToolbar(running);
             DrawStatus(running);
@@ -558,10 +549,6 @@ namespace SashaRX.UnityMeshLab
             }
             DrawActions(running);
         }
-
-        static GUIStyle bigButton;
-        static GUIStyle BigButton => bigButton ??= new GUIStyle(GUI.skin.button) { fontSize = 13, fontStyle = FontStyle.Bold, fixedHeight = 30f };
-        static readonly Color CalculateColor = new Color(.35f, .75f, 1f);
 
         // The two calculations as large buttons; while one runs, its progress bar and Cancel in their place.
         // A running calculation's bar and Cancel over the steps; the actions themselves are in their steps.
@@ -616,48 +603,6 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.HelpBox(StatusText, statusIsError ? MessageType.Error : MessageType.None);
         }
 
-        void DrawZones()
-        {
-            var all = Zones();
-            var rules = Rules;
-            EditorGUILayout.LabelField($"Rooms (objects named {rules.zonePrefix}*): {state.zones.Count(all.ContainsKey)} ticked", EditorStyles.boldLabel);
-            if (all.Count == 0)
-            {
-                EditorGUILayout.HelpBox($"The open scene has no object named {rules.zonePrefix}* with renderers. The zone prefix and the rest of the scene layout are set in Scene Rules.",
-                    MessageType.Info);
-                return;
-            }
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                state.zoneFilter = EditorGUILayout.TextField(new GUIContent("Search", "Part of a room's name"), state.zoneFilter);
-                if (GUILayout.Button(new GUIContent("All shown", "Tick every room in the list below"), EditorStyles.miniButtonLeft, GUILayout.Width(74)))
-                    foreach (string zone in Shown(all).Where(zone => !state.zones.Contains(zone)))
-                        state.zones.Add(zone);
-                if (GUILayout.Button(new GUIContent("None", "Untick every room"), EditorStyles.miniButtonRight, GUILayout.Width(50)))
-                    state.zones.Clear();
-            }
-            state.onlyReferenceZones = EditorGUILayout.ToggleLeft(new GUIContent($"Only rooms with hand-placed probes (under {rules.referenceRoot})",
-                "Rooms where probes were placed by hand: there the result can be compared with them"), state.onlyReferenceZones);
-            DrawRoomFilters();
-
-            // Like the Hierarchy: each room under the objects that hold it; a search unfolds everything it keeps.
-            bool filtered = !string.IsNullOrEmpty(state.zoneFilter) || state.onlyReferenceZones || AnyRoomFilter;
-            var tree = filtered ? ProbeZoneTree.Filter(zoneTree, ShownZone) : zoneTree;
-            var rows = ProbeZoneTree.Rows(tree, node => !filtered && state.foldedZoneGroups.Contains(node.path));
-            if (rows.Count == 0)
-            {
-                EditorGUILayout.HelpBox("No room matches the search.", MessageType.None);
-                return;
-            }
-            float content = RowHeight * rows.Count + 4f;
-            float height = ZoneListShownHeight(ZoneListHeight, content);
-            zoneScroll = EditorGUILayout.BeginScrollView(zoneScroll, GUIStyle.none, GUI.skin.verticalScrollbar, GUILayout.Height(height));
-            foreach (var (node, depth) in rows)
-                DrawZoneRow(node, depth, filtered);
-            EditorGUILayout.EndScrollView();
-            DrawZoneSplitter(height, content);
-        }
-
         // The objects from the scene root down to each zone, each with its name and identity: its GlobalObjectId, which stays
         // with the object when siblings are reordered and over a restart, read for all of them in one call. An object of a
         // scene never saved has none yet; its place among its siblings stands in until the scene is saved.
@@ -682,119 +627,6 @@ namespace SashaRX.UnityMeshLab
                 .Select(transform => (transform.name, identity[transform])).ToList()).ToList();
         }
 
-        bool ShownZone(string name) =>
-            (string.IsNullOrEmpty(state.zoneFilter) || name.IndexOf(state.zoneFilter, StringComparison.OrdinalIgnoreCase) >= 0)
-            && (!state.onlyReferenceZones || zoneReference[name] > 0)
-            && PassesRoomFilters(name);
-
-        // One row: the fold arrow of a group, then a tick for the room, or for every room under a group.
-        void DrawZoneRow(ProbeZoneNode node, int depth, bool filtered)
-        {
-            var row = GUILayoutUtility.GetRect(0f, RowHeight, GUILayout.ExpandWidth(true));
-            float indent = 4f + depth * 14f;
-            if (node.children.Count > 0)
-            {
-                bool folded = !filtered && state.foldedZoneGroups.Contains(node.path);
-                using (new EditorGUI.DisabledScope(filtered))
-                {
-                    bool open = EditorGUI.Foldout(new Rect(row.x + indent, row.y, 14f, row.height), !folded, GUIContent.none, true);
-                    if (open == folded)
-                    {
-                        if (open) state.foldedZoneGroups.Remove(node.path);
-                        else state.foldedZoneGroups.Add(node.path);
-                    }
-                }
-            }
-            var tick = new Rect(row.x + indent + 14f, row.y, Mathf.Max(0f, row.width - indent - 14f), row.height);
-            if (node.zone != null && node.children.Count == 0)
-            {
-                DrawRoomRow(new Rect(row.x + indent, row.y, Mathf.Max(0f, row.width - indent), row.height), node, null);
-                return;
-            }
-            // A room that also holds rooms: the room's own controls, with the tick of the group.
-            if (node.zone != null)
-            {
-                DrawRoomRow(tick, node, box => DrawGroupTick(box, node, false));
-                return;
-            }
-            DrawGroupTick(tick, node, true);
-        }
-
-        // A group: ticked when all its rooms are, mixed when some are. Ticking it ticks the rooms the search shows.
-        void DrawGroupTick(Rect tick, ProbeZoneNode node, bool withName)
-        {
-            var under = ProbeZoneTree.ZonesUnder(node);
-            int tickedCount = under.Count(state.zones.Contains);
-            bool all = tickedCount == under.Count;
-            string text = node.zone != null ? $"{node.name} (room, {tickedCount}/{under.Count})" : $"{node.name} ({tickedCount}/{under.Count})";
-            EditorGUI.showMixedValue = tickedCount > 0 && !all;
-            bool now = withName
-                ? EditorGUI.ToggleLeft(tick, new GUIContent(text, node.label), all, EditorStyles.boldLabel)
-                : EditorGUI.Toggle(tick, new GUIContent("", $"{tickedCount} of {under.Count} rooms ticked"), all);
-            EditorGUI.showMixedValue = false;
-            if (now == all)
-                return;
-            foreach (string zone in under)
-            {
-                if (!now) state.zones.Remove(zone);
-                else if (!state.zones.Contains(zone)) state.zones.Add(zone);
-            }
-        }
-
-        float ZoneListHeight
-        {
-            get
-            {
-                if (zoneListHeight < 0f)
-                    zoneListHeight = ClampZoneListHeight(EditorPrefs.GetFloat(ZoneListHeightPref, ZoneListDefaultHeight));
-                return zoneListHeight;
-            }
-        }
-
-        internal static float ClampZoneListHeight(float requested) => Mathf.Clamp(requested, ZoneListMinHeight, ZoneListMaxHeight);
-
-        // A short list takes only its own height; a longer one the height the splitter was left at.
-        internal static float ZoneListShownHeight(float chosen, float content) => Mathf.Min(content, ClampZoneListHeight(chosen));
-
-        // The line under the room list: dragged up or down, it sets the list's height.
-        void DrawZoneSplitter(float shown, float content)
-        {
-            var rect = GUILayoutUtility.GetRect(0f, ZoneSplitterHeight, GUILayout.ExpandWidth(true));
-            int id = GUIUtility.GetControlID(FocusType.Passive);
-            var e = Event.current;
-            bool dragging = GUIUtility.hotControl == id;
-            if (e.type == EventType.Repaint)
-            {
-                var line = new Rect(rect.x, rect.y + rect.height * .5f - 1f, rect.width, 2f);
-                EditorGUI.DrawRect(line, dragging ? new Color(.35f, .55f, .9f) : new Color(0f, 0f, 0f, .35f));
-            }
-            EditorGUIUtility.AddCursorRect(rect, MouseCursor.ResizeVertical);
-            switch (e.GetTypeForControl(id))
-            {
-                case EventType.MouseDown when e.button == 0 && rect.Contains(e.mousePosition):
-                    GUIUtility.hotControl = id;
-                    zoneDragStartY = e.mousePosition.y;
-                    zoneDragStartHeight = shown;
-                    e.Use();
-                    break;
-                case EventType.MouseDrag when dragging:
-                    // Not past the end of the list: the splitter stays under the mouse.
-                    zoneListHeight = ClampZoneListHeight(Mathf.Min(zoneDragStartHeight + e.mousePosition.y - zoneDragStartY, Mathf.Max(content, ZoneListMinHeight)));
-                    e.Use();
-                    RequestRepaint?.Invoke();
-                    break;
-                case EventType.MouseUp when dragging:
-                    GUIUtility.hotControl = 0;
-                    EditorPrefs.SetFloat(ZoneListHeightPref, ZoneListHeight);
-                    e.Use();
-                    break;
-            }
-        }
-
-        List<string> Shown(Dictionary<string, Bounds> all) => all.Keys
-            .Where(ShownZone)
-            .OrderBy(name => name, StringComparer.Ordinal).ToList();
-
         // ── The result ──
 
         void DrawResultPanel()
@@ -803,34 +635,37 @@ namespace SashaRX.UnityMeshLab
             if (sceneChanged)
                 EditorGUILayout.HelpBox("The scene was changed during or after this calculation: the result and the checks of the draft go by the geometry "
                     + "as it was. Calculate again before taking the result into the draft.", MessageType.Warning);
-            // Count and colours in one line; a role's full name is its tooltip.
+            // Count and colours in one line where the pane holds both, the colours under the count in a narrow one; a role's full
+            // name is its tooltip.
+            bool oneLine = UiFlow.Joined(UiColumns.ResultWidth, UiTheme.ToolbarJoinWidth);
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.Label($"Result: {MeshValidation.Plural(roleCounts.Sum(), Probe, Probes)}", EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
-                GUILayout.Space(8f);
-                for (int role = 0; role < roleCounts.Length; role++)
+                if (oneLine)
                 {
-                    // A role no calculation of rooms gives is named only when the result has it.
-                    if (role >= (int)ProbeRole.Manual && roleCounts[role] == 0)
-                        continue;
-                    var rect = GUILayoutUtility.GetRect(12f, 12f, GUILayout.Width(12f), GUILayout.Height(EditorGUIUtility.singleLineHeight));
-                    EditorGUI.DrawRect(new Rect(rect.x, rect.y + 3f, 12f, 12f), RoleColors[role]);
-                    GUILayout.Label(new GUIContent($"{RoleShort[role]} {roleCounts[role]}", RoleNames[role]), GUILayout.ExpandWidth(false));
-                    GUILayout.Space(6f);
+                    GUILayout.Space(8f);
+                    DrawRoleLegend();
                 }
                 GUILayout.FlexibleSpace();
             }
+            if (!oneLine)
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    DrawRoleLegend();
+                    GUILayout.FlexibleSpace();
+                }
             EditorGUI.BeginChangeCheck();
             using (new EditorGUILayout.HorizontalScope())
             {
                 state.showLinks = GUILayout.Toggle(state.showLinks, new GUIContent("Links", "Yellow lines: the probes Unity blends light between, as a LightProbeGroup shows them"),
-                    EditorStyles.miniButtonLeft);
+                    EditorStyles.miniButtonLeft, GUILayout.ExpandWidth(false));
                 var reference = result.Reference;
                 using (new EditorGUI.DisabledScope(reference.InScope == 0))
                     state.compareReference = GUILayout.Toggle(state.compareReference, new GUIContent(
                         reference.InScope == 0 ? "Hand-placed: none" : $"Hand-placed: {reference.WithinFar} of {reference.InScope} matched",
                         $"Compare with the probes placed by hand: circles are theirs, a cross is one with no probe of the result within {ProbeReferenceMatch.Far} m"),
-                        EditorStyles.miniButtonRight);
+                        EditorStyles.miniButtonRight, GUILayout.ExpandWidth(false));
+                GUILayout.FlexibleSpace();
             }
             if (EditorGUI.EndChangeCheck())
                 SceneView.RepaintAll();
@@ -858,6 +693,21 @@ namespace SashaRX.UnityMeshLab
                 var probe = result.Candidates[selected];
                 EditorGUILayout.HelpBox($"Selected probe: {RoleNames[(int)ProbeResultSummary.RoleOf(probe.purpose)].ToLowerInvariant()}.\n{probe.reason}\nCheck: {probe.check}",
                     MessageType.None);
+            }
+        }
+
+        // The result's probes by what they are for: a swatch of the colour they have in the Scene view, the role and its count.
+        void DrawRoleLegend()
+        {
+            for (int role = 0; role < roleCounts.Length; role++)
+            {
+                // A role no calculation of rooms gives is named only when the result has it.
+                if (role >= (int)ProbeRole.Manual && roleCounts[role] == 0)
+                    continue;
+                var rect = GUILayoutUtility.GetRect(12f, 12f, GUILayout.Width(12f), GUILayout.Height(EditorGUIUtility.singleLineHeight));
+                EditorGUI.DrawRect(new Rect(rect.x, rect.y + 3f, 12f, 12f), RoleColors[role]);
+                GUILayout.Label(new GUIContent($"{RoleShort[role]} {roleCounts[role]}", RoleNames[role]), GUILayout.ExpandWidth(false));
+                GUILayout.Space(6f);
             }
         }
 
@@ -956,7 +806,7 @@ namespace SashaRX.UnityMeshLab
 
         // ── Scene view ──
 
-        public void OnSceneGUI(SceneView sv)
+        public override void OnSceneGUI(SceneView sv)
         {
             // The Scene view's own Gizmos switch hides it too, like any gizmo.
             if (run != null || !state.showInScene || !sv.drawGizmos)
@@ -984,6 +834,13 @@ namespace SashaRX.UnityMeshLab
                 DrawDebugScene(sv);
                 return;
             }
+            DrawResultScene();
+        }
+
+        // The result of a calculation: the links between the probes, each accepted probe as a button in its role's colour, and on a
+        // repaint what stands over them (the hand-placed probes, the problem places, the chosen probe's reason).
+        void DrawResultScene()
+        {
             bool repaint = Event.current.type == EventType.Repaint;
             if (state.showLinks && repaint)
             {
@@ -993,26 +850,7 @@ namespace SashaRX.UnityMeshLab
             }
             var candidates = result.Candidates;
             for (int i = 0; i < candidates.Count; i++)
-            {
-                var candidate = candidates[i];
-                if (candidate.status != ProbeCandidateStatus.Accepted || ProbeHidden(candidate.zone, candidate.position))
-                    continue;
-                Handles.color = RoleColors[(int)ProbeResultSummary.RoleOf(candidate.purpose)];
-                float size = HandleUtility.GetHandleSize(candidate.position) * .12f;
-                if (repaint && ProbeMarked(candidate.zone, candidate.position))
-                {
-                    var color = Handles.color;
-                    Handles.color = Color.white;
-                    Handles.DrawWireDisc(candidate.position, SceneView.currentDrawingSceneView != null
-                        ? SceneView.currentDrawingSceneView.camera.transform.forward : Vector3.up, size * 1.5f, 2f);
-                    Handles.color = color;
-                }
-                if (Handles.Button(candidate.position, Quaternion.identity, size, size, Handles.SphereHandleCap))
-                {
-                    selected = i;
-                    RequestRepaint?.Invoke();
-                }
-            }
+                DrawResultProbe(candidates[i], i, repaint);
             if (!repaint)
                 return;
             if (state.compareReference)
@@ -1025,6 +863,27 @@ namespace SashaRX.UnityMeshLab
                 Handles.color = Color.white;
                 Handles.DrawWireDisc(probe.position, Vector3.up, .15f, 2f);
                 Handles.Label(probe.position + Vector3.up * .2f, $"{RoleNames[(int)ProbeResultSummary.RoleOf(probe.purpose)]}\n{probe.reason}", EditorStyles.helpBox);
+            }
+        }
+
+        // One accepted probe of the result: a sphere to click, ringed when its room is the marked one.
+        void DrawResultProbe(ProbeCandidate candidate, int index, bool repaint)
+        {
+            if (candidate.status != ProbeCandidateStatus.Accepted || ProbeHidden(candidate.zone, candidate.position))
+                return;
+            var color = RoleColors[(int)ProbeResultSummary.RoleOf(candidate.purpose)];
+            float size = HandleUtility.GetHandleSize(candidate.position) * .12f;
+            if (repaint && ProbeMarked(candidate.zone, candidate.position))
+            {
+                var view = SceneView.currentDrawingSceneView;
+                Handles.color = Color.white;
+                Handles.DrawWireDisc(candidate.position, view != null ? view.camera.transform.forward : Vector3.up, size * 1.5f, 2f);
+            }
+            Handles.color = color;
+            if (Handles.Button(candidate.position, Quaternion.identity, size, size, Handles.SphereHandleCap))
+            {
+                selected = index;
+                RequestRepaint?.Invoke();
             }
         }
 

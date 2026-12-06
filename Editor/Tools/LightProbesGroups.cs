@@ -11,7 +11,7 @@ using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
-    public sealed partial class LightProbesTool
+    internal sealed partial class LightProbesTool
     {
         List<ProbeGroupInfo> groupInfos;
         Scene groupsScene;
