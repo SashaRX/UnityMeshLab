@@ -448,10 +448,13 @@ namespace SashaRX.UnityMeshLab
         // A lit mesh of the model the save did not load (another object of the same file)
         // keeps the lightmap UVs it imports with now: they go into the file as they are.
         // A name several meshes share cannot be told apart and is left to RequireEveryUv1.
+        // A mesh without vertices (an FBX node whose geometry has no polygons) has no lightmap
+        // UVs to keep.
         static List<Donor> CaptureUnloadedUv1(string sourceFbxPath, List<Donor> donors, ICollection<string> skip)
         {
             var loaded = new HashSet<string>(donors.Select(d => d.name), StringComparer.Ordinal);
             var unloaded = AssetDatabase.LoadAllAssetsAtPath(sourceFbxPath).OfType<Mesh>()
+                .Where(m => m.vertexCount > 0)
                 .GroupBy(m => m.name, StringComparer.Ordinal)
                 .Where(g => g.Count() == 1 && !loaded.Contains(g.Key) && !MeshNaming.IsCollision(g.Key) && (skip == null || !skip.Contains(g.Key)))
                 .Select(g => g.Single());
@@ -815,6 +818,8 @@ namespace SashaRX.UnityMeshLab
         // working: the entry's mesh; mesh: the same, readable.
         static Donor CaptureDonor(MeshEntry entry, string name, Mesh working, Mesh mesh, Capture capture)
         {
+            // A mesh without vertices has no channel to write, and the file no corner to write it to.
+            if (mesh.vertexCount == 0) return null;
             var intent = capture.intent;
             bool generatedUv1 = capture.generatedUv1;
             var donor = new Donor { name = name };
@@ -1331,6 +1336,8 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < meshes.Count; i++)
             {
                 var mesh = meshes[i];
+                // A mesh without vertices has no corners: there is nothing of it to pair or to keep.
+                if (mesh.vertexCount == 0) continue;
                 importedNames.Add(mesh.name);
                 Tagged tag;
                 if (vertexSources == null) tag = ReadTags(mesh, tagChannels, cornerCounts);
