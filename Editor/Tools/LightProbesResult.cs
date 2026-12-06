@@ -13,9 +13,10 @@ namespace SashaRX.UnityMeshLab
 {
     internal sealed partial class LightProbesTool
     {
-        // The folds of the result, kept per project. Both start open: the pane has the room, and a fold nobody opened hides
-        // what the calculation found.
-        const string ProblemsFold = "LightProbes.Problems", NotesFold = "LightProbes.Notes";
+        // The folds of the result, kept per project. The places to look at start open: a fold nobody opened hides what the
+        // calculation found. Its notes start open where the result has the pane to itself (the open space), and closed over
+        // the room list, which they would push out of sight.
+        const string ProblemsFold = "LightProbes.Problems", NotesFold = "LightProbes.Notes", OutdoorNotesFold = "LightProbes.OpenSpaceNotes";
 
         void DrawResultPanel()
         {
@@ -162,7 +163,8 @@ namespace SashaRX.UnityMeshLab
             var notes = result.Layout.Notes;
             if (notes == null || notes.Count == 0)
                 return;
-            if (!UiSection.Fold(NotesFold, "Notes of the calculation", true, notes.Count.ToString()))
+            bool outdoor = result.Outdoor != null;
+            if (!UiSection.Fold(outdoor ? OutdoorNotesFold : NotesFold, "Notes of the calculation", outdoor, notes.Count.ToString()))
                 return;
             foreach (string note in notes)
                 UiStatus.Note(note);
