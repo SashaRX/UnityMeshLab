@@ -122,7 +122,7 @@ namespace SashaRX.UnityMeshLab
 
         // ── The pane ──
 
-        void DrawDraftPane(bool running)
+        void DrawDraftPane()
         {
             if (draft == null)
             {
@@ -234,9 +234,9 @@ namespace SashaRX.UnityMeshLab
 
         void DrawDraftIssues()
         {
-            // The checks follow the draft's version: read once per layout, so a frame is drawn against one set of them.
-            if (Event.current.type == EventType.Layout || draftIssues == null)
-                UpdateIssues();
+            // The checks follow the draft's version: a probe deleted or a group loaded by a button above, in this same event,
+            // is checked again before its indices are read.
+            UpdateIssues();
             if (!ChecksHaveRun)
                 UiStatus.Note(result != null && result.Rooms != null && runScene == draftScene
                     ? "The rooms were calculated one at a time: only duplicates are looked for in the draft. The other checks need the zones calculated together."

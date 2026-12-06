@@ -71,7 +71,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (step == Step.Draft)
             {
-                UiColumns.Draw(ColumnsKey, ref scroll, () => DrawDraftSettings(running), () => DrawDraftPane(running), width);
+                UiColumns.Draw(ColumnsKey, ref scroll, () => DrawDraftSettings(running), DrawDraftPane, width);
                 return;
             }
             // The steps not yet on the two columns: one scrolling pane, as they were.
