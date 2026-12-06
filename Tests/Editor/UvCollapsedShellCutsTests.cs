@@ -279,6 +279,45 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AShellMostlyCollapsedBetweenHealthyFacesIsCutByItsNormals()
+        {
+            // A speck of UV0 (0.0001 m a texel): a 0.1 m floor strip, a 1 m wall-high bevel up to a 0.1 m
+            // ledge facing sideways. The bevel's UV0 is a line, the floor's and the ledge's are stretched
+            // ten times but not collapsed, and the bevel holds most of the area (Univer_Interior_Core).
+            const float s = 1e-4f;
+            var positions = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(0, 1, 0), new Vector3(.1f, 0, 0), new Vector3(.1f, 1, 0),
+                new Vector3(.3f, 0, 1), new Vector3(.3f, 1, 1), new Vector3(.3f, 0, 1.1f), new Vector3(.3f, 1, 1.1f),
+            };
+            var uv = new[]
+            {
+                new Vector2(.5f, .5f), new Vector2(.5f, .5f + s), new Vector2(.5f + s, .5f), new Vector2(.5f + s, .5f + s),
+                new Vector2(.5f + s, .5f), new Vector2(.5f + s, .5f + s), new Vector2(.5f + 2 * s, .5f), new Vector2(.5f + 2 * s, .5f + s),
+            };
+            var floor = new[] { 0, 1, 3, 0, 3, 2 };
+            var bevel = new[] { 2, 3, 5, 2, 5, 4 };
+            var ledge = new[] { 4, 5, 7, 4, 7, 6 };
+            var triangles = floor.Concat(bevel).Concat(ledge).ToArray();
+            var shell = UvShellExtractor.Extract(uv, triangles).Single();
+            var uvFlat = uv.SelectMany(p => new[] { p.x, p.y }).ToArray();
+            Assert.IsFalse(XatlasRepack.IsCollapsed(shell, triangles, positions, uvFlat), "the floor and the ledge have UV area");
+
+            var plan = UvCollapsedShellCuts.Find(uv, triangles, positions);
+            Assert.AreEqual(1, plan.shells);
+            Assert.AreEqual(plan.regions[0], plan.regions[1], "the floor stays whole");
+            Assert.AreEqual(plan.regions[2], plan.regions[3], "the bevel stays whole");
+            Assert.AreNotEqual(plan.regions[0], plan.regions[2], "the floor faces 79° away from the bevel");
+            var normals = MeshGeometry.FaceNormals(positions, triangles);
+            float cosMax = Mathf.Cos(UvCollapsedShellCuts.MaxAngle * Mathf.Deg2Rad);
+            foreach (var piece in Enumerable.Range(0, 6).GroupBy(f => plan.regions[f]))
+                foreach (int f in piece)
+                    Assert.That(piece.Max(g => Vector3.Angle(normals[f], normals[g])), Is.LessThanOrEqualTo(2 * UvCollapsedShellCuts.MaxAngle),
+                        "each piece faces one way");
+            Assert.That(Vector3.Dot(normals[2], normals[0]), Is.LessThan(cosMax));
+        }
+
+        [Test]
         public void ACutMeshKeepsItsQuadSubmeshes()
         {
             // A model whose FBX the tool re-saves is imported with its quads: a floor and the lip
