@@ -22,12 +22,6 @@ namespace SashaRX.UnityMeshLab
         public int    ToolOrder => 45;
         public Action RequestRepaint { set => requestRepaint = value; }
 
-        // ── Foldout state (grouped into 4 logical sections) ──
-        bool foldHierarchy;
-        bool foldMaterials = true;
-        bool foldMeshData;
-        bool foldImportSettings;
-
         // ── Ensure-attribute toggles ──
         bool ensureNormals, ensureTangents, ensureColors;
         bool[] ensureUv = new bool[8];
@@ -166,10 +160,6 @@ namespace SashaRX.UnityMeshLab
 
         public void OnDrawSidebar()
         {
-            EditorGUILayout.Space(8);
-            EditorGUILayout.LabelField("Cleanup", EditorStyles.boldLabel);
-            EditorGUILayout.Space(4);
-
             if (!HasModel)
             {
                 DrawNoModel(Selection.activeGameObject);
@@ -184,162 +174,114 @@ namespace SashaRX.UnityMeshLab
         }
 
         // ═══════════════════════════════════════════════════════════════
-        // Group layout (4 top-level foldouts)
+        // Groups: a fold each, its rows the shared check rows (UiCheckRow)
         // ═══════════════════════════════════════════════════════════════
+
+        const string FoldKey = "Cleanup.";
 
         void DrawHierarchyGroup()
         {
-            EditorGUILayout.Space(8);
-            int sceneCount = sceneIssues?.Count ?? 0;
-            int colCount   = colliderIssues?.Count ?? 0;
-            bool scanned = sceneIssues != null || colliderIssues != null;
-            int total = sceneCount + colCount;
-            string header = Header("Hierarchy", scanned, HierarchyCounts());
-            foldHierarchy = EditorGUILayout.Foldout(foldHierarchy, header, true);
-            if (!foldHierarchy) return;
+            UiSection.Gap();
+            var scene = SceneRow();
+            var colliders = ColliderRow();
+            if (!UiSection.Fold(FoldKey + "Hierarchy", "Hierarchy", false, Summary(sceneIssues != null || colliderIssues != null, HierarchyCounts()))) return;
 
-            EditorGUI.indentLevel++;
-            DrawGroupScanFix(
-                () => { ScanScene(); ScanColliders(); },
-                () => { FixScene(); FixColliders(); },
-                total > 0);
-            DrawSceneSection();
-            DrawCollidersSection();
-            EditorGUI.indentLevel--;
+            DrawGroupActions("Check the scene and the colliders.", () => { ScanScene(); ScanColliders(); },
+                "Fix what the scene and collider checks found in the scene.", () => { FixScene(); FixColliders(); },
+                scene.Found + colliders.Found > 0);
+            DrawSceneSection(scene);
+            DrawCollidersSection(colliders);
         }
 
         void DrawMaterialsGroup()
         {
-            EditorGUILayout.Space(8);
-            string header = Header("Materials", materialIssues != null, MaterialCounts());
-            foldMaterials = EditorGUILayout.Foldout(foldMaterials, header, true);
-            if (!foldMaterials) return;
+            UiSection.Gap();
+            var materials = MaterialsRow();
+            if (!UiSection.Fold(FoldKey + "Materials", "Materials", true, Summary(materialIssues != null, MaterialCounts()))) return;
 
-            EditorGUI.indentLevel++;
-            DrawMaterialsSection();
-            EditorGUI.indentLevel--;
+            DrawMaterialsSection(materials);
             DrawMaterialReplace();
         }
 
         void DrawMeshDataGroup()
         {
-            EditorGUILayout.Space(8);
-            bool anyScanned = meshReport != null || splitCandidates != null || mergeCandidates != null;
-            string header = Header("Mesh Data", anyScanned, MeshCounts());
-            foldMeshData = EditorGUILayout.Foldout(foldMeshData, header, true);
-            if (!foldMeshData) return;
+            UiSection.Gap();
+            var rows = AllMeshChecks.Select(MeshRow).Append(SplitRow()).Append(MergeRow()).ToArray();
+            if (!UiSection.Fold(FoldKey + "MeshData", "Mesh Data", false, Summary(rows.Any(r => r.Run != UiCheckRun.NotChecked), MeshCounts()))) return;
 
-            EditorGUI.indentLevel++;
-            DrawGroupScanFix(
-                () => { ScanMesh(); ScanSplitMerge(); },
-                null,
-                false); // no group-level Fix — mesh fixes are per-issue
+            if (UiActions.Button("Check All", "Check every row below on every mesh, Split / Merge included.", UiRole.Check, UiJob.BusyReason))
+                Later(() => { ScanSplitMerge(); StartScanMesh(); });
             DrawMeshSection();
             DrawSplitMergeSection();
             DrawAttributesSection();
             DrawMeshRecalcSection();
-            EditorGUI.indentLevel--;
         }
 
         void DrawImportSettingsGroup()
         {
-            EditorGUILayout.Space(8);
-            string header = Header("Import Settings", importIssues != null, ImportCounts());
-            foldImportSettings = EditorGUILayout.Foldout(foldImportSettings, header, true);
-            if (!foldImportSettings) return;
+            UiSection.Gap();
+            var import = ImportRow();
+            if (!UiSection.Fold(FoldKey + "ImportSettings", "Import Settings", false, Summary(importIssues != null, ImportCounts()))) return;
 
-            EditorGUI.indentLevel++;
-            DrawImportSettingsSection();
-            EditorGUI.indentLevel--;
+            DrawImportSettingsSection(import);
         }
 
-        void DrawGroupScanFix(Action scan, Action fix, bool fixEnabled)
+        // A group's Check All and Fix All, side by side.
+        void DrawGroupActions(string checkTooltip, Action check, string fixTooltip, Action fix, bool found)
         {
-            EditorGUILayout.Space(4);
-            EditorGUILayout.BeginHorizontal();
-            var bgc = GUI.backgroundColor;
-            if (scan != null)
+            string busy = UiJob.BusyReason;
+            using (new EditorGUILayout.HorizontalScope())
             {
-                GUI.backgroundColor = new Color(.6f, .75f, .9f);
-                if (GUILayout.Button("Scan All", GUILayout.Height(22)))
-                    scan();
+                if (UiActions.Button("Check All", checkTooltip, UiRole.Check, busy))
+                    Later(() => { check(); requestRepaint?.Invoke(); });
+                if (UiActions.Button("Fix All", fixTooltip, UiRole.Apply, busy ?? (found ? null : "Nothing found to fix: Check first.")))
+                    Later(() => { fix(); requestRepaint?.Invoke(); });
             }
-            if (fix != null)
+        }
+
+        // A row's press, acted on after the event.
+        void Act(UiCheckPress press, Action check, Action fix)
+        {
+            if (press == UiCheckPress.Check && check != null) Later(() => { check(); requestRepaint?.Invoke(); });
+            else if (press == UiCheckPress.Fix && fix != null) Later(() => { fix(); requestRepaint?.Invoke(); });
+        }
+
+        // A check row from a list of findings: not checked while null, its level the worst of them.
+        static UiCheck IssueRow<T>(string name, string tooltip, List<T> issues, Func<T, UiState> level, bool fixable, string fixTooltip)
+        {
+            int errors = issues?.Count(i => level(i) == UiState.Error) ?? 0;
+            int found = issues?.Count ?? 0;
+            return new UiCheck
             {
-                GUI.backgroundColor = new Color(.4f, .8f, .4f);
-                GUI.enabled = fixEnabled;
-                if (GUILayout.Button("Fix All", GUILayout.Height(22)))
-                    fix();
-                GUI.enabled = true;
-            }
-            GUI.backgroundColor = bgc;
-            EditorGUILayout.EndHorizontal();
-            EditorGUILayout.Space(4);
+                Name = name,
+                Tooltip = tooltip,
+                Run = issues == null ? UiCheckRun.NotChecked : UiCheckRun.Checked,
+                Found = found,
+                Level = errors > 0 ? UiState.Error : UiState.Warning,
+                Status = found > 0 ? Counted(errors, found - errors) : null,
+                Fixable = fixable,
+                FixTooltip = fixTooltip,
+            };
         }
 
         // ═══════════════════════════════════════════════════════════════
         // Section 1: Fix Materials
         // ═══════════════════════════════════════════════════════════════
 
-        void DrawMaterialsSection()
+        UiCheck MaterialsRow() => IssueRow("Material slots",
+            "Empty slots, a tool's preview material left on, LODs whose materials differ from LOD0, spare and repeated slots, materials named in the FBX.",
+            materialIssues, i => LevelOf(i.kind), materialIssues != null && materialIssues.Any(i => i.kind != MaterialIssue.Kind.ImporterRemap),
+            "Fix the scene's material slots (Undo); the materials named in the FBX need Overwrite FBX.");
+
+        void DrawMaterialsSection(UiCheck row)
         {
-            EditorGUILayout.Space(4);
+            Act(UiCheckRow.Draw(row, UiJob.BusyReason), ScanMaterials, FixMaterials);
+            if (materialIssues == null || materialIssues.Count == 0) return;
 
-            // Scan button
-            var bgc2 = GUI.backgroundColor;
-            GUI.backgroundColor = new Color(.6f, .75f, .9f);
-            if (GUILayout.Button("Scan", GUILayout.Height(24)))
-                ScanMaterials();
-            GUI.backgroundColor = bgc2;
-
-            if (materialIssues == null) return;
-
-            if (materialIssues.Count == 0)
-            {
-                EditorGUILayout.HelpBox("No material issues found.", MessageType.Info);
-                return;
-            }
-
-            EditorGUILayout.Space(4);
-
-            // Group issues by type for clarity
-            bool hasSceneIssues = materialIssues.Any(i => i.kind != MaterialIssue.Kind.ImporterRemap);
-            bool hasFbxIssues = materialIssues.Any(i => i.kind == MaterialIssue.Kind.ImporterRemap);
-
-            // ── Scene issues (fixable in-place) ──
-            if (hasSceneIssues)
-            {
-                EditorGUILayout.LabelField("Scene (fix in-place):", EditorStyles.boldLabel);
-                foreach (var issue in materialIssues)
-                {
-                    if (issue.kind == MaterialIssue.Kind.ImporterRemap) continue;
-                    UiStatus.Line(LevelOf(issue.kind), issue.description, LevelTip(LevelOf(issue.kind)));
-                }
-
-                GUI.backgroundColor = new Color(.4f, .8f, .4f);
-                if (GUILayout.Button("Fix Scene Materials", GUILayout.Height(24)))
-                {
-                    FixMaterials();
-                    return;
-                }
-                GUI.backgroundColor = bgc2;
-            }
-
-            // ── FBX-embedded issues (need re-export) ──
-            if (hasFbxIssues)
-            {
-                if (hasSceneIssues) EditorGUILayout.Space(4);
-                EditorGUILayout.LabelField("FBX-embedded (need re-export):", EditorStyles.boldLabel);
-                foreach (var issue in materialIssues)
-                {
-                    if (issue.kind != MaterialIssue.Kind.ImporterRemap) continue;
-                    UiStatus.Line(LevelOf(issue.kind), issue.description, LevelTip(LevelOf(issue.kind)));
-                }
-                EditorGUILayout.HelpBox(
-                    "These material names are baked into the FBX file. " +
-                    "Click \"Overwrite Source FBX\" below to re-export and fix them.",
-                    MessageType.Info);
-            }
+            foreach (var issue in materialIssues)
+                UiStatus.Line(LevelOf(issue.kind), issue.description, LevelTip(LevelOf(issue.kind)));
+            if (materialIssues.Any(i => i.kind == MaterialIssue.Kind.ImporterRemap))
+                UiStatus.Note("The material names of the FBX's own slots are in the file: Overwrite FBX at the bottom of the window writes them anew.");
         }
 
         void ScanMaterials()
@@ -722,65 +664,20 @@ namespace SashaRX.UnityMeshLab
         // Section 2: Clean Colliders
         // ═══════════════════════════════════════════════════════════════
 
-        void DrawCollidersSection()
+        UiCheck ColliderRow() => IssueRow("Colliders",
+            "Collision meshes with channels they do not need, copies of one collision mesh, collision objects drawn in the game.",
+            colliderIssues, i => LevelOf(i.kind), colliderIssues != null && colliderIssues.Any(i => i.gameObject != null),
+            "Fix the scene's collision objects (Undo); the attributes inside the FBX need Overwrite FBX.");
+
+        void DrawCollidersSection(UiCheck row)
         {
-            EditorGUILayout.Space(6);
-            EditorGUILayout.LabelField("Colliders", EditorStyles.boldLabel);
+            Act(UiCheckRow.Draw(row, UiJob.BusyReason), ScanColliders, FixColliders);
+            if (colliderIssues == null || colliderIssues.Count == 0) return;
 
-            // Scan button
-            var bgc2 = GUI.backgroundColor;
-            GUI.backgroundColor = new Color(.6f, .75f, .9f);
-            if (GUILayout.Button("Scan Colliders", GUILayout.Height(22)))
-                ScanColliders();
-            GUI.backgroundColor = bgc2;
-
-            if (colliderIssues == null) return;
-
-            if (colliderIssues.Count == 0)
-            {
-                EditorGUILayout.HelpBox("No collider issues found.", MessageType.Info);
-                return;
-            }
-
-            EditorGUILayout.Space(4);
-
-            bool hasSceneIssues = colliderIssues.Any(i => i.gameObject != null);
-            bool hasFbxIssues = colliderIssues.Any(i => i.gameObject == null);
-
-            // ── Scene colliders (fixable in-place) ──
-            if (hasSceneIssues)
-            {
-                EditorGUILayout.LabelField("Scene (fix in-place):", EditorStyles.boldLabel);
-                foreach (var issue in colliderIssues)
-                {
-                    if (issue.gameObject == null) continue;
-                    UiStatus.Line(LevelOf(issue.kind), issue.description, LevelTip(LevelOf(issue.kind)));
-                }
-
-                GUI.backgroundColor = new Color(.4f, .8f, .4f);
-                if (GUILayout.Button("Fix Scene Colliders", GUILayout.Height(24)))
-                {
-                    FixColliders();
-                    return;
-                }
-                GUI.backgroundColor = bgc2;
-            }
-
-            // ── FBX sub-asset colliders (need re-export) ──
-            if (hasFbxIssues)
-            {
-                if (hasSceneIssues) EditorGUILayout.Space(4);
-                EditorGUILayout.LabelField("FBX-embedded (need re-export):", EditorStyles.boldLabel);
-                foreach (var issue in colliderIssues)
-                {
-                    if (issue.gameObject != null) continue;
-                    UiStatus.Line(LevelOf(issue.kind), issue.description, LevelTip(LevelOf(issue.kind)));
-                }
-                EditorGUILayout.HelpBox(
-                    "Collider attributes are baked into the FBX mesh. " +
-                    "Click \"Overwrite Source FBX\" below to re-export with stripped colliders.",
-                    MessageType.Info);
-            }
+            foreach (var issue in colliderIssues)
+                UiStatus.Line(LevelOf(issue.kind), issue.description, LevelTip(LevelOf(issue.kind)));
+            if (colliderIssues.Any(i => i.gameObject == null))
+                UiStatus.Note("The collider attributes of an FBX mesh are in the file: Overwrite FBX at the bottom of the window writes it without them.");
         }
 
         void ScanColliders()
@@ -1065,21 +962,16 @@ namespace SashaRX.UnityMeshLab
         // Section 3: Scene Cleanup
         // ═══════════════════════════════════════════════════════════════
 
-        void DrawSceneSection()
+        UiCheck SceneRow() => IssueRow("Scene",
+            "LOD objects no LODGroup uses, a LODGroup that differs from its hierarchy, LOD0 without its suffix, a mesh on the root, a missing collider, names.",
+            sceneIssues, i => LevelOf(i.kind), true, "Fix what can be fixed in the scene (Undo), then check again.");
+
+        void DrawSceneSection(UiCheck row)
         {
-            EditorGUILayout.Space(6);
-            EditorGUILayout.LabelField("Scene", EditorStyles.boldLabel);
-
-            DrawScanFixButtons(ScanScene, FixScene, sceneIssues);
-
-            if (sceneIssues != null)
-            {
-                if (sceneIssues.Count == 0)
-                    EditorGUILayout.HelpBox("No scene issues found.", MessageType.Info);
-                else
-                    foreach (var issue in sceneIssues)
-                        UiStatus.Message(LevelOf(issue.kind), issue.description);
-            }
+            Act(UiCheckRow.Draw(row, UiJob.BusyReason), ScanScene, FixScene);
+            if (sceneIssues == null) return;
+            foreach (var issue in sceneIssues)
+                UiStatus.Line(LevelOf(issue.kind), issue.description, LevelTip(LevelOf(issue.kind)));
         }
 
         void ScanScene()
@@ -1424,21 +1316,15 @@ namespace SashaRX.UnityMeshLab
 
         void DrawMeshSection()
         {
-            EditorGUILayout.Space(6);
-            EditorGUILayout.LabelField("Mesh", EditorStyles.boldLabel);
-
-            // Scan button
-            if (UiActions.Button("Scan Mesh", "Check every row of the table below on every mesh.", UiRole.Check, UiJob.BusyReason))
-                Later(StartScanMesh);
             DrawWeldMode();
-
             DrawMeshCheckTable();
 
             if (meshReport == null || meshReport.lods.Count == 0) return;
 
             // Per-LOD summary
-            EditorGUILayout.Space(4);
-            EditorGUILayout.LabelField("Vertex / Triangle Summary", EditorStyles.boldLabel);
+            var first = meshReport.lods[0];
+            if (!UiSection.Fold(FoldKey + "MeshSummary", "Vertices and triangles", false,
+                    $"LOD{first.lodIndex}: {first.totalVerts:N0} v, {first.totalTris:N0} t")) return;
             foreach (var lod in meshReport.lods)
             {
                 string delta = lod.lodIndex > 0 && meshReport.lods.Count > 1
@@ -1448,80 +1334,51 @@ namespace SashaRX.UnityMeshLab
                     $"LOD{lod.lodIndex}: {lod.totalVerts:N0} verts, {lod.totalTris:N0} tris{delta}");
                 EditorGUI.indentLevel++;
                 foreach (var m in lod.meshes)
-                    EditorGUILayout.LabelField($"{m.name}: {m.verts:N0} v, {m.tris:N0} t");
+                    EditorGUILayout.LabelField($"{m.name}: {m.verts:N0} v, {m.tris:N0} t", EditorStyles.miniLabel);
                 EditorGUI.indentLevel--;
             }
         }
 
         void DrawMeshRecalcSection()
         {
-            EditorGUILayout.Space(6);
-            EditorGUILayout.LabelField("Recalculate / Optimize", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField(
-                "Standalone operations on the meshes shown (a LODGroup or a model without one).",
-                EditorStyles.miniLabel);
+            if (!UiSection.Fold(FoldKey + "Recalculate", "Recalculate / Optimize", false)) return;
+            UiStatus.Note("Standalone operations on the meshes shown (a LODGroup or a model without one).");
 
-            var bgc = GUI.backgroundColor;
-            GUI.backgroundColor = new Color(.55f, .75f, .95f);
+            string busy = UiJob.BusyReason;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button("Normals", "Recalculate the normals of the scene's copy of each mesh (Undo).", UiRole.Apply, busy))
+                    Later(() => FixMeshRecalculate(RecalcKind.Normals));
+                if (UiActions.Button("Tangents", "Recalculate the tangents of the scene's copy of each mesh (Undo).", UiRole.Apply, busy))
+                    Later(() => FixMeshRecalculate(RecalcKind.Tangents));
+                if (UiActions.Button("Bounds", "Recalculate the bounds of the scene's copy of each mesh (Undo).", UiRole.Apply, busy))
+                    Later(() => FixMeshRecalculate(RecalcKind.Bounds));
+            }
 
-            EditorGUILayout.BeginHorizontal();
-            if (GUILayout.Button("Recalc Normals", GUILayout.Height(22)))
-                FixMeshRecalculate(RecalcKind.Normals);
-            if (GUILayout.Button("Recalc Tangents", GUILayout.Height(22)))
-                FixMeshRecalculate(RecalcKind.Tangents);
-            if (GUILayout.Button("Recalc Bounds", GUILayout.Height(22)))
-                FixMeshRecalculate(RecalcKind.Bounds);
-            EditorGUILayout.EndHorizontal();
-
-            GUI.backgroundColor = new Color(.7f, .55f, .95f);
             // Read on Layout only: Layout and Repaint draw the same controls, and the paths are
             // not resolved for every mesh on every repaint.
             if (Event.current.type == EventType.Layout)
                 optimizeFbxNote = ctx.MeshEntries != null && ctx.MeshEntries.Any(e => e.include && FromFbx(e));
-            if (GUILayout.Button(new GUIContent("Optimize Mesh (meshopt)",
+            if (UiActions.Button("Optimize Mesh (meshopt)",
                     "Reorders and merges the vertices of the scene's copy of each mesh."
-                    + (optimizeFbxNote ? " " + OptimizeFbxNote : "")), GUILayout.Height(22)))
-                FixMeshOptimize();
+                    + (optimizeFbxNote ? " " + OptimizeFbxNote : ""), UiRole.Apply, busy))
+                Later(FixMeshOptimize);
             if (optimizeFbxNote)
-                EditorGUILayout.LabelField(OptimizeFbxNote, EditorStyles.wordWrappedMiniLabel);
-
-            GUI.backgroundColor = bgc;
+                UiStatus.Note(OptimizeFbxNote);
         }
 
-        void DrawImportSettingsSection()
+        UiCheck ImportRow() => IssueRow("FBX importers",
+            "Unity's own vertex weld and secondary UV generator break the tool's lightmap UV2: they stay off. " +
+            "The tool turns them off on every reimport; this check reads the importers of the model's FBX files as they are.",
+            importIssues, LevelOf, importIssues != null && importIssues.Any(i => i.isHardIssue),
+            "Turn the weld and the UV generator off on these FBX importers, and reimport them.");
+
+        void DrawImportSettingsSection(UiCheck row)
         {
-            EditorGUILayout.Space(4);
-            EditorGUILayout.HelpBox(
-                "Unity's built-in vertex weld and secondary UV generator corrupt the tool's " +
-                "lightmap UV2 output. They must stay disabled. This is already enforced per-reimport " +
-                "by Uv2AssetPostprocessor; this scan surfaces the source state across all tool-managed " +
-                "FBX files.",
-                MessageType.Info);
-
-            var bgc = GUI.backgroundColor;
-            EditorGUILayout.BeginHorizontal();
-            GUI.backgroundColor = new Color(.6f, .75f, .9f);
-            if (GUILayout.Button("Scan", GUILayout.Height(24)))
-                ScanImportSettings();
-            GUI.backgroundColor = new Color(.4f, .8f, .4f);
-            GUI.enabled = importIssues != null && importIssues.Any(i => i.isHardIssue);
-            if (GUILayout.Button("Fix", GUILayout.Height(24)))
-                FixImportSettings();
-            GUI.enabled = true;
-            GUI.backgroundColor = bgc;
-            EditorGUILayout.EndHorizontal();
-
+            Act(UiCheckRow.Draw(row, UiJob.BusyReason), ScanImportSettings, FixImportSettings);
             if (importIssues == null) return;
-
-            if (importIssues.Count == 0)
-            {
-                EditorGUILayout.HelpBox("No import-setting issues found.", MessageType.Info);
-                return;
-            }
-
-            EditorGUILayout.Space(4);
             foreach (var issue in importIssues)
-                UiStatus.Message(LevelOf(issue), issue.description);
+                UiStatus.Line(LevelOf(issue), issue.description, LevelTip(LevelOf(issue)));
         }
 
         void ScanMesh()
@@ -1964,155 +1821,110 @@ namespace SashaRX.UnityMeshLab
         // Section 5: Split / Merge
         // ═══════════════════════════════════════════════════════════════
 
+        UiCheck SplitRow() => new UiCheck
+        {
+            Name = "Multi-material",
+            Tooltip = "Meshes with more than one submesh: Split makes an object of each material.",
+            Run = splitCandidates == null ? UiCheckRun.NotChecked : UiCheckRun.Checked,
+            Found = splitCandidates?.Count ?? 0,
+            Level = UiState.Warning,
+            Status = splitCandidates != null && splitCandidates.Count > 0 ? Meshes(splitCandidates.Count) : null,
+        };
+
+        UiCheck MergeRow() => new UiCheck
+        {
+            Name = "Same material",
+            Tooltip = "Objects of one LOD with one material: Merge makes one object of them.",
+            Run = mergeCandidates == null ? UiCheckRun.NotChecked : UiCheckRun.Checked,
+            Found = mergeCandidates?.Count ?? 0,
+            Level = UiState.Warning,
+            Status = mergeCandidates != null && mergeCandidates.Count > 0
+                ? (mergeCandidates.Count == 1 ? "1 group" : mergeCandidates.Count + " groups") : null,
+        };
+
         void DrawSplitMergeSection()
         {
-            EditorGUILayout.Space(6);
+            if (!HasModel) return;
+            UiSection.Gap();
             EditorGUILayout.LabelField("Split / Merge", EditorStyles.boldLabel);
 
-            if (!HasModel)
+            Act(UiCheckRow.Draw(SplitRow(), UiJob.BusyReason), ScanSplitMerge, null);
+            DrawSplitCandidates();
+            Act(UiCheckRow.Draw(MergeRow(), UiJob.BusyReason), ScanSplitMerge, null);
+            DrawMergeCandidates();
+        }
+
+        // The meshes Split may take, each with what it removes and creates, and the button for the chosen ones.
+        void DrawSplitCandidates()
+        {
+            if (splitCandidates == null || splitCandidates.Count == 0) return;
+            for (int i = 0; i < splitCandidates.Count; i++)
             {
-                UiStatus.Message(UiState.NotRun, "Select a model or a mesh first.");
-                return;
+                var sc = splitCandidates[i];
+                if (sc.entry.renderer == null) continue;
+                var mesh = sc.entry.originalMesh ?? sc.entry.fbxMesh;
+                if (mesh == null) continue;
+
+                var mats = sc.entry.renderer.sharedMaterials;
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    sc.include = EditorGUILayout.Toggle(sc.include, GUILayout.Width(UiTheme.CheckWidth));
+                    splitCandidates[i] = sc;
+                    EditorGUILayout.LabelField($"LOD{sc.entry.lodIndex} {sc.entry.renderer.name}: {mesh.subMeshCount} submeshes", EditorStyles.miniLabel);
+                }
+                if (!sc.include) continue;
+
+                // The output names, as FixMeshSplitByMaterial makes them.
+                string srcName = MeshNaming.SplitLodSuffix(sc.entry.renderer.name, out string lodSuffix);
+                var created = new List<string>();
+                for (int s = 0; s < mesh.subMeshCount && s < mats.Length; s++)
+                    created.Add($"{srcName}_{(mats[s] != null ? mats[s].name : $"mat{s}")}{lodSuffix}");
+                UiStatus.Note($"Removes {sc.entry.renderer.name}; creates {string.Join(", ", created)}.");
             }
 
-            // Scan button
-            var bgc = GUI.backgroundColor;
-            GUI.backgroundColor = new Color(.6f, .75f, .9f);
-            if (GUILayout.Button("Scan Split/Merge", GUILayout.Height(22)))
-                ScanSplitMerge();
-            GUI.backgroundColor = bgc;
+            int selected = splitCandidates.Count(s => s.include);
+            if (UiActions.Button($"Split Selected ({selected})", "Make an object of each material of the chosen meshes (Undo).", UiRole.Apply,
+                    UiJob.BusyReason ?? (selected > 0 ? null : "Choose a mesh to split.")))
+                Later(() => { FixMeshSplitByMaterial(); requestRepaint?.Invoke(); });
+            UiStatus.Note("Overwrite FBX writes a split of an FBX node into the file: each part becomes a node of its own (beside the node, or under it when the node stays as their container) with the node's polygons as the file has them, and the node's mesh leaves the file.");
+        }
 
-            // ── Split by Material ──
-            if (splitCandidates != null)
+        // The groups Merge may take, each with what it removes and creates, and the button for the chosen ones.
+        void DrawMergeCandidates()
+        {
+            if (mergeCandidates == null || mergeCandidates.Count == 0) return;
+            for (int i = 0; i < mergeCandidates.Count; i++)
             {
-                EditorGUILayout.Space(4);
-                EditorGUILayout.LabelField("Split Multi-Material", EditorStyles.boldLabel);
-
-                if (splitCandidates.Count == 0)
+                var g = mergeCandidates[i];
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    EditorGUILayout.LabelField("  No multi-material meshes found.", EditorStyles.miniLabel);
+                    g.include = EditorGUILayout.Toggle(g.include, GUILayout.Width(UiTheme.CheckWidth));
+                    mergeCandidates[i] = g;
+                    EditorGUILayout.LabelField($"LOD{g.lodIndex} \"{g.material.name}\": {g.entries.Count} objects", EditorStyles.miniLabel);
                 }
-                else
+                if (!g.include) continue;
+
+                int totalVerts = 0;
+                var removed = new List<string>();
+                foreach (var e in g.entries)
                 {
-                    for (int i = 0; i < splitCandidates.Count; i++)
-                    {
-                        var sc = splitCandidates[i];
-                        if (sc.entry.renderer == null) continue;
-                        var mesh = sc.entry.originalMesh ?? sc.entry.fbxMesh;
-                        if (mesh == null) continue;
-
-                        var mats = sc.entry.renderer.sharedMaterials;
-                        EditorGUILayout.BeginHorizontal();
-                        sc.include = EditorGUILayout.Toggle(sc.include, GUILayout.Width(16));
-                        splitCandidates[i] = sc;
-
-                        string info = $"LOD{sc.entry.lodIndex} {sc.entry.renderer.name}: {mesh.subMeshCount} submeshes";
-                        EditorGUILayout.LabelField(info, EditorStyles.miniLabel);
-                        EditorGUILayout.EndHorizontal();
-
-                        // Show result preview
-                        if (sc.include)
-                        {
-                            // Compute output names (same logic as FixMeshSplitByMaterial)
-                            string srcName = sc.entry.renderer.name;
-                            srcName = MeshNaming.SplitLodSuffix(srcName, out string lodSuffix);
-
-                            EditorGUILayout.LabelField("      Remove:", EditorStyles.miniLabel);
-                            EditorGUILayout.LabelField($"        {sc.entry.renderer.name}", EditorStyles.miniLabel);
-                            EditorGUILayout.LabelField("      Create:", EditorStyles.miniLabel);
-                            for (int s = 0; s < mesh.subMeshCount && s < mats.Length; s++)
-                            {
-                                string matName = mats[s] != null ? mats[s].name : $"mat{s}";
-                                string newName = $"{srcName}_{matName}{lodSuffix}";
-                                EditorGUILayout.LabelField(
-                                    $"        {newName}", EditorStyles.miniLabel);
-                            }
-                        }
-                    }
-
-                    int selected = splitCandidates.Count(s => s.include);
-                    GUI.backgroundColor = new Color(.7f, .4f, .95f);
-                    GUI.enabled = selected > 0;
-                    if (GUILayout.Button($"Split Selected ({selected})", GUILayout.Height(28)))
-                    {
-                        FixMeshSplitByMaterial();
-                        return;
-                    }
-                    GUI.enabled = true;
-                    GUI.backgroundColor = bgc;
-                    UiStatus.Note("Overwrite FBX writes a split of an FBX node into the file: each part becomes a node of its own (beside the node, or under it when the node stays as their container) with the node's polygons as the file has them, and the node's mesh leaves the file.");
+                    if (e.renderer == null) continue;
+                    var mesh = e.originalMesh ?? e.fbxMesh;
+                    int verts = mesh != null ? mesh.vertexCount : 0;
+                    totalVerts += verts;
+                    removed.Add($"{e.renderer.name} ({verts:N0} v)");
                 }
+                // The kept object's name, as MeshSplitMerge.MergeSameMaterial gives it.
+                string firstName = g.entries[0].renderer != null ? g.entries[0].renderer.name : "merged";
+                string mergedName = ctx.LodGroup != null ? MeshNaming.LodName(MeshNaming.StripLod(firstName), g.lodIndex) : firstName;
+                UiStatus.Note($"Removes {string.Join(", ", removed)}; creates {mergedName} ({totalVerts:N0} v).");
             }
 
-            // ── Merge Same-Material ──
-            if (mergeCandidates != null)
-            {
-                EditorGUILayout.Space(8);
-                EditorGUILayout.LabelField("Merge Same-Material", EditorStyles.boldLabel);
-
-                if (mergeCandidates.Count == 0)
-                {
-                    EditorGUILayout.LabelField("  No merge candidates found.", EditorStyles.miniLabel);
-                }
-                else
-                {
-                    for (int i = 0; i < mergeCandidates.Count; i++)
-                    {
-                        var g = mergeCandidates[i];
-                        EditorGUILayout.BeginHorizontal();
-                        g.include = EditorGUILayout.Toggle(g.include, GUILayout.Width(16));
-                        mergeCandidates[i] = g;
-
-                        string info = $"LOD{g.lodIndex} \"{g.material.name}\": {g.entries.Count} objects";
-                        EditorGUILayout.LabelField(info, EditorStyles.miniLabel);
-                        EditorGUILayout.EndHorizontal();
-
-                        // Show result preview
-                        if (g.include)
-                        {
-                            int totalVerts = 0;
-                            EditorGUILayout.LabelField("      Remove:", EditorStyles.miniLabel);
-                            foreach (var e in g.entries)
-                            {
-                                if (e.renderer == null) continue;
-                                var mesh = e.originalMesh ?? e.fbxMesh;
-                                int verts = mesh != null ? mesh.vertexCount : 0;
-                                totalVerts += verts;
-                                EditorGUILayout.LabelField(
-                                    $"        {e.renderer.name} ({verts:N0} v)",
-                                    EditorStyles.miniLabel);
-                            }
-                            string previewMergeName = "merged";
-                            if (g.entries[0].renderer != null)
-                            {
-                                string pn = g.entries[0].renderer.name;
-                                var pMatch = System.Text.RegularExpressions.Regex.Match(
-                                    pn, @"([_\-\s]+LOD\d+)$",
-                                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                                if (pMatch.Success)
-                                    pn = pn.Substring(0, pn.Length - pMatch.Value.Length);
-                                previewMergeName = $"{pn}_LOD{g.lodIndex}";
-                            }
-                            EditorGUILayout.LabelField("      Create:", EditorStyles.miniLabel);
-                            EditorGUILayout.LabelField(
-                                $"        {previewMergeName} ({totalVerts:N0} v)",
-                                EditorStyles.miniLabel);
-                        }
-                    }
-
-                    int selected = mergeCandidates.Count(g => g.include);
-                    GUI.backgroundColor = new Color(.7f, .4f, .95f);
-                    GUI.enabled = selected > 0;
-                    if (GUILayout.Button($"Merge Selected ({selected})", GUILayout.Height(28)))
-                    {
-                        FixMeshMerge();
-                        return;
-                    }
-                    GUI.enabled = true;
-                    GUI.backgroundColor = bgc;
-                    UiStatus.Note("Overwrite FBX writes a merge of FBX nodes into the file: the first object's node takes the merged geometry, the other nodes are removed.");
-                }
-            }
+            int selected = mergeCandidates.Count(g => g.include);
+            if (UiActions.Button($"Merge Selected ({selected})", "Make one object of each chosen group (Undo).", UiRole.Apply,
+                    UiJob.BusyReason ?? (selected > 0 ? null : "Choose a group to merge.")))
+                Later(() => { FixMeshMerge(); requestRepaint?.Invoke(); });
+            UiStatus.Note("Overwrite FBX writes a merge of FBX nodes into the file: the first object's node takes the merged geometry, the other nodes are removed.");
         }
 
         // ═══════════════════════════════════════════════════════════════
@@ -2121,115 +1933,92 @@ namespace SashaRX.UnityMeshLab
 
         void DrawAttributesSection()
         {
-            EditorGUILayout.Space(6);
-            EditorGUILayout.LabelField("Mesh Attributes", EditorStyles.boldLabel);
-
-            if (meshReport == null || meshReport.attributes.Count == 0)
+            UiSection.Gap();
+            bool read = meshReport != null && meshReport.attributes.Count > 0;
+            if (!UiSection.Fold(FoldKey + "Attributes", "Mesh Attributes", false, read ? null : "after Check All")) return;
+            if (!read)
             {
-                EditorGUILayout.HelpBox(
-                    "Click Scan in the Mesh section above to inspect attributes.",
-                    MessageType.Info);
+                UiStatus.Note("Check All above reads each mesh's channels.");
                 return;
             }
 
             // Current state per mesh
-            EditorGUILayout.Space(4);
-            EditorGUILayout.LabelField("Current Channels", EditorStyles.boldLabel);
-
             foreach (var attr in meshReport.attributes)
+                EditorGUILayout.LabelField(new GUIContent(attr.meshName, attr.meshName), new GUIContent(Channels(attr)), EditorStyles.miniLabel);
+
+            DrawWantedChannels();
+            var (toAdd, toRemove) = DrawAttributeChanges();
+
+            var changes = new List<string>();
+            if (toAdd > 0) changes.Add($"+{toAdd} add");
+            if (toRemove > 0) changes.Add($"-{toRemove} remove");
+            string label = changes.Count > 0 ? $"Apply ({string.Join(", ", changes)})" : "Apply";
+            if (UiActions.Button(label, "Add and remove the channels on the scene's copy of each mesh (Undo).", UiRole.Apply,
+                    UiJob.BusyReason ?? (changes.Count > 0 ? null : "Every mesh already has these channels.")))
+                Later(FixApplyAttributes);
+        }
+
+        // The channels every mesh should have, a chip each.
+        void DrawWantedChannels()
+        {
+            UiStatus.Note("The channels every mesh should have: on adds a missing one, off removes it.");
+            using (new EditorGUILayout.HorizontalScope())
             {
-                string meshName = attr.meshName;
-                if (meshName.Length > 28) meshName = meshName.Substring(0, 25) + "...";
-
-                // Build compact presence list
-                var present = new List<string>();
-                if (attr.hasNormals) present.Add("N");
-                if (attr.hasTangents) present.Add("T");
-                if (attr.hasColors) present.Add("C");
-                for (int ch = 0; ch < 8; ch++)
-                    if (attr.hasUv[ch]) present.Add($"UV{ch}");
-
-                string channels = present.Count > 0 ? string.Join(" ", present) : "(none)";
-                EditorGUILayout.LabelField($"  {meshName}", channels, EditorStyles.miniLabel);
+                UiActions.Chip(ref ensureNormals, "Normals", "Every mesh has normals.");
+                UiActions.Chip(ref ensureTangents, "Tangents", "Every mesh has tangents.");
+                UiActions.Chip(ref ensureColors, "Colors", "Every mesh has vertex colours.");
             }
+            for (int row = 0; row < 2; row++)
+                using (new EditorGUILayout.HorizontalScope())
+                    for (int ch = row * 4; ch < row * 4 + 4; ch++)
+                        UiActions.Chip(ref ensureUv[ch], "UV" + ch, $"Every mesh has UV{ch}.");
+        }
 
-            // Desired state toggles
-            EditorGUILayout.Space(8);
-            EditorGUILayout.LabelField("Desired Channels", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField(
-                "Check = add if missing.  Uncheck = remove if present.",
-                EditorStyles.miniLabel);
-
-            EditorGUILayout.Space(2);
-            EditorGUILayout.BeginHorizontal();
-            ensureNormals  = EditorGUILayout.ToggleLeft("Normals", ensureNormals, GUILayout.Width(80));
-            ensureTangents = EditorGUILayout.ToggleLeft("Tangents", ensureTangents, GUILayout.Width(80));
-            ensureColors   = EditorGUILayout.ToggleLeft("Colors", ensureColors, GUILayout.Width(72));
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.BeginHorizontal();
-            for (int ch = 0; ch < 4; ch++)
-                ensureUv[ch] = EditorGUILayout.ToggleLeft($"UV{ch}", ensureUv[ch], GUILayout.Width(55));
-            EditorGUILayout.EndHorizontal();
-            EditorGUILayout.BeginHorizontal();
-            for (int ch = 4; ch < 8; ch++)
-                ensureUv[ch] = EditorGUILayout.ToggleLeft($"UV{ch}", ensureUv[ch], GUILayout.Width(55));
-            EditorGUILayout.EndHorizontal();
-
-            // Per-mesh change preview
+        // What Apply would change, a line per mesh it changes; the channels added and removed in all.
+        (int toAdd, int toRemove) DrawAttributeChanges()
+        {
             int toAdd = 0, toRemove = 0;
-            EditorGUILayout.Space(4);
             foreach (var attr in meshReport.attributes)
             {
-                var adds = new List<string>();
-                var removes = new List<string>();
-
-                if (ensureNormals && !attr.hasNormals) adds.Add("N");
-                if (!ensureNormals && attr.hasNormals) removes.Add("N");
-                if (ensureTangents && !attr.hasTangents) adds.Add("T");
-                if (!ensureTangents && attr.hasTangents) removes.Add("T");
-                if (ensureColors && !attr.hasColors) adds.Add("C");
-                if (!ensureColors && attr.hasColors) removes.Add("C");
-                for (int ch = 0; ch < 8; ch++)
-                {
-                    if (ensureUv[ch] && !attr.hasUv[ch]) adds.Add($"UV{ch}");
-                    if (!ensureUv[ch] && attr.hasUv[ch]) removes.Add($"UV{ch}");
-                }
-
+                var (adds, removes) = AttributeChanges(attr);
                 toAdd += adds.Count;
                 toRemove += removes.Count;
-
                 if (adds.Count == 0 && removes.Count == 0) continue;
-
-                string meshName = attr.meshName;
-                if (meshName.Length > 22) meshName = meshName.Substring(0, 19) + "...";
-
                 var parts = new List<string>();
                 if (adds.Count > 0) parts.Add("+" + string.Join(" +", adds));
                 if (removes.Count > 0) parts.Add("-" + string.Join(" -", removes));
-
-                EditorGUILayout.LabelField(
-                    $"  {meshName}", string.Join("  ", parts), EditorStyles.miniLabel);
+                EditorGUILayout.LabelField(new GUIContent(attr.meshName, attr.meshName), new GUIContent(string.Join("  ", parts)), EditorStyles.miniLabel);
             }
+            return (toAdd, toRemove);
+        }
 
-            if (toAdd == 0 && toRemove == 0)
+        static string Channels(MeshAttributeInfo attr)
+        {
+            var present = new List<string>();
+            if (attr.hasNormals) present.Add("N");
+            if (attr.hasTangents) present.Add("T");
+            if (attr.hasColors) present.Add("C");
+            for (int ch = 0; ch < 8; ch++)
+                if (attr.hasUv[ch]) present.Add($"UV{ch}");
+            return present.Count > 0 ? string.Join(" ", present) : "(none)";
+        }
+
+        // What Apply adds to and removes from one mesh.
+        (List<string> adds, List<string> removes) AttributeChanges(MeshAttributeInfo attr)
+        {
+            var adds = new List<string>();
+            var removes = new List<string>();
+            void Want(bool want, bool has, string name)
             {
-                EditorGUILayout.HelpBox("All meshes already match desired state.", MessageType.Info);
+                if (want && !has) adds.Add(name);
+                else if (!want && has) removes.Add(name);
             }
-
-            EditorGUILayout.Space(4);
-            var bgc = GUI.backgroundColor;
-            GUI.backgroundColor = new Color(.4f, .8f, .4f);
-            GUI.enabled = toAdd > 0 || toRemove > 0;
-            string btnLabel = toAdd > 0 && toRemove > 0
-                ? $"Apply (+{toAdd} add, -{toRemove} remove)"
-                : toAdd > 0 ? $"Apply (+{toAdd} add)"
-                : toRemove > 0 ? $"Apply (-{toRemove} remove)"
-                : "Apply (no changes)";
-            if (GUILayout.Button(btnLabel, GUILayout.Height(28)))
-                FixApplyAttributes();
-            GUI.enabled = true;
-            GUI.backgroundColor = bgc;
+            Want(ensureNormals, attr.hasNormals, "N");
+            Want(ensureTangents, attr.hasTangents, "T");
+            Want(ensureColors, attr.hasColors, "C");
+            for (int ch = 0; ch < 8; ch++)
+                Want(ensureUv[ch], attr.hasUv[ch], $"UV{ch}");
+            return (adds, removes);
         }
 
 
@@ -2388,27 +2177,6 @@ namespace SashaRX.UnityMeshLab
         // Helpers
         // ═══════════════════════════════════════════════════════════════
 
-        void DrawScanFixButtons(Action scan, Action fix, System.Collections.IList issues)
-        {
-            EditorGUILayout.Space(4);
-            EditorGUILayout.BeginHorizontal();
-
-            var bgc = GUI.backgroundColor;
-
-            GUI.backgroundColor = new Color(.6f, .75f, .9f);
-            if (GUILayout.Button("Scan", GUILayout.Height(24)))
-                scan();
-
-            GUI.backgroundColor = new Color(.4f, .8f, .4f);
-            GUI.enabled = issues != null && issues.Count > 0;
-            if (GUILayout.Button("Fix", GUILayout.Height(24)))
-                fix();
-            GUI.enabled = true;
-
-            GUI.backgroundColor = bgc;
-            EditorGUILayout.EndHorizontal();
-            EditorGUILayout.Space(4);
-        }
 
         // ── Unused interface methods ──
 

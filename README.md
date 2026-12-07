@@ -145,6 +145,8 @@ For a game's surface component on the colliders, see [surface binding: configura
 
 Scan and fix the hygiene issues the other operations leave behind: **Mesh** (empty channels, attribute set, duplicate material slots, Read/Write handling without importer flips), **Colliders** (stray attributes on collider meshes), **Split / Merge** (same-material merge, per-material split), import settings. Every fix records Undo.
 
+Each check is a row in a fold by subject (Hierarchy, Materials, Mesh Data, Import Settings): its state, what it found, **Show** to see the problems on the model, and one button that is **Check** until the row found something it can fix, then **Fix**. **Check All** / **Fix All** run a whole fold; a closed fold counts its errors and observations.
+
 ## Vertex Color Baking
 
 A single tab with two bake modes selected by the toolbar at the top:

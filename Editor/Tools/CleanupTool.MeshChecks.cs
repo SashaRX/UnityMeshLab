@@ -28,11 +28,6 @@ namespace SashaRX.UnityMeshLab
         const int MeshCheckCount = 13;
         static readonly MeshCheck[] AllMeshChecks = (MeshCheck[])Enum.GetValues(typeof(MeshCheck));
 
-        static readonly Color HighlightLine = new Color(1f, .25f, .2f, 1f);
-        static readonly Color HighlightPoint = new Color(1f, .85f, .1f, 1f);
-
-        GUIStyle checkStatusStyle;
-
         // A GUI action run after the current event, so data changes between two events.
         static void Later(EditorApplication.CallbackFunction call) => EditorApplication.delayCall += call;
 
@@ -40,70 +35,55 @@ namespace SashaRX.UnityMeshLab
 
         void DrawMeshCheckTable()
         {
-            checkStatusStyle ??= new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip };
             UiStatus.Note("A red ✗ is an error (it breaks the model in the game, the bake or the import), a yellow ! an observation " +
                 "(worth a look, no defect). Fix appears where a safe automatic fix exists; the other rows only check and show.");
-
-            EditorGUILayout.Space(4);
-            int indent = EditorGUI.indentLevel;
-            EditorGUI.indentLevel = 0;
             foreach (var check in AllMeshChecks)
-                DrawMeshCheckRow(check, indent);
-            EditorGUI.indentLevel = indent;
+                DrawMeshCheckRow(check);
             DrawMeshCheckNotes();
         }
 
-        void DrawMeshCheckRow(MeshCheck check, int indent)
+        // A row of the table as the shared check row draws it.
+        internal UiCheck MeshRow(MeshCheck check)
         {
             var state = StateOf(check);
-            bool checkedOnce = state != CheckState.NotChecked;
-            bool issues = checkedOnce && HasIssues(check);
-
-            EditorGUILayout.BeginHorizontal();
-            GUILayout.Space(indent * 15f);
-            var rowState = !checkedOnce ? UiState.NotRun : state == CheckState.Stale ? UiState.Stale
-                : issues ? RowLevel(check) : UiState.Ok;
-            string status = !checkedOnce ? "not checked" : issues ? StatusText(check) : "OK";
-            if (state == CheckState.Stale) status += " (out of date)";
-            string statusTip = state == CheckState.Stale
-                ? "Another fix changed these meshes after this check. The row's button checks it again first."
-                : issues ? LevelTip(rowState) + RowTooltip(check) : RowTooltip(check);
-            UiStatus.Icon(rowState, statusTip);
-            EditorGUILayout.LabelField(new GUIContent(RowName(check), RowTooltip(check)), GUILayout.Width(UiTheme.CheckNameWidth));
-            GUILayout.Label(new GUIContent(status, statusTip), checkStatusStyle, GUILayout.ExpandWidth(true));
-
-            // Show: the row's problems drawn on the model, in the 3D and UV previews.
-            bool drawable = issues && Draws(check);
-            using (new EditorGUI.DisabledScope(!drawable))
+            bool issues = state != CheckState.NotChecked && HasIssues(check);
+            var level = issues ? RowLevel(check) : UiState.Warning;
+            return new UiCheck
             {
-                bool shown = drawable && shownCheck == check;
-                bool show = shown;
-                if (UiActions.Chip(ref show, "Show", "Highlight these problems in the 3D and UV previews."))
+                Name = RowName(check),
+                Tooltip = RowTooltip(check),
+                Run = state == CheckState.NotChecked ? UiCheckRun.NotChecked : state == CheckState.Stale ? UiCheckRun.Stale : UiCheckRun.Checked,
+                Found = issues ? 1 : 0,
+                Level = level,
+                Status = issues ? StatusText(check) : null,
+                StatusTooltip = issues ? LevelTip(level) + RowTooltip(check) : null,
+                Shows = Draws(check),
+                Shown = shownCheck == check,
+                // Capture this when drawing the button: a later check may find new issues, but that must
+                // not turn a click labelled Check into permission to edit the mesh.
+                Fixable = OffersFix(check),
+                FixTooltip = FixTooltip(check),
+            };
+        }
+
+        void DrawMeshCheckRow(MeshCheck check)
+        {
+            var row = MeshRow(check);
+            var press = UiCheckRow.Draw(row, UiJob.BusyReason);
+            if (press == UiCheckPress.None) return;
+            // After this event: the row's data changes between two GUI events, never between the
+            // layout and the drawing of one.
+            var report = meshReport;
+            Later(() =>
+            {
+                if (meshReport != report) return;
+                switch (press)
                 {
-                    var report = meshReport;
-                    Later(() =>
-                    {
-                        if (meshReport != report) return;
-                        SetShownCheck(show ? check : (MeshCheck?)null);
-                    });
+                    case UiCheckPress.Show: SetShownCheck(check); break;
+                    case UiCheckPress.Hide: SetShownCheck(null); break;
+                    default: StartMeshRow(check, press == UiCheckPress.Fix); break;
                 }
-            }
-
-            // Fix when the row's last check found something this tool can fix; Check otherwise.
-            bool fix = OffersFix(check);
-            if (UiActions.Row(fix ? "Fix" : "Check", fix ? FixTooltip(check) : "Check this row only.",
-                    UiTheme.RowButtonWidth, fix ? UiRole.Apply : UiRole.Check, UiJob.BusyReason))
-            {
-                // After this event: the row's data changes between two GUI events, never
-                // between the layout and the drawing of one.
-                var report = meshReport;
-                Later(() =>
-                {
-                    if (meshReport != report) return;
-                    StartMeshRow(check, fix);
-                });
-            }
-            EditorGUILayout.EndHorizontal();
+            });
         }
 
         // Whether a row's problems have a place on the model to draw.
@@ -639,8 +619,8 @@ namespace SashaRX.UnityMeshLab
                 foreach (int i in shown.shape.points) points.Add(p[i]);
 
                 var matrix = ctx.PreviewMatrix(e.renderer ? e.renderer.transform : null);
-                if (lines.Count > 0) view.DrawLines(lines, matrix, HighlightLine, 2f);
-                if (points.Count > 0) view.DrawPoints(points, matrix, HighlightPoint, 7f);
+                if (lines.Count > 0) view.DrawLines(lines, matrix, CleanupPalette.ProblemLine, 2f);
+                if (points.Count > 0) view.DrawPoints(points, matrix, CleanupPalette.ProblemPoint, 7f);
             }
         }
 
@@ -677,7 +657,7 @@ namespace SashaRX.UnityMeshLab
                 Vector3 P(int i) => new Vector3(cx + uv[i].x * sz, cy + (1f - uv[i].y) * sz, 0f);
 
                 GL.Begin(GL.LINES);
-                GL.Color(HighlightLine);
+                GL.Color(CleanupPalette.ProblemLine);
                 var tris = shown.shape.triangles;
                 for (int t = 0; t + 2 < tris.Count; t += 3)
                 {
@@ -692,7 +672,7 @@ namespace SashaRX.UnityMeshLab
                 if (shown.shape.points.Count == 0) continue;
                 float r = Mathf.Max(2.5f, sz * 0.003f);
                 GL.Begin(GL.QUADS);
-                GL.Color(HighlightPoint);
+                GL.Color(CleanupPalette.ProblemPoint);
                 foreach (int i in shown.shape.points)
                 {
                     var c = P(i);
