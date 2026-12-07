@@ -1,0 +1,57 @@
+namespace SashaRX.UnityMeshLab
+{
+    /// <summary>
+    /// A core level's account in words, as the LOD Gen tab and the log show it: what it
+    /// reached, its error, and where it stopped above its ceiling what held it and what would
+    /// let it go lighter. Pure: runs anywhere.
+    /// </summary>
+    internal static class LodReport
+    {
+        /// <summary>A level's account in words: what it reached, its error, and what held it where it did not reach its ceiling.</summary>
+        internal static string Note(LodLevel level)
+        {
+            string error = level.pixel > 0
+                ? $"error {level.error * 1000:0.##} mm ({level.ErrorPixels:0.##} px, allowed {level.tolerance / level.pixel:0.##} px)"
+                : $"error {level.error * 1000:0.##} mm (allowed {level.tolerance * 1000:0.##} mm)";
+            string note = $"{level.triangles:N0} of {level.ceiling:N0} tris, {error}.";
+            if (level.triangles > level.ceiling || level.noLighter) note += $" Held by {LimitName(level.limit)}.";
+            if (level.unreduced) note += " No reduction stayed within the error as measured: the level keeps the source's surface.";
+            else if (level.overTolerance) note += " Went past its error to reach the ceiling.";
+            if (level.shapeEdgesFreed) note += " Shape edges let go at this distance: kept, they held the level above its ceiling; the error still bounds its shape.";
+            if (level.noLighter) note += " No lighter than the level before: that one stands at the shape's minimum for this error.";
+            if (level.triangles > level.ceiling && !level.unreduced) note += " " + Advice(level.limit);
+            if (level.shapeEdges > 0) note += $" Shape edges kept: {level.shapeEdgesKept}/{level.shapeEdges}.";
+            return note;
+        }
+
+        /// <summary>What would let a level held by <paramref name="limit"/> go lighter.</summary>
+        internal static string Advice(LodLimit limit)
+        {
+            switch (limit)
+            {
+                case LodLimit.Tolerance: return "A larger pixel error, or a later transition, lets it go lighter.";
+                case LodLimit.ShapeEdge: return "A larger shape angle lets softer edges go.";
+                case LodLimit.Uv0Seam: return "Fewer texture islands let it go lighter.";
+                case LodLimit.Uv2Seam: return "UV2 seams Free lets it go lighter (run UV2 Transfer after).";
+                case LodLimit.ColorSeam: return "Fewer vertex colour borders let it go lighter.";
+                case LodLimit.MaterialBorder: return "Fewer materials let it go lighter.";
+                default: return "";
+            }
+        }
+
+        internal static string LimitName(LodLimit limit)
+        {
+            switch (limit)
+            {
+                case LodLimit.Ceiling: return "its triangle ceiling";
+                case LodLimit.Tolerance: return "the surface: fewer triangles would move it past the error";
+                case LodLimit.ShapeEdge: return "shape edges";
+                case LodLimit.Uv0Seam: return "texture (UV0) seams";
+                case LodLimit.Uv2Seam: return "lightmap (UV2) seams";
+                case LodLimit.ColorSeam: return "vertex colour seams";
+                case LodLimit.MaterialBorder: return "material borders";
+                default: return limit.ToString();
+            }
+        }
+    }
+}

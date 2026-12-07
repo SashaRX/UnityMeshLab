@@ -203,6 +203,39 @@ namespace SashaRX.UnityMeshLab.Tests
 
         internal static LodSurface Box(int n = 10, float size = 1) => Box(out _, n, size);
 
+        /// <summary>
+        /// A flat plate <paramref name="size"/> wide with a ridge <paramref name="ridge"/> high
+        /// across its middle, sides at 45°: hard edges at its foot and top, and one texture and
+        /// one lightmap chart over all of it, so only the shape edges hold the ridge.
+        /// </summary>
+        internal static LodSurface RidgedPlate(int n = 20, float size = 1, float ridge = .005f)
+        {
+            var builder = new Builder();
+            var chart = builder.Chart(1, 1);
+            var xs = new List<float>();
+            for (int i = 0; i <= n; i++) xs.Add(size * i / n);
+            float middle = size / 2;
+            xs.Add(middle - ridge); xs.Add(middle + ridge);
+            xs.Sort();
+            float Height(float x) => Mathf.Max(0, ridge - Mathf.Abs(x - middle));
+            for (int i = 0; i + 1 < xs.Count; i++)
+            {
+                float x0 = xs[i], x1 = xs[i + 1];
+                var a = new Vector3(x0, Height(x0), 0);
+                var b = new Vector3(x1, Height(x1), 0);
+                var normal = Vector3.Cross(Vector3.forward, b - a).normalized;
+                if (normal.y < 0) normal = -normal;
+                int Corner(float x, float z) => builder.Vertex(new Vector3(x, Height(x), z), normal,
+                    new Vector2(x / size, z / size), chart.At(x / size, z / size));
+                for (int j = 0; j < n; j++)
+                {
+                    float z0 = size * j / n, z1 = size * (j + 1) / n;
+                    builder.Quad(Corner(x0, z0), Corner(x0, z1), Corner(x1, z1), Corner(x1, z0));
+                }
+            }
+            return builder.Surface();
+        }
+
         /// <summary>A small tilt, up to <paramref name="degrees"/>, the same for the same <paramref name="seed"/>.</summary>
         static Vector3 Tilt(int seed, float degrees)
         {

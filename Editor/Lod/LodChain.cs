@@ -43,6 +43,12 @@ namespace SashaRX.UnityMeshLab
         public float allowance;
         public LodFeatures.Settings features;
         public bool prune;
+        /// <summary>
+        /// The first LOD number whose shape edges may go when they alone hold the level above its
+        /// ceiling (0: never). Far off a shape edge is a pixel's shading; the level's error is
+        /// still measured on the surfaces, so its silhouette stays within the error.
+        /// </summary>
+        public int freeShapeEdgesFrom;
         public LodRegularize regularize;
         public float normalWeight;
 
@@ -59,7 +65,7 @@ namespace SashaRX.UnityMeshLab
             {
                 firstLod = firstLod, ratios = ratios, entryHeights = heights,
                 pixelError = 1, screenHeight = 1080, allowance = 2,
-                features = LodFeatures.Settings.Default, prune = true,
+                features = LodFeatures.Settings.Default, prune = true, freeShapeEdgesFrom = 2,
                 regularize = LodRegularize.Off, normalWeight = 1
             };
         }
@@ -84,6 +90,8 @@ namespace SashaRX.UnityMeshLab
         public int shapeEdges, shapeEdgesKept, runs;
         /// <summary>No reduction stayed within the error as measured: the level is the source's surface.</summary>
         public bool unreduced;
+        /// <summary>The level's shape edges were let go: kept, they held it above its ceiling.</summary>
+        public bool shapeEdgesFreed;
         public double milliseconds;
 
         internal float ErrorPixels => pixel > 0 ? error / pixel : 0;
@@ -142,7 +150,8 @@ namespace SashaRX.UnityMeshLab
                     regularize = settings.regularize, normalWeight = settings.normalWeight
                 };
                 int runsBefore = search.Runs;
-                var level = search.Level(pass, settings.allowance, previous);
+                bool mayFree = settings.freeShapeEdgesFrom > 0 && lod >= settings.freeShapeEdgesFrom;
+                var level = search.Level(pass, settings.allowance, previous, mayFree);
                 float allowed = tolerances[i] * Mathf.Max(1, settings.allowance) * Slack;
                 // A level never heavier than the one before, nor past its allowance as measured:
                 // the level before stands in (its error is within this one's), else a verified run.
@@ -169,7 +178,7 @@ namespace SashaRX.UnityMeshLab
         {
             mesh = before.mesh, ceiling = ceiling, triangles = before.triangles, error = before.error,
             limit = limit, shapeEdges = before.shapeEdges, shapeEdgesKept = before.shapeEdgesKept,
-            unreduced = before.unreduced
+            unreduced = before.unreduced, shapeEdgesFreed = before.shapeEdgesFreed
         };
 
         /// <summary>How far past its limit a measured error may be: sampling and float noise.</summary>
@@ -178,6 +187,8 @@ namespace SashaRX.UnityMeshLab
         const int Attempts = 3;
         /// <summary>Runs for one level at most, over all its limits.</summary>
         const int LevelRuns = 6;
+        /// <summary>Runs for a level again without its shape edges at most.</summary>
+        const int FreedRuns = 3;
 
         /// <summary>
         /// The runs of a chain. meshoptimizer's error is an estimate (it runs short along a
@@ -208,12 +219,27 @@ namespace SashaRX.UnityMeshLab
             /// One level: as light as its error allows; when that misses the ceiling, the
             /// ceiling within the allowance; when the level would be no lighter than the one
             /// before, one triangle fewer within the allowance; otherwise the level at its
-            /// error, with what holds it.
+            /// error, with what holds it. When shape edges hold it above its ceiling and
+            /// <paramref name="mayFree"/>, the same again without them (three runs more at most), taken
+            /// when lighter.
             /// </summary>
-            internal LodLevel Level(LodReducer.Pass pass, float allowance, int previous)
+            internal LodLevel Level(LodReducer.Pass pass, float allowance, int previous, bool mayFree = false)
             {
-                var flags = features.VertexFlags(pass.lockCorners);
-                int budget = LevelRuns;
+                var level = Strict(pass, allowance, previous, features.VertexFlags(pass.lockCorners), false, LevelRuns);
+                if (!mayFree || level.triangles <= pass.ceiling || level.limit != LodLimit.ShapeEdge) return level;
+                var freed = Strict(pass, allowance, previous, features.VertexFlags(pass.lockCorners, keepShapeEdges: false), true, FreedRuns);
+                if (freed.triangles >= level.triangles || freed.error > pass.error * Mathf.Max(1, allowance) * Slack)
+                {
+                    // Without its shape edges the level is no lighter: what held it then holds it still.
+                    if (freed.limit != LodLimit.Tolerance && freed.limit != LodLimit.Ceiling) level.limit = freed.limit;
+                    return level;
+                }
+                freed.shapeEdgesFreed = true;
+                return freed;
+            }
+
+            LodLevel Strict(LodReducer.Pass pass, float allowance, int previous, byte[] flags, bool shapeEdgesFree, int budget)
+            {
                 var free = Within(pass, flags, 1, pass.error, ref budget);
                 if (free.within && free.outcome.triangles <= pass.ceiling)
                     return Finish(free, pass.ceiling, LodLimit.Tolerance, pass.error);
@@ -228,10 +254,10 @@ namespace SashaRX.UnityMeshLab
                     {
                         var lighter = Within(pass, flags, previous - 1, widest, ref budget);
                         if (lighter.within && lighter.outcome.triangles < previous)
-                            return Finish(lighter, pass.ceiling, Holding(features, free.outcome.indices), pass.error);
+                            return Finish(lighter, pass.ceiling, Holding(features, free.outcome.indices, shapeEdgesFree), pass.error);
                     }
                 }
-                return Finish(free, pass.ceiling, Holding(features, free.outcome.indices), pass.error);
+                return Finish(free, pass.ceiling, Holding(features, free.outcome.indices, shapeEdgesFree), pass.error);
             }
 
             /// <summary>
@@ -324,7 +350,7 @@ namespace SashaRX.UnityMeshLab
         /// What holds a level that stopped at its error: the kind of protected vertex most of
         /// the kept vertices are, or the surface itself when most are free.
         /// </summary>
-        internal static LodLimit Holding(LodFeatures features, uint[] indices)
+        internal static LodLimit Holding(LodFeatures features, uint[] indices, bool shapeEdgesFree = false)
         {
             var kept = new HashSet<int>();
             foreach (uint index in indices) kept.Add(features.workSlot[index]);
@@ -334,7 +360,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var hold = features.slotHold[slot];
                 if ((hold & LodFeatures.Holds.MaterialBorder) != 0) material++;
-                else if ((hold & LodFeatures.Holds.ShapeEdge) != 0) shape++;
+                else if (!shapeEdgesFree && (hold & LodFeatures.Holds.ShapeEdge) != 0) shape++;
                 else if ((hold & LodFeatures.Holds.Uv0Seam) != 0) uv0++;
                 else if (uv2Held && (hold & LodFeatures.Holds.Uv2Seam) != 0) uv2++;
                 else if ((hold & LodFeatures.Holds.ColorSeam) != 0) color++;

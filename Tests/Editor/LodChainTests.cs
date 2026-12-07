@@ -154,7 +154,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var clock = Stopwatch.StartNew();
             var levels = Chain(LodTestShapes.Barrier(), 2);
             clock.Stop();
-            foreach (var level in levels) Assert.That(level.runs, Is.LessThanOrEqualTo(6), $"LOD{level.lod}");
+            // Six runs a level, three more for a far level tried again without its shape edges.
+            foreach (var level in levels) Assert.That(level.runs, Is.LessThanOrEqualTo(level.lod >= 2 ? 9 : 6), $"LOD{level.lod}");
             Assert.That(clock.ElapsedMilliseconds, Is.LessThan(200), "1.5k triangles, two levels");
         }
 
@@ -194,6 +195,51 @@ namespace SashaRX.UnityMeshLab.Tests
             settings.diagonalError = .01f;
             var surface = LodTestShapes.Box();
             Assert.That(LodChain.Tolerances(surface, settings)[0], Is.EqualTo(.01f * surface.Diagonal).Within(1e-6f));
+        }
+
+        /// <summary>The ridged plate's levels with a ceiling of six triangles each: only the ridge's shape edges hold them above it.</summary>
+        static LodLevel[] RidgeChain(int freeFrom)
+        {
+            var surface = LodTestShapes.RidgedPlate();
+            var settings = LodChainSettings.Default(4);
+            settings.freeShapeEdgesFrom = freeFrom;
+            for (int i = 0; i < settings.ratios.Length; i++) settings.ratios[i] = 6.5f / surface.TriangleCount;
+            return LodChain.Run(surface, settings);
+        }
+
+        [Test]
+        public void FarLevelLetsAShapeEdgeSmallerThanItsErrorGo()
+        {
+            var surface = LodTestShapes.RidgedPlate();
+            var levels = RidgeChain(2);
+            // The ridge is 5 mm high: one pixel is 3.7 mm at LOD2, 7.4 mm at LOD3.
+            Assert.That(levels[1].shapeEdgesFreed, Is.False, "LOD2: the ridge is larger than the error");
+            Assert.That(levels[1].limit, Is.EqualTo(LodLimit.ShapeEdge), "LOD2 says what holds it");
+            Assert.That(levels[2].shapeEdgesFreed, Is.True, "LOD3: the ridge is within the error");
+            Assert.That(levels[2].triangles, Is.LessThan(levels[1].triangles));
+            Assert.That(levels[2].triangles, Is.LessThanOrEqualTo(levels[2].ceiling));
+            foreach (var level in levels) AssertSurface(surface, level);
+        }
+
+        [Test]
+        public void ShapeEdgesStayWhenFreeingIsOff()
+        {
+            foreach (var level in RidgeChain(0))
+            {
+                Assert.That(level.shapeEdgesFreed, Is.False, $"LOD{level.lod}");
+                Assert.That(level.limit, Is.EqualTo(LodLimit.ShapeEdge), $"LOD{level.lod} says what holds it");
+            }
+        }
+
+        [Test]
+        public void LevelHeldBySeamsAfterItsShapeEdgesWentSaysSeams()
+        {
+            // The box's faces are texture islands: without its shape edges, its seams still hold it at 12.
+            var levels = Chain(LodTestShapes.Box(), 3);
+            Assert.That(levels[1].triangles, Is.EqualTo(12));
+            Assert.That(levels[1].shapeEdgesFreed, Is.False);
+            Assert.That(levels[1].limit, Is.EqualTo(LodLimit.Uv0Seam));
+            Assert.That(LodReport.Note(levels[1]), Does.Contain("texture (UV0) seams"));
         }
 
         static void AssertSurface(LodSurface surface, LodLevel level)

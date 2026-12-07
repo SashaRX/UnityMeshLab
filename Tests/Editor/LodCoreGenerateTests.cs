@@ -122,6 +122,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TabGeneratesWithTheCoreByDefaultAndReportsEachLevel()
+        {
+            var context = CreateBarrier();
+            var tool = new LodGenerationTool();
+            tool.OnActivate(context, null);
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            typeof(LodGenerationTool).GetMethod("ExecGenerateLods", flags).Invoke(tool, new object[] { 1 });
+            foreach (var go in context.GeneratedLodObjects) owned.Add(go.GetComponent<MeshFilter>().sharedMesh);
+
+            Assert.That(typeof(LodGenerationTool).GetField("lastGenerationError", flags).GetValue(tool), Is.Null);
+            var results = (System.Collections.IList)typeof(LodGenerationTool).GetField("lastResults", flags).GetValue(tool);
+            Assert.That(results, Has.Count.EqualTo(2));
+            foreach (var result in results)
+            {
+                var level = (LodLevel)result.GetType().GetField("core").GetValue(result);
+                Assert.That(level, Is.Not.Null, "the core made the level");
+                Assert.That(LodGenerationTool.CoreState(level), Is.Not.EqualTo(UiState.Error));
+            }
+        }
+
+        [Test]
         public void InvalidCoreSettingsAreRefused()
         {
             var context = CreateBarrier();
