@@ -30,6 +30,9 @@ namespace SashaRX.UnityMeshLab
         const float GroupMarkColumn = UiTheme.SwatchSize + UiTheme.CheckWidth + 2f * UiTheme.RowGap;
         const float GroupStateColumn = 2f * UiTheme.RowLabelWidth;
         const float GroupActionsColumn = 2f * UiTheme.RowButtonWidth + UiTheme.RowWideButtonWidth + 3f * UiTheme.RowGap;
+        // The pane's width from which a row holds the rooms a group stands in beside a name of one width, its buttons still in view.
+        internal const float GroupWideWidth = GroupMarkColumn + UiTheme.FieldMaxWidth + UiTheme.FieldWidth + UiTheme.NumberWidth + GroupStateColumn
+            + GroupActionsColumn + UiTheme.SettingsChrome;
         // Read again like the room list: after hierarchy changes or a new Undo step, at most once per ZonesRereadSeconds while the
         // step is drawn.
         internal List<ProbeGroupInfo> Groups(double now)
@@ -93,7 +96,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             // A wide pane has room for the rooms a group stands in: the names keep one width and the rooms take the rest.
-            bool wide = width >= UiTheme.StepColumnsWidth;
+            bool wide = width >= GroupWideWidth;
             if (wide)
                 UiList.Header((null, GroupMarkColumn), ("Group", UiTheme.FieldMaxWidth), ("Rooms", 0f), ("Probes", UiTheme.NumberWidth), ("State", GroupStateColumn),
                     (null, GroupActionsColumn));
@@ -166,10 +169,10 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (wide)
                     GUILayout.Label(new GUIContent(RoomsText(info), "The rooms the group's probes stand in, most probes first"), EditorStyles.miniLabel,
-                        GUILayout.MinWidth(UiTheme.NumberWidth), GUILayout.ExpandWidth(true));
+                        GUILayout.MinWidth(UiTheme.FieldWidth), GUILayout.ExpandWidth(true));
                 GUILayout.Label(info.Count.ToString("N0"), GUILayout.Width(UiTheme.NumberWidth));
-                var (state, words, why) = GroupState(info);
-                UiStatus.Text(state, words, GroupStateColumn, why);
+                var (grade, words, why) = GroupState(info);
+                UiStatus.Text(grade, words, GroupStateColumn, why);
                 DrawGroupButtons(info, running);
             }
         }
