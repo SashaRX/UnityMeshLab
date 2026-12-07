@@ -535,10 +535,44 @@ namespace SashaRX.UnityMeshLab
 
         void RunStage(int n, Func<System.Threading.Tasks.Task> run, string label)
         {
-            stageSettingsAtRun[n] = StageSettings(n);
+            if (_pipelineInFlight) return;
             soloStage = n;
-            FireAndForget(run, label);
+            FireAndForget(() => RunStageRecorded(n, run), label);
             if (!_pipelineInFlight) soloStage = 0;
+        }
+
+        /// <summary>
+        /// A stage run on its own records its outcome as the Full Pipeline does: Running meanwhile,
+        /// Failed on an error, OK only when it left a result, and only then are its settings the ones
+        /// its result was made with. A cancel or a failure drops the earlier result, so it never stays OK.
+        /// </summary>
+        async System.Threading.Tasks.Task RunStageRecorded(int n, Func<System.Threading.Tasks.Task> run)
+        {
+            string settings = StageSettings(n);
+            stageOutcome[n] = StageStatus.Running;
+            try
+            {
+                await run();
+            }
+            catch
+            {
+                stageOutcome[n] = StageStatus.Failed;
+                throw;
+            }
+            // No result without an error is a cancel: the row says what is held now, nothing.
+            stageOutcome[n] = StageHolds(n) ? StageStatus.Success : StageStatus.Idle;
+            if (stageOutcome[n] == StageStatus.Success) stageSettingsAtRun[n] = settings;
+            if (n == 4) ForgetTransferOutcome();
+        }
+
+        /// <summary>
+        /// A new atlas leaves a Transfer made from the old one behind: held, it is out of date
+        /// (a fingerprint no settings match), else not run.
+        /// </summary>
+        void ForgetTransferOutcome()
+        {
+            stageOutcome[5] = StageStatus.Idle;
+            stageSettingsAtRun[5] = string.Empty;
         }
 
         // ──────────────── Repack: every setting, in one place ────────────────

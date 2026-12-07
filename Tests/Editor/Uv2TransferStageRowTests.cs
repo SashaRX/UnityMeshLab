@@ -75,6 +75,36 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(UiState.Stale, Stage(workflow, 5).State);
         }
 
+        static System.Threading.Tasks.Task RunAlone(UvTransferWorkflow workflow, int n, System.Threading.Tasks.Task run) =>
+            (System.Threading.Tasks.Task)typeof(UvTransferWorkflow).GetMethod("RunStageRecorded", Private)
+                .Invoke(workflow, new object[] { n, (System.Func<System.Threading.Tasks.Task>)(() => run) });
+
+        [Test]
+        public void AStageRunAloneThatLeavesNoResultIsNeverOk()
+        {
+            var context = new UvToolContext { AtlasResolution = 1024 };
+            var workflow = Workflow(context);
+            foreach (int n in new[] { 4, 5 })
+            {
+                SetOutcome(workflow, n, "Success");
+                NoteSettings(workflow, n);
+            }
+            context.ShellPaddingPx += 2;
+
+            // A Repack only cancelled after its new settings: the old atlas is gone, no new one came.
+            Assert.IsTrue(RunAlone(workflow, 4, System.Threading.Tasks.Task.CompletedTask).IsCompleted);
+            Assert.AreEqual(UiState.NotRun, Stage(workflow, 4).State, "a cancelled Repack holds no atlas");
+
+            context.HasTransfer = true;
+            Assert.AreEqual(UiState.Stale, Stage(workflow, 5).State, "a Transfer from the atlas before the Repack is out of date");
+            context.HasTransfer = false;
+            Assert.AreEqual(UiState.NotRun, Stage(workflow, 5).State);
+
+            var failed = RunAlone(workflow, 4, System.Threading.Tasks.Task.FromException(new System.InvalidOperationException("pack failed")));
+            Assert.IsTrue(failed.IsFaulted, "the error still reaches the pipeline's log");
+            Assert.AreEqual(UiState.Error, Stage(workflow, 4).State);
+        }
+
         [Test]
         public void AFailedOrSkippedStageSaysSo()
         {
