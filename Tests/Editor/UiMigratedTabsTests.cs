@@ -50,6 +50,9 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/CleanupTool.MeshChecks.cs",
             "Editor/Tools/CleanupTool.MeshDefects.cs",
             "Editor/Tools/CleanupTool.WithoutLodGroup.cs",
+            // Prefab Builder.
+            "Editor/Tools/PrefabBuilderTool.cs",
+            "Editor/Tools/PrefabBuilderTool.Levels.cs",
         };
 
         static readonly (string pattern, string instead)[] Banned =
