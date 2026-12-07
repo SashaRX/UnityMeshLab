@@ -1,5 +1,5 @@
 // CollisionMeshBuilder.cs — High-level API for collision mesh generation.
-// Simplified mode: CollisionSimplifier (meshoptimizer, shape edges kept); Convex Decomposition uses V-HACD via ConvexDecompNative.
+// Simplified mode: CollisionSimplifier (meshoptimizer, shape edges kept); Convex Decomposition uses CoACD (CollisionCoacd) or V-HACD via ConvexDecompNative.
 
 using System;
 using System.Collections.Generic;
@@ -94,8 +94,17 @@ namespace SashaRX.UnityMeshLab
 
         // ── Convex Decomposition mode ──
 
+        /// <summary>
+        /// CoACD cuts a closed mesh by planes where it is concave (no voxels); V-HACD voxelises.
+        /// With CoACD a part that is not closed is decomposed by V-HACD.
+        /// </summary>
+        public enum ConvexEngine { CoACD, VHACD }
+
         public struct ConvexDecompSettings
         {
+            public ConvexEngine engine;
+            /// <summary>CoACD: the largest concavity a hull may keep, relative to the part's size; 0 = 0.05.</summary>
+            public float concavity;
             public int   maxHulls;
             public int   resolution;
             public int   maxVertsPerHull;
@@ -125,6 +134,8 @@ namespace SashaRX.UnityMeshLab
 
             public static ConvexDecompSettings Default => new ConvexDecompSettings
             {
+                engine            = ConvexEngine.CoACD,
+                concavity         = CollisionCoacd.DefaultConcavity,
                 maxHulls          = 16,
                 resolution        = 100000,
                 maxVertsPerHull   = 64,
@@ -208,13 +219,19 @@ namespace SashaRX.UnityMeshLab
             public float closedOpening;
             /// <summary>Whether the hulls that close <see cref="closedOpening"/> had reached Max Hulls.</summary>
             public bool closedAtHullLimit;
+            /// <summary>Parts decomposed by CoACD, and by V-HACD.</summary>
+            public int coacdParts, vhacdParts;
+            /// <summary>Parts CoACD could not take (not closed) and V-HACD decomposed instead.</summary>
+            public int notClosedParts;
+            /// <summary>CoACD was asked for but the native plugin is a build without it: V-HACD ran.</summary>
+            public bool coacdUnavailable;
             public List<ElementReport> elementReports;
             public List<ShapeReport> shapeReports;
         }
 
         /// <summary>
-        /// Decompose a mesh into convex hulls using V-HACD.
-        /// Returns one Mesh per convex hull.
+        /// Decompose a mesh into convex hulls with the settings' engine (CoACD, a part that is not
+        /// closed by V-HACD). Returns one Mesh per convex hull.
         /// </summary>
         public static ConvexDecompResult BuildConvexDecomposition(Mesh sourceMesh, ConvexDecompSettings settings)
         {
@@ -223,7 +240,7 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 readable = MeshAccess.Readable(sourceMesh, out isCopy);
-                // The grouped path keeps openings per part group; the whole mesh is one V-HACD run.
+                // The grouped path keeps openings per part group; the whole mesh is one decomposition.
                 bool grouped = settings.groupNearbyParts || settings.prepareElements || settings.preferSimpleShapes;
                 var result = grouped || readable == null
                     ? BuildConvexDecompositionReadable(readable, settings)
@@ -317,6 +334,12 @@ namespace SashaRX.UnityMeshLab
                 return result;
             }
 
+            if (!CollisionCoacd.ValidConcavity(settings.concavity))
+            {
+                result.error = "Concavity must be 0.01-1";
+                return result;
+            }
+
             if (!CollisionOpeningGuard.Valid(settings.maxClosedGap))
             {
                 result.error = "The largest gap a collider may close must be finite and non-negative";
@@ -376,6 +399,9 @@ namespace SashaRX.UnityMeshLab
                 result.error = "Mesh has no triangles";
                 return result;
             }
+
+            if (settings.engine == ConvexEngine.CoACD && DecomposeWithCoacd(sourceMesh.name, positions, indices, settings, ref result))
+                return result;
 
             // Bound vertices by the triangle budget, not PhysX's vertex limit.
             int maxVPH = Mathf.Clamp(settings.maxVertsPerHull, 8, MaxConvexVertices);
@@ -448,6 +474,7 @@ namespace SashaRX.UnityMeshLab
                     result.hulls.Add(mesh);
                 }
 
+                result.vhacdParts = 1;
                 result.ok = true;
             }
             finally
@@ -462,6 +489,60 @@ namespace SashaRX.UnityMeshLab
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// CoACD on a closed mesh. False when the mesh is not closed: the caller runs V-HACD.
+        /// True when CoACD answered, the hulls or the error in <paramref name="result"/>.
+        /// </summary>
+        static bool DecomposeWithCoacd(string name, Vector3[] positions, int[] indices,
+            ConvexDecompSettings settings, ref ConvexDecompResult result)
+        {
+            CollisionCoacd.Status status;
+            List<CollisionCoacd.Hull> hulls;
+            try
+            {
+                status = CollisionCoacd.Decompose(positions, indices, settings.concavity,
+                    Mathf.Clamp(settings.maxHulls, 1, 64), Mathf.Clamp(settings.maxVertsPerHull, 8, MaxConvexVertices), out hulls);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                // A plugin built before CoACD: V-HACD takes the part, the result says so.
+                result.coacdUnavailable = true;
+                return false;
+            }
+            if (status == CollisionCoacd.Status.NotClosed)
+            {
+                result.notClosedParts = 1;
+                return false;
+            }
+            if (status != CollisionCoacd.Status.Ok) { result.error = $"CoACD failed ({status})"; return true; }
+            try
+            {
+                for (int h = 0; h < hulls.Count; h++)
+                {
+                    var hull = hulls[h];
+                    int triangles = hull.indices.Length / 3;
+                    if (hull.positions.Length < 4 || hull.positions.Length > MaxConvexVertices || triangles < 4 || triangles > MaxConvexTriangles)
+                    {
+                        result.error = $"Hull {h} exceeds Unity's convex budget or has no closed volume ({hull.positions.Length} vertices, {triangles} triangles)";
+                        return true;
+                    }
+                    var mesh = new Mesh { name = $"{name}_hull{h}" };
+                    mesh.SetVertices(hull.positions);
+                    mesh.SetTriangles(hull.indices, 0);
+                    mesh.RecalculateBounds();
+                    result.hulls.Add(mesh);
+                }
+                result.coacdParts = 1;
+                result.ok = result.hulls.Count > 0;
+                if (!result.ok) result.error = "CoACD produced zero hulls";
+                return true;
+            }
+            finally
+            {
+                if (!result.ok) { DestroyHulls(result.hulls); result.hulls.Clear(); }
+            }
         }
 
         static bool ValidPartSettings(ConvexDecompSettings settings) =>
@@ -538,6 +619,10 @@ namespace SashaRX.UnityMeshLab
                         hull.name = source.name + "_hull" + result.hulls.Count;
                         result.hulls.Add(hull);
                     }
+                    result.coacdParts += output.coacdParts;
+                    result.vhacdParts += output.vhacdParts;
+                    result.notClosedParts += output.notClosedParts;
+                    result.coacdUnavailable |= output.coacdUnavailable;
                     if (output.closedOpening > result.closedOpening)
                     {
                         result.closedOpening = output.closedOpening;
@@ -576,10 +661,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// V-HACD on <paramref name="mesh"/>, split further while a hull stands in space
+        /// The settings' engine on <paramref name="mesh"/>, split further while a hull stands in space
         /// <paramref name="model"/> leaves empty wider than the settings' largest closed gap.
-        /// A coarser volume error stops splitting early and bridges the model's openings; each
-        /// retry lowers it, and the result whose hulls lie closest to the model is kept.
+        /// A coarser volume error (V-HACD) or concavity (CoACD) stops splitting early and bridges
+        /// the model's openings; each retry lowers both, and the result whose hulls lie closest
+        /// to the model is kept.
         /// </summary>
         static ConvexDecompResult DecomposeKeepingOpenings(Mesh mesh, Mesh model, ConvexDecompSettings settings)
         {
@@ -591,12 +677,11 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 float span = OpenSpan(result.hulls, surface);
-                foreach (float volumeError in CollisionOpeningGuard.FinerVolumeErrors(settings.minVolumePerHull))
+                foreach (var finerSettings in CollisionOpeningGuard.Finer(settings))
                 {
                     if (span <= limit) break;
-                    settings.minVolumePerHull = volumeError;
                     // A failed run has already destroyed its own hulls; the result so far stands.
-                    var finer = BuildConvexDecompositionReadable(mesh, settings);
+                    var finer = BuildConvexDecompositionReadable(mesh, finerSettings);
                     if (!finer.ok) break;
                     float finerSpan = OpenSpan(finer.hulls, surface);
                     if (finerSpan < span) { DestroyHulls(result.hulls); result = finer; span = finerSpan; }

@@ -79,5 +79,18 @@ namespace SashaRX.UnityMeshLab.Tests
             changed.maxError *= 2;
             Assert.AreEqual(-1, CollisionPresets.Matching(false, changed, preset.hulls));
         }
+
+        [Test]
+        public void TheEngineLineSaysWhichPartsVhacdTookAndWhy()
+        {
+            var node = Hulls();
+            Assert.IsNull(CollisionReport.Engines(node), "V-HACD asked for: no line.");
+            node.coacdParts = 4;
+            node.notClosedParts = 1;
+            Assert.AreEqual("CoACD: 4 parts; V-HACD: 1 part not closed (open edges or holes)", CollisionReport.Engines(node));
+            CollectionAssert.Contains(CollisionReport.Remarks(node), CollisionReport.Engines(node));
+            node.coacdUnavailable = true;
+            StringAssert.Contains("V-HACD decomposed every part", CollisionReport.Engines(node));
+        }
     }
 }

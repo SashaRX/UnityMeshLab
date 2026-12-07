@@ -82,6 +82,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void RetriesLowerTheVolumeErrorAndTheConcavityStepByStep()
+        {
+            var settings = CollisionMeshBuilder.ConvexDecompSettings.CoarseParts;
+            var steps = CollisionOpeningGuard.Finer(settings).ToArray();
+            CollectionAssert.AreEqual(new[] { 40f, 10f, 1f }, steps.Select(s => s.minVolumePerHull).ToArray());
+            CollectionAssert.AreEqual(new[] { .03f, .02f, .01f }, steps.Select(s => s.concavity).ToArray());
+            settings.minVolumePerHull = 1;
+            settings.concavity = .025f;
+            steps = CollisionOpeningGuard.Finer(settings).ToArray();
+            CollectionAssert.AreEqual(new[] { .02f, .01f }, steps.Select(s => s.concavity).ToArray(), "Only finer than the current.");
+            Assert.IsTrue(steps.All(s => Mathf.Approximately(s.minVolumePerHull, 1)));
+        }
+
+        [Test]
         public void AHullBridgingADoorwayStandsHalfItsWidthFromTheModel()
         {
             var (points, indices) = Wall(.9f);

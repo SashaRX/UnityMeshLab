@@ -41,6 +41,26 @@ namespace SashaRX.UnityMeshLab
         internal static string ClosedCause(bool atHullLimit) =>
             atHullLimit ? "Max Hulls allows no finer split" : "finer splits did not open it";
 
+        /// <summary>CoACD concavities tried alongside, step for step: each cuts finer than the last.</summary>
+        static readonly float[] Concavities = { .03f, .02f, .01f };
+
+        /// <summary>
+        /// The settings to retry a decomposition with, each finer than the last for whichever
+        /// engine runs it: a lower V-HACD volume error, a lower CoACD concavity.
+        /// </summary>
+        internal static IEnumerable<CollisionMeshBuilder.ConvexDecompSettings> Finer(CollisionMeshBuilder.ConvexDecompSettings settings)
+        {
+            for (int i = 0; i < VolumeErrors.Length; i++)
+            {
+                bool volume = VolumeErrors[i] < settings.minVolumePerHull;
+                bool concave = Concavities[i] < CollisionCoacd.Concavity(settings.concavity);
+                if (!volume && !concave) continue;
+                if (volume) settings.minVolumePerHull = VolumeErrors[i];
+                if (concave) settings.concavity = Concavities[i];
+                yield return settings;
+            }
+        }
+
         /// <summary>The volume errors below <paramref name="current"/> to retry a decomposition with.</summary>
         internal static IEnumerable<float> FinerVolumeErrors(float current)
         {
