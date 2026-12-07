@@ -186,12 +186,15 @@ namespace SashaRX.UnityMeshLab
         // The step's work in flight on its button: the done part washed in the state's colour, pulsing as a working
         // tab's button does, over a bar along the lower edge. Nothing repaints for it: the hub repaints the window
         // ten times a second while it lives.
-        static void DrawProgress(Rect button, UiStep step)
+        static void DrawProgress(Rect button, UiStep step) => DrawProgress(button, step.State, step.Progress);
+
+        /// <summary>Work in flight on a button (a step's, a stage's action): nothing while <paramref name="progress"/> is null. Call on repaint.</summary>
+        internal static void DrawProgress(Rect button, UiState? state, float? progress)
         {
-            if (!step.Progress.HasValue) return;
-            Rect done = ProgressDone(button, step.Progress.Value);
-            EditorGUI.DrawRect(done, UiTheme.StepProgressWash(step.State, HubTabBar.Pulse(EditorApplication.timeSinceStartup)));
-            EditorGUI.DrawRect(new Rect(done.x, done.yMax - UiTheme.StepProgressHeight, done.width, UiTheme.StepProgressHeight), UiTheme.StepProgress(step.State));
+            if (!progress.HasValue) return;
+            Rect done = ProgressDone(button, progress.Value);
+            EditorGUI.DrawRect(done, UiTheme.StepProgressWash(state, HubTabBar.Pulse(EditorApplication.timeSinceStartup)));
+            EditorGUI.DrawRect(new Rect(done.x, done.yMax - UiTheme.StepProgressHeight, done.width, UiTheme.StepProgressHeight), UiTheme.StepProgress(state));
         }
 
         static bool StepAction(UiStep step)
