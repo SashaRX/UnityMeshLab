@@ -1,5 +1,6 @@
 // UiStatus.cs — a state shown the same way in every tab: an icon in the state's
-// colour (✓ ! ✗ · ↻ … ⏭), a line of text after it, or a message that asks for action.
+// colour (✓ ! ✗ · ↻ … ⏭), a line of text after it, a message that asks for action, or
+// the bar of work in flight with Cancel beside it.
 using UnityEditor;
 using UnityEngine;
 
@@ -7,7 +8,7 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class UiStatus
     {
-        static GUIStyle iconStyle, lineStyle;
+        static GUIStyle iconStyle, lineStyle, iconLineStyle;
 
         static GUIStyle IconStyle
         {
@@ -26,6 +27,24 @@ namespace SashaRX.UnityMeshLab
                 if (lineStyle == null)
                     lineStyle = new GUIStyle(EditorStyles.miniLabel) { wordWrap = true };
                 return lineStyle;
+            }
+        }
+
+        // Small text after an icon: lowered to the middle of the icon's cell, which is as tall as a row's button, so the
+        // words stand on one line with the icon before them and with a switch beside them.
+        static GUIStyle IconLineStyle
+        {
+            get
+            {
+                if (iconLineStyle == null)
+                {
+                    RectOffset padding = LineStyle.padding;
+                    iconLineStyle = new GUIStyle(LineStyle)
+                    {
+                        padding = new RectOffset(padding.left, padding.right, padding.top + UiTheme.SmallTextDrop, padding.bottom),
+                    };
+                }
+                return iconLineStyle;
             }
         }
 
@@ -84,7 +103,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Icon(state, tooltip);
-                GUILayout.Label(new GUIContent(text, tooltip), LineStyle);
+                GUILayout.Label(new GUIContent(text, tooltip), IconLineStyle);
             }
         }
 
@@ -105,6 +124,22 @@ namespace SashaRX.UnityMeshLab
         {
             if (string.IsNullOrEmpty(text)) return;
             EditorGUILayout.HelpBox(text, Box(state));
+        }
+
+        /// <summary>
+        /// Work in flight: its bar over the width there is, with a few words of where it is, and Cancel beside it.
+        /// True when Cancel was pressed. A fraction not known yet (under 0) is an empty bar.
+        /// </summary>
+        internal static bool Progress(float fraction, string text, string cancelTooltip)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                // In a button's margins: the bar stands in line with Cancel beside it and with the rows under it.
+                Rect bar = GUILayoutUtility.GetRect(GUIContent.none, GUI.skin.button, GUILayout.MinWidth(UiTheme.NumberWidth),
+                    GUILayout.Height(UiTheme.ActionHeight), GUILayout.ExpandWidth(true));
+                EditorGUI.ProgressBar(bar, Mathf.Clamp01(fraction), text ?? "");
+                return UiActions.Button("Cancel", cancelTooltip, UiRole.Neutral, null, GUILayout.Width(UiTheme.NumberWidth));
+            }
         }
 
         internal static MessageType Box(UiState state) => state switch

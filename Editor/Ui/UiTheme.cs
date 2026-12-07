@@ -61,6 +61,8 @@ namespace SashaRX.UnityMeshLab
         // ── Lists ──
         internal const float RowHeight = 20f;
         internal const float StateIconWidth = 16f;
+        /// <summary>How far small text is lowered to stand in the middle of a row as tall as a state's icon or a row's button.</summary>
+        internal const int SmallTextDrop = 2;
         /// <summary>The name of a check in a table of checks, each with its state, numbers and buttons (Cleanup's Mesh checks).</summary>
         internal const float CheckNameWidth = 118f;
         /// <summary>The side of a colour square in a key to the Scene view's colours (UiStatus.Swatch).</summary>
