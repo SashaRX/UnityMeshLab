@@ -90,5 +90,52 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(sources, snapshot.Sources.Count);
             CollectionAssert.AreEqual(new string[] { null, null }, Areas(snapshot));
         }
+    
+
+        // Small floor triangles, one around each point, in one piece under no room.
+        static ProbeGeometrySnapshot Pieces(params Vector3[] middles)
+        {
+            var snapshot = new ProbeGeometrySnapshot();
+            var vertices = new List<Vector3>();
+            var indices = new List<int>();
+            foreach (var at in middles)
+            {
+                indices.AddRange(new[] { vertices.Count, vertices.Count + 1, vertices.Count + 2 });
+                vertices.Add(at + new Vector3(-.1f, 0f, -.1f));
+                vertices.Add(at + new Vector3(0f, 0f, .2f));
+                vertices.Add(at + new Vector3(.1f, 0f, -.1f));
+            }
+            int mesh = snapshot.AddMesh(vertices.ToArray(), new[] { indices.ToArray() });
+            snapshot.AddInstance(mesh, Matrix4x4.identity, new[] { new ProbeGeometrySource
+            {
+                path = "Floor", architecture = true, kind = ProbeGeometryClass.Architecture,
+            } });
+            return snapshot;
+        }
+
+        static Bounds Box(float x0, float z0, float x1, float z1)
+        {
+            var box = new Bounds();
+            box.SetMinMax(new Vector3(x0, -.3f, z0), new Vector3(x1, 3.3f, z1));
+            return box;
+        }
+
+        [Test]
+        public void AnLShapedRoomInTwoBoxesLeavesItsCornerToTheNeighbour()
+        {
+            // An L over [0, 12] × [0, 6] and [0, 6] × [6, 12]; the corner [6, 12] × [6, 12] another room. Walls at x = 6, z = 6,
+            // each box past its places by .3 m.
+            var rooms = new List<(string room, Bounds box)>
+            {
+                ("L", Box(-.3f, -.3f, 12.3f, 6.3f)),
+                ("L", Box(-.3f, 5.7f, 6.3f, 12.3f)),
+                ("Corner", Box(5.7f, 5.7f, 12.3f, 12.3f)),
+            };
+            var snapshot = Pieces(new Vector3(10f, 0f, 2f), new Vector3(2f, 0f, 10f), new Vector3(9f, 0f, 9f), new Vector3(6.2f, 0f, 9f));
+            snapshot.AssignAreas(rooms);
+            CollectionAssert.AreEqual(new[] { "L", "L", "Corner", "Corner" }, Areas(snapshot),
+                "By the wall, in both rooms' boxes, a piece goes to the room it is deeper in.");
+            Assert.AreEqual(1, snapshot.Sources.Count(source => source.area == "L"), "A room in two boxes is one copy of the piece.");
+        }
     }
 }
