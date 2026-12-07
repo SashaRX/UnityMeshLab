@@ -381,11 +381,11 @@ namespace SashaRX.UnityMeshLab
 
         // The kept object renders the faces it takes in as the absorbed object did: with a material
         // the absorbed object gave them (every one of its renderer's is among the kept one's), and
-        // shown wherever the absorbed object was shown.
+        // shown exactly where the absorbed object was: neither hides its faces nor reveals hidden ones.
         static bool SameLook(MeshFilter absorbed, MeshFilter kept)
         {
             if (!absorbed.TryGetComponent<MeshRenderer>(out var from) || !kept.TryGetComponent<MeshRenderer>(out var to)) return true;
-            if (Shown(from) && !Shown(to)) return false;
+            if (Shown(from) != Shown(to)) return false;
             var keptMaterials = to.sharedMaterials;
             return from.sharedMaterials.All(m => Array.IndexOf(keptMaterials, m) >= 0);
         }

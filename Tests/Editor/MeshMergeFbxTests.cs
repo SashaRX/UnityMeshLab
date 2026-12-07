@@ -437,18 +437,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AHiddenKeptObjectTakesNothingInFromAShownOne()
+        public void AKeptObjectShownOtherwiseThanTheMergedAwayOneTakesNothingIn([Values("Crate", "Bolt")] string hidden)
         {
+            // Crate hidden: Bolt's faces would be hidden with it. Bolt switched off: its faces would show.
             var (path, _, _) = Scene(false);
             var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
             PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
-            go.transform.Find("Crate").GetComponent<MeshRenderer>().enabled = false;
-            PrefabUtility.SaveAsPrefabAsset(go, folder + "/HiddenCrate.prefab");
+            if (hidden == "Crate") go.transform.Find("Crate").GetComponent<MeshRenderer>().enabled = false;
+            else go.transform.Find("Bolt").gameObject.SetActive(false);
+            PrefabUtility.SaveAsPrefabAsset(go, folder + "/Hidden.prefab");
             UnityEngine.Object.DestroyImmediate(go);
 
             var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[] { (Node("Bolt"), Node("Crate")) });
 
-            Assert.That(consumers.Refusals, Has.Some.Contains("'Bolt' in '" + folder + "/HiddenCrate.prefab'"), "Bolt's faces would be hidden with the kept object");
+            Assert.That(consumers.Refusals, Has.Some.Contains("'Bolt' in '" + folder + "/Hidden.prefab'"));
         }
 
         [Test]
