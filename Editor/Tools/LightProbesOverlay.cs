@@ -15,10 +15,12 @@ namespace SashaRX.UnityMeshLab
         int problemCursor;
 
         // The overlay's box in the Scene view's lower left corner: its size, how far it stands from the view's edges, and
-        // what is left inside its frame for a row and for one of the two columns of the key.
+        // what is left inside its frame for a row, for one of the two columns of the key and for one of the three layer
+        // switches that fill a row between them.
         const float OverlayWidth = 236f, OverlayHeight = 190f, OverlayInset = 8f, OverlayFromBottom = 32f;
         const float OverlayRow = OverlayWidth - 2f * OverlayInset, OverlayKey = OverlayRow * .5f;
-        const int KeyColumns = 2;
+        const int KeyColumns = 2, LayerSwitches = 3;
+        const float OverlayLayer = (OverlayRow - (LayerSwitches - 1) * UiTheme.RowGap) / LayerSwitches;
 
         // The legend, what is drawn and a walk through the problem places, in the Scene view's corner.
         void DrawOverlay(SceneView sv)
@@ -45,7 +47,7 @@ namespace SashaRX.UnityMeshLab
                     for (int role = first; role < Math.Min(first + KeyColumns, ProbePalette.Roles.Length); role++)
                         using (new GUILayout.HorizontalScope(GUILayout.Width(OverlayKey)))
                         {
-                            UiStatus.Swatch(ProbePalette.Roles[role], RoleShort[role], RoleNames[role]);
+                            UiStatus.Swatch(ProbePalette.Roles[role], RoleShort[role], RoleNames[role], small: true);
                             GUILayout.FlexibleSpace();
                         }
         }
@@ -54,9 +56,9 @@ namespace SashaRX.UnityMeshLab
         {
             using (new GUILayout.HorizontalScope())
             {
-                bool changed = UiActions.Chip(ref state.showLinks, "Links", "The lines Unity blends light along");
-                changed |= UiActions.Chip(ref state.showProblemPoints, "Problems", "Orange: outside the probes; red: light from behind a wall");
-                changed |= UiActions.Chip(ref state.showDark, "Dark", "The dark probes found after a bake");
+                bool changed = UiActions.Chip(ref state.showLinks, "Links", "The lines Unity blends light along", width: OverlayLayer);
+                changed |= UiActions.Chip(ref state.showProblemPoints, "Problems", "Orange: outside the probes; red: light from behind a wall", width: OverlayLayer);
+                changed |= UiActions.Chip(ref state.showDark, "Dark", "The dark probes found after a bake", width: OverlayLayer);
                 if (changed)
                     SceneView.RepaintAll();
             }
