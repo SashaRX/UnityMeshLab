@@ -1,6 +1,6 @@
 // ProbePalette.cs — the colours of the Light Probes tab that are no state of the
 // interface: what a probe is for (its role), as the Scene view draws the probe and
-// the tab's result names it. One place, so the key under a result and the spheres in
+// the tab's result names it, and the marks of the checks after a bake. One place, so the key under a result and the spheres in
 // the scene cannot drift apart.
 using UnityEngine;
 
@@ -16,5 +16,21 @@ namespace SashaRX.UnityMeshLab
         };
 
         internal static Color Role(ProbeRole role) => Roles[(int)role];
+
+        /// <summary>After a bake: a probe the others predict badly, one they predict well, and where a probe is missing.</summary>
+        internal static readonly Color Undersampled = new Color(1f, .2f, .2f);
+        internal static readonly Color Redundant = new Color(.6f, .6f, .6f, .8f);
+        internal static readonly Color Gap = new Color(.2f, 1f, .3f);
+
+        /// <summary>The ring round a dark baked probe, by how dark it is.</summary>
+        internal static Color Dark(BakedProbeCheck.Darkness kind)
+        {
+            switch (kind)
+            {
+                case BakedProbeCheck.Darkness.Zero: return Color.magenta;
+                case BakedProbeCheck.Darkness.Black: return Color.red;
+                default: return new Color(1f, .55f, 0f);
+            }
+        }
     }
 }
