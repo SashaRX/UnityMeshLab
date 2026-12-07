@@ -191,5 +191,49 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Greater(stats.removedVertices, 0);
             Assert.LessOrEqual(CollisionTestShapes.SampledDistance(positions, indices.ToArray(), rebuilt, tris), 1e-3f + 1e-5f);
         }
+
+        [Test]
+        public void ACreaseInsideASeedsAngleStaysAnEdge()
+        {
+            // Every face is within 0.5° of the first, but the two faces on the edge from the centre
+            // to the fifth rim point turn by about 0.6°: that edge is kept, the centre too.
+            float h = Mathf.Tan(0.3f * Mathf.Deg2Rad);
+            var positions = new[]
+            {
+                Vector3.zero, new Vector3(1, 0, 0), new Vector3(1, 0, 1), new Vector3(0, 0, 1),
+                new Vector3(-1, h, 0), new Vector3(0, -h, -1), new Vector3(1, 0, -1),
+            };
+            var indices = new List<int>();
+            for (int i = 0; i < 6; i++) indices.AddRange(new[] { 0, 1 + (i + 1) % 6, 1 + i });
+            var settings = new CollisionPlanarRegions.Settings { angle = 0.5f, planeTolerance = 0.1f };
+            CollisionPlanarRegions.Rebuild(positions, indices.ToArray(), settings, out var rebuilt, out var tris, out _);
+            Assert.IsTrue(HasEdge(rebuilt, tris, Vector3.zero, positions[5]), "the crease edge is gone");
+        }
+
+        [Test]
+        public void AThinLoneFaceIsNotErased()
+        {
+            // A box and, nine units away, one thin triangle whose middle corner lies within the
+            // tolerance of the line through the other two: the triangle is kept.
+            CollisionTestShapes.GridBox(Vector3.one, 1, out var box, out var boxIndices);
+            var positions = new List<Vector3>(box) { new Vector3(-1, 0, 10), new Vector3(0, 0.0001f, 10), new Vector3(1, 0, 10) };
+            var indices = new List<int>(boxIndices) { box.Length, box.Length + 1, box.Length + 2 };
+            var settings = new CollisionPlanarRegions.Settings { angle = 1, planeTolerance = 1e-3f };
+            CollisionPlanarRegions.Rebuild(positions.ToArray(), indices.ToArray(), settings, out var rebuilt, out var tris, out _);
+            bool kept = false;
+            foreach (int v in tris) kept |= rebuilt[v].z > 5;
+            Assert.IsTrue(kept, "the lone triangle was erased");
+        }
+
+        static bool HasEdge(Vector3[] p, int[] t, Vector3 a, Vector3 b)
+        {
+            for (int f = 0; f < t.Length; f += 3)
+                for (int k = 0; k < 3; k++)
+                {
+                    Vector3 from = p[t[f + k]], to = p[t[f + (k + 1) % 3]];
+                    if ((from == a && to == b) || (from == b && to == a)) return true;
+                }
+            return false;
+        }
     }
 }
