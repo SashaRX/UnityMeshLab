@@ -63,6 +63,45 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(root); }
         }
 
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        // The same hierarchy as an imported model: an FBX, so the target is a model asset and
+        // the step makes its variant (a prefab stand-in is changed in place instead).
+        string FbxModel(string name)
+        {
+            var mesh = new Mesh
+            {
+                name = "Seat_Wood_COL",
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward },
+                triangles = new[] { 0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3 },
+            };
+            mesh.RecalculateNormals();
+            var material = new Material(Shader.Find("Standard")) { name = "M_Seat" };
+            var root = new GameObject(name);
+            try
+            {
+                foreach (string node in new[] { "Seat_Wood_LOD0", "Seat_Wood_COL" })
+                {
+                    var child = new GameObject(node);
+                    child.transform.SetParent(root.transform, false);
+                    child.transform.localPosition = new Vector3(0, 1, 0);
+                    child.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    child.AddComponent<MeshRenderer>().sharedMaterial = material;
+                }
+                string path = $"{folder}/{name}.fbx";
+                FbxExport.Write(path, root);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                Assert.IsInstanceOf<ModelImporter>(AssetImporter.GetAtPath(path), "the stand-in is imported as a model");
+                return path;
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(material);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+#endif
+
         static PrepareReport Run(IPrepareStep step, PrefabOutput output, string model, bool apply)
         {
             var context = new PrepareContext(PrepareTarget.ForAsset(model), output.Root, false, output.Refusal, output);
@@ -72,10 +111,11 @@ namespace SashaRX.UnityMeshLab.Tests
             return report;
         }
 
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         [Test]
         public void Output_SavesTheChangesAsAVariantOfTheModelAndAReopenedOneNeedsNothing()
         {
-            string model = Model("SM_Bench");
+            string model = FbxModel("SM_Bench");
             string variant = $"{folder}/Bench.prefab";
 
             using (var output = PrefabOutput.Open(model, variant))
@@ -102,6 +142,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(0, Run(new ColliderStep(), output, model, false).Count(PrepareLevel.Changed), "a second run changes nothing");
             }
         }
+#endif
 
         [Test]
         public void Output_KeepsAnActivatedCollisionNodeAsAnOverrideOfTheVariant()
@@ -121,10 +162,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 "the model keeps its own state");
         }
 
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         [Test]
         public void Output_RefusesWhenAnotherPrefabIsInTheVariantsPlace()
         {
-            string model = Model("SM_Bench");
+            string model = FbxModel("SM_Bench");
             string other = Model("Bench");   // Bench.prefab: a prefab of its own, not a variant of SM_Bench
 
             using (var output = PrefabOutput.Open(model, other))
@@ -139,13 +181,23 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void SkipReason_SaysAPrefabAndASceneObjectAreChangedInPlace()
+        public void SkipReason_SaysOnlyAModelThatWasNotOpened()
         {
-            string model = Model("SM_Bench");
+            string model = FbxModel("SM_Bench");
             var step = new PrefabStep();
-            StringAssert.Contains("in place", step.SkipReason(new PrepareContext(PrepareTarget.ForAsset(model), null, false)));
+            Assert.AreEqual("the model was not opened", step.SkipReason(new PrepareContext(PrepareTarget.ForAsset(model), null, false)));
+        }
+#endif
+
+        // A prefab or a scene object is changed in place: the step runs on it (its plan says so).
+        [Test]
+        public void SkipReason_NoneForAPrefabOrASceneObject()
+        {
+            string prefab = Model("Bench");
+            var step = new PrefabStep();
+            Assert.IsNull(step.SkipReason(new PrepareContext(PrepareTarget.ForAsset(prefab), null, false)));
             var go = new GameObject("Bench");
-            try { StringAssert.Contains("with Undo", step.SkipReason(new PrepareContext(PrepareTarget.ForSceneObject(go), go, true))); }
+            try { Assert.IsNull(step.SkipReason(new PrepareContext(PrepareTarget.ForSceneObject(go), go, true))); }
             finally { Object.DestroyImmediate(go); }
         }
     }
