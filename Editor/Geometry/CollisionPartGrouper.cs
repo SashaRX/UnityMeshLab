@@ -28,18 +28,19 @@ namespace SashaRX.UnityMeshLab
         {
             if (indices.Length == 0) return new List<Part>();
             var slots = MeshGeometry.WeldPositions(vertices, out _);
-            var forest = Forest(indices.Length / 3);
+            int faceCount = indices.Length / 3;
+            var forest = new DisjointSet(faceCount);
             var edgeFace = new Dictionary<(int, int), int>();
             // UV/normal seams share geometric edges. A single shared point does
             // not make two shells one manifold element.
-            for (int f = 0; f < forest.Length; f++)
+            for (int f = 0; f < faceCount; f++)
             {
                 for (int k = 0; k < 3; k++)
                 {
                     int a = slots[indices[f * 3 + k]], b = slots[indices[f * 3 + (k + 1) % 3]];
                     if (a == b) continue;
                     var edge = a < b ? (a, b) : (b, a);
-                    if (edgeFace.TryGetValue(edge, out int other)) Join(forest, f, other);
+                    if (edgeFace.TryGetValue(edge, out int other)) forest.Union(f, other);
                     else edgeFace.Add(edge, f);
                 }
             }
@@ -47,9 +48,9 @@ namespace SashaRX.UnityMeshLab
             var rootToPart = new Dictionary<int, int>();
             var pointSets = new List<HashSet<Vector3>>();
             Vector3 min = vertices[indices[0]], max = min;
-            for (int f = 0; f < forest.Length; f++)
+            for (int f = 0; f < faceCount; f++)
             {
-                int root = Find(forest, f);
+                int root = forest.Find(f);
                 if (!rootToPart.TryGetValue(root, out int part))
                 {
                     part = parts.Count;
@@ -74,7 +75,7 @@ namespace SashaRX.UnityMeshLab
                 MeshGeometry.PrincipalExtents(part.points, out part.normal);
             float gap = (max - min).magnitude * gapRatio;
             if (gap <= 0 || parts.Count < 2) return parts;
-            var groups = Forest(parts.Count);
+            var groups = new DisjointSet(parts.Count);
             float cosine = Mathf.Cos(angle * Mathf.Deg2Rad);
             var order = new List<int>();
             for (int i = 0; i < parts.Count; i++) order.Add(i);
@@ -89,28 +90,27 @@ namespace SashaRX.UnityMeshLab
                 {
                     int b = order[m];
                     if (parts[b].bounds.min.x > parts[a].bounds.max.x + gap) break;
-                    if (Find(groups, a) == Find(groups, b)) continue;
+                    if (groups.Connected(a, b)) continue;
                     if (Mathf.Abs(Vector3.Dot(parts[a].normal, parts[b].normal)) < cosine) continue;
                     if (MeshGeometry.BoundsDistance(parts[a].bounds, parts[b].bounds) > gap) continue;
                     if (surfaces[b] == null) surfaces[b] = new TriangleBvh(vertices, parts[b].indices.ToArray());
-                    if (SurfacesNear(vertices, parts[a].indices, surfaces[b], gap)) Join(groups, a, b);
+                    if (SurfacesNear(vertices, parts[a].indices, surfaces[b], gap)) groups.Union(a, b);
                 }
             }
             var merged = new List<Part>();
             rootToPart.Clear();
             for (int i = 0; i < parts.Count; i++)
             {
-                int root = Find(groups, i);
+                int root = groups.Find(i);
                 if (!rootToPart.TryGetValue(root, out int group))
                 {
                     group = merged.Count;
                     rootToPart.Add(root, group);
                     merged.Add(new Part());
                 }
-                merged[group].elements.Add(parts[i]);
-                merged[group].indices.AddRange(parts[i].indices);
-                merged[group].points.AddRange(parts[i].points);
+                Absorb(merged[group], parts[i]);
             }
+            foreach (var part in merged) MeshGeometry.PrincipalExtents(part.points, out part.normal);
             return merged;
         }
 
@@ -121,24 +121,97 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        static int[] Forest(int count)
+        /// <summary>Parts beyond this many are first joined in runs along the longest axis,
+        /// so the pairwise pass stays near a few million distances.</summary>
+        internal const int MaxPairwiseParts = 2048;
+
+        /// <summary>
+        /// Joins groups until no more than <paramref name="budget"/> remain, the nearest
+        /// first (the gap between their bounds; ties go to the lower indices), so a hull
+        /// budget smaller than the number of groups is met instead of refused. Returns how
+        /// many groups were joined into others; the result keeps the groups' first-seen order.
+        /// </summary>
+        internal static List<Part> MergeToBudget(List<Part> groups, int budget, out int merged)
         {
-            var parent = new int[count];
-            for (int i = 0; i < count; i++) parent[i] = i;
-            return parent;
+            merged = 0;
+            budget = Mathf.Max(1, budget);
+            if (groups.Count <= budget) return groups;
+            var runs = groups.Count > MaxPairwiseParts ? JoinRuns(groups, MaxPairwiseParts) : groups;
+            merged = groups.Count - runs.Count;
+            var sets = new DisjointSet(runs.Count);
+            int remaining = runs.Count;
+            foreach (var pair in PairsByGap(runs))
+            {
+                if (remaining <= budget) break;
+                if (sets.Union(pair.a, pair.b)) remaining--;
+            }
+            var labels = sets.Labels(out int count);
+            var result = new List<Part>(count);
+            for (int i = 0; i < count; i++) result.Add(null);
+            for (int i = 0; i < runs.Count; i++)
+            {
+                if (result[labels[i]] == null) result[labels[i]] = new Part();
+                else merged++;
+                Absorb(result[labels[i]], runs[i]);
+            }
+            foreach (var part in result) MeshGeometry.PrincipalExtents(part.points, out part.normal);
+            return result;
         }
 
-        static int Find(int[] parent, int index)
+        struct Pair { internal float gap; internal int a, b; }
+
+        static List<Pair> PairsByGap(List<Part> parts)
         {
-            while (parent[index] != index) { parent[index] = parent[parent[index]]; index = parent[index]; }
-            return index;
+            var pairs = new List<Pair>(parts.Count * (parts.Count - 1) / 2);
+            for (int a = 0; a < parts.Count; a++)
+                for (int b = a + 1; b < parts.Count; b++)
+                    pairs.Add(new Pair { gap = MeshGeometry.BoundsDistance(parts[a].bounds, parts[b].bounds), a = a, b = b });
+            pairs.Sort(ByGap);
+            return pairs;
         }
 
-        static void Join(int[] parent, int a, int b)
+        static int ByGap(Pair x, Pair y)
         {
-            a = Find(parent, a);
-            b = Find(parent, b);
-            if (a != b) parent[b] = a;
+            int order = x.gap.CompareTo(y.gap);
+            if (order == 0) order = x.a.CompareTo(y.a);
+            if (order == 0) order = x.b.CompareTo(y.b);
+            return order;
+        }
+
+        // Too many groups for pairwise gaps: neighbours along the longest axis of the whole
+        // model are joined in equal runs first. Deterministic: ties keep the input order.
+        static List<Part> JoinRuns(List<Part> groups, int runCount)
+        {
+            var all = groups[0].bounds;
+            foreach (var part in groups) all.Encapsulate(part.bounds);
+            var size = all.size;
+            int axis = 2;
+            if (size.x >= size.y && size.x >= size.z) axis = 0;
+            else if (size.y >= size.z) axis = 1;
+            var order = new List<int>(groups.Count);
+            for (int i = 0; i < groups.Count; i++) order.Add(i);
+            order.Sort((x, y) => {
+                int c = groups[x].bounds.center[axis].CompareTo(groups[y].bounds.center[axis]);
+                return c != 0 ? c : x.CompareTo(y);
+            });
+            var runs = new List<Part>(runCount);
+            for (int r = 0; r < runCount; r++)
+            {
+                int from = (int)((long)r * order.Count / runCount), to = (int)((long)(r + 1) * order.Count / runCount);
+                var run = new Part();
+                for (int n = from; n < to; n++) Absorb(run, groups[order[n]]);
+                runs.Add(run);
+            }
+            return runs;
+        }
+
+        static void Absorb(Part into, Part part)
+        {
+            if (into.points.Count == 0) into.bounds = part.bounds;
+            else into.bounds.Encapsulate(part.bounds);
+            foreach (var element in part.Elements) into.elements.Add(element);
+            into.indices.AddRange(part.indices);
+            into.points.AddRange(part.points);
         }
     }
 }
