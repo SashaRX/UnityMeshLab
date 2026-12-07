@@ -217,6 +217,11 @@ namespace SashaRX.UnityMeshLab
             public bool ok;
             public string error;
             public List<Mesh> hulls;
+            /// <summary>
+            /// The hulls as plain data, while the decomposition runs (on a worker, see <see cref="Decompose"/>):
+            /// <see cref="Materialize"/> turns them into <see cref="hulls"/> on the main thread.
+            /// </summary>
+            internal List<Piece> pieces;
             public int sourceTriCount;
             /// <summary>Part groups found before any were joined to fit Max Hulls.</summary>
             public int partGroupCount;
@@ -248,40 +253,95 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// A mesh as the decomposition works on it: a name, positions and one triangle list. Plain data: the
+        /// decomposition runs on a worker, and a Unity Mesh is made of it only at the end, on the main thread.
+        /// </summary>
+        internal sealed class Piece
+        {
+            internal string name;
+            internal Vector3[] positions;
+            internal int[] indices;
+
+            internal Piece(string name, Vector3[] positions, int[] indices)
+            {
+                this.name = name;
+                this.positions = positions;
+                this.indices = indices;
+            }
+        }
+
+        /// <summary>
         /// Decompose a mesh into convex hulls with the settings' engine (CoACD, a part that is not
-        /// closed by V-HACD). Returns one Mesh per convex hull.
+        /// closed by V-HACD). Returns one Mesh per convex hull. Main thread; the work is
+        /// <see cref="Decompose"/>, which a job runs on a worker.
         /// </summary>
         public static ConvexDecompResult BuildConvexDecomposition(Mesh sourceMesh, ConvexDecompSettings settings)
         {
+            if (sourceMesh == null)
+                return new ConvexDecompResult { hulls = new List<Mesh>(), partGroupCount = 1, error = "Source mesh is null" };
             Mesh readable = null;
             bool isCopy = false;
             try
             {
                 readable = MeshAccess.Readable(sourceMesh, out isCopy);
+                if (readable == null)
+                    return new ConvexDecompResult { hulls = new List<Mesh>(), partGroupCount = 1, error = "Source mesh is null" };
+                if (!ValidateSource(readable, out string error))
+                    return new ConvexDecompResult { hulls = new List<Mesh>(), partGroupCount = 1, error = error };
+                ExtractMeshData(readable, out var positions, out var indices);
+                var result = Decompose(sourceMesh.name, positions, indices, settings);
+                Materialize(ref result);
+                return result;
+            }
+            finally { if (isCopy && readable != null) UnityEngine.Object.DestroyImmediate(readable); }
+        }
+
+        /// <summary>
+        /// The decomposition on plain data (a source checked by <see cref="ValidateSource"/> and read by
+        /// <see cref="ExtractMeshData"/>), safe on a worker: the hulls come back as
+        /// <see cref="ConvexDecompResult.pieces"/>, for <see cref="Materialize"/> on the main thread.
+        /// </summary>
+        internal static ConvexDecompResult Decompose(string name, Vector3[] positions, int[] indices, ConvexDecompSettings settings)
+        {
+            var source = new Piece(name, positions, indices);
+            try
+            {
                 // The grouped path keeps openings per part group; the whole mesh is one decomposition.
                 bool grouped = settings.groupNearbyParts || settings.prepareElements || settings.preferSimpleShapes;
-                var result = grouped || readable == null
-                    ? BuildConvexDecompositionReadable(readable, settings)
-                    : DecomposeKeepingOpenings(readable, readable, settings);
-                if (result.ok) RebuildFlatHullFaces(result.hulls);
+                var result = grouped
+                    ? DecomposePiece(source, settings)
+                    : DecomposeKeepingOpenings(source, source, settings);
+                if (result.ok) RebuildFlatHullFaces(result.pieces);
                 return result;
             }
             catch (Exception e) when (IsNativeLoadFailure(e))
             {
-                return new ConvexDecompResult { hulls = new List<Mesh>(), error = "Collision native plugin unavailable: " + e.Message };
+                return new ConvexDecompResult { pieces = new List<Piece>(), error = "Collision native plugin unavailable: " + e.Message };
             }
-            finally { if (isCopy && readable != null) UnityEngine.Object.DestroyImmediate(readable); }
+        }
+
+        /// <summary>
+        /// The result's hulls as Unity meshes (<see cref="ConvexDecompResult.hulls"/>), from its pieces. Main thread.
+        /// </summary>
+        internal static void Materialize(ref ConvexDecompResult result)
+        {
+            var hulls = new List<Mesh>();
+            if (result.ok && result.pieces != null)
+                foreach (var piece in result.pieces) hulls.Add(CreateMesh(piece.name, piece.positions, piece.indices));
+            result.hulls = hulls;
+            result.pieces = null;
         }
 
         /// <summary>
         /// A hull's coplanar faces are one flat area: its inner points go and its triangles are
         /// flipped to the Delaunay ones, so a hull face has no needles (CollisionPlanarRegions).
         /// </summary>
-        internal static void RebuildFlatHullFaces(List<Mesh> hulls)
+        static void RebuildFlatHullFaces(List<Piece> hulls)
         {
             foreach (var hull in hulls)
             {
-                ExtractMeshData(hull, out var positions, out var triangles);
+                var positions = hull.positions;
+                var triangles = (int[])hull.indices.Clone();
                 var slots = MeshGeometry.WeldPositions(positions, out int count);
                 var welded = new Vector3[count];
                 for (int v = 0; v < positions.Length; v++) welded[slots[v]] = positions[v];
@@ -290,11 +350,8 @@ namespace SashaRX.UnityMeshLab
                     planeTolerance = CollisionSimplifier.Diagonal(welded) * HullPlaneTolerance };
                 CollisionPlanarRegions.Rebuild(welded, triangles, flat, out var rebuilt, out var indices, out _);
                 if (indices.Length < 12) continue;
-                hull.Clear();
-                hull.indexFormat = rebuilt.Length > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;
-                hull.SetVertices(rebuilt);
-                hull.SetTriangles(indices, 0);
-                hull.RecalculateBounds();
+                hull.positions = rebuilt;
+                hull.indices = indices;
             }
         }
 
@@ -330,17 +387,34 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        static ConvexDecompResult BuildConvexDecompositionReadable(Mesh sourceMesh, ConvexDecompSettings settings)
+        // The checks of ValidateSource that a piece made by the decomposition itself can fail.
+        static bool ValidatePiece(Piece piece, out string error)
         {
-            var result = new ConvexDecompResult { hulls = new List<Mesh>(), partGroupCount = 1 };
+            error = null;
+            if (piece.positions.Length == 0) { error = "Mesh has no vertices"; return false; }
+            foreach (var v in piece.positions)
+                if (float.IsNaN(v.x) || float.IsNaN(v.y) || float.IsNaN(v.z) ||
+                    float.IsInfinity(v.x) || float.IsInfinity(v.y) || float.IsInfinity(v.z))
+                { error = "Mesh contains non-finite positions"; return false; }
+            if (piece.indices.Length % 3 != 0) { error = "Invalid triangle count"; return false; }
+            foreach (int index in piece.indices)
+                if (index < 0 || index >= piece.positions.Length)
+                { error = "Triangle index out of bounds"; return false; }
+            if (piece.indices.Length < 3) { error = "Mesh has no triangles"; return false; }
+            return true;
+        }
 
-            if (sourceMesh == null)
+        static ConvexDecompResult DecomposePiece(Piece source, ConvexDecompSettings settings)
+        {
+            var result = new ConvexDecompResult { pieces = new List<Piece>(), partGroupCount = 1 };
+
+            if (source == null)
             {
                 result.error = "Source mesh is null";
                 return result;
             }
 
-            if (!ValidateSource(sourceMesh, out string error))
+            if (!ValidatePiece(source, out string error))
             {
                 result.error = error;
                 return result;
@@ -381,17 +455,11 @@ namespace SashaRX.UnityMeshLab
                     result.error = "Shape fit must be 0.01-10%; projection thickness ratio must be 1-100%";
                     return result;
                 }
-                return BuildGroupedDecomposition(sourceMesh, settings);
+                return BuildGroupedDecomposition(source, settings);
             }
 
-            // Extract positions and merge all submesh triangles
-            Vector3[] positions = sourceMesh.vertices;
+            Vector3[] positions = source.positions;
             int vertexCount = positions.Length;
-            if (vertexCount == 0)
-            {
-                result.error = "Mesh has no vertices";
-                return result;
-            }
 
             // Flatten positions to float[] (x,y,z interleaved)
             float[] flatVerts = new float[vertexCount * 3];
@@ -402,23 +470,10 @@ namespace SashaRX.UnityMeshLab
                 flatVerts[i * 3 + 2] = positions[i].z;
             }
 
-            // Merge all submesh indices into one triangle list
-            var allIndices = new List<int>();
-            for (int s = 0; s < sourceMesh.subMeshCount; s++)
-            {
-                int[] sub = sourceMesh.GetTriangles(s);
-                allIndices.AddRange(sub);
-            }
-            int[] indices = allIndices.ToArray();
+            int[] indices = source.indices;
             result.sourceTriCount = indices.Length / 3;
 
-            if (indices.Length < 3)
-            {
-                result.error = "Mesh has no triangles";
-                return result;
-            }
-
-            if (settings.engine == ConvexEngine.CoACD && DecomposeWithCoacd(sourceMesh.name, positions, indices, settings, ref result))
+            if (settings.engine == ConvexEngine.CoACD && DecomposeWithCoacd(source.name, positions, indices, settings, ref result))
                 return result;
 
             // Bound vertices by the triangle budget, not PhysX's vertex limit.
@@ -471,7 +526,6 @@ namespace SashaRX.UnityMeshLab
                     ConvexDecompNative.ConvexDecomp_GetHullVertices(ctx, h, hullVerts, hullVerts.Length);
                     ConvexDecompNative.ConvexDecomp_GetHullIndices(ctx, h, hullIdx, hullIdx.Length);
 
-                    // Build Unity Mesh
                     var hullPositions = new Vector3[vCount];
                     for (int v = 0; v < vCount; v++)
                     {
@@ -481,15 +535,7 @@ namespace SashaRX.UnityMeshLab
                             hullVerts[v * 3 + 2]);
                     }
 
-                    var mesh = new Mesh();
-                    mesh.name = sourceMesh.name + "_hull" + h;
-                    mesh.indexFormat = vCount > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;
-                    mesh.SetVertices(hullPositions);
-                    mesh.SetTriangles(hullIdx, 0);
-                    mesh.RecalculateBounds();
-                    mesh.UploadMeshData(false);
-
-                    result.hulls.Add(mesh);
+                    result.pieces.Add(new Piece(source.name + "_hull" + h, hullPositions, hullIdx));
                 }
 
                 result.vhacdParts = 1;
@@ -499,11 +545,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (ctx != IntPtr.Zero)
                     ConvexDecompNative.ConvexDecomp_Destroy(ctx);
-                if (!result.ok)
-                {
-                    foreach (var mesh in result.hulls) UnityEngine.Object.DestroyImmediate(mesh);
-                    result.hulls.Clear();
-                }
+                if (!result.ok) result.pieces.Clear();
             }
 
             return result;
@@ -541,32 +583,22 @@ namespace SashaRX.UnityMeshLab
                 result.overBudgetParts = 1;
                 return false;
             }
-            try
+            for (int h = 0; h < hulls.Count; h++)
             {
-                for (int h = 0; h < hulls.Count; h++)
+                var hull = hulls[h];
+                int triangles = hull.indices.Length / 3;
+                if (hull.positions.Length < 4 || hull.positions.Length > MaxConvexVertices || triangles < 4 || triangles > MaxConvexTriangles)
                 {
-                    var hull = hulls[h];
-                    int triangles = hull.indices.Length / 3;
-                    if (hull.positions.Length < 4 || hull.positions.Length > MaxConvexVertices || triangles < 4 || triangles > MaxConvexTriangles)
-                    {
-                        result.error = $"Hull {h} exceeds Unity's convex budget or has no closed volume ({hull.positions.Length} vertices, {triangles} triangles)";
-                        return true;
-                    }
-                    var mesh = new Mesh { name = $"{name}_hull{h}" };
-                    mesh.SetVertices(hull.positions);
-                    mesh.SetTriangles(hull.indices, 0);
-                    mesh.RecalculateBounds();
-                    result.hulls.Add(mesh);
+                    result.error = $"Hull {h} exceeds Unity's convex budget or has no closed volume ({hull.positions.Length} vertices, {triangles} triangles)";
+                    result.pieces.Clear();
+                    return true;
                 }
-                result.coacdParts = 1;
-                result.ok = result.hulls.Count > 0;
-                if (!result.ok) result.error = "CoACD produced zero hulls";
-                return true;
+                result.pieces.Add(new Piece($"{name}_hull{h}", hull.positions, hull.indices));
             }
-            finally
-            {
-                if (!result.ok) { DestroyHulls(result.hulls); result.hulls.Clear(); }
-            }
+            result.coacdParts = 1;
+            result.ok = result.pieces.Count > 0;
+            if (!result.ok) result.error = "CoACD produced zero hulls";
+            return true;
         }
 
         static bool ValidPartSettings(ConvexDecompSettings settings) =>
@@ -575,12 +607,13 @@ namespace SashaRX.UnityMeshLab
             !float.IsNaN(settings.partMergeAngle) && !float.IsInfinity(settings.partMergeAngle) &&
             settings.partMergeAngle >= 0 && settings.partMergeAngle <= 90;
 
-        static ConvexDecompResult BuildGroupedDecomposition(Mesh source, ConvexDecompSettings settings)
+        static ConvexDecompResult BuildGroupedDecomposition(Piece source, ConvexDecompSettings settings)
         {
-            ExtractMeshData(source, out var positions, out var indices);
+            var positions = source.positions;
+            var indices = source.indices;
             var parts = CollisionPartGrouper.Group(positions, indices, settings.groupNearbyParts ? settings.partMergeDistance : 0, settings.partMergeAngle);
             var result = new ConvexDecompResult {
-                hulls = new List<Mesh>(), sourceTriCount = indices.Length / 3, partGroupCount = parts.Count,
+                pieces = new List<Piece>(), sourceTriCount = indices.Length / 3, partGroupCount = parts.Count,
                 elementReports = new List<ElementReport>(), shapeReports = new List<ShapeReport>()
             };
             int budget = Mathf.Clamp(settings.maxHulls, 1, 64);
@@ -588,9 +621,9 @@ namespace SashaRX.UnityMeshLab
             parts = CollisionPartGrouper.MergeToBudget(parts, budget, out result.mergedPartGroups);
             if (result.mergedPartGroups > 0)
                 UvtLog.Info($"Collision: {source.name} has {result.partGroupCount} part groups for Max Hulls {budget}; joined the nearest into {parts.Count}.");
-            var meshes = new List<Mesh>();
+            var prepared = new List<Piece>();
             var outputs = new List<ConvexDecompResult>();
-            var rawMeshes = new List<Mesh>();
+            var rawPieces = new List<Piece>();
             var fitReasons = new string[parts.Count];
             var limits = new int[parts.Count];
             bool prepareElements = settings.prepareElements;
@@ -598,95 +631,83 @@ namespace SashaRX.UnityMeshLab
             settings.groupNearbyParts = false;
             settings.prepareElements = false;
             settings.preferSimpleShapes = false;
-            try
+            for (int i = 0; i < parts.Count; i++)
             {
-                for (int i = 0; i < parts.Count; i++)
-                {
-                    var raw = BuildPartMesh(source.name, positions, parts[i].indices);
-                    rawMeshes.Add(raw);
-                    meshes.Add(null);
-                    limits[i] = budget / parts.Count + (i < budget % parts.Count ? 1 : 0);
-                    settings.maxHulls = limits[i];
-                    var output = BuildGroupOutput(i);
-                    outputs.Add(output);
-                    if (!output.ok) { result.error = $"Part group {i}: {output.error}"; return result; }
-                }
-                // Simple parts may use fewer hulls than their share. Give that unused
-                // budget only to groups that still hit their limit, never across groups.
-                while (true)
-                {
-                    int used = 0;
-                    var capped = new List<int>();
-                    for (int i = 0; i < outputs.Count; i++)
-                    {
-                        used += outputs[i].hulls.Count;
-                        if (outputs[i].hulls.Count == limits[i]) capped.Add(i);
-                    }
-                    int spare = budget - used;
-                    if (spare <= 0 || capped.Count == 0) break;
-                    for (int n = 0; n < capped.Count && n < spare; n++)
-                    {
-                        int i = capped[n];
-                        limits[i] += spare / capped.Count + (n < spare % capped.Count ? 1 : 0);
-                        settings.maxHulls = limits[i];
-                        var output = BuildGroupOutput(i);
-                        DestroyHulls(outputs[i].hulls);
-                        outputs[i] = output;
-                        if (!output.ok) { result.error = $"Part group {i}: {output.error}"; return result; }
-                    }
-                }
+                rawPieces.Add(BuildPartPiece(source.name, positions, parts[i].indices));
+                prepared.Add(null);
+                limits[i] = budget / parts.Count + (i < budget % parts.Count ? 1 : 0);
+                settings.maxHulls = limits[i];
+                var output = BuildGroupOutput(i);
+                outputs.Add(output);
+                if (!output.ok) { result.error = $"Part group {i}: {output.error}"; return result; }
+            }
+            // Simple parts may use fewer hulls than their share. Give that unused
+            // budget only to groups that still hit their limit, never across groups.
+            while (true)
+            {
+                int used = 0;
+                var capped = new List<int>();
                 for (int i = 0; i < outputs.Count; i++)
                 {
-                    var output = outputs[i];
-                    foreach (var hull in output.hulls)
-                    {
-                        hull.name = source.name + "_hull" + result.hulls.Count;
-                        result.hulls.Add(hull);
-                    }
-                    result.coacdParts += output.coacdParts;
-                    result.vhacdParts += output.vhacdParts;
-                    result.notClosedParts += output.notClosedParts;
-                    result.overBudgetParts += output.overBudgetParts;
-                    result.cappedParts += output.cappedParts;
-                    result.remeshedParts += output.remeshedParts;
-                    result.sheetParts += output.sheetParts;
-                    result.openParts += output.openParts;
-                    result.openReason ??= output.openReason;
-                    result.coacdUnavailable |= output.coacdUnavailable;
-                    if (output.closedOpening > result.closedOpening)
-                    {
-                        result.closedOpening = output.closedOpening;
-                        result.closedAtHullLimit = output.closedAtHullLimit;
-                    }
-                    if (output.shapeReports != null) result.shapeReports.AddRange(output.shapeReports);
-                    else foreach (var hull in output.hulls) result.shapeReports.Add(new ShapeReport {
-                        kind = ShapeKind.ConvexMesh, groupIndex = i, sampledError = -1,
-                        detail = fitReasons[i] ?? "3D decomposition requested." });
+                    used += outputs[i].pieces.Count;
+                    if (outputs[i].pieces.Count == limits[i]) capped.Add(i);
                 }
-                result.elementReports.RemoveAll(r => outputs[r.groupIndex].shapeReports != null);
-                for (int i = 0; i < result.elementReports.Count; i++) {
-                    var report = result.elementReports[i]; report.elementIndex = i; result.elementReports[i] = report;
+                int spare = budget - used;
+                if (spare <= 0 || capped.Count == 0) break;
+                for (int n = 0; n < capped.Count && n < spare; n++)
+                {
+                    int i = capped[n];
+                    limits[i] += spare / capped.Count + (n < spare % capped.Count ? 1 : 0);
+                    settings.maxHulls = limits[i];
+                    var output = BuildGroupOutput(i);
+                    outputs[i] = output;
+                    if (!output.ok) { result.error = $"Part group {i}: {output.error}"; return result; }
                 }
-                result.ok = true;
-                return result;
             }
-            finally
+            for (int i = 0; i < outputs.Count; i++)
             {
-                foreach (var mesh in meshes) UnityEngine.Object.DestroyImmediate(mesh);
-                foreach (var mesh in rawMeshes) UnityEngine.Object.DestroyImmediate(mesh);
-                if (!result.ok)
-                    foreach (var output in outputs) DestroyHulls(output.hulls);
+                var output = outputs[i];
+                foreach (var hull in output.pieces)
+                {
+                    hull.name = source.name + "_hull" + result.pieces.Count;
+                    result.pieces.Add(hull);
+                }
+                result.coacdParts += output.coacdParts;
+                result.vhacdParts += output.vhacdParts;
+                result.notClosedParts += output.notClosedParts;
+                result.overBudgetParts += output.overBudgetParts;
+                result.cappedParts += output.cappedParts;
+                result.remeshedParts += output.remeshedParts;
+                result.sheetParts += output.sheetParts;
+                result.openParts += output.openParts;
+                result.openReason ??= output.openReason;
+                result.coacdUnavailable |= output.coacdUnavailable;
+                if (output.closedOpening > result.closedOpening)
+                {
+                    result.closedOpening = output.closedOpening;
+                    result.closedAtHullLimit = output.closedAtHullLimit;
+                }
+                if (output.shapeReports != null) result.shapeReports.AddRange(output.shapeReports);
+                else foreach (var hull in output.pieces) result.shapeReports.Add(new ShapeReport {
+                    kind = ShapeKind.ConvexMesh, groupIndex = i, sampledError = -1,
+                    detail = fitReasons[i] ?? "3D decomposition requested." });
             }
+            result.elementReports.RemoveAll(r => outputs[r.groupIndex].shapeReports != null);
+            for (int i = 0; i < result.elementReports.Count; i++) {
+                var report = result.elementReports[i]; report.elementIndex = i; result.elementReports[i] = report;
+            }
+            result.ok = true;
+            return result;
 
             ConvexDecompResult BuildGroupOutput(int i)
             {
                 if (simpleShapes) {
-                    if (CollisionShapeFitter.TryBuild(rawMeshes[i], settings, i, out var fitted)) return fitted;
+                    if (CollisionShapeFitter.TryBuild(rawPieces[i], settings, i, out var fitted)) return fitted;
                     fitReasons[i] = fitted.error;
                 }
-                if (meshes[i] == null && prepareElements)
-                    meshes[i] = BuildPreparedPartMesh(source.name, positions, parts[i], settings, i, result.elementReports);
-                return DecomposeKeepingOpenings(meshes[i] != null ? meshes[i] : rawMeshes[i], rawMeshes[i], settings);
+                if (prepared[i] == null && prepareElements)
+                    prepared[i] = BuildPreparedPartPiece(source.name, positions, parts[i], settings, i, result.elementReports);
+                return DecomposeKeepingOpenings(prepared[i] ?? rawPieces[i], rawPieces[i], settings);
             }
         }
 
@@ -714,102 +735,74 @@ namespace SashaRX.UnityMeshLab
         /// the model's openings; each retry lowers the one the engine that ran reads, and the result whose hulls lie closest
         /// to the model is kept.
         /// </summary>
-        static ConvexDecompResult DecomposeKeepingOpenings(Mesh mesh, Mesh model, ConvexDecompSettings settings)
+        static ConvexDecompResult DecomposeKeepingOpenings(Piece mesh, Piece model, ConvexDecompSettings settings)
         {
             // A part that is not closed is closed first (caps, or a remesh when asked), so CoACD takes
             // it and the opening guard measures against a surface without a missing underside.
-            ExtractMeshData(mesh, out var meshPositions, out var meshIndices);
-            var repair = CollisionOpenRepair.Repair(meshPositions, meshIndices, settings.openMeshes, settings.maxClosedGap);
-            var repairedMesh = repair.pieces.Changed > 0 ? RepairedMesh(mesh.name, repair) : null;
-            try
-            {
-                // The part is the model: its repair is the guard's surface too, never remeshed twice.
-                TriangleBvh surface = null;
-                if (ReferenceEquals(mesh, model) && settings.maxClosedGap > 0)
-                    surface = repairedMesh != null ? new TriangleBvh(repair.positions, repair.indices) : new TriangleBvh(meshPositions, meshIndices);
-                var result = DecomposeGuarded(repairedMesh != null ? repairedMesh : mesh, model, settings, surface);
-                result.cappedParts = repair.pieces.capped;
-                result.remeshedParts = repair.pieces.remeshed;
-                result.sheetParts = repair.pieces.sheets;
-                result.openParts = repair.pieces.open;
-                result.openReason = repair.pieces.openReason;
-                return result;
-            }
-            finally { if (repairedMesh != null) UnityEngine.Object.DestroyImmediate(repairedMesh); }
-        }
-
-        static Mesh RepairedMesh(string name, CollisionOpenRepair.Repaired repair)
-        {
-            var mesh = new Mesh { name = name };
-            mesh.indexFormat = repair.positions.Length > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;
-            mesh.SetVertices(repair.positions);
-            mesh.SetTriangles(repair.indices, 0);
-            mesh.RecalculateBounds();
-            return mesh;
+            var repair = CollisionOpenRepair.Repair(mesh.positions, mesh.indices, settings.openMeshes, settings.maxClosedGap);
+            var repaired = repair.pieces.Changed > 0 ? new Piece(mesh.name, repair.positions, repair.indices) : null;
+            // The part is the model: its repair is the guard's surface too, never remeshed twice.
+            TriangleBvh surface = null;
+            if (ReferenceEquals(mesh, model) && settings.maxClosedGap > 0)
+                surface = repaired != null ? new TriangleBvh(repair.positions, repair.indices) : new TriangleBvh(mesh.positions, mesh.indices);
+            var result = DecomposeGuarded(repaired ?? mesh, model, settings, surface);
+            result.cappedParts = repair.pieces.capped;
+            result.remeshedParts = repair.pieces.remeshed;
+            result.sheetParts = repair.pieces.sheets;
+            result.openParts = repair.pieces.open;
+            result.openReason = repair.pieces.openReason;
+            return result;
         }
 
         /// <summary>
         /// The surface the opening guard measures against: the model, closed as the part was, so a
         /// cap over a missing underside is model surface and not an opening.
         /// </summary>
-        static TriangleBvh GuardSurface(Mesh model, ConvexDecompSettings settings)
+        static TriangleBvh GuardSurface(Piece model, ConvexDecompSettings settings)
         {
-            ExtractMeshData(model, out var positions, out var indices);
-            var repair = CollisionOpenRepair.Repair(positions, indices, settings.openMeshes, settings.maxClosedGap);
+            var repair = CollisionOpenRepair.Repair(model.positions, model.indices, settings.openMeshes, settings.maxClosedGap);
             return repair.pieces.Changed > 0
                 ? new TriangleBvh(repair.positions, repair.indices)
-                : new TriangleBvh(positions, indices);
+                : new TriangleBvh(model.positions, model.indices);
         }
 
-        static ConvexDecompResult DecomposeGuarded(Mesh mesh, Mesh model, ConvexDecompSettings settings, TriangleBvh surface)
+        static ConvexDecompResult DecomposeGuarded(Piece mesh, Piece model, ConvexDecompSettings settings, TriangleBvh surface)
         {
-            var result = BuildConvexDecompositionReadable(mesh, settings);
+            var result = DecomposePiece(mesh, settings);
             if (!result.ok || !(settings.maxClosedGap > 0)) return result;
             surface ??= GuardSurface(model, settings);
             float limit = settings.maxClosedGap * .5f;
-            try
+            float span = OpenSpan(result.pieces, surface);
+            // Retry with the engine that ran: a part CoACD gave back to V-HACD goes to V-HACD again.
+            var ran = settings;
+            if (result.coacdParts == 0) ran.engine = ConvexEngine.VHACD;
+            foreach (var finerSettings in CollisionOpeningGuard.Finer(ran))
             {
-                float span = OpenSpan(result.hulls, surface);
-                // Retry with the engine that ran: a part CoACD gave back to V-HACD goes to V-HACD again.
-                var ran = settings;
-                if (result.coacdParts == 0) ran.engine = ConvexEngine.VHACD;
-                foreach (var finerSettings in CollisionOpeningGuard.Finer(ran))
-                {
-                    if (span <= limit) break;
-                    // A failed run has already destroyed its own hulls; the result so far stands.
-                    var finer = BuildConvexDecompositionReadable(mesh, finerSettings);
-                    if (!finer.ok) break;
-                    float finerSpan = OpenSpan(finer.hulls, surface);
-                    if (finerSpan < span) { DestroyHulls(result.hulls); result = KeepingWhyVhacd(finer, result); span = finerSpan; }
-                    else DestroyHulls(finer.hulls);
-                }
-                // No finer split opened it: say so, and whether the hull budget was the cause; the hulls stand.
-                if (span > limit)
-                {
-                    result.closedOpening = span * 2;
-                    result.closedAtHullLimit = result.hulls.Count >= Mathf.Clamp(settings.maxHulls, 1, 64);
-                }
-                return result;
+                if (span <= limit) break;
+                // A failed run leaves no hulls; the result so far stands.
+                var finer = DecomposePiece(mesh, finerSettings);
+                if (!finer.ok) break;
+                float finerSpan = OpenSpan(finer.pieces, surface);
+                if (finerSpan < span) { result = KeepingWhyVhacd(finer, result); span = finerSpan; }
             }
-            catch
+            // No finer split opened it: say so, and whether the hull budget was the cause; the hulls stand.
+            if (span > limit)
             {
-                DestroyHulls(result.hulls);
-                throw;
+                result.closedOpening = span * 2;
+                result.closedAtHullLimit = result.pieces.Count >= Mathf.Clamp(settings.maxHulls, 1, 64);
             }
+            return result;
         }
 
-        static float OpenSpan(List<Mesh> hulls, TriangleBvh surface)
+        static float OpenSpan(List<Piece> hulls, TriangleBvh surface)
         {
             float span = 0;
             foreach (var hull in hulls)
-            {
-                ExtractMeshData(hull, out var positions, out var indices);
-                span = Mathf.Max(span, CollisionOpeningGuard.OpenSpan(positions, indices, surface));
-            }
+                span = Mathf.Max(span, CollisionOpeningGuard.OpenSpan(hull.positions, hull.indices, surface));
             return span;
         }
 
-        static Mesh BuildPreparedPartMesh(string name, Vector3[] positions, CollisionPartGrouper.Part part,
+        static Piece BuildPreparedPartPiece(string name, Vector3[] positions, CollisionPartGrouper.Part part,
             ConvexDecompSettings settings, int group, List<ElementReport> reports)
         {
             var vertices = new List<Vector3>();
@@ -824,14 +817,10 @@ namespace SashaRX.UnityMeshLab
                 vertices.AddRange(prepared.positions);
                 foreach (int index in prepared.indices) triangles.Add(offset + index);
             }
-            var mesh = new Mesh { name = name, indexFormat = vertices.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
-            mesh.SetVertices(vertices);
-            mesh.SetTriangles(triangles, 0);
-            mesh.RecalculateBounds();
-            return mesh;
+            return new Piece(name, vertices.ToArray(), triangles.ToArray());
         }
 
-        static Mesh BuildPartMesh(string name, Vector3[] positions, List<int> indices)
+        static Piece BuildPartPiece(string name, Vector3[] positions, List<int> indices)
         {
             var remap = new Dictionary<int, int>();
             var vertices = new List<Vector3>();
@@ -847,16 +836,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 triangles[i] = index;
             }
-            var mesh = new Mesh { name = name, indexFormat = vertices.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
-            mesh.SetVertices(vertices);
-            mesh.SetTriangles(triangles, 0);
-            mesh.RecalculateBounds();
-            return mesh;
-        }
-
-        static void DestroyHulls(List<Mesh> hulls)
-        {
-            foreach (var hull in hulls) UnityEngine.Object.DestroyImmediate(hull);
+            return new Piece(name, vertices.ToArray(), triangles);
         }
 
         public static void ExtractMeshData(Mesh mesh, out Vector3[] positions, out int[] triangles)
