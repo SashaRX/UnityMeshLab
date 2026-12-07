@@ -1195,6 +1195,7 @@ namespace SashaRX.UnityMeshLab
 
             var chain = ctx.EditTarget;
             var target = EditTargetChoice.Target(FixSceneOperation, chain);
+            // The objects are mapped to a prefab's through their prefab links, so any root that holds them will do.
             var sceneRoot = chain.Instance?.Root ?? ctx.ShownRoot;
             var issues = sceneIssues;
             var lodGroup = ctx.LodGroup;

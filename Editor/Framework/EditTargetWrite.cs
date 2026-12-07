@@ -46,7 +46,7 @@ namespace SashaRX.UnityMeshLab
             var contents = PrefabUtility.LoadPrefabContents(target.AssetPath);
             try
             {
-                var map = MapInto(sceneRoot, contents);
+                var map = MapInto(sceneRoot, contents, target.AssetPath);
                 bool changed = edit(contents, go => go != null && map.TryGetValue(go, out var mapped) ? mapped : null);
                 if (changed)
                 {
@@ -63,45 +63,33 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The objects under <paramref name="sceneRoot"/> by the object at the same place under
-        /// <paramref name="contentsRoot"/>: the same sibling index and name at every step down. An
-        /// object the instance added, or one whose place differs, has none.
+        /// The objects under <paramref name="sceneRoot"/> by their counterparts in <paramref name="contentsRoot"/>,
+        /// the loaded contents of the prefab at <paramref name="assetPath"/>: found through Unity's prefab link
+        /// (the object of that prefab each scene object comes from), never by name. An object the instance or a
+        /// variant nearer to it added has none, and stays out of the map.
         /// </summary>
-        internal static Dictionary<GameObject, GameObject> MapInto(GameObject sceneRoot, GameObject contentsRoot)
+        internal static Dictionary<GameObject, GameObject> MapInto(GameObject sceneRoot, GameObject contentsRoot, string assetPath)
         {
             var map = new Dictionary<GameObject, GameObject>();
-            if (sceneRoot == null || contentsRoot == null) return map;
-            Walk(sceneRoot.transform, contentsRoot.transform, map);
+            if (sceneRoot == null || contentsRoot == null || string.IsNullOrEmpty(assetPath)) return map;
+            var asset = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+            if (asset == null) return map;
+            // The loaded contents are a copy of the asset, object for object in the same order.
+            var contentsOf = new Dictionary<GameObject, GameObject>();
+            Pair(asset.transform, contentsRoot.transform, contentsOf);
+            foreach (var t in sceneRoot.GetComponentsInChildren<Transform>(true))
+            {
+                var source = PrefabUtility.GetCorrespondingObjectFromSourceAtPath(t.gameObject, assetPath);
+                if (source != null && contentsOf.TryGetValue(source, out var counterpart)) map[t.gameObject] = counterpart;
+            }
             return map;
         }
 
-        static void Walk(Transform scene, Transform contents, Dictionary<GameObject, GameObject> map)
+        static void Pair(Transform asset, Transform contents, Dictionary<GameObject, GameObject> contentsOf)
         {
-            map[scene.gameObject] = contents.gameObject;
-            // A child the instance added shifts nothing in the prefab: match the prefab's children to the
-            // instance's own by source where the instance is linked, else by place and name.
-            int next = 0;
-            for (int i = 0; i < scene.childCount; i++)
-            {
-                var child = scene.GetChild(i);
-                if (PrefabUtility.IsAddedGameObjectOverride(child.gameObject)) continue;
-                if (next >= contents.childCount) break;
-                var counterpart = contents.GetChild(next);
-                if (counterpart.name != child.name)
-                {
-                    counterpart = FindByName(contents, child.name, next);
-                    if (counterpart == null) continue;
-                }
-                next = counterpart.GetSiblingIndex() + 1;
-                Walk(child, counterpart, map);
-            }
-        }
-
-        static Transform FindByName(Transform parent, string name, int from)
-        {
-            for (int i = from; i < parent.childCount; i++)
-                if (parent.GetChild(i).name == name) return parent.GetChild(i);
-            return null;
+            contentsOf[asset.gameObject] = contents.gameObject;
+            int n = Mathf.Min(asset.childCount, contents.childCount);
+            for (int i = 0; i < n; i++) Pair(asset.GetChild(i), contents.GetChild(i), contentsOf);
         }
 
         /// <summary>Destroys <paramref name="target"/>: with Undo in a scene, at once in a prefab's loaded contents (they are not in Undo's history).</summary>

@@ -153,8 +153,9 @@ namespace SashaRX.UnityMeshLab.Tests
             bool changed = EditTargetWrite.Run(chain.BasePrefab, instance, "Test", (root, map) =>
             {
                 var go = map(collision);
+                if (go == null) return false;
                 EditTargetWrite.Destroy(go);
-                return go != null;
+                return true;
             });
 
             Assert.IsTrue(changed);
@@ -174,9 +175,27 @@ namespace SashaRX.UnityMeshLab.Tests
             var contents = PrefabUtility.LoadPrefabContents(Folder + "/Barrier_Red.prefab");
             try
             {
-                var map = EditTargetWrite.MapInto(instance, contents);
+                var map = EditTargetWrite.MapInto(instance, contents, Folder + "/Barrier_Red.prefab");
                 Assert.IsFalse(map.ContainsKey(added));
                 Assert.AreEqual("Body", map[body].name, "An added child before it shifts nothing.");
+            }
+            finally { PrefabUtility.UnloadPrefabContents(contents); }
+        }
+
+        [Test]
+        public void RenamedChildMapsToItsOwnSourceNotTheNameItTook()
+        {
+            var body = instance.transform.Find("Body").gameObject;
+            Undo.RecordObject(body, "Rename");
+            body.name = "Body_COL";
+            PrefabUtility.RecordPrefabInstancePropertyModifications(body);
+
+            var contents = PrefabUtility.LoadPrefabContents(Folder + "/Barrier.prefab");
+            try
+            {
+                var map = EditTargetWrite.MapInto(instance, contents, Folder + "/Barrier.prefab");
+                Assert.AreEqual("Body", map[body].name, "The renamed child is still the base's Body.");
+                Assert.AreEqual("Body_COL", map[instance.transform.GetChild(1).gameObject].name);
             }
             finally { PrefabUtility.UnloadPrefabContents(contents); }
         }
