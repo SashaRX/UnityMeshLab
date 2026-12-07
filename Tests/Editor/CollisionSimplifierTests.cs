@@ -69,6 +69,44 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, CollisionTestShapes.EdgeCoverage(result.positions, result.indices, new Vector3(-1, .5f, -.5f), new Vector3(1, .5f, -.5f), 1e-4f), 1e-3f);
         }
 
+        [TestCase(.005f)]
+        [TestCase(.05f)]
+        public void AnOpenRimStaysOpenAndOnTheSourceRim(float maxError)
+        {
+            // An open hemisphere: its rim is the circle of radius 1 at y = 0.
+            const int around = 48, up = 16;
+            var positions = new Vector3[around * (up + 1)];
+            for (int j = 0; j <= up; j++)
+                for (int i = 0; i < around; i++)
+                {
+                    float t = Mathf.PI * .5f * j / up, a = 2 * Mathf.PI * i / around;
+                    positions[j * around + i] = j == up ? Vector3.up : new Vector3(Mathf.Cos(t) * Mathf.Cos(a), Mathf.Sin(t), Mathf.Cos(t) * Mathf.Sin(a));
+                }
+            var indices = new System.Collections.Generic.List<int>();
+            for (int j = 0; j < up; j++)
+                for (int i = 0; i < around; i++)
+                {
+                    int a = j * around + i, b = j * around + (i + 1) % around;
+                    indices.AddRange(new[] { a, a + around, b, b, a + around, b + around });
+                }
+            var result = CollisionSimplifier.Simplify(positions, indices.ToArray(), new CollisionSimplifier.Settings { maxError = maxError, featureAngle = 20 });
+            Assert.IsTrue(result.ok, result.error);
+            Assert.Less(result.indices.Length, indices.Count);
+            int open = 0;
+            foreach (var edge in CollisionSurfaceRegions.EdgeFaces(result.indices))
+            {
+                if (edge.Value.Count != 1) continue;
+                open++;
+                foreach (int v in new[] { edge.Key.a, edge.Key.b })
+                {
+                    var p = result.positions[v];
+                    Assert.AreEqual(0, p.y, 1e-5f);
+                    Assert.AreEqual(1, new Vector2(p.x, p.z).magnitude, 1e-5f);
+                }
+            }
+            Assert.GreaterOrEqual(open, 3);
+        }
+
         [Test]
         public void ErrorIsAFractionOfTheDiagonalNotOfTheTriangles()
         {
