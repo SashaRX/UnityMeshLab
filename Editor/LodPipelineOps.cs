@@ -413,6 +413,10 @@ namespace SashaRX.UnityMeshLab
                                 r = CoreResult(coreChains[sourceIdx].source, coreLevel, srcMesh.name);
                                 loop = null;
                                 reductionNote = CoreNote(coreLevel);
+                                // Lightmap seams were let go: the kept vertices carry their own source UV2, right
+                                // within a chart and not across a collapsed seam, until Transfer rebuilds it.
+                                if (opts.core.uv2Seams == LodUv2Seams.Free && coreChains[sourceIdx].source.Surface.uv2 != null)
+                                    reductionNote += " Lightmap seams were not kept: run UV2 Transfer for this level before baking.";
                             }
                             else
                             {
