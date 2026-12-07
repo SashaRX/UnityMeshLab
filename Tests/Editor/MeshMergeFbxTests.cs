@@ -627,6 +627,40 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnExactMergeCopyKeepsTheLightmapUvTheSaveBakes()
+        {
+            // Generate Lightmap UVs on, the merge untouched, Other's UV1 repacked: the save bakes UV1
+            // for the whole model, so Crate (the file has only its UV0) is written from Unity's mesh
+            // with the generated UV1 rather than copied without it.
+            var (path, ctx, _) = Scene(false, lightmapUvs: true);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+            var entry = ctx.MeshEntries.Single(e => e.renderer.name.StartsWith("Other", StringComparison.Ordinal));
+            var repacked = UnityEngine.Object.Instantiate(entry.sceneEditMesh);
+            repacked.name = entry.sceneEditMesh.name;
+            repacked.SetUVs(1, repacked.vertices.Select(v => new Vector2(Mathf.Repeat(v.x * .01f, 1), Mathf.Repeat(v.y * .01f, 1))).ToList());
+            created.Add(repacked);
+            entry.repackedMesh = repacked;
+            var group = ctx.MeshEntries.Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
+            using var plan = FbxStructureWrite.Plan(path, group, 0);
+            Assert.IsEmpty(plan.refusals);
+            string output = Path.Combine(Path.GetTempPath(), "merge_" + Guid.NewGuid().ToString("N") + ".fbx");
+            try
+            {
+                Assert.IsTrue(FbxChannelWrite.Write(path, group.Select(p => p.e.PreviewCopy(p.Item2)).ToList(), FbxChannelWrite.Supported, output, null, plan));
+                using var written = FbxSourceDocument.Load(output);
+                Assert.IsEmpty(FbxStructureEdit.FindNodes(written.Scene, "Bolt"));
+                var crate = FbxStructureEdit.FindNodes(written.Scene, "Crate").Single().GetMesh();
+                var sets = FbxLayerChannels.UvElements(crate);
+                Assert.That(sets.Count, Is.GreaterThanOrEqualTo(2), "Crate keeps a lightmap UV");
+                var uv1 = FbxLayerChannels.ReadUv(sets[1], new FbxLayerChannels.Topology(crate));
+                Assert.That(uv1.Any(v => Math.Abs(v) > 1e-6), "Crate's lightmap UV is not collapsed to zero");
+            }
+            finally { if (File.Exists(output)) File.Delete(output); }
+        }
+
+        [Test]
         public void AnUnpackedObjectOfAMeshSeveralNodesShowIsRefused()
         {
             // Bolt and Other show one mesh: an unpacked object's name does not tell which node it is.

@@ -1320,6 +1320,14 @@ namespace SashaRX.UnityMeshLab
                 return null;
             }
             var expected = FbxMeshData.FromTriangles(SourceOf(result, r, options), r.fit, r.reverse, null);
+            // A UV set the save writes for this mesh (a lightmap UV baked into the file) that the
+            // file's polygons do not carry: the copy would leave it out or zero it.
+            if (FbxLayerChannels.UvElements(made).Count < expected.uvs.Count)
+            {
+                made.Destroy();
+                options.warnings.Add($"'{name}': the file's polygons lack UV set(s) the save writes for it (a lightmap UV baked into the file); it is written from Unity's mesh");
+                return null;
+            }
             if (!SamePoints(FbxStructureEdit.ControlPoints(made), expected.controlPoints) || !SameCorners(made, expected))
             {
                 made.Destroy();
@@ -1385,17 +1393,17 @@ namespace SashaRX.UnityMeshLab
             return Math.Max(extent * 1e-5, least);
         }
 
-        // Every corner of the copy has a corner of Unity's mesh at its point with its first UV and
-        // its colour, and the other way round. A channel missing on either side is not compared;
-        // without both the points alone decide.
+        // Every corner of the copy has a corner of Unity's mesh at its point with its UVs (every set
+        // the save writes: a baked lightmap UV too) and its colour, and the other way round. A
+        // channel missing on either side is not compared; without both the points alone decide.
         static bool SameCorners(FbxMesh made, FbxMeshData expected)
         {
             var topology = new FbxLayerChannels.Topology(made);
             int corners = topology.cornerControlPoint.Length;
             var channels = new List<Channel>();
             var sets = FbxLayerChannels.UvElements(made);
-            if (sets.Count > 0 && expected.uvs.Count > 0)
-                channels.Add(Channel.Of(FbxLayerChannels.ReadUv(sets[0], topology), expected.uvs[0], corners, 1e-6, 0));
+            for (int set = 0; set < Math.Min(sets.Count, expected.uvs.Count); set++)
+                channels.Add(Channel.Of(FbxLayerChannels.ReadUv(sets[set], topology), expected.uvs[set], corners, 1e-6, 0));
             var color = FbxLayerChannels.ColorElement(made);
             // Unity keeps a colour in 8 bits a component: a reach of more than half a step.
             if (color != null && expected.colors != null)
