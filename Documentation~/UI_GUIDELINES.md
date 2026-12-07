@@ -201,7 +201,8 @@ The window never freezes the editor.
   writes a file the user keeps.
 - Work belongs to its tab, not to the tab being shown: switching to another tab
   never stops it. It goes on behind the tab shown, and the tab's button in the row
-  shows its progress, the done part tinted over a bar along its lower edge (`IUvToolBackground`, which
+  shows its progress, the done part tinted over a bar along its lower edge, the tint pulsing and a glint
+  running along the bar so the work is seen to be alive while its percentage stands still (`IUvToolBackground`, which
   `MeshLabTab` implements: a job, or a run the tab advances itself and names as
   `OwnWork`); the strip at the bottom keeps a job's phase and Cancel in view from
   any tab. `OnDeactivating` gives back only what showing the tab needs (paint in the

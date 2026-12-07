@@ -72,6 +72,40 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheTintOfATabAtWorkPulses()
+        {
+            Assert.AreEqual(0f, HubTabBar.Pulse(0d), 1e-4f, "Dim at the start");
+            Assert.AreEqual(1f, HubTabBar.Pulse(HubTabBar.PulseSeconds / 2d), 1e-4f, "Bright half way");
+            Assert.AreEqual(0f, HubTabBar.Pulse(HubTabBar.PulseSeconds), 1e-3f, "And dim again");
+            Assert.AreEqual(HubTabBar.Pulse(.3d), HubTabBar.Pulse(.3d + 7d * HubTabBar.PulseSeconds), 1e-3f, "The same every time round");
+            for (int i = 0; i <= 40; i++)
+                Assert.That(HubTabBar.Pulse(i * .137d), Is.InRange(0f, 1f));
+            Assert.Less(UiTheme.TabProgressWash(0f).a, UiTheme.TabProgressWash(1f).a, "Bright is more of the tint");
+            Assert.Greater(UiTheme.TabProgressWash(0f).a, 0f, "Its dimmest still shows how far the work is");
+            Assert.Less(UiTheme.TabProgressWash(1f).a, .6f, "Its brightest still lets the name be read");
+        }
+
+        [Test]
+        public void AGlintRunsAlongTheBarOfATabAtWork()
+        {
+            var track = HubTabBar.ProgressTrack(new Rect(100f, 0f, 80f, 22f));
+
+            Assert.AreEqual(0f, HubTabBar.ProgressGlint(track, 0d).width, 1e-4f, "It enters from the left end");
+            float before = track.xMin - 1f;
+            for (int i = 1; i < 20; i++)
+            {
+                var glint = HubTabBar.ProgressGlint(track, HubTabBar.GlintSeconds * i / 20d);
+                Assert.That(glint.xMin, Is.GreaterThanOrEqualTo(track.xMin - 1e-3f), "step " + i);
+                Assert.That(glint.xMax, Is.LessThanOrEqualTo(track.xMax + 1e-3f), "step " + i);
+                Assert.That(glint.width, Is.LessThanOrEqualTo(track.width * HubTabBar.GlintPart + 1e-3f));
+                Assert.Greater(glint.xMax, before, "It moves to the right, step " + i);
+                before = glint.xMax - 1e-3f;
+                Assert.AreEqual(track.y, glint.y, 1e-4f);
+                Assert.AreEqual(track.height, glint.height, 1e-4f);
+            }
+        }
+
+        [Test]
         public void TheDonePartOfATabAtWorkIsTinted()
         {
             var tab = new Rect(100f, 0f, 80f, 22f);
