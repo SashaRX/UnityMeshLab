@@ -370,7 +370,10 @@ namespace SashaRX.UnityMeshLab
 
         // Whether target already stands at value (a base saved before put it there): nothing to set, no override made.
         static bool Holds(UnityEngine.Object target, Vector3 value)
-            => Get(target, out var now) && (now - value).sqrMagnitude <= 1e-12f * Mathf.Max(1f, value.sqrMagnitude);
+            => Get(target, out var now) && (now - value).sqrMagnitude <= HoldsTolerance * HoldsTolerance;
+
+        // Bounded on its own, not by the placement: a root far from its parent's origin still takes a small shift.
+        const float HoldsTolerance = 1e-6f;
 
         // What stands on the instance under instanceRoot without coming from the model, from node down:
         // added at this level, or added below and placed by this level's override. Each takes the meshes'
@@ -384,16 +387,17 @@ namespace SashaRX.UnityMeshLab
             foreach (var component in node.GetComponents<Component>())
             {
                 // One the model brings is fixed by the file's own import, unless this level overrides its point.
+                // What a base added is pinned here too: this instance's shift may differ from the base's
+                // (Apply sets it only where the saved base left it elsewhere).
                 if (component == null || component is Transform) continue;
-                if (!PrefabUtility.IsAddedComponentOverride(component) && !Overridden(component, "m_Center", "m_LocalReferencePoint")) continue;
+                if (FromModel(component, modelRoot) && !Overridden(component, "m_Center", "m_LocalReferencePoint")) continue;
                 if (Get(component, out var value)) edits.Add(new Edit { target = component, value = value + offset });
             }
             for (int i = 0; i < node.childCount; i++)
             {
                 var child = node.GetChild(i);
                 if (FromModel(child, modelRoot)) KeepAdded(instanceRoot, child, shift, modelRoot, edits, moved);
-                else if (PrefabUtility.IsAddedGameObjectOverride(child.gameObject) || Overridden(child, "m_LocalPosition"))
-                    edits.Add(new Edit { target = child, value = child.localPosition + offset });
+                else edits.Add(new Edit { target = child, value = child.localPosition + offset });
             }
         }
 
