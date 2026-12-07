@@ -63,18 +63,20 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // The model imported readable, placed in the scene as a prefab instance with a LODGroup,
         // Crate and Bolt sharing a material, Other another.
-        (string path, UvToolContext ctx, GameObject instance) Scene(bool instanced, bool boltShares = false)
+        (string path, UvToolContext ctx, GameObject instance) Scene(bool instanced, bool boltShares = false, bool unpack = false, bool lightmapUvs = false)
         {
             string path = folder + "/model.fbx";
             WriteModel(Path.GetFullPath(path), instanced, boltShares);
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
             var importer = (ModelImporter)AssetImporter.GetAtPath(path);
             importer.isReadable = true;
-            importer.generateSecondaryUV = false;
+            importer.generateSecondaryUV = lightmapUvs;
             importer.materialImportMode = ModelImporterMaterialImportMode.None;
             importer.SaveAndReimport();
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
             created.Add(instance);
+            // Unpacked, an object names its node by its own name only.
+            if (unpack) PrefabUtility.UnpackPrefabInstance(instance, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
             var shared = new Material(Shader.Find("Standard")) { name = "Shared" };
             var other = new Material(Shader.Find("Standard")) { name = "Other" };
             created.Add(shared); created.Add(other);
@@ -176,6 +178,65 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(FbxStructureEdit.FindNodes(saved.Scene, "Bolt"));
             Assert.IsEmpty(FbxStructureEdit.FindNodes(saved.Scene, "Other"));
             Assert.AreEqual(12, FbxStructureEdit.FindNodes(saved.Scene, "Crate").Single().GetMesh().GetControlPointsCount(), "three quads in one node");
+        }
+
+        [Test]
+        public void AMergeOfAnEarlierMergeOfAnUnpackedModelKeepsTheNodeTheFirstOneKept()
+        {
+            // Crate and Bolt show one mesh, so the renamed Crate_LOD0 cannot be found by its mesh alone.
+            var (path, ctx, instance) = Scene(false, boltShares: true, unpack: true);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "first merge"));
+            var other = instance.GetComponentsInChildren<MeshRenderer>().Single(r => r.name == "Other");
+            other.sharedMaterial = instance.GetComponentsInChildren<MeshRenderer>().Single(r => r.name.StartsWith("Crate", StringComparison.Ordinal)).sharedMaterial;
+            ctx.Refresh(ctx.LodGroup);
+            report = MeshSplitMerge.Scan(ctx);
+            Assert.AreEqual(1, report.merge.Count);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "second merge"));
+            var kept = instance.GetComponentsInChildren<MeshFilter>().Single();
+            var record = MeshMergeRecords.Find(kept.sharedMesh, path);
+            Assert.AreEqual("Crate", record.kept.nodeName, "the node the first merge kept, not the renamed object");
+            CollectionAssert.AreEquivalent(new[] { "Bolt", "Other" }, record.absorbed.Select(p => p.nodeName));
+
+            ctx.Assets.ExportFbxPublic(true);
+            using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
+            Assert.IsEmpty(FbxStructureEdit.FindNodes(saved.Scene, "Bolt"));
+            Assert.IsEmpty(FbxStructureEdit.FindNodes(saved.Scene, "Other"));
+            Assert.AreEqual(12, FbxStructureEdit.FindNodes(saved.Scene, "Crate").Single().GetMesh().GetControlPointsCount(), "three quads in one node");
+        }
+
+        [Test]
+        public void AMergeWithLightmapUvWorkSavesWithoutTheMeshItRemoved()
+        {
+            // Generate Lightmap UVs on, and the merge repacked: the save bakes UV1 for the whole model,
+            // the merged-away Bolt among the meshes it does not load.
+            var (path, ctx, _) = Scene(false, lightmapUvs: true);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+            var entry = ctx.MeshEntries.Single(IsCrate);
+            var repacked = UnityEngine.Object.Instantiate(entry.sceneEditMesh);
+            repacked.name = entry.sceneEditMesh.name;
+            var bounds = repacked.bounds;
+            repacked.SetUVs(1, repacked.vertices.Select(v => new Vector2(
+                (v.x - bounds.min.x) / Mathf.Max(bounds.size.x, 1e-6f), (v.y - bounds.min.y) / Mathf.Max(bounds.size.y, 1e-6f))).ToList());
+            created.Add(repacked);
+            entry.repackedMesh = repacked;
+            var group = ctx.MeshEntries.Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
+            using var plan = FbxStructureWrite.Plan(path, group, 0);
+            Assert.IsEmpty(plan.refusals);
+            Assert.IsTrue(plan.wholeMeshUv1Edited);
+            string output = Path.Combine(Path.GetTempPath(), "merge_" + Guid.NewGuid().ToString("N") + ".fbx");
+            try
+            {
+                Assert.IsTrue(FbxChannelWrite.Write(path, group.Select(p => p.e.PreviewCopy(p.Item2)).ToList(), FbxChannelWrite.Supported, output, null, plan));
+                using var written = FbxSourceDocument.Load(output);
+                Assert.IsEmpty(FbxStructureEdit.FindNodes(written.Scene, "Bolt"));
+                Assert.AreEqual(2, written.Meshes.Count);
+            }
+            finally { if (File.Exists(output)) File.Delete(output); }
         }
 
         [Test]

@@ -724,6 +724,8 @@ namespace SashaRX.UnityMeshLab
             public bool uv1Written;
             /// <summary>Filled by <see cref="Apply"/>: the FBX meshes it wrote whole (generated LODs, replaced geometry).</summary>
             public readonly List<FbxMesh> wholeMeshes = new List<FbxMesh>();
+            /// <summary>Filled by <see cref="Apply"/>: the FBX meshes a merge destroyed with the last node showing them.</summary>
+            public readonly List<FbxMesh> removedMeshes = new List<FbxMesh>();
             /// <summary>Filled by <see cref="Apply"/>: what the save loses of the file, to warn of once it is written (quads and n-gons that become triangles).</summary>
             public readonly List<string> warnings = new List<string>();
             /// <summary>The FBX file being written; new materials' texture paths are made relative to it.</summary>
@@ -933,6 +935,9 @@ namespace SashaRX.UnityMeshLab
             foreach (var (merge, node) in mergeRemovals)
             {
                 string removed = node.GetName();
+                // RemoveSubtree destroys the mesh with the last node showing it.
+                var mesh = node.GetMesh();
+                if (mesh != null && mesh.GetNodeCount() == 1) options.removedMeshes.Add(mesh);
                 FbxStructureEdit.RemoveSubtree(node);
                 log.Add($"'{removed}': removed, merged into '{merge.kept.nodeName}'");
                 changes++;
