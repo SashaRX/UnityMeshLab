@@ -86,6 +86,27 @@ jobs:
               skip=true
             fi
           done
+          # Native~/ newer than the binaries in Plugins/: a native build on main
+          # that failed or was cancelled after Native~/ last changed leaves the
+          # C# bridge and the binaries apart, so nothing is published until one
+          # succeeds (its end starts this workflow again). Binaries built on a PR
+          # branch and merged with it start no build on main and pass.
+          if [ "$skip" = false ]; then
+            last=none
+            since=$(gh api "repos/${GITHUB_REPOSITORY}/commits?sha=main&path=Native~&per_page=1" --jq '.[0].commit.committer.date // ""' 2>/dev/null) || since=""
+            if [ -n "$since" ]; then
+              last=$(gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/workflows/build-native.yml/runs" \
+                -f branch=main -f status=completed -f created=">=${since}" -F per_page=1 \
+                --jq '.workflow_runs[0].conclusion // "none"' 2>/dev/null) || last=none
+            fi
+            case "$last" in
+              success|skipped|none) ;;
+              *)
+                echo "::warning::The last native build on main since Native~/ changed ended '${last}': Plugins/ may not match Native~/. Nothing is published until a native build on main succeeds."
+                skip=true
+                ;;
+            esac
+          fi
           # The runs this push starts may not be listed yet when this one asks:
           # a push touching what they watch is left to them as well.
           if [ "$EVENT" = push ] && [ "$skip" = false ]; then
