@@ -223,6 +223,8 @@ namespace SashaRX.UnityMeshLab
             public int coacdParts, vhacdParts;
             /// <summary>Parts CoACD could not take (not closed) and V-HACD decomposed instead.</summary>
             public int notClosedParts;
+            /// <summary>Parts CoACD split into more hulls than the budget (pieces apart it cannot join): V-HACD took them.</summary>
+            public int overBudgetParts;
             /// <summary>CoACD was asked for but the native plugin is a build without it: V-HACD ran.</summary>
             public bool coacdUnavailable;
             public List<ElementReport> elementReports;
@@ -517,6 +519,12 @@ namespace SashaRX.UnityMeshLab
                 return false;
             }
             if (status != CollisionCoacd.Status.Ok) { result.error = $"CoACD failed ({status})"; return true; }
+            if (hulls.Count > Mathf.Clamp(settings.maxHulls, 1, 64))
+            {
+                // CoACD joins only hulls that touch: pieces apart from each other stay one hull each.
+                result.overBudgetParts = 1;
+                return false;
+            }
             try
             {
                 for (int h = 0; h < hulls.Count; h++)
@@ -622,6 +630,7 @@ namespace SashaRX.UnityMeshLab
                     result.coacdParts += output.coacdParts;
                     result.vhacdParts += output.vhacdParts;
                     result.notClosedParts += output.notClosedParts;
+                    result.overBudgetParts += output.overBudgetParts;
                     result.coacdUnavailable |= output.coacdUnavailable;
                     if (output.closedOpening > result.closedOpening)
                     {
@@ -667,6 +676,7 @@ namespace SashaRX.UnityMeshLab
         static ConvexDecompResult KeepingWhyVhacd(ConvexDecompResult finer, ConvexDecompResult first)
         {
             finer.notClosedParts = first.notClosedParts;
+            finer.overBudgetParts = first.overBudgetParts;
             finer.coacdUnavailable = first.coacdUnavailable;
             return finer;
         }
