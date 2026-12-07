@@ -501,16 +501,35 @@ namespace SashaRX.UnityMeshLab
         // duplicated, deleted) makes the values read stale, so the file is not written on them.
         void Watch(bool on)
         {
-            if (watching) ObjectChangeEvents.changesPublished -= Changed;
+            if (watching)
+            {
+                ObjectChangeEvents.changesPublished -= Changed;
+                EditorApplication.projectChanged -= ProjectChanged;
+            }
             watching = on;
-            if (on) ObjectChangeEvents.changesPublished += Changed;
+            if (!on) return;
+            ObjectChangeEvents.changesPublished += Changed;
+            EditorApplication.projectChanged += ProjectChanged;
         }
 
-        // Only a change in an open scene counts: the prefab contents the scan loads stand in preview scenes.
+        // An asset made, moved, duplicated, deleted or imported meanwhile (a prefab that may hold the model).
+        void ProjectChanged() => changedMeanwhile = true;
+
+        static bool IsAssetChange(ObjectChangeKind kind)
+            => kind == ObjectChangeKind.CreateAssetObject || kind == ObjectChangeKind.ChangeAssetObjectProperties
+            || kind == ObjectChangeKind.DestroyAssetObject || kind == ObjectChangeKind.UpdatePrefabInstances;
+
+        // A change of an asset, or of an object in an open scene: the prefab contents the scan loads stand in
+        // preview scenes, and do not count.
         void Changed(ref ObjectChangeEventStream stream)
         {
             for (int i = 0; i < stream.length && !changedMeanwhile; i++)
             {
+                if (IsAssetChange(stream.GetEventType(i)))
+                {
+                    changedMeanwhile = true;
+                    break;
+                }
                 UnityEngine.SceneManagement.Scene scene;
                 switch (stream.GetEventType(i))
                 {
