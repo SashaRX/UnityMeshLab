@@ -67,6 +67,11 @@ namespace SashaRX.UnityMeshLab
         {
             public MeshMergeRecords.Part kept;
             public readonly List<MeshMergeRecords.Part> absorbed = new List<MeshMergeRecords.Part>();
+            /// <summary>
+            /// The merged mesh is the merge's own, untouched since: the kept node takes the polygons
+            /// of the merged nodes as the file has them, not Unity's triangles.
+            /// </summary>
+            public bool exact;
         }
 
         /// <summary>
@@ -89,6 +94,8 @@ namespace SashaRX.UnityMeshLab
             public int submesh;
             /// <summary>The part renderer's material where it differs from the submesh's at the split; null when it does not.</summary>
             public Material material, replaced;
+            /// <summary>The part's mesh is the split's own, untouched since: its node takes the source's polygons as the file has them.</summary>
+            public bool exact;
         }
 
         internal readonly List<NewLod> lods = new List<NewLod>();
@@ -422,8 +429,8 @@ namespace SashaRX.UnityMeshLab
             }
             AddReshaped(plan, name, result);
             plan.wholeMeshUv1Edited |= uv1Work;
-            if (planned != null) return;
-            planned = new FbxStructurePlan.Merge { kept = merge.kept };
+            if (planned != null) { planned.exact &= result == merge.merged; return; }
+            planned = new FbxStructurePlan.Merge { kept = merge.kept, exact = result == merge.merged };
             foreach (var part in merge.absorbed)
                 if (!planned.absorbed.Exists(p => SamePart(p, part))) planned.absorbed.Add(part);
             plan.merges.Add(planned);
@@ -440,7 +447,7 @@ namespace SashaRX.UnityMeshLab
                 plan.refusals.Add($"'{record.source.nodeName}' was split into two parts named '{record.name}' (two submeshes of one material); the file needs one name per node");
                 return;
             }
-            var part = new FbxStructurePlan.SplitPart { name = record.name, mesh = result, submesh = record.submesh };
+            var part = new FbxStructurePlan.SplitPart { name = record.name, mesh = result, submesh = record.submesh, exact = result == record.part };
             if (entry.renderer != null && ImportsMaterials(record.fbxPath))
             {
                 var materials = UvToolHub.OriginalPreviewMaterials(entry.renderer, forAssetWrite: true);
@@ -997,12 +1004,21 @@ namespace SashaRX.UnityMeshLab
             foreach (var (name, mesh) in plan.reshaped)
             {
                 var r = Ref(name);
-                var data = FbxMeshData.FromTriangles(SourceOf(mesh, r, options), r.fit, r.reverse, r.submeshMaterials);
-                NoteTriangulation(options, name, r.mesh, data);
-                var replacement = FbxStructureEdit.CreateMesh(scene, r.mesh.GetName(), data);
+                // A merge untouched since takes the merged nodes' polygons as the file has them.
+                var merge = plan.merges.Find(m => m.exact && m.kept.meshName == name);
+                var replacement = merge != null ? ExactMerge(scene, r, merge, mergeRemovals, mesh, options) : null;
+                string how = "copied from the merged nodes as they are";
+                if (replacement == null)
+                {
+                    var data = FbxMeshData.FromTriangles(SourceOf(mesh, r, options), r.fit, r.reverse, r.submeshMaterials);
+                    NoteTriangulation(options, name, r.mesh, data);
+                    replacement = FbxStructureEdit.CreateMesh(scene, r.mesh.GetName(), data);
+                    how = "from Unity's mesh";
+                }
+                int polygons = replacement.GetPolygonCount();
                 int nodes = FbxStructureEdit.ReplaceMesh(r.mesh, replacement);
                 options.wholeMeshes.Add(replacement);
-                log.Add($"'{name}': geometry replaced ({data.polygonSizes.Length} polygon(s), {nodes} node(s); node, transform and materials kept)");
+                log.Add($"'{name}': geometry replaced ({polygons} polygon(s) {how}, {nodes} node(s); node, transform and materials kept)");
                 changes++;
             }
             foreach (var (split, r) in splitSources)
@@ -1093,16 +1109,23 @@ namespace SashaRX.UnityMeshLab
             {
                 int slot = r.submeshMaterials != null && part.submesh < r.submeshMaterials.Length ? r.submeshMaterials[part.submesh] : -1;
                 int[] slots = slot >= 0 ? new[] { 0 } : null;
-                var data = FbxMeshData.FromTriangles(SourceOf(part.mesh, r, options), r.fit, r.reverse, slots);
-                NoteTriangulation(options, part.name, r.mesh, data);
+                // An untouched part takes the source's polygons of its material as the file has them.
+                var mesh = part.exact && slot >= 0 ? ExactSplitPart(scene, part, r, slot, slots[0], options) : null;
+                string how = "copied as they are";
+                if (mesh == null)
+                {
+                    var data = FbxMeshData.FromTriangles(SourceOf(part.mesh, r, options), r.fit, r.reverse, slots);
+                    NoteTriangulation(options, part.name, r.mesh, data);
+                    mesh = FbxStructureEdit.CreateMesh(scene, part.name, data);
+                    how = "from Unity's mesh";
+                }
                 var node = split.underSource ? FbxStructureEdit.AddChild(r.node, part.name, r.node) : FbxStructureEdit.AddSibling(r.node, part.name, true);
                 if (slot >= 0) FbxStructureEdit.AddMaterials(node, r.node, new[] { slot });
                 int own = slot >= 0 && part.material != null
                     ? ReplaceSlots(scene, node, r.mesh.GetName(), slots, new[] { part.material }, new[] { part.replaced }, options) : 0;
-                var mesh = FbxStructureEdit.CreateMesh(scene, part.name, data);
                 node.SetNodeAttribute(mesh);
                 options.wholeMeshes.Add(mesh);
-                log.Add($"'{part.name}': {data.polygonSizes.Length} polygon(s) of '{split.source.nodeName}' (submesh {part.submesh}) " +
+                log.Add($"'{part.name}': {mesh.GetPolygonCount()} polygon(s) of '{split.source.nodeName}' (submesh {part.submesh}, {how}) " +
                     (split.underSource ? "under it" : "next to it") + (own > 0 ? ", with the renderer's material" : ""));
             }
             string sourceName = r.node.GetName();
@@ -1122,6 +1145,131 @@ namespace SashaRX.UnityMeshLab
                 log.Add($"'{sourceName}': split into {split.parts.Count} node(s) and removed");
             }
             return split.parts.Count + 1;
+        }
+
+        // ── Polygons copied as the file has them ──
+
+        // A split part's polygons: the source mesh's of the part's material slot, on the part
+        // node's own slot.
+        static FbxMesh ExactSplitPart(FbxScene scene, FbxStructurePlan.SplitPart part, Reference r, int slot, int partSlot, Options options)
+        {
+            var piece = new FbxPolygonCopy.Piece
+            {
+                mesh = r.mesh, polygons = FbxPolygonCopy.PolygonsOfMaterial(r.mesh, slot),
+                uvNames = options.uvSetNamesOf?.Invoke(r.mesh.GetName()),
+            };
+            return Exact(scene, part.name, new List<FbxPolygonCopy.Piece> { piece }, partSlot, part.mesh, r, options);
+        }
+
+        // A merge's polygons: the kept node's mesh as it is, then each merged node's, placed in the
+        // kept node's space by where the two nodes put their meshes in the file.
+        static FbxMesh ExactMerge(FbxScene scene, Reference r, FbxStructurePlan.Merge merge,
+            List<(FbxStructurePlan.Merge merge, FbxNode node)> removals, Mesh result, Options options)
+        {
+            var pieces = new List<FbxPolygonCopy.Piece> { new FbxPolygonCopy.Piece { mesh = r.mesh, uvNames = options.uvSetNamesOf?.Invoke(r.mesh.GetName()) } };
+            FbxPolygonCopy.Affine toKept;
+            try { toKept = FbxPolygonCopy.Affine.Placement(r.node).Inverse(); }
+            catch (System.IO.InvalidDataException error)
+            {
+                options.warnings.Add($"'{merge.kept.nodeName}': {error.Message} The merge is written from Unity's mesh.");
+                return null;
+            }
+            foreach (var (m, node) in removals)
+            {
+                var mesh = m == merge ? node.GetMesh() : null;
+                if (mesh == null) continue;
+                pieces.Add(new FbxPolygonCopy.Piece
+                {
+                    mesh = mesh, place = FbxPolygonCopy.Affine.Then(FbxPolygonCopy.Affine.Placement(node), toKept),
+                    uvNames = options.uvSetNamesOf?.Invoke(mesh.GetName()),
+                });
+            }
+            int material = r.submeshMaterials != null && r.submeshMaterials.Length > 0 ? r.submeshMaterials[0] : -1;
+            return Exact(scene, r.mesh.GetName(), pieces, material, result, r, options);
+        }
+
+        // The copy, when it holds what Unity shows: at least the triangles of the result (a polygon
+        // of n corners makes n - 2), and the result's points where the copy has its points (an
+        // object moved apart from its node since would land elsewhere). Otherwise null, with the
+        // reason: the save then writes Unity's mesh.
+        static FbxMesh Exact(FbxScene scene, string name, List<FbxPolygonCopy.Piece> pieces, int material, Mesh result, Reference r, Options options)
+        {
+            int unity = UnityTriangles(result);
+            int file = pieces.Sum(p => FbxPolygonCopy.Triangles(p.mesh, p.polygons ?? Enumerable.Range(0, p.mesh.GetPolygonCount())));
+            if (file < unity)
+            {
+                options.warnings.Add($"'{name}': Unity shows {unity} triangle(s) where the file's polygons make {file}; it is written from Unity's mesh");
+                return null;
+            }
+            FbxMesh made;
+            try { made = FbxPolygonCopy.Build(scene, name, pieces, material, options.warnings); }
+            catch (System.IO.InvalidDataException error)
+            {
+                options.warnings.Add($"{error.Message}; '{name}' is written from Unity's mesh");
+                return null;
+            }
+            var expected = FbxMeshData.FromTriangles(SourceOf(result, r, options), r.fit, r.reverse, null);
+            if (!SamePoints(FbxStructureEdit.ControlPoints(made), expected.controlPoints))
+            {
+                made.Destroy();
+                options.warnings.Add($"'{name}': the scene shows its faces elsewhere than the file's nodes put them (an object moved since); it is written from Unity's mesh");
+                return null;
+            }
+            return made;
+        }
+
+        static int UnityTriangles(Mesh mesh)
+        {
+            int triangles = 0;
+            for (int s = 0; s < mesh.subMeshCount; s++)
+            {
+                var descriptor = mesh.GetSubMesh(s);
+                triangles += descriptor.topology == MeshTopology.Quads ? descriptor.indexCount / 2
+                    : descriptor.topology == MeshTopology.Triangles ? descriptor.indexCount / 3 : 0;
+            }
+            return triangles;
+        }
+
+        // Every point of each set lies within reach of a point of the other: the reach a thousandth
+        // of a percent of the larger extent (an import round trip's float precision).
+        internal static bool SamePoints(double[] a, double[] b)
+        {
+            if (a.Length == 0 || b.Length == 0) return a.Length == b.Length;
+            double extent = 0;
+            foreach (double v in a) extent = Math.Max(extent, Math.Abs(v));
+            foreach (double v in b) extent = Math.Max(extent, Math.Abs(v));
+            double reach = Math.Max(extent * 1e-5, 1e-9);
+            return Covered(a, b, reach) && Covered(b, a, reach);
+        }
+
+        static bool Covered(double[] points, double[] by, double reach)
+        {
+            (long, long, long) Cell(double[] p, int i) => ((long)Math.Floor(p[i * 3] / reach), (long)Math.Floor(p[i * 3 + 1] / reach), (long)Math.Floor(p[i * 3 + 2] / reach));
+            var cells = new Dictionary<(long, long, long), List<int>>();
+            for (int i = 0; i < by.Length / 3; i++)
+            {
+                var cell = Cell(by, i);
+                if (!cells.TryGetValue(cell, out var list)) cells[cell] = list = new List<int>();
+                list.Add(i);
+            }
+            for (int i = 0; i < points.Length / 3; i++)
+            {
+                var (x, y, z) = Cell(points, i);
+                bool found = false;
+                for (long dx = -1; dx <= 1 && !found; dx++)
+                    for (long dy = -1; dy <= 1 && !found; dy++)
+                        for (long dz = -1; dz <= 1 && !found; dz++)
+                        {
+                            if (!cells.TryGetValue((x + dx, y + dy, z + dz), out var list)) continue;
+                            foreach (int j in list)
+                            {
+                                double ex = points[i * 3] - by[j * 3], ey = points[i * 3 + 1] - by[j * 3 + 1], ez = points[i * 3 + 2] - by[j * 3 + 2];
+                                if (ex * ex + ey * ey + ez * ez <= reach * reach) { found = true; break; }
+                            }
+                        }
+                if (!found) return false;
+            }
+            return true;
         }
 
         // ── Materials ──

@@ -32,20 +32,25 @@ namespace SashaRX.UnityMeshLab.Tests
             AssetDatabase.DeleteAsset(folder);
         }
 
-        // Crate: two quads side by side, the first of material Wood, the second of Metal. Other: a
-        // quad of its own further away, so the model has a root with two children.
+        // Crate: a quad of material Wood and a pentagon of Metal beside it, with a UV set named
+        // "map1" whose values are the points' (x / 250, y / 100). Other: a quad of its own further
+        // away, so the model has a root with two children.
         static void WriteModel(string path)
         {
             using var manager = FbxManager.Create();
             var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
             manager.SetIOSettings(io);
             var scene = FbxScene.Create(manager, "Split");
-            var crateMesh = FbxStructureEdit.CreateMesh(scene, "Crate", new FbxMeshData
+            var crateData = new FbxMeshData
             {
-                controlPoints = new double[] { 0, 0, 0, 100, 0, 0, 100, 100, 0, 0, 100, 0, 200, 0, 0, 200, 100, 0 },
-                polygonSizes = new[] { 4, 4 }, polygonVertices = new[] { 0, 1, 2, 3, 1, 4, 5, 2 },
+                controlPoints = CratePoints,
+                polygonSizes = new[] { 4, 5 }, polygonVertices = CrateCorners,
                 polygonMaterials = new[] { 0, 1 },
-            });
+                normals = Enumerable.Repeat(new double[] { 0, 0, 1 }, 9).SelectMany(n => n).ToArray(),
+            };
+            crateData.uvNames.Add("map1");
+            crateData.uvs.Add(CrateCorners.SelectMany(c => new[] { CratePoints[c * 3] / 250, CratePoints[c * 3 + 1] / 100 }).ToArray());
+            var crateMesh = FbxStructureEdit.CreateMesh(scene, "Crate", crateData);
             var otherMesh = FbxStructureEdit.CreateMesh(scene, "Other", new FbxMeshData
             {
                 controlPoints = new double[] { 0, 0, 0, 50, 0, 0, 50, 50, 0, 0, 50, 0 },
@@ -66,6 +71,29 @@ namespace SashaRX.UnityMeshLab.Tests
             using var exporter = FbxExporter.Create(manager, "Write");
             int format = manager.GetIOPluginRegistry().FindWriterIDByDescription("FBX binary (*.fbx)");
             Assert.IsTrue(exporter.Initialize(path, format, io) && exporter.Export(scene));
+        }
+
+        static readonly double[] CratePoints = { 0, 0, 0, 100, 0, 0, 100, 100, 0, 0, 100, 0, 200, 0, 0, 200, 100, 0, 250, 50, 0 };
+        static readonly int[] CrateCorners = { 0, 1, 2, 3, 1, 4, 6, 5, 2 };
+
+        // The part's one polygon in the file: its corners' points and UVs in winding order, from the
+        // corner the source polygon started at.
+        static void AssertCopied(FbxMesh mesh, int[] sourceCorners, string name)
+        {
+            Assert.AreEqual(1, mesh.GetPolygonCount(), $"{name}: one polygon, not Unity's triangles");
+            Assert.AreEqual(sourceCorners.Length, mesh.GetPolygonSize(0), name);
+            Assert.AreEqual(sourceCorners.Length, mesh.GetControlPointsCount(), name);
+            var uv = FbxLayerChannels.UvElements(mesh).Single();
+            var values = FbxLayerChannels.ReadUv(uv, new FbxLayerChannels.Topology(mesh));
+            for (int k = 0; k < sourceCorners.Length; k++)
+            {
+                var point = mesh.GetControlPointAt(mesh.GetPolygonVertex(0, k));
+                int source = sourceCorners[k];
+                Assert.AreEqual(CratePoints[source * 3], point.X, $"{name} corner {k} x");
+                Assert.AreEqual(CratePoints[source * 3 + 1], point.Y, $"{name} corner {k} y");
+                Assert.AreEqual(CratePoints[source * 3] / 250, values[k * 2], $"{name} corner {k} u");
+                Assert.AreEqual(CratePoints[source * 3 + 1] / 100, values[k * 2 + 1], $"{name} corner {k} v");
+            }
         }
 
         (string path, GameObject instance) Model()
@@ -113,13 +141,14 @@ namespace SashaRX.UnityMeshLab.Tests
             using (var saved = FbxSourceDocument.Load(Path.GetFullPath(path)))
             {
                 Assert.IsEmpty(FbxStructureEdit.FindNodes(saved.Scene, "Crate"), "the split node left the file");
-                foreach (var (name, material) in new[] { ("Crate_Wood", "Wood"), ("Crate_Metal", "Metal") })
+                foreach (var (name, material, corners) in new[] { ("Crate_Wood", "Wood", new[] { 0, 1, 2, 3 }), ("Crate_Metal", "Metal", new[] { 1, 4, 6, 5, 2 }) })
                 {
                     var node = FbxStructureEdit.FindNodes(saved.Scene, name).Single();
                     Assert.AreEqual(1, node.GetMaterialCount(), name);
                     Assert.AreEqual(material, node.GetMaterial(0).GetName(), name);
-                    Assert.AreEqual(4, node.GetMesh().GetControlPointsCount(), $"{name}: the one quad of its material");
+                    AssertCopied(node.GetMesh(), corners, name);
                 }
+                Assert.AreEqual(new List<string> { "map1" }, saved.UvSetNames("Crate_Metal"), "the UV set keeps its name");
                 Assert.AreEqual(1, FbxStructureEdit.FindNodes(saved.Scene, "Other").Count, "a node the split did not take stays");
             }
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(path);
@@ -138,11 +167,12 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var (path, instance) = Model();
             var crate = Renderer(instance, "Crate");
+            var crateObject = crate.gameObject;
             var ctx = new UvToolContext();
             ctx.RefreshStandalone(crate);
             ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
             SplitCrate(ctx);
-            Assert.AreSame(crate.gameObject, ctx.StandaloneRoot, "the crate's object holds its parts");
+            Assert.AreSame(crateObject, ctx.StandaloneRoot, "the crate's object holds its parts");
             Assert.AreEqual(path, ctx.SourceFbxPath, "the parts still know their FBX");
 
             ctx.Assets.ExportFbxPublic(true);

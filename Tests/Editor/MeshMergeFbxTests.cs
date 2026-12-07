@@ -145,7 +145,10 @@ namespace SashaRX.UnityMeshLab.Tests
             using (var saved = FbxSourceDocument.Load(Path.GetFullPath(path)))
             {
                 Assert.IsEmpty(FbxStructureEdit.FindNodes(saved.Scene, "Bolt"), "the merged-away node left the file");
-                Assert.AreEqual(1, FbxStructureEdit.FindNodes(saved.Scene, "Crate").Count);
+                var crate = FbxStructureEdit.FindNodes(saved.Scene, "Crate").Single().GetMesh();
+                Assert.AreEqual(2, crate.GetPolygonCount(), "the kept node holds both quads as quads, not Unity's four triangles");
+                Assert.IsTrue(Enumerable.Range(0, 2).All(p => crate.GetPolygonSize(p) == 4));
+                Assert.AreEqual(8, crate.GetControlPointsCount());
                 var other = FbxStructureEdit.FindNodes(saved.Scene, "Other").Single().GetMesh();
                 Assert.AreEqual(4, other.GetControlPointsCount(), "a node the merge did not take is left as it was");
                 Assert.AreEqual(2, saved.Meshes.Count, "the removed node's mesh went with it");
