@@ -579,11 +579,10 @@ namespace SashaRX.UnityMeshLab
             if (PrefabUtility.IsPartOfPrefabInstance(node)) PrefabUtility.RecordPrefabInstancePropertyModifications(node);
         }
 
-        static List<Component> CopyComponents(MeshRenderer part, MeshRenderer imported, Dictionary<Object, Object> map)
+        static void CopyComponents(MeshRenderer part, MeshRenderer imported, Dictionary<Object, Object> map)
         {
             var partMesh = part.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
             var nodeMesh = imported.TryGetComponent<MeshFilter>(out var nodeFilter) ? nodeFilter.sharedMesh : null;
-            var added = new List<Component>();
             foreach (var component in part.GetComponents<Component>())
             {
                 if (component == null || component is Transform || component is MeshFilter || component is MeshRenderer) continue;
@@ -596,9 +595,7 @@ namespace SashaRX.UnityMeshLab
                 EditorUtility.CopySerialized(component, copy);
                 if (copy is MeshCollider collider && collider.sharedMesh == partMesh) collider.sharedMesh = nodeMesh;
                 map[component] = copy;
-                added.Add(copy);
             }
-            return added;
         }
 
         static void KeepHidden(MeshRenderer part, MeshRenderer imported, string undoLabel)
