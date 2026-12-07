@@ -438,6 +438,39 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AVariantsLayerForTheSplitNodeGoesToItsParts()
+        {
+            var (path, instance) = Model();
+            string variant = PrefabOf(path, false, "Variant");
+            var contents = PrefabUtility.LoadPrefabContents(variant);
+            var crate = Renderer(contents, "Crate").gameObject;
+            crate.layer = 2;
+            crate.tag = "Respawn";
+            GameObjectUtility.SetStaticEditorFlags(crate, StaticEditorFlags.BatchingStatic);
+            PrefabUtility.SaveAsPrefabAsset(contents, variant);
+            PrefabUtility.UnloadPrefabContents(contents);
+            var group = instance.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.1f, instance.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(group);
+            ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
+            SplitCrate(ctx);
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            InPrefab(variant, root =>
+            {
+                foreach (var name in new[] { "Crate_Wood", "Crate_Metal" })
+                {
+                    var part = Renderer(root, name).gameObject;
+                    Assert.AreEqual(2, part.layer, $"{name} takes the variant's layer for the split node (only its GameObject was changed)");
+                    Assert.IsTrue(part.CompareTag("Respawn"), $"{name}: and its tag");
+                    Assert.AreEqual(StaticEditorFlags.BatchingStatic, GameObjectUtility.GetStaticEditorFlags(part), $"{name}: and its static flags");
+                }
+            });
+        }
+
+        [Test]
         public void AVariantsSwitchedOffSplitNodeKeepsItsPartsOffAndTheirProbeAnchor()
         {
             var (path, instance) = Model();

@@ -68,6 +68,11 @@ namespace SashaRX.UnityMeshLab
             public bool rendererEnabled = true;
             /// <summary>The object switched off by the instance: its parts are too.</summary>
             public bool active = true;
+            /// <summary>The object's own layer, tag and static flags where the instance changed its GameObject: its parts take them.</summary>
+            public bool objectSettings;
+            public int layer;
+            public string tag;
+            public StaticEditorFlags staticFlags;
             /// <summary>The renderer's probe anchor inside the root, by path (the scan's prefab contents are gone by then).</summary>
             public string anchorPath;
             /// <summary>Gives a collider the MeshCollider's settings, read at the scan: the import may take its object away.</summary>
@@ -266,13 +271,16 @@ namespace SashaRX.UnityMeshLab
             // (An instance root's own placement is the instance's, not the node's.)
             if (PrefabUtility.GetOutermostPrefabInstanceRoot(filter) != filter.gameObject && Overridden(filter.transform))
                 UvtLog.Warn($"[FBX Export] {where(filter)} places the split node itself; its parts take the model's placement after the save, so place them again there");
-            if (!filter.TryGetComponent<MeshRenderer>(out var renderer) || (!Overridden(renderer) && filter.gameObject.activeSelf)) return;
+            var gameObject = filter.gameObject;
+            bool objectOverridden = Overridden(gameObject);
+            if (!filter.TryGetComponent<MeshRenderer>(out var renderer) || (!Overridden(renderer) && !objectOverridden && gameObject.activeSelf)) return;
             var anchor = renderer.probeAnchor;
             root.uses.Add(new Use
             {
                 path = PathOf(transform, filter), role = Role.SplitSource, split = SplitOf(filter, filter.sharedMesh, Role.SplitSource), mesh = filter.sharedMesh.name,
                 inherited = true, materials = renderer.sharedMaterials, overriddenSlots = OverriddenSlots(renderer), rendererSettings = RendererSettings.Capture(renderer), rendererEnabled = renderer.enabled,
-                active = filter.gameObject.activeSelf, anchorPath = anchor != null && anchor.IsChildOf(transform) ? PathOf(transform, anchor) : null,
+                active = gameObject.activeSelf, anchorPath = anchor != null && anchor.IsChildOf(transform) ? PathOf(transform, anchor) : null,
+                objectSettings = objectOverridden, layer = gameObject.layer, tag = gameObject.tag, staticFlags = GameObjectUtility.GetStaticEditorFlags(gameObject),
             });
         }
 
@@ -314,10 +322,10 @@ namespace SashaRX.UnityMeshLab
             return int.TryParse(propertyPath.Substring(prefix.Length, propertyPath.Length - prefix.Length - 1), out slot);
         }
 
-        static bool Overridden(Component component)
+        static bool Overridden(UnityEngine.Object target)
         {
-            var source = PrefabUtility.GetCorrespondingObjectFromSource(component);
-            var instance = PrefabUtility.GetOutermostPrefabInstanceRoot(component);
+            var source = PrefabUtility.GetCorrespondingObjectFromSource(target);
+            var instance = PrefabUtility.GetOutermostPrefabInstanceRoot(target);
             var modifications = instance != null ? PrefabUtility.GetPropertyModifications(instance) : null;
             return source != null && modifications != null && Array.Exists(modifications, m => m.target == source);
         }
@@ -573,7 +581,19 @@ namespace SashaRX.UnityMeshLab
             renderer.enabled = use.rendererEnabled;
             if (CarriesSlot(use, submesh)) renderer.sharedMaterial = use.materials[submesh];
             if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+            if (use.objectSettings) CarryObjectSettings(renderer.gameObject, use, undo);
             if (!use.active) SwitchOff(renderer.gameObject, undo);
+        }
+
+        // The layer, tag and static flags the instance gave the split node's object.
+        static void CarryObjectSettings(GameObject gameObject, Use use, bool undo)
+        {
+            if (gameObject.layer == use.layer && gameObject.CompareTag(use.tag) && GameObjectUtility.GetStaticEditorFlags(gameObject) == use.staticFlags) return;
+            if (undo) Undo.RecordObject(gameObject, UndoLabel);
+            gameObject.layer = use.layer;
+            gameObject.tag = use.tag;
+            GameObjectUtility.SetStaticEditorFlags(gameObject, use.staticFlags);
+            if (PrefabUtility.IsPartOfPrefabInstance(gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(gameObject);
         }
 
         // An overridden slot goes to the part even when the instance cleared it; without a record of
