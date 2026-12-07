@@ -1,7 +1,8 @@
 // VertexColorBakingTool.cs — the Vertex Color Baking tab, drawn through the shared layer (Editor/Ui).
 // Bake kinds: Vertex AO (GPU or CPU BVH ray tracing), Solid Color (uniform fill), Texture AO.
 // GPU: the tab's own run, advanced from the editor update; CPU: a UiJob (worker thread).
-// Either goes on behind another tab; progress and Cancel stand in the hub's bottom strip.
+// Bake & Export Variants: a UiJob, one variant (FBX, import, prefab) a step.
+// Each goes on behind another tab; progress and Cancel stand in the hub's bottom strip.
 
 using System;
 using System.Collections.Generic;
@@ -662,7 +663,9 @@ namespace SashaRX.UnityMeshLab
 
         void DrawSolidBakeActionsRow()
         {
-            if (UiActions.Primary("Bake & Export All", "Paint each variant's colour and write its FBX next to the source.", UiJob.BusyReason))
+            if (UiActions.Primary("Bake & Export All",
+                    "Paint each variant's colour and write its FBX next to the source, and its prefab next to the source prefab. " +
+                    "The window stays live; Cancel in the strip stops between two variants.", UiJob.BusyReason))
                 Later(ExecuteBakeAndExportVariants);
             if (UiActions.Button("Preview First Variant", "Paint the first variant's colour on the model, to look at it. Nothing is written.", UiRole.Check))
                 ExecuteBakeFirstVariant();
@@ -755,32 +758,47 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
-            var fbxExporter = ctx.Assets;
-
             var sourcePrefab = ResolveSourcePrefab();
             if (sourcePrefab == null)
                 UvtLog.Warn("[Vertex Colors] No source prefab on selection — exporting FBX only.");
 
-            var results = VariantExportPipeline.ExportVariants(
-                fbxExporter, sourceFbxPath, sourcePrefab,
-                entries, variants,
-                VariantExportPipeline.ConflictPolicy.Overwrite);
-
-            int ok = results.Count(r => r.ok);
-            int fail = results.Count - ok;
-            UvtLog.Info($"[Vertex Colors] Variant export — {ok} ok, {fail} failed (of {variants.Count}).");
-            foreach (var r in results)
-                if (!r.ok) UvtLog.Error($"[Vertex Colors] '{r.suffix}': {r.error}");
-
-            Repaint();
+            // One variant a step, the window live: its FBX, its import and its prefab, whole. Cancel in the strip
+            // stops between two variants; the ones done stay written.
+            var batch = variants.ToList();
+            var results = new List<VariantExportPipeline.Result>();
+            var assets = ctx.Assets;
+            var job = new UiJob("Bake & Export Variants")
+                .InSlices("Writing " + batch.Count + " variant(s)", () => VariantExportPipeline.ExportVariantSteps(
+                    assets, sourceFbxPath, sourcePrefab, entries, batch,
+                    VariantExportPipeline.ConflictPolicy.Overwrite, results))
+                .Then((outcome, error) =>
+                {
+                    ReportVariants(results, batch.Count, outcome);
+                    Repaint();
+                });
+            if (!Run(job))
+                UvtLog.Warn("[Vertex Colors] " + (UiJob.BusyReason ?? "The variant export could not start."));
         }
 
-        GameObject ResolveSourcePrefab()
+        static void ReportVariants(List<VariantExportPipeline.Result> results, int count, UiJobOutcome outcome)
         {
-            GameObject go = ctx?.LodGroup != null ? ctx.LodGroup.gameObject : null;
-            if (go == null && ctx?.MeshEntries != null && ctx.MeshEntries.Count > 0)
-                go = ctx.MeshEntries[0].renderer != null ? ctx.MeshEntries[0].renderer.gameObject : null;
-            return VariantExportPipeline.SourcePrefabOf(go);
+            int ok = results.Count(r => r.ok);
+            int fail = results.Count - ok;
+            string end = outcome == UiJobOutcome.Cancelled ? $" Cancelled after {results.Count} of {count}." : "";
+            UvtLog.Info($"[Vertex Colors] Variant export — {ok} ok, {fail} failed (of {count}).{end}");
+            foreach (var r in results)
+                if (!r.ok) UvtLog.Error($"[Vertex Colors] '{r.suffix}': {r.error}");
+        }
+
+        // The prefab the variants are cloned from: the nearest prefab around what the variants are painted from,
+        // the root of Hierarchy mode or the model the context shows. In Hierarchy mode the context may still hold
+        // an earlier selection; its prefab is not the one painted.
+        internal GameObject ResolveSourcePrefab()
+        {
+            if (hierarchyMode) return VariantExportPipeline.SourcePrefabOf(hierarchyRoot);
+            if (ctx?.LodGroup != null) return VariantExportPipeline.SourcePrefabOf(ctx.LodGroup.gameObject);
+            var first = ctx?.MeshEntries != null && ctx.MeshEntries.Count > 0 ? ctx.MeshEntries[0].renderer : null;
+            return VariantExportPipeline.SourcePrefabOf(first != null ? first.gameObject : null);
         }
 
         // Bake, Load from Mesh and, in Hierarchy mode, Rebake Selected. A bake in flight shows in the strip at the

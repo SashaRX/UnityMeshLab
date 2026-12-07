@@ -106,7 +106,7 @@ namespace SashaRX.UnityMeshLab.Tests
             public readonly string folder = "Assets/MeshLabVariantTest_" + System.Guid.NewGuid().ToString("N");
             public GameObject inner, outer, sceneOuter, sceneInnerChild;
             public Mesh oldMesh, newMesh;
-            public string newMeshPath;
+            public string oldMeshPath, newMeshPath;
 
             public NestedPrefabs()
             {
@@ -116,7 +116,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 AssetDatabase.CreateFolder(folder, "Old");
                 AssetDatabase.CreateFolder(folder, "New");
                 oldMesh = new Mesh { name = "Body", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 2, 1 } };
-                AssetDatabase.CreateAsset(oldMesh, folder + "/Old/Body.asset");
+                oldMeshPath = folder + "/Old/Body.asset";
+                AssetDatabase.CreateAsset(oldMesh, oldMeshPath);
                 newMesh = new Mesh { name = "Body", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 2, 1 } };
                 newMeshPath = folder + "/New/Body.asset";
                 AssetDatabase.CreateAsset(newMesh, newMeshPath);
@@ -170,13 +171,74 @@ namespace SashaRX.UnityMeshLab.Tests
                 var insideOuter = p.outer.transform.Find("BusStop").gameObject;
                 string output = p.folder + "/Street_Gray.prefab";
 
-                Assert.DoesNotThrow(() => VariantExportPipeline.BuildPrefabClone(insideOuter, p.newMeshPath, output),
+                Assert.DoesNotThrow(() => VariantExportPipeline.BuildPrefabClone(insideOuter, p.oldMeshPath, p.newMeshPath, output),
                     "Unpack needs a prefab instance root; an object inside an asset must not reach it.");
 
                 var saved = AssetDatabase.LoadAssetAtPath<GameObject>(output);
                 Assert.IsNotNull(saved);
                 Assert.AreSame(p.newMesh, saved.transform.Find("BusStop/Tubes").GetComponent<MeshFilter>().sharedMesh);
                 Assert.IsFalse(PrefabUtility.IsPartOfVariantPrefab(saved), "A clone, not a variant of the source.");
+            }
+        }
+
+        [Test]
+        public void BuildPrefabClone_MovesTheSourceFilesCollidersAndLeavesOtherFilesMeshes()
+        {
+            using (var p = new NestedPrefabs())
+            {
+                // The game's prefab: a MeshCollider on the file's mesh beside the renderer, and a part from another file
+                // whose mesh has the same name.
+                AssetDatabase.CreateFolder(p.folder, "Other");
+                var otherMesh = new Mesh { name = "Body", vertices = new[] { Vector3.zero, Vector3.forward, Vector3.up }, triangles = new[] { 0, 2, 1 } };
+                AssetDatabase.CreateAsset(otherMesh, p.folder + "/Other/Body.asset");
+                var contents = PrefabUtility.LoadPrefabContents(p.folder + "/BusStop.prefab");
+                contents.transform.Find("Tubes").gameObject.AddComponent<MeshCollider>().sharedMesh = p.oldMesh;
+                var bench = new GameObject("Bench");
+                bench.transform.SetParent(contents.transform, false);
+                bench.AddComponent<MeshFilter>().sharedMesh = otherMesh;
+                bench.AddComponent<MeshRenderer>();
+                bench.AddComponent<MeshCollider>().sharedMesh = otherMesh;
+                PrefabUtility.SaveAsPrefabAsset(contents, p.folder + "/BusStop.prefab");
+                PrefabUtility.UnloadPrefabContents(contents);
+                string output = p.folder + "/BusStop_Gray.prefab";
+
+                VariantExportPipeline.BuildPrefabClone(AssetDatabase.LoadAssetAtPath<GameObject>(p.folder + "/BusStop.prefab"),
+                    p.oldMeshPath, p.newMeshPath, output);
+
+                var saved = AssetDatabase.LoadAssetAtPath<GameObject>(output);
+                Assert.AreSame(p.newMesh, saved.transform.Find("Tubes").GetComponent<MeshFilter>().sharedMesh);
+                Assert.AreSame(p.newMesh, saved.transform.Find("Tubes").GetComponent<MeshCollider>().sharedMesh,
+                    "A collider on the source file's mesh takes the variant's: the clone does not reference the source file.");
+                Assert.AreSame(otherMesh, saved.transform.Find("Bench").GetComponent<MeshFilter>().sharedMesh,
+                    "A mesh of another file keeps its reference, though its name is the same.");
+                Assert.AreSame(otherMesh, saved.transform.Find("Bench").GetComponent<MeshCollider>().sharedMesh);
+            }
+        }
+
+        [Test]
+        public void ResolveSourcePrefab_InHierarchyModeIsTheRootsPrefabNotTheContexts()
+        {
+            using (var p = new NestedPrefabs())
+            {
+                // The tab's context still shows an earlier selection: another prefab's object.
+                var earlierGo = new GameObject("Earlier");
+                var earlier = PrefabUtility.SaveAsPrefabAsset(earlierGo, p.folder + "/Earlier.prefab");
+                Object.DestroyImmediate(earlierGo);
+                var earlierInstance = (GameObject)PrefabUtility.InstantiatePrefab(earlier);
+                owned.Add(earlierInstance);
+                var context = new UvToolContext();
+                context.MeshEntries.Add(new MeshEntry { renderer = earlierInstance.AddComponent<MeshRenderer>() });
+                var tool = new VertexColorBakingTool();
+                tool.OnActivate(context, null);
+                try
+                {
+                    Assert.AreSame(earlier, tool.ResolveSourcePrefab(), "Without Hierarchy mode: the model the context shows.");
+                    const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                    typeof(VertexColorBakingTool).GetField("hierarchyMode", Private).SetValue(tool, true);
+                    typeof(VertexColorBakingTool).GetField("hierarchyRoot", Private).SetValue(tool, p.sceneOuter.transform.Find("BusStop").gameObject);
+                    Assert.AreSame(p.inner, tool.ResolveSourcePrefab(), "Hierarchy mode: the prefab of the root that is painted.");
+                }
+                finally { tool.OnDeactivate(); }
             }
         }
     }

@@ -1013,6 +1013,83 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { UnityEngine.Object.DestroyImmediate(node); }
         }
 
+        /// <summary>A variant takes the colours alone: an AO channel applied to the model in a UV set
+        /// (an unsaved edit of the source, the tab's last Apply) does not ride along into the variant.</summary>
+        [Test]
+        public void VariantExport_TakesNoAoChannelAppliedToTheModel()
+        {
+            using var asset = new VertexAoAsset(WriteVertexAoSource(), true);
+            VertexChannels.LastAppliedTargetChannel = AOTargetChannel.UV2_X;
+            var imported = asset.Imported();
+            var sourceUv2 = new List<Vector2>();
+            imported.GetUVs(2, sourceUv2);
+            Assert.IsNotEmpty(sourceUv2);
+            // The AO Apply wrote into the working mesh's UV2.
+            var working = asset.Own(UnityEngine.Object.Instantiate(imported));
+            working.name = imported.name;
+            working.SetUVs(2, sourceUv2.Select(uv => new Vector2(0.123f, uv.y)).ToList());
+            var node = new GameObject(imported.name);
+            try
+            {
+                var filter = node.AddComponent<MeshFilter>();
+                filter.sharedMesh = working;
+                var entry = new MeshEntry { renderer = node.AddComponent<MeshRenderer>(), meshFilter = filter, originalMesh = working, fbxMesh = imported };
+                var red = new Color32(255, 0, 0, 255);
+
+                var result = VariantExportPipeline.ExportVariants(new UvToolContext().Assets, asset.Path, null,
+                    new[] { entry }, new[] { new VariantExportPipeline.Variant { color = red, suffix = "Red" } },
+                    VariantExportPipeline.ConflictPolicy.Overwrite).Single();
+
+                Assert.IsTrue(result.ok, result.error);
+                var written = AssetDatabase.LoadAllAssetsAtPath(result.fbxPath).OfType<Mesh>().Single();
+                var read = MeshAccess.Readable(written, out bool copy);
+                try
+                {
+                    CollectionAssert.AreEqual(Enumerable.Repeat(red, read.vertexCount).ToArray(), read.colors32);
+                    var variantUv2 = new List<Vector2>();
+                    read.GetUVs(2, variantUv2);
+                    CollectionAssert.AreEqual(sourceUv2, variantUv2, "The variant's UV2 is the source file's, not the working mesh's AO.");
+                }
+                finally { if (copy) UnityEngine.Object.DestroyImmediate(read); }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(node); }
+        }
+
+        /// <summary>The tab's job writes one variant a step: stopped after the first (Cancel), the
+        /// first variant is whole on disk and the second never begun.</summary>
+        [Test]
+        public void VariantExportSteps_StopBetweenTwoVariants()
+        {
+            using var asset = new VertexAoAsset(WriteVertexAoSource(), true);
+            VertexChannels.LastAppliedTargetChannel = null;
+            var imported = asset.Imported();
+            var node = new GameObject(imported.name);
+            try
+            {
+                var filter = node.AddComponent<MeshFilter>();
+                filter.sharedMesh = imported;
+                var entry = new MeshEntry { renderer = node.AddComponent<MeshRenderer>(), meshFilter = filter, originalMesh = imported, fbxMesh = imported };
+                var results = new List<VariantExportPipeline.Result>();
+                var variants = new[]
+                {
+                    new VariantExportPipeline.Variant { color = Color.red, suffix = "Red" },
+                    new VariantExportPipeline.Variant { color = Color.blue, suffix = "Blue" },
+                };
+                using (var steps = VariantExportPipeline.ExportVariantSteps(new UvToolContext().Assets, asset.Path, null,
+                           new[] { entry }, variants, VariantExportPipeline.ConflictPolicy.Overwrite, results))
+                {
+                    Assert.IsTrue(steps.MoveNext());
+                    Assert.AreEqual(0.5f, steps.Current);
+                    Assert.AreEqual(1, results.Count, "One variant a step.");
+                    Assert.IsTrue(results[0].ok, results[0].error);
+                }
+                Assert.IsTrue(File.Exists(asset.assetFolder + "/source_Red.fbx"));
+                Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(asset.assetFolder + "/source_Red.fbx"), "The first variant is imported.");
+                Assert.IsFalse(File.Exists(asset.assetFolder + "/source_Blue.fbx"), "The variant after the stop is never begun.");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(node); }
+        }
+
         static int[] HiddenMeshes(string name) => Resources.FindObjectsOfTypeAll<Mesh>()
             .Where(m => m.name == name && m.hideFlags == HideFlags.HideAndDontSave).Select(m => m.GetInstanceID()).ToArray();
 

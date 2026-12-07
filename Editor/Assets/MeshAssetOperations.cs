@@ -413,6 +413,8 @@ namespace SashaRX.UnityMeshLab
         // source (or any caller-chosen path) without mutating the source FBX
         // importer settings, scene mesh bindings, or working copies. Caller
         // (VariantExportPipeline) owns suffix validation and conflict policy.
+        // Writes the vertex colours, and the UV channel uvChannelOverride
+        // names (0..7) when one is given.
         public bool ExportVertexColorsToFbxAs(
             string sourceFbxPath,
             string outputFbxPath,
@@ -434,16 +436,18 @@ namespace SashaRX.UnityMeshLab
             }
 
             RestoreAllPreviews();
-            // Vcolor shim never sets the Hierarchy bit: VariantExportPipeline
-            // matches new-FBX sub-meshes to source-prefab MeshFilters by
-            // sub-asset name, and hierarchy normalization (rename to
-            // baseName_LOD{N}) would break that matching. The variant FBX
-            // must mirror the source FBX's sub-mesh naming so prefab clones
-            // can swap mesh refs cleanly.
-            return ExportVertexColorsToFbxCore(
-                sourceFbxPath, list,
-                uvChannelOverride,
-                outputFbxPathOverride: outputFbxPath);
+            // Never the Hierarchy bit: VariantExportPipeline matches the new
+            // FBX's meshes to the source prefab's by file identity and name,
+            // and hierarchy normalization (rename to baseName_LOD{N}) would
+            // break that. The variant FBX mirrors the source FBX's naming.
+            // Colours only, unless a UV channel is asked for: the AO channel
+            // last applied in the tab (VertexChannels.LastAppliedTargetChannel)
+            // is the source's unsaved edit, not a part of the variant, and a
+            // UV1 written into a variant would switch its lightmap UVs off.
+            var intent = FbxExportIntent.VertexColors;
+            if (uvChannelOverride >= 0 && uvChannelOverride <= 7)
+                intent |= (FbxExportIntent)(1 << uvChannelOverride);
+            return ExportFbxIsolatedCore(sourceFbxPath, list, intent, outputFbxPath);
 #else
             UvtLog.Error("[FBX Export] FBX Exporter package not installed.");
             return false;
@@ -463,21 +467,20 @@ namespace SashaRX.UnityMeshLab
         // Legacy shim. The implementation has been folded into
         // ExportFbxIsolatedCore — this method only computes the
         // FbxExportIntent for vcolor + optional AO-UV and delegates.
-        // Public wrappers (ExportVertexColorsToFbx*) keep their
-        // signatures so external callers (VariantExportPipeline,
-        // VertexColorBakingTool) are unaffected.
+        // Public wrappers (ExportVertexColorsToFbx) keep their signatures.
+        // Source re-saves only: a variant (ExportVertexColorsToFbxAs) takes
+        // no AO channel it was not given.
         bool ExportVertexColorsToFbxCore(
             string sourceFbxPath,
             IEnumerable<MeshEntry> entries,
-            int uvChannelOverride = -1,
-            string outputFbxPathOverride = null)
+            int uvChannelOverride = -1)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             var intent = FbxExportIntent.VertexColors;
             int aoUvIdx = ResolveLegacyAoUvChannel(uvChannelOverride);
             if (aoUvIdx >= 0 && aoUvIdx <= 7)
                 intent |= (FbxExportIntent)(1 << aoUvIdx);
-            return ExportFbxIsolatedCore(sourceFbxPath, entries, intent, outputFbxPathOverride);
+            return ExportFbxIsolatedCore(sourceFbxPath, entries, intent, outputFbxPathOverride: null);
 #else
             UvtLog.Error("[FBX Export] FBX Exporter package not installed.");
             return false;

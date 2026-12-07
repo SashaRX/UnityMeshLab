@@ -99,13 +99,8 @@ namespace SashaRX.UnityMeshLab
             return copies;
         }
 
-        // Run a batch of variants against the same source FBX/prefab. Each
-        // variant must finish its export + import + prefab clone cycle
-        // before the next one starts — wrapping the loop in
-        // StartAssetEditing/StopAssetEditing would defer ImportAsset and
-        // SaveAndReimport, so BuildPrefabClone would observe the just-
-        // exported FBX as "no meshes" and fail. A single Refresh at the
-        // end keeps the project view in sync without batching imports.
+        // Run a batch of variants against the same source FBX/prefab, all at once (the editor waits).
+        // The tab runs the same steps as a job: ExportVariantSteps.
         public static IList<Result> ExportVariants(
             MeshAssetOperations fbxExporter,
             string sourceFbxPath,
@@ -115,26 +110,71 @@ namespace SashaRX.UnityMeshLab
             ConflictPolicy conflictPolicy)
         {
             var results = new List<Result>();
+            using (var steps = ExportVariantSteps(fbxExporter, sourceFbxPath, sourcePrefab, entries, variants, conflictPolicy, results))
+                while (steps.MoveNext()) { }
+            return results;
+        }
 
+        /// <summary>
+        /// A batch of variants as the steps of a job, one variant a step: its FBX written and imported, then its
+        /// prefab cloned, each step whole, so a cancel between two steps leaves every variant done or not begun.
+        /// Each yields the share of the batch done; <paramref name="results"/> takes a result per variant done
+        /// (or the reasons the batch did not start).
+        /// </summary>
+        // Each variant must finish its export + import + prefab clone cycle
+        // before the next one starts — wrapping the loop in
+        // StartAssetEditing/StopAssetEditing would defer ImportAsset and
+        // SaveAndReimport, so BuildPrefabClone would observe the just-
+        // exported FBX as "no meshes" and fail. A single Refresh at the
+        // end keeps the project view in sync without batching imports.
+        internal static IEnumerator<float> ExportVariantSteps(
+            MeshAssetOperations fbxExporter,
+            string sourceFbxPath,
+            GameObject sourcePrefab,
+            IList<MeshEntry> entries,
+            IList<Variant> variants,
+            ConflictPolicy conflictPolicy,
+            List<Result> results)
+        {
+            if (!Validate(fbxExporter, sourceFbxPath, entries, variants, results)) yield break;
+            // Each variant paints copies of the meshes (PaintedCopies), never the
+            // scene or asset meshes, so nothing is left to restore afterwards.
+            try
+            {
+                for (int i = 0; i < variants.Count; i++)
+                {
+                    results.Add(ExportSingleVariant(fbxExporter, sourceFbxPath, sourcePrefab, entries, variants[i], conflictPolicy));
+                    yield return (i + 1f) / variants.Count;
+                }
+            }
+            finally
+            {
+                AssetDatabase.Refresh();
+            }
+        }
+
+        static bool Validate(MeshAssetOperations fbxExporter, string sourceFbxPath, IList<MeshEntry> entries,
+            IList<Variant> variants, List<Result> results)
+        {
             if (fbxExporter == null)
             {
                 results.Add(Fail("", default, "Internal error: fbxExporter is null."));
-                return results;
+                return false;
             }
             if (string.IsNullOrEmpty(sourceFbxPath))
             {
                 results.Add(Fail("", default, "Source FBX path is empty."));
-                return results;
+                return false;
             }
             if (entries == null || entries.Count == 0)
             {
                 results.Add(Fail("", default, "No mesh entries supplied."));
-                return results;
+                return false;
             }
             if (variants == null || variants.Count == 0)
             {
                 results.Add(Fail("", default, "No variants supplied."));
-                return results;
+                return false;
             }
 
             // Validate all suffixes upfront; one bad suffix shouldn't cancel
@@ -148,7 +188,7 @@ namespace SashaRX.UnityMeshLab
                     anyInvalid = true;
                 }
             }
-            if (anyInvalid) return results;
+            if (anyInvalid) return false;
 
             // Detect duplicate suffixes inside the batch — would either fight
             // for the same output path or auto-increment unpredictably.
@@ -163,21 +203,9 @@ namespace SashaRX.UnityMeshLab
             if (dupes.Count > 0)
             {
                 results.Add(Fail("", default, "Duplicate suffix(es) in batch: " + string.Join(", ", dupes)));
-                return results;
+                return false;
             }
-
-            // Each variant paints copies of the meshes (PaintedCopies), never the
-            // scene or asset meshes, so nothing is left to restore afterwards.
-            try
-            {
-                foreach (var v in variants)
-                    results.Add(ExportSingleVariant(fbxExporter, sourceFbxPath, sourcePrefab, entries, v, conflictPolicy));
-            }
-            finally
-            {
-                AssetDatabase.Refresh();
-            }
-            return results;
+            return true;
         }
 
         static Result ExportSingleVariant(
@@ -215,7 +243,7 @@ namespace SashaRX.UnityMeshLab
             {
                 try
                 {
-                    BuildPrefabClone(sourcePrefab, outFbxPath, outPrefabPath);
+                    BuildPrefabClone(sourcePrefab, sourceFbxPath, outFbxPath, outPrefabPath);
                     prefabPathOut = outPrefabPath;
                 }
                 catch (Exception ex)
@@ -258,18 +286,13 @@ namespace SashaRX.UnityMeshLab
             return string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<GameObject>(path);
         }
 
-        // Clone source prefab, swap every MeshFilter.sharedMesh to the matching
-        // sub-mesh in the new FBX (matched by name), unpack so the result is a
-        // standalone prefab (full clone, no variant relationship), and save.
-        internal static void BuildPrefabClone(GameObject sourcePrefab, string newFbxPath, string outPrefabPath)
+        // Clone the source prefab, point every mesh it takes from the source FBX (MeshFilter, SkinnedMeshRenderer,
+        // MeshCollider) at the variant FBX's mesh of the same file identity, unpack so the result is a standalone
+        // prefab (full clone, no variant relationship), and save. Meshes of other files are left as they are.
+        internal static void BuildPrefabClone(GameObject sourcePrefab, string sourceFbxPath, string newFbxPath, string outPrefabPath)
         {
-            var newMeshesByName = new Dictionary<string, Mesh>(StringComparer.Ordinal);
-            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(newFbxPath))
-            {
-                if (asset is Mesh m && !newMeshesByName.ContainsKey(m.name))
-                    newMeshesByName[m.name] = m;
-            }
-            if (newMeshesByName.Count == 0)
+            var newMeshes = new VariantMeshes(newFbxPath);
+            if (newMeshes.Count == 0)
                 throw new Exception($"New FBX '{newFbxPath}' contains no meshes.");
 
             // Only an asset's root makes a prefab instance root to unpack: an object inside the asset stands for it.
@@ -284,31 +307,69 @@ namespace SashaRX.UnityMeshLab
                 // instead of a variant of the source.
                 PrefabUtility.UnpackPrefabInstance(clone, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
 
-                int swapped = 0;
-                int unmatched = 0;
-                foreach (var mf in clone.GetComponentsInChildren<MeshFilter>(true))
+                int swapped = 0, unmatched = 0;
+                Mesh Swap(Mesh mesh)
                 {
-                    if (mf == null || mf.sharedMesh == null) continue;
-                    if (newMeshesByName.TryGetValue(mf.sharedMesh.name, out var newMesh))
-                    {
-                        mf.sharedMesh = newMesh;
-                        swapped++;
-                    }
-                    else
-                    {
-                        unmatched++;
-                    }
+                    if (mesh == null || !string.Equals(AssetDatabase.GetAssetPath(mesh), sourceFbxPath, StringComparison.OrdinalIgnoreCase))
+                        return mesh;
+                    var found = newMeshes.Find(mesh);
+                    if (found == null) { unmatched++; return mesh; }
+                    swapped++;
+                    return found;
+                }
+                foreach (var mf in clone.GetComponentsInChildren<MeshFilter>(true))
+                    mf.sharedMesh = Swap(mf.sharedMesh);
+                foreach (var smr in clone.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                    smr.sharedMesh = Swap(smr.sharedMesh);
+                foreach (var mc in clone.GetComponentsInChildren<MeshCollider>(true))
+                {
+                    var mesh = Swap(mc.sharedMesh);
+                    if (mesh != mc.sharedMesh) mc.sharedMesh = mesh;
                 }
                 if (swapped == 0)
-                    throw new Exception("No mesh references could be remapped to the new FBX (sub-mesh names must match).");
+                    throw new Exception($"No mesh of the prefab could be remapped to the new FBX (none of its meshes comes from '{sourceFbxPath}' under a name the new FBX has).");
                 if (unmatched > 0)
-                    UvtLog.Warn($"[VariantExport] {unmatched} MeshFilter(s) in prefab clone had no matching sub-mesh in '{newFbxPath}' — left pointing at original.");
+                    UvtLog.Warn($"[VariantExport] {unmatched} mesh reference(s) in the prefab clone had no matching mesh in '{newFbxPath}' and still point at '{sourceFbxPath}'.");
 
                 PrefabUtility.SaveAsPrefabAsset(clone, outPrefabPath);
             }
             finally
             {
                 UnityEngine.Object.DestroyImmediate(clone);
+            }
+        }
+
+        /// <summary>
+        /// The meshes of a variant FBX, found for a mesh of its source: by the local file identifier Unity gives a
+        /// mesh of that name and place in the file (the variant is the source with other colours, so the two agree),
+        /// else by name when the name is the only one of its kind in both files.
+        /// </summary>
+        sealed class VariantMeshes
+        {
+            readonly Dictionary<long, Mesh> byId = new Dictionary<long, Mesh>();
+            readonly Dictionary<string, List<Mesh>> byName = new Dictionary<string, List<Mesh>>(StringComparer.Ordinal);
+
+            public VariantMeshes(string path)
+            {
+                foreach (var mesh in AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>())
+                {
+                    if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out _, out long id)) byId[id] = mesh;
+                    if (!byName.TryGetValue(mesh.name, out var list)) byName[mesh.name] = list = new List<Mesh>();
+                    list.Add(mesh);
+                }
+            }
+
+            public int Count => byName.Count;
+
+            public Mesh Find(Mesh source)
+            {
+                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(source, out _, out long id) &&
+                    byId.TryGetValue(id, out var same) && same.name == source.name)
+                    return same;
+                if (!byName.TryGetValue(source.name, out var named) || named.Count != 1) return null;
+                string sourcePath = AssetDatabase.GetAssetPath(source);
+                int inSource = AssetDatabase.LoadAllAssetsAtPath(sourcePath).OfType<Mesh>().Count(m => m.name == source.name);
+                return inSource == 1 ? named[0] : null;
             }
         }
 
