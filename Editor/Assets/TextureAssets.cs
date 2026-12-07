@@ -67,13 +67,14 @@ namespace SashaRX.UnityMeshLab
 
         // ── files ──
 
-        /// <summary>Writes <paramref name="bytes"/> to <paramref name="path"/>, creating the directory.</summary>
+        /// <summary>
+        /// Writes <paramref name="bytes"/> to <paramref name="path"/>, creating the directory. Whole or not at all
+        /// (<see cref="WholeFile"/>): a write that fails leaves the file that was there.
+        /// </summary>
         internal static void WriteFile(string path, byte[] bytes)
         {
             if (string.IsNullOrEmpty(path) || bytes == null) return;
-            string dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllBytes(path, bytes);
+            WholeFile.WriteAllBytes(path, bytes);
         }
 
         /// <summary>Encodes the pixels to PNG and writes the file (<see cref="EncodePng"/> + <see cref="WriteFile"/>).</summary>

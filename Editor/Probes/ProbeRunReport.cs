@@ -28,8 +28,7 @@ namespace SashaRX.UnityMeshLab
         internal static string Write(string folder, string scenePath, IEnumerable<string> lines)
         {
             string path = PathFor(folder, scenePath);
-            Directory.CreateDirectory(folder);
-            File.WriteAllLines(path, lines);
+            WholeFile.WriteAllLines(path, lines);
             return path;
         }
 
