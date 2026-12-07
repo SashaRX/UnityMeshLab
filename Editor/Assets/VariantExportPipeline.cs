@@ -111,7 +111,10 @@ namespace SashaRX.UnityMeshLab
         {
             var results = new List<Result>();
             using (var steps = ExportVariantSteps(fbxExporter, sourceFbxPath, sourcePrefab, entries, variants, conflictPolicy, results))
-                while (steps.MoveNext()) { }
+                while (steps.MoveNext())
+                {
+                    // Each step writes one variant whole; the wrapper only runs them to the end.
+                }
             return results;
         }
 
@@ -327,7 +330,7 @@ namespace SashaRX.UnityMeshLab
                     if (mesh != mc.sharedMesh) mc.sharedMesh = mesh;
                 }
                 if (swapped == 0)
-                    throw new Exception($"No mesh of the prefab could be remapped to the new FBX (none of its meshes comes from '{sourceFbxPath}' under a name the new FBX has).");
+                    throw new InvalidOperationException($"No mesh of the prefab could be remapped to the new FBX (none of its meshes comes from '{sourceFbxPath}' under a name the new FBX has).");
                 if (unmatched > 0)
                     UvtLog.Warn($"[VariantExport] {unmatched} mesh reference(s) in the prefab clone had no matching mesh in '{newFbxPath}' and still point at '{sourceFbxPath}'.");
 
