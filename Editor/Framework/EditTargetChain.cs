@@ -122,14 +122,16 @@ namespace SashaRX.UnityMeshLab
         internal static string Describe(EditTargetLink link)
         {
             if (link.Level != EditLevel.Instance) return link.Name;
-            string kind = link.PrefabInstance ? link.Overrides switch
-            {
-                0 => "Prefab instance",
-                1 => "Prefab instance, 1 override",
-                _ => $"Prefab instance, {link.Overrides} overrides",
-            } : "Scene object";
-            return $"{link.Name} ({kind})";
+            if (!link.PrefabInstance) return $"{link.Name} (Scene object)";
+            return $"{link.Name} ({InstanceWords(link.Overrides)})";
         }
+
+        static string InstanceWords(int overrides) => overrides switch
+        {
+            0 => "Prefab instance",
+            1 => "Prefab instance, 1 override",
+            _ => $"Prefab instance, {overrides} overrides",
+        };
 
         /// <summary>
         /// The chain of <paramref name="selected"/>: a scene object (its nearest prefab instance's
@@ -141,33 +143,52 @@ namespace SashaRX.UnityMeshLab
             if (selected == null) return Empty;
             var links = new List<EditTargetLink>();
             var stage = PrefabStageUtility.GetPrefabStage(selected);
+            GameObject shown;
             if (stage != null)
             {
-                var asset = AssetDatabase.LoadAssetAtPath<GameObject>(stage.assetPath);
-                WalkAssets(asset, links);
+                WalkAssets(AssetDatabase.LoadAssetAtPath<GameObject>(stage.assetPath), links);
                 if (links.Count > 0) links[0].OpenInPrefabMode = true;
+                shown = stage.prefabContentsRoot;
             }
             else if (EditorUtility.IsPersistent(selected))
-                WalkAssets(selected.transform.root.gameObject, links);
-            else
             {
-                var instanceRoot = PrefabUtility.GetNearestPrefabInstanceRoot(selected);
-                var instance = new EditTargetLink(EditLevel.Instance, instanceRoot != null ? instanceRoot : selected, null)
-                {
-                    PrefabInstance = instanceRoot != null,
-                    Overrides = instanceRoot != null ? CountOverrides(instanceRoot) : 0,
-                };
-                links.Add(instance);
-                if (instanceRoot != null)
-                {
-                    var source = PrefabUtility.GetCorrespondingObjectFromSource(instanceRoot);
-                    WalkAssets(source != null ? source.transform.root.gameObject : null, links);
-                }
+                shown = selected.transform.root.gameObject;
+                WalkAssets(shown, links);
             }
-            if (!links.Any(l => l.Level == EditLevel.Model))
-                foreach (string path in ModelsRenderedBy(links.Count > 0 ? links[links.Count - 1].Root : selected))
-                    links.Add(new EditTargetLink(EditLevel.Model, AssetDatabase.LoadAssetAtPath<GameObject>(path), path) { FromMeshes = true });
+            else shown = AddInstance(selected, links);
+            AddRenderedModels(shown, links);
             return new EditTargetChain(selected, links);
+        }
+
+        /// <summary>The scene level of <paramref name="selected"/> and the assets behind it; returns the object it stands for (its nearest instance root).</summary>
+        static GameObject AddInstance(GameObject selected, List<EditTargetLink> links)
+        {
+            var instanceRoot = PrefabUtility.GetNearestPrefabInstanceRoot(selected);
+            var shown = instanceRoot != null ? instanceRoot : selected;
+            links.Add(new EditTargetLink(EditLevel.Instance, shown, null)
+            {
+                PrefabInstance = instanceRoot != null,
+                Overrides = instanceRoot != null ? CountOverrides(instanceRoot) : 0,
+            });
+            if (instanceRoot != null)
+            {
+                var source = PrefabUtility.GetCorrespondingObjectFromSource(instanceRoot);
+                WalkAssets(source != null ? source.transform.root.gameObject : null, links);
+            }
+            return shown;
+        }
+
+        /// <summary>
+        /// The models <paramref name="shown"/> renders that the prefab links did not name: read from the
+        /// hierarchy as it stands (an instance's or a variant's mesh overrides and added objects included),
+        /// a scene copy of a mesh standing for the model mesh it was made from.
+        /// </summary>
+        static void AddRenderedModels(GameObject shown, List<EditTargetLink> links)
+        {
+            var named = new HashSet<string>(links.Where(l => l.Level == EditLevel.Model).Select(l => l.AssetPath), StringComparer.OrdinalIgnoreCase);
+            foreach (string path in ModelsRenderedBy(shown))
+                if (named.Add(path))
+                    links.Add(new EditTargetLink(EditLevel.Model, AssetDatabase.LoadAssetAtPath<GameObject>(path), path) { FromMeshes = true });
         }
 
         /// <summary>
@@ -207,14 +228,24 @@ namespace SashaRX.UnityMeshLab
             count += PrefabUtility.GetAddedComponents(instanceRoot).Count;
             count += PrefabUtility.GetRemovedComponents(instanceRoot).Count;
             count += PrefabUtility.GetAddedGameObjects(instanceRoot).Count;
-            return count;
+            return count + RemovedGameObjects(instanceRoot);
         }
+
+        static readonly System.Reflection.MethodInfo GetRemovedGameObjects = typeof(PrefabUtility).GetMethod(
+            "GetRemovedGameObjects", new[] { typeof(GameObject) });
+
+        /// <summary>
+        /// Objects of the prefab removed from the instance (Unity 2022.2 on). Called by reflection: the
+        /// reference assemblies the compile check builds against predate it.
+        /// </summary>
+        static int RemovedGameObjects(GameObject instanceRoot)
+            => GetRemovedGameObjects?.Invoke(null, new object[] { instanceRoot }) is System.Collections.ICollection removed ? removed.Count : 0;
 
         /// <summary>The model files whose meshes <paramref name="root"/> renders, in name order; none for meshes saved as assets of their own.</summary>
         static IEnumerable<string> ModelsRenderedBy(GameObject root)
         {
             if (root == null) return Enumerable.Empty<string>();
-            return root.GetComponentsInChildren<MeshFilter>(true).Select(filter => filter.sharedMesh)
+            return root.GetComponentsInChildren<MeshFilter>(true).Select(ImportedMesh)
                 .Concat(root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(renderer => renderer.sharedMesh))
                 .Where(mesh => mesh != null)
                 .Select(AssetDatabase.GetAssetPath)
@@ -223,5 +254,9 @@ namespace SashaRX.UnityMeshLab
                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
+
+        /// <summary>The filter's mesh, or for a scene copy of a model's mesh (an edit not saved yet) the mesh it was made from.</summary>
+        static Mesh ImportedMesh(MeshFilter filter)
+            => SceneEditRegistry.TryGetImported(filter, filter.sharedMesh, out var imported) && imported != null ? imported : filter.sharedMesh;
     }
 }

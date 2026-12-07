@@ -95,9 +95,14 @@ namespace SashaRX.UnityMeshLab
         static string ScenePath(GameObject go)
         {
             if (go == null) return "";
-            string path = go.name;
-            for (var t = go.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+            var names = new System.Collections.Generic.List<string>();
+            for (var t = go.transform; t != null; t = t.parent) names.Add(t.name);
+            names.Reverse();
+            string path = string.Join(Separator, names);
             return go.scene.IsValid() ? go.scene.name + ": " + path : path;
         }
+
+        /// <summary>Between the names of a hierarchy path, as the Hierarchy window's search shows it.</summary>
+        const string Separator = " / ";
     }
 }

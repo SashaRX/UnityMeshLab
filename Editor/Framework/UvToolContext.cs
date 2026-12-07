@@ -341,6 +341,7 @@ namespace SashaRX.UnityMeshLab
 
         public void Refresh(LODGroup lodGroup)
         {
+            editTarget = null;
             BeforeRefresh?.Invoke();
             SceneEditRegistry.Collect(MeshEntries);
             MeshEntries.Clear();
@@ -542,6 +543,7 @@ namespace SashaRX.UnityMeshLab
 
         void RefreshStandalone(GameObject root, IReadOnlyList<MeshRenderer> renderers)
         {
+            editTarget = null;
             BeforeRefresh?.Invoke();
             SceneEditRegistry.Collect(MeshEntries);
             MeshEntries.Clear();
