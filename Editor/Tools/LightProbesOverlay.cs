@@ -14,53 +14,66 @@ namespace SashaRX.UnityMeshLab
         // The overlay's walk through the problem places, across the rooms.
         int problemCursor;
 
+        // The overlay's box in the Scene view's lower left corner: its size, how far it stands from the view's edges, and
+        // what is left inside its frame for a row, for one of the two columns of the key and for one of the three layer
+        // switches that fill a row between them.
+        const float OverlayWidth = 236f, OverlayHeight = 190f, OverlayInset = 8f, OverlayFromBottom = 32f;
+        const float OverlayRow = OverlayWidth - 2f * OverlayInset, OverlayKey = OverlayRow * .5f;
+        const int KeyColumns = 2, LayerSwitches = 3;
+        const float OverlayLayer = (OverlayRow - (LayerSwitches - 1) * UiTheme.RowGap) / LayerSwitches;
+
         // The legend, what is drawn and a walk through the problem places, in the Scene view's corner.
         void DrawOverlay(SceneView sv)
         {
             if (!state.showOverlay)
                 return;
             Handles.BeginGUI();
-            float width = 236f;
-            var area = new Rect(8f, sv.position.height - 204f, width, 172f);
-            GUILayout.BeginArea(area, EditorStyles.helpBox);
+            GUILayout.BeginArea(new Rect(OverlayInset, sv.position.height - OverlayFromBottom - OverlayHeight, OverlayWidth, OverlayHeight), EditorStyles.helpBox);
             GUILayout.Label(ShowsDraft ? $"Light Probes: the draft, {draft.probes.Count}" : result != null ? $"Light Probes: the result, {result.Accepted.Count()}" : "Light Probes",
                 EditorStyles.miniBoldLabel);
-            for (int role = 0; role < ProbePalette.Roles.Length; role += 2)
-            {
-                using (new GUILayout.HorizontalScope())
-                {
-                    for (int r = role; r < Math.Min(role + 2, ProbePalette.Roles.Length); r++)
-                    {
-                        var rect = GUILayoutUtility.GetRect(10f, 10f, GUILayout.Width(10f), GUILayout.Height(14f));
-                        EditorGUI.DrawRect(new Rect(rect.x, rect.y + 3f, 9f, 9f), ProbePalette.Roles[r]);
-                        GUILayout.Label(RoleShort[r], EditorStyles.miniLabel, GUILayout.Width(width * .5f - 22f));
-                    }
-                }
-            }
-            EditorGUI.BeginChangeCheck();
-            using (new GUILayout.HorizontalScope())
-            {
-                state.showLinks = GUILayout.Toggle(state.showLinks, new GUIContent("Links", "The lines Unity blends light along"), EditorStyles.miniButtonLeft);
-                state.showProblemPoints = GUILayout.Toggle(state.showProblemPoints, new GUIContent("Problems", "Orange: outside the probes; red: light from behind a wall"),
-                    EditorStyles.miniButtonMid);
-                state.showDark = GUILayout.Toggle(state.showDark, new GUIContent("Dark", "The dark probes found after a bake"), EditorStyles.miniButtonRight);
-            }
-            if (EditorGUI.EndChangeCheck())
-                SceneView.RepaintAll();
-            var places = ProblemPlaces();
-            using (new EditorGUI.DisabledScope(places.Count == 0))
-            {
-                if (GUILayout.Button(new GUIContent(places.Count == 0 ? "No problem places" : $"Next problem › ({problemCursor % Math.Max(1, places.Count) + 1} of {places.Count})",
-                        "Frame the next place the player can be at that is outside the probes or gets light from behind a wall"), EditorStyles.miniButton))
-                {
-                    state.showProblemPoints = true;
-                    Frame(places[problemCursor % places.Count]);
-                    problemCursor++;
-                }
-            }
+            DrawOverlayKey();
+            DrawOverlayLayers();
+            DrawNextProblem();
             DrawInspectToggle();
             GUILayout.EndArea();
             Handles.EndGUI();
+        }
+
+        // A probe's colour by what it is for, two to a row.
+        static void DrawOverlayKey()
+        {
+            for (int first = 0; first < ProbePalette.Roles.Length; first += KeyColumns)
+                using (new GUILayout.HorizontalScope())
+                    for (int role = first; role < Math.Min(first + KeyColumns, ProbePalette.Roles.Length); role++)
+                        using (new GUILayout.HorizontalScope(GUILayout.Width(OverlayKey)))
+                        {
+                            UiStatus.Swatch(ProbePalette.Roles[role], RoleShort[role], RoleNames[role], small: true);
+                            GUILayout.FlexibleSpace();
+                        }
+        }
+
+        void DrawOverlayLayers()
+        {
+            using (new GUILayout.HorizontalScope())
+            {
+                bool changed = UiActions.Chip(ref state.showLinks, "Links", "The lines Unity blends light along", width: OverlayLayer);
+                changed |= UiActions.Chip(ref state.showProblemPoints, "Problems", "Orange: outside the probes; red: light from behind a wall", width: OverlayLayer);
+                changed |= UiActions.Chip(ref state.showDark, "Dark", "The dark probes found after a bake", width: OverlayLayer);
+                if (changed)
+                    SceneView.RepaintAll();
+            }
+        }
+
+        void DrawNextProblem()
+        {
+            var places = ProblemPlaces();
+            string none = places.Count == 0 ? "Every place the player can be at is inside the probes, with no light from behind a wall." : null;
+            if (!UiActions.Row(places.Count == 0 ? "No problem places" : $"Next problem › ({problemCursor % places.Count + 1} of {places.Count})",
+                    "Frame the next place the player can be at that is outside the probes or gets light from behind a wall", OverlayRow, UiRole.Neutral, none))
+                return;
+            state.showProblemPoints = true;
+            Frame(places[problemCursor % places.Count]);
+            problemCursor++;
         }
 
         // The problem places of what is shown: the draft's measured coverage, else the result's, worst room first.

@@ -69,14 +69,15 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// A small toggle in the row over a list: a state the list shows, a layer of the
         /// Scene view. With a <paramref name="state"/> its text is in that state's colour, as
-        /// the rows it lets through. True when it was switched.
+        /// the rows it lets through. As wide as its words, or <paramref name="width"/> where chips
+        /// fill a row of a panel between them. True when it was switched.
         /// </summary>
-        internal static bool Chip(ref bool on, string label, string tooltip, UiState? state = null)
+        internal static bool Chip(ref bool on, string label, string tooltip, UiState? state = null, float width = 0f)
         {
             var previous = GUI.contentColor;
             if (state.HasValue) GUI.contentColor = UiTheme.StateColor(state.Value);
             bool now = GUILayout.Toggle(on, new GUIContent(label, tooltip), EditorStyles.miniButton,
-                GUILayout.Height(UiTheme.RowButtonHeight), GUILayout.ExpandWidth(false));
+                GUILayout.Height(UiTheme.RowButtonHeight), width > 0f ? GUILayout.Width(width) : GUILayout.ExpandWidth(false));
             GUI.contentColor = previous;
             if (now == on) return false;
             on = now;

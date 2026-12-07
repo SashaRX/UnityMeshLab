@@ -22,6 +22,36 @@ namespace SashaRX.UnityMeshLab
         internal static readonly Color Redundant = new Color(.6f, .6f, .6f, .8f);
         internal static readonly Color Gap = new Color(.2f, 1f, .3f);
 
+        /// <summary>The lines Unity blends light along, between the probes.</summary>
+        internal static readonly Color Links = new Color(1f, .92f, .4f, .35f);
+
+        /// <summary>A place the player can be at that is outside the probes, and one that gets light from behind a wall.</summary>
+        internal static readonly Color Outside = new Color(1f, .5f, 0f);
+        internal static readonly Color BehindWall = Color.red;
+
+        /// <summary>A probe placed by hand, as the result is compared with them.</summary>
+        internal static readonly Color Reference = new Color(1f, 1f, 1f, .8f);
+
+        /// <summary>What only helps to read the rest: the box of the voxel grid, the line from where a moved candidate was found.</summary>
+        internal static readonly Color Faint = new Color(1f, 1f, 1f, .5f);
+
+        /// <summary>The run's candidates as its author looks at them: one a check turned down, a neighbour room's, the two of a pair.</summary>
+        internal static readonly Color Rejected = new Color(1f, .2f, .2f, .7f);
+        internal static readonly Color Context = new Color(.6f, .6f, .6f, .8f);
+        internal static readonly Color Pair = new Color(.3f, 1f, .3f, .6f);
+
+        /// <summary>
+        /// The point inspector: an edge of the tetrahedron and one that crosses geometry, the line to a probe that
+        /// lights the point and to one behind a wall.
+        /// </summary>
+        internal static readonly Color Edge = new Color(.8f, .8f, .8f, .6f);
+        internal static readonly Color EdgeCrossing = new Color(1f, .3f, 1f, .9f);
+        internal static readonly Color Lighting = new Color(.3f, 1f, .4f);
+        internal static readonly Color Blocked = new Color(1f, .25f, .2f);
+
+        /// <summary>A colour of the voxel layer as its key shows it: without the layer's transparency.</summary>
+        internal static Color Solid(Color32 color) => new Color32(color.r, color.g, color.b, 255);
+
         static readonly Color[] Areas = { new Color(.95f, .85f, .25f), new Color(.35f, .75f, 1f), new Color(1f, .35f, .35f) };
 
         /// <summary>An area of the scene by its kind: a street, rooms, what is left out.</summary>
