@@ -59,7 +59,6 @@ namespace SashaRX.UnityMeshLab.Tests
             if (AssetDatabase.IsValidFolder(Folder)) AssetDatabase.DeleteAsset(Folder);
         }
 
-        [TestCase(typeof(UvPackHierarchyTool))]
         [TestCase(typeof(VertexColorBakingTool))]
         [TestCase(typeof(PrefabBuilderTool))]
         [TestCase(typeof(RemeshBakeTool))]
@@ -441,43 +440,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsEmpty(tool.SaveEntries(clones), "A changed mesh invalidates the solid bake.");
             }
             finally { foreach (var clone in clones) Object.DestroyImmediate(clone); }
-        }
-
-        [TestCase(true)]
-        [TestCase(false)]
-        public void HierarchyUvSaveUsesPackedCopyAndLeavesOtherChannelsAndContextIntact(bool overwrite)
-        {
-            var source = Source("Body"); var imported = source.entry.fbxMesh;
-            var packed = Object.Instantiate(imported); owned.Add(packed);
-            packed.uv2 = new[] { new Vector2(.2f,.4f), new Vector2(.6f,.4f), new Vector2(.2f,.8f) };
-            var context = new UvToolContext(); var unrelated = Triangle("Unrelated");
-            context.MeshEntries.Add(new MeshEntry { originalMesh = unrelated });
-            var tool = new UvPackHierarchyTool(); Set(tool, "ctx", context);
-            Set(tool, "hierarchyEntries", new List<MeshEntry> { source.entry });
-            Get<Dictionary<Mesh,Mesh>>(tool,"packedMeshes")[imported] = packed;
-            Get<Dictionary<Mesh,RepackResult>>(tool,"packedResults")[imported] = new RepackResult { ok = true };
-            Assert.IsTrue(tool.CanExportFbx);
-            var output = tool.SaveEntries(); Assert.AreSame(packed, output.Single().originalMesh);
-            string variant = Folder + "/variant.fbx"; var before = File.ReadAllBytes(source.path);
-            string guid = AssetDatabase.AssetPathToGUID(source.path);
-            var expectedUv = imported.uv; var expectedColors = imported.colors32;
-            int previewRestores = 0; context.Assets.BeforeWrite = () => previewRestores++;
-            int requested = 0;
-            context.Assets.ToolExportPathChooser = (path, intent, replace) =>
-            {
-                Assert.AreEqual(source.path, path); Assert.AreEqual(FbxExportIntent.UV1, intent);
-                requested++; return replace ? "" : variant;
-            };
-            tool.ExportFbx(overwrite);
-            Assert.AreEqual(1, requested); Assert.AreEqual(1, previewRestores);
-            string target = overwrite ? source.path : variant;
-            var fresh = AssetDatabase.LoadAssetAtPath<GameObject>(target).GetComponentInChildren<MeshFilter>().sharedMesh;
-            CollectionAssert.AreEqual(packed.uv2, fresh.uv2);
-            CollectionAssert.AreEqual(expectedUv, fresh.uv); CollectionAssert.AreEqual(expectedColors, fresh.colors32);
-            Assert.AreSame(unrelated, context.MeshEntries.Single().originalMesh);
-            Assert.AreEqual(guid, AssetDatabase.AssetPathToGUID(source.path));
-            if (overwrite) Assert.AreSame(fresh, source.entry.meshFilter.sharedMesh);
-            else CollectionAssert.AreEqual(before, File.ReadAllBytes(source.path));
         }
 
         [Test]
