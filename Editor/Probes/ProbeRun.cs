@@ -184,6 +184,9 @@ namespace SashaRX.UnityMeshLab
         private readonly ProbeLayout.Tetrahedralizer _tetrahedralize;
         private readonly CancellationTokenSource _cancel = new CancellationTokenSource();
         private readonly System.Diagnostics.Stopwatch _watch = new System.Diagnostics.Stopwatch();
+        // Since Cancel was asked; and the worker part in flight, which the main thread's steps wait for.
+        private readonly System.Diagnostics.Stopwatch _sinceCancel = new System.Diagnostics.Stopwatch();
+        private Task _work;
         // An open-space run: its settings and the objects whose colliders make the region (none: the scene outside the rooms).
         private ProbeOutdoorSettings _outdoor;
         private Vector3[] _roomProbes = Array.Empty<Vector3>();
@@ -332,7 +335,39 @@ namespace SashaRX.UnityMeshLab
             return cells <= settings.Space.MaxCells;
         }
 
-        public void Cancel() => _cancel.Cancel();
+        public void Cancel()
+        {
+            if (_disposed)
+                return;
+            _sinceCancel.Start();
+            _cancel.Cancel();
+        }
+
+        // The seconds since Cancel was asked (0 before it), and whether the run waits for its worker part: one that has not
+        // stopped long after a cancel is not waited for any more (Leave).
+        public double SinceCancel => _sinceCancel.Elapsed.TotalSeconds;
+        public bool Waiting => !Finished && _work != null && !_work.IsCompleted;
+
+        // The run is over without its worker part, which did not stop: cancelled. The worker still running is handed out with
+        // the source of the token it reads, for whoever keeps them until it has ended (script reloads have to wait for it);
+        // null when none runs. Nothing is read from the worker afterwards.
+        public Task Leave(out CancellationTokenSource cancellation)
+        {
+            cancellation = null;
+            if (_disposed)
+                return null;
+            var work = Waiting ? _work : null;
+            _disposed = true;
+            _cancel.Cancel();
+            if (!Finished)
+                Cancelled = true;
+            Finish();
+            if (work == null)
+                _cancel.Dispose();
+            else
+                cancellation = _cancel;
+            return work;
+        }
 
         // One short step on the main thread. False once the run is over: Result, Cancelled or Error say how.
         public bool Advance()
@@ -533,6 +568,7 @@ namespace SashaRX.UnityMeshLab
                     source => source >= 0 && source < sources.Count && ProbeLayout.Separates(sources[source], layout));
                 return (geometry: geometry, surface: surface, candidates: candidates, placed: placed);
             }, token);
+            _work = work;
             while (!work.IsCompleted)
                 yield return null;
             var found = work.GetAwaiter().GetResult();
@@ -950,6 +986,7 @@ namespace SashaRX.UnityMeshLab
                 analysis.Timings["Candidates"] = watch.Elapsed.TotalSeconds;
                 return (analysis, found, index);
             }, token);
+            _work = work;
             while (!work.IsCompleted)
                 yield return null;
             var (spaceAnalysis, candidates, geometry) = work.GetAwaiter().GetResult();
@@ -1120,6 +1157,7 @@ namespace SashaRX.UnityMeshLab
                     var analysis = ProbeSpaceAnalysis.Run(triangles, scene.Snapshot.Sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token);
                     return (analysis, new ProbeGeometryIndex(triangles, token));
                 }, token);
+                _work = work;
                 while (!work.IsCompleted)
                     yield return null;
                 var (roomSpace, geometry) = work.GetAwaiter().GetResult();
@@ -1145,6 +1183,7 @@ namespace SashaRX.UnityMeshLab
                 token.ThrowIfCancellationRequested();
                 var scene = Capture(new[] { zone });
                 var work = Task.Run(() => new ProbeGeometryIndex(scene.Snapshot.BuildTriangles(token), token), token);
+                _work = work;
                 while (!work.IsCompleted)
                     yield return null;
                 var geometry = work.GetAwaiter().GetResult();

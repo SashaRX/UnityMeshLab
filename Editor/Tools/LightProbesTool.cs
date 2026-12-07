@@ -413,6 +413,12 @@ namespace SashaRX.UnityMeshLab
             }
             if (run.Advance())
             {
+                // Cancel stops any process: a worker part that has not stopped by now is not waited for.
+                if (run.Waiting && run.SinceCancel >= UiJob.CancelSeconds)
+                {
+                    EndRun();
+                    return;
+                }
                 if (EditorApplication.timeSinceStartup - lastRepaint > .25)
                 {
                     lastRepaint = EditorApplication.timeSinceStartup;
@@ -429,6 +435,14 @@ namespace SashaRX.UnityMeshLab
             Updates(Tick, false);
             var ended = run;
             run = null;
+            // Ended while its worker part is at work (a cancel it did not hear, the window closing): the run is over without it.
+            if (ended.Waiting)
+            {
+                string stage = ended.Stage ?? "the calculation";
+                var work = ended.Leave(out var cancellation);
+                if (work != null)
+                    UiJob.LeaveBehind(ToolName, stage, work, cancellation);
+            }
             ended.Dispose();
             SetRunOutcome(runScene, ended.Result, ended.Seconds, ended.Cancelled, ended.Error);
         }

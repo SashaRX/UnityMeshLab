@@ -191,6 +191,37 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AWorkerOfATabsOwnRunIsLeftBehindAsAJobsIs()
+        {
+            using (var release = new ManualResetEventSlim())
+            {
+                var cancellation = new CancellationTokenSource();
+                try
+                {
+                    var work = System.Threading.Tasks.Task.Run(() => release.Wait(TimeoutMs));
+                    cancellation.Cancel();
+                    UiJob.LeaveBehind("Own run", "Work", work, cancellation);
+
+                    Assert.AreEqual(1, UiJob.LeftBehind, "The worker is left to end on its own");
+                    Assert.IsNull(UiJob.BusyReason, "It blocks no job");
+                    UiJob.WatchLeftBehind();
+                    Assert.AreEqual(1, UiJob.LeftBehind, "It is kept while it runs");
+                }
+                finally
+                {
+                    release.Set();
+                    SpinWait.SpinUntil(() =>
+                    {
+                        UiJob.WatchLeftBehind();
+                        return UiJob.LeftBehind == 0;
+                    }, TimeoutMs);
+                }
+                Assert.AreEqual(0, UiJob.LeftBehind, "Once it has ended nothing waits for it");
+                Assert.Throws<ObjectDisposedException>(() => cancellation.Token.ToString(), "The source of its token is disposed with it");
+            }
+        }
+
+        [Test]
         public void AWorkerThatDoesNotStopIsLeftBehindAfterTheWait()
         {
             bool wrote = false;
