@@ -62,6 +62,8 @@ namespace SashaRX.UnityMeshLab
             /// </summary>
             public bool inherited;
             public Material[] materials;
+            /// <summary>Which of <see cref="materials"/> the instance overrides (a slot it cleared among them); null: every slot.</summary>
+            public bool[] overriddenSlots;
             public Action<Renderer> rendererSettings;
             public bool rendererEnabled = true;
             /// <summary>The object switched off by the instance: its parts are too.</summary>
@@ -269,7 +271,7 @@ namespace SashaRX.UnityMeshLab
             root.uses.Add(new Use
             {
                 path = PathOf(transform, filter), role = Role.SplitSource, split = SplitOf(filter, filter.sharedMesh, Role.SplitSource), mesh = filter.sharedMesh.name,
-                inherited = true, materials = OverriddenMaterials(renderer), rendererSettings = RendererSettings.Capture(renderer), rendererEnabled = renderer.enabled,
+                inherited = true, materials = renderer.sharedMaterials, overriddenSlots = OverriddenSlots(renderer), rendererSettings = RendererSettings.Capture(renderer), rendererEnabled = renderer.enabled,
                 active = filter.gameObject.activeSelf, anchorPath = anchor != null && anchor.IsChildOf(transform) ? PathOf(transform, anchor) : null,
             });
         }
@@ -291,20 +293,17 @@ namespace SashaRX.UnityMeshLab
             refusals.Add($"{where(skinned)} has a SkinnedMeshRenderer using '{skinned.sharedMesh.name}', which the save takes out of the file; skinned objects are not moved to its new meshes, so give it another mesh first");
         }
 
-        // The renderer's materials in the slots its instance overrides; null in a slot it inherits,
-        // which the part then takes from the file (a material the save changed reaches it).
-        static Material[] OverriddenMaterials(Renderer renderer)
+        // The material slots the renderer's instance overrides (a cleared slot too); a slot it
+        // inherits the part takes from the file, so a material the save changed reaches it.
+        static bool[] OverriddenSlots(Renderer renderer)
         {
-            var materials = renderer.sharedMaterials;
             var source = PrefabUtility.GetCorrespondingObjectFromSource(renderer);
             var instance = PrefabUtility.GetOutermostPrefabInstanceRoot(renderer);
             var modifications = source != null && instance != null ? PrefabUtility.GetPropertyModifications(instance) : null;
-            var overridden = new bool[materials.Length];
+            var overridden = new bool[renderer.sharedMaterials.Length];
             foreach (var m in modifications ?? Array.Empty<PropertyModification>())
                 if (m.target == source && TryMaterialSlot(m.propertyPath, out int slot) && slot < overridden.Length) overridden[slot] = true;
-            for (int s = 0; s < materials.Length; s++)
-                if (!overridden[s]) materials[s] = null;
-            return materials;
+            return overridden;
         }
 
         static bool TryMaterialSlot(string propertyPath, out int slot)
@@ -571,9 +570,17 @@ namespace SashaRX.UnityMeshLab
             use.rendererSettings(renderer);
             if (use.anchorPath != null) renderer.probeAnchor = CollisionHierarchyAnalyzer.Find(root, use.anchorPath);
             renderer.enabled = use.rendererEnabled;
-            if (submesh < use.materials.Length && use.materials[submesh] != null) renderer.sharedMaterial = use.materials[submesh];
+            if (CarriesSlot(use, submesh)) renderer.sharedMaterial = use.materials[submesh];
             if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
             if (!use.active) SwitchOff(renderer.gameObject, undo);
+        }
+
+        // An overridden slot goes to the part even when the instance cleared it; without a record of
+        // overrides, a slot with a material does.
+        static bool CarriesSlot(Use use, int submesh)
+        {
+            if (submesh >= use.materials.Length) return false;
+            return use.overriddenSlots != null ? submesh < use.overriddenSlots.Length && use.overriddenSlots[submesh] : use.materials[submesh] != null;
         }
 
         static void SwitchOff(GameObject gameObject, bool undo)

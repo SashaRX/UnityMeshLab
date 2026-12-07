@@ -439,6 +439,10 @@ namespace SashaRX.UnityMeshLab.Tests
             var crate = Renderer(contents, "Crate");
             crate.probeAnchor = contents.transform.Find("Other");
             crate.gameObject.SetActive(false);
+            // The variant clears the metal slot on purpose.
+            var cleared = crate.sharedMaterials;
+            cleared[Array.FindIndex(cleared, m => m != null && m.name == "Metal")] = null;
+            crate.sharedMaterials = cleared;
             PrefabUtility.SaveAsPrefabAsset(contents, variant);
             PrefabUtility.UnloadPrefabContents(contents);
             var group = instance.AddComponent<LODGroup>();
@@ -458,6 +462,8 @@ namespace SashaRX.UnityMeshLab.Tests
                     Assert.IsFalse(part.gameObject.activeInHierarchy, $"{name}: the variant switched the split node off, so its part stays off");
                     Assert.AreEqual(root.transform.Find("Other"), part.probeAnchor, $"{name}: the anchor is the variant's own Other, found again");
                 }
+                Assert.IsNull(root.GetComponentsInChildren<MeshRenderer>(true).Single(r => r.name == "Crate_Metal").sharedMaterial,
+                    "the slot the variant cleared stays cleared on its part");
             });
         }
 
@@ -520,6 +526,26 @@ namespace SashaRX.UnityMeshLab.Tests
             using var plan = FbxStructureWrite.Plan(path, all, 0);
 
             Assert.That(plan.refusals, Has.Some.Contains("'Crate_Metal': the part has no material"), "the part would keep the source's material");
+        }
+
+        [Test]
+        public void APartLeftOutIsMissedEvenWhenAnotherPartHasItsName()
+        {
+            // Two submeshes of one material make two parts of one name: the save of one is not the split.
+            string id = Guid.NewGuid().ToString("N");
+            var source = new MeshMergeRecords.Part { meshName = "Crate", nodeName = "Crate" };
+            for (int submesh = 0; submesh < 2; submesh++)
+            {
+                var mesh = new Mesh { name = "Crate_Wood" };
+                created.Add(mesh);
+                MeshSplitRecords.Add(new MeshSplitRecords.Record { part = mesh, fbxPath = folder + "/model.fbx", source = source, name = "Crate_Wood", submesh = submesh, splitId = id });
+            }
+            var plan = new FbxStructurePlan();
+            var split = new FbxStructurePlan.Split { source = source, splitId = id };
+            split.parts.Add(new FbxStructurePlan.SplitPart { name = "Crate_Wood", submesh = 0 });
+            typeof(FbxStructureWrite).GetMethod("RequireEveryPart", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                .Invoke(null, new object[] { plan, split });
+            StringAssert.Contains("are not in this save", plan.refusals.Single());
         }
 
         [Test]

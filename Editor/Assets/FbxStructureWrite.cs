@@ -217,7 +217,8 @@ namespace SashaRX.UnityMeshLab
         // exported, its object deleted) would take its submesh's faces with it.
         static void RequireEveryPart(FbxStructurePlan plan, FbxStructurePlan.Split split)
         {
-            var missing = MeshSplitRecords.PartsOf(split.splitId).Where(r => !split.parts.Exists(p => p.name == r.name)).Select(r => $"'{r.name}'").Distinct().ToList();
+            // By submesh: two parts of one material carry one name, and one of them alone must not pass for both.
+            var missing = MeshSplitRecords.PartsOf(split.splitId).Where(r => !split.parts.Exists(p => p.submesh == r.submesh)).Select(r => $"'{r.name}'").Distinct().ToList();
             if (missing.Count > 0)
                 plan.refusals.Add($"'{split.source.nodeName}' was split, but its part(s) {string.Join(", ", missing)} are not in this save " +
                     "(left out, or their objects deleted); save every part of a split together, or Undo the split");
