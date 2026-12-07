@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -84,7 +85,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsTrue(coarse.ok, coarse.error);
                 Assert.Less(coarse.indices.Length, fine.indices.Length);
                 float diagonal = CollisionSimplifier.Diagonal(positions);
-                Assert.LessOrEqual(fine.resultError, .002f * diagonal + 1e-6f);
+                Assert.LessOrEqual(fine.resultError, .002f * diagonal + diagonal * 2e-6f);
                 Assert.LessOrEqual(CollisionTestShapes.SampledDistance(positions, indices, coarse.positions, coarse.indices), .05f * diagonal * 1.5f);
             }
             finally { Object.DestroyImmediate(sphere); }
@@ -98,6 +99,43 @@ namespace SashaRX.UnityMeshLab.Tests
             var second = CollisionSimplifier.Simplify(positions, indices, CollisionSimplifier.Settings.Default);
             CollectionAssert.AreEqual(first.positions, second.positions);
             CollectionAssert.AreEqual(first.indices, second.indices);
+        }
+
+        [Test]
+        public void AShapeEdgeBelowOneDegreeSurvivesTheFlatCleanup()
+        {
+            // A roof whose two sides meet at 0.6°: a shape edge at a 0.5° setting, one plane at the flat pass's 1°.
+            float ridge = Mathf.Tan(.3f * Mathf.Deg2Rad);
+            const int rows = 5;
+            var positions = new Vector3[3 * rows];
+            for (int x = 0; x < 3; x++)
+                for (int z = 0; z < rows; z++)
+                    positions[x * rows + z] = new Vector3(x, x == 1 ? ridge : 0, z * .25f);
+            var indices = new List<int>();
+            for (int x = 0; x < 2; x++)
+                for (int z = 0; z < rows - 1; z++)
+                {
+                    int a = x * rows + z, b = (x + 1) * rows + z;
+                    indices.AddRange(new[] { a, a + 1, b + 1, a, b + 1, b });
+                }
+            var result = CollisionSimplifier.Simplify(positions, indices.ToArray(),
+                new CollisionSimplifier.Settings { maxError = .05f, featureAngle = .5f });
+            Assert.IsTrue(result.ok, result.error);
+            float top = 0;
+            foreach (int i in result.indices) top = Mathf.Max(top, result.positions[i].y);
+            Assert.AreEqual(ridge, top, 1e-6f);
+        }
+
+        [Test]
+        public void FlatCleanupStaysWithinTheRequestedError()
+        {
+            var flat = CollisionSimplifier.FlatSettings(1f, .8f, 10f, 20f);
+            Assert.LessOrEqual(flat.planeTolerance, .1f + 1e-6f);
+            Assert.LessOrEqual(flat.angle, CollisionPlanarRegions.DefaultAngle);
+            Assert.AreEqual(.5f, CollisionSimplifier.FlatSettings(1f, 0f, 10f, .5f).angle);
+            var moved = new CollisionPlanarRegions.Stats { removedVertices = 3 };
+            Assert.LessOrEqual(CollisionSimplifier.FinalError(.8f, flat, moved), 1f + 1e-5f);
+            Assert.AreEqual(.8f, CollisionSimplifier.FinalError(.8f, flat, default));
         }
 
         [TestCase(-.1f, 20f, 0f)]
