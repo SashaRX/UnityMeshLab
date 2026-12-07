@@ -128,6 +128,9 @@ namespace SashaRX.UnityMeshLab.Tests
             var (path, instance) = Model();
             var group = instance.AddComponent<LODGroup>();
             group.SetLODs(new[] { new LOD(.1f, instance.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            var crate = Renderer(instance, "Crate");
+            crate.receiveShadows = false;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(crate);
             var ctx = new UvToolContext();
             ctx.Refresh(group);
             ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
@@ -166,6 +169,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(3, instance.GetComponentsInChildren<MeshRenderer>().Length, "no part left twice");
             foreach (var r in slots)
                 Assert.AreEqual(path, AssetDatabase.GetAssetPath(r.GetComponent<MeshFilter>().sharedMesh), r.name);
+            foreach (var r in slots.Where(r => r.name.StartsWith("Crate_", StringComparison.Ordinal)))
+                Assert.IsFalse(r.receiveShadows, $"{r.name} keeps the renderer settings the split gave its part");
         }
 
         [Test]

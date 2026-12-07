@@ -458,8 +458,10 @@ namespace SashaRX.UnityMeshLab
             // A prefab's own component on its instance cannot go: it is switched off.
             if (PrefabUtility.IsPartOfPrefabInstance(component) && !PrefabUtility.IsAddedComponentOverride(component))
             {
+                if (undo) Undo.RecordObject(component, UndoLabel);
                 if (component is Renderer renderer) renderer.enabled = false;
                 else if (component is Collider collider) collider.enabled = false;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(component);
                 return;
             }
             if (undo) Undo.DestroyObjectImmediate(component);
