@@ -8,7 +8,7 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class UiStatus
     {
-        static GUIStyle iconStyle, lineStyle;
+        static GUIStyle iconStyle, lineStyle, iconLineStyle;
 
         static GUIStyle IconStyle
         {
@@ -27,6 +27,24 @@ namespace SashaRX.UnityMeshLab
                 if (lineStyle == null)
                     lineStyle = new GUIStyle(EditorStyles.miniLabel) { wordWrap = true };
                 return lineStyle;
+            }
+        }
+
+        // Small text after an icon: lowered to the middle of the icon's cell, which is as tall as a row's button, so the
+        // words stand on one line with the icon before them and with a switch beside them.
+        static GUIStyle IconLineStyle
+        {
+            get
+            {
+                if (iconLineStyle == null)
+                {
+                    RectOffset padding = LineStyle.padding;
+                    iconLineStyle = new GUIStyle(LineStyle)
+                    {
+                        padding = new RectOffset(padding.left, padding.right, padding.top + UiTheme.SmallTextDrop, padding.bottom),
+                    };
+                }
+                return iconLineStyle;
             }
         }
 
@@ -85,7 +103,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Icon(state, tooltip);
-                GUILayout.Label(new GUIContent(text, tooltip), LineStyle);
+                GUILayout.Label(new GUIContent(text, tooltip), IconLineStyle);
             }
         }
 
