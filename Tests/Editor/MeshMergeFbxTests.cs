@@ -437,7 +437,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AKeptObjectDrawnOtherwiseThanTheMergedAwayOneTakesNothingIn([Values("layer", "shadows", "lod", "extraSlot")] string change)
+        public void AKeptObjectDrawnOtherwiseThanTheMergedAwayOneTakesNothingIn([Values("layer", "shadows", "lod", "siblingLod", "extraSlot")] string change)
         {
             var (path, _, _) = Scene(false);
             var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
@@ -451,12 +451,22 @@ namespace SashaRX.UnityMeshLab.Tests
                 var crate = go.transform.Find("Crate").GetComponent<MeshRenderer>();
                 crate.sharedMaterials = new[] { crate.sharedMaterial, crate.sharedMaterial };
             }
-            // Bolt alone in LOD0, Crate in LOD1: the merged renderer cannot keep both ranges.
-            else go.AddComponent<LODGroup>().SetLODs(new[]
+            // Bolt alone in LOD0, Crate in LOD1: the merged renderer cannot keep both ranges. The
+            // group may sit on the root or on a sibling object beside the two.
+            else
             {
-                new LOD(.5f, new Renderer[] { bolt.GetComponent<MeshRenderer>() }),
-                new LOD(.1f, new Renderer[] { go.transform.Find("Crate").GetComponent<MeshRenderer>() }),
-            });
+                var holder = go;
+                if (change == "siblingLod")
+                {
+                    holder = new GameObject("Lods");
+                    holder.transform.SetParent(go.transform, false);
+                }
+                holder.AddComponent<LODGroup>().SetLODs(new[]
+                {
+                    new LOD(.5f, new Renderer[] { bolt.GetComponent<MeshRenderer>() }),
+                    new LOD(.1f, new Renderer[] { go.transform.Find("Crate").GetComponent<MeshRenderer>() }),
+                });
+            }
             PrefabUtility.SaveAsPrefabAsset(go, folder + "/Drawn.prefab");
             UnityEngine.Object.DestroyImmediate(go);
 

@@ -420,12 +420,13 @@ namespace SashaRX.UnityMeshLab
             return from.sharedMaterials.All(m => Array.IndexOf(keptMaterials, m) >= 0);
         }
 
-        // The LOD levels that show the renderer, as a set of bits per LODGroup above it (one renderer
-        // cannot keep two sets of distances): "" when no group lists it.
+        // The LOD levels that show the renderer, as a set of bits per LODGroup that lists it (one
+        // renderer cannot keep two sets of distances): "" when no group lists it. A group lists
+        // renderers anywhere, not only below itself, so every group under the root is asked.
         static string LodLevels(Renderer renderer)
         {
             var levels = new List<string>();
-            foreach (var group in renderer.GetComponentsInParent<LODGroup>(true))
+            foreach (var group in renderer.transform.root.GetComponentsInChildren<LODGroup>(true))
             {
                 var lods = group.GetLODs();
                 long bits = 0;
