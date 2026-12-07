@@ -349,6 +349,7 @@ namespace SashaRX.UnityMeshLab.Tests
             partial.Interrupted = true;
             tool.SetRunOutcome(b, partial, 1, true, null);
             StringAssert.Contains("Cancelled part-way", tool.StatusText);
+            Assert.AreEqual(UiState.Warning, tool.StatusState, "a result stopped part-way is one to look at");
             StringAssert.DoesNotContain("shown", tool.StatusText);
             StringAssert.DoesNotContain("shows", tool.StatusText);
             CheckWarning(true);
@@ -412,6 +413,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 tool.SetRunOutcome(b, stale, 1, false, null);
                 CheckWarning(false);
                 StringAssert.Contains("Calculate again", tool.StatusText);
+                Assert.AreEqual(UiState.Stale, tool.StatusState, "a result of the scene as it was");
                 tool.TakeResultIntoDraft();
                 CollectionAssert.AreEqual(positions, draft.probes.Select(probe => probe.position));
                 Assert.AreEqual(previous.Id, draft.takenResultId);
@@ -425,6 +427,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 tool.SetRunOutcome(b, fresh, 1, false, null);
                 CheckWarning(true);
                 StringAssert.DoesNotContain("Calculate again", tool.StatusText);
+                Assert.AreEqual(UiState.Ok, tool.StatusState);
                 tool.TakeResultIntoDraft();
                 Assert.AreEqual(fresh.Id, draft.takenResultId);
                 Assert.IsFalse(draft.probes.Any(probe => solid(probe.position)));
