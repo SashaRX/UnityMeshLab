@@ -34,9 +34,10 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Written and imported with the import settings it needs.</summary>
         Written,
         /// <summary>
-        /// Written and imported, but an import setting it needs could not be set (a read-only
-        /// .meta, say; logged): the import may not show what was written (a UV1 the importer
-        /// still regenerates, a material not remapped) until the setting is set and it is saved again.
+        /// Written, but an import setting it needs could not be set (a read-only .meta, say) or its
+        /// import failed (logged either way): the import may not show what was written (a UV1 the
+        /// importer still regenerates, a material not remapped) until the cause is fixed and it is
+        /// reimported or saved again.
         /// </summary>
         WrittenUnconfigured,
     }

@@ -59,6 +59,14 @@ namespace SashaRX.UnityMeshLab
             public MeshMergeRecords.Part mergeKept;
         }
 
+        /// <summary>One mesh's points moved by one vector (<see cref="pointShifts"/>).</summary>
+        internal sealed class PointShift
+        {
+            public string name;
+            public Vector3 offset;
+            public Vector3[] expected;
+        }
+
         /// <summary>
         /// A Merge Same-Material of nodes of the file: the kept node's mesh is in
         /// <see cref="reshaped"/> with the merged geometry, and the absorbed nodes are removed.
@@ -119,12 +127,18 @@ namespace SashaRX.UnityMeshLab
         /// space, owned by the plan.
         /// </summary>
         internal readonly List<(string path, Mesh mesh)> rootPlacements = new List<(string, Mesh)>();
+        /// <summary>
+        /// FBX meshes whose points all move by one vector (a pivot move): the Unity mesh's name, the
+        /// offset in that mesh's space, and the positions its import must have afterwards (checked by
+        /// a trial import before the file is replaced). Faces, UVs, normals and nodes are kept.
+        /// </summary>
+        internal readonly List<PointShift> pointShifts = new List<PointShift>();
         internal readonly List<string> refusals = new List<string>();
         /// <summary>A mesh written whole carries UV1 work (repack, transfer) of its own.</summary>
         internal bool wholeMeshUv1Edited;
 
         public bool IsEmpty => lods.Count == 0 && reshaped.Count == 0 && joins.Count == 0 && collisions.Count == 0 && materials.Count == 0 && refusals.Count == 0
-            && rootPlacements.Count == 0 && merges.Count == 0 && splits.Count == 0;
+            && rootPlacements.Count == 0 && merges.Count == 0 && splits.Count == 0 && pointShifts.Count == 0;
 
         /// <summary>Meshes written whole by the structure step; the channel step leaves them out.</summary>
         internal ICollection<string> WholeMeshNames() => new HashSet<string>(lods.Select(l => l.name).Concat(reshaped.Select(r => r.name))
@@ -988,6 +1002,7 @@ namespace SashaRX.UnityMeshLab
                     RequireOwnedCollisionSubtree(old, key);
             }
             foreach (var (name, mesh) in plan.reshaped) RequirePlaceable(Ref(name), mesh, name);
+            var shifts = ShiftTargets(tagged, plan, Ref);
             var placements = plan.rootPlacements.Select(p => (target: RootPlacementTarget(document, tagged, p.path, preserveHierarchy), p.mesh)).ToList();
             foreach (var (target, mesh) in placements) RequirePlaceable(target, mesh, target.name);
             foreach (var lod in plan.lods.Where(l => l.materials != null))
@@ -1079,6 +1094,12 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (var (split, r) in splitSources)
                 changes += WriteSplit(scene, split, r, options, log);
+            foreach (var (shift, r) in shifts)
+            {
+                ShiftPoints(r, shift.offset);
+                log.Add($"'{shift.name}': every point moved by ({shift.offset.x:G6}, {shift.offset.y:G6}, {shift.offset.z:G6}) for the pivot; faces, channels and nodes kept");
+                changes++;
+            }
             // After the kept node took the merged geometry: a node it shared its mesh with keeps that mesh alive.
             foreach (var (merge, node) in mergeRemovals)
             {
@@ -1091,6 +1112,50 @@ namespace SashaRX.UnityMeshLab
                 changes++;
             }
             return changes;
+        }
+
+        // The FBX mesh of each point shift, checked before the document changes: one node shows it (the
+        // points of a mesh several nodes share would move under each of them), and no other shift or
+        // whole-mesh write takes it.
+        static List<(FbxStructurePlan.PointShift shift, Reference r)> ShiftTargets(Dictionary<string, FbxChannelWrite.Tagged> tagged,
+            FbxStructurePlan plan, Func<string, Reference> resolve)
+        {
+            var targets = new List<(FbxStructurePlan.PointShift, Reference)>();
+            if (plan.pointShifts.Count == 0) return targets;
+            if (plan.merges.Count > 0 || plan.splits.Count > 0)
+                throw new FbxStructureRefusalException("a pivot move is saved on its own, not with a merge or a split of nodes");
+            var taken = new HashSet<FbxMesh>(plan.reshaped.Select(r => resolve(r.name).mesh));
+            foreach (var shift in plan.pointShifts)
+            {
+                if (tagged.TryGetValue(shift.name, out var tag) && tag.ambiguous)
+                    throw new FbxStructureRefusalException($"'{shift.name}': several meshes of the FBX import under that name; which one it is cannot be told");
+                var r = resolve(shift.name);
+                if (r.mesh.GetNodeCount() > 1)
+                    throw new FbxStructureRefusalException($"'{shift.name}': its FBX mesh is shown by {r.mesh.GetNodeCount()} nodes; moving its points would move it under each of them");
+                // The shift is made for the pose the file stands in: under an animated node it would turn or
+                // scale with the animation, and the root's move would not cancel it in other poses.
+                for (var node = r.mesh.GetNode(0); node != null; node = node.GetParent())
+                    if (FbxStructureEdit.HasTransformAnimation(node))
+                        throw new FbxStructureRefusalException($"'{shift.name}': '{node.GetName()}' is animated; the pivot of an animated model cannot be moved through its points");
+                if (!taken.Add(r.mesh))
+                    throw new FbxStructureRefusalException($"'{shift.name}': its FBX mesh is edited twice in one save");
+                targets.Add((shift, r));
+            }
+            return targets;
+        }
+
+        // Every control point by the offset, taken into the mesh's own space through the import's map.
+        static void ShiftPoints(Reference r, Vector3 offset)
+        {
+            r.fit.OffsetToFbx(offset.x, offset.y, offset.z, out double fx, out double fy, out double fz);
+            for (int i = 0; i < r.mesh.GetControlPointsCount(); i++)
+            {
+                var point = r.mesh.GetControlPointAt(i);
+                point[0] += fx;
+                point[1] += fy;
+                point[2] += fz;
+                r.mesh.SetControlPointAt(point, i);
+            }
         }
 
         // A mesh written whole is built from Unity's mesh, which the import triangulated: the quads
