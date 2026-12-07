@@ -213,32 +213,38 @@ namespace SashaRX.UnityMeshLab
             ActivateDraft();
         }
 
-        // A run does not outlive the tab: it holds script reloads off and nothing would show its progress.
+        // A run and a check of the baked probes go on behind the next tab: the tab's button in the row shows them. What goes is
+        // what showing the tab needs: the room list's watch over the hierarchy, the draft's editing, the debug view.
         protected override void OnDeactivating()
         {
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             MeshLabProjectSettings.Changed -= ForgetZones;
+            DeactivateDraft();
+            ReleaseDebug();
+            // A run in flight and a result outlive the tab's absence, and so does the watch over their scene. The watch over
+            // bakes stays too (a check's start set it): what a check found is dropped by the next bake, here or away.
+            if ((run == null && result == null) || sceneChanged)
+                SceneChanges(OnSceneChanged, false);
+            SaveWindowPreferences();
+            SceneView.RepaintAll();
+        }
+
+        // The window closes: the run and a check of the baked probes stop with it, and nothing is watched any more.
+        protected override void OnClosing()
+        {
             if (run != null)
             {
                 run.Cancel();
                 EndRun();
             }
-            DeactivateDraft();
-            ReleaseDebug();
-            // What the checks of the baked probes found is not kept over the tab's absence, nor is a check still going: a bake
-            // meanwhile would go unnoticed.
             Bakes(OnBaked, false);
             StopBakeCheck();
-            dark = null;
-            measured = null;
-            prediction = null;
-            gaps = null;
-            // A result outlives the tab's absence, and so does the watch over its scene.
-            if (result == null || sceneChanged)
-                SceneChanges(OnSceneChanged, false);
-            SaveWindowPreferences();
-            SceneView.RepaintAll();
+            SceneChanges(OnSceneChanged, false);
         }
+
+        // The run is the tab's own work (a check of the baked probes is its job): both show on the tab while another is shown.
+        protected override bool OwnWork => run != null;
+        protected override float OwnWorkProgress => run != null ? run.Progress : -1f;
 
         public void SaveWindowPreferences() => SavePreferences(state);
 
@@ -1198,6 +1204,10 @@ namespace SashaRX.UnityMeshLab
             OnSceneSaved(scene); // A draw can also observe a changed path before the save callback.
             if (draft != null && draftScene == scene && draft.scenePath == scene.path)
                 return draft;
+            // What the checks of the baked probes found is of the scene that was open. The same scene again, as on a return
+            // to the tab, keeps it: a check that ended behind another tab has its findings to show.
+            if (draftScene != scene)
+                ForgetBakedFindings();
             var old = draft;
             draft = null;
             draftScene = scene;
@@ -1210,9 +1220,6 @@ namespace SashaRX.UnityMeshLab
             issuesVersion = -1;
             draftReport = null;
             overlapVersion = -1;
-            // The findings are of the scene that was open.
-            dark = null;
-            measured = null;
             return draft;
         }
 
@@ -1471,13 +1478,7 @@ namespace SashaRX.UnityMeshLab
         {
             Bakes(OnBaked, false);
             // The findings were of the bake before this one.
-            dark = null;
-            measured = null;
-            prediction = null;
-            gaps = null;
-            // A check of the bake before this one is still going: what it reads is gone. Only the check: another job of the
-            // tab is not the bake's to stop.
-            StopBakeCheck();
+            ForgetBakedFindings();
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
         }

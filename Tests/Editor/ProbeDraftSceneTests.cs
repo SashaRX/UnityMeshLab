@@ -48,6 +48,8 @@ namespace SashaRX.UnityMeshLab.Tests
             if (active)
                 tool.OnDeactivate();
             active = false;
+            // What a test left going behind the tab (a check, the watch over bakes and the scene) ends with the window.
+            tool.OnWindowClosing();
             if (previousPreferences == null) EditorPrefs.DeleteKey(PreferencesKey);
             else EditorPrefs.SetString(PreferencesKey, previousPreferences);
             // Closes A and B, whichever are still open: the last open scene cannot be closed, only replaced.
@@ -271,7 +273,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void LeavingTheTabStopsACheckOfTheBakedProbes()
+        public void ACheckOfTheBakedProbesGoesOnBehindAnotherTabAndStopsWithTheWindow()
         {
             UiJobOutcome? outcome = null;
             var check = new UiJob("A check of the bake").InSlices("Waiting", Forever).Then((ended, error) => outcome = ended);
@@ -282,13 +284,53 @@ namespace SashaRX.UnityMeshLab.Tests
                 tool.OnDeactivate();
                 active = false;
                 check.Advance();
+                Assert.IsTrue(check.IsRunning, "leaving the tab stopped its check");
+                Assert.IsTrue(tool.Working, "the tab's button does not show the check that goes on behind another tab");
+
+                tool.OnWindowClosing();
+                check.Advance();
             }
             finally
             {
                 check.Cancel();
                 check.Advance();
             }
-            Assert.AreEqual(UiJobOutcome.Cancelled, outcome, "a check went on after the tab was left: its findings would be of a bake nobody watches");
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome, "a check went on after the window closed");
+            Assert.IsFalse(tool.Working);
+        }
+
+        // A check of the baked probes that ran through, as its job hands the findings to the tab.
+        void DarkProbesFound()
+        {
+            var found = new System.Collections.Generic.List<BakedProbeCheck.Finding> { new BakedProbeCheck.Finding { position = Vector3.up, reason = "black" } };
+            typeof(LightProbesTool).GetMethod("DarkFound", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(tool, new object[] { found, UiJobOutcome.Done, null });
+        }
+
+        [Test]
+        public void WhatACheckFoundBehindAnotherTabIsThereOnReturn()
+        {
+            tool.OnDeactivate();
+            active = false;
+            DarkProbesFound();
+
+            tool.OnActivate(null, null);
+            active = true;
+            Assert.IsTrue(tool.HasBakedFindings, "the return to the tab dropped what its check found meanwhile");
+        }
+
+        [Test]
+        public void WhatACheckFoundIsDroppedWhenAnotherSceneIsOpenOnReturn()
+        {
+            DarkProbesFound();
+            Assert.IsTrue(tool.HasBakedFindings);
+            tool.OnDeactivate();
+            active = false;
+
+            Activate(a);
+            tool.OnActivate(null, null);
+            active = true;
+            Assert.IsFalse(tool.HasBakedFindings, "the findings of one scene's bake are shown on another scene");
         }
 
         [TestCase(false)]
