@@ -187,35 +187,42 @@ namespace SashaRX.UnityMeshLab
                     UiStatus.Message(UiState.Warning, model + " takes no new UV2: a collision mesh, a renderer turned off " +
                         "or one inside a LODGroup is only shown. Select the model it belongs to.");
 
-                var (siblings, meshes) = SetupStandaloneSelection(selected);
-                if (takes && siblings != null && siblings.Count > 0)
-                {
-                    UiStatus.Message(UiState.Warning, "LOD objects found next to it. Add a LODGroup to transfer the UV2 to them.");
-                    if (UiActions.Button("Add LOD Group",
-                            "Create a LODGroup from the LOD objects found next to the selection; the pipeline then transfers the UV2 to them.",
-                            UiRole.Apply, PipelineBusy))
-                    {
-                        var lodGroup = LodGroupUtility.CreateLodGroupStatic(siblings);
-                        ctx.Refresh(lodGroup);
-                        OnRefresh();
-                        RequestRepaint?.Invoke();
-                        GUIUtility.ExitGUI();
-                    }
-                }
-                else if (!root && selected != null)
-                {
-                    // One mesh shown: offer the model it belongs to, the selection's or its parent's meshes.
-                    var model = meshes > 1 ? selected : ParentOf(selected);
-                    int modelMeshes = model == selected ? meshes : SetupStandaloneParentMeshCount(model);
-                    if (modelMeshes > 1 && UiActions.Button("All " + modelMeshes + " Meshes Under '" + model.name + "'",
-                            TakeWithoutLodGroupTooltip(model), blockedBy: PipelineBusy))
-                        TakeWithoutLodGroup(model);
-                }
+                DrawWithoutLodGroupOffers(selected, root, takes);
 
                 if (!UiSection.Fold(StandaloneMeshesFold, "Meshes", count <= 8, count.ToString())) return;
                 foreach (var e in ctx.MeshEntries)
                     if (e.renderer != null && e.originalMesh != null) DrawSetupMeshRow(e);
             });
+        }
+
+        // What the selection offers beside the model shown: a LODGroup for LOD objects found next to it, or the
+        // model a single shown mesh belongs to.
+        void DrawWithoutLodGroupOffers(GameObject selected, GameObject root, bool takes)
+        {
+            var (siblings, meshes) = SetupStandaloneSelection(selected);
+            if (takes && siblings != null && siblings.Count > 0)
+            {
+                UiStatus.Message(UiState.Warning, "LOD objects found next to it. Add a LODGroup to transfer the UV2 to them.");
+                if (UiActions.Button("Add LOD Group",
+                        "Create a LODGroup from the LOD objects found next to the selection; the pipeline then transfers the UV2 to them.",
+                        UiRole.Apply, PipelineBusy))
+                {
+                    var lodGroup = LodGroupUtility.CreateLodGroupStatic(siblings);
+                    ctx.Refresh(lodGroup);
+                    OnRefresh();
+                    RequestRepaint?.Invoke();
+                    GUIUtility.ExitGUI();
+                }
+            }
+            else if (!root && selected != null)
+            {
+                // One mesh shown: offer the model it belongs to, the selection's or its parent's meshes.
+                var model = meshes > 1 ? selected : ParentOf(selected);
+                int modelMeshes = model == selected ? meshes : SetupStandaloneParentMeshCount(model);
+                if (modelMeshes > 1 && UiActions.Button("All " + modelMeshes + " Meshes Under '" + model.name + "'",
+                        TakeWithoutLodGroupTooltip(model), blockedBy: PipelineBusy))
+                    TakeWithoutLodGroup(model);
+            }
         }
 
         static GameObject ParentOf(GameObject go) => go.transform.parent ? go.transform.parent.gameObject : null;
@@ -742,15 +749,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
-            UiSection.Draw("Targets", () =>
-            {
-                for (int li = 0; li < ctx.LodCount; li++)
-                {
-                    if (li == ctx.SourceLodIndex) continue;
-                    var ee = ctx.ForLod(li);
-                    if (ee.Count > 0) DrawTransferLodCard(li, ee);
-                }
-            });
+            UiSection.Draw("Targets", DrawTransferTargets);
 
             UiSection.Gap();
             if (UiActions.Primary("Transfer All Targets", "Project the source UV2 onto every included target LOD.", PipelineBusy))
@@ -760,7 +759,17 @@ namespace SashaRX.UnityMeshLab
             if (CanApplyUv2(ctx.HasRepack, ctx.HasTransfer)) DrawApplyUv2Actions();
         }
 
-        void DrawTransferLodCard(int li, List<MeshEntry> ee)
+        void DrawTransferTargets()
+        {
+            for (int li = 0; li < ctx.LodCount; li++)
+            {
+                if (li == ctx.SourceLodIndex) continue;
+                var ee = ctx.ForLod(li);
+                if (ee.Count > 0) DrawTransferLodCard(li, ee);
+            }
+        }
+
+        static void DrawTransferLodCard(int li, List<MeshEntry> ee)
         {
             int done = ee.Count(e => e.transferredMesh != null);
             var totals = GetTransferTotals(ee);
@@ -804,7 +813,7 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
-        void DrawTransferQualityRow(MeshEntry e)
+        static void DrawTransferQualityRow(MeshEntry e)
         {
             if (e.shellTransferResult == null) return;
             var r = e.shellTransferResult;
@@ -891,10 +900,8 @@ namespace SashaRX.UnityMeshLab
         static (int vertices, int transferred, int rejected, int overlaps) GetTransferTotals(IEnumerable<MeshEntry> entries)
         {
             int vertices = 0, transferred = 0, rejected = 0, overlaps = 0;
-            foreach (var entry in entries)
+            foreach (var result in entries.Select(entry => entry.shellTransferResult).Where(result => result != null))
             {
-                var result = entry.shellTransferResult;
-                if (result == null) continue;
                 vertices += result.verticesTotal;
                 transferred += result.verticesTransferred;
                 // A shell collapsed to a point reads one texel, as unlit as a rejected one.
