@@ -498,6 +498,7 @@ namespace SashaRX.UnityMeshLab
                 state.showDraft = false;
                 editDraft = false;
             }
+            FoundRoomsAfterRun();
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
         }

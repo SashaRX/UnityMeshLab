@@ -26,16 +26,42 @@ namespace SashaRX.UnityMeshLab
 
         List<ProbeFoundRoom> FoundRooms => foundRoomsOf == result ? foundRooms : null;
 
-        void DrawFoundRooms()
+        const string FindAutomaticallyHelp = "Classify the scene with no zone prefix and no areas: the open space is calculated first when there is no "
+            + "result of it (it finds where the player walks, what has a ceiling and walls), then its places are split into rooms at thin walls, "
+            + "doorways and storeys. Save as Rooms Area keeps them in the list above";
+        const string SaveFoundHelp = "Keep the found rooms as one Rooms area, a box per room: the open space puts no probe in them. Saved again, the "
+            + "area of that name is replaced";
+        const string FoundAreaName = "Found rooms";
+
+        // Open Space first when there is no result of it, the rooms found as soon as it ends (SetRunOutcome).
+        bool findRoomsWhenDone;
+
+        string FindBlockedBy => run != null ? "A calculation is running: the rooms are found when it ends." : JobBlockedBy;
+
+        // The Areas step's classification: the rooms found in the geometry, whatever is or is not calculated yet.
+        void DrawAutomaticAreas() => DrawFoundRooms(true);
+
+        void DrawFoundRooms() => DrawFoundRooms(false);
+
+        void DrawFoundRooms(bool automatic)
         {
             var rooms = FoundRooms;
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (UiActions.Button(rooms == null ? "Find Rooms" : "Find Again", FoundRoomsHelp, UiRole.Check, JobBlockedBy, GUILayout.ExpandWidth(false)))
+                if (automatic)
+                {
+                    if (UiActions.Button(rooms == null ? "Find Rooms Automatically" : "Find Again", FindAutomaticallyHelp, UiRole.Check, FindBlockedBy,
+                            GUILayout.ExpandWidth(false)))
+                        Later(FindRoomsAutomatically);
+                }
+                else if (UiActions.Button(rooms == null ? "Find Rooms" : "Find Again", FoundRoomsHelp, UiRole.Check, JobBlockedBy, GUILayout.ExpandWidth(false)))
                     Later(FindRooms);
                 if (rooms != null && rooms.Count > 0
-                    && UiActions.Button("Calculate These Rooms", CalculateFoundHelp, UiRole.Neutral, JobBlockedBy, GUILayout.ExpandWidth(false)))
+                    && UiActions.Button("Calculate These Rooms", CalculateFoundHelp, UiRole.Neutral, FindBlockedBy, GUILayout.ExpandWidth(false)))
                     Later(StartFoundRoomsRun);
+                if (automatic && rooms != null && rooms.Count > 0
+                    && UiActions.Button("Save as Rooms Area", SaveFoundHelp, UiRole.Apply, null, GUILayout.ExpandWidth(false)))
+                    Later(SaveFoundRoomsArea);
                 GUILayout.FlexibleSpace();
                 if (rooms != null && UiActions.Chip(ref showFoundRooms, "Show", "Draw the rooms' boxes in the Scene view"))
                     SceneView.RepaintAll();
@@ -73,6 +99,51 @@ namespace SashaRX.UnityMeshLab
         }
 
         static string FoundRoomName(int index) => $"Found room {index + 1}";
+
+        void FindRoomsAutomatically()
+        {
+            if (result?.Outdoor?.Surface != null)
+            {
+                FindRooms();
+                return;
+            }
+            findRoomsWhenDone = true;
+            StartOutdoorRun();
+            if (run == null)
+                findRoomsWhenDone = false;
+        }
+
+        // An Open Space run started by Find Rooms Automatically has ended: the rooms are found in its result, and the tab stays on
+        // the Areas step.
+        void FoundRoomsAfterRun()
+        {
+            if (!findRoomsWhenDone)
+                return;
+            findRoomsWhenDone = false;
+            if (result?.Outdoor?.Surface == null)
+                return;
+            state.step = (int)Step.Areas;
+            Later(FindRooms);
+        }
+
+        // The found rooms as one Rooms area, a box per room, replacing the area saved before under that name.
+        void SaveFoundRoomsArea()
+        {
+            var rooms = FoundRooms;
+            if (rooms == null || rooms.Count == 0)
+                return;
+            var set = Areas();
+            set.areas.RemoveAll(area => area.kind == ProbeAreaKind.Rooms && area.name == FoundAreaName);
+            set.areas.Add(new ProbeArea
+            {
+                kind = ProbeAreaKind.Rooms,
+                name = FoundAreaName,
+                boxes = rooms.Select(room => new ProbeAreaBox { center = room.Box.center, size = room.Box.size }).ToList(),
+            });
+            ChooseArea(set.areas.Count - 1);
+            AreasChanged();
+            SetStatus($"{MeshValidation.Plural(rooms.Count, "room", "rooms")} kept as the area \"{FoundAreaName}\".", false);
+        }
 
         // The finder over the result's places, on a worker: the places are copied out of the surface first.
         void FindRooms()
