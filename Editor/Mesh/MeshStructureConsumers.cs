@@ -77,6 +77,13 @@ namespace SashaRX.UnityMeshLab
             bool convex = from.convex, isTrigger = from.isTrigger, enabled = from.enabled;
             var cooking = from.cookingOptions;
             var material = from.sharedMaterial;
+#if UNITY_2022_2_OR_NEWER
+            // Which layers it touches beyond the layer matrix.
+            var includeLayers = from.includeLayers;
+            var excludeLayers = from.excludeLayers;
+            int layerPriority = from.layerOverridePriority;
+            bool providesContacts = from.providesContacts;
+#endif
             return to =>
             {
                 to.convex = convex;
@@ -84,6 +91,12 @@ namespace SashaRX.UnityMeshLab
                 to.cookingOptions = cooking;
                 to.sharedMaterial = material;
                 to.enabled = enabled;
+#if UNITY_2022_2_OR_NEWER
+                to.includeLayers = includeLayers;
+                to.excludeLayers = excludeLayers;
+                to.layerOverridePriority = layerPriority;
+                to.providesContacts = providesContacts;
+#endif
             };
         }
 

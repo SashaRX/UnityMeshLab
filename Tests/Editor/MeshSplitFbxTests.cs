@@ -308,6 +308,9 @@ namespace SashaRX.UnityMeshLab.Tests
             collider.sharedMesh = crateMesh;
             collider.isTrigger = false;
             collider.convex = true;
+#if UNITY_2022_2_OR_NEWER
+            collider.excludeLayers = 1 << 3;
+#endif
             string copy = folder + "/CollisionOnly.prefab";
             PrefabUtility.SaveAsPrefabAsset(only, copy);
             UnityEngine.Object.DestroyImmediate(only);
@@ -343,6 +346,9 @@ namespace SashaRX.UnityMeshLab.Tests
                     var moved = part.GetComponent<MeshCollider>();
                     Assert.AreEqual(name, moved.sharedMesh.name);
                     Assert.IsTrue(moved.convex, "with the collider's settings");
+#if UNITY_2022_2_OR_NEWER
+                    Assert.AreEqual(1 << 3, moved.excludeLayers.value, "its layer filtering included");
+#endif
                 }
             });
         }
