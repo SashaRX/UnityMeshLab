@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Fixed
+- Vertex AO: a scene-sized selection is baked instead of refused ("LOD0 contains 15 157 meshes … the safety limit is 2 048"). A LOD's targets go to parts of at most 128, split in space; each part takes only the occluders within reach of its own targets (a target's bounds radius times Occluder Radius, never past Max Radius, the rays' length), the other parts' targets among them, and every part stands on the ground of the whole LOD. A part over the safety limits is split again; a single target still over them keeps its nearest occluders, with a warning. The CPU bake reads, bakes and drops one part at a time. Rebake Selected takes its occluders the same way. A selection of up to 128 meshes bakes as one batch, as before.
 - Vertex Color Baking, Bake & Export Variants: the variant prefab of a model placed as a prefab inside another prefab is cloned from that model's own prefab. It failed with "Prefab clone failed: UnpackPrefabInstance must be called with a root Prefab instance GameObject" after writing the variant FBX.
 
 ### Changed
