@@ -121,7 +121,7 @@ namespace SashaRX.UnityMeshLab
                 return bake;
             }
 
-            bool Empty => allVerts.Length == 0 || allTris.Length == 0;
+            bool Empty => allVerts == null || allTris == null || allVerts.Length == 0 || allTris.Length == 0;
 
             /// <summary>
             /// The AO of every target vertex. No Unity object: safe on a worker. <paramref name="report"/> is told the
@@ -259,6 +259,20 @@ namespace SashaRX.UnityMeshLab
             }
 
             /// <summary>The baked AO by mesh (a mesh given twice keeps its last). Main thread.</summary>
+            /// <summary>Drops the geometry and the tree once Bake and Correct are done: only the results stay. Any thread.</summary>
+            internal void Release()
+            {
+                allVerts = null;
+                allTris = null;
+                bvh = null;
+                directions = null;
+                foreach (var target in targets)
+                {
+                    target.verts = target.worldPos = target.worldNorm = null;
+                    target.tris = null;
+                }
+            }
+
             internal Dictionary<Mesh, float[]> Raw() => ByMesh(t => t.raw);
 
             /// <summary>The corrected AO by mesh. Main thread.</summary>

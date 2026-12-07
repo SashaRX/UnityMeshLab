@@ -2061,6 +2061,8 @@ namespace SashaRX.UnityMeshLab
                         done += read.VertexCount;
                         if (!read.Correct(() => worker.Cancelled))
                             worker.ThrowIfCancelled();
+                        // One LOD's geometry and tree at a time: the next LOD builds its own.
+                        read.Release();
                     }
                 })
                 .AtOnce("Taking the result", () =>
