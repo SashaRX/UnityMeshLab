@@ -1,0 +1,180 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Reflection;
+using System.Threading;
+using NUnit.Framework;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    /// <summary>
+    /// The Collision tab's generation as a UiJob: done, it replaces the result; cancelled,
+    /// nothing it made is left and the last result stays; it goes on when the tab is left.
+    /// </summary>
+    public class CollisionGenerateJobTests
+    {
+        const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+        const int TimeoutMs = 60000;
+        readonly List<Object> owned = new List<Object>();
+        CollisionMeshTool tool;
+
+        [SetUp]
+        public void SetUp() => Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (UiJob.Current != null)
+            {
+                UiJob.Current.Cancel();
+                Pump(UiJob.Current);
+            }
+            tool?.OnWindowClosing();
+            tool = null;
+            foreach (var obj in owned) if (obj) Object.DestroyImmediate(obj);
+            owned.Clear();
+        }
+
+        /// <summary>Advances a job a frame at a time until it is over.</summary>
+        internal static void Pump(UiJob job)
+        {
+            var clock = Stopwatch.StartNew();
+            while (job.IsRunning && clock.ElapsedMilliseconds < TimeoutMs)
+            {
+                job.Advance();
+                if (job.IsRunning) Thread.Sleep(1);
+            }
+            Assert.IsFalse(job.IsRunning, "The job ended");
+        }
+
+        /// <summary>Starts a job that only the caller advances, and runs it to its end.</summary>
+        internal static void RunToEnd(UiJob job)
+        {
+            Assert.IsNotNull(job, "There is something to generate");
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+        }
+
+        List<Mesh> Generated => (List<Mesh>)typeof(CollisionMeshTool).GetField("generatedMeshes", Private).GetValue(tool);
+
+        void SetMode(bool convex)
+        {
+            var field = typeof(CollisionMeshTool).GetField("mode", Private);
+            field.SetValue(tool, Enum.ToObject(field.FieldType, convex ? 1 : 0));
+            typeof(CollisionMeshTool).GetField("convexResolution", Private).SetValue(tool, 10000);
+        }
+
+        // A LODGroup with <paramref name="count"/> grid boxes side by side as its LOD0 renderers.
+        void Model(int count)
+        {
+            var root = new GameObject("Blocks");
+            owned.Add(root);
+            var group = root.AddComponent<LODGroup>();
+            var ctx = new UvToolContext { LodGroup = group };
+            for (int i = 0; i < count; i++)
+            {
+                CollisionTestShapes.GridBox(new Vector3(2, 1, 1), 6, out var positions, out var indices);
+                var mesh = new Mesh { name = "Block" + i + "_LOD0" };
+                mesh.SetVertices(positions);
+                mesh.SetTriangles(indices, 0);
+                owned.Add(mesh);
+                var node = new GameObject("Block" + i + "_LOD0");
+                owned.Add(node);
+                node.transform.SetParent(root.transform, false);
+                node.transform.localPosition = new Vector3(i * 3, 0, 0);
+                node.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = node.AddComponent<MeshRenderer>();
+                ctx.MeshEntries.Add(new MeshEntry { renderer = renderer, originalMesh = mesh, include = true, lodIndex = 0 });
+            }
+            tool = new CollisionMeshTool();
+            tool.OnActivate(ctx, null);
+        }
+
+        static int MeshCount => Resources.FindObjectsOfTypeAll<Mesh>().Length;
+
+        [Test]
+        public void SimplifiedJobReplacesTheResult()
+        {
+            Model(2);
+            SetMode(false);
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(2, Generated.Count);
+            foreach (var mesh in Generated)
+            {
+                Assert.AreEqual(36, mesh.triangles.Length);
+                Assert.AreEqual(8, mesh.vertexCount);
+            }
+        }
+
+        [Test]
+        public void CancelledJobLeavesNoMeshAndKeepsTheLastResult()
+        {
+            Model(8);
+            SetMode(true);
+            RunToEnd(tool.GenerateJob());
+            var before = new List<Mesh>(Generated);
+            Assert.IsNotEmpty(before);
+            int meshes = MeshCount;
+
+            var job = tool.GenerateJob();
+            UiJobOutcome? outcome = null;
+            job.Then((o, e) => outcome = o);
+            Assert.IsTrue(job.Start(pump: false));
+            job.Advance(); // the first meshes decomposed, their hulls made
+            Assume.That(job.IsRunning, "eight decompositions take longer than one frame's 16 ms");
+            job.Cancel();
+            Pump(job);
+
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+            CollectionAssert.AreEqual(before, Generated, "the last result stays");
+            foreach (var mesh in before) Assert.IsTrue(mesh != null);
+            Assert.AreEqual(meshes, MeshCount, "no mesh the cancelled job made is left");
+        }
+
+        [Test]
+        public void CancelledSimplifiedJobMakesNoMesh()
+        {
+            Model(3);
+            SetMode(false);
+            int meshes = MeshCount;
+            var job = tool.GenerateJob();
+            UiJobOutcome? outcome = null;
+            job.Then((o, e) => outcome = o);
+            Assert.IsTrue(job.Start(pump: false));
+            job.Advance();
+            job.Cancel();
+            Pump(job);
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+            Assert.IsEmpty(Generated);
+            Assert.AreEqual(meshes, MeshCount);
+        }
+
+        [Test]
+        public void GenerationGoesOnWhenTheTabIsLeft()
+        {
+            Model(2);
+            SetMode(false);
+            typeof(CollisionMeshTool).GetMethod("StartGenerate", Private).Invoke(tool, null);
+            Assert.IsTrue(tool.Busy);
+            Assert.IsTrue(tool.Working);
+            tool.OnDeactivate();
+            Assert.IsNotNull(UiJob.Current);
+            Pump(UiJob.Current);
+            Assert.IsFalse(tool.Busy);
+            Assert.AreEqual(2, Generated.Count);
+        }
+
+        [Test]
+        public void ExportWaitsForTheJob()
+        {
+            Model(1);
+            SetMode(false);
+            RunToEnd(tool.GenerateJob());
+            typeof(CollisionMeshTool).GetMethod("StartGenerate", Private).Invoke(tool, null);
+            Assert.IsTrue(tool.Busy);
+            Assert.IsFalse(tool.CanExportFbx, "no save while a generation is in flight");
+        }
+    }
+}
