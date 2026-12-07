@@ -555,6 +555,55 @@ namespace SashaRX.UnityMeshLab.Tests
             UnityEngine.Object.DestroyImmediate(mesh);
         }
 
+        // A pivot move: every control point of the mesh by the Unity offset taken back through the
+        // import's map; the quad stays a quad and the node keeps its transform.
+        [Test]
+        public void Structure_PointShiftMovesEveryPointByTheOffsetAndKeepsTheRest()
+        {
+            using var document = FbxSourceDocument.Load(WriteSource());
+            var (before, triangles) = SimulatedImport(document.Meshes[0]);
+            var tagged = new Dictionary<string, FbxChannelWrite.Tagged> {
+                ["Rock_LOD0"] = new FbxChannelWrite.Tagged {
+                    ordinal = 0, cornerPositions = before, submeshCorners = new[] { triangles }, submeshFaceSizes = new[] { 3 }
+                }
+            };
+            var node = FbxStructureEdit.FindNodes(document.Scene, "Rock_LOD0").Single();
+            var translation = node.LclTranslation.Get();
+            var offset = new UnityEngine.Vector3(.5f, -.25f, 1f);
+            using var plan = new FbxStructurePlan();
+            plan.pointShifts.Add(new FbxStructurePlan.PointShift { name = "Rock_LOD0", offset = offset });
+            var log = new List<string>();
+            Assert.AreEqual(1, FbxStructureWrite.Apply(document, tagged, plan, new FbxStructureWrite.Options(), log));
+            StringAssert.Contains("every point moved", log.Single());
+            var (after, _) = SimulatedImport(node.GetMesh());
+            Assert.AreEqual(before.Length, after.Length);
+            for (int i = 0; i < before.Length; i++)
+                Assert.AreEqual(before[i] + offset[i % 3], after[i], 1e-4f, $"coordinate {i} moved by the offset");
+            Assert.AreEqual(4, node.GetMesh().GetPolygonSize(0), "the quad stays a quad");
+            var kept = node.LclTranslation.Get();
+            for (int axis = 0; axis < 3; axis++) Assert.AreEqual(translation[axis], kept[axis], "the node keeps its transform");
+        }
+
+        [Test]
+        public void Structure_PointShiftRefusesAMeshEditedTwice()
+        {
+            using var document = FbxSourceDocument.Load(WriteSource());
+            var (positions, triangles) = SimulatedImport(document.Meshes[0]);
+            var tagged = new Dictionary<string, FbxChannelWrite.Tagged> {
+                ["Rock_LOD0"] = new FbxChannelWrite.Tagged {
+                    ordinal = 0, cornerPositions = positions, submeshCorners = new[] { triangles }, submeshFaceSizes = new[] { 3 }
+                }
+            };
+            var before = FbxStructureEdit.ControlPoints(document.Meshes[0]);
+            using var plan = new FbxStructurePlan();
+            plan.pointShifts.Add(new FbxStructurePlan.PointShift { name = "Rock_LOD0", offset = UnityEngine.Vector3.up });
+            plan.pointShifts.Add(new FbxStructurePlan.PointShift { name = "Rock_LOD0", offset = UnityEngine.Vector3.right });
+            var refusal = Assert.Throws<FbxStructureRefusalException>(() =>
+                FbxStructureWrite.Apply(document, tagged, plan, new FbxStructureWrite.Options(), new List<string>()));
+            StringAssert.Contains("edited twice", refusal.Message);
+            CollectionAssert.AreEqual(before, FbxStructureEdit.ControlPoints(document.Meshes[0]), "refused before any point moved");
+        }
+
         [Test]
         public void Structure_CollisionUsesSourceLocalGeometryAndKeepsSourceNodePlacement()
         {

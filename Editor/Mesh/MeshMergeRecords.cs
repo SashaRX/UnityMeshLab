@@ -39,9 +39,20 @@ namespace SashaRX.UnityMeshLab
             public List<Part> absorbed = new List<Part>();
             /// <summary>Why the file cannot take this merge as an edit; null or empty when it can (a domain reload brings null back as empty).</summary>
             public string refusal;
+            /// <summary>
+            /// The merged mesh's <see cref="Content"/> as the merge made it from the file's untouched
+            /// meshes; empty when an input was an edit (its faces or channels are not the file's).
+            /// </summary>
+            public string made;
 
             /// <summary>Whether the file cannot take this merge: <see cref="refusal"/> holds a reason.</summary>
             internal bool Refused => !string.IsNullOrEmpty(refusal);
+
+            /// <summary>
+            /// Whether <paramref name="result"/> is the merge as made from the file's meshes and not
+            /// changed since: the save may then copy the file's own polygons for it.
+            /// </summary>
+            internal bool Untouched(Mesh result) => IsUntouched(made, result);
 
             /// <summary>Refuses the merge for <paramref name="why"/>, unless it is refused already or <paramref name="why"/> is empty.</summary>
             internal void Refuse(string why)
@@ -73,7 +84,68 @@ namespace SashaRX.UnityMeshLab
             if (from == null || to == null || from == to) return;
             var earlier = instance.records.Find(r => r.merged == from);
             if (earlier == null) return;
-            Add(new Record { merged = to, fbxPath = earlier.fbxPath, kept = earlier.kept, absorbed = new List<Part>(earlier.absorbed), refusal = earlier.refusal });
+            Add(new Record { merged = to, fbxPath = earlier.fbxPath, kept = earlier.kept, absorbed = new List<Part>(earlier.absorbed), refusal = earlier.refusal, made = earlier.made });
+        }
+
+        /// <summary>
+        /// A hash of everything of <paramref name="mesh"/> a save writes: positions, normals,
+        /// tangents, colours, the eight UV channels and each submesh's topology and indices.
+        /// Empty for no mesh. A mesh imported without Read/Write is read through a copy.
+        /// </summary>
+        internal static string Content(Mesh mesh)
+        {
+            if (mesh == null) return "";
+            var readable = MeshAccess.Readable(mesh, out bool isCopy);
+            try
+            {
+                var hash = new Hash128();
+                AppendArray(ref hash, readable.vertices);
+                AppendArray(ref hash, readable.normals);
+                AppendArray(ref hash, readable.tangents);
+                AppendArray(ref hash, readable.colors);
+                var uv = new List<Vector4>();
+                for (int channel = 0; channel < 8; channel++)
+                {
+                    readable.GetUVs(channel, uv);
+                    AppendArray(ref hash, uv.ToArray());
+                }
+                hash.Append(readable.subMeshCount);
+                for (int s = 0; s < readable.subMeshCount; s++)
+                {
+                    hash.Append((int)readable.GetTopology(s));
+                    AppendArray(ref hash, readable.GetIndices(s));
+                }
+                return hash.ToString();
+            }
+            finally
+            {
+                if (isCopy) UnityEngine.Object.DestroyImmediate(readable);
+            }
+        }
+
+        static void AppendArray<T>(ref Hash128 hash, T[] values) where T : unmanaged
+        {
+            hash.Append(values?.Length ?? 0);
+            if (values != null && values.Length > 0) hash.Append(values);
+        }
+
+        internal static bool IsUntouched(string made, Mesh result)
+            => !string.IsNullOrEmpty(made) && result != null && made == Content(result);
+
+        /// <summary>
+        /// Whether the mesh <paramref name="entry"/>'s renderer brings into a split or merge is the
+        /// file's own: the imported mesh, a copy of it with nothing changed, or an earlier merge
+        /// untouched since. An edit (Cleanup, Weld, a transfer) is not: the save keeps its changes
+        /// and cannot copy the file's polygons for it.
+        /// </summary>
+        internal static bool FileInputUntouched(MeshEntry entry)
+        {
+            var imported = entry?.fbxMesh;
+            var input = entry?.originalMesh ?? imported;
+            if (input == null || imported == null) return false;
+            if (input == imported) return true;
+            var earlier = Find(input, AssetDatabase.GetAssetPath(imported));
+            return earlier != null ? earlier.Untouched(input) : Content(input) == Content(imported);
         }
 
         /// <summary>The merge that made <paramref name="merged"/> from nodes of <paramref name="fbxPath"/>; null when there is none.</summary>

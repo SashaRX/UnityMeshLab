@@ -1,0 +1,373 @@
+// PivotConsumers.cs — the objects that show a model whose pivot moves (PivotMove), kept in place.
+//
+// After the move every mesh of the model lies -P from where it lay against the model's root (P the
+// new pivot in the root's space). Whoever owns an instance's placement moves its root by +P:
+//   - a scene, for an instance that is no part of another prefab's instance there, or a nested one
+//     whose transform the scene overrides (the fix of its prefab asset does not reach through that);
+//   - a prefab asset, for an instance it holds, alike (its own root excepted: a variant of the model
+//     is placed by whoever uses it).
+// Every instance is checked before the write: its mesh nodes show the model's meshes, placed as in
+// the model, and nothing added to it shows one of them; otherwise the write is refused.
+// What was added to an instance at that level (a child object, a box, sphere or capsule collider,
+// a LODGroup) stood against the old geometry; it takes the same -P in its node's space. What came
+// with a base (the model, a variant) is fixed in that base, once. MeshColliders follow their mesh.
+//
+// Scan before the write works out every value from what stands then; Apply after it sets them: scene
+// objects with Undo, prefab assets saved. A base saved before a prefab built on it so moves nothing twice.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed class PivotConsumers
+    {
+        // One value to set after the write, worked out before anything was saved: a base saved since (the
+        // model, a variant) has then moved nothing twice. In a scene the object itself; in a prefab asset
+        // the object by its path below the contents' root and its component's index (-1: the Transform).
+        struct Edit
+        {
+            public UnityEngine.Object target;
+            public string path;
+            public int component;
+            public Vector3 value;
+            public bool root;
+        }
+
+        readonly List<Edit> scene = new List<Edit>();
+        readonly List<KeyValuePair<string, List<Edit>>> prefabs = new List<KeyValuePair<string, List<Edit>>>();
+        readonly List<string> refusals = new List<string>();
+        GameObject model;
+
+        /// <summary>Why an instance could not be kept in place, so the write must not happen; empty when it may.</summary>
+        internal IReadOnlyList<string> Refusals => refusals;
+
+        /// <summary>Scene objects that show the model's meshes outside an instance of it: they move with the meshes.</summary>
+        internal int Unpacked { get; private set; }
+
+        /// <summary>
+        /// The instances of <paramref name="model"/> (at <paramref name="fbxPath"/>) before its pivot moves to
+        /// <paramref name="pivot"/> (root space), with the values that keep each in place.
+        /// </summary>
+        internal static PivotConsumers Scan(GameObject model, string fbxPath, Vector3 pivot)
+        {
+            var consumers = new PivotConsumers { model = model };
+            var meshes = new HashSet<Mesh>(model.GetComponentsInChildren<MeshFilter>(true).Select(f => f.sharedMesh).Where(m => m != null));
+            foreach (var root in CollisionConsumers.LoadedSceneRoots())
+                foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                {
+                    if (PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) && IsModel(t.gameObject, model))
+                    {
+                        consumers.Check(t, null, meshes);
+                        consumers.scene.AddRange(Edits(t, null, pivot, model.transform));
+                    }
+                    if (t.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null && meshes.Contains(filter.sharedMesh)
+                        && !PrefabUtility.IsPartOfPrefabInstance(filter)) consumers.Unpacked++;
+                }
+            foreach (string path in CollisionConsumers.DependentPrefabs(fbxPath))
+            {
+                var found = new List<Edit>();
+                CollisionConsumers.WithContents(path, contents =>
+                {
+                    foreach (var t in contents.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (!PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) || !IsModel(t.gameObject, model)) continue;
+                        consumers.Check(t, path, meshes);
+                        foreach (var edit in Edits(t, contents.transform, pivot, model.transform))
+                            found.Add(Addressed(edit, contents.transform));
+                    }
+                    return false;
+                });
+                if (found.Count > 0) consumers.prefabs.Add(new KeyValuePair<string, List<Edit>>(path, found));
+            }
+            return consumers;
+        }
+
+        // What keeps one instance in place: its root by the pivot when this level owns its placement (an
+        // outermost instance, or one whose transform this level overrides; a prefab's own root, a variant
+        // of the model, is placed by whoever uses it), and what was added to it at this level.
+        static List<Edit> Edits(Transform t, Transform contents, Vector3 pivot, Transform modelRoot)
+        {
+            var edits = new List<Edit>();
+            if (t != contents && (PrefabUtility.IsOutermostPrefabInstanceRoot(t.gameObject) || PlacementOverridden(t)))
+                edits.Add(new Edit { target = t, value = PivotMove.MovedPosition(t.localPosition, t.localRotation, t.localScale, pivot), root = true });
+            KeepAdded(t, t, pivot, modelRoot, edits);
+            return edits;
+        }
+
+        // A prefab's edit by where its object lies below the contents, which are loaded afresh to apply it.
+        static Edit Addressed(Edit edit, Transform contents)
+        {
+            var component = edit.target as Component;
+            edit.path = PathBelow(contents, component.transform);
+            edit.component = component is Transform ? -1 : Array.IndexOf(component.GetComponents<Component>(), component);
+            edit.target = null;
+            return edit;
+        }
+
+        static UnityEngine.Object Resolve(Transform contents, Edit edit)
+        {
+            var t = FindBelow(contents, edit.path);
+            if (t == null) return null;
+            if (edit.component < 0) return t;
+            var components = t.GetComponents<Component>();
+            return edit.component < components.Length ? components[edit.component] : null;
+        }
+
+        // A nested instance whose position, rotation or scale this level overrides: the fix its prefab
+        // asset gets does not reach through the override, so it is moved here.
+        static bool PlacementOverridden(Transform t)
+        {
+            var outermost = PrefabUtility.GetOutermostPrefabInstanceRoot(t.gameObject);
+            var source = PrefabUtility.GetCorrespondingObjectFromSource(t);
+            if (outermost == null || source == null) return false;
+            var modifications = PrefabUtility.GetPropertyModifications(outermost);
+            return modifications != null && modifications.Any(m => m.target == source && m.propertyPath != null
+                && (m.propertyPath.StartsWith("m_LocalPosition", StringComparison.Ordinal)
+                    || m.propertyPath.StartsWith("m_LocalRotation", StringComparison.Ordinal)
+                    || m.propertyPath.StartsWith("m_LocalScale", StringComparison.Ordinal)));
+        }
+
+        static string PathBelow(Transform root, Transform t)
+        {
+            var indices = new List<int>();
+            for (var at = t; at != root; at = at.parent) indices.Add(at.GetSiblingIndex());
+            indices.Reverse();
+            return string.Join("/", indices);
+        }
+
+        static Transform FindBelow(Transform root, string path)
+        {
+            if (string.IsNullOrEmpty(path)) return root;
+            var at = root;
+            foreach (string part in path.Split('/'))
+            {
+                int index = int.Parse(part, System.Globalization.CultureInfo.InvariantCulture);
+                if (index >= at.childCount) return null;
+                at = at.GetChild(index);
+            }
+            return at;
+        }
+
+        void Check(Transform instanceRoot, string prefab, HashSet<Mesh> meshes)
+        {
+            string why = Mismatch(instanceRoot, model, meshes);
+            if (why != null) refusals.Add((prefab != null ? $"in '{prefab}', " : "") + why);
+        }
+
+        /// <summary>
+        /// Why moving <paramref name="instanceRoot"/> by the pivot would not keep its meshes in place, or
+        /// null: a mesh node of the model shows another mesh than the model's (an edit not saved into the
+        /// FBX), or stands against the root otherwise than in the model (a position, rotation or scale
+        /// override below the root), so the shift made from the model's placement would not cancel there;
+        /// or an object added to the instance shows one of the model's meshes, which moves with the file.
+        /// </summary>
+        internal static string Mismatch(Transform instanceRoot, GameObject model, HashSet<Mesh> meshes = null)
+        {
+            var modelRoot = model.transform;
+            foreach (var filter in instanceRoot.GetComponentsInChildren<MeshFilter>(true))
+            {
+                var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(filter);
+                if (source == null || !source.transform.IsChildOf(modelRoot))
+                {
+                    if (meshes != null && filter.sharedMesh != null && meshes.Contains(filter.sharedMesh))
+                        return $"'{instanceRoot.name}/{filter.name}' was added to the instance and shows the model's mesh '{filter.sharedMesh.name}', which moves with the file: remove it or use a copy of the mesh first";
+                    // On an object of its own it is kept in place with that object; on a node of the model it
+                    // moves with the root while its points do not.
+                    var host = PrefabUtility.GetCorrespondingObjectFromOriginalSource(filter.transform);
+                    if (filter.sharedMesh != null && host != null && host.IsChildOf(modelRoot))
+                        return $"'{instanceRoot.name}/{filter.name}' shows '{filter.sharedMesh.name}', added on a node of the model: it would part from the model; move it to a child object of its own or remove it first";
+                    continue;
+                }
+                if (filter.sharedMesh != source.sharedMesh)
+                    return $"'{instanceRoot.name}/{filter.name}' shows '{(filter.sharedMesh != null ? filter.sharedMesh.name : "no mesh")}' instead of the model's mesh (an edit not saved into the FBX): save it or revert it first";
+                var placed = instanceRoot.worldToLocalMatrix * filter.transform.localToWorldMatrix;
+                var expected = modelRoot.worldToLocalMatrix * source.transform.localToWorldMatrix;
+                if (!CollisionConsumers.SameMatrix(placed, expected, 1e-4f))
+                    return $"'{instanceRoot.name}/{filter.name}' is moved, turned or scaled against its root otherwise than in the model: revert that override first";
+            }
+            // What a base (a variant) added was kept in place in that base, in its node's space there: where
+            // this level places the node otherwise, the base's fix does not fit here.
+            var rootSource = PrefabUtility.GetCorrespondingObjectFromSource(instanceRoot);
+            foreach (var node in instanceRoot.GetComponentsInChildren<Transform>(true))
+            {
+                if (!FromModel(node, modelRoot) || !HoldsInherited(node, modelRoot)) continue;
+                var nodeSource = PrefabUtility.GetCorrespondingObjectFromSource(node);
+                if (rootSource == null || nodeSource == null) continue;
+                if (!CollisionConsumers.SameMatrix(instanceRoot.worldToLocalMatrix * node.localToWorldMatrix,
+                        rootSource.worldToLocalMatrix * nodeSource.localToWorldMatrix, 1e-4f))
+                    return $"'{instanceRoot.name}/{node.name}' holds objects a base prefab added, and is moved, turned or scaled against its root otherwise than there: revert that override first";
+            }
+            if (meshes != null)
+                foreach (var collider in instanceRoot.GetComponentsInChildren<MeshCollider>(true))
+                {
+                    if (collider.sharedMesh == null) continue;
+                    // One the model brings (Generate Colliders) moves with the file only while it keeps the
+                    // model's mesh and stands against the root as in the model.
+                    if (PrefabUtility.GetCorrespondingObjectFromOriginalSource(collider) is MeshCollider own && own.transform.IsChildOf(modelRoot))
+                    {
+                        if (collider.sharedMesh != own.sharedMesh)
+                            return $"'{instanceRoot.name}/{collider.name}' has its MeshCollider set to '{collider.sharedMesh.name}' instead of the model's mesh, which does not move with the file: revert that override first";
+                        if (!CollisionConsumers.SameMatrix(instanceRoot.worldToLocalMatrix * collider.transform.localToWorldMatrix,
+                                modelRoot.worldToLocalMatrix * own.transform.localToWorldMatrix, 1e-4f))
+                            return $"'{instanceRoot.name}/{collider.name}' (MeshCollider) is moved, turned or scaled against its root otherwise than in the model: revert that override first";
+                        continue;
+                    }
+                    bool modelMesh = meshes.Contains(collider.sharedMesh);
+                    var node = PrefabUtility.GetCorrespondingObjectFromOriginalSource(collider.transform);
+                    bool onModelNode = node != null && node.IsChildOf(modelRoot);
+                    // On an added object it moves with that object, which is kept in place: right for a mesh of
+                    // its own, wrong for one of the model's, which moves with the file as well.
+                    if (!onModelNode)
+                    {
+                        if (modelMesh)
+                            return $"'{instanceRoot.name}/{collider.name}' has a MeshCollider with the model's mesh '{collider.sharedMesh.name}' on an added object: it would part from the model; remove it or use a copy of the mesh first";
+                        continue;
+                    }
+                    // On a node of the model it moves with the root: it stays with the geometry only through a
+                    // mesh of the model whose node stands in the model as this collider stands now against the
+                    // instance's root (its node's own overrides counted).
+                    var meshNode = modelMesh ? modelRoot.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.sharedMesh == collider.sharedMesh) : null;
+                    bool alike = meshNode != null && CollisionConsumers.SameMatrix(
+                        instanceRoot.worldToLocalMatrix * collider.transform.localToWorldMatrix, modelRoot.worldToLocalMatrix * meshNode.transform.localToWorldMatrix, 1e-4f);
+                    if (!alike)
+                        return $"'{instanceRoot.name}/{collider.name}' has a MeshCollider with '{collider.sharedMesh.name}', whose points do not move with the model's: it would part from the model; regenerate it after the pivot move, or remove it first";
+                }
+            return null;
+        }
+
+        static bool IsModel(GameObject instanceRoot, GameObject model)
+            => PrefabUtility.GetCorrespondingObjectFromOriginalSource(instanceRoot) == model;
+
+        /// <summary>
+        /// Keeps every instance where it was after the pivot moved: sets the values worked out by Scan.
+        /// Returns the scene roots moved, the prefab assets saved, the added objects and components
+        /// moved back and the prefab assets whose save failed.
+        /// </summary>
+        internal (int scene, int prefabs, int added, List<string> unsaved) Apply()
+        {
+            int movedScene = 0, savedPrefabs = 0, added = 0;
+            var unsaved = new List<string>();
+            foreach (var edit in scene)
+            {
+                if (edit.target == null) continue;
+                Undo.RecordObject(edit.target, "Move Pivot");
+                if (!Set(edit.target, edit.value)) continue;
+                if (edit.root) movedScene++;
+                else added++;
+            }
+            foreach (var entry in prefabs)
+            {
+                int addedHere = 0;
+                bool saved = CollisionConsumers.WithContents(entry.Key, contents =>
+                {
+                    bool changed = false;
+                    foreach (var edit in entry.Value)
+                    {
+                        var target = Resolve(contents.transform, edit);
+                        if (target == null || !Set(target, edit.value)) continue;
+                        changed = true;
+                        if (!edit.root) addedHere++;
+                    }
+                    return changed;
+                }, out bool failed);
+                if (failed) unsaved.Add(entry.Key);
+                if (!saved) continue;
+                savedPrefabs++;
+                added += addedHere;
+            }
+            return (movedScene, savedPrefabs, added, unsaved);
+        }
+
+        // What stands on the instance under instanceRoot without coming from the model, from node down:
+        // added at this level, or added below and placed by this level's override. Each takes the meshes'
+        // move in its node's space, from its value now. Only the model's own nodes are walked into: what
+        // hangs under an addition moves with it.
+        static void KeepAdded(Transform instanceRoot, Transform node, Vector3 pivot, Transform modelRoot, List<Edit> edits)
+        {
+            var offset = PivotMove.MeshOffset(instanceRoot.worldToLocalMatrix * node.localToWorldMatrix, pivot);
+            foreach (var component in node.GetComponents<Component>())
+            {
+                // One the model brings is fixed by the file's own import, unless this level overrides its point.
+                if (component == null || component is Transform) continue;
+                if (!PrefabUtility.IsAddedComponentOverride(component) && !Overridden(component, "m_Center", "m_LocalReferencePoint")) continue;
+                if (Get(component, out var value)) edits.Add(new Edit { target = component, value = value + offset });
+            }
+            for (int i = 0; i < node.childCount; i++)
+            {
+                var child = node.GetChild(i);
+                if (FromModel(child, modelRoot)) KeepAdded(instanceRoot, child, pivot, modelRoot, edits);
+                else if (PrefabUtility.IsAddedGameObjectOverride(child.gameObject) || Overridden(child, "m_LocalPosition"))
+                    edits.Add(new Edit { target = child, value = child.localPosition + offset });
+            }
+        }
+
+        // Whether node holds what a base added and this level leaves to that base: a child or a placed
+        // component neither added nor placed here.
+        static bool HoldsInherited(Transform node, Transform modelRoot)
+        {
+            for (int i = 0; i < node.childCount; i++)
+            {
+                var child = node.GetChild(i);
+                if (!FromModel(child, modelRoot) && !PrefabUtility.IsAddedGameObjectOverride(child.gameObject) && !Overridden(child, "m_LocalPosition"))
+                    return true;
+            }
+            foreach (var component in node.GetComponents<Component>())
+            {
+                if (component == null || component is Transform || FromModel(component, modelRoot) || !Get(component, out _)) continue;
+                if (!PrefabUtility.IsAddedComponentOverride(component) && !Overridden(component, "m_Center", "m_LocalReferencePoint"))
+                    return true;
+            }
+            return false;
+        }
+
+        static bool FromModel(Component component, Transform modelRoot)
+            => PrefabUtility.GetCorrespondingObjectFromOriginalSource(component) is Component source && source.transform.IsChildOf(modelRoot);
+
+        // Whether this level overrides one of the object's properties named by the prefixes: then the fix
+        // its prefab asset gets does not reach through, and it is placed here.
+        static bool Overridden(Component component, params string[] properties)
+        {
+            var source = PrefabUtility.GetCorrespondingObjectFromSource(component);
+            var outermost = PrefabUtility.GetOutermostPrefabInstanceRoot(component.gameObject);
+            if (source == null || outermost == null) return false;
+            var modifications = PrefabUtility.GetPropertyModifications(outermost);
+            return modifications != null && modifications.Any(m => m.target == source && m.propertyPath != null
+                && properties.Any(p => m.propertyPath.StartsWith(p, StringComparison.Ordinal)));
+        }
+
+        // The point by which an object stands in its parent's or its own space: a Transform's position, a
+        // box, sphere or capsule collider's centre, a LODGroup's reference point.
+        static bool Get(UnityEngine.Object target, out Vector3 value)
+        {
+            switch (target)
+            {
+                case Transform t: value = t.localPosition; return true;
+                case BoxCollider box: value = box.center; return true;
+                case SphereCollider sphere: value = sphere.center; return true;
+                case CapsuleCollider capsule: value = capsule.center; return true;
+                case LODGroup group: value = group.localReferencePoint; return true;
+                default: value = default; return false;
+            }
+        }
+
+        static bool Set(UnityEngine.Object target, Vector3 value)
+        {
+            switch (target)
+            {
+                case Transform t: t.localPosition = value; break;
+                case BoxCollider box: box.center = value; break;
+                case SphereCollider sphere: sphere.center = value; break;
+                case CapsuleCollider capsule: capsule.center = value; break;
+                case LODGroup group: group.localReferencePoint = value; break;
+                default: return false;
+            }
+            // An object of a prefab instance keeps the change as an override only once it is recorded.
+            if (PrefabUtility.IsPartOfPrefabInstance(target)) PrefabUtility.RecordPrefabInstancePropertyModifications(target);
+            return true;
+        }
+    }
+}

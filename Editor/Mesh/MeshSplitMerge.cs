@@ -111,6 +111,7 @@ namespace SashaRX.UnityMeshLab
                 var staticFlags = GameObjectUtility.GetStaticEditorFlags(e.renderer.gameObject);
                 var container = StandaloneContainer(ctx, source);
                 var created = new List<Renderer>();
+                var parts = new List<(Mesh mesh, int submesh, Material material)>();
                 for (int s = 0; s < subCount; s++)
                 {
                     var tris = srcMesh.GetTriangles(s);
@@ -131,12 +132,15 @@ namespace SashaRX.UnityMeshLab
                     mr.sharedMaterial = s < mats.Length ? mats[s] : null;
                     RendererSettings.Copy(e.renderer, mr, includeMaterials: false);
                     created.Add(mr);
+                    parts.Add((mesh, s, mr.sharedMaterial));
                 }
                 if (created.Count == 0)
                 {
                     UvtLog.Warn($"Split '{e.renderer.name}': every submesh is empty; nothing to split, the object stays.");
                     continue;
                 }
+                // Read before the source goes: the node of its FBX that the save takes apart.
+                foreach (var record in MeshSplitRecords.ForSplit(e, parts, container != null)) MeshSplitRecords.Add(record);
                 ReplaceInLodGroup(ctx.LodGroup, e.renderer, created, undoLabel);
                 UvtLog.Info($"Split {e.renderer.name}: {subCount} submeshes → {created.Count} objects");
                 if (container != null) { RemoveRendering(source.gameObject); shownContainer = source.gameObject; }
@@ -174,6 +178,8 @@ namespace SashaRX.UnityMeshLab
                 if (firstMesh == null) continue;
                 // Read before anything is destroyed: which nodes of the first object's FBX the merge takes in.
                 var record = FileRecord(group);
+                // The save copies the file's polygons only for a merge of the file's own meshes.
+                bool fromFile = record != null && group.entries.TrueForAll(e => e?.renderer == null || MeshMergeRecords.FileInputUntouched(e));
                 var parts = new List<(Mesh mesh, Matrix4x4 toFirst)>();
                 var destroy = new List<GameObject>();
                 var absorbedEdits = new List<(Mesh edit, MeshFilter filter)>();
@@ -212,6 +218,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     first.originalMesh = first.sceneEditMesh = mergedMesh;
                     record.merged = mergedMesh;
+                    record.made = fromFile ? MeshMergeRecords.Content(mergedMesh) : "";
                     SceneEditRegistry.Register(first.meshFilter, first.fbxMesh, mergedMesh);
                     MeshMergeRecords.Add(record);
                 }
@@ -505,6 +512,182 @@ namespace SashaRX.UnityMeshLab
             part.localPosition = source.localPosition;
             part.localRotation = source.localRotation;
             part.localScale = source.localScale;
+        }
+
+        /// <summary>
+        /// After a split was written into <paramref name="fbxPath"/> and the file reimported: a part
+        /// object inside an instance of the model gives its place (its LOD slots, its materials) to
+        /// the imported node of its name beside it and goes; a part with no such counterpart (the
+        /// object is no instance of the model) shows the file's mesh of its name. Returns the parts
+        /// that took the file's node or mesh.
+        /// </summary>
+        // What the user gave the part object besides its mesh and renderer (a collider, scripts,
+        // child objects) moves onto the imported node before the part goes, with references to
+        // the part's objects turned to the node's; a MeshCollider of the part's mesh takes the
+        // node's, and a hidden or switched-off part leaves the node so.
+        // The part's place, components, children, layer and visibility go to the imported node; the
+        // part → node pairs go into the map every reference is remapped through once all parts are
+        // adopted (a part may point at another part).
+        static void CarryAdded(MeshRenderer part, MeshRenderer imported, string undoLabel, Dictionary<Object, Object> map)
+        {
+            map[part.gameObject] = imported.gameObject;
+            map[part.transform] = imported.transform;
+            map[part] = imported;
+            if (part.TryGetComponent<MeshFilter>(out var filter) && imported.TryGetComponent<MeshFilter>(out var nodeFilter)) map[filter] = nodeFilter;
+            KeepPlace(part.transform, imported.transform, undoLabel);
+            CopyComponents(part, imported, map);
+            for (int i = part.transform.childCount - 1; i >= 0; i--)
+                Undo.SetTransformParent(part.transform.GetChild(i), imported.transform, true, undoLabel);
+            KeepObjectSettings(part.gameObject, imported.gameObject, undoLabel);
+            KeepHidden(part, imported, undoLabel);
+        }
+
+        // Every reference to an adopted part in the loaded scenes (the copied components, the moved
+        // children, the nodes' own renderers, any other object) goes to the node. Transforms are left
+        // alone: their references are the hierarchy, which the parts leave by being destroyed.
+        static void RemapAdopted(Dictionary<Object, Object> map, string undoLabel)
+        {
+            if (map.Count == 0) return;
+            foreach (var root in CollisionConsumers.LoadedSceneRoots())
+                foreach (var component in root.GetComponentsInChildren<Component>(true))
+                    if (component != null && !(component is Transform) && !map.ContainsKey(component.gameObject)) Remap(component, map, undoLabel);
+        }
+
+        // The part's layer, tag and static flags (Split copies the node's onto the parts; the user
+        // may have changed them since) go to the node: a collider keeps the layer it collides on.
+        static void KeepObjectSettings(GameObject part, GameObject node, string undoLabel)
+        {
+            var flags = GameObjectUtility.GetStaticEditorFlags(part);
+            if (part.layer == node.layer && part.CompareTag(node.tag) && flags == GameObjectUtility.GetStaticEditorFlags(node)) return;
+            Undo.RecordObject(node, undoLabel);
+            node.layer = part.layer;
+            node.tag = part.tag;
+            GameObjectUtility.SetStaticEditorFlags(node, flags);
+        }
+
+        // A part the user moved keeps its place: the node takes it (as the instance's override).
+        static void KeepPlace(Transform part, Transform node, string undoLabel)
+        {
+            if (part.localToWorldMatrix == node.localToWorldMatrix) return;
+            Undo.RecordObject(node, undoLabel);
+            if (part.parent == node.parent)
+            {
+                node.localPosition = part.localPosition;
+                node.localRotation = part.localRotation;
+                node.localScale = part.localScale;
+            }
+            else node.SetPositionAndRotation(part.position, part.rotation);
+            if (PrefabUtility.IsPartOfPrefabInstance(node)) PrefabUtility.RecordPrefabInstancePropertyModifications(node);
+        }
+
+        static void CopyComponents(MeshRenderer part, MeshRenderer imported, Dictionary<Object, Object> map)
+        {
+            var partMesh = part.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+            var nodeMesh = imported.TryGetComponent<MeshFilter>(out var nodeFilter) ? nodeFilter.sharedMesh : null;
+            foreach (var component in part.GetComponents<Component>())
+            {
+                if (component == null || component is Transform || component is MeshFilter || component is MeshRenderer) continue;
+                var copy = Undo.AddComponent(imported.gameObject, component.GetType());
+                if (copy == null)
+                {
+                    UvtLog.Warn($"[Split] '{part.name}': its {component.GetType().Name} could not be moved onto the imported node; add it there again");
+                    continue;
+                }
+                EditorUtility.CopySerialized(component, copy);
+                if (copy is MeshCollider collider && collider.sharedMesh == partMesh) collider.sharedMesh = nodeMesh;
+                map[component] = copy;
+            }
+        }
+
+        static void KeepHidden(MeshRenderer part, MeshRenderer imported, string undoLabel)
+        {
+            if (!part.enabled) imported.enabled = false;
+            if (!part.gameObject.activeSelf)
+            {
+                Undo.RecordObject(imported.gameObject, undoLabel);
+                imported.gameObject.SetActive(false);
+            }
+            if (!PrefabUtility.IsPartOfPrefabInstance(imported)) return;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(imported);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(imported.gameObject);
+        }
+
+        // A component's references to the part's objects point at the node's instead.
+        static void Remap(Component component, Dictionary<Object, Object> map, string undoLabel)
+        {
+            var serialized = new SerializedObject(component);
+            var property = serialized.GetIterator();
+            bool changed = false;
+            while (property.Next(true))
+            {
+                if (property.propertyType != SerializedPropertyType.ObjectReference || property.objectReferenceValue == null) continue;
+                if (!map.TryGetValue(property.objectReferenceValue, out var to)) continue;
+                property.objectReferenceValue = to;
+                changed = true;
+            }
+            if (!changed) return;
+            Undo.RecordObject(component, undoLabel);
+            serialized.ApplyModifiedProperties();
+        }
+
+        internal static int AdoptWrittenSplits(UvToolContext ctx, string fbxPath)
+        {
+            if (ctx?.MeshEntries == null || string.IsNullOrEmpty(fbxPath)) return 0;
+            const string undoLabel = "Adopt Written Split";
+            var fileMeshes = AssetDatabase.LoadAllAssetsAtPath(fbxPath).OfType<Mesh>().ToList();
+            var map = new Dictionary<Object, Object>();
+            int adopted = 0;
+            foreach (var entry in ctx.MeshEntries.ToList())
+            {
+                var record = MeshSplitRecords.Find(entry?.fbxMesh ?? entry?.originalMesh, fbxPath);
+                if (record == null || record.Refused || !(entry.renderer is MeshRenderer part) || part == null) continue;
+                var imported = ImportedCounterpart(part, record.name, fbxPath);
+                if (imported != null)
+                {
+                    ReplaceInLodGroup(ctx.LodGroup, part, new List<Renderer> { imported }, undoLabel);
+                    // The imported node takes what the part had: its materials and renderer settings.
+                    var materials = UvToolHub.OriginalPreviewMaterials(part, forAssetWrite: true);
+                    Undo.RecordObject(imported, undoLabel);
+                    RendererSettings.Copy(part, imported, includeMaterials: false);
+                    if (!materials.SequenceEqual(imported.sharedMaterials)) imported.sharedMaterials = materials;
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(imported);
+                    CarryAdded(part, imported, undoLabel, map);
+                    adopted++;
+                    continue;
+                }
+                var named = fileMeshes.Where(m => m.name == record.name).ToList();
+                var filter = entry.meshFilter;
+                if (named.Count != 1 || filter == null) continue;
+                if (filter.sharedMesh != named[0])
+                {
+                    Undo.RecordObject(filter, undoLabel);
+                    filter.sharedMesh = named[0];
+                }
+                adopted++;
+            }
+            RemapAdopted(map, undoLabel);
+            // The parts go only now: until every reference is remapped, one may still point at them.
+            foreach (var part in map.Keys.OfType<GameObject>().ToList()) Undo.DestroyObjectImmediate(part);
+            if (adopted > 0) UvtLog.Info($"[Split] {adopted} part(s) show the nodes written into '{System.IO.Path.GetFileName(fbxPath)}'.");
+            return adopted;
+        }
+
+        // The one renderer of the model's instance named <paramref name="name"/> next to the part,
+        // showing a mesh of the file; null when there is none or several.
+        static MeshRenderer ImportedCounterpart(MeshRenderer part, string name, string fbxPath)
+        {
+            var parent = part.transform.parent;
+            if (parent == null) return null;
+            MeshRenderer found = null;
+            foreach (Transform sibling in parent)
+            {
+                if (sibling == part.transform || sibling.name != name || !PrefabUtility.IsPartOfPrefabInstance(sibling.gameObject)) continue;
+                if (!sibling.TryGetComponent<MeshRenderer>(out var renderer) || !sibling.TryGetComponent<MeshFilter>(out var filter)) continue;
+                if (filter.sharedMesh == null || !string.Equals(AssetDatabase.GetAssetPath(filter.sharedMesh), fbxPath, System.StringComparison.OrdinalIgnoreCase)) continue;
+                if (found != null) return null;
+                found = renderer;
+            }
+            return found;
         }
 
         static UnityEngine.Rendering.VertexAttribute UvAttribute(int channel) => UnityEngine.Rendering.VertexAttribute.TexCoord0 + channel;

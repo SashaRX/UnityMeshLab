@@ -327,6 +327,10 @@ namespace SashaRX.UnityMeshLab
             // file is replaced: it must land at the root, its mesh where it was.
             if (hasStructure && structure.rootPlacements.Count > 0)
                 FbxCollisionPlacement.Verify(document, sourceFbxPath, structure.rootPlacements);
+            // A pivot move is imported once more too: each shifted mesh must come back with every
+            // vertex where the shift put it.
+            if (hasStructure && structure.pointShifts.Count > 0)
+                PivotMove.Verify(document, sourceFbxPath, structure.pointShifts);
             var wholeMeshes = options.wholeMeshes;
             if (wholeMeshes.Count > 0)
             {
@@ -436,11 +440,9 @@ namespace SashaRX.UnityMeshLab
             catch (Exception ex)
             {
                 if (shadingSelection != null) throw;
-                if (weld != null && !isVariant)
-                {
-                    weld.retryImport = configured;
-                    configured = false;
-                }
+                if (weld != null && !isVariant) weld.retryImport = configured;
+                // The file still needs an import: the caller hears it as written without its import set up.
+                configured = false;
                 UvtLog.Error($"[FBX Export] '{targetFbxPath}' was written, but setting up or running its import failed: {ex.Message}. Reimport it once the cause is fixed.");
                 UvtLog.Verbose(ex.ToString());
             }

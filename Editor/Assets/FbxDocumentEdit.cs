@@ -465,7 +465,7 @@ namespace SashaRX.UnityMeshLab
     {
         internal const int MaxUnityUvChannels = 8;
 
-        static readonly FbxLayerElement.EType[] UvTypes =
+        internal static readonly FbxLayerElement.EType[] UvTypes =
         {
             FbxLayerElement.EType.eTextureDiffuse, FbxLayerElement.EType.eTextureDiffuseFactor,
             FbxLayerElement.EType.eTextureEmissive, FbxLayerElement.EType.eTextureEmissiveFactor,
@@ -784,7 +784,7 @@ namespace SashaRX.UnityMeshLab
         // Index into the direct array for every corner, by the element's mapping and reference modes;
         // NoValue where an indexed element gives the corner a negative index, as exporters write for
         // a corner the set does not cover.
-        static int[] DirectSlots(FbxLayerElement element, FbxLayerElementArrayTemplateInt index, int directCount, in Topology topology)
+        internal static int[] DirectSlots(FbxLayerElement element, FbxLayerElementArrayTemplateInt index, int directCount, in Topology topology)
         {
             var mapping = element.GetMappingMode();
             bool indexed = element.GetReferenceMode() != FbxLayerElement.EReferenceMode.eDirect;
@@ -807,7 +807,7 @@ namespace SashaRX.UnityMeshLab
             return slots;
         }
 
-        const int NoValue = -1;
+        internal const int NoValue = -1;
 
         // The mapping's slot for corner c, before any index array.
         static int MappedSlot(FbxLayerElement.EMappingMode mapping, int c, in Topology topology)

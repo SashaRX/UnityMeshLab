@@ -579,6 +579,9 @@ namespace SashaRX.UnityMeshLab
                 if (!string.IsNullOrEmpty(p) && p.EndsWith(".fbx", System.StringComparison.OrdinalIgnoreCase))
                 { SourceFbxPath = p; break; }
             }
+            // Parts of a split not saved yet: the FBX their node came from.
+            for (int i = 0; SourceFbxPath == null && i < MeshEntries.Count; i++)
+                SourceFbxPath = MeshSplitRecords.FileOf(MeshEntries[i].fbxMesh);
 
             RestoreReverseProvenance();
             OnMeshEntriesChanged?.Invoke();
