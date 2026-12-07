@@ -79,7 +79,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var other = new Material(Shader.Find("Standard")) { name = "Other" };
             created.Add(shared); created.Add(other);
             var renderers = instance.GetComponentsInChildren<MeshRenderer>();
-            foreach (var r in renderers) r.sharedMaterial = r.name == "Other" ? other : shared;
+            foreach (var r in renderers)
+            {
+                r.sharedMaterial = r.name == "Other" ? other : shared;
+                // An override of the instance: Undo goes back to it, not to the model's material.
+                PrefabUtility.RecordPrefabInstancePropertyModifications(r);
+            }
             var group = instance.AddComponent<LODGroup>();
             group.SetLODs(new[] { new LOD(.1f, renderers.Cast<Renderer>().ToArray()) });
             var ctx = new UvToolContext();
@@ -188,12 +193,14 @@ namespace SashaRX.UnityMeshLab.Tests
             var replacement = new Material(Shader.Find("Standard")) { name = "Replacement" };
             created.Add(replacement);
             CollectionAssert.AreEquivalent(new[] { "Shared", "Other" }, CleanupTool.ModelMaterials(ctx.MeshEntries).Select(m => m.name));
+            Undo.FlushUndoRecordObjects();
             Undo.IncrementCurrentGroup();
             Assert.AreEqual(2, CleanupTool.ReplaceMaterial(ctx.MeshEntries, shared, replacement, "test replace"));
             var names = instance.GetComponentsInChildren<MeshRenderer>().ToDictionary(r => r.name, r => r.sharedMaterial.name);
             Assert.AreEqual("Replacement", names["Crate"]);
             Assert.AreEqual("Replacement", names["Bolt"]);
             Assert.AreEqual("Other", names["Other"]);
+            Undo.FlushUndoRecordObjects();
             Undo.PerformUndo();
             Assert.AreSame(shared, instance.GetComponentsInChildren<MeshRenderer>().First(r => r.name == "Bolt").sharedMaterial);
         }
