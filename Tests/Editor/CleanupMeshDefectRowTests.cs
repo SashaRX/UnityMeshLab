@@ -169,9 +169,18 @@ namespace SashaRX.UnityMeshLab.Tests
         public void BoneWeightsThatDoNotAddUpAreReportedWithoutAFix()
         {
             OpenDefectMesh();
-            var weights = Enumerable.Repeat(new BoneWeight { boneIndex0 = 0, weight0 = 1f }, mesh.vertexCount).ToArray();
-            weights[2] = new BoneWeight { boneIndex0 = 0, weight0 = .5f, boneIndex1 = 1, weight1 = .2f };
-            mesh.boneWeights = weights;
+            // Mesh.boneWeights normalizes each vertex's weights; SetBoneWeights keeps them as given.
+            var perVertex = Enumerable.Repeat((byte)1, mesh.vertexCount).ToArray();
+            perVertex[2] = 2;
+            var weights = new List<BoneWeight1>();
+            for (int v = 0; v < mesh.vertexCount; v++)
+            {
+                if (v == 2) weights.AddRange(new[] { new BoneWeight1 { boneIndex = 0, weight = .5f }, new BoneWeight1 { boneIndex = 1, weight = .2f } });
+                else weights.Add(new BoneWeight1 { boneIndex = 0, weight = 1f });
+            }
+            using (var counts = new Unity.Collections.NativeArray<byte>(perVertex, Unity.Collections.Allocator.Temp))
+            using (var all = new Unity.Collections.NativeArray<BoneWeight1>(weights.ToArray(), Unity.Collections.Allocator.Temp))
+                mesh.SetBoneWeights(counts, all);
             mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
             Run("BoneWeights", false);
             Assert.IsTrue(HasIssues("BoneWeights"));
