@@ -169,15 +169,58 @@ namespace SashaRX.UnityMeshLab.Tests
         public void BoneWeightsThatDoNotAddUpAreReportedWithoutAFix()
         {
             OpenDefectMesh();
-            var weights = Enumerable.Repeat(new BoneWeight { boneIndex0 = 0, weight0 = 1f }, mesh.vertexCount).ToArray();
-            weights[2] = new BoneWeight { boneIndex0 = 0, weight0 = .5f, boneIndex1 = 1, weight1 = .2f };
-            mesh.boneWeights = weights;
+            // Set through the per-vertex counts: the BoneWeight[] setter scales each vertex's weights to add up to 1.
+            var perVertex = Enumerable.Repeat((byte)1, mesh.vertexCount).ToArray();
+            perVertex[2] = 2;
+            var weights = new List<BoneWeight1>();
+            for (int i = 0; i < mesh.vertexCount; i++)
+            {
+                if (i != 2) { weights.Add(new BoneWeight1 { boneIndex = 0, weight = 1f }); continue; }
+                weights.Add(new BoneWeight1 { boneIndex = 0, weight = .5f });
+                weights.Add(new BoneWeight1 { boneIndex = 1, weight = .2f });
+            }
+            using (var counts = new Unity.Collections.NativeArray<byte>(perVertex, Unity.Collections.Allocator.Temp))
+            using (var all = new Unity.Collections.NativeArray<BoneWeight1>(weights.ToArray(), Unity.Collections.Allocator.Temp))
+                mesh.SetBoneWeights(counts, all);
             mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
             Run("BoneWeights", false);
-            Assert.IsTrue(HasIssues("BoneWeights"));
+            Assert.IsTrue(HasIssues("BoneWeights"), "weights as read back: " +
+                string.Join(" ", mesh.GetAllBoneWeights().Select(w => w.boneIndex + ":" + w.weight)));
             StringAssert.StartsWith("1 not summing to 1", Status("BoneWeights"));
             Assert.IsFalse(OffersFix("BoneWeights"));
         }
+
+        UiState Level(string row) => (UiState)Call("RowLevel", Check(row));
+
+        [Test]
+        public void OpenEdgesAndFacesCollapsedInUv0AloneAreObservations()
+        {
+            OpenDefectMesh();
+            Call("ScanMesh");
+            Assert.AreEqual(UiState.Warning, Level("Edges"), Status("Edges"));
+            Assert.AreEqual(UiState.Warning, Level("UvArea"), Status("UvArea"));
+            StringAssert.Contains("UV0 alone", Status("UvArea"));
+            Assert.AreEqual(UiState.Error, Level("Winding"), "a face turned over is an error");
+            Assert.AreEqual(UiState.Error, Level("NonFinite"));
+            Assert.AreEqual(UiState.Warning, Level("EmptySubmeshes"));
+        }
+
+        [Test]
+        public void FacesWithoutAreaInTheLightmapUvAreAnError()
+        {
+            OpenDefectMesh();
+            mesh.SetUVs(1, new List<Vector2> { Vector2.zero, Vector2.right, Vector2.right * 2f, Vector2.one, Vector2.up });
+            Run("UvArea", false);
+            Assert.AreEqual(UiState.Error, Level("UvArea"), Status("UvArea"));
+            StringAssert.StartsWith("1 faces in the lightmap UV", Status("UvArea"));
+        }
+
+        [TestCase(0, 0, "OK")]
+        [TestCase(1, 0, "1 error")]
+        [TestCase(0, 2, "2 observations")]
+        [TestCase(2, 1, "2 errors, 1 observation")]
+        public void HeadersCountErrorsAndObservationsApart(int errors, int observations, string expected)
+            => Assert.AreEqual(expected, typeof(CleanupTool).GetMethod("Counted", Private).Invoke(null, new object[] { errors, observations }));
 
         [Test]
         public void ShowDrawsTheFlippedFaceAndTheOpenEdges()
