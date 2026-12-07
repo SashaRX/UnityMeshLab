@@ -97,6 +97,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         public static int Begin(string title, bool cancelable = false)
         {
+            Sign();
             int parent = _stack.Count > 0 ? _stack.Peek() : -1;
             int id;
             try
@@ -128,6 +129,10 @@ namespace SashaRX.UnityMeshLab
                 // Reset cross-thread cancel flag first so background phases
                 // racing the strict-after-Begin path don't see a stale '1'.
                 System.Threading.Volatile.Write(ref _cancelFlag, 0);
+                // A new operation starts with its own watchdog: a stop asked of the last one is not its.
+                _stopAsked = false;
+                _quietNamed = false;
+                _quiet = 0;
                 _snapshot = new Snapshot
                 {
                     active          = true,
@@ -150,6 +155,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         public static void Report(float fraction, string detail = null)
         {
+            Sign();
             int top = _stack.Count > 0 ? _stack.Peek() : -1;
             if (top >= 0)
             {
@@ -176,6 +182,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         public static void SetPhase(string phase, float fraction = 0f, string detail = null)
         {
+            Sign();
             if (_stack.Count <= 1)
             {
                 _snapshot.phase    = phase;
@@ -302,6 +309,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         public static void ReportFromBackground(string phase, string detail = null)
         {
+            Sign();
             // Interlocked.Exchange on object references is atomic — a
             // concurrent BgPump that interleaves with this writer either
             // sees the old value (and gets replayed next tick because we
@@ -312,6 +320,7 @@ namespace SashaRX.UnityMeshLab
 
         static void BgPump()
         {
+            WatchStall(EditorApplication.timeSinceStartup);
             // Atomic snapshot+clear so a writer racing the read-then-null
             // sequence can't have its update silently overwritten.
             string phase  = System.Threading.Interlocked.Exchange(ref _bgPhase, null);
@@ -323,6 +332,78 @@ namespace SashaRX.UnityMeshLab
             // the same state.
             if (phase != null) SetPhase(phase, fraction: -1f, detail: detail);
             else               Report(-1f, detail);
+        }
+
+        // ────────────────────────────────────────────────────────────
+        //  Watchdog for operations that are no UiJob
+        // ────────────────────────────────────────────────────────────
+        // An operation driven by its own code (an async pipeline, a
+        // poll from the editor update) that stops giving signs of life
+        // while the editor runs is waiting on something that will not
+        // come: an await whose task never completes, a silent worker. It
+        // keeps the strip taken, and every button that waits for the
+        // strip stays off. A sign of life is any Begin, Report, SetPhase
+        // or ReportFromBackground. Quiet for half of StallSeconds is
+        // named in the log; quiet for StallSeconds is asked to stop, as
+        // the strip's Cancel asks. Only editor time seen running counts:
+        // a main-thread loop that holds the editor has no frames, and the
+        // machine asleep is no silence of the operation's. A UiJob is
+        // judged by its own watchdog and skipped here.
+
+        /// <summary>How long an operation that is no <see cref="UiJob"/> may give no sign of life before it is asked to stop.</summary>
+        internal const double StallSeconds = 300.0;
+
+        const double UnseenSeconds = 30.0;
+
+        static long _signs, _seenSigns;
+        static double _quiet, _lastWatch = -1;
+        static bool _quietNamed, _stopAsked;
+
+        /// <summary>This session's <see cref="StallSeconds"/> (tests set it lower).</summary>
+        internal static double StallLimit { get; set; } = StallSeconds;
+
+        /// <summary>Whether the watchdog has asked the operation in flight to stop.</summary>
+        internal static bool StopAskedByWatchdog => _stopAsked;
+
+        static void Sign() => System.Threading.Interlocked.Increment(ref _signs);
+
+        /// <summary>One editor frame's look at the operation in flight, at editor time <paramref name="now"/>.</summary>
+        internal static void WatchStall(double now)
+        {
+            double frame = _lastWatch < 0 ? 0 : now - _lastWatch;
+            _lastWatch = now;
+            long signs = System.Threading.Interlocked.Read(ref _signs);
+            if (!_snapshot.active || UiJob.Current != null || signs != _seenSigns)
+            {
+                _seenSigns = signs;
+                _quiet = 0;
+                _quietNamed = false;
+                if (!_snapshot.active) _stopAsked = false;
+                return;
+            }
+            if (frame > 0 && frame < UnseenSeconds) _quiet += frame;
+            if (_stopAsked) return;
+            string seconds = _quiet.ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+            if (_quiet >= StallLimit)
+            {
+                _stopAsked = true;
+                if (_snapshot.cancelable)
+                {
+                    UvtLog.Warn($"\"{_snapshot.title}\" ({_snapshot.phase}) has given no sign of life for {seconds} s while the editor ran: "
+                        + "it waits on something that does not come. The watchdog asks it to stop, as Cancel does.");
+                    RequestCancel();
+                }
+                else
+                    UvtLog.Warn($"\"{_snapshot.title}\" ({_snapshot.phase}) has given no sign of life for {seconds} s while the editor ran, "
+                        + "and it cannot be cancelled: it waits on something that does not come.");
+                return;
+            }
+            if (!_quietNamed && _quiet >= StallLimit / 2)
+            {
+                _quietNamed = true;
+                UvtLog.Warn($"\"{_snapshot.title}\" ({_snapshot.phase}) has given no sign of life for {seconds} s. "
+                    + $"It is asked to stop at {StallLimit:0} s unless it reports progress before.");
+            }
         }
     }
 }
