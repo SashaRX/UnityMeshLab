@@ -63,6 +63,8 @@ namespace SashaRX.UnityMeshLab
         // ── Results ──
         CollisionMode generatedMode;
         List<GeneratedCollisionInfo> lastResults = new List<GeneratedCollisionInfo>();
+        // A node a source mesh of the last generation, the ones not built too.
+        readonly List<CollisionReport.Node> lastReport = new List<CollisionReport.Node>();
         readonly List<Mesh> generatedMeshes = new List<Mesh>(); // kept alive for the FBX save and preview
         readonly List<Mesh> previewMeshes = new List<Mesh>(); // normals for surface preview only
         readonly List<Vector3[]> previewVertices = new List<Vector3[]>();
@@ -142,6 +144,7 @@ namespace SashaRX.UnityMeshLab
                 DestroyCachedMesh(m);
             generatedMeshes.Clear();
             lastResults.Clear();
+            lastReport.Clear();
         }
 
         static void DestroyCachedMesh(Mesh mesh)
@@ -165,6 +168,8 @@ namespace SashaRX.UnityMeshLab
             }
 
             UiSection.Gap();
+            DrawPresets();
+            UiSection.Gap();
             mode = (CollisionMode)UiActions.Segments((int)mode, ModeOptions);
             UiSection.Gap();
             if (mode == CollisionMode.Simplified) DrawSimplifiedSettings();
@@ -174,7 +179,7 @@ namespace SashaRX.UnityMeshLab
             if (UiActions.Primary("Generate", GenerateTooltip, JobBlockedBy))
                 Later(StartGenerate);
 
-            if (lastResults.Count > 0)
+            if (lastReport.Count > 0)
             {
                 UiSection.Gap();
                 DrawResult();
@@ -189,6 +194,30 @@ namespace SashaRX.UnityMeshLab
                 DrawConvexTuning();
             }
         }
+
+        static readonly GUIContent[] PresetOptions = Array.ConvertAll(CollisionPresets.All, p => new GUIContent(p.name, p.tooltip));
+
+        void DrawPresets()
+        {
+            int current = CollisionPresets.Matching(mode == CollisionMode.ConvexDecomposition, SimplifiedSettings(), ConvexSettings());
+            int pressed;
+            using (new EditorGUILayout.HorizontalScope())
+                pressed = UiActions.SegmentPressed(current, PresetOptions);
+            if (pressed >= 0) ApplyPreset(CollisionPresets.All[pressed]);
+        }
+
+        void ApplyPreset(CollisionPresets.Preset preset)
+        {
+            mode = preset.convex ? CollisionMode.ConvexDecomposition : CollisionMode.Simplified;
+            simplifyMaxError = preset.simplified.maxError;
+            simplifyFeatureAngle = preset.simplified.featureAngle;
+            float keepGap = convexMaxClosedGap;
+            ApplyConvexPreset(preset.hulls);
+            convexMaxClosedGap = keepGap;
+        }
+
+        CollisionSimplifier.Settings SimplifiedSettings() =>
+            new CollisionSimplifier.Settings { maxError = simplifyMaxError, featureAngle = simplifyFeatureAngle };
 
         string GenerateTooltip => mode == CollisionMode.Simplified
             ? "Make one simplified collision mesh per source mesh of the source LOD. Runs in the background; Cancel in the strip below."
@@ -299,12 +328,14 @@ namespace SashaRX.UnityMeshLab
 
         void DrawResult() => UiSection.Draw("Result", () =>
         {
-            foreach (var r in lastResults) DrawResultLine(r);
+            foreach (var node in lastReport) DrawReportNode(node);
             if (lastResults.Any(r => r.elementReports != null && r.elementReports.Count > 0 || r.shapeReports != null)
                 && UiSection.Fold("Collision.Details", "Shape analysis", false, "boxes, profiles, hulls per group"))
                 DrawDetails();
             using (new EditorGUILayout.HorizontalScope())
             {
+                if (UiActions.Button("Copy Report", "Copy the result of every source node as text."))
+                    EditorGUIUtility.systemCopyBuffer = CollisionReport.Text(lastReport);
                 if (UiActions.Button("Clear Result", "Drop the generated meshes. The scene and the FBX are not touched.", UiRole.Danger))
                 {
                     DestroyGeneratedMeshes();
@@ -315,23 +346,16 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Note("Save into the FBX with the footer below: Overwrite FBX or Export New FBX.");
         });
 
-        void DrawResultLine(GeneratedCollisionInfo r)
+        static UiState ReportState(CollisionReport.Node node)
         {
-            if (generatedMode == CollisionMode.Simplified)
-            {
-                float pct = r.sourceTriCount > 0 ? r.resultTriCount * 100f / r.sourceTriCount : 0;
-                UiStatus.Line(UiState.Ok, $"{r.meshName}: {r.sourceTriCount:N0} → {r.resultTriCount:N0} tris ({pct:F1}%)",
-                    $"Error estimate {r.resultError:0.####} model units.");
-                return;
-            }
-            var state = r.closedOpening > 0 ? UiState.Warning : UiState.Ok;
-            UiStatus.Line(state, $"{r.meshName}: {r.hullCount} hulls, {r.resultTriCount:N0} tris", r.hierarchyPath);
-            if (r.mergedPartGroups > 0)
-                UiStatus.Note($"{r.partGroupCount} part groups; {r.mergedPartGroups} joined to their nearest to fit Max Hulls.");
-            if (r.closedOpening > 0)
-                UiStatus.Note($"An opening of {r.closedOpening:0.###} units is closed: Max Hulls allows no finer split.");
-            if (r.elementReports != null && r.elementReports.Count > 0) UiStatus.Note(ElementSummary(r.elementReports));
-            if (r.shapeReports != null) UiStatus.Note(ShapeSummary(r.shapeReports));
+            if (CollisionReport.Failed(node)) return UiState.Error;
+            return CollisionReport.HasWarning(node) ? UiState.Warning : UiState.Ok;
+        }
+
+        static void DrawReportNode(CollisionReport.Node node)
+        {
+            UiStatus.Line(ReportState(node), CollisionReport.Headline(node), node.mesh);
+            foreach (var line in CollisionReport.Remarks(node)) UiStatus.Note(line);
         }
 
         void DrawDetails()
@@ -420,6 +444,10 @@ namespace SashaRX.UnityMeshLab
             internal int[] indices;
             internal string error;
             internal CollisionSimplifier.Result simplified;
+            internal CollisionReport.Node node;
+            // Convex: the hulls as one mesh, for the fit.
+            internal Vector3[] madePositions;
+            internal int[] madeIndices;
         }
 
         void StartGenerate()
@@ -441,9 +469,10 @@ namespace SashaRX.UnityMeshLab
             {
                 var mesh = source.entry.originalMesh ?? source.entry.fbxMesh;
                 if (mesh == null) continue;
-                sources.Add(new Source { entry = source.entry, mesh = mesh, path = source.path,
-                    // Working geometry may carry _wc; persistence keeps the imported source's name.
-                    meshName = source.entry.fbxMesh != null ? source.entry.fbxMesh.name : mesh.name });
+                // Working geometry may carry _wc; persistence keeps the imported source's name.
+                string meshName = source.entry.fbxMesh != null ? source.entry.fbxMesh.name : mesh.name;
+                sources.Add(new Source { entry = source.entry, mesh = mesh, path = source.path, meshName = meshName,
+                    node = new CollisionReport.Node { path = source.path, mesh = meshName } });
             }
             if (sources.Count == 0)
             {
@@ -457,7 +486,7 @@ namespace SashaRX.UnityMeshLab
             var job = new UiJob("Generate collision");
             if (startedMode == CollisionMode.Simplified)
             {
-                var settings = new CollisionSimplifier.Settings { maxError = simplifyMaxError, featureAngle = simplifyFeatureAngle };
+                var settings = SimplifiedSettings();
                 job.InSlices("Reading meshes", () => ReadSources(sources))
                    .OnWorker("Simplifying", worker => SimplifyAll(sources, settings, worker))
                    .InSlices("Making meshes", () => MakeSimplified(sources, made, infos));
@@ -465,9 +494,11 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 var settings = ConvexSettings();
-                job.InSlices("Decomposing", () => DecomposeAll(sources, settings, made, infos));
+                job.InSlices("Reading meshes", () => ReadSources(sources))
+                   .InSlices("Decomposing", () => DecomposeAll(sources, settings, made, infos))
+                   .OnWorker("Measuring the fit", worker => MeasureHulls(sources, worker));
             }
-            job.Then((outcome, error) => Finish(outcome, error, startedMode, made, infos));
+            job.Then((outcome, error) => Finish(outcome, error, startedMode, made, infos, sources));
             return job;
         }
 
@@ -498,7 +529,11 @@ namespace SashaRX.UnityMeshLab
                 var source = sources[i];
                 worker.Report((float)i / sources.Count, source.meshName);
                 if (source.error != null || source.positions == null) continue;
-                source.simplified = CollisionSimplifier.Simplify(source.positions, source.indices, settings);
+                var result = CollisionSimplifier.Simplify(source.positions, source.indices, settings);
+                source.simplified = result;
+                source.node.requestedError = settings.maxError * CollisionSimplifier.Diagonal(source.positions);
+                if (result.ok)
+                    source.node.fit = CollisionFit.Measure(source.positions, source.indices, result.positions, result.indices, worker.Token);
             }
             worker.Report(1f);
         }
@@ -510,10 +545,18 @@ namespace SashaRX.UnityMeshLab
                 var source = sources[i];
                 var result = source.simplified;
                 string error = source.error ?? result.error;
+                var node = source.node;
+                node.sourceTriangles = result.sourceTriangles;
                 if (error != null || !result.ok)
-                    UvtLog.Warn($"Simplified collision failed for {source.mesh.name}: {error ?? "no result"}");
+                {
+                    node.built = CollisionReport.Built.Failed;
+                    node.error = error ?? "No result";
+                    UvtLog.Warn($"Simplified collision failed for {source.mesh.name}: {node.error}");
+                }
                 else
                 {
+                    node.built = CollisionReport.Built.Simplified;
+                    node.resultTriangles = result.indices.Length / 3;
                     made.Add(CollisionMeshBuilder.CreateMesh(source.mesh.name + "_collision", result.positions, result.indices));
                     infos.Add(new GeneratedCollisionInfo
                     {
@@ -561,13 +604,20 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < sources.Count; i++)
             {
                 var source = sources[i];
-                var result = CollisionMeshBuilder.BuildConvexDecomposition(source.mesh, settings);
+                var result = source.error == null
+                    ? CollisionMeshBuilder.BuildConvexDecomposition(source.mesh, settings)
+                    : new CollisionMeshBuilder.ConvexDecompResult { error = source.error };
                 if (!result.ok)
+                {
+                    source.node.built = CollisionReport.Built.Failed;
+                    source.node.error = result.error;
                     UvtLog.Warn($"Convex decomposition failed for {source.mesh.name}: {result.error}");
+                }
                 else
                 {
                     made.AddRange(result.hulls);
                     LogConvex(source, result);
+                    ReportHulls(source, result);
                     infos.Add(new GeneratedCollisionInfo
                     {
                         meshName = source.meshName,
@@ -587,6 +637,48 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        static void ReportHulls(Source source, CollisionMeshBuilder.ConvexDecompResult result)
+        {
+            var node = source.node;
+            node.built = CollisionReport.Built.Hulls;
+            node.sourceTriangles = result.sourceTriCount;
+            node.hulls = result.hulls.Count;
+            node.partGroups = result.partGroupCount;
+            node.mergedGroups = result.mergedPartGroups;
+            node.closedOpening = result.closedOpening;
+            if (result.shapeReports != null)
+                foreach (var shape in result.shapeReports)
+                {
+                    if (shape.kind == CollisionMeshBuilder.ShapeKind.Box) node.boxes++;
+                    else if (shape.kind == CollisionMeshBuilder.ShapeKind.Projected) node.profiles++;
+                }
+            var positions = new List<Vector3>();
+            var indices = new List<int>();
+            foreach (var hull in result.hulls)
+            {
+                int offset = positions.Count;
+                positions.AddRange(hull.vertices);
+                foreach (int index in hull.triangles) indices.Add(index + offset);
+            }
+            node.resultTriangles = indices.Count / 3;
+            source.madePositions = positions.ToArray();
+            source.madeIndices = indices.ToArray();
+        }
+
+        // Worker: the hulls against the model they were made from.
+        static void MeasureHulls(List<Source> sources, UiJobWorker worker)
+        {
+            for (int i = 0; i < sources.Count; i++)
+            {
+                worker.ThrowIfCancelled();
+                var source = sources[i];
+                worker.Report((float)i / sources.Count, source.meshName);
+                if (source.madeIndices == null || source.positions == null) continue;
+                source.node.fit = CollisionFit.Measure(source.positions, source.indices, source.madePositions, source.madeIndices, worker.Token);
+            }
+            worker.Report(1f);
+        }
+
         static void LogConvex(Source source, CollisionMeshBuilder.ConvexDecompResult result)
         {
             string name = source.path ?? source.mesh.name;
@@ -598,7 +690,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The job is over: done, its meshes replace the last result; else they go and the last result stays.
-        void Finish(UiJobOutcome outcome, Exception error, CollisionMode startedMode, List<Mesh> made, List<GeneratedCollisionInfo> infos)
+        void Finish(UiJobOutcome outcome, Exception error, CollisionMode startedMode, List<Mesh> made, List<GeneratedCollisionInfo> infos,
+            List<Source> sources)
         {
             if (outcome != UiJobOutcome.Done)
             {
@@ -613,6 +706,7 @@ namespace SashaRX.UnityMeshLab
             generatedMode = startedMode;
             generatedMeshes.AddRange(made);
             lastResults.AddRange(infos);
+            foreach (var source in sources) lastReport.Add(source.node);
             if (lastResults.Count > 0)
                 UvtLog.Info($"Collision generation complete: {lastResults.Count} source mesh(es), {generatedMeshes.Count} collider mesh(es), {lastResults.Sum(r => r.resultTriCount):N0} triangles.");
             Repaint();

@@ -1,0 +1,92 @@
+// CollisionReport.cs — what a generation made of each source node, as the Collision tab words it:
+// what was built, its triangles, how well it fits, the part groups joined for Max Hulls, the opening
+// left closed, or why nothing was built. Pure data; the tab draws the lines and copies the text.
+
+using System.Collections.Generic;
+using System.Text;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal static class CollisionReport
+    {
+        internal enum Built { Simplified, Hulls, Failed }
+
+        internal sealed class Node
+        {
+            internal string path, mesh;
+            internal Built built;
+            internal string error;
+            internal int sourceTriangles, resultTriangles;
+            internal int hulls, boxes, profiles;
+            internal int partGroups, mergedGroups;
+            /// <summary>Model units; 0: no opening wider than the limit was closed.</summary>
+            internal float closedOpening;
+            /// <summary>Simplified: the error asked for, model units.</summary>
+            internal float requestedError;
+            internal CollisionFit.Fit fit = CollisionFit.None;
+
+            internal string Name => string.IsNullOrEmpty(path) ? mesh : path;
+        }
+
+        /// <summary>Not built, or built with an opening closed that should stay open.</summary>
+        internal static bool Failed(Node node) => node.built == Built.Failed;
+        internal static bool HasWarning(Node node) => node.built != Built.Failed && node.closedOpening > 0;
+
+        /// <summary>The node's one line: its name, what was built and its triangles.</summary>
+        internal static string Headline(Node node)
+        {
+            if (node.built == Built.Failed) return $"{node.Name}: not built";
+            string what = node.built == Built.Simplified ? "simplified mesh" : Hulls(node);
+            return $"{node.Name}: {what}, {node.sourceTriangles:N0} → {node.resultTriangles:N0} tris";
+        }
+
+        /// <summary>The lines under the headline: the fit, the groups joined, the opening closed, the failure.</summary>
+        internal static List<string> Remarks(Node node)
+        {
+            var lines = new List<string>();
+            if (node.built == Built.Failed)
+            {
+                lines.Add(node.error ?? "No result");
+                return lines;
+            }
+            if (node.fit.Measured)
+                lines.Add($"Fit: at most {node.fit.max:0.####} units ({node.fit.MaxOfDiagonal:0.##%} of the size), {node.fit.mean:0.####} on average" +
+                          (node.built == Built.Simplified ? $"; asked for {node.requestedError:0.####}" : ""));
+            if (node.mergedGroups > 0)
+                lines.Add($"{node.partGroups} part groups; {node.mergedGroups} joined to their nearest to fit Max Hulls");
+            if (node.closedOpening > 0)
+                lines.Add($"An opening of {node.closedOpening:0.###} units is closed: Max Hulls allows no finer split");
+            return lines;
+        }
+
+        static string Hulls(Node node)
+        {
+            string hulls = node.hulls == 1 ? "1 hull" : $"{node.hulls} hulls";
+            var shapes = new List<string>();
+            if (node.boxes > 0) shapes.Add(node.boxes == 1 ? "1 box" : $"{node.boxes} boxes");
+            if (node.profiles > 0) shapes.Add(node.profiles == 1 ? "1 profile" : $"{node.profiles} profiles");
+            return shapes.Count == 0 ? hulls : $"{hulls} ({string.Join(", ", shapes)})";
+        }
+
+        /// <summary>The whole report as text, a node a block.</summary>
+        internal static string Text(IReadOnlyList<Node> nodes)
+        {
+            var text = new StringBuilder();
+            int failed = 0, triangles = 0;
+            foreach (var node in nodes)
+            {
+                if (node.built == Built.Failed) failed++;
+                else triangles += node.resultTriangles;
+            }
+            text.Append($"Collision: {nodes.Count} source node(s), {triangles:N0} tris");
+            if (failed > 0) text.Append($", {failed} not built");
+            text.AppendLine();
+            foreach (var node in nodes)
+            {
+                text.AppendLine(Headline(node));
+                foreach (var line in Remarks(node)) text.Append("  ").AppendLine(line);
+            }
+            return text.ToString();
+        }
+    }
+}
