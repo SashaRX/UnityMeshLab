@@ -43,6 +43,8 @@ namespace SashaRX.UnityMeshLab
             internal int liveFaces;
             // Outline points taken out so far, by the outline edge (smaller vertex first) that now spans them.
             internal readonly Dictionary<(int, int), List<Vector3>> dropped = new Dictionary<(int, int), List<Vector3>>();
+            // Edges (smaller vertex first) whose two faces turn by more than the angle: kept as outline.
+            internal readonly HashSet<(int, int)> creases = new HashSet<(int, int)>();
         }
 
         /// <summary>Rebuilds the flat regions of the mesh; the positions are never moved.</summary>
@@ -69,8 +71,8 @@ namespace SashaRX.UnityMeshLab
             for (int f = 0; f < faceCount; f++) work.region[f] = -1;
             var normals = new Vector3[faceCount];
             for (int f = 0; f < faceCount; f++) normals[f] = Normal(work.positions, work.tris, f);
-            var neighbours = FaceNeighbours(work.tris, faceCount);
             float cosine = Mathf.Cos(Mathf.Clamp(settings.angle, 0, 90) * Mathf.Deg2Rad);
+            var neighbours = FaceNeighbours(work, normals, cosine);
             var regionNormals = new List<Vector3>();
             flatRegions = 0;
             for (int seed = 0; seed < faceCount; seed++)
@@ -82,21 +84,30 @@ namespace SashaRX.UnityMeshLab
             work.regionNormal = regionNormals.ToArray();
         }
 
-        static List<int>[] FaceNeighbours(int[] tris, int faceCount)
+        // Faces across an edge within the angle of each other; an edge turned further is a crease
+        // that no region crosses and that the rebuild keeps as outline.
+        static List<int>[] FaceNeighbours(Work work, Vector3[] normals, float cosine)
         {
+            int faceCount = normals.Length;
             var neighbours = new List<int>[faceCount];
             for (int f = 0; f < faceCount; f++) neighbours[f] = new List<int>(3);
-            foreach (var list in CollisionSurfaceRegions.EdgeFaces(tris).Values)
+            foreach (var pair in CollisionSurfaceRegions.EdgeFaces(work.tris))
             {
+                var list = pair.Value;
                 if (list.Count != 2) continue;
+                if (Vector3.Dot(normals[list[0]], normals[list[1]]) < cosine)
+                {
+                    work.creases.Add(pair.Key);
+                    continue;
+                }
                 neighbours[list[0]].Add(list[1]);
                 neighbours[list[1]].Add(list[0]);
             }
             return neighbours;
         }
 
-        // Breadth first from the seed: faces turned within the angle of the seed and lying on
-        // its plane. Returns the region's face count.
+        // Breadth first from the seed across edges that are no crease: faces turned within the
+        // angle of the seed and lying on its plane. Returns the region's face count.
         static int GrowRegion(Work work, int seed, int id, Vector3[] normals, List<int>[] neighbours, float cosine, float tolerance)
         {
             var n = normals[seed];
@@ -189,6 +200,10 @@ namespace SashaRX.UnityMeshLab
             work.dropped.Remove(Edge(a, v));
             work.dropped.Remove(Edge(v, b));
             work.dropped[Edge(a, b)] = spanned;
+            // A crease through v stays a crease along the edge that now spans it.
+            bool before = work.creases.Remove(Edge(a, v));
+            bool after = work.creases.Remove(Edge(v, b));
+            if (before || after) work.creases.Add(Edge(a, b));
             return true;
         }
 
@@ -238,6 +253,7 @@ namespace SashaRX.UnityMeshLab
                 if (first < 0) first = work.region[f];
                 else split |= work.region[f] != first;
             }
+            split |= work.creases.Contains(Edge(v, u));
             return count;
         }
 
@@ -282,9 +298,30 @@ namespace SashaRX.UnityMeshLab
         static bool CanCollapse(Work work, int v, int u, List<int> shared, List<int> kept)
         {
             if (shared.Count == 0 || work.liveFaces - shared.Count < 4) return false;
-            if (!LinkCondition(work, v, u, shared)) return false;
+            if (!LinkCondition(work, v, u, shared) || ErasesAVertex(work, v, u, shared, kept)) return false;
             foreach (int f in kept)
                 if (!StaysTurned(work, f, v, u)) return false;
+            return true;
+        }
+
+        // A corner of the shared faces left with no face: the collapse would erase a piece of the
+        // mesh (a lone face, say) rather than simplify it.
+        static bool ErasesAVertex(Work work, int v, int u, List<int> shared, List<int> kept)
+        {
+            foreach (int f in shared)
+                for (int k = 0; k < 3; k++)
+                {
+                    int w = work.tris[f * 3 + k];
+                    if (w == v || (w == u && kept.Count > 0)) continue;
+                    if (AllShared(work.vertexFaces[w], shared)) return true;
+                }
+            return false;
+        }
+
+        static bool AllShared(List<int> faces, List<int> shared)
+        {
+            foreach (int f in faces)
+                if (!shared.Contains(f)) return false;
             return true;
         }
 
@@ -432,7 +469,7 @@ namespace SashaRX.UnityMeshLab
                 else if (g < 0) g = face;
                 else return false;
             }
-            if (f < 0 || g < 0 || work.region[f] != work.region[g]) return false;
+            if (f < 0 || g < 0 || work.region[f] != work.region[g] || work.creases.Contains(Edge(a, b))) return false;
             if (!Runs(work, f, a, b)) (f, g) = (g, f);
             return Runs(work, f, a, b) && Runs(work, g, b, a);
         }
