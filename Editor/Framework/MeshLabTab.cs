@@ -12,7 +12,7 @@ using UnityEditor;
 
 namespace SashaRX.UnityMeshLab
 {
-    internal abstract class MeshLabTab : IUvTool, IUvToolBusy
+    internal abstract class MeshLabTab : IUvTool, IUvToolBusy, IUvToolBackground
     {
         readonly List<Action> whenIdle = new List<Action>();
         UiJob job;
@@ -48,8 +48,18 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The tab became the active one: <see cref="Context"/> and <see cref="Canvas"/> are set.</summary>
         protected virtual void OnActivated() { }
 
-        /// <summary>The tab is being left or the window closes: give back what was changed in the scene and the canvas.</summary>
+        /// <summary>
+        /// The tab is being left or the window closes: give back what was changed in the scene and the canvas, and what
+        /// only showing the tab needs. Work in flight is not stopped here: it goes on behind the next tab, with what it
+        /// needs to end well (its data, its watch over what makes its result stale).
+        /// </summary>
         protected virtual void OnDeactivating() { }
+
+        /// <summary>
+        /// The window closes: stop the tab's own work (its job is cancelled before this) and let go of what was kept
+        /// while the tab was away. Called for every tab, shown or not, after <see cref="OnDeactivating"/> of the shown one.
+        /// </summary>
+        protected virtual void OnClosing() { }
 
         public virtual void OnRefresh() { }
 
@@ -113,6 +123,28 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Asks the tab's job to stop.</summary>
         protected void CancelJob() => job?.Cancel();
+
+        // ── Work behind another tab ──
+
+        /// <summary>
+        /// Work of the tab that is no <see cref="UiJob"/> is in flight: a run the tab advances itself from the editor
+        /// update. Like a job it goes on when the tab is left, and the hub shows it on the tab.
+        /// </summary>
+        protected virtual bool OwnWork => false;
+
+        /// <summary>The progress of <see cref="OwnWork"/>, 0..1; below 0 while it is not known.</summary>
+        protected virtual float OwnWorkProgress => -1f;
+
+        public bool Working => Busy || OwnWork;
+
+        // A job's progress is the strip's: one job runs at a time.
+        public float WorkProgress => Busy ? UvProgress.Current.fraction : OwnWorkProgress;
+
+        public void OnWindowClosing()
+        {
+            CancelJob();
+            OnClosing();
+        }
 
         public void WhenIdle(Action action)
         {

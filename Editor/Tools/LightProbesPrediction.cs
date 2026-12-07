@@ -177,8 +177,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (outcome == UiJobOutcome.Failed)
                 bakedError = "Interpolation: " + error.Message;
-            // A measurement that ended while the tab was away is of a bake the tab no longer watches.
-            if (outcome != UiJobOutcome.Done || measuring?.Result == null || !IsActive)
+            // Shown or behind another tab, a measurement that ran through gives its findings: a bake since would have stopped it.
+            if (outcome != UiJobOutcome.Done || measuring?.Result == null)
                 return;
             prediction = measuring.Result;
             predictionDark = darkOnes;
