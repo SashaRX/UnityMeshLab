@@ -1,0 +1,96 @@
+using System;
+using System.IO;
+using System.Linq;
+using NUnit.Framework;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    /// <summary>
+    /// A file a tab saves is written whole or not at all: a write that fails or is cancelled leaves the file that
+    /// was there, and no half of a new one.
+    /// </summary>
+    public sealed class WholeFileTests
+    {
+        string folder;
+
+        [SetUp]
+        public void SetUp() => folder = Path.Combine(Path.GetTempPath(), "MeshLabWholeFile_" + Guid.NewGuid().ToString("N"));
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, true);
+        }
+
+        string[] Files() => Directory.GetFiles(folder).Select(Path.GetFileName).OrderBy(name => name).ToArray();
+
+        [Test]
+        public void ANewFileIsWrittenWithItsFolder()
+        {
+            string path = Path.Combine(folder, "deep", "report.txt");
+
+            WholeFile.WriteAllText(path, "first");
+
+            Assert.AreEqual("first", File.ReadAllText(path));
+            Assert.AreEqual(1, Directory.GetFiles(Path.GetDirectoryName(path)).Length, "No temporary file is left beside it");
+        }
+
+        [Test]
+        public void AFileThatIsThereIsReplaced()
+        {
+            string path = Path.Combine(folder, "map.bin");
+            WholeFile.WriteAllBytes(path, new byte[] { 1, 2, 3 });
+
+            WholeFile.WriteAllBytes(path, new byte[] { 9 });
+            WholeFile.WriteAllLines(Path.Combine(folder, "lines.txt"), new[] { "a", "b" });
+
+            CollectionAssert.AreEqual(new byte[] { 9 }, File.ReadAllBytes(path));
+            CollectionAssert.AreEqual(new[] { "a", "b" }, File.ReadAllLines(Path.Combine(folder, "lines.txt")));
+            CollectionAssert.AreEqual(new[] { "lines.txt", "map.bin" }, Files());
+        }
+
+        [Test]
+        public void AWriteThatStopsHalfwayLeavesTheOldFile()
+        {
+            string path = Path.Combine(folder, "draft.json");
+            WholeFile.WriteAllText(path, "the old content");
+
+            Assert.Throws<OperationCanceledException>(() => WholeFile.Write(path, temporary =>
+            {
+                File.WriteAllText(temporary, "half of the new");
+                throw new OperationCanceledException();
+            }));
+
+            Assert.AreEqual("the old content", File.ReadAllText(path));
+            CollectionAssert.AreEqual(new[] { "draft.json" }, Files(), "The half-written temporary file is gone");
+        }
+
+        [Test]
+        public void AWriteThatStopsHalfwayMakesNoNewFile()
+        {
+            string path = Path.Combine(folder, "new.json");
+
+            Assert.Throws<InvalidOperationException>(() => WholeFile.Write(path, temporary =>
+            {
+                File.WriteAllText(temporary, "half");
+                throw new InvalidOperationException("the disk went away");
+            }));
+
+            Assert.IsFalse(File.Exists(path));
+            Assert.IsEmpty(Files());
+        }
+
+        [Test]
+        public void WithoutOverwriteAFileThatIsThereIsKept()
+        {
+            string path = Path.Combine(folder, "kept.json");
+
+            Assert.IsTrue(WholeFile.Write(path, temporary => File.WriteAllText(temporary, "first"), overwrite: false));
+            Assert.IsFalse(WholeFile.Write(path, temporary => File.WriteAllText(temporary, "second"), overwrite: false));
+
+            Assert.AreEqual("first", File.ReadAllText(path));
+            CollectionAssert.AreEqual(new[] { "kept.json" }, Files());
+        }
+    }
+}

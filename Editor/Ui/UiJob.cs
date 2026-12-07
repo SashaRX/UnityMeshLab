@@ -18,6 +18,15 @@
 // the window and Unity's Background Tasks. One job runs at a time; a button that
 // would start another takes UiJob.BusyReason as its `blockedBy`.
 //
+// Cancel stops any job. A sliced stage stops between two steps and an AtOnce call
+// that has not begun does not run. A worker stops at its next look at the token; one
+// still running CancelSeconds after the cancel is left behind: the job ends as
+// Cancelled and frees the window, the stage runs to its end on its own, nothing of
+// it is used and script reloads wait for it. Its thread is never killed: a thread
+// stopped by force leaves locks taken and a file half written. What a job saves it
+// saves in its last stages, on the main thread, whole or not at all (WholeFile), so
+// a cancel before them leaves every file as it was.
+//
 //   new UiJob("Generate LODs")
 //       .InSlices("Reading meshes", () => ReadMeshes(input))
 //       .OnWorker("Simplifying", worker => Simplify(input, worker))
@@ -88,6 +97,12 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal const double SliceSeconds = 0.016;
 
+        /// <summary>
+        /// How long a worker stage has to stop after Cancel. One still running then is left behind: the job ends as
+        /// Cancelled without it (see <see cref="LeftBehind"/>).
+        /// </summary>
+        internal const double CancelSeconds = 5.0;
+
         sealed class Stage
         {
             internal string phase;
@@ -95,6 +110,16 @@ namespace SashaRX.UnityMeshLab
             internal Action<UiJobWorker> work;
             internal Action once;
         }
+
+        // A worker stage its job ended without: still running, with its token cancelled.
+        sealed class LateWorker
+        {
+            internal string title, phase;
+            internal Task task;
+            internal CancellationTokenSource cancellation;
+        }
+
+        static readonly List<LateWorker> late = new List<LateWorker>();
 
         readonly List<Stage> stages = new List<Stage>();
         readonly List<Action<UiJobOutcome, Exception>> finished = new List<Action<UiJobOutcome, Exception>>();
@@ -105,6 +130,7 @@ namespace SashaRX.UnityMeshLab
         UiJobWorker worker;
         CancellationTokenSource cancellation;
         bool cancelRequested, pumping;
+        Stopwatch sinceCancel;
 
         internal UiJob(string title) { Title = title; }
 
@@ -113,6 +139,18 @@ namespace SashaRX.UnityMeshLab
 
         internal string Title { get; }
         internal bool IsRunning => Current == this;
+
+        /// <summary>
+        /// This job's wait for a worker stage after Cancel, in seconds: <see cref="CancelSeconds"/> unless the
+        /// job sets another before it starts.
+        /// </summary>
+        internal double CancelWait { get; set; } = CancelSeconds;
+
+        /// <summary>
+        /// The worker stages still running after their jobs were cancelled and ended without them. They block no
+        /// new job; a script reload waits for them.
+        /// </summary>
+        internal static int LeftBehind => late.Count;
 
         /// <summary>
         /// Why no job can start now, as a button's <c>blockedBy</c>: another job or an
@@ -182,6 +220,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (!IsRunning || cancelRequested) return;
             cancelRequested = true;
+            sinceCancel = Stopwatch.StartNew();
             cancellation.Cancel();
             UvProgress.RequestCancel();
         }
@@ -252,6 +291,11 @@ namespace SashaRX.UnityMeshLab
         {
             if (!task.IsCompleted)
             {
+                if (cancelRequested && sinceCancel.Elapsed.TotalSeconds >= CancelWait)
+                {
+                    LeaveBehind();
+                    return;
+                }
                 worker.Read(out float fraction, out string detail);
                 UvProgress.Report(fraction, detail);
                 return;
@@ -262,6 +306,45 @@ namespace SashaRX.UnityMeshLab
             if (done.IsFaulted) Finish(UiJobOutcome.Failed, Unwrap(done.Exception));
             else if (done.IsCanceled || cancelRequested) Finish(UiJobOutcome.Cancelled, null);
             else NextStage();
+        }
+
+        // The worker did not stop in time: the job ends without it. The thread is not killed, it runs to its end with
+        // its token cancelled; the token's source lives as long as it does, and so does the lock on script reloads.
+        void LeaveBehind()
+        {
+            var left = new LateWorker { title = Title, phase = stages[index].phase, task = task, cancellation = cancellation };
+            task = null;
+            worker = null;
+            cancellation = null;
+            UvtLog.Warn("[" + Title + "] \"" + left.phase + "\" did not stop within " + CancelWait.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)
+                + " s of Cancel. The job is over; the stage ends on its own, nothing of it is used, and scripts reload once it has ended.");
+            Keep(left);
+            Finish(UiJobOutcome.Cancelled, null);
+        }
+
+        static void Keep(LateWorker left)
+        {
+            EditorApplication.LockReloadAssemblies();
+            if (late.Count == 0) Subscribe(WatchLeftBehind);
+            late.Add(left);
+        }
+
+        /// <summary>One editor frame's look at the stages left behind: one that has ended gives script reloads back.</summary>
+        internal static void WatchLeftBehind()
+        {
+            for (int i = late.Count - 1; i >= 0; i--)
+            {
+                var left = late[i];
+                if (!left.task.IsCompleted) continue;
+                late.RemoveAt(i);
+                EditorApplication.UnlockReloadAssemblies();
+                left.cancellation.Dispose();
+                // Its error is read here, so it is not reported later as one nobody looked at.
+                var error = left.task.IsFaulted ? Unwrap(left.task.Exception) : null;
+                UvtLog.Info("[" + left.title + "] \"" + left.phase + "\" ended after its job was cancelled"
+                    + (error == null || error is OperationCanceledException ? "." : ": " + error.Message));
+            }
+            if (late.Count == 0) Unsubscribe(WatchLeftBehind);
         }
 
         // The stage in flight is over: the next one begins, or the job ends. An AtOnce
@@ -293,7 +376,7 @@ namespace SashaRX.UnityMeshLab
             pumping = false;
             Occupy(null);
             EditorApplication.UnlockReloadAssemblies();
-            cancellation.Dispose();
+            cancellation?.Dispose();
             try { unfinished?.Dispose(); }
             catch (Exception disposeError) { UvtLog.Error("[" + Title + "] Leaving a stage: " + disposeError); }
             if (outcome == UiJobOutcome.Done) UvProgress.End();

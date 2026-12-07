@@ -7,7 +7,7 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     /// <summary>
     /// A tab that moved to the shared interface layer stays on it: its file holds no colour
-    /// literal, no tint of its own, no numeric size, no help box and no copy of a helper
+    /// literal, no tint of its own, no numeric size, no help box, no file written in place and no copy of a helper
     /// (Documentation~/UI_GUIDELINES.md). A tab's pull request adds its files to the list.
     /// </summary>
     public class UiMigratedTabsTests
@@ -31,6 +31,7 @@ namespace SashaRX.UnityMeshLab.Tests
             (@"GUILayout\.(Min|Max)?(Width|Height)\(\s*[0-9.]", "a numeric size: UiTheme, or a named column of the tab's list"),
             (@"EditorGUILayout\.HelpBox\(", "a help box: UiStatus.Message or UiEmptyState"),
             (@"Display(Cancelable)?ProgressBar\(", "a modal progress dialog: UiJob"),
+            (@"\bFile\.(WriteAll\w+|AppendAll\w+|Create|OpenWrite)\(", "a file written in place: WholeFile writes it whole or not at all"),
             (@"\bclass\s+Ui[A-Z]\w*", "a private copy of a helper of Editor/Ui"),
         };
 

@@ -183,6 +183,22 @@ The window never freezes the editor.
   (`UiJob.BusyReason`).
 - A script reload waits for the job; a cancelled or failed job writes nothing after
   the stage it stopped in.
+- Cancel stops any job, and soon. A sliced stage stops between two steps, so a step
+  stays short. A worker stage looks at its cancel token between pieces of work
+  (`UiJobWorker.ThrowIfCancelled`, or the token handed on to what it calls), at least
+  about once a second; a native call takes the cancel as a callback or runs in
+  pieces. A worker still running `UiJob.CancelSeconds` (5 s) after the cancel is left
+  behind: the job ends as Cancelled, the window is free for the next job, the stage
+  runs to its end on its own and nothing of it is used; a script reload waits for
+  it, and the log names the stage, which is a bug to fix in that stage. A thread is
+  never stopped by force: that leaves locks taken and a file half written. A stage
+  over a library that cannot run twice at once guards it itself.
+- A file is written whole or not at all: `WholeFile` writes a temporary file beside
+  the target and swaps it in when it is complete (an FBX through `FbxExport`, which
+  does the same). Never `File.WriteAll…` on the file itself. Files, assets and the
+  scene are written in the job's last stages, on the main thread, after every
+  calculation: a cancel before them leaves everything as it was, and a worker never
+  writes a file the user keeps.
 - A call Unity only allows on the main thread and that cannot be sliced (an asset
   import, an FBX write) is an `AtOnce` stage and says so before it starts: its
   button's tooltip, and the strip while it runs.
