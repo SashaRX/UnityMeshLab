@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Changed
+- Native plugin: the constrained meshoptimizer call (`meshoptSimplifyConstrained`) also takes meshoptimizer 1.3's `Regularize` and `RegularizeLight` options, by their names in the pinned header; any other option is still refused (status 7) before meshoptimizer sees it. `meshoptConstraintVersion` answers 2, and managed code that passes the new options asks for 2 first, so an older plugin is refused with a message instead of asserting. Callers of version 1 work as before. The binaries are rebuilt by the build-native workflow.
+
 ### Fixed
 - Cleanup: every finding is an **error** (a red ✗: it breaks the model in the game, the bake or the import) or an **observation** (a yellow !: worth a look, no defect), and the group headers count the two apart ("2 errors, 3 observations"). Open edges (the rim of an open surface) and faces collapsed in UV0 alone (a palette or trim texture maps faces to one texel) are observations; non-manifold edges and faces without area in the lightmap UV stay errors.
 - Cleanup works without a LODGroup. A mesh selected alone is cleaned up as it is, and an object without one offers **Clean Up N Meshes**: every active mesh under it, collision meshes left out, all as LOD0. The mesh checks, the materials, Split / Merge, the colliders and the import settings work on it; the LOD checks of the hierarchy need a LODGroup and are left out. A merge without a LODGroup keeps the kept object's name (no `_LOD0` added).
