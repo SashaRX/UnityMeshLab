@@ -369,12 +369,36 @@ namespace SashaRX.UnityMeshLab
             public ulong high;
         }
 
+        // The 128-bit id (FileIdInfo) is NTFS's and ReFS's: exFAT and FAT drives, and some shares, refuse it with
+        // ERROR_INVALID_PARAMETER or ERROR_NOT_SUPPORTED. There the volume's serial number and the 64-bit file index
+        // stand for it, which every Windows file system gives.
         internal static FileIdentity GetIdentity(FileStream input)
         {
-            if (!GetFileInformationByHandleEx(input.SafeFileHandle, 18, out var identity, 24))
-                throw new Win32Exception(Marshal.GetLastWin32Error());
-            return identity;
+            if (GetFileInformationByHandleEx(input.SafeFileHandle, FileIdInfo, out var identity, 24)) return identity;
+            int error = Marshal.GetLastWin32Error();
+            if (error != ErrorInvalidParameter && error != ErrorNotSupported) throw new Win32Exception(error);
+            if (!GetFileInformationByHandle(input.SafeFileHandle, out var info)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            return new FileIdentity { volume = info.volumeSerialNumber, low = ((ulong)info.fileIndexHigh << 32) | info.fileIndexLow };
         }
+
+        const int FileIdInfo = 18;
+        const int ErrorNotSupported = 50;
+        const int ErrorInvalidParameter = 87;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct ByHandleFileInformation
+        {
+            public uint fileAttributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME creationTime, lastAccessTime, lastWriteTime;
+            public uint volumeSerialNumber;
+            public uint fileSizeHigh, fileSizeLow;
+            public uint numberOfLinks;
+            public uint fileIndexHigh, fileIndexLow;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out ByHandleFileInformation information);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
