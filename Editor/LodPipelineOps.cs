@@ -176,8 +176,12 @@ namespace SashaRX.UnityMeshLab
                 string key = r != null ? MeshNaming.GroupKey(r.name) : null;
                 if (mf == null || string.IsNullOrEmpty(key) || !sourceByKey.TryGetValue(key, out var source)) continue;
                 float size = CoreObjectSize(group, r);
-                var chain = chains.Find(c => c.mesh == source && c.size == size);
-                if (chain == null) chains.Add(chain = new CoreChain { mesh = source, size = size });
+                var chain = chains.Find(c => c.mesh == source && Mathf.Approximately(c.size, size));
+                if (chain == null)
+                {
+                    chain = new CoreChain { mesh = source, size = size };
+                    chains.Add(chain);
+                }
                 targets.Add((mf, chain));
             }
             if (targets.Count == 0) { error = $"LOD{lodIndex}: no renderer shares a name with a LOD0 mesh (Wall_LOD2 takes Wall_LOD0's)."; return null; }
@@ -240,7 +244,7 @@ namespace SashaRX.UnityMeshLab
             const string changed = "The LODGroup changed while the level was made: regenerate again.";
             if (group == null) throw new System.InvalidOperationException(changed);
             var lods = group.GetLODs();
-            if (lodIndex >= lods.Length || lods[lodIndex - 1].screenRelativeTransitionHeight != entryHeight)
+            if (lodIndex >= lods.Length || !Mathf.Approximately(lods[lodIndex - 1].screenRelativeTransitionHeight, entryHeight))
                 throw new System.InvalidOperationException(changed);
             var level = lods[lodIndex].renderers ?? System.Array.Empty<Renderer>();
             foreach (var (filter, _) in targets)
@@ -330,8 +334,13 @@ namespace SashaRX.UnityMeshLab
                 {
                     var (entry, mesh) = sourceMeshes[i];
                     float size = CoreObjectSize(ctx.LodGroup, entry.renderer);
-                    chains[i] = unique.Find(c => c.mesh == mesh && c.size == size);
-                    if (chains[i] == null) unique.Add(chains[i] = new CoreChain { mesh = mesh, size = size });
+                    var chain = unique.Find(c => c.mesh == mesh && Mathf.Approximately(c.size, size));
+                    if (chain == null)
+                    {
+                        chain = new CoreChain { mesh = mesh, size = size };
+                        unique.Add(chain);
+                    }
+                    chains[i] = chain;
                 }
             }
 
@@ -410,7 +419,7 @@ namespace SashaRX.UnityMeshLab
             var result = new Result();
             foreach (var chain in unique)
                 if (chain.levels == null) { result.error = "The levels were not made."; return result; }
-            foreach (var (entry, mesh) in sourceMeshes)
+            foreach (var (_, mesh) in sourceMeshes)
                 if (mesh == null)
                 { result.error = "A source mesh was destroyed while its levels were made: generate again."; return result; }
             if (ctx.LodGroup == null) { result.error = "The LODGroup was removed while its levels were made."; return result; }

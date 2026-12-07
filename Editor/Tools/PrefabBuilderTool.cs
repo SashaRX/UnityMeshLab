@@ -1000,15 +1000,12 @@ namespace SashaRX.UnityMeshLab
                     EditorStyles.miniLabel, GUILayout.Width(80));
 
                 // Per-row Regenerate button (LOD >= 1 only — LOD0 is the source).
-                if (li > 0)
-                {
-                    if (UiActions.Row("\u21BB", "Make this LOD's meshes again from LOD0 with the LOD core (Pixel error below), " +
+                if (li > 0 && UiActions.Row("\u21BB", "Make this LOD's meshes again from LOD0 with the LOD core (Pixel error below), " +
                             "in the background; the objects stay.", RegenerateButtonWidth, UiRole.Neutral, UiJob.BusyReason))
-                    {
-                        // After this GUI event: the job changes the meshes the rows show.
-                        int level = li;
-                        EditorApplication.delayCall += () => RegenerateLod(level);
-                    }
+                {
+                    // After this GUI event: the job changes the meshes the rows show.
+                    int level = li;
+                    AfterThisEvent(() => RegenerateLod(level));
                 }
 
                 // Remove LOD button
@@ -1149,6 +1146,9 @@ namespace SashaRX.UnityMeshLab
                 catch (System.Exception ex) { UvtLog.Warn("[LOD] After regenerate: " + ex.Message); }
             }
         }
+
+        // EditorApplication.delayCall is a static delegate field: set from a static method.
+        static void AfterThisEvent(EditorApplication.CallbackFunction call) => EditorApplication.delayCall += call;
 
         void RegenerateLod(int lodIndex)
         {

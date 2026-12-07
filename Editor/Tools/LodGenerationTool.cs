@@ -68,22 +68,29 @@ namespace SashaRX.UnityMeshLab
         protected override void OnActivated()
         {
             groupStale = selectionStale = true;
-            Selection.selectionChanged += MarkSelectionStale;
+            SelectionChanges(MarkSelectionStale, true);
             EditorApplication.hierarchyChanged += MarkAllStale;
         }
 
         // Leaving the tab stores the settings; a generation in flight goes on behind the next tab.
         protected override void OnDeactivating()
         {
-            Selection.selectionChanged -= MarkSelectionStale;
+            SelectionChanges(MarkSelectionStale, false);
             EditorApplication.hierarchyChanged -= MarkAllStale;
             SaveWindowPreferences();
         }
 
         protected override void OnClosing()
         {
-            Selection.selectionChanged -= MarkSelectionStale;
+            SelectionChanges(MarkSelectionStale, false);
             EditorApplication.hierarchyChanged -= MarkAllStale;
+        }
+
+        // Selection.selectionChanged is a static delegate field, not an event: set from a static method.
+        static void SelectionChanges(System.Action handler, bool on)
+        {
+            Selection.selectionChanged -= handler;
+            if (on) Selection.selectionChanged += handler;
         }
 
         // Another model: a generation for the old one stops, its report goes.
