@@ -15,7 +15,7 @@ using UnityEditor;
 
 namespace SashaRX.UnityMeshLab
 {
-    public partial class CleanupTool : IUvTool3D
+    public partial class CleanupTool : IUvTool3D, IUvToolBusy
     {
         internal enum MeshCheck
         {
@@ -303,14 +303,41 @@ namespace SashaRX.UnityMeshLab
         void StartMeshRow(MeshCheck check, bool fix)
         {
             if (ctx == null) return;
-            new UiJob((fix ? "Fix " : "Check ") + RowName(check))
-                .InSlices("Reading meshes", () => MeshRowSteps(check, fix))
-                .Then((outcome, error) =>
+            RunMeshJob(new UiJob((fix ? "Fix " : "Check ") + RowName(check))
+                .InSlices("Reading meshes", () => MeshRowSteps(check, fix)), RowName(check));
+        }
+
+        // ── The job in flight: the hub waits for it before it changes the context ──
+
+        UiJob meshJob;
+        readonly List<Action> whenIdle = new List<Action>();
+
+        public bool Busy => meshJob != null && meshJob.IsRunning;
+
+        public void WhenIdle(Action action)
+        {
+            if (Busy) whenIdle.Add(action);
+            else action();
+        }
+
+        void RunMeshJob(UiJob job, string what)
+        {
+            if (Busy) return;
+            job.Then((outcome, error) =>
+            {
+                if (error != null) UvtLog.Error($"[Cleanup] {what} stopped: {error.Message}");
+                if (meshJob == job) meshJob = null;
+                var waiting = whenIdle.ToArray();
+                whenIdle.Clear();
+                foreach (var action in waiting)
                 {
-                    if (error != null) UvtLog.Error($"[Cleanup] {RowName(check)} stopped: {error.Message}");
-                    requestRepaint?.Invoke();
-                })
-                .Start();
+                    try { action(); }
+                    catch (Exception actionError) { UvtLog.Error("[Cleanup] After the job: " + actionError); }
+                }
+                requestRepaint?.Invoke();
+            });
+            meshJob = job;
+            if (!job.Start()) meshJob = null;
         }
 
         IEnumerator<float> MeshRowSteps(MeshCheck check, bool fix)
@@ -353,11 +380,10 @@ namespace SashaRX.UnityMeshLab
                 default: Defects(check).Clear(); break;
             }
             var read = ReadMeshSteps(check);
-            while (read.MoveNext())
-            {
-                if (meshReport != report) yield break;   // another scan or context took over
+            // The report is checked before each mesh is read: another scan or context took over.
+            while (meshReport == report && read.MoveNext())
                 yield return read.Current;
-            }
+            if (meshReport != report) yield break;
             report.states[(int)check] = CheckState.Checked;
         }
 

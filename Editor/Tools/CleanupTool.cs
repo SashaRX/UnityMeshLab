@@ -1572,14 +1572,7 @@ namespace SashaRX.UnityMeshLab
         // The Scan Mesh button's run: the meshes read one a frame, never a frozen editor.
         void StartScanMesh()
         {
-            new UiJob("Scan Mesh")
-                .InSlices("Reading meshes", ScanMeshSteps)
-                .Then((outcome, error) =>
-                {
-                    if (error != null) UvtLog.Error($"[Cleanup] Scan Mesh stopped: {error.Message}");
-                    requestRepaint?.Invoke();
-                })
-                .Start();
+            RunMeshJob(new UiJob("Scan Mesh").InSlices("Reading meshes", ScanMeshSteps), "Scan Mesh");
         }
 
         // Every row read, a mesh a step; the rows stay not checked until the last mesh is read.
@@ -1588,11 +1581,9 @@ namespace SashaRX.UnityMeshLab
             var report = meshReport = new MeshReport();
             CollectMeshStats();
             var read = ReadMeshSteps(null);
-            while (read.MoveNext())
-            {
-                if (meshReport != report) yield break;
+            while (meshReport == report && read.MoveNext())
                 yield return read.Current;
-            }
+            if (meshReport != report) yield break;
             for (int i = 0; i < MeshCheckCount; i++)
                 meshReport.states[i] = CheckState.Checked;
             RebuildShownShapes();
