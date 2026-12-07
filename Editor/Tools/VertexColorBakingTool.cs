@@ -934,9 +934,16 @@ namespace SashaRX.UnityMeshLab
         void UseVariant(GameObject prefab)
         {
             if (variantOffer == null || prefab == null) return;
+            // The shown model gives back its preview and working meshes first: a mesh swapped in for a preview
+            // would otherwise stay on the instances as an override of the variant.
+            RestorePreview();
+            ctx?.RefreshShown();
             int swapped = VariantExportPipeline.UseVariant(variantOffer.instances, prefab);
             UvtLog.Info($"[Vertex Colors] {swapped} instance(s) of '{variantOffer.sourceName}' now use '{prefab.name}'.");
             variantOffer = null;
+            // The instances show the variant FBX's meshes now: the model is read again, with them and that FBX.
+            ctx?.RefreshShown();
+            OnRefresh();
             Repaint();
         }
 
