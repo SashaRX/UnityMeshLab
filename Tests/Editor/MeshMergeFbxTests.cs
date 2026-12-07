@@ -281,6 +281,54 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TwoNodesOfOneMeshMergedIntoDifferentNodesEachGoToTheirOwn()
+        {
+            // A and C kept; B and D, one mesh between them, merged into A and C.
+            string path = folder + "/shared.fbx";
+            using (var manager = FbxManager.Create())
+            {
+                var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
+                manager.SetIOSettings(io);
+                var scene = FbxScene.Create(manager, "Shared");
+                FbxMesh Quad(string name) => FbxStructureEdit.CreateMesh(scene, name, new FbxMeshData
+                {
+                    controlPoints = new double[] { 0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0 },
+                    polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 },
+                });
+                var shared = Quad("BD");
+                foreach (var (name, mesh, x) in new[] { ("A", Quad("A"), 0.0), ("B", shared, 20.0), ("C", Quad("C"), 100.0), ("D", shared, 120.0) })
+                {
+                    var node = FbxNode.Create(scene, name);
+                    node.LclTranslation.Set(new FbxDouble3(x, 0, 0));
+                    node.SetNodeAttribute(mesh);
+                    scene.GetRootNode().AddChild(node);
+                }
+                using var exporter = FbxExporter.Create(manager, "Write");
+                int format = manager.GetIOPluginRegistry().FindWriterIDByDescription("FBX binary (*.fbx)");
+                Assert.IsTrue(exporter.Initialize(Path.GetFullPath(path), format, io) && exporter.Export(scene));
+            }
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            string MeshOf(string node) => model.transform.Find(node).GetComponent<MeshFilter>().sharedMesh.name;
+            MeshMergeRecords.Part Of(string node) => new MeshMergeRecords.Part { meshName = MeshOf(node), nodeName = node };
+            Assert.AreEqual(MeshOf("B"), MeshOf("D"), "one mesh");
+            foreach (var (name, keep) in new[] { ("AB", "A,B"), ("AD", "A,D") })
+            {
+                var go = (GameObject)PrefabUtility.InstantiatePrefab(model);
+                PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+                foreach (Transform child in go.transform.Cast<Transform>().ToList())
+                    if (!keep.Split(',').Contains(child.name)) UnityEngine.Object.DestroyImmediate(child.gameObject);
+                PrefabUtility.SaveAsPrefabAsset(go, folder + "/" + name + ".prefab");
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+
+            var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[] { (Of("B"), Of("A")), (Of("D"), Of("C")) });
+
+            Assert.That(consumers.Refusals, Has.None.Contains("AB.prefab"), "B goes to A, which the prefab holds where the model has it");
+            Assert.That(consumers.Refusals, Has.Some.Contains("'D' in '" + folder + "/AD.prefab'"), "D goes to C, which the prefab does not hold");
+        }
+
+        [Test]
         public void AnObjectAwayFromWhereTheKeptNodePutsItRefusesTheSave()
         {
             var (path, _, _) = Scene(false);

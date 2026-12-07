@@ -121,11 +121,16 @@ namespace SashaRX.UnityMeshLab
         readonly Dictionary<string, Role> roles = new Dictionary<string, Role>(StringComparer.Ordinal);
         // A split mesh → the splits of it, one per node taken apart (nodes sharing a mesh).
         readonly Dictionary<string, List<int>> splitsOf = new Dictionary<string, List<int>>(StringComparer.Ordinal);
-        // A merged-away mesh → the kept mesh that takes its faces in, and where the kept node puts
-        // the merged-away node in the model (its matrix in the kept node's space; null when the
-        // model does not tell).
-        readonly Dictionary<string, string> keptOf = new Dictionary<string, string>(StringComparer.Ordinal);
-        readonly Dictionary<string, Matrix4x4?> placeOf = new Dictionary<string, Matrix4x4?>(StringComparer.Ordinal);
+        // A merged-away mesh → for each node of it that leaves, the kept mesh that takes its faces
+        // in and where the kept node puts that node in the model (its matrix in the kept node's
+        // space; null when the model does not tell). Nodes sharing a mesh can go to different merges.
+        readonly Dictionary<string, List<TakenBy>> takenBy = new Dictionary<string, List<TakenBy>>(StringComparer.Ordinal);
+
+        sealed class TakenBy
+        {
+            public string node, kept;
+            public Matrix4x4? place;
+        }
         // A mesh that stays in the file (another node shows it too) → the nodes that leave it: only
         // an object of one of those names is the split or merged-away one.
         readonly Dictionary<string, HashSet<string>> onlyNodes = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -160,9 +165,13 @@ namespace SashaRX.UnityMeshLab
                 var leaving = pairs.Where(p => p.absorbed.meshName == absorbed.meshName).Select(p => p.absorbed.nodeName).ToList();
                 if (Stays(absorbed.meshName, leaving)) onlyNodes[absorbed.meshName] = new HashSet<string>(leaving, StringComparer.Ordinal);
                 roles[absorbed.meshName] = Role.Absorbed;
-                keptOf[absorbed.meshName] = kept.meshName;
                 var (from, to) = (NodeOf(absorbed), NodeOf(kept));
-                placeOf[absorbed.meshName] = from != null && to != null ? to.worldToLocalMatrix * from.localToWorldMatrix : (Matrix4x4?)null;
+                if (!takenBy.TryGetValue(absorbed.meshName, out var by)) takenBy[absorbed.meshName] = by = new List<TakenBy>();
+                by.Add(new TakenBy
+                {
+                    node = absorbed.nodeName, kept = kept.meshName,
+                    place = from != null && to != null ? to.worldToLocalMatrix * from.localToWorldMatrix : (Matrix4x4?)null,
+                });
             }
             for (int i = 0; i < splits.Count; i++)
             {
@@ -224,7 +233,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 }
                 if (role == Role.Absorbed && !TakenIn(filter, shownKept))
-                    refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows '{keptOf[filter.sharedMesh.name]}', the node that takes its faces in, where the model has it");
+                    refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows {KeptNames(filter)}, the node that takes its faces in, where the model has it");
                 root.uses.Add(new Use { path = PathOf(transform, filter), role = role, split = SplitOf(filter, filter.sharedMesh, role), mesh = filter.sharedMesh.name });
             }
             foreach (var collider in gameObject.GetComponentsInChildren<MeshCollider>(true))
@@ -320,13 +329,21 @@ namespace SashaRX.UnityMeshLab
 
         // An object of the kept mesh shows the merged-away object's faces where they are: it stands
         // to it as the kept node stands to the merged-away node in the model.
+        // An object of a leaving node's name goes to that node's merge; one renamed since, to any
+        // merge of its mesh.
         bool TakenIn(MeshFilter absorbed, List<MeshFilter> shownKept)
+            => MergesOf(absorbed).Exists(by => shownKept.Exists(kept => kept.sharedMesh.name == by.kept
+                && (by.place == null || Close(kept.transform.worldToLocalMatrix * absorbed.transform.localToWorldMatrix, by.place.Value))));
+
+        List<TakenBy> MergesOf(MeshFilter absorbed)
         {
-            string mesh = absorbed.sharedMesh.name;
-            var place = placeOf.TryGetValue(mesh, out var p) ? p : null;
-            return shownKept.Exists(kept => kept.sharedMesh.name == keptOf[mesh]
-                && (place == null || Close(kept.transform.worldToLocalMatrix * absorbed.transform.localToWorldMatrix, place.Value)));
+            var all = takenBy.TryGetValue(absorbed.sharedMesh.name, out var by) ? by : new List<TakenBy>();
+            var named = all.FindAll(b => b.node == absorbed.name);
+            return named.Count > 0 ? named : all;
         }
+
+        string KeptNames(MeshFilter absorbed)
+            => string.Join(" or ", MergesOf(absorbed).Select(b => "'" + b.kept + "'").Distinct());
 
         static bool Close(Matrix4x4 a, Matrix4x4 b)
         {
