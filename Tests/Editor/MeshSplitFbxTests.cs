@@ -148,6 +148,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Renderer(instance, "Crate_Wood").enabled = false;
             metalPart.transform.localPosition += new Vector3(0, 2, 0);
             metalPart.layer = 2;
+            metalPart.GetComponent<MeshRenderer>().probeAnchor = metalPart.transform;
             GameObjectUtility.SetStaticEditorFlags(metalPart, StaticEditorFlags.BatchingStatic);
             var placed = metalPart.transform.position;
 
@@ -191,6 +192,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(Vector3.Distance(placed, metal.transform.position), Is.LessThan(1e-4f), "a part moved before the save leaves its node where it was put");
             Assert.AreEqual(2, metal.gameObject.layer, "the part's layer goes to the node, its collider with it");
             Assert.AreEqual(StaticEditorFlags.BatchingStatic, GameObjectUtility.GetStaticEditorFlags(metal.gameObject), "so do its static flags");
+            Assert.AreSame(metal.transform, metal.probeAnchor, "a part anchored to itself leaves its node anchored to itself");
         }
 
         [Test]

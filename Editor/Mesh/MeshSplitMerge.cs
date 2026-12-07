@@ -541,6 +541,8 @@ namespace SashaRX.UnityMeshLab
                 added.AddRange(child.GetComponentsInChildren<Component>(true).Where(c => c != null));
             }
             foreach (var component in added) Remap(component, map, undoLabel);
+            // The settings copied onto the node's renderer may point at the part (its own probe anchor).
+            Remap(imported, map, undoLabel);
             KeepObjectSettings(part.gameObject, imported.gameObject, undoLabel);
             KeepHidden(part, imported, undoLabel);
         }
