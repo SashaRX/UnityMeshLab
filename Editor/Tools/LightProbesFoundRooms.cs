@@ -26,16 +26,42 @@ namespace SashaRX.UnityMeshLab
 
         List<ProbeFoundRoom> FoundRooms => foundRoomsOf == result ? foundRooms : null;
 
-        void DrawFoundRooms()
+        const string FindAutomaticallyHelp = "Classify the whole scene with no zone prefix and no areas: its open space is read first, with no room "
+            + "named (where the player walks, what has a ceiling and walls), then its places are split into rooms at thin walls, doorways and "
+            + "storeys. The tab's areas, streets and scope do not limit it. Save as Rooms Area keeps them in the list above";
+        const string SaveFoundHelp = "Keep the found rooms as one Rooms area, a box per room: the open space puts no probe in them. Saved again, the "
+            + "area of that name is replaced";
+        const string FoundAreaName = "Found rooms";
+
+        // Open Space first when there is no result of it, the rooms found as soon as it ends (SetRunOutcome).
+        bool findRoomsWhenDone;
+
+        string FindBlockedBy => run != null ? "A calculation is running: the rooms are found when it ends." : JobBlockedBy;
+
+        // The Areas step's classification: the rooms found in the geometry, whatever is or is not calculated yet.
+        void DrawAutomaticAreas() => DrawFoundRooms(true);
+
+        void DrawFoundRooms() => DrawFoundRooms(false);
+
+        void DrawFoundRooms(bool automatic)
         {
             var rooms = FoundRooms;
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (UiActions.Button(rooms == null ? "Find Rooms" : "Find Again", FoundRoomsHelp, UiRole.Check, JobBlockedBy, GUILayout.ExpandWidth(false)))
+                if (automatic)
+                {
+                    if (UiActions.Button(rooms == null ? "Find Rooms Automatically" : "Find Again", FindAutomaticallyHelp, UiRole.Check, FindBlockedBy,
+                            GUILayout.ExpandWidth(false)))
+                        Later(FindRoomsAutomatically);
+                }
+                else if (UiActions.Button(rooms == null ? "Find Rooms" : "Find Again", FoundRoomsHelp, UiRole.Check, JobBlockedBy, GUILayout.ExpandWidth(false)))
                     Later(FindRooms);
                 if (rooms != null && rooms.Count > 0
-                    && UiActions.Button("Calculate These Rooms", CalculateFoundHelp, UiRole.Neutral, JobBlockedBy, GUILayout.ExpandWidth(false)))
+                    && UiActions.Button("Calculate These Rooms", CalculateFoundHelp, UiRole.Neutral, FindBlockedBy, GUILayout.ExpandWidth(false)))
                     Later(StartFoundRoomsRun);
+                if (automatic && rooms != null && rooms.Count > 0
+                    && UiActions.Button("Save as Rooms Area", SaveFoundHelp, UiRole.Apply, null, GUILayout.ExpandWidth(false)))
+                    Later(SaveFoundRoomsArea);
                 GUILayout.FlexibleSpace();
                 if (rooms != null && UiActions.Chip(ref showFoundRooms, "Show", "Draw the rooms' boxes in the Scene view"))
                     SceneView.RepaintAll();
@@ -70,9 +96,63 @@ namespace SashaRX.UnityMeshLab
         {
             foundRooms = null;
             foundRoomsOf = null;
+            classifiedResult = null;
         }
 
         static string FoundRoomName(int index) => $"Found room {index + 1}";
+
+        // The result whose open space was read with no rooms named: its found rooms are calculated by the same rules.
+        ProbeRunResult classifiedResult;
+
+        bool FoundRoomsClassified => result != null && classifiedResult == result;
+
+        // A run of its own over the whole scene with no rooms named, whatever areas, streets or scope the tab holds (an Open
+        // Space result of the tab's own scope leaves out the rooms it names); its rooms found as soon as it ends.
+        void FindRoomsAutomatically()
+        {
+            if (FoundRoomsClassified && result?.Outdoor?.Surface != null)
+            {
+                FindRooms();
+                return;
+            }
+            findRoomsWhenDone = true;
+            StartClassifyRun();
+            if (run == null)
+                findRoomsWhenDone = false;
+        }
+
+        // An Open Space run started by Find Rooms Automatically has ended: the rooms are found in its result, and the tab stays on
+        // the Areas step.
+        void FoundRoomsAfterRun()
+        {
+            if (!findRoomsWhenDone)
+                return;
+            findRoomsWhenDone = false;
+            if (result?.Outdoor?.Surface == null)
+                return;
+            classifiedResult = result;
+            state.step = (int)Step.Areas;
+            Later(FindRooms);
+        }
+
+        // The found rooms as one Rooms area, a box per room, replacing the area saved before under that name.
+        void SaveFoundRoomsArea()
+        {
+            var rooms = FoundRooms;
+            if (rooms == null || rooms.Count == 0)
+                return;
+            var set = Areas();
+            set.areas.RemoveAll(area => area.kind == ProbeAreaKind.Rooms && area.name == FoundAreaName);
+            set.areas.Add(new ProbeArea
+            {
+                kind = ProbeAreaKind.Rooms,
+                name = FoundAreaName,
+                boxes = rooms.Select(room => new ProbeAreaBox { center = room.Box.center, size = room.Box.size }).ToList(),
+            });
+            ChooseArea(set.areas.Count - 1);
+            AreasChanged();
+            SetStatus($"{MeshValidation.Plural(rooms.Count, "room", "rooms")} kept as the area \"{FoundAreaName}\".", false);
+        }
 
         // The finder over the result's places, on a worker: the places are copied out of the surface first.
         void FindRooms()
@@ -118,7 +198,8 @@ namespace SashaRX.UnityMeshLab
             var boxes = new Dictionary<string, Bounds>();
             for (int i = 0; i < rooms.Count; i++)
                 boxes[FoundRoomName(i)] = rooms[i].Box;
-            StartBoxRoomsRun(boxes);
+            // Rooms found with no rooms named are calculated the same way: the scene's named rooms do not keep their geometry.
+            StartBoxRoomsRun(boxes, FoundRoomsClassified ? ProjectRules.WithoutRooms() : null);
         }
 
         void DrawFoundRoomsScene()
