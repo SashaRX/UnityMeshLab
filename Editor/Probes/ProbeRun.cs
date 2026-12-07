@@ -357,18 +357,19 @@ namespace SashaRX.UnityMeshLab
             cancellation = null;
             if (_disposed)
                 return false;
-            bool waiting = Waiting;
+            // The workers in flight, taken before the cancel lets them end: the task handed out is never null.
+            var running = Finished ? null : InFlight();
             _disposed = true;
             _cancel.Cancel();
             if (!Finished)
                 Cancelled = true;
             Finish();
-            if (!waiting)
+            if (running == null)
             {
                 _cancel.Dispose();
                 return false;
             }
-            work = InFlight();
+            work = running;
             cancellation = _cancel;
             return true;
         }
