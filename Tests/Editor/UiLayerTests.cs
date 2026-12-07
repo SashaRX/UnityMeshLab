@@ -504,6 +504,45 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACheckRowSaysWhatItsLastRunFound()
+        {
+            var row = new UiCheck { Name = "Colliders", Level = UiState.Error, Status = "2 objects", Found = 2, Fixable = true };
+            Assert.AreEqual(UiState.NotRun, UiCheckRow.State(row));
+            Assert.AreEqual(UiCheckRow.NotCheckedWords, UiCheckRow.StatusText(row), "Not checked: no finding counts yet");
+
+            row.Run = UiCheckRun.Checked;
+            Assert.AreEqual(UiState.Error, UiCheckRow.State(row));
+            Assert.AreEqual("2 objects", UiCheckRow.StatusText(row));
+
+            row.Run = UiCheckRun.Stale;
+            Assert.AreEqual(UiState.Stale, UiCheckRow.State(row));
+            Assert.AreEqual("2 objects" + UiCheckRow.StaleWords, UiCheckRow.StatusText(row));
+
+            row.Run = UiCheckRun.Checked;
+            row.Found = 0;
+            Assert.AreEqual(UiState.Ok, UiCheckRow.State(row));
+            Assert.AreEqual(UiCheckRow.OkWords, UiCheckRow.StatusText(row), "Nothing found is OK, whatever the words of a finding");
+
+            row.Found = 3;
+            row.Status = null;
+            Assert.AreEqual("3", UiCheckRow.StatusText(row), "No words: the count");
+        }
+
+        [Test]
+        public void AGroupOfCheckRowsCountsItsRowsByLevel()
+        {
+            var error = new UiCheck { Run = UiCheckRun.Checked, Found = 4, Level = UiState.Error };
+            var observation = new UiCheck { Run = UiCheckRun.Checked, Found = 1, Level = UiState.Warning };
+            var ok = new UiCheck { Run = UiCheckRun.Checked };
+            var notChecked = new UiCheck { Found = 9, Level = UiState.Error };
+            Assert.AreEqual(UiCheckRow.NotCheckedWords, UiCheckRow.Summary(notChecked));
+            Assert.AreEqual(UiCheckRow.OkWords, UiCheckRow.Summary(ok, notChecked));
+            Assert.AreEqual("1 error, 1 observation", UiCheckRow.Summary(error, observation, ok, notChecked));
+            Assert.AreEqual("2 errors", UiCheckRow.Counted(2, 0));
+            Assert.AreEqual("3 observations", UiCheckRow.Counted(0, 3));
+        }
+
+        [Test]
         public void WhatAListIsOrderedByIsKeptWithATabsPreferences()
         {
             var kept = JsonUtility.FromJson<SortHolder>(JsonUtility.ToJson(new SortHolder { sort = new UiSort { by = "Tris", descending = true } }));
