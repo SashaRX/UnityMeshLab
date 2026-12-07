@@ -465,7 +465,9 @@ namespace SashaRX.UnityMeshLab
                         ctx.XatlasRotateCharts, ctx.XatlasRotateChartsToAxis, ctx.InternalOversample, ctx.XatlasMaxChartSize,
                         ctx.XatlasBilinear, ctx.XatlasBlockAlign, ctx.XatlasBlockSize, ctx.PostPackDensityCorrection,
                         ctx.XatlasTexelsPerUnit.ToString(c));
-                case 5: return ctx.LodsShareLod0Lightmap + "|" + ctx.SourceLodIndex + "|" + StageSettings(4);
+                case 5:
+                    return string.Join("|", ctx.LodsShareLod0Lightmap, ctx.SourceLodIndex,
+                        TransferBoundaryToleranceTexels.ToString(c), StageSettings(4));
             }
             return null;
         }
