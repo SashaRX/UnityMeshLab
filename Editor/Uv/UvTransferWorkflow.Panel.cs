@@ -172,7 +172,9 @@ namespace SashaRX.UnityMeshLab
             var root = ctx.StandaloneRoot;
             int count = ctx.MeshEntries.Count;
             var first = ctx.MeshEntries[0].renderer;
-            string model = root ? "'" + root.name + "'" : first ? "'" + first.name + "'" : "This mesh";
+            string model = "This mesh";
+            if (root) model = "'" + root.name + "'";
+            else if (first) model = "'" + first.name + "'";
             UiSection.Draw("Without LODGroup", () =>
             {
                 bool takes = ctx.StandaloneTakesUv2;
@@ -203,7 +205,7 @@ namespace SashaRX.UnityMeshLab
                 else if (!root && selected != null)
                 {
                     // One mesh shown: offer the model it belongs to, the selection's or its parent's meshes.
-                    var model = meshes > 1 ? selected : selected.transform.parent ? selected.transform.parent.gameObject : null;
+                    var model = meshes > 1 ? selected : ParentOf(selected);
                     int modelMeshes = model == selected ? meshes : SetupStandaloneParentMeshCount(model);
                     if (modelMeshes > 1 && UiActions.Button("All " + modelMeshes + " Meshes Under '" + model.name + "'",
                             TakeWithoutLodGroupTooltip(model), blockedBy: PipelineBusy))
@@ -215,6 +217,8 @@ namespace SashaRX.UnityMeshLab
                     if (e.renderer != null && e.originalMesh != null) DrawSetupMeshRow(e);
             });
         }
+
+        static GameObject ParentOf(GameObject go) => go.transform.parent ? go.transform.parent.gameObject : null;
 
         static string MeshCount(int meshes) => meshes + " mesh" + (meshes == 1 ? "" : "es");
 
@@ -506,8 +510,9 @@ namespace SashaRX.UnityMeshLab
             }
             if (!hasTargets)
                 UiStatus.Line(UiState.Skipped, "No target LOD included: Transfer skips", "Include a mesh of another LOD in the LOD lists above.");
-            string blocked = PipelineBusy ?? (!hasTargets ? "No target LOD is included."
-                : !HasTransferSource() ? "Run Repack on the source LOD first, or give it a UV2 of its own." : null);
+            string blocked = PipelineBusy;
+            if (blocked == null && !hasTargets) blocked = "No target LOD is included.";
+            else if (blocked == null && !HasTransferSource()) blocked = "Run Repack on the source LOD first, or give it a UV2 of its own.";
             if (UiStageRow.Action("Transfer only", "Re-run Transfer against the source UV2: the repacked atlas, else the source LOD's own UV2.",
                     Stage(5), blocked))
                 RunStage(5, ExecTransferAllAsync, "Run Transfer only");
@@ -756,7 +761,9 @@ namespace SashaRX.UnityMeshLab
         {
             int done = ee.Count(e => e.transferredMesh != null);
             var totals = GetTransferTotals(ee);
-            string summary = done == ee.Count ? "done" : done == 0 ? "not run" : done + " of " + ee.Count;
+            string summary = done + " of " + ee.Count;
+            if (done == ee.Count) summary = "done";
+            else if (done == 0) summary = "not run";
             summary += ", " + MeshCount(ee.Count);
             if (totals.vertices > 0) summary += ", " + (totals.transferred * 100f / totals.vertices).ToString("F0", CultureInfo.InvariantCulture) + "% verts";
             if (!UiSection.Fold(Fold + "Target" + li, "LOD" + li, false, summary)) return;
