@@ -88,6 +88,9 @@ namespace SashaRX.UnityMeshLab
             outcome.refusal ??= OpenWorkRefusal(modelPath);
             if (!outcome.Done || plan.changed.Count == 0) return outcome;
 
+            // The rebind rewrites the saved files and reimports them: an asset's unsaved edits go
+            // to its file first, or the reimport would drop them (scenes and Prefab Mode are refused above).
+            AssetDatabase.SaveAssets();
             var oldIds = ObjectIds(plan);
             var newPaths = plan.nodes.ToDictionary(n => n.transform, n => n.newPath);
             var oldMeshes = NodeMeshes(plan.model, t => newPaths[t]);
