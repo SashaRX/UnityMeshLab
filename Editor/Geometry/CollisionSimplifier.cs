@@ -75,9 +75,16 @@ namespace SashaRX.UnityMeshLab
             if (code != 0) { result.error = $"meshoptimizer refused the mesh (code {code})"; return result; }
             Compact(welded, regions.weldedOf, output, (int)outCount, out var positionsOut, out var indicesOut);
             // meshoptimizer fans a flat area from whatever vertices it kept: rebuild those areas.
-            var flat = FlatSettings(error, outError, Diagonal(welded), settings.featureAngle);
-            CollisionPlanarRegions.Rebuild(positionsOut, indicesOut, flat,
-                out result.positions, out result.indices, out result.flat);
+            // With no error left over the cleanup is skipped: it may move the surface only within that budget.
+            var flat = FlatSettings(error, outError, settings.featureAngle);
+            if (flat.planeTolerance > 0)
+                CollisionPlanarRegions.Rebuild(positionsOut, indicesOut, flat,
+                    out result.positions, out result.indices, out result.flat);
+            else
+            {
+                result.positions = positionsOut;
+                result.indices = indicesOut;
+            }
             if (result.indices.Length == 0) { result.error = "Simplification removed all triangles; lower Max Error"; return result; }
             result.resultError = FinalError(outError, flat, result.flat);
             result.ok = true;
@@ -89,12 +96,13 @@ namespace SashaRX.UnityMeshLab
         /// simplification is never merged away) and near one plane are one flat area. The distance to the
         /// plane is a quarter of the error at most, and no more than a third of what meshoptimizer left of it,
         /// so the cleanup's bound (three times the distance, see <see cref="FinalError"/>) keeps the whole within the error.
+        /// No error left over gives no tolerance, and the cleanup is skipped.
         /// </summary>
-        internal static CollisionPlanarRegions.Settings FlatSettings(float error, float simplifyError, float diagonal, float featureAngle)
+        internal static CollisionPlanarRegions.Settings FlatSettings(float error, float simplifyError, float featureAngle)
         {
             float left = Mathf.Max(0, error - simplifyError) / 3f;
             return new CollisionPlanarRegions.Settings { angle = Mathf.Min(CollisionPlanarRegions.DefaultAngle, featureAngle),
-                planeTolerance = Mathf.Max(Mathf.Min(error * .25f, left), diagonal * 1e-6f) };
+                planeTolerance = Mathf.Max(0, Mathf.Min(error * .25f, left)) };
         }
 
         /// <summary>
