@@ -50,6 +50,7 @@ namespace SashaRX.UnityMeshLab
                 bool changed = edit(contents, go => go != null && map.TryGetValue(go, out var mapped) ? mapped : null);
                 if (changed)
                 {
+                    RecordInstanceChanges(contents);
                     PrefabUtility.SaveAsPrefabAsset(contents, target.AssetPath, out bool saved);
                     if (!saved) throw new InvalidOperationException($"{undoLabel}: '{target.AssetPath}' could not be saved.");
                     UvtLog.Info($"{undoLabel}: saved in {target.Kind.ToLowerInvariant()} '{target.AssetPath}'.");
@@ -90,6 +91,23 @@ namespace SashaRX.UnityMeshLab
             contentsOf[asset.gameObject] = contents.gameObject;
             int n = Mathf.Min(asset.childCount, contents.childCount);
             for (int i = 0; i < n; i++) Pair(asset.GetChild(i), contents.GetChild(i), contentsOf);
+        }
+
+        /// <summary>
+        /// A variant's contents (and a prefab's nested prefabs) are instances of their bases: a value set there
+        /// without a recorded modification may not stay an override when the asset is saved. Record every object
+        /// and component that belongs to an instance, so what the edit changed is kept.
+        /// </summary>
+        static void RecordInstanceChanges(GameObject contents)
+        {
+            foreach (var t in contents.GetComponentsInChildren<Transform>(true))
+            {
+                if (!PrefabUtility.IsPartOfPrefabInstance(t.gameObject)) continue;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(t.gameObject);
+                foreach (var component in t.GetComponents<Component>())
+                    if (component != null && PrefabUtility.IsPartOfPrefabInstance(component))
+                        PrefabUtility.RecordPrefabInstancePropertyModifications(component);
+            }
         }
 
         /// <summary>Destroys <paramref name="target"/>: with Undo in a scene, at once in a prefab's loaded contents (they are not in Undo's history).</summary>

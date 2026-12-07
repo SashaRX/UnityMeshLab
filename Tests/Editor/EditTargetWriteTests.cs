@@ -221,6 +221,46 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void LodGroupThatMatchesItsNamesIsLeft()
+        {
+            var root = new GameObject("Lods", typeof(LODGroup));
+            try
+            {
+                var lod0 = GameObject.CreatePrimitive(PrimitiveType.Cube); lod0.name = "Body_LOD0"; lod0.transform.SetParent(root.transform, false);
+                var lod1 = GameObject.CreatePrimitive(PrimitiveType.Cube); lod1.name = "Body_LOD1"; lod1.transform.SetParent(root.transform, false);
+                var lodGroup = root.GetComponent<LODGroup>();
+                lodGroup.SetLODs(new[]
+                {
+                    new LOD(.7f, new Renderer[] { lod0.GetComponent<MeshRenderer>() }),
+                    new LOD(.1f, new Renderer[] { lod1.GetComponent<MeshRenderer>() }),
+                });
+                Assert.IsTrue(CleanupTool.LodsMatchNames(lodGroup), "Its own levels match: Fix Scene keeps its transitions.");
+
+                lod1.name = "Body_LOD2";
+                Assert.IsFalse(CleanupTool.LodsMatchNames(lodGroup));
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void VariantLevelKeepsARenameOfAnInheritedObject()
+        {
+            var chain = EditTargetChain.Resolve(instance);
+            var body = instance.transform.Find("Body").gameObject;
+
+            EditTargetWrite.Run(chain.NearestPrefab, instance, "Test", (root, map) =>
+            {
+                var go = map(body);
+                go.name = "Body_LOD0";
+                return true;
+            });
+
+            AssetDatabase.ImportAsset(Folder + "/Barrier_Red.prefab", ImportAssetOptions.ForceUpdate);
+            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(Folder + "/Barrier_Red.prefab").transform.Find("Body_LOD0"),
+                "The variant keeps the rename as its override, set without Undo or a record by the edit.");
+        }
+
+        [Test]
         public void EditThatChangesNothingDoesNotSave()
         {
             var chain = EditTargetChain.Resolve(instance);

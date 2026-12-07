@@ -1220,6 +1220,25 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>Whether <paramref name="lodGroup"/> holds, level by level, the renderers its children's _LOD{n} names give it.</summary>
+        internal static bool LodsMatchNames(LODGroup lodGroup)
+        {
+            if (lodGroup == null) return true;
+            var byName = LodHierarchy.CollectByName(lodGroup.transform, false);
+            var lods = lodGroup.GetLODs();
+            int levels = byName.Count == 0 ? 0 : byName.Keys.Max() + 1;
+            int used = lods.Length;
+            while (used > 0 && (lods[used - 1].renderers == null || lods[used - 1].renderers.All(r => r == null))) used--;
+            if (levels != used) return false;
+            for (int i = 0; i < levels; i++)
+            {
+                var expected = byName.TryGetValue(i, out var list) ? new HashSet<Renderer>(list) : new HashSet<Renderer>();
+                var actual = new HashSet<Renderer>((lods[i].renderers ?? Array.Empty<Renderer>()).Where(r => r != null));
+                if (!expected.SetEquals(actual)) return false;
+            }
+            return true;
+        }
+
         /// <summary>Whether <paramref name="lodGroup"/> shows a renderer on <paramref name="go"/> or under it.</summary>
         internal static bool UsedBy(LODGroup lodGroup, GameObject go)
         {
@@ -1346,8 +1365,10 @@ namespace SashaRX.UnityMeshLab
             }
 
             // Sixth pass: rebuild LODGroup (after hierarchy is finalized)
-            bool needsRebuild = sceneIssues.Any(i => i.kind == SceneIssue.Kind.LodGroupMismatch) ||
-                                movedRoots.Count > 0;
+            // The scan compared the instance's LODGroup with the instance's names; the level written to may
+            // already match its own (the instance renamed or overrode it): its authored transitions stay then.
+            bool needsRebuild = movedRoots.Count > 0 ||
+                                sceneIssues.Any(i => i.kind == SceneIssue.Kind.LodGroupMismatch) && !LodsMatchNames(lodGroup);
             if (needsRebuild && lodGroup != null)
             {
                 RebuildLodGroupFromHierarchy(lodGroup);
