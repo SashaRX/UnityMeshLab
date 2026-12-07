@@ -3,21 +3,24 @@
 // prefab assets that use the model (an instance of it, a variant, an unpacked copy saved as a
 // prefab), kept bound after the save.
 //
-// Scan, before the write: every MeshFilter showing a mesh that leaves the file (a split node's,
-// a merged-away node's), and every LODGroup holding such a renderer or one of a merge's kept
-// mesh, with its slots as object paths. Refused: an object showing a merged-away node's mesh
-// where nothing in its scene or prefab shows the node that took the faces in (they would be
+// Scan, before the write: every MeshFilter and MeshCollider using a mesh that leaves the file (a
+// split node's, a merged-away node's), and every LODGroup holding such a renderer or one of a
+// merge's kept mesh, with its slots as object paths. A component that shows the mesh because its
+// prefab does (an instance of the model, of a prefab made from it) follows that prefab, which the
+// import or this scan's own prefab pass updates. Refused: an object showing a merged-away node's
+// mesh where nothing in its scene or prefab shows the node that took its faces in (they would be
 // gone there), and a MeshCollider on a merged-away node's mesh (its collision would be lost).
 //
-// Apply, after the write and its import: an object of an instance of the model needs nothing
-// (the import gives it the file's new nodes); any other object that showed a split node's mesh
-// becomes the container of the parts, one child per part with the file's mesh, the material
-// it showed on that submesh and its renderer settings and static flags (a MeshCollider follows
-// onto each part); one that showed a merged-away mesh loses its renderer and filter (the kept
-// object shows those faces), and goes when nothing else is on it. Each LODGroup takes the parts
-// where the split renderer was and drops the merged-away ones, and its bounds are calculated
-// again. A scene object changes with Undo; a prefab asset is saved, a base before the prefabs
-// built on it.
+// Apply, after the write and its import, prefab assets first (a base before the prefabs built on
+// it) so the scenes' instances see them updated: an object that showed a split node's mesh becomes
+// the container of the parts, one child per part with the file's mesh, the material it showed on
+// that submesh and its renderer settings and static flags; one that showed a merged-away mesh
+// loses its renderer and filter (the kept object shows those faces), and goes when nothing else is
+// on it. A MeshCollider of a split node's mesh moves onto the parts that took its place (made here,
+// or the model's nodes the import put under or beside it), else onto new children of the parts'
+// names holding only a collider. Each LODGroup takes the parts where the split renderer was and
+// drops the merged-away ones, and its bounds are calculated again. A scene object changes with
+// Undo; a prefab asset is saved.
 
 using System;
 using System.Collections.Generic;
@@ -45,7 +48,25 @@ namespace SashaRX.UnityMeshLab
             public string path;
             public Role role;
             public int split;
-            public bool modelNode;
+            /// <summary>-1 for the object's MeshFilter; else which of its MeshColliders.</summary>
+            public int collider = -1;
+            /// <summary>Gives a collider the MeshCollider's settings, read at the scan: the import may take its object away.</summary>
+            public Action<MeshCollider> settings;
+        }
+
+        static Action<MeshCollider> SettingsOf(MeshCollider from)
+        {
+            bool convex = from.convex, isTrigger = from.isTrigger, enabled = from.enabled;
+            var cooking = from.cookingOptions;
+            var material = from.sharedMaterial;
+            return to =>
+            {
+                to.convex = convex;
+                to.isTrigger = isTrigger;
+                to.cookingOptions = cooking;
+                to.sharedMaterial = material;
+                to.enabled = enabled;
+            };
         }
 
         sealed class LodSlots
@@ -68,18 +89,21 @@ namespace SashaRX.UnityMeshLab
         readonly List<Split> splits;
         readonly Dictionary<string, Role> roles = new Dictionary<string, Role>(StringComparer.Ordinal);
         readonly Dictionary<string, int> splitOf = new Dictionary<string, int>(StringComparer.Ordinal);
+        // A merged-away mesh → the kept mesh that takes its faces in.
+        readonly Dictionary<string, string> keptOf = new Dictionary<string, string>(StringComparer.Ordinal);
         readonly List<Root> roots = new List<Root>();
         readonly List<string> refusals = new List<string>();
 
         /// <summary>Why the save must not happen; empty when it may.</summary>
         internal IReadOnlyList<string> Refusals => refusals;
 
-        MeshStructureConsumers(string fbxPath, List<Split> splits, IEnumerable<string> absorbed, IEnumerable<string> kept)
+        MeshStructureConsumers(string fbxPath, List<Split> splits, IEnumerable<(string absorbed, string kept)> merges)
         {
             this.fbxPath = fbxPath;
             this.splits = splits;
-            foreach (var name in kept) roles[name] = Role.Kept;
-            foreach (var name in absorbed) roles[name] = Role.Absorbed;
+            var pairs = merges.ToList();
+            foreach (var (_, kept) in pairs) roles[kept] = Role.Kept;
+            foreach (var (absorbed, kept) in pairs) { roles[absorbed] = Role.Absorbed; keptOf[absorbed] = kept; }
             for (int i = 0; i < splits.Count; i++)
             {
                 roles[splits[i].sourceMesh] = Role.SplitSource;
@@ -88,10 +112,13 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        /// <summary>The consumers of the meshes the save takes out of <paramref name="fbxPath"/>, before it writes.</summary>
-        internal static MeshStructureConsumers Scan(string fbxPath, List<Split> splits, IEnumerable<string> absorbed, IEnumerable<string> kept)
+        /// <summary>
+        /// The consumers of the meshes the save takes out of <paramref name="fbxPath"/>, before it
+        /// writes: <paramref name="merges"/> pairs each merged-away mesh with the kept mesh that takes it in.
+        /// </summary>
+        internal static MeshStructureConsumers Scan(string fbxPath, List<Split> splits, IEnumerable<(string absorbed, string kept)> merges)
         {
-            var consumers = new MeshStructureConsumers(fbxPath, splits, absorbed, kept);
+            var consumers = new MeshStructureConsumers(fbxPath, splits, merges);
             if (!consumers.roles.Values.Any(r => r == Role.SplitSource || r == Role.Absorbed)) return consumers;
             foreach (var root in CollisionConsumers.LoadedSceneRoots()) consumers.ScanRoot(root, null);
             foreach (string prefab in CollisionConsumers.DependentPrefabs(fbxPath))
@@ -111,40 +138,67 @@ namespace SashaRX.UnityMeshLab
             var root = new Root { scene = prefab == null ? gameObject : null, prefab = prefab };
             var transform = gameObject.transform;
             string Where(Component c) => prefab == null ? $"'{c.name}'" : $"'{c.name}' in '{prefab}'";
-            bool showsKept = gameObject.GetComponentsInChildren<MeshFilter>(true).Any(f => RoleOf(f.sharedMesh) == Role.Kept);
+            var shownKept = new HashSet<string>(gameObject.GetComponentsInChildren<MeshFilter>(true)
+                .Where(f => RoleOf(f.sharedMesh) == Role.Kept).Select(f => f.sharedMesh.name), StringComparer.Ordinal);
             foreach (var filter in gameObject.GetComponentsInChildren<MeshFilter>(true))
             {
                 var role = RoleOf(filter.sharedMesh);
-                if (role != Role.SplitSource && role != Role.Absorbed) continue;
-                bool modelNode = ModelNode(filter.gameObject);
-                if (role == Role.Absorbed && !modelNode && !showsKept)
-                    refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows the node that takes its faces in");
-                root.uses.Add(new Use
-                {
-                    path = CollisionHierarchyAnalyzer.RelativePath(transform, filter.transform), role = role, modelNode = modelNode,
-                    split = role == Role.SplitSource ? splitOf[filter.sharedMesh.name] : -1,
-                });
+                if ((role != Role.SplitSource && role != Role.Absorbed) || Inherited(filter, filter.sharedMesh)) continue;
+                if (role == Role.Absorbed && !shownKept.Contains(keptOf[filter.sharedMesh.name]))
+                    refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows '{keptOf[filter.sharedMesh.name]}', the node that takes its faces in");
+                root.uses.Add(new Use { path = PathOf(transform, filter), role = role, split = SplitOf(filter.sharedMesh, role) });
             }
             foreach (var collider in gameObject.GetComponentsInChildren<MeshCollider>(true))
-                if (RoleOf(collider.sharedMesh) == Role.Absorbed && !ModelNode(collider.gameObject))
-                    refusals.Add($"{Where(collider)} has a MeshCollider using '{collider.sharedMesh.name}', which the merge takes out of the file; give it the kept node's mesh first");
+                ScanCollider(root, transform, collider, Where);
             foreach (var group in gameObject.GetComponentsInChildren<LODGroup>(true))
-            {
-                var levels = group.GetLODs().Select(lod => (lod.renderers ?? new Renderer[0]).Where(r => r != null)
-                    .Select(r => (CollisionHierarchyAnalyzer.RelativePath(transform, r.transform), RoleOf(r), RoleOf(r) == Role.SplitSource ? splitOf[((MeshRenderer)r).GetComponent<MeshFilter>().sharedMesh.name] : -1))
-                    .ToList()).ToList();
-                if (levels.Any(level => level.Any(slot => slot.Item2 != Role.None)))
-                    root.lods.Add(new LodSlots { path = CollisionHierarchyAnalyzer.RelativePath(transform, group.transform), levels = levels });
-            }
+                ScanLods(root, transform, group);
             if (root.uses.Count > 0 || root.lods.Count > 0) roots.Add(root);
         }
 
-        // An object of an instance of the model: the import gives it the file's nodes.
-        bool ModelNode(GameObject gameObject)
+        void ScanCollider(Root root, Transform transform, MeshCollider collider, Func<Component, string> where)
         {
-            if (!PrefabUtility.IsPartOfPrefabInstance(gameObject)) return false;
-            var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(gameObject);
-            return source != null && string.Equals(AssetDatabase.GetAssetPath(source), fbxPath, StringComparison.OrdinalIgnoreCase);
+            var role = RoleOf(collider.sharedMesh);
+            if ((role != Role.SplitSource && role != Role.Absorbed) || Inherited(collider, collider.sharedMesh)) return;
+            if (role == Role.Absorbed)
+            {
+                refusals.Add($"{where(collider)} has a MeshCollider using '{collider.sharedMesh.name}', which the merge takes out of the file; give it the kept node's mesh first");
+                return;
+            }
+            int index = Array.IndexOf(collider.GetComponents<MeshCollider>(), collider);
+            root.uses.Add(new Use
+            {
+                path = PathOf(transform, collider), role = role, split = SplitOf(collider.sharedMesh, role), collider = index,
+                settings = SettingsOf(collider),
+            });
+        }
+
+        void ScanLods(Root root, Transform transform, LODGroup group)
+        {
+            var levels = group.GetLODs().Select(lod => (lod.renderers ?? new Renderer[0]).Where(r => r != null)
+                .Select(r => (PathOf(transform, r), RoleOf(r), SplitOf(r)))
+                .ToList()).ToList();
+            if (levels.Exists(level => level.Exists(slot => slot.Item2 != Role.None)))
+                root.lods.Add(new LodSlots { path = PathOf(transform, group), levels = levels });
+        }
+
+        static string PathOf(Transform root, Component component) => CollisionHierarchyAnalyzer.RelativePath(root, component.transform);
+
+        int SplitOf(Mesh mesh, Role role) => role == Role.SplitSource ? splitOf[mesh.name] : -1;
+
+        int SplitOf(Renderer renderer)
+            => RoleOf(renderer) == Role.SplitSource ? splitOf[renderer.GetComponent<MeshFilter>().sharedMesh.name] : -1;
+
+        // The component shows the mesh because its prefab does (the model itself for an instance of
+        // it): that prefab is updated by the import or by this pass, and the component follows it.
+        static bool Inherited(Component component, Mesh mesh)
+        {
+            if (!PrefabUtility.IsPartOfPrefabInstance(component) || PrefabUtility.IsAddedComponentOverride(component)) return false;
+            return PrefabUtility.GetCorrespondingObjectFromSource(component) switch
+            {
+                MeshFilter f => f.sharedMesh == mesh,
+                MeshCollider c => c.sharedMesh == mesh,
+                _ => false,
+            };
         }
 
         /// <summary>
@@ -157,16 +211,13 @@ namespace SashaRX.UnityMeshLab
             var meshes = AssetDatabase.LoadAllAssetsAtPath(fbxPath).OfType<Mesh>().ToList();
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
             int sceneObjects = 0, prefabs = 0;
-            foreach (var root in roots)
-            {
-                if (root.prefab == null)
-                {
-                    if (root.scene == null) continue;
-                    int changed = ApplyRoot(root, root.scene, meshes, model, true);
-                    if (changed > 0) { sceneObjects += changed; EditorSceneManagerMarkDirty(root.scene.scene); }
-                    continue;
-                }
+            // Prefab assets first: an instance of one in a scene then shows its parts.
+            foreach (var root in roots.Where(r => r.prefab != null))
                 if (CollisionConsumers.WithContents(root.prefab, contents => ApplyRoot(root, contents, meshes, model, false) > 0)) prefabs++;
+            foreach (var root in roots.Where(r => r.prefab == null && r.scene != null))
+            {
+                int changed = ApplyRoot(root, root.scene, meshes, model, true);
+                if (changed > 0) { sceneObjects += changed; EditorSceneManagerMarkDirty(root.scene.scene); }
             }
             if (sceneObjects + prefabs > 0)
                 UvtLog.Info($"[FBX Export] Kept bound to '{System.IO.Path.GetFileName(fbxPath)}': {sceneObjects} scene object(s), {prefabs} prefab asset(s).");
@@ -180,70 +231,104 @@ namespace SashaRX.UnityMeshLab
 
         int ApplyRoot(Root root, GameObject gameObject, List<Mesh> meshes, GameObject model, bool undo)
         {
-            int changed = 0;
             var transform = gameObject.transform;
             // A split object's renderer path → the renderers that took its place.
             var replaced = new Dictionary<string, List<Renderer>>(StringComparer.Ordinal);
-            foreach (var use in root.uses)
-            {
-                if (use.modelNode) continue;
-                var node = CollisionHierarchyAnalyzer.Find(transform, use.path);
-                if (node == null || !node.TryGetComponent<MeshFilter>(out var filter) || filter.sharedMesh != null) continue;
-                if (use.role == Role.SplitSource)
-                {
-                    var parts = SplitInto(node, splits[use.split], meshes, model, undo);
-                    if (parts.Count > 0) { replaced[use.path] = parts; changed++; }
-                }
-                else if (use.role == Role.Absorbed)
-                {
-                    RemoveRendering(node.gameObject, undo);
-                    changed++;
-                }
-            }
+            int changed = root.uses.Count(use => use.collider < 0 && ApplyFilter(transform, use, replaced, meshes, model, undo));
+            changed += root.uses.Count(use => use.collider >= 0 && MoveCollider(transform, use, replaced, meshes, undo));
             foreach (var slots in root.lods)
             {
                 var groupNode = CollisionHierarchyAnalyzer.Find(transform, slots.path);
-                if (groupNode == null || !groupNode.TryGetComponent<LODGroup>(out var group)) continue;
-                if (Rebind(group, slots, transform, replaced, undo)) changed++;
+                if (groupNode != null && groupNode.TryGetComponent<LODGroup>(out var group) && Rebind(group, slots, transform, replaced, undo)) changed++;
             }
             return changed;
         }
 
+        // An object that showed a mesh the file no longer has: the split's parts take its place,
+        // or a merged-away one stops rendering.
+        bool ApplyFilter(Transform root, Use use, Dictionary<string, List<Renderer>> replaced, List<Mesh> meshes, GameObject model, bool undo)
+        {
+            var node = CollisionHierarchyAnalyzer.Find(root, use.path);
+            if (node == null || !node.TryGetComponent<MeshFilter>(out var filter) || filter.sharedMesh != null) return false;
+            if (use.role == Role.Absorbed)
+            {
+                RemoveRendering(node.gameObject, undo);
+                return true;
+            }
+            var parts = SplitInto(node, splits[use.split], meshes, model, undo);
+            if (parts.Count == 0) return false;
+            replaced[use.path] = parts;
+            return true;
+        }
+
         // The object becomes the container of the split's parts: one child per part.
-        List<Renderer> SplitInto(Transform node, Split split, List<Mesh> meshes, GameObject model, bool undo)
+        static List<Renderer> SplitInto(Transform node, Split split, List<Mesh> meshes, GameObject model, bool undo)
         {
             var created = new List<Renderer>();
             node.TryGetComponent<MeshRenderer>(out var source);
             var materials = source != null ? source.sharedMaterials : new Material[0];
-            node.TryGetComponent<MeshCollider>(out var collider);
             var flags = GameObjectUtility.GetStaticEditorFlags(node.gameObject);
             foreach (var (name, submesh) in split.parts)
             {
-                var mesh = meshes.Where(m => m.name == name).ToList();
-                if (mesh.Count != 1) continue;
-                var part = new GameObject(name);
-                if (undo) Undo.RegisterCreatedObjectUndo(part, UndoLabel);
-                part.transform.SetParent(node, false);
-                part.layer = node.gameObject.layer;
-                GameObjectUtility.SetStaticEditorFlags(part, flags);
-                part.AddComponent<MeshFilter>().sharedMesh = mesh[0];
+                var mesh = FileMesh(meshes, name);
+                if (mesh == null) continue;
+                var part = NewPart(node, name, flags, undo);
+                part.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var renderer = part.AddComponent<MeshRenderer>();
                 if (source != null) RendererSettings.Copy(source, renderer, includeMaterials: false);
                 renderer.sharedMaterial = submesh < materials.Length && materials[submesh] != null ? materials[submesh] : ModelMaterial(model, name);
-                if (collider != null)
-                {
-                    var partCollider = part.AddComponent<MeshCollider>();
-                    partCollider.sharedMesh = mesh[0];
-                    partCollider.convex = collider.convex;
-                    partCollider.isTrigger = collider.isTrigger;
-                    partCollider.sharedMaterial = collider.sharedMaterial;
-                }
                 created.Add(renderer);
             }
-            if (created.Count == 0) return created;
-            if (collider != null && (collider.sharedMesh == null)) Remove(collider, undo);
-            RemoveRendering(node.gameObject, undo, keepObject: true);
+            if (created.Count > 0) RemoveRendering(node.gameObject, undo, keepObject: true);
             return created;
+        }
+
+        static Mesh FileMesh(List<Mesh> meshes, string name)
+        {
+            var found = meshes.Where(m => m.name == name).ToList();
+            return found.Count == 1 ? found[0] : null;
+        }
+
+        static GameObject NewPart(Transform node, string name, StaticEditorFlags flags, bool undo)
+        {
+            var part = new GameObject(name);
+            if (undo) Undo.RegisterCreatedObjectUndo(part, UndoLabel);
+            part.transform.SetParent(node, false);
+            part.layer = node.gameObject.layer;
+            GameObjectUtility.SetStaticEditorFlags(part, flags);
+            return part;
+        }
+
+        // A MeshCollider of a split node's mesh: a collider of the same settings on each part that
+        // took the node's place (made here, or the model's nodes the import put under or beside
+        // it, even where the node itself left the file), else on a new child per part; the
+        // emptied collider goes.
+        bool MoveCollider(Transform root, Use use, Dictionary<string, List<Renderer>> replaced, List<Mesh> meshes, bool undo)
+        {
+            var node = CollisionHierarchyAnalyzer.Find(root, use.path);
+            var colliders = node != null ? node.GetComponents<MeshCollider>() : new MeshCollider[0];
+            var collider = use.collider < colliders.Length ? colliders[use.collider] : null;
+            if (collider != null && collider.sharedMesh != null) return false;
+            var split = splits[use.split];
+            var shown = replaced.TryGetValue(use.path, out var made) ? made : ImportedParts(root, use.path, split);
+            var targets = shown.Where(r => split.parts.Exists(p => p.name == r.name)).Select(r => r.gameObject).ToList();
+            if (targets.Count == 0 && node != null)
+            {
+                var flags = GameObjectUtility.GetStaticEditorFlags(node.gameObject);
+                foreach (var (name, _) in split.parts)
+                    if (FileMesh(meshes, name) != null) targets.Add(NewPart(node, name, flags, undo));
+            }
+            if (targets.Count == 0) return false;
+            foreach (var target in targets)
+            {
+                var mesh = FileMesh(meshes, target.name);
+                if (mesh == null) continue;
+                var moved = undo ? Undo.AddComponent<MeshCollider>(target) : target.AddComponent<MeshCollider>();
+                moved.sharedMesh = mesh;
+                use.settings(moved);
+            }
+            if (collider != null) Remove(collider, undo);
+            return true;
         }
 
         static Material ModelMaterial(GameObject model, string name)
@@ -261,6 +346,13 @@ namespace SashaRX.UnityMeshLab
 
         static void Remove(Component component, bool undo)
         {
+            // A prefab's own component on its instance cannot go: it is switched off.
+            if (PrefabUtility.IsPartOfPrefabInstance(component) && !PrefabUtility.IsAddedComponentOverride(component))
+            {
+                if (component is Renderer renderer) renderer.enabled = false;
+                else if (component is Collider collider) collider.enabled = false;
+                return;
+            }
             if (undo) Undo.DestroyObjectImmediate(component);
             else UnityEngine.Object.DestroyImmediate(component, true);
         }

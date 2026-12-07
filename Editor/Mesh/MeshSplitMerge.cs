@@ -178,6 +178,8 @@ namespace SashaRX.UnityMeshLab
                 if (firstMesh == null) continue;
                 // Read before anything is destroyed: which nodes of the first object's FBX the merge takes in.
                 var record = FileRecord(group);
+                // The save copies the file's polygons only for a merge of the file's own meshes.
+                bool fromFile = record != null && group.entries.TrueForAll(e => e?.renderer == null || MeshMergeRecords.FileInputUntouched(e));
                 var parts = new List<(Mesh mesh, Matrix4x4 toFirst)>();
                 var destroy = new List<GameObject>();
                 var absorbedEdits = new List<(Mesh edit, MeshFilter filter)>();
@@ -216,6 +218,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     first.originalMesh = first.sceneEditMesh = mergedMesh;
                     record.merged = mergedMesh;
+                    record.made = fromFile ? MeshMergeRecords.Content(mergedMesh) : "";
                     SceneEditRegistry.Register(first.meshFilter, first.fbxMesh, mergedMesh);
                     MeshMergeRecords.Add(record);
                 }

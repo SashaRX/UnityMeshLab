@@ -781,7 +781,7 @@ namespace SashaRX.UnityMeshLab
                 return s;
             }).ToList();
             return MeshStructureConsumers.Scan(fbxPath, splits,
-                plan.merges.SelectMany(m => m.absorbed.Select(p => p.meshName)), plan.merges.Select(m => m.kept.meshName));
+                plan.merges.SelectMany(m => m.absorbed.Select(p => (p.meshName, m.kept.meshName))));
         }
 #endif
         // The files a save wrote splits into, whose part objects take the imported nodes after it.

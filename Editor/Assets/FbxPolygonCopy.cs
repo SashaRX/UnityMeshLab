@@ -190,66 +190,80 @@ namespace SashaRX.UnityMeshLab
         internal static FbxMesh Build(FbxScene scene, string name, IReadOnlyList<Piece> pieces, int material, List<string> notes = null)
         {
             var reads = pieces.Select(ReadPiece).ToList();
+            var layout = Gather(reads);
+            if (layout.sizes.Count == 0) throw new InvalidDataException($"'{name}' would have no polygons.");
 
-            // Points in first use, polygons in order; each corner remembers where it came from.
+            var mesh = FbxMesh.Create(scene, name);
+            mesh.InitControlPoints(layout.points.Count);
+            for (int i = 0; i < layout.points.Count; i++)
+            {
+                var xyzw = layout.points[i];
+                mesh.SetControlPointAt(new FbxVector4(xyzw[0], xyzw[1], xyzw[2], xyzw[3]), i);
+            }
+            for (int p = 0, c = 0; p < layout.sizes.Count; p++)
+            {
+                mesh.BeginPolygon(-1, -1, -1, false);
+                for (int k = 0; k < layout.sizes[p]; k++) mesh.AddPolygon(layout.cornerPoint[c++]);
+                mesh.EndPolygon();
+            }
+            WriteElements(mesh, name, reads, layout, notes);
+            if (material >= 0) FbxStructureEdit.WriteMaterials(mesh, Enumerable.Repeat(material, layout.sizes.Count).ToArray());
+            return mesh;
+        }
+
+        // Points in first use, polygons in order; each corner remembers where it came from.
+        static Layout Gather(List<Read> reads)
+        {
             var pointOf = new Dictionary<(int piece, int point), int>();
             var points = new List<double[]>();
             var sizes = new List<int>();
             var cornerPoint = new List<int>();
             var cornerSource = new List<(int piece, int corner)>();
-            var polygonSource = new List<(int piece, int polygon)>();
             for (int r = 0; r < reads.Count; r++)
             {
                 var read = reads[r];
-                foreach (var (p, face) in Faces(read))
+                foreach (var (_, face) in Faces(read))
                 {
                     int size = face.Length;
                     sizes.Add(size);
-                    polygonSource.Add((r, p));
                     for (int k = 0; k < size; k++)
                     {
                         // A mirroring map reverses the winding: the first corner stays, the others run back.
                         int corner = face[read.mirrored && k > 0 ? size - k : k];
-                        int sourcePoint = read.topology.cornerControlPoint[corner];
-                        if (!pointOf.TryGetValue((r, sourcePoint), out int point))
-                        {
-                            var v = read.piece.mesh.GetControlPointAt(sourcePoint);
-                            var xyzw = new[] { v.X, v.Y, v.Z, v.W };
-                            read.place?.Point(xyzw);
-                            pointOf[(r, sourcePoint)] = point = points.Count;
-                            points.Add(xyzw);
-                        }
-                        cornerPoint.Add(point);
+                        cornerPoint.Add(PointOf(read, r, read.topology.cornerControlPoint[corner], pointOf, points));
                         cornerSource.Add((r, corner));
                     }
                 }
             }
-            if (sizes.Count == 0) throw new InvalidDataException($"'{name}' would have no polygons.");
+            return new Layout(sizes, cornerPoint, cornerSource, points);
+        }
 
-            var mesh = FbxMesh.Create(scene, name);
-            mesh.InitControlPoints(points.Count);
-            for (int i = 0; i < points.Count; i++)
-                mesh.SetControlPointAt(new FbxVector4(points[i][0], points[i][1], points[i][2], points[i][3]), i);
-            for (int p = 0, c = 0; p < sizes.Count; p++)
-            {
-                mesh.BeginPolygon(-1, -1, -1, false);
-                for (int k = 0; k < sizes[p]; k++) mesh.AddPolygon(cornerPoint[c++]);
-                mesh.EndPolygon();
-            }
-            var layout = new Layout(sizes, cornerPoint, cornerSource, polygonSource, points.Count);
+        // The new mesh's point for a piece's control point, added at its first use.
+        static int PointOf(Read read, int piece, int sourcePoint, Dictionary<(int piece, int point), int> pointOf, List<double[]> points)
+        {
+            if (pointOf.TryGetValue((piece, sourcePoint), out int point)) return point;
+            var v = read.piece.mesh.GetControlPointAt(sourcePoint);
+            var xyzw = new[] { v.X, v.Y, v.Z, v.W };
+            read.place?.Point(xyzw);
+            point = points.Count;
+            pointOf[(piece, sourcePoint)] = point;
+            points.Add(xyzw);
+            return point;
+        }
 
+        // Every element any piece has, in a fixed order; a tangent frame only when every piece has it.
+        static void WriteElements(FbxMesh mesh, string name, List<Read> reads, Layout layout, List<string> notes)
+        {
             foreach (var key in reads.SelectMany(r => r.elements.Keys).Distinct().OrderBy(k => k.kind).ThenBy(k => k.ordinal).ToList())
             {
-                bool everyPiece = reads.All(r => r.elements.ContainsKey(key));
+                bool everyPiece = reads.TrueForAll(r => r.elements.ContainsKey(key));
                 if (!everyPiece && (key.kind == Kind.Tangent || key.kind == Kind.Binormal))
                 {
                     notes?.Add($"'{name}': the tangent frame of layer {key.ordinal} is left out, as not every piece has one (Unity calculates it)");
                     continue;
                 }
-                WriteElement(mesh, key.kind, key.ordinal, reads, layout, points);
+                WriteElement(mesh, key.kind, key.ordinal, reads, layout);
             }
-            if (material >= 0) FbxStructureEdit.WriteMaterials(mesh, Enumerable.Repeat(material, sizes.Count).ToArray());
-            return mesh;
         }
 
         // The faces a piece puts in the new mesh, each with its source polygon: a triangle or a quad
@@ -334,29 +348,35 @@ namespace SashaRX.UnityMeshLab
             for (int l = 0; l < mesh.GetLayerCount(); l++)
             {
                 var layer = mesh.GetLayer(l);
-                if (layer == null) continue;
-                AddVector(read, Kind.Normal, l, layer.GetNormals());
-                AddVector(read, Kind.Tangent, l, layer.GetTangents());
-                AddVector(read, Kind.Binormal, l, layer.GetBinormals());
-                var colors = layer.GetVertexColors();
-                if (colors != null)
-                {
-                    var direct = colors.GetDirectArray();
-                    Add(read, Kind.Color, l, l, colors, colors.GetIndexArray(), direct.GetCount(),
-                        i => { var v = direct.GetAt(i); return new[] { v.mRed, v.mGreen, v.mBlue, v.mAlpha }; });
-                }
-                // UV sets in the order Unity numbers them (layer, then texture type): the ordinal is the Unity channel.
-                foreach (var type in FbxLayerChannels.UvTypes)
-                {
-                    var set = layer.GetUVs(type);
-                    if (set == null) continue;
-                    var direct = set.GetDirectArray();
-                    var source = Add(read, Kind.Uv, uv++, l, set, set.GetIndexArray(), direct.GetCount(),
-                        i => { var v = direct.GetAt(i); return new[] { v.X, v.Y }; });
-                    source.uvType = type;
-                }
+                if (layer != null) uv = ReadLayer(read, layer, l, uv);
             }
             return read;
+        }
+
+        // A layer's elements; returns the next UV ordinal.
+        static int ReadLayer(Read read, FbxLayer layer, int l, int uv)
+        {
+            AddVector(read, Kind.Normal, l, layer.GetNormals());
+            AddVector(read, Kind.Tangent, l, layer.GetTangents());
+            AddVector(read, Kind.Binormal, l, layer.GetBinormals());
+            var colors = layer.GetVertexColors();
+            if (colors != null)
+            {
+                var direct = colors.GetDirectArray();
+                Add(read, Kind.Color, l, l, colors, colors.GetIndexArray(), direct.GetCount(),
+                    i => { var v = direct.GetAt(i); return new[] { v.mRed, v.mGreen, v.mBlue, v.mAlpha }; });
+            }
+            // UV sets in the order Unity numbers them (layer, then texture type): the ordinal is the Unity channel.
+            foreach (var type in FbxLayerChannels.UvTypes)
+            {
+                var set = layer.GetUVs(type);
+                if (set == null) continue;
+                var direct = set.GetDirectArray();
+                var source = Add(read, Kind.Uv, uv++, l, set, set.GetIndexArray(), direct.GetCount(),
+                    i => { var v = direct.GetAt(i); return new[] { v.X, v.Y }; });
+                source.uvType = type;
+            }
+            return uv;
         }
 
         static void AddVector(Read read, Kind kind, int layer, FbxLayerElementTemplateFbxVector4 element)
@@ -387,14 +407,14 @@ namespace SashaRX.UnityMeshLab
         {
             public readonly List<int> sizes, cornerPoint;
             public readonly List<(int piece, int corner)> cornerSource;
-            public readonly List<(int piece, int polygon)> polygonSource;
-            public readonly int pointCount;
+            public readonly List<double[]> points;
             public readonly int[] polygonStart, cornerPolygon, pointCorner;
 
-            public Layout(List<int> sizes, List<int> cornerPoint, List<(int, int)> cornerSource, List<(int, int)> polygonSource, int pointCount)
+            public int PointCount => points.Count;
+
+            public Layout(List<int> sizes, List<int> cornerPoint, List<(int, int)> cornerSource, List<double[]> points)
             {
-                this.sizes = sizes; this.cornerPoint = cornerPoint; this.cornerSource = cornerSource; this.polygonSource = polygonSource;
-                this.pointCount = pointCount;
+                this.sizes = sizes; this.cornerPoint = cornerPoint; this.cornerSource = cornerSource; this.points = points;
                 polygonStart = new int[sizes.Count];
                 cornerPolygon = new int[cornerPoint.Count];
                 for (int p = 0, c = 0; p < sizes.Count; p++)
@@ -402,7 +422,7 @@ namespace SashaRX.UnityMeshLab
                     polygonStart[p] = c;
                     for (int k = 0; k < sizes[p]; k++) cornerPolygon[c++] = p;
                 }
-                pointCorner = Enumerable.Repeat(-1, pointCount).ToArray();
+                pointCorner = Enumerable.Repeat(-1, points.Count).ToArray();
                 for (int c = 0; c < cornerPoint.Count; c++)
                     if (pointCorner[cornerPoint[c]] < 0) pointCorner[cornerPoint[c]] = c;
             }
@@ -412,26 +432,13 @@ namespace SashaRX.UnityMeshLab
         // control point, all by polygon, all per corner, or all one value that is the same), else
         // per corner; it is indexed when any piece's is. Indexed, each value of a piece's direct
         // array becomes one entry, shared by the corners that shared it (never joined by value).
-        static void WriteElement(FbxMesh mesh, Kind kind, int ordinal, List<Read> reads, Layout layout, List<double[]> points)
+        static void WriteElement(FbxMesh mesh, Kind kind, int ordinal, List<Read> reads, Layout layout)
         {
             var sources = reads.Select(r => r.elements.TryGetValue((kind, ordinal), out var s) ? s : null).ToList();
             var first = sources.First(s => s != null);
-            var mappings = sources.Select(s => s?.Mapping).Distinct().ToList();
-            var mapping = mappings.Count == 1 ? first.Mapping : FbxLayerElement.EMappingMode.eByPolygonVertex;
-            if (mapping == FbxLayerElement.EMappingMode.eAllSame && !SameEverywhere(sources, reads))
-                mapping = FbxLayerElement.EMappingMode.eByPolygon;
-            bool indexed = sources.Any(s => s != null && s.Indexed);
-
-            // The corner standing for each unit of the mapping.
-            int units;
-            Func<int, int> corner;
-            switch (mapping)
-            {
-                case FbxLayerElement.EMappingMode.eByControlPoint: units = layout.pointCount; corner = u => layout.pointCorner[u]; break;
-                case FbxLayerElement.EMappingMode.eByPolygon: units = layout.sizes.Count; corner = u => layout.polygonStart[u]; break;
-                case FbxLayerElement.EMappingMode.eAllSame: units = 1; corner = u => 0; break;
-                default: units = layout.cornerPoint.Count; corner = u => u; break;
-            }
+            var mapping = MappingOf(sources, reads, first);
+            bool indexed = sources.Exists(s => s != null && s.Indexed);
+            var corner = UnitCorner(mapping, layout, out int units);
 
             var (element, add) = Create(mesh, kind, ordinal, first, reads);
             element.SetMappingMode(mapping);
@@ -442,37 +449,62 @@ namespace SashaRX.UnityMeshLab
             for (int u = 0; u < units; u++)
             {
                 int c = corner(u);
-                var (piece, sourceCorner) = layout.cornerSource[c];
-                var source = sources[piece];
-                long slot;
-                double[] value;
-                if (source == null)
+                int piece = layout.cornerSource[c].piece;
+                var value = ValueAt(kind, sources[piece], reads[piece], layout, c, out long slot);
+                if (value == null)
                 {
-                    // A piece without the element: a neutral value, one per piece (a normal per polygon).
-                    slot = kind == Kind.Normal ? -2 - (long)layout.cornerPolygon[c] : -2;
-                    value = Neutral(kind, layout, points, layout.cornerPolygon[c]);
-                }
-                else
-                {
-                    slot = source.slots[sourceCorner];
-                    if (slot == FbxLayerChannels.NoValue)
-                    {
-                        // A corner its indexed set does not cover stays uncovered.
-                        index.SetAt(u, -1);
-                        continue;
-                    }
-                    value = source.value((int)slot);
-                    Place(kind, reads[piece].place, value);
+                    // A corner its indexed set does not cover stays uncovered.
+                    index.SetAt(u, -1);
+                    continue;
                 }
                 if (!indexed) { add(value); continue; }
-                if (!entries.TryGetValue((piece, slot), out int at)) entries[(piece, slot)] = at = add(value);
+                if (!entries.TryGetValue((piece, slot), out int at))
+                {
+                    at = add(value);
+                    entries[(piece, slot)] = at;
+                }
                 index.SetAt(u, at);
             }
         }
 
+        static FbxLayerElement.EMappingMode MappingOf(List<Source> sources, List<Read> reads, Source first)
+        {
+            var mapping = sources.Select(s => s?.Mapping).Distinct().Count() == 1 ? first.Mapping : FbxLayerElement.EMappingMode.eByPolygonVertex;
+            return mapping == FbxLayerElement.EMappingMode.eAllSame && !SameEverywhere(sources, reads) ? FbxLayerElement.EMappingMode.eByPolygon : mapping;
+        }
+
+        // The corner standing for each unit of the mapping.
+        static Func<int, int> UnitCorner(FbxLayerElement.EMappingMode mapping, Layout layout, out int units)
+        {
+            switch (mapping)
+            {
+                case FbxLayerElement.EMappingMode.eByControlPoint: units = layout.PointCount; return u => layout.pointCorner[u];
+                case FbxLayerElement.EMappingMode.eByPolygon: units = layout.sizes.Count; return u => layout.polygonStart[u];
+                case FbxLayerElement.EMappingMode.eAllSame: units = 1; return u => 0;
+                default: units = layout.cornerPoint.Count; return u => u;
+            }
+        }
+
+        // A corner's value and the slot it shares an entry by; null where the piece's indexed set
+        // leaves the corner uncovered. A piece without the element gives a neutral value, one per
+        // piece (a normal per polygon).
+        static double[] ValueAt(Kind kind, Source source, Read read, Layout layout, int c, out long slot)
+        {
+            if (source == null)
+            {
+                slot = kind == Kind.Normal ? -2 - (long)layout.cornerPolygon[c] : -2;
+                return Neutral(kind, layout, layout.points, layout.cornerPolygon[c]);
+            }
+            slot = source.slots[layout.cornerSource[c].corner];
+            if (slot == FbxLayerChannels.NoValue) return null;
+            var value = source.value((int)slot);
+            Place(kind, read.place, value);
+            return value;
+        }
+
         static bool SameEverywhere(List<Source> sources, List<Read> reads)
         {
-            if (sources.Any(s => s == null)) return false;
+            if (sources.Contains(null)) return false;
             double[] value = null;
             for (int i = 0; i < sources.Count; i++)
             {

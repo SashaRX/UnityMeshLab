@@ -35,8 +35,16 @@ namespace SashaRX.UnityMeshLab
             public bool underSource;
             /// <summary>Why the file cannot take this split; null or empty when it can (a domain reload brings null back as empty).</summary>
             public string refusal;
+            /// <summary>
+            /// The part's <see cref="MeshMergeRecords.Content"/> as the split made it from the file's
+            /// untouched mesh; empty when the source was an edit.
+            /// </summary>
+            public string made;
 
             internal bool Refused => !string.IsNullOrEmpty(refusal);
+
+            /// <summary>Whether <paramref name="result"/> is the part as the split made it from the file's mesh and not changed since.</summary>
+            internal bool Untouched(Mesh result) => MeshMergeRecords.IsUntouched(made, result);
         }
 
         [SerializeField] List<Record> records = new List<Record>();
@@ -70,19 +78,21 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static List<Record> ForSplit(MeshEntry entry, IReadOnlyList<(Mesh mesh, int submesh, Material material)> parts, bool underSource)
         {
-            var made = new List<Record>();
+            var records = new List<Record>();
             string fbxPath = entry?.fbxMesh != null ? AssetDatabase.GetAssetPath(entry.fbxMesh) : null;
-            if (!SidecarStore.IsFbxPath(fbxPath) || entry.renderer == null) return made;
+            if (!SidecarStore.IsFbxPath(fbxPath) || entry.renderer == null) return records;
             var source = MeshMergeRecords.PartOf(entry, fbxPath);
             string refusal = Refusal(entry, fbxPath, source);
             source ??= new MeshMergeRecords.Part { meshName = entry.fbxMesh.name, nodeName = entry.renderer.name };
+            bool untouched = MeshMergeRecords.FileInputUntouched(entry);
             foreach (var (mesh, submesh, material) in parts)
-                made.Add(new Record
+                records.Add(new Record
                 {
                     part = mesh, fbxPath = fbxPath, source = source, submesh = submesh, name = mesh.name,
                     material = material, underSource = underSource, refusal = refusal,
+                    made = untouched ? MeshMergeRecords.Content(mesh) : "",
                 });
-            return made;
+            return records;
         }
 
         // Why a split of the entry's node cannot be written into its file, or null when it can.

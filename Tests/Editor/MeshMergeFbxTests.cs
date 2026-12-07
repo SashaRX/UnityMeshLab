@@ -199,7 +199,8 @@ namespace SashaRX.UnityMeshLab.Tests
             PrefabUtility.SaveAsPrefabAsset(go, folder + "/BoltOnly.prefab");
             UnityEngine.Object.DestroyImmediate(go);
 
-            var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[] { "Bolt" }, new[] { "Crate" });
+            // A second merge keeps Other, which the prefab shows: Bolt's own kept node is still missing.
+            var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[] { ("Bolt", "Crate"), ("Gone", "Other") });
 
             Assert.That(consumers.Refusals, Has.Some.Contains("'Bolt' in '" + folder + "/BoltOnly.prefab'"));
         }
@@ -514,6 +515,36 @@ namespace SashaRX.UnityMeshLab.Tests
             var group = ctx.MeshEntries.Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
             using var plan = FbxStructureWrite.Plan(path, group, 0);
             Assert.AreEqual(1, plan.merges.Count);
+            Assert.IsTrue(plan.merges[0].exact, "a copy with nothing changed is still the merge as made: the file's polygons are copied");
+        }
+
+        [Test]
+        public void AMergeChangedAfterwardsIsWrittenWithItsChange()
+        {
+            var (path, ctx, instance) = Scene(false);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+            var entry = ctx.MeshEntries.Single(IsCrate);
+            var merged = entry.sceneEditMesh;
+            var record = MeshMergeRecords.Find(merged, path);
+            Assert.IsTrue(record.Untouched(merged), "as made");
+            // An edit in place: the Bolt's faces removed, its points left in the mesh.
+            var triangles = merged.triangles;
+            var crateTriangles = triangles.Take(6).ToArray();
+            merged.SetTriangles(crateTriangles, 0);
+            Assert.IsFalse(record.Untouched(merged));
+            var group = ctx.MeshEntries.Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
+            using (var plan = FbxStructureWrite.Plan(path, group, 0))
+                Assert.IsFalse(plan.merges.Single().exact, "the file's polygons would bring the removed faces back");
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
+            Assert.IsEmpty(FbxStructureEdit.FindNodes(saved.Scene, "Bolt"), "the merged-away node left the file");
+            var crate = FbxStructureEdit.FindNodes(saved.Scene, "Crate").Single().GetMesh();
+            int fileTriangles = Enumerable.Range(0, crate.GetPolygonCount()).Sum(p => crate.GetPolygonSize(p) - 2);
+            Assert.AreEqual(2, fileTriangles, "only the faces the edit left");
         }
 
         [Test]

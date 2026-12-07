@@ -272,6 +272,61 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void MeshCollidersOfTheSplitNodesMeshMoveOntoTheParts()
+        {
+            var (path, instance) = Model();
+            // A variant whose model object has a collider added, and an object that only collides.
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            var crateMesh = Renderer(go, "Crate").GetComponent<MeshFilter>().sharedMesh;
+            Renderer(go, "Crate").gameObject.AddComponent<MeshCollider>().sharedMesh = crateMesh;
+            string variant = folder + "/ColliderVariant.prefab";
+            PrefabUtility.SaveAsPrefabAsset(go, variant);
+            UnityEngine.Object.DestroyImmediate(go);
+            var only = new GameObject("CollisionOnly");
+            var collider = only.AddComponent<MeshCollider>();
+            collider.sharedMesh = crateMesh;
+            collider.isTrigger = false;
+            collider.convex = true;
+            string copy = folder + "/CollisionOnly.prefab";
+            PrefabUtility.SaveAsPrefabAsset(only, copy);
+            UnityEngine.Object.DestroyImmediate(only);
+            var group = instance.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.1f, instance.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(group);
+            ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
+            SplitCrate(ctx);
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            var parts = new[] { "Crate_Wood", "Crate_Metal" };
+            InPrefab(variant, root =>
+            {
+                foreach (var name in parts)
+                {
+                    var part = root.GetComponentsInChildren<Transform>(true).Single(t => t.name == name);
+                    var moved = part.GetComponent<MeshCollider>();
+                    Assert.IsNotNull(moved, $"{name}, the model's new node, takes the collider the split node had");
+                    Assert.AreEqual(name, moved.sharedMesh.name);
+                    Assert.AreEqual(path, AssetDatabase.GetAssetPath(moved.sharedMesh));
+                }
+            });
+            InPrefab(copy, root =>
+            {
+                Assert.IsNull(root.GetComponent<MeshCollider>(), "the emptied collider went");
+                foreach (var name in parts)
+                {
+                    var part = root.transform.Find(name);
+                    Assert.IsNotNull(part, $"{name} holds its share of the collision");
+                    Assert.IsNull(part.GetComponent<MeshRenderer>(), "a collider-only object stays collider-only");
+                    var moved = part.GetComponent<MeshCollider>();
+                    Assert.AreEqual(name, moved.sharedMesh.name);
+                    Assert.IsTrue(moved.convex, "with the collider's settings");
+                }
+            });
+        }
+
+        [Test]
         public void TwoPartsOfOneNameAreRefused()
         {
             var plan = new FbxStructurePlan();

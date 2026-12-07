@@ -429,8 +429,9 @@ namespace SashaRX.UnityMeshLab
             }
             AddReshaped(plan, name, result);
             plan.wholeMeshUv1Edited |= uv1Work;
-            if (planned != null) { planned.exact &= result == merge.merged; return; }
-            planned = new FbxStructurePlan.Merge { kept = merge.kept, exact = result == merge.merged };
+            bool exact = result == merge.merged && merge.Untouched(result);
+            if (planned != null) { planned.exact &= exact; return; }
+            planned = new FbxStructurePlan.Merge { kept = merge.kept, exact = exact };
             foreach (var part in merge.absorbed)
                 if (!planned.absorbed.Exists(p => SamePart(p, part))) planned.absorbed.Add(part);
             plan.merges.Add(planned);
@@ -439,15 +440,23 @@ namespace SashaRX.UnityMeshLab
         // The parts of one split are one change of the file: their source node is taken apart once.
         static void PlanSplitPart(FbxStructurePlan plan, MeshSplitRecords.Record record, MeshEntry entry, Mesh result)
         {
-            if (record.Refused) { if (!plan.refusals.Contains(record.refusal)) plan.refusals.Add(record.refusal); return; }
+            if (record.Refused)
+            {
+                if (!plan.refusals.Contains(record.refusal)) plan.refusals.Add(record.refusal);
+                return;
+            }
             var split = plan.splits.Find(s => SamePart(s.source, record.source));
-            if (split == null) plan.splits.Add(split = new FbxStructurePlan.Split { source = record.source, underSource = record.underSource });
+            if (split == null)
+            {
+                split = new FbxStructurePlan.Split { source = record.source, underSource = record.underSource };
+                plan.splits.Add(split);
+            }
             if (split.parts.Exists(p => p.name == record.name))
             {
                 plan.refusals.Add($"'{record.source.nodeName}' was split into two parts named '{record.name}' (two submeshes of one material); the file needs one name per node");
                 return;
             }
-            var part = new FbxStructurePlan.SplitPart { name = record.name, mesh = result, submesh = record.submesh, exact = result == record.part };
+            var part = new FbxStructurePlan.SplitPart { name = record.name, mesh = result, submesh = record.submesh, exact = result == record.part && record.Untouched(result) };
             if (entry.renderer != null && ImportsMaterials(record.fbxPath))
             {
                 var materials = UvToolHub.OriginalPreviewMaterials(entry.renderer, forAssetWrite: true);
@@ -1076,31 +1085,46 @@ namespace SashaRX.UnityMeshLab
             var sources = new List<(FbxStructurePlan.Split, Reference)>();
             foreach (var split in plan.splits)
             {
-                string nodeName = split.source.nodeName;
                 var node = MeshNodeOf(document, tagged, split.source, null)
-                    ?? throw new FbxStructureRefusalException($"'{nodeName}', which was split, is not a node of the FBX");
-                if (keptNodes.ContainsValue(node) || mergeRemovals.Exists(m => m.node == node))
-                    throw new FbxStructureRefusalException($"'{nodeName}' was split and is also in a merge; save one of them, then make the other");
-                if (sources.Exists(s => s.Item2.node == node))
-                    throw new FbxStructureRefusalException($"'{nodeName}' was split twice (by two objects of that node); the file can take it apart once");
-                if (plan.lods.Exists(l => l.sourceName == split.source.meshName) || plan.reshaped.Exists(r => r.name == split.source.meshName))
-                    throw new FbxStructureRefusalException($"'{nodeName}' was split while another object of its mesh '{split.source.meshName}' has edited faces or generated LODs; save one of them first");
+                    ?? throw new FbxStructureRefusalException($"'{split.source.nodeName}', which was split, is not a node of the FBX");
+                RequireSplitAlone(split, node, plan, keptNodes, mergeRemovals, sources);
                 var source = Resolve(document, tagged, split.source.meshName, node: node);
-                if (split.underSource) RequireNoAnimation(source);
-                else RequireSiblingRoom(document.Scene, source, preserveHierarchy);
-                // A node that stays loses its mesh, which other nodes showing it would lose too.
-                if ((split.underSource || node.GetChildCount() > 0) && source.mesh.GetNodeCount() > 1)
-                    throw new FbxStructureRefusalException($"'{nodeName}' stays in the file after its split (it holds the parts or children of its own), but its mesh '{split.source.meshName}' is shown by other nodes too; the file cannot take it off this node alone");
-                var siblings = split.underSource ? node : node.GetParent();
-                foreach (var part in split.parts)
-                {
-                    RequirePlaceable(source, part.mesh, part.name);
-                    if (FbxStructureEdit.ChildrenNamed(siblings, part.name).Exists(n => n != node))
-                        throw new FbxStructureRefusalException($"'{part.name}', a part of the split of '{nodeName}', is the name of a node already there");
-                }
+                RequireSplitRoom(document, split, source, preserveHierarchy);
                 sources.Add((split, source));
             }
             return sources;
+        }
+
+        // The split node is in no other change of this save.
+        static void RequireSplitAlone(FbxStructurePlan.Split split, FbxNode node, FbxStructurePlan plan, Dictionary<(string mesh, string node), FbxNode> keptNodes,
+            List<(FbxStructurePlan.Merge merge, FbxNode node)> mergeRemovals, List<(FbxStructurePlan.Split, Reference)> sources)
+        {
+            string nodeName = split.source.nodeName;
+            if (keptNodes.ContainsValue(node) || mergeRemovals.Exists(m => m.node == node))
+                throw new FbxStructureRefusalException($"'{nodeName}' was split and is also in a merge; save one of them, then make the other");
+            if (sources.Exists(s => s.Item2.node == node))
+                throw new FbxStructureRefusalException($"'{nodeName}' was split twice (by two objects of that node); the file can take it apart once");
+            if (plan.lods.Exists(l => l.sourceName == split.source.meshName) || plan.reshaped.Exists(r => r.name == split.source.meshName))
+                throw new FbxStructureRefusalException($"'{nodeName}' was split while another object of its mesh '{split.source.meshName}' has edited faces or generated LODs; save one of them first");
+        }
+
+        // The parts have a place: beside the node or under it, under names not taken there.
+        static void RequireSplitRoom(FbxSourceDocument document, FbxStructurePlan.Split split, Reference source, bool preserveHierarchy)
+        {
+            string nodeName = split.source.nodeName;
+            var node = source.node;
+            if (split.underSource) RequireNoAnimation(source);
+            else RequireSiblingRoom(document.Scene, source, preserveHierarchy);
+            // A node that stays loses its mesh, which other nodes showing it would lose too.
+            if ((split.underSource || node.GetChildCount() > 0) && source.mesh.GetNodeCount() > 1)
+                throw new FbxStructureRefusalException($"'{nodeName}' stays in the file after its split (it holds the parts or children of its own), but its mesh '{split.source.meshName}' is shown by other nodes too; the file cannot take it off this node alone");
+            var siblings = split.underSource ? node : node.GetParent();
+            foreach (var part in split.parts)
+            {
+                RequirePlaceable(source, part.mesh, part.name);
+                if (FbxStructureEdit.ChildrenNamed(siblings, part.name).Exists(n => n != node))
+                    throw new FbxStructureRefusalException($"'{part.name}', a part of the split of '{nodeName}', is the name of a node already there");
+            }
         }
 
         static void RequireNoAnimation(Reference source)
@@ -1114,29 +1138,39 @@ namespace SashaRX.UnityMeshLab
         // and the source node with it unless it holds the parts or children of its own.
         static int WriteSplit(FbxScene scene, FbxStructurePlan.Split split, Reference r, Options options, List<string> log)
         {
-            foreach (var part in split.parts)
+            foreach (var part in split.parts) WriteSplitPart(scene, split, part, r, options, log);
+            RemoveSplitSource(split, r, options, log);
+            return split.parts.Count + 1;
+        }
+
+        static void WriteSplitPart(FbxScene scene, FbxStructurePlan.Split split, FbxStructurePlan.SplitPart part, Reference r, Options options, List<string> log)
+        {
+            int slot = r.submeshMaterials != null && part.submesh < r.submeshMaterials.Length ? r.submeshMaterials[part.submesh] : -1;
+            int[] slots = slot >= 0 ? new[] { 0 } : null;
+            // An untouched part takes the source's polygons of its material as the file has them.
+            var mesh = part.exact && slot >= 0 ? ExactSplitPart(scene, part, r, slot, 0, options) : null;
+            string how = "copied as they are";
+            if (mesh == null)
             {
-                int slot = r.submeshMaterials != null && part.submesh < r.submeshMaterials.Length ? r.submeshMaterials[part.submesh] : -1;
-                int[] slots = slot >= 0 ? new[] { 0 } : null;
-                // An untouched part takes the source's polygons of its material as the file has them.
-                var mesh = part.exact && slot >= 0 ? ExactSplitPart(scene, part, r, slot, slots[0], options) : null;
-                string how = "copied as they are";
-                if (mesh == null)
-                {
-                    var data = FbxMeshData.FromTriangles(SourceOf(part.mesh, r, options), r.fit, r.reverse, slots);
-                    NoteTriangulation(options, part.name, r.mesh, data);
-                    mesh = FbxStructureEdit.CreateMesh(scene, part.name, data);
-                    how = "from Unity's mesh";
-                }
-                var node = split.underSource ? FbxStructureEdit.AddChild(r.node, part.name, r.node) : FbxStructureEdit.AddSibling(r.node, part.name, true);
-                if (slot >= 0) FbxStructureEdit.AddMaterials(node, r.node, new[] { slot });
-                int own = slot >= 0 && part.material != null
-                    ? ReplaceSlots(scene, node, r.mesh.GetName(), slots, new[] { part.material }, new[] { part.replaced }, options) : 0;
-                node.SetNodeAttribute(mesh);
-                options.wholeMeshes.Add(mesh);
-                log.Add($"'{part.name}': {mesh.GetPolygonCount()} polygon(s) of '{split.source.nodeName}' (submesh {part.submesh}, {how}) " +
-                    (split.underSource ? "under it" : "next to it") + (own > 0 ? ", with the renderer's material" : ""));
+                var data = FbxMeshData.FromTriangles(SourceOf(part.mesh, r, options), r.fit, r.reverse, slots);
+                NoteTriangulation(options, part.name, r.mesh, data);
+                mesh = FbxStructureEdit.CreateMesh(scene, part.name, data);
+                how = "from Unity's mesh";
             }
+            var node = split.underSource ? FbxStructureEdit.AddChild(r.node, part.name, r.node) : FbxStructureEdit.AddSibling(r.node, part.name, true);
+            if (slot >= 0) FbxStructureEdit.AddMaterials(node, r.node, new[] { slot });
+            int own = slot >= 0 && part.material != null
+                ? ReplaceSlots(scene, node, r.mesh.GetName(), slots, new[] { part.material }, new[] { part.replaced }, options) : 0;
+            node.SetNodeAttribute(mesh);
+            options.wholeMeshes.Add(mesh);
+            log.Add($"'{part.name}': {mesh.GetPolygonCount()} polygon(s) of '{split.source.nodeName}' (submesh {part.submesh}, {how}) " +
+                (split.underSource ? "under it" : "next to it") + (own > 0 ? ", with the renderer's material" : ""));
+        }
+
+        // The source's mesh leaves the file, and the source node with it unless it holds the parts
+        // or children of its own.
+        static void RemoveSplitSource(FbxStructurePlan.Split split, Reference r, Options options, List<string> log)
+        {
             string sourceName = r.node.GetName();
             var sourceMesh = r.node.GetMesh();
             bool lastNode = sourceMesh != null && sourceMesh.GetNodeCount() == 1;
@@ -1153,7 +1187,6 @@ namespace SashaRX.UnityMeshLab
                 FbxStructureEdit.RemoveSubtree(r.node);
                 log.Add($"'{sourceName}': split into {split.parts.Count} node(s) and removed");
             }
-            return split.parts.Count + 1;
         }
 
         // ── Polygons copied as the file has them ──
@@ -1256,32 +1289,41 @@ namespace SashaRX.UnityMeshLab
 
         static bool Covered(double[] points, double[] by, double reach)
         {
-            (long, long, long) Cell(double[] p, int i) => ((long)Math.Floor(p[i * 3] / reach), (long)Math.Floor(p[i * 3 + 1] / reach), (long)Math.Floor(p[i * 3 + 2] / reach));
             var cells = new Dictionary<(long, long, long), List<int>>();
             for (int i = 0; i < by.Length / 3; i++)
             {
-                var cell = Cell(by, i);
-                if (!cells.TryGetValue(cell, out var list)) cells[cell] = list = new List<int>();
+                var cell = Cell(by, i, reach);
+                if (!cells.TryGetValue(cell, out var list))
+                {
+                    list = new List<int>();
+                    cells[cell] = list;
+                }
                 list.Add(i);
             }
             for (int i = 0; i < points.Length / 3; i++)
-            {
-                var (x, y, z) = Cell(points, i);
-                bool found = false;
-                for (long dx = -1; dx <= 1 && !found; dx++)
-                    for (long dy = -1; dy <= 1 && !found; dy++)
-                        for (long dz = -1; dz <= 1 && !found; dz++)
-                        {
-                            if (!cells.TryGetValue((x + dx, y + dy, z + dz), out var list)) continue;
-                            foreach (int j in list)
-                            {
-                                double ex = points[i * 3] - by[j * 3], ey = points[i * 3 + 1] - by[j * 3 + 1], ez = points[i * 3 + 2] - by[j * 3 + 2];
-                                if (ex * ex + ey * ey + ez * ez <= reach * reach) { found = true; break; }
-                            }
-                        }
-                if (!found) return false;
-            }
+                if (!Near(points, i, by, cells, reach)) return false;
             return true;
+        }
+
+        static (long, long, long) Cell(double[] p, int i, double reach)
+            => ((long)Math.Floor(p[i * 3] / reach), (long)Math.Floor(p[i * 3 + 1] / reach), (long)Math.Floor(p[i * 3 + 2] / reach));
+
+        // A point of `by` within reach of point i, looked for in the cells around its own.
+        static bool Near(double[] points, int i, double[] by, Dictionary<(long, long, long), List<int>> cells, double reach)
+        {
+            var (x, y, z) = Cell(points, i, reach);
+            for (long dx = -1; dx <= 1; dx++)
+                for (long dy = -1; dy <= 1; dy++)
+                    for (long dz = -1; dz <= 1; dz++)
+                        if (cells.TryGetValue((x + dx, y + dy, z + dz), out var list) && list.Exists(j => Within(points, i, by, j, reach)))
+                            return true;
+            return false;
+        }
+
+        static bool Within(double[] a, int i, double[] b, int j, double reach)
+        {
+            double ex = a[i * 3] - b[j * 3], ey = a[i * 3 + 1] - b[j * 3 + 1], ez = a[i * 3 + 2] - b[j * 3 + 2];
+            return ex * ex + ey * ey + ez * ez <= reach * reach;
         }
 
         // ── Materials ──
