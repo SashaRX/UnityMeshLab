@@ -92,14 +92,20 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.BeginHorizontal();
             UiStatus.Icon(state, statusTip);
             EditorGUILayout.LabelField(new GUIContent(check.Name, check.Tooltip), GUILayout.Width(UiTheme.CheckNameWidth));
-            GUILayout.Label(new GUIContent(StatusText(check), statusTip), statusStyle, GUILayout.ExpandWidth(true));
+            // The status takes what the row leaves and is cut there: long words never widen the sidebar.
+            var status = new GUIContent(StatusText(check), statusTip);
+            GUI.Label(GUILayoutUtility.GetRect(GUIContent.none, statusStyle, GUILayout.ExpandWidth(true)), status, statusStyle);
 
-            bool drawable = check.Shows && check.Run != UiCheckRun.NotChecked && check.Found > 0;
-            using (new EditorGUI.DisabledScope(!drawable))
+            // Show only on a check whose problems have a place on the model.
+            if (check.Shows)
             {
-                bool show = drawable && check.Shown;
-                if (UiActions.Chip(ref show, "Show", ShowTooltip))
-                    press = show ? UiCheckPress.Show : UiCheckPress.Hide;
+                bool drawable = check.Run != UiCheckRun.NotChecked && check.Found > 0;
+                using (new EditorGUI.DisabledScope(!drawable))
+                {
+                    bool show = drawable && check.Shown;
+                    if (UiActions.Chip(ref show, "Show", ShowTooltip))
+                        press = show ? UiCheckPress.Show : UiCheckPress.Hide;
+                }
             }
 
             bool fix = check.Fixable && check.Found > 0 && check.Run != UiCheckRun.NotChecked;

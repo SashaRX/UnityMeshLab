@@ -268,7 +268,7 @@ namespace SashaRX.UnityMeshLab
         // Section 1: Fix Materials
         // ═══════════════════════════════════════════════════════════════
 
-        UiCheck MaterialsRow() => IssueRow("Materials",
+        UiCheck MaterialsRow() => IssueRow("Material slots",
             "Empty slots, a tool's preview material left on, LODs whose materials differ from LOD0, spare and repeated slots, materials named in the FBX.",
             materialIssues, i => LevelOf(i.kind), materialIssues != null && materialIssues.Any(i => i.kind != MaterialIssue.Kind.ImporterRemap),
             "Fix the scene's material slots (Undo); the materials named in the FBX need Overwrite FBX.");
