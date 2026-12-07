@@ -159,6 +159,19 @@ namespace SashaRX.UnityMeshLab
                 if (!CollisionConsumers.SameMatrix(placed, expected, 1e-4f))
                     return $"'{instanceRoot.name}/{filter.name}' is moved, turned or scaled against its root otherwise than in the model: revert that override first";
             }
+            if (meshes != null)
+                foreach (var collider in instanceRoot.GetComponentsInChildren<MeshCollider>(true))
+                {
+                    if (collider.sharedMesh == null || !meshes.Contains(collider.sharedMesh) || FromModel(collider, modelRoot)) continue;
+                    // A collider added on a node of the model moves as that node's meshes do when its mesh's node
+                    // stands like that node against the root; anywhere else it would part from the model.
+                    var node = PrefabUtility.GetCorrespondingObjectFromOriginalSource(collider.transform);
+                    var meshNode = modelRoot.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.sharedMesh == collider.sharedMesh);
+                    bool alike = node != null && node.IsChildOf(modelRoot) && meshNode != null && CollisionConsumers.SameMatrix(
+                        modelRoot.worldToLocalMatrix * node.localToWorldMatrix, modelRoot.worldToLocalMatrix * meshNode.transform.localToWorldMatrix, 1e-4f);
+                    if (!alike)
+                        return $"'{instanceRoot.name}/{collider.name}' has a MeshCollider added with the model's mesh '{collider.sharedMesh.name}' where that mesh's node does not stand: it would part from the model; remove it or use a copy of the mesh first";
+                }
             return null;
         }
 
@@ -181,7 +194,7 @@ namespace SashaRX.UnityMeshLab
                     Place(instance.root, instance, pivot);
                     movedScene++;
                 }
-                added += KeepAdded(instance.root, instance.root, pivot, true);
+                added += KeepAdded(instance.root, instance.root, pivot, true, model.transform);
             }
             foreach (var entry in prefabs)
             {
@@ -198,7 +211,7 @@ namespace SashaRX.UnityMeshLab
                             Place(t, instance, pivot);
                             changed = true;
                         }
-                        int kept = KeepAdded(t, t, pivot, false);
+                        int kept = KeepAdded(t, t, pivot, false, model.transform);
                         addedHere += kept;
                         changed |= kept > 0;
                     }
@@ -218,30 +231,48 @@ namespace SashaRX.UnityMeshLab
             PrefabUtility.RecordPrefabInstancePropertyModifications(t);
         }
 
-        // What was added to the instance under instanceRoot at this level, from node down: each
-        // added child and added collider or LODGroup takes the meshes' move in its node's space.
-        static int KeepAdded(Transform instanceRoot, Transform node, Vector3 pivot, bool undo)
+        // What stands on the instance under instanceRoot without coming from the model, from node down:
+        // added at this level, or added below and placed by this level's override. Each takes the meshes'
+        // move in its node's space. Only the model's own nodes are walked into: what hangs under an
+        // addition moves with it.
+        static int KeepAdded(Transform instanceRoot, Transform node, Vector3 pivot, bool undo, Transform modelRoot)
         {
             var offset = PivotMove.MeshOffset(instanceRoot.worldToLocalMatrix * node.localToWorldMatrix, pivot);
             int kept = 0;
             foreach (var component in node.GetComponents<Component>())
             {
-                if (component == null || !PrefabUtility.IsAddedComponentOverride(component)) continue;
+                if (component == null || FromModel(component, modelRoot)) continue;
+                if (!PrefabUtility.IsAddedComponentOverride(component) && !Overridden(component, "m_Center", "m_LocalReferencePoint")) continue;
                 if (Shift(component, offset, undo)) kept++;
             }
             for (int i = 0; i < node.childCount; i++)
             {
                 var child = node.GetChild(i);
-                if (PrefabUtility.IsAddedGameObjectOverride(child.gameObject))
+                if (FromModel(child, modelRoot)) kept += KeepAdded(instanceRoot, child, pivot, undo, modelRoot);
+                else if (PrefabUtility.IsAddedGameObjectOverride(child.gameObject) || Overridden(child, "m_LocalPosition"))
                 {
                     if (undo) Undo.RecordObject(child, "Move Pivot");
                     child.localPosition += offset;
                     Recorded(child);
                     kept++;
                 }
-                else kept += KeepAdded(instanceRoot, child, pivot, undo);
             }
             return kept;
+        }
+
+        static bool FromModel(Component component, Transform modelRoot)
+            => PrefabUtility.GetCorrespondingObjectFromOriginalSource(component) is Component source && source.transform.IsChildOf(modelRoot);
+
+        // Whether this level overrides one of the object's properties named by the prefixes: then the fix
+        // its prefab asset gets does not reach through, and it is placed here.
+        static bool Overridden(Component component, params string[] properties)
+        {
+            var source = PrefabUtility.GetCorrespondingObjectFromSource(component);
+            var outermost = PrefabUtility.GetOutermostPrefabInstanceRoot(component.gameObject);
+            if (source == null || outermost == null) return false;
+            var modifications = PrefabUtility.GetPropertyModifications(outermost);
+            return modifications != null && modifications.Any(m => m.target == source && m.propertyPath != null
+                && properties.Any(p => m.propertyPath.StartsWith(p, StringComparison.Ordinal)));
         }
 
         // A component placed in its object's space by a point of its own.
