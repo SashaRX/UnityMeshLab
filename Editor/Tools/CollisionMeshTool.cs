@@ -605,7 +605,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var settings = SimplifiedSettings();
                 job.InSlices("Reading meshes", () => ReadSources(sources))
-                   .OnWorker("Simplifying", worker => SimplifyAll(sources, settings, worker))
+                   .OnWorker("Simplifying", worker => SimplifyAll(sources, settings, worker), stallSeconds: 0) // reports per source only: no limit yet
                    .InSlices("Making meshes", () => MakeSimplified(sources, made, infos));
             }
             else
@@ -613,7 +613,7 @@ namespace SashaRX.UnityMeshLab
                 var settings = ConvexSettings();
                 job.InSlices("Reading meshes", () => ReadSources(sources))
                    .InSlices("Decomposing", () => DecomposeAll(sources, settings, made, infos))
-                   .OnWorker("Measuring the fit", worker => MeasureHulls(sources, settings.openMeshes, worker));
+                   .OnWorker("Measuring the fit", worker => MeasureHulls(sources, settings.openMeshes, worker), stallSeconds: 0); // reports per source only
             }
             job.Then((outcome, error) => Finish(outcome, error, startedMode, made, infos, sources));
             return job;

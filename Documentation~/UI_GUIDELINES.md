@@ -232,6 +232,21 @@ The window never freezes the editor.
   beside other tabs' jobs) keeps the same rule: its worker part still running
   `UiJob.CancelSeconds` after the cancel is handed to `UiJob.LeaveBehind` and the run
   is over without it.
+- A job that hangs is stopped; one that is slow runs on. The watchdog judges signs of
+  life, never the time a stage takes. A worker stage gives one with every
+  `UiJobWorker.Report`, `Alive`, `ThrowIfCancelled` or look at `Cancelled`; one that
+  gives none for `UiJob.StallSeconds` (5 min, or the `stallSeconds` the stage passes to
+  `OnWorker`) is cancelled by the watchdog and the job ends as Failed with a
+  `UiJobStalledException` naming the stage. A stage that sits in one native call with
+  no callback sets a longer limit; 0 (none) only with a comment saying why. A step on
+  the main thread cannot be stopped from outside: a watch thread names the job and
+  stage holding the editor in the log after `UiJob.HoldWarnSeconds` (10 s) and again
+  later, so a frozen editor leaves its cause in Editor.log. A long loop in a
+  main-thread step calls `UiJob.Checkpoint(progress)`: it runs on while the progress
+  moves, and is stopped at the checkpoint when it has stood still for
+  `UiJob.MainStallSeconds` (1 min). A loop whose end hangs on the data (`while (true)`,
+  a front, a queue) takes a `UiLoopGuard` with a limit well above any real run: past
+  it the loop throws an error naming it, and the guard is a checkpoint too.
 - A file is written whole or not at all: `WholeFile` writes a temporary file beside
   the target and swaps it in when it is complete (an FBX through `FbxExport`, which
   does the same). Never `File.WriteAll…` on the file itself. Files, assets and the
