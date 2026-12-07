@@ -59,6 +59,7 @@ namespace SashaRX.UnityMeshLab
         private readonly HashSet<string> pendingSources = new HashSet<string>();
         private readonly Dictionary<string, TexturePackingLoad> activeLoads = new Dictionary<string, TexturePackingLoad>();
         private Vector2 scroll;
+        private Vector2 texturesScroll;
         private string error = "";
         private string status = "";
         private Task<List<SaveRequest>> saveTask;
@@ -247,13 +248,19 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The right pane: the three textures, side by side in as many columns as the pane holds.
+        // Stacked under the settings the whole tab scrolls; beside them the pane scrolls on its own, up and down
+        // only, for a pane too narrow for the three side by side.
         private void DrawTextures()
         {
+            bool own = !UiColumns.ResultStacked;
+            if (own)
+                texturesScroll = EditorGUILayout.BeginScrollView(texturesScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
             using (new EditorGUI.DisabledScope(saveTask != null))
                 UiFlow.Fields(UiColumns.ResultWidth,
                     () => DrawOutput(albedo, "Albedo", false),
                     () => DrawOutput(mrca, "MRCA", false),
                     () => DrawOutput(normal, "Normal", true));
+            if (own) EditorGUILayout.EndScrollView();
         }
 
         private void DrawOutput(Output output, string title, bool isNormal)
