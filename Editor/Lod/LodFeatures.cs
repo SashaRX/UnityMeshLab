@@ -135,9 +135,10 @@ namespace SashaRX.UnityMeshLab
         /// runs (the vertex moves only along it), Lock at a corner when
         /// <paramref name="lockCorners"/>.
         /// </summary>
-        internal byte[] VertexFlags(bool lockCorners)
+        internal byte[] VertexFlags(bool lockCorners, bool keepShapeEdges = true)
         {
-            var protect = Holds.ShapeEdge | Holds.Uv0Seam | Holds.ColorSeam | Holds.MaterialBorder;
+            var protect = Holds.Uv0Seam | Holds.ColorSeam | Holds.MaterialBorder;
+            if (keepShapeEdges) protect |= Holds.ShapeEdge;
             if (settings.uv2Seams == LodUv2Seams.Keep) protect |= Holds.Uv2Seam;
             var flags = new byte[workSource.Length];
             for (int w = 0; w < flags.Length; w++)
@@ -247,6 +248,7 @@ namespace SashaRX.UnityMeshLab
             if (s.uv0 != null && (s.uv0[a] - s.uv0[b]).sqrMagnitude > 1e-12f) return false;
             if (s.uv2 != null && settings.uv2Seams == LodUv2Seams.Keep && (s.uv2[a] - s.uv2[b]).sqrMagnitude > 1e-12f) return false;
             if (s.colors != null && ColorDistance(s.colors[a], s.colors[b]) > settings.colorThreshold) return false;
+            if (s.extra != null && s.extra[a] != s.extra[b]) return false;
             return s.normals == null || Vector3.Dot(s.normals[a], s.normals[b]) >= normalCos;
         }
 
@@ -331,6 +333,8 @@ namespace SashaRX.UnityMeshLab
             int a = workSource[x], b = workSource[y];
             var seams = Edges.None;
             if (s.uv0 != null && (s.uv0[a] - s.uv0[b]).sqrMagnitude > 1e-12f) seams |= Edges.Uv0Seam;
+            // Other UV data a level copies is held like a texture seam.
+            if (s.extra != null && s.extra[a] != s.extra[b]) seams |= Edges.Uv0Seam;
             if (s.uv2 != null && (s.uv2[a] - s.uv2[b]).sqrMagnitude > 1e-12f) seams |= Edges.Uv2Seam;
             if (workNormals != null && Vector3.Dot(workNormals[x], workNormals[y]) < .99999f) seams |= Edges.NormalSeam;
             if (s.colors != null && ColorDistance(s.colors[a], s.colors[b]) > settings.colorThreshold) seams |= Edges.ColorSeam;

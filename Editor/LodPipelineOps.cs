@@ -41,6 +41,55 @@ namespace SashaRX.UnityMeshLab
             public int[] screenPixelsByLevel;
             public float featureChainError;
             internal System.Func<Vector2,Vector3,Vector4>[] bakedLightmapFields;
+            /// <summary>When enabled, every level comes from the LOD core (<see cref="LodChain"/>) and the settings above are not read.</summary>
+            public CoreOptions core;
+        }
+
+        /// <summary>
+        /// The LOD core's settings: shape edges kept by angle, the error a level may make in
+        /// pixels at the height it starts to show, its triangle count a ceiling.
+        /// </summary>
+        internal struct CoreOptions
+        {
+            public bool enabled;
+            /// <summary>Faces meeting at more than this angle (degrees) make a shape edge.</summary>
+            public float shapeAngle;
+            /// <summary>The error a level may make, in pixels of a screen <see cref="screenHeight"/> pixels high.</summary>
+            public float pixelError;
+            public int screenHeight;
+            /// <summary>When above zero, the error as a share of the mesh's diagonal instead of pixels.</summary>
+            public float diagonalError;
+            /// <summary>How far past its error a level may go to reach its ceiling (2: twice).</summary>
+            public float allowance;
+            public LodUv2Seams uv2Seams;
+            /// <summary>The first LOD whose shape edges may go when they alone hold it above its ceiling (0: never).</summary>
+            public int freeShapeEdgesFrom;
+
+            internal static CoreOptions Default => new CoreOptions
+            {
+                enabled = true, shapeAngle = LodFeatures.Settings.Default.shapeAngle,
+                pixelError = 1, screenHeight = 1080, allowance = 2, uv2Seams = LodUv2Seams.Keep,
+                freeShapeEdgesFrom = 2
+            };
+
+            internal bool IsValid => shapeAngle > 0 && shapeAngle < 180 && allowance >= 1 && freeShapeEdgesFrom >= 0 &&
+                (diagonalError > 0 || (pixelError > 0 && screenHeight > 0));
+
+            internal LodChainSettings Chain(float[] ratios, float[] entryHeights, int firstLod, float objectSize)
+            {
+                var settings = LodChainSettings.Default(ratios.Length, firstLod);
+                settings.ratios = ratios;
+                settings.entryHeights = entryHeights;
+                settings.objectSize = objectSize;
+                settings.pixelError = pixelError;
+                settings.screenHeight = screenHeight;
+                settings.diagonalError = diagonalError;
+                settings.allowance = allowance;
+                settings.features.shapeAngle = shapeAngle;
+                settings.features.uv2Seams = uv2Seams;
+                settings.freeShapeEdgesFrom = freeShapeEdgesFrom;
+                return settings;
+            }
         }
 
         internal struct LevelQuality
@@ -120,6 +169,8 @@ namespace SashaRX.UnityMeshLab
             public LodAttributeCorrection.Report attributeCorrection;
             public LodHardEdges.Report hardEdges;
             public LodScreenValidation.Report screenQuality;
+            /// <summary>The LOD core's account of the level (null when the core did not make it).</summary>
+            public LodLevel core;
         }
 
         internal class Result
@@ -202,29 +253,40 @@ namespace SashaRX.UnityMeshLab
             if (opts.ratios == null || opts.count <= 0) { result.error = "No ratios"; return result; }
             if (opts.count > opts.ratios.Length) { result.error = "Missing LOD ratios"; return result; }
             opts.firstGeneratedLod = startLod;
-            if (opts.screenGuidedSelection || opts.farScreenBudget)
+            if (opts.core.enabled)
             {
-                if (opts.screenPixelsByLevel == null && opts.screenObjectPixels == 0) opts = WithScreenFootprints(opts,startLod);
-                if (opts.screenPixelsByLevel != null && opts.screenPixelsByLevel.Length < opts.count)
-                { result.error = "Missing per-LOD screen footprints"; return result; }
-                for (int i = 0; i < opts.count; i++)
+                // The core reads the triangle surface alone: none of the legacy reduction's settings or preparation apply.
+                if (!opts.core.IsValid) { result.error = "Invalid LOD core settings"; return result; }
+                if (!LodReducer.NativeReady(out string nativeReason)) { result.error = nativeReason; return result; }
+                prepared = prepared ?? new Dictionary<Mesh, LodSourceTopology>();
+                partAnalyses = partAnalyses ?? new Dictionary<Mesh, LodSmallParts.Analysis>();
+            }
+            else
+            {
+                if (opts.screenGuidedSelection || opts.farScreenBudget)
                 {
-                    int pixels = ForLevelScreenPixels(opts,i);
-                    if (pixels < 16 || pixels > 248) { result.error = "LOD screen footprint must be between 16 and 248 pixels"; return result; }
+                    if (opts.screenPixelsByLevel == null && opts.screenObjectPixels == 0) opts = WithScreenFootprints(opts,startLod);
+                    if (opts.screenPixelsByLevel != null && opts.screenPixelsByLevel.Length < opts.count)
+                    { result.error = "Missing per-LOD screen footprints"; return result; }
+                    for (int i = 0; i < opts.count; i++)
+                    {
+                        int pixels = ForLevelScreenPixels(opts,i);
+                        if (pixels < 16 || pixels > 248) { result.error = "LOD screen footprint must be between 16 and 248 pixels"; return result; }
+                    }
                 }
+                if (opts.smallParts.enabled && !opts.smallParts.IsValid) { result.error = "Invalid small-part settings"; return result; }
+                if (opts.levelQuality != null)
+                {
+                    if (opts.levelQuality.Length < opts.count) { result.error = "Missing per-LOD quality settings"; return result; }
+                    for (int i = 0; i < opts.count; i++)
+                        if (!opts.levelQuality[i].IsValid) { result.error = $"Invalid quality settings for LOD{startLod+i}"; return result; }
+                }
+                if (prepared == null && !TryPrepareSources(ctx, opts.reductionMode, out prepared, out result.error)) return result;
+                if (partAnalyses == null && !TryPrepareParts(ctx,opts.smallParts,out partAnalyses,out result.error)) return result;
+                if (opts.smallParts.enabled)
+                    foreach (var analysis in partAnalyses.Values)
+                        if (!analysis.Matches(analysis.source.data.source)) { result.error = "Small-part source geometry changed after preflight"; return result; }
             }
-            if (opts.smallParts.enabled && !opts.smallParts.IsValid) { result.error = "Invalid small-part settings"; return result; }
-            if (opts.levelQuality != null)
-            {
-                if (opts.levelQuality.Length < opts.count) { result.error = "Missing per-LOD quality settings"; return result; }
-                for (int i = 0; i < opts.count; i++)
-                    if (!opts.levelQuality[i].IsValid) { result.error = $"Invalid quality settings for LOD{startLod+i}"; return result; }
-            }
-            if (prepared == null && !TryPrepareSources(ctx, opts.reductionMode, out prepared, out result.error)) return result;
-            if (partAnalyses == null && !TryPrepareParts(ctx,opts.smallParts,out partAnalyses,out result.error)) return result;
-            if (opts.smallParts.enabled)
-                foreach (var analysis in partAnalyses.Values)
-                    if (!analysis.Matches(analysis.source.data.source)) { result.error = "Small-part source geometry changed after preflight"; return result; }
 
             var lgGo = ctx.LodGroup.gameObject;
             var sourceMeshes = new List<(MeshEntry entry, Mesh mesh)>();
@@ -269,11 +331,13 @@ namespace SashaRX.UnityMeshLab
                 // The heights the group ends with, known before any level is made: a level's
                 // size on screen where it starts to show is the height of the level before it.
                 var plannedHeights = PlannedTransitions(newLods, cullHeight, startLod, opts.count);
+                var coreChains = opts.core.enabled ? CoreChains(ctx, sourceMeshes, opts, startLod, plannedHeights, cancelled) : null;
                 for (int lodIdx = 0; lodIdx < opts.count; lodIdx++)
                 {
                     CheckGenerationCancellation(cancelled);
                     float ratio = opts.ratios[lodIdx];
-                    var levelOptions = ForLevel(opts,lodIdx);
+                    // The core reads none of the legacy per-level settings (their arrays may be stale).
+                    var levelOptions = coreChains != null ? opts : ForLevel(opts,lodIdx);
                     var settings = new MeshSimplifier.SimplifySettings
                     {
                         targetRatio  = ratio,
@@ -296,9 +360,11 @@ namespace SashaRX.UnityMeshLab
 
                     var parentToContainer = new Dictionary<Transform, Transform>();
 
-                    foreach (var (entry, srcMesh) in sourceMeshes)
+                    for (int sourceIdx = 0; sourceIdx < sourceMeshes.Count; sourceIdx++)
                     {
+                        var (entry, srcMesh) = sourceMeshes[sourceIdx];
                         CheckGenerationCancellation(cancelled);
+                        var coreLevel = coreChains?[sourceIdx].levels[lodIdx];
                         validatedTriangles.TryGetValue(srcMesh,out var previous);
                         // A candidate accepted under weaker native constraints must
                         // not bypass a later, stricter profile via color-only reuse.
@@ -310,7 +376,8 @@ namespace SashaRX.UnityMeshLab
                         var reductionSources = prepared;
                         var reductionMesh = srcMesh;
                         var reductionSettings = settings;
-                        if (partAnalyses.TryGetValue(srcMesh,out var analysis))
+                        LodSmallParts.Analysis analysis = null;
+                        if (coreLevel == null && partAnalyses.TryGetValue(srcMesh,out analysis))
                         {
                             float entryHeight = EntryHeight(plannedHeights, lodLevel);
                             if (levelOptions.screenGuidedSelection)
@@ -355,6 +422,18 @@ namespace SashaRX.UnityMeshLab
                         string reductionNote;
                         try
                         {
+                            if (coreLevel != null)
+                            {
+                                r = CoreResult(coreChains[sourceIdx].source, coreLevel, srcMesh.name);
+                                loop = null;
+                                reductionNote = LodReport.Note(coreLevel);
+                                // Lightmap seams were let go: the kept vertices carry their own source UV2, right
+                                // within a chart and not across a collapsed seam, until Transfer rebuilds it.
+                                if (opts.core.uv2Seams == LodUv2Seams.Free && coreChains[sourceIdx].source.Surface.uv2 != null)
+                                    reductionNote += " Lightmap seams were not kept: run UV2 Transfer for this level before baking.";
+                            }
+                            else
+                            {
                             levelOptions.bakedLightmapFields = levelOptions.screenBudget && levelOptions.correctSurfaceAttributes &&
                                 TriCount(reductionMesh)*reductionSettings.targetRatio <= 512
                                 ? LodLightmapFields.TryCapture(entry.renderer)?.fields : null;
@@ -391,6 +470,7 @@ namespace SashaRX.UnityMeshLab
                                 }
                                 reductionNote += " "+r.hardEdges.Note;
                             }
+                            }
                         }
                         catch (System.OperationCanceledException) { r = new MeshSimplifier.SimplifyResult { error = CancellationMessage }; loop = null; reductionNote = null; }
                         finally { if (retained != null) Object.DestroyImmediate(retained.data.source); }
@@ -402,7 +482,7 @@ namespace SashaRX.UnityMeshLab
                         else if (partPlan.note != null) reductionNote = partPlan.note+" "+reductionNote;
                         if (!r.ok)
                             throw new System.InvalidOperationException($"Failed on {srcMesh.name}: {r.error}");
-                        if (partPlan.removed.Count == 0 && opts.reductionMode == LodReductionMode.Triangles &&
+                        if (coreLevel == null && partPlan.removed.Count == 0 && opts.reductionMode == LodReductionMode.Triangles &&
                             ((opts.prioritizeTriangleBudget && opts.preserveHardEdges) ||
                              (!opts.prioritizeTriangleBudget && !opts.skipColorValidation && levelOptions.maxColorError > 0)))
                             validatedTriangles[srcMesh] = (r.simplifiedMesh,levelOptions);
@@ -412,7 +492,12 @@ namespace SashaRX.UnityMeshLab
                             ? (float)r.simplifiedTriCount / sourceTriCount : 1f;
                         int targetTris = Mathf.Max(1, Mathf.CeilToInt(sourceTriCount * ratio));
                         bool targetNotReached = r.simplifiedTriCount > targetTris;
-                        if (targetNotReached)
+                        if (coreLevel != null)
+                        {
+                            if (targetNotReached || coreLevel.overTolerance)
+                                UvtLog.Warn($"[LodPipelineOps] LOD{lodLevel} of {srcMesh.name}: {reductionNote}");
+                        }
+                        else if (targetNotReached)
                             UvtLog.Warn($"[LodPipelineOps] LOD{lodLevel}: target ≈ {targetTris:N0} tris ({ratio:P1}), got {r.simplifiedTriCount:N0} ({actualRatio:P1}). " +
                                 $"Target Error={levelOptions.targetError:G3}, achieved error={r.resultError:G3}, UV2 Weight={opts.uv2Weight:G3}, " +
                                 $"Normal Weight={levelOptions.normalWeight:G3}, Max Color Error={levelOptions.maxColorError:G3}, Lock Border={opts.lockBorder}, Preserve Hard Edges={opts.preserveHardEdges}. Error / attribute constraints or topology prevent further reduction.");
@@ -450,6 +535,7 @@ namespace SashaRX.UnityMeshLab
                             attributeCorrection = loop?.attributeCorrection,
                             hardEdges = r.hardEdges,
                             screenQuality = loop?.screenQuality,
+                            core = coreLevel,
                             reductionNote = reductionNote,
                             allowedColorError = opts.skipColorValidation ? 0 : levelOptions.maxColorError,
                             allowedNormalAngle = levelOptions.maxNormalAngle, targetError = levelOptions.targetError,
@@ -586,6 +672,96 @@ namespace SashaRX.UnityMeshLab
             Undo.CollapseUndoOperations(generationUndoGroup);
             result.ok = true;
             return result;
+        }
+
+        /// <summary>One source's levels from the LOD core, with the source read once to build them.</summary>
+        internal sealed class CoreChain
+        {
+            public LodMeshSource source;
+            public LodLevel[] levels;
+        }
+
+        static CoreChain[] CoreChains(UvToolContext ctx, List<(MeshEntry entry, Mesh mesh)> sources, Options opts, int startLod,
+            float[] plannedHeights, System.Func<bool> cancelled)
+        {
+            var ratios = new float[opts.count];
+            var heights = new float[opts.count];
+            for (int i = 0; i < opts.count; i++)
+            {
+                ratios[i] = opts.ratios[i];
+                heights[i] = EntryHeight(plannedHeights, startLod + i);
+            }
+            var chains = new CoreChain[sources.Count];
+            var byMesh = new Dictionary<(Mesh, float), CoreChain>();
+            for (int i = 0; i < sources.Count; i++)
+            {
+                CheckGenerationCancellation(cancelled);
+                var (entry, mesh) = sources[i];
+                float size = CoreObjectSize(ctx.LodGroup, entry.renderer);
+                if (byMesh.TryGetValue((mesh, size), out chains[i])) continue;
+                UvProgress.Report(0, $"LOD core: {mesh.name}");
+                var source = new LodMeshSource(mesh);
+                var settings = opts.core.Chain(ratios, heights, startLod, size);
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var levels = RunCancellable(source.Surface, settings, mesh.name, cancelled);
+                UvtLog.Info($"[LodPipelineOps] LOD core: {mesh.name} ({source.Surface.TriangleCount:N0} tris) → " +
+                    string.Join(" / ", System.Array.ConvertAll(levels, l => l.triangles.ToString("N0"))) + $" in {clock.ElapsedMilliseconds} ms");
+                chains[i] = byMesh[(mesh, size)] = new CoreChain { source = source, levels = levels };
+            }
+            return chains;
+        }
+
+        /// <summary>
+        /// A chain on a worker (it touches no Unity object), the main thread meanwhile reporting
+        /// progress and turning a cancel request into the chain's token, so Cancel stops it at
+        /// its next run instead of after every level.
+        /// </summary>
+        static LodLevel[] RunCancellable(LodSurface surface, LodChainSettings settings, string name, System.Func<bool> cancelled)
+        {
+            using (var cancel = new System.Threading.CancellationTokenSource())
+            {
+                var chain = System.Threading.Tasks.Task.Run(() => LodChain.Run(surface, settings, cancel.Token));
+                try
+                {
+                    while (!chain.Wait(50))
+                    {
+                        UvProgress.Report(-1, $"LOD core: {name}");
+                        if (UvProgress.CancelRequested || cancelled?.Invoke() == true) cancel.Cancel();
+                    }
+                }
+                catch (System.AggregateException failed)
+                {
+                    // Waited for to the end: the worker is over before the token is disposed.
+                    if (failed.InnerException is System.OperationCanceledException) CheckGenerationCancellation(() => true);
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failed.InnerException ?? failed).Throw();
+                }
+                return chain.Result;
+            }
+        }
+
+        /// <summary>
+        /// The LODGroup's size in the units of a renderer's mesh: the height on screen a level's
+        /// error is set against. Zero when unknown (the core then takes the mesh's own size).
+        /// </summary>
+        internal static float CoreObjectSize(LODGroup group, Renderer renderer)
+        {
+            if (group == null || group.size <= 0) return 0;
+            float groupScale = LargestAxis(group.transform.lossyScale);
+            float rendererScale = renderer != null ? LargestAxis(renderer.transform.lossyScale) : groupScale;
+            return rendererScale > 0 ? group.size * groupScale / rendererScale : 0;
+
+            static float LargestAxis(Vector3 scale) => Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
+        }
+
+        static MeshSimplifier.SimplifyResult CoreResult(LodMeshSource source, LodLevel level, string name)
+        {
+            var mesh = source.Build(level.mesh, name);
+            return new MeshSimplifier.SimplifyResult
+            {
+                ok = true, simplifiedMesh = mesh,
+                originalTriCount = level.sourceTriangles, simplifiedTriCount = level.triangles,
+                resultError = level.error, draftUv = MeshUvState.IsDraft(mesh)
+            };
         }
 
         /// <summary>
