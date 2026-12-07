@@ -339,13 +339,15 @@ namespace SashaRX.UnityMeshLab
 
             if (renderer != null)
             {
-                // Slots past the old submeshes (drawn over the last one) are the material check's.
+                // Slots past the old submeshes are drawn over the last one: they stay with it, and
+                // go with it when it is the one removed (kept, they would draw over another).
                 int before = keep.Count + removed;
                 var kept = new HashSet<int>(keep);
+                bool overflowStays = kept.Contains(before - 1);
                 var materials = renderer.sharedMaterials;
                 var remaining = new List<Material>();
                 for (int s = 0; s < materials.Length; s++)
-                    if (s >= before || kept.Contains(s)) remaining.Add(materials[s]);
+                    if (s >= before ? overflowStays : kept.Contains(s)) remaining.Add(materials[s]);
                 if (remaining.Count != materials.Length)
                 {
                     Undo.RecordObject(renderer, "Remove Empty Submeshes");

@@ -207,6 +207,27 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { 3, 4, 5 }, m.GetIndices(0));
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void OverflowMaterialsFollowTheLastSubmesh(bool lastIsEmpty)
+        {
+            var m = new Mesh { name = "OverflowFixture", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up } };
+            owned.Add(m);
+            m.subMeshCount = 2;
+            m.SetIndices(lastIsEmpty ? new[] { 0, 1, 2 } : new int[0], MeshTopology.Triangles, 0);
+            m.SetIndices(lastIsEmpty ? new int[0] : new[] { 0, 1, 2 }, MeshTopology.Triangles, 1);
+            var holder = new GameObject("OverflowFixture");
+            owned.Add(holder);
+            var renderer = holder.AddComponent<MeshRenderer>();
+            var mats = new[] { "A", "B", "C" }.Select(n => new Material(Shader.Find("Hidden/InternalErrorShader")) { name = n }).ToArray();
+            owned.AddRange(mats);
+            renderer.sharedMaterials = mats;
+            Assert.AreEqual(1, CleanupTool.RemoveEmptySubmeshes(m, renderer));
+            var names = renderer.sharedMaterials.Select(x => x.name).ToArray();
+            CollectionAssert.AreEqual(lastIsEmpty ? new[] { "A" } : new[] { "B", "C" }, names,
+                "C drew over the last submesh: it goes with it, or stays with it");
+        }
+
         static Array ToChecks(params string[] rows)
         {
             var checks = Array.CreateInstance(CheckType, rows.Length);
