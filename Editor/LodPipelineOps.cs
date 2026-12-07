@@ -320,6 +320,9 @@ namespace SashaRX.UnityMeshLab
                 if (!opts.core.IsValid) { error = "Invalid LOD core settings"; return null; }
                 if (!LodReducer.NativeReady(out string nativeReason)) { error = nativeReason; return null; }
                 opts.firstGeneratedLod = startLod;
+                // The run keeps its own ratios: the tab's array can change while the job runs,
+                // and the levels it writes are worded by the ratios they were made with.
+                opts.ratios = (float[])opts.ratios.Clone();
                 var sources = new List<(MeshEntry entry, Mesh mesh)>();
                 foreach (var e in ctx.MeshEntries)
                 {

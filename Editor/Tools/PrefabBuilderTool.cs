@@ -11,7 +11,7 @@ using UnityEditor.SceneManagement;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("prefab_builder", MeshLabLibraries.Simplification, MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets, MeshLabLibraries.Collision)]
-    public class PrefabBuilderTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolAssetLifecycle
+    public class PrefabBuilderTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolAssetLifecycle, IUvToolBusy
     {
         UvToolContext ctx;
         UvCanvasView canvas;
@@ -1123,9 +1123,36 @@ namespace SashaRX.UnityMeshLab
         // Make one level's meshes again from the LOD0 meshes of the same name key (LOD0 'Wall'
         // pairs with LODN 'Wall_LOD2'), by the LOD core, as a job: the renderer objects stay, so a
         // prefab instance keeps its structure; only their meshes change, in one Undo step.
+        // The regenerate job in flight: the hub keeps the context still while it runs, and when
+        // the window closes it asks the job to stop and waits for it through WhenIdle.
+        UiJob regenJob;
+        readonly List<System.Action> whenRegenIdle = new List<System.Action>();
+
+        bool IUvToolBusy.Busy => regenJob != null && regenJob.IsRunning;
+
+        void IUvToolBusy.WhenIdle(System.Action action)
+        {
+            if (action == null) return;
+            if (regenJob != null && regenJob.IsRunning) whenRegenIdle.Add(action);
+            else action();
+        }
+
+        void RegenJobEnded(UiJob ended)
+        {
+            if (!ReferenceEquals(regenJob, ended)) return;
+            regenJob = null;
+            var waiting = whenRegenIdle.ToArray();
+            whenRegenIdle.Clear();
+            foreach (var action in waiting)
+            {
+                try { action(); }
+                catch (System.Exception ex) { UvtLog.Warn("[LOD] After regenerate: " + ex.Message); }
+            }
+        }
+
         void RegenerateLod(int lodIndex)
         {
-            if (ctx.LodGroup == null) return;
+            if (ctx.LodGroup == null || (regenJob != null && regenJob.IsRunning)) return;
             // The level's ceiling: half the triangles of the level before, as before the core.
             float ratio = Mathf.Clamp(Mathf.Pow(0.5f, lodIndex), 0.05f, 0.95f);
             var core = LodPipelineOps.CoreOptions.Default;
@@ -1136,13 +1163,20 @@ namespace SashaRX.UnityMeshLab
                 if (outcome == UiJobOutcome.Done && replaced > 0 && group != null)
                 {
                     UvtLog.Info($"[LOD] Regenerated LOD{lodIndex}: {replaced} mesh(es), ceiling {ratio:P0}.");
-                    ctx.Refresh(group);
+                    // Only the group the tab still shows is refreshed: another one may be in the context now.
+                    if (ctx != null && ctx.LodGroup == group) ctx.Refresh(group);
                 }
                 else if (outcome == UiJobOutcome.Failed) UvtLog.Error($"[LOD] Regenerate LOD{lodIndex}: {failed?.Message}");
                 requestRepaint?.Invoke();
             }, out string error);
             if (job == null) { UvtLog.Warn($"[LOD] {error}"); return; }
-            if (!job.Start()) UvtLog.Warn($"[LOD] Regenerate LOD{lodIndex}: {UiJob.BusyReason}");
+            job.Then((outcome, failed) => RegenJobEnded(job));
+            regenJob = job;
+            if (!job.Start())
+            {
+                regenJob = null;
+                UvtLog.Warn($"[LOD] Regenerate LOD{lodIndex}: {UiJob.BusyReason}");
+            }
         }
 
         void MoveRendererBetweenLods(Renderer renderer, int fromLod, int toLod)
