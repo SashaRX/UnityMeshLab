@@ -439,6 +439,8 @@ namespace SashaRX.UnityMeshLab.Tests
             root = new GameObject("Grid"); root.AddComponent<MeshFilter>().sharedMesh = mesh; root.AddComponent<MeshRenderer>();
             var context = new UvToolContext(); context.Refresh(LodGenerationTool.CreateLodGroupFromRenderers(root));
             var tool = new LodGenerationTool(); tool.OnActivate(context,null);
+            // The legacy reducer's source preflight: the core reads triangles and has none.
+            typeof(LodGenerationTool).GetField("generateLegacy",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(tool,true);
             typeof(LodGenerationTool).GetMethod("ExecGenerateLods",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(tool,new object[] {1});
             var generated = context.GeneratedLodObjects.ToArray();
             foreach (var go in generated) Track(go.GetComponent<MeshFilter>().sharedMesh);

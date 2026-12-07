@@ -53,7 +53,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The version of <see cref="meshoptSimplifyConstrained"/>: 1 takes Lock / Protect with
         /// LockBorder, Sparse, ErrorAbsolute, Prune and Permissive; 2 also Regularize and
-        /// RegularizeLight. A caller that passes an option asks for its version first: an
+        /// RegularizeLight; 3 also PreserveFolds, ErrorClamped and
+        /// <see cref="meshoptSimplifyConstrainedUpdate"/>. A caller that passes an option asks for its version first: an
         /// older plugin answers less (or has no such entry point) and is not called.
         /// </summary>
         [DllImport(DLL)]
@@ -70,6 +71,20 @@ namespace SashaRX.UnityMeshLab
             float targetRatio, float targetError, uint options,
             uint[] outIndices, out uint outIndexCount, out float outResultError);
 
+        /// <summary>
+        /// meshopt_simplifyWithUpdate with the constrained call's checks (version 3): positions
+        /// (float3 packed), attributes and indices are updated in place, the kept vertices moved
+        /// to where they fit the source best.
+        /// </summary>
+        [DllImport(DLL)]
+        internal static extern int meshoptSimplifyConstrainedUpdate(
+            float[] positions, uint vertexCount,
+            uint[] indices, uint indexCount,
+            float[] attributes, float[] attributeWeights, uint attributeCount,
+            byte[] vertexLocks,
+            float targetRatio, float targetError, uint options,
+            out uint outIndexCount, out float outResultError);
+
         internal const byte VertexLock = 1;
         internal const byte VertexProtect = 2;
 
@@ -82,5 +97,9 @@ namespace SashaRX.UnityMeshLab
         // meshoptimizer v1.3, pinned in Native~/CMakeLists.txt; existing options ABI.
         public const uint SimplifyPermissive    = 1 << 5;
         public const uint SimplifyRegularizeLight = 1 << 6;
+        /// <summary>Keep fold lines between opposite-facing triangles (version 3).</summary>
+        public const uint SimplifyPreserveFolds = 1 << 7;
+        /// <summary>Clamp the attribute error to the position error's scale (version 3).</summary>
+        public const uint SimplifyErrorClamped = 1 << 8;
     }
 }
