@@ -67,9 +67,8 @@ namespace SashaRX.UnityMeshLab
         void DrawNextProblem()
         {
             var places = ProblemPlaces();
-            string none = places.Count == 0 ? "Every place the player can be at is inside the probes, with no light from behind a wall." : null;
-            if (!UiActions.Row(places.Count == 0 ? "No problem places" : $"Next problem › ({problemCursor % places.Count + 1} of {places.Count})",
-                    "Frame the next place the player can be at that is outside the probes or gets light from behind a wall", OverlayRow, UiRole.Neutral, none))
+            if (!UiActions.Row(NextProblemLabel(places.Count), "Frame the next place the player can be at that is outside the probes or gets light from behind a wall",
+                    OverlayRow, UiRole.Neutral, NoProblemReason(places.Count)))
                 return;
             state.showProblemPoints = true;
             Frame(places[problemCursor % places.Count]);
@@ -79,8 +78,29 @@ namespace SashaRX.UnityMeshLab
         // The problem places of what is shown: the draft's measured coverage, else the result's, worst room first.
         List<Vector3> ProblemPlaces()
         {
-            var rooms = ShowsDraft ? draftProblems : problems;
+            var rooms = ShownProblems;
             return rooms == null ? new List<Vector3>() : rooms.SelectMany(room => room.Places).ToList();
+        }
+
+        // Null while what is shown has not been measured: no calculation yet, or a draft changed since its coverage was measured.
+        List<ProbeRoomProblems> ShownProblems => ShowsDraft ? draftProblems : problems;
+
+        string NextProblemLabel(int places)
+        {
+            if (places > 0)
+                return $"Next problem › ({problemCursor % places + 1} of {places})";
+            return ShownProblems == null ? "Problem places: not measured" : "No problem places";
+        }
+
+        // Why there is no place to walk to: nothing measured says nothing about the places, a measurement without one says they are all fine.
+        string NoProblemReason(int places)
+        {
+            if (places > 0)
+                return null;
+            if (ShownProblems != null)
+                return "Every place the player can be at is inside the probes, with no light from behind a wall.";
+            return ShowsDraft ? "The draft as it is now has not been measured: Measure the Draft's Coverage in the Draft step."
+                : "Nothing is calculated yet: Calculate in the Rooms or the Open Space step.";
         }
     }
 }

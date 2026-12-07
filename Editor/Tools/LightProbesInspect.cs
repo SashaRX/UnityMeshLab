@@ -130,7 +130,7 @@ namespace SashaRX.UnityMeshLab
         {
             var point = inspected.Point;
             float size = HandleUtility.GetHandleSize(point);
-            Handles.color = Color.white;
+            Handles.color = ProbePalette.Marked;
             Handles.SphereHandleCap(0, point, Quaternion.identity, size * .08f, EventType.Repaint);
             if (inspected.Inside)
             {
