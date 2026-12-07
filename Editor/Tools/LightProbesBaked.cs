@@ -130,6 +130,20 @@ namespace SashaRX.UnityMeshLab
                 bakedError = JobBlockedBy ?? notStarted;
         }
 
+        /// <summary>Something a check of the baked probes found is held: dark probes, the interpolation, its gaps.</summary>
+        internal bool HasBakedFindings => measured != null || dark != null || prediction != null || gaps != null;
+
+        // What the checks found is of one bake of one scene: another bake or another scene drops all of it. A check still
+        // going reads what is gone, so it stops too. Only the check: another job of the tab is not theirs to stop.
+        void ForgetBakedFindings()
+        {
+            dark = null;
+            measured = null;
+            prediction = null;
+            gaps = null;
+            StopBakeCheck();
+        }
+
         // The check going, if any, is asked to stop and what it finds is not taken.
         void StopBakeCheck()
         {

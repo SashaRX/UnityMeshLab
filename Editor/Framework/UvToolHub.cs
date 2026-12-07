@@ -718,6 +718,7 @@ namespace SashaRX.UnityMeshLab
             if (selected) EditorGUI.DrawRect(new Rect(rect.x + 1, rect.yMax - 2, rect.width - 2, 2), accent);
             if (!working || Event.current.type != EventType.Repaint) return;
             var track = HubTabBar.ProgressTrack(rect);
+            EditorGUI.DrawRect(HubTabBar.ProgressWash(rect, fraction), UiTheme.TabProgressWash);
             EditorGUI.DrawRect(track, fraction < 0f ? UiTheme.TabProgressUnknown : UiTheme.TabProgressTrack);
             if (fraction >= 0f) EditorGUI.DrawRect(HubTabBar.ProgressFill(track, fraction), UiTheme.TabProgress);
         }
@@ -1751,6 +1752,11 @@ namespace SashaRX.UnityMeshLab
             var next = registry.CreateTools(MeshLabModuleRegistry.ToolTypes(), Repaint, tools);
             bool keepActive = previous != null && next.Contains(previous) && (DebugUi.Enabled || !(previous is IUvToolDebugOnly));
             if (!keepActive) DeactivateTool();
+            // A tab the settings took out is never shown again: its work behind the others ends here, as with the window.
+            if (tools != null)
+                foreach (var tool in tools)
+                    if (!next.Contains(tool))
+                        CloseTool(tool);
             modules = registry;
             tools = next;
             activeToolIndex = keepActive ? tools.IndexOf(previous) : tools.FindIndex(t => DebugUi.Enabled || !(t is IUvToolDebugOnly));

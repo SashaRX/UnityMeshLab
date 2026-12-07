@@ -164,6 +164,17 @@ namespace SashaRX.UnityMeshLab
         internal static Color TabProgressTrack => Color.Lerp(SplitBar, PrimaryColor, .25f);
         /// <summary>The whole bar while the progress is not known.</summary>
         internal static Color TabProgressUnknown => Color.Lerp(SplitBar, PrimaryColor, .6f);
+        /// <summary>The tint over the done part of the tab's button, light enough to read the name through.</summary>
+        internal static Color TabProgressWash
+        {
+            get
+            {
+                Color wash = PrimaryColor;
+                wash.a = TabProgressWashAlpha;
+                return wash;
+            }
+        }
+        const float TabProgressWashAlpha = .3f;
 
         /// <summary>A button's background tint, or null when the role has none.</summary>
         internal static Color? Tint(UiRole role) => role switch

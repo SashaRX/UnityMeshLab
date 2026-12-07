@@ -26,6 +26,17 @@ namespace SashaRX.UnityMeshLab
         internal static Rect ProgressFill(Rect track, float fraction) =>
             fraction < 0f ? track : new Rect(track.x, track.y, track.width * Mathf.Clamp01(fraction), track.height);
 
+        /// <summary>
+        /// The part of a tab's button that is tinted as done, from its left side, like a taskbar button of a
+        /// program at work: seen at a glance where the bar alone is thin. The whole button while the progress is not known.
+        /// </summary>
+        internal static Rect ProgressWash(Rect tab, float fraction)
+        {
+            var track = ProgressTrack(tab);
+            var fill = ProgressFill(track, fraction);
+            return new Rect(fill.x, tab.y, fill.width, Mathf.Max(0f, tab.height - ProgressHeight));
+        }
+
         /// <summary>What a tab's tooltip says while its work is in flight.</summary>
         internal static string ProgressTooltip(string tab, float fraction) =>
             fraction < 0f ? tab + ": working. It goes on while another tab is shown."
