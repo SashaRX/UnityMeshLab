@@ -391,6 +391,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Texture Packer: a file replace that failed after moving the original to its backup name (Windows `ReplaceFile`) no longer lets the batch cleanup delete the original; the original is moved back and the backup joins the batch only after a successful replace.
 - FBX saves resolve authored materials through every active preview layer on a renderer. Checker, shell and lightmap previews from different Mesh Lab windows can now stack without a lower preview material being written to the file as if the user had assigned it.
 
+### Removed
+- The **UV1 Hierarchy** tab. The UV2 Transfer pipeline now handles models without a LODGroup, which was that tab's reason to exist; its pack also waited on the native pack on the main thread.
+
 ## [1.2.0] - 2026-10-14
 
 ### Added
