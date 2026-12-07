@@ -45,7 +45,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
             Assert.That(options.core.IsValid, Is.True);
             Assert.That(options.core.pixelError, Is.EqualTo(1));
-            Assert.That(options.core.freeShapeEdgesFrom, Is.EqualTo(2));
+            Assert.That(options.core.freeShapeEdgesFrom, Is.EqualTo(1));
             Assert.That(options.count, Is.EqualTo(2));
             CollectionAssert.AreEqual(new[] {1f/3,1f/9,1f/27,1f/81}, options.ratios);
             Assert.That(LodGenerationTool.SteppedRatios(.3f,3,2),Is.EqualTo(new[] {.1f,.03333333f}).Within(1e-7f));

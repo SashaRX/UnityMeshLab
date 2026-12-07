@@ -56,10 +56,28 @@ that held it above its ceiling (`LodReport`):
 | Corners where shape edges meet | Locked on LOD1 |
 | Open borders | Collapse only along themselves |
 
-From *Free shape edges from* (LOD2) on, a level held above its ceiling by shape
-edges alone is run again without them; it is taken when lighter and still within
-its error. On most models the far levels are then held by their UV0 seams, and
-the report says so.
+From *Free shape edges from* (LOD1) on, a level held above its ceiling by shape
+edges alone is run again without them and without its corner locks; it is taken
+when lighter and still within its error.
+
+A level still above its ceiling is asked what holds it by trying: one run at its
+error with each kind of protected vertex let go, then each pair, then all, until
+one is lighter. meshoptimizer locks a protected vertex where more than two seams
+meet (a texture island's corner on a lightmap chart's border, a seam across a
+shape edge), so on a model with many islands one kind let go alone often takes
+nothing away; the report then names the kinds that hold the level together and
+how many triangles it would have without them ("Held by texture (UV0) seams and
+lightmap (UV2) seams together, where they meet: without them about 140 tris").
+Only the lightmap seams are the user's to let go (*UV2 seams = Free*, then UV2
+Transfer per level); texture seams stay, or the texture would tear.
+
+## Prefab instances
+
+A LODGroup inside a prefab instance gets its levels as overrides: the new level
+objects are added to the instance, the LODGroup takes its levels in place, and a
+replaced level object that comes from the prefab is switched off instead of
+destroyed (it cannot be destroyed in an instance; the log names it). The
+instance is never unpacked.
 
 ## Native side
 
