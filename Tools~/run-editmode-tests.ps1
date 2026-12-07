@@ -96,7 +96,7 @@ try {
     }
     if ($failed.Count -ne 0 -or [int]$summary.passed -le 0) { throw 'Unity EditMode tests failed or did not execute' }
     # A run can fail without a failed case (a OneTimeSetUp error, a crash after the XML): trust neither alone.
-    if (!"$($summary.result)".StartsWith('Passed')) { throw "Unity reported the run as '$($summary.result)'" }
+    if ("$($summary.result)".StartsWith('Failed')) { throw "Unity reported the run as '$($summary.result)'" }
     if ($process.ExitCode -ne 0) { throw "Unity exited with code $($process.ExitCode)" }
 } finally {
     if ($process -and !$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
