@@ -232,12 +232,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 finally
                 {
                     release.Set();
-                    var clock = Stopwatch.StartNew();
-                    while (UiJob.LeftBehind > 0 && clock.ElapsedMilliseconds < TimeoutMs)
+                    SpinWait.SpinUntil(() =>
                     {
                         UiJob.WatchLeftBehind();
-                        Thread.Sleep(1);
-                    }
+                        return UiJob.LeftBehind == 0;
+                    }, TimeoutMs);
                 }
             }
 
