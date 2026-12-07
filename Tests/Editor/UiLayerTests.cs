@@ -375,6 +375,11 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(UiTheme.FieldWidth, UiFields.FieldWidthIn(UiTheme.SettingsMinWidth), "The narrowest column: fields do not shrink");
             Assert.AreEqual(UiTheme.FieldWidth + 100f, UiFields.FieldWidthIn(UiTheme.SettingsWidth + 100f), "A column dragged wider gives its fields the room");
             Assert.AreEqual(UiTheme.FieldMaxWidth, UiFields.FieldWidthIn(5000f), "but a field is never stretched across the window");
+            // A sidebar narrower than a label and a field: the field takes what the label leaves, then stops giving way.
+            for (float sidebar = UiTheme.LabelWidth + UiTheme.FieldMinWidth + UiTheme.SettingsChrome; sidebar < UiTheme.SettingsMinWidth; sidebar += 10f)
+                Assert.AreEqual(sidebar, UiTheme.LabelWidth + UiFields.FieldWidthIn(sidebar) + UiTheme.SettingsChrome, 0.01f, $"sidebar {sidebar}");
+            Assert.AreEqual(UiTheme.FieldMinWidth, UiFields.FieldWidthIn(220f), "The narrowest sidebar");
+            Assert.That(UiFields.FieldWidthIn(UiTheme.SettingsMinWidth - 1f), Is.LessThanOrEqualTo(UiTheme.FieldWidth), "No jump at the column's minimum");
             // At every width the window can leave the column, a label and a field fit it with their surround.
             for (float window = 800f; window <= 3840f; window += 40f)
                 foreach (float wanted in new[] { 0f, UiTheme.SettingsWidth, 520f, 5000f })

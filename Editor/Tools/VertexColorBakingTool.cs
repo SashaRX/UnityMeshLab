@@ -529,10 +529,10 @@ namespace SashaRX.UnityMeshLab
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     UiFields.Label("Target", "Channel the AO is stored in. RGB writes the same AO to R, G and B and keeps alpha.");
-                    channelType = EditorGUILayout.Popup(channelType, channelTypeNames, GUILayout.Width(UiFields.FieldWidth - UiTheme.RowWideButtonWidth));
+                    channelType = EditorGUILayout.Popup(channelType, channelTypeNames, GUILayout.Width(UiFields.FieldWidth - UiTheme.RowButtonWidth));
                     var compNames = channelType == 0 ? colorCompNames : uvCompNames;
                     if (channelComp >= compNames.Length) channelComp = 0;
-                    channelComp = EditorGUILayout.Popup(channelComp, compNames, GUILayout.Width(UiTheme.RowWideButtonWidth));
+                    channelComp = EditorGUILayout.Popup(channelComp, compNames, GUILayout.Width(UiTheme.RowButtonWidth));
                     GUILayout.FlexibleSpace();
                 }
 
