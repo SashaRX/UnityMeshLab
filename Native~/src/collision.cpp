@@ -16,18 +16,7 @@
 #define EXPORT extern "C" __attribute__((visibility("default")))
 #endif
 
-struct ConvexHullData
-{
-    std::vector<float> vertices;  // x,y,z,x,y,z,...
-    std::vector<int>   indices;   // i0,i1,i2,...
-    int vertexCount;
-    int indexCount;
-};
-
-struct DecompResult
-{
-    std::vector<ConvexHullData> hulls;
-};
+#include "convex_result.h"
 
 // ══════════════════════════════════════════════════════════════════
 // Convex Decomposition — V-HACD 4.x handle-based API

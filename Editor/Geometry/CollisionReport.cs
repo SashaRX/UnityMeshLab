@@ -22,6 +22,9 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Model units; 0: no opening wider than the limit was closed.</summary>
             internal float closedOpening;
             internal bool closedAtHullLimit;
+            /// <summary>Convex: parts decomposed by each engine; parts CoACD could not take (not closed).</summary>
+            internal int coacdParts, vhacdParts, notClosedParts;
+            internal bool coacdUnavailable;
             /// <summary>Simplified: the error asked for, model units.</summary>
             internal float requestedError;
             internal CollisionFit.Fit fit = CollisionFit.None;
@@ -55,10 +58,24 @@ namespace SashaRX.UnityMeshLab
                           (node.built == Built.Simplified ? $"; asked for {node.requestedError:0.####}" : ""));
             if (node.mergedGroups > 0)
                 lines.Add($"{node.partGroups} part groups; {node.mergedGroups} joined to their nearest to fit Max Hulls");
+            string engines = Engines(node);
+            if (engines != null) lines.Add(engines);
             if (node.closedOpening > 0)
                 lines.Add($"An opening of {node.closedOpening:0.###} units is closed: {CollisionOpeningGuard.ClosedCause(node.closedAtHullLimit)}");
             return lines;
         }
+
+        /// <summary>Which engine decomposed the parts, and why V-HACD took some when CoACD was asked.</summary>
+        internal static string Engines(Node node)
+        {
+            if (node.coacdUnavailable) return "CoACD is not in this build of the native plugin: V-HACD decomposed every part";
+            if (node.coacdParts == 0 && node.notClosedParts == 0) return null;
+            string line = $"CoACD: {Parts(node.coacdParts)}";
+            if (node.notClosedParts > 0) line += $"; V-HACD: {Parts(node.notClosedParts)} not closed (open edges or holes)";
+            return line;
+        }
+
+        static string Parts(int count) => count == 1 ? "1 part" : $"{count} parts";
 
         static string Hulls(Node node)
         {

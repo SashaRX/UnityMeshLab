@@ -37,6 +37,33 @@ set(MESHOPT_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 FetchContent_MakeAvailable(meshoptimizer)
 
+# CoACD (MIT; its CDT submodule is MPL-2.0), pinned. Only its sources are compiled, into an
+# object library baked into our shared lib: its own CMake project (OpenVDB, Boost, spdlog, a
+# command-line tool) is never configured. Without OpenVDB there is no voxel preprocessing, so
+# CoACD takes closed meshes only; the bridge answers anything else as not manifold.
+FetchContent_Declare(
+    coacd
+    GIT_REPOSITORY https://github.com/SarahWeiii/CoACD.git
+    GIT_TAG        841fcd66e8720722db48abf633f59172dba5d2f8 # main, 2026-12-02
+    GIT_SUBMODULES "3rd/cdt"
+    SOURCE_SUBDIR  "no-cmake-project"
+)
+FetchContent_MakeAvailable(coacd)
+file(GLOB_RECURSE COACD_SOURCES "${coacd_SOURCE_DIR}/src/*.cpp" "${coacd_SOURCE_DIR}/src/*.cc")
+list(FILTER COACD_SOURCES EXCLUDE REGEX ".*preprocess.*")
+add_library(meshlab-coacd OBJECT ${COACD_SOURCES} "${coacd_SOURCE_DIR}/public/coacd.cpp")
+target_compile_features(meshlab-coacd PUBLIC cxx_std_20)
+target_include_directories(meshlab-coacd
+    PUBLIC "${coacd_SOURCE_DIR}/public"
+    PRIVATE "${coacd_SOURCE_DIR}/3rd/cdt/CDT/include")
+target_compile_definitions(meshlab-coacd PUBLIC COACD_STATIC
+    PRIVATE WITH_3RD_PARTY_LIBS=0 DISABLE_SPDLOG WITH_STD_THREADS=1 _USE_MATH_DEFINES)
+target_compile_options(meshlab-coacd PRIVATE
+    $<$<CXX_COMPILER_ID:MSVC>:/bigobj /W0 /O2 /DNDEBUG>
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w -O2 -DNDEBUG>)
+find_package(Threads REQUIRED)
+target_link_libraries(meshlab-coacd PUBLIC Threads::Threads)
+
 # Optional Intel oneTBB experiment. Keep normal plugin builds dependency-free
 # until the paired model benchmark establishes a benefit. Pin reviewed sources.
 option(MESHLAB_TBB_PACKING "Use oneTBB for deterministic chart placement searches" OFF)
@@ -84,6 +111,7 @@ add_library(xatlas-unity SHARED
     src/collision.cpp
     src/remesh.cpp
     src/footprint_search.cpp
+    src/coacd_bridge.cpp
 )
 
 target_include_directories(xatlas-unity PRIVATE
@@ -93,6 +121,7 @@ target_include_directories(xatlas-unity PRIVATE
 
 # Link meshoptimizer (static lib baked into our shared lib)
 target_link_libraries(xatlas-unity PRIVATE meshoptimizer)
+target_link_libraries(xatlas-unity PRIVATE meshlab-coacd)
 if(MESHLAB_ISPC_PACKING)
     target_link_libraries(xatlas-unity PRIVATE meshlab-ispc-masks)
 endif()
@@ -183,6 +212,9 @@ if(MESHLAB_BUILD_TESTS)
     add_executable(meshlab-crease-test tests/crease_test.cpp)
     target_link_libraries(meshlab-crease-test PRIVATE xatlas-unity)
     add_test(NAME crease COMMAND meshlab-crease-test)
+    add_executable(meshlab-coacd-test tests/coacd_test.cpp)
+    target_link_libraries(meshlab-coacd-test PRIVATE xatlas-unity)
+    add_test(NAME coacd COMMAND meshlab-coacd-test)
     add_executable(meshlab-bit-image-test tests/bit_image_test.cpp)
     if(MESHLAB_ISPC_PACKING)
         target_link_libraries(meshlab-bit-image-test PRIVATE meshlab-ispc-masks)
