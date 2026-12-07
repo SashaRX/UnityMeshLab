@@ -197,6 +197,9 @@ namespace SashaRX.UnityMeshLab
                 })
                 .AtOnce("Writing meshes", () =>
                 {
+                    // The level may have changed while it was made (a renderer moved to another level,
+                    // levels removed): its meshes are written only where the job found them.
+                    RefuseChangedLevel(group, lodIndex, entryHeight, targets);
                     Undo.IncrementCurrentGroup();
                     int undoGroup = Undo.GetCurrentGroup();
                     Undo.SetCurrentGroupName($"Regenerate LOD{lodIndex}");
@@ -230,6 +233,22 @@ namespace SashaRX.UnityMeshLab
                     }
                 })
                 .Then((outcome, failed) => done?.Invoke(outcome, replaced, failed));
+        }
+
+        static void RefuseChangedLevel(LODGroup group, int lodIndex, float entryHeight, List<(MeshFilter filter, CoreChain chain)> targets)
+        {
+            const string changed = "The LODGroup changed while the level was made: regenerate again.";
+            if (group == null) throw new System.InvalidOperationException(changed);
+            var lods = group.GetLODs();
+            if (lodIndex >= lods.Length || lods[lodIndex - 1].screenRelativeTransitionHeight != entryHeight)
+                throw new System.InvalidOperationException(changed);
+            var level = lods[lodIndex].renderers ?? System.Array.Empty<Renderer>();
+            foreach (var (filter, _) in targets)
+            {
+                if (filter == null) continue;
+                var renderer = filter.GetComponent<Renderer>();
+                if (renderer == null || System.Array.IndexOf(level, renderer) < 0) throw new System.InvalidOperationException(changed);
+            }
         }
 
         static IEnumerator<float> ReadChains(List<CoreChain> chains)
