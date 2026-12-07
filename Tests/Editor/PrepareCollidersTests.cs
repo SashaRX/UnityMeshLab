@@ -31,6 +31,8 @@ namespace SashaRX.UnityMeshLab.Tests
 
             public void Bind(PrepareContext context, GameObject host, string surface, string origin, string subject, PrepareReport report, bool apply)
             {
+                // As a real binding does: a host without its surface is a change, so a run that only binds still applies.
+                if (!bound.ContainsKey(host.name)) report.Add(PrepareLevel.Changed, subject, "Surface", surface ?? "none");
                 if (apply) bound[host.name] = surface;
             }
         }

@@ -63,9 +63,16 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(root); }
         }
 
+        // The stand-in is a prefab, and a prefab's target is changed in place: the steps are run on it as on the
+        // model it stands for (PrepareTarget.ForAsset names a model by its importer).
+        static PrepareTarget ModelTarget(string path)
+            => (PrepareTarget)Activator.CreateInstance(typeof(PrepareTarget),
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null,
+                new object[] { PrepareTargetKind.ModelAsset, path, null }, null);
+
         static PrepareReport Run(IPrepareStep step, PrefabOutput output, string model, bool apply)
         {
-            var context = new PrepareContext(PrepareTarget.ForAsset(model), output.Root, false, output.Refusal, output);
+            var context = new PrepareContext(ModelTarget(model), output.Root, false, output.Refusal, output);
             var report = new PrepareReport(model);
             if (apply) step.Apply(context, report);
             else step.Plan(context, report);
@@ -134,18 +141,19 @@ namespace SashaRX.UnityMeshLab.Tests
                 var report = Run(new PrefabStep(), output, model, false);
                 Assert.IsTrue(report.BlocksApply, "an Error: Apply is refused");
                 Assert.AreEqual(output.Refusal, new ColliderStep().SkipReason(
-                    new PrepareContext(PrepareTarget.ForAsset(model), null, false, output.Refusal, output)));
+                    new PrepareContext(ModelTarget(model), null, false, output.Refusal, output)));
             }
         }
 
         [Test]
-        public void SkipReason_SaysAPrefabAndASceneObjectAreChangedInPlace()
+        public void SkipReason_OnlyAModelThatWasNotOpenedIsSkipped()
         {
             string model = Model("SM_Bench");
             var step = new PrefabStep();
-            StringAssert.Contains("in place", step.SkipReason(new PrepareContext(PrepareTarget.ForAsset(model), null, false)));
+            StringAssert.Contains("not opened", step.SkipReason(new PrepareContext(ModelTarget(model), null, false)));
+            Assert.IsNull(step.SkipReason(new PrepareContext(PrepareTarget.ForAsset(model), null, false)), "a prefab is changed in place");
             var go = new GameObject("Bench");
-            try { StringAssert.Contains("with Undo", step.SkipReason(new PrepareContext(PrepareTarget.ForSceneObject(go), go, true))); }
+            try { Assert.IsNull(step.SkipReason(new PrepareContext(PrepareTarget.ForSceneObject(go), go, true)), "a scene object is changed in place"); }
             finally { Object.DestroyImmediate(go); }
         }
     }
