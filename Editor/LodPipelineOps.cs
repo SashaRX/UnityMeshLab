@@ -685,12 +685,40 @@ namespace SashaRX.UnityMeshLab
                 var source = new LodMeshSource(mesh);
                 var settings = opts.core.Chain(ratios, heights, startLod, size);
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                var levels = LodChain.Run(source.Surface, settings);
+                var levels = RunCancellable(source.Surface, settings, mesh.name, cancelled);
                 UvtLog.Info($"[LodPipelineOps] LOD core: {mesh.name} ({source.Surface.TriangleCount:N0} tris) → " +
                     string.Join(" / ", System.Array.ConvertAll(levels, l => l.triangles.ToString("N0"))) + $" in {clock.ElapsedMilliseconds} ms");
                 chains[i] = byMesh[(mesh, size)] = new CoreChain { source = source, levels = levels };
             }
             return chains;
+        }
+
+        /// <summary>
+        /// A chain on a worker (it touches no Unity object), the main thread meanwhile reporting
+        /// progress and turning a cancel request into the chain's token, so Cancel stops it at
+        /// its next run instead of after every level.
+        /// </summary>
+        static LodLevel[] RunCancellable(LodSurface surface, LodChainSettings settings, string name, System.Func<bool> cancelled)
+        {
+            using (var cancel = new System.Threading.CancellationTokenSource())
+            {
+                var chain = System.Threading.Tasks.Task.Run(() => LodChain.Run(surface, settings, cancel.Token));
+                try
+                {
+                    while (!chain.Wait(50))
+                    {
+                        UvProgress.Report(-1, $"LOD core: {name}");
+                        if (UvProgress.CancelRequested || cancelled?.Invoke() == true) cancel.Cancel();
+                    }
+                }
+                catch (System.AggregateException failed)
+                {
+                    // Waited for to the end: the worker is over before the token is disposed.
+                    if (failed.InnerException is System.OperationCanceledException) CheckGenerationCancellation(() => true);
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failed.InnerException ?? failed).Throw();
+                }
+                return chain.Result;
+            }
         }
 
         /// <summary>
@@ -726,7 +754,8 @@ namespace SashaRX.UnityMeshLab
                 : $"error {level.error * 1000:0.##} mm (allowed {level.tolerance * 1000:0.##} mm)";
             string note = $"{level.triangles:N0} of {level.ceiling:N0} tris, {error}.";
             if (level.triangles > level.ceiling || level.noLighter) note += $" Held by {CoreLimitName(level.limit)}.";
-            if (level.overTolerance) note += " Went past its error to reach the ceiling.";
+            if (level.unreduced) note += " No reduction stayed within the error as measured: the level keeps the source's surface.";
+            else if (level.overTolerance) note += " Went past its error to reach the ceiling.";
             if (level.noLighter) note += " No lighter than the level before: that one stands at the shape's minimum for this error.";
             if (level.shapeEdges > 0) note += $" Shape edges kept: {level.shapeEdgesKept}/{level.shapeEdges}.";
             return note;

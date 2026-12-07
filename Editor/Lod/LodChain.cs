@@ -82,6 +82,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The level has as many triangles as the one before: that one already stands at the shape's minimum for this error.</summary>
         public bool noLighter;
         public int shapeEdges, shapeEdgesKept, runs;
+        /// <summary>No reduction stayed within the error as measured: the level is the source's surface.</summary>
+        public bool unreduced;
         public double milliseconds;
 
         internal float ErrorPixels => pixel > 0 ? error / pixel : 0;
@@ -141,6 +143,13 @@ namespace SashaRX.UnityMeshLab
                 };
                 int runsBefore = search.Runs;
                 var level = search.Level(pass, settings.allowance, previous);
+                float allowed = tolerances[i] * Mathf.Max(1, settings.allowance) * Slack;
+                // A level never heavier than the one before, nor past its allowance as measured:
+                // the level before stands in (its error is within this one's), else a verified run.
+                if (i > 0 && (level.triangles > previous || level.error > allowed))
+                    level = Repeat(levels[i - 1], ceiling, level.limit);
+                else if (level.error > allowed)
+                    level = search.Verified(pass, allowed);
                 level.lod = lod;
                 level.sourceTriangles = sourceTriangles;
                 level.tolerance = tolerances[i];
@@ -148,11 +157,20 @@ namespace SashaRX.UnityMeshLab
                 level.runs = search.Runs - runsBefore;
                 level.milliseconds = clock.Elapsed.TotalMilliseconds;
                 level.noLighter = i > 0 && level.triangles >= previous;
+                level.overTolerance = level.error > tolerances[i] * Slack;
                 levels[i] = level;
                 previous = level.triangles;
             }
             return levels;
         }
+
+        /// <summary>The level before, standing in for a level that could not be lighter within its allowance.</summary>
+        static LodLevel Repeat(LodLevel before, int ceiling, LodLimit limit) => new LodLevel
+        {
+            mesh = before.mesh, ceiling = ceiling, triangles = before.triangles, error = before.error,
+            limit = limit, shapeEdges = before.shapeEdges, shapeEdgesKept = before.shapeEdgesKept,
+            unreduced = before.unreduced
+        };
 
         /// <summary>How far past its limit a measured error may be: sampling and float noise.</summary>
         const float Slack = 1.02f;
@@ -214,6 +232,29 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
                 return Finish(free, pass.ceiling, Holding(features, free.outcome.indices), pass.error);
+            }
+
+            /// <summary>
+            /// The first level within <paramref name="allowed"/> as measured: runs at a quarter of
+            /// the error and less until one is; the source itself when none is.
+            /// </summary>
+            internal LodLevel Verified(LodReducer.Pass pass, float allowed)
+            {
+                var flags = features.VertexFlags(pass.lockCorners);
+                pass.ceiling = 1;
+                float error = pass.error;
+                for (int attempt = 0; attempt < Attempts; attempt++)
+                {
+                    error *= .25f;
+                    pass.error = error;
+                    var run = new Try { outcome = reducer.Run(pass, flags, cancel) };
+                    run.measured = Measure(run.outcome);
+                    if (run.measured <= allowed) return Finish(run, pass.ceiling, Holding(features, run.outcome.indices), allowed);
+                }
+                var source = new Try { outcome = new LodReducer.Outcome { indices = features.workIndices, triangles = features.workIndices.Length / 3 } };
+                var level = Finish(source, pass.ceiling, LodLimit.Tolerance, allowed);
+                level.unreduced = true;
+                return level;
             }
 
             struct Try

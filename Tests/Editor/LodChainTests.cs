@@ -115,6 +115,26 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ChainWithOneErrorForEveryLevelNeverGetsHeavier()
+        {
+            // An error as a share of the diagonal is the same for every level: a level that used
+            // its allowance must not be followed by a heavier one.
+            foreach (var surface in new[] { LodTestShapes.Sphere(), LodTestShapes.Barrier(), LodTestShapes.Cylinder() })
+            {
+                var settings = LodChainSettings.Default(4);
+                settings.diagonalError = .002f;
+                var levels = LodChain.Run(surface, settings);
+                int previous = surface.TriangleCount;
+                foreach (var level in levels)
+                {
+                    Assert.That(level.triangles, Is.LessThanOrEqualTo(previous), $"LOD{level.lod}");
+                    Assert.That(level.error, Is.LessThanOrEqualTo(Allowed(level)), $"LOD{level.lod}");
+                    previous = level.triangles;
+                }
+            }
+        }
+
+        [Test]
         public void SameSourceGivesTheSameLevels()
         {
             var first = Chain(LodTestShapes.Barrier(), 2);
