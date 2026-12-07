@@ -1348,24 +1348,33 @@ namespace SashaRX.UnityMeshLab
         // With uvs (2 per point), a point counts as covered only by one that also has its UV:
         // a turned object can keep its point set while its texture turns with it.
         internal static bool SamePoints(double[] a, double[] b, double[] aUv, double[] bUv)
+            => SamePoints(a, b, aUv != null && bUv != null ? new[] { Channel.Of(aUv, bUv, a.Length / 3, 1e-6, 0) } : Array.Empty<Channel>());
+
+        // Each channel (values per point, as many per point on both sides) must match too.
+        static bool SamePoints(double[] a, double[] b, Channel[] channels)
         {
             if (a.Length == 0 || b.Length == 0) return a.Length == b.Length;
-            var reach = new Reach { point = ReachOf(a, b, 1e-9) };
-            if (aUv != null && bUv != null)
-            {
-                reach.uv = ReachOf(aUv, bUv, 1e-6);
-                reach.aUv = aUv;
-                reach.bUv = bUv;
-            }
+            var reach = new Reach { point = ReachOf(a, b, 1e-9), channels = channels };
             if (!Covered(a, b, reach)) return false;
-            (reach.aUv, reach.bUv) = (reach.bUv, reach.aUv);
+            foreach (var channel in channels) (channel.a, channel.b) = (channel.b, channel.a);
             return Covered(b, a, reach);
         }
 
         sealed class Reach
         {
-            public double point, uv;
-            public double[] aUv, bUv;
+            public double point;
+            public Channel[] channels;
+        }
+
+        // A per-point attribute both sides have (a UV set, the colours), with how far values may differ.
+        sealed class Channel
+        {
+            public double[] a, b;
+            public int stride;
+            public double reach;
+
+            public static Channel Of(double[] a, double[] b, int points, double least, double fixedReach)
+                => new Channel { a = a, b = b, stride = points > 0 ? a.Length / points : 0, reach = fixedReach > 0 ? fixedReach : ReachOf(a, b, least) };
         }
 
         static double ReachOf(double[] a, double[] b, double least)
@@ -1376,16 +1385,24 @@ namespace SashaRX.UnityMeshLab
             return Math.Max(extent * 1e-5, least);
         }
 
-        // Every corner of the copy has a corner of Unity's mesh at its point with its first UV,
-        // and the other way round. Without a UV set on either side the points alone decide.
+        // Every corner of the copy has a corner of Unity's mesh at its point with its first UV and
+        // its colour, and the other way round. A channel missing on either side is not compared;
+        // without both the points alone decide.
         static bool SameCorners(FbxMesh made, FbxMeshData expected)
         {
-            var sets = FbxLayerChannels.UvElements(made);
-            if (sets.Count == 0 || expected.uvs.Count == 0) return true;
             var topology = new FbxLayerChannels.Topology(made);
-            var uv = FbxLayerChannels.ReadUv(sets[0], topology);
+            int corners = topology.cornerControlPoint.Length;
+            var channels = new List<Channel>();
+            var sets = FbxLayerChannels.UvElements(made);
+            if (sets.Count > 0 && expected.uvs.Count > 0)
+                channels.Add(Channel.Of(FbxLayerChannels.ReadUv(sets[0], topology), expected.uvs[0], corners, 1e-6, 0));
+            var color = FbxLayerChannels.ColorElement(made);
+            // Unity keeps a colour in 8 bits a component: a reach of more than half a step.
+            if (color != null && expected.colors != null)
+                channels.Add(Channel.Of(FbxLayerChannels.ReadColor(color, topology), expected.colors, corners, 0, 0.01));
+            if (channels.Count == 0) return true;
             var points = CornerPoints(FbxStructureEdit.ControlPoints(made), topology.cornerControlPoint);
-            return SamePoints(points, CornerPoints(expected.controlPoints, expected.polygonVertices), uv, expected.uvs[0]);
+            return SamePoints(points, CornerPoints(expected.controlPoints, expected.polygonVertices), channels.ToArray());
         }
 
         static double[] CornerPoints(double[] controlPoints, int[] cornerPoint)
@@ -1433,9 +1450,17 @@ namespace SashaRX.UnityMeshLab
         {
             double ex = a[i * 3] - b[j * 3], ey = a[i * 3 + 1] - b[j * 3 + 1], ez = a[i * 3 + 2] - b[j * 3 + 2];
             if (ex * ex + ey * ey + ez * ez > reach.point * reach.point) return false;
-            if (reach.aUv == null) return true;
-            double eu = reach.aUv[i * 2] - reach.bUv[j * 2], ev = reach.aUv[i * 2 + 1] - reach.bUv[j * 2 + 1];
-            return eu * eu + ev * ev <= reach.uv * reach.uv;
+            foreach (var channel in reach.channels)
+            {
+                double sum = 0;
+                for (int k = 0; k < channel.stride; k++)
+                {
+                    double e = channel.a[i * channel.stride + k] - channel.b[j * channel.stride + k];
+                    sum += e * e;
+                }
+                if (!(sum <= channel.reach * channel.reach)) return false;
+            }
+            return true;
         }
 
         // ── Materials ──

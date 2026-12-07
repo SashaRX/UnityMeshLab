@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // Three quad nodes: Crate at the origin, Bolt beside it, Other further away. With
         // instanced, Other shows Crate's mesh; with boltShares, Bolt does.
-        static void WriteModel(string path, bool instanced, bool boltShares, bool uv0 = false, bool otherSharesBolt = false, bool materials = false)
+        static void WriteModel(string path, bool instanced, bool boltShares, bool uv0 = false, bool otherSharesBolt = false, bool materials = false, bool colors = false)
         {
             using var manager = FbxManager.Create();
             var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
@@ -50,6 +50,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 // A UV1 is written only after a UV0.
                 if (uv0) { data.uvNames.Add("map1"); data.uvs.Add(new double[] { 0, 0, 1, 0, 1, 1, 0, 1 }); }
                 if (materials) data.polygonMaterials = new[] { 0 };
+                // A colour per corner, none alike: a quarter turn changes which point has which.
+                if (colors) data.colors = new double[] { 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1 };
                 return FbxStructureEdit.CreateMesh(scene, name, data);
             }
             var crate = Quad("Crate", 100);
@@ -75,10 +77,10 @@ namespace SashaRX.UnityMeshLab.Tests
         // The model imported readable, placed in the scene as a prefab instance with a LODGroup,
         // Crate and Bolt sharing a material, Other another.
         (string path, UvToolContext ctx, GameObject instance) Scene(bool instanced, bool boltShares = false, bool unpack = false, bool lightmapUvs = false,
-            bool otherSharesBolt = false, bool importMaterials = false, bool uv0 = false)
+            bool otherSharesBolt = false, bool importMaterials = false, bool uv0 = false, bool colors = false)
         {
             string path = folder + "/model.fbx";
-            WriteModel(Path.GetFullPath(path), instanced, boltShares, uv0: lightmapUvs || uv0, otherSharesBolt: otherSharesBolt, materials: importMaterials);
+            WriteModel(Path.GetFullPath(path), instanced, boltShares, uv0: lightmapUvs || uv0, otherSharesBolt: otherSharesBolt, materials: importMaterials, colors: colors);
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
             var importer = (ModelImporter)AssetImporter.GetAtPath(path);
             importer.isReadable = true;
@@ -257,9 +259,10 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AMergeOfAnObjectTurnedInPlaceIsWrittenFromUnitysMesh()
+        public void AMergeOfAnObjectTurnedInPlaceIsWrittenFromUnitysMesh([Values(false, true)] bool byColors)
         {
-            var (path, ctx, instance) = Scene(false, uv0: true);
+            // Told by its texture, or without one by its vertex colours.
+            var (path, ctx, instance) = Scene(false, uv0: !byColors, colors: byColors);
             // Bolt turned a quarter about its own centre and face normal: its points stay where
             // the file's node puts them, its texture does not.
             var bolt = instance.GetComponentsInChildren<MeshFilter>().Single(f => f.name == "Bolt");
@@ -278,6 +281,21 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(FbxStructureEdit.FindNodes(saved.Scene, "Bolt"), "the merge was saved");
             var crate = FbxStructureEdit.FindNodes(saved.Scene, "Crate").Single().GetMesh();
             Assert.AreEqual(4, crate.GetPolygonCount(), "the file's quads would put Bolt's texture back as it was: Unity's triangles are written");
+        }
+
+        [Test]
+        public void AMergeOfColouredObjectsInPlaceIsAnExactCopy()
+        {
+            var (path, ctx, _) = Scene(false, colors: true);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
+            var crate = FbxStructureEdit.FindNodes(saved.Scene, "Crate").Single().GetMesh();
+            Assert.AreEqual(2, crate.GetPolygonCount(), "the colours Unity imported match the file's within its 8 bits: both quads are copied");
         }
 
         [Test]
@@ -396,6 +414,26 @@ namespace SashaRX.UnityMeshLab.Tests
             var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[] { (Node("Bolt"), Node("Crate")) });
 
             Assert.That(consumers.Refusals, Has.Some.Contains("'Bolt' in '" + folder + "/CrateUnrendered.prefab'"), "nothing there would render Bolt's faces");
+        }
+
+        [Test]
+        public void AKeptObjectOfAnotherMaterialTakesNothingIn()
+        {
+            var (path, _, _) = Scene(false);
+            var red = new Material(Shader.Find("Standard")) { name = "Red" };
+            var blue = new Material(Shader.Find("Standard")) { name = "Blue" };
+            AssetDatabase.CreateAsset(red, folder + "/Red.mat");
+            AssetDatabase.CreateAsset(blue, folder + "/Blue.mat");
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+            go.transform.Find("Bolt").GetComponent<MeshRenderer>().sharedMaterial = red;
+            go.transform.Find("Crate").GetComponent<MeshRenderer>().sharedMaterial = blue;
+            PrefabUtility.SaveAsPrefabAsset(go, folder + "/RedBolt.prefab");
+            UnityEngine.Object.DestroyImmediate(go);
+
+            var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[] { (Node("Bolt"), Node("Crate")) });
+
+            Assert.That(consumers.Refusals, Has.Some.Contains("'Bolt' in '" + folder + "/RedBolt.prefab'"), "its faces would turn blue");
         }
 
         [Test]

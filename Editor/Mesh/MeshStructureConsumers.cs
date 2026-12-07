@@ -252,7 +252,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 }
                 if (role == Role.Absorbed && !TakenIn(filter, shownKept))
-                    refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows {KeptNames(filter)}, the node that takes its faces in, where the model has it");
+                    refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows {KeptNames(filter)}, the node that takes its faces in, where the model has it and with its materials");
                 root.uses.Add(new Use { path = PathOf(transform, filter), role = role, split = SplitOf(filter, filter.sharedMesh, role), mesh = filter.sharedMesh.name });
             }
             foreach (var collider in gameObject.GetComponentsInChildren<MeshCollider>(true))
@@ -376,7 +376,17 @@ namespace SashaRX.UnityMeshLab
         // merge of its mesh.
         bool TakenIn(MeshFilter absorbed, List<MeshFilter> shownKept)
             => MergesOf(absorbed).Exists(by => shownKept.Exists(kept => kept.sharedMesh.name == by.kept
-                && (by.place == null || Close(kept.transform.worldToLocalMatrix * absorbed.transform.localToWorldMatrix, by.place.Value))));
+                && (by.place == null || Close(kept.transform.worldToLocalMatrix * absorbed.transform.localToWorldMatrix, by.place.Value))
+                && SameLook(absorbed, kept)));
+
+        // The kept object renders the faces it takes in with a material the absorbed object gave
+        // them: every material of the absorbed object's renderer is among the kept one's.
+        static bool SameLook(MeshFilter absorbed, MeshFilter kept)
+        {
+            if (!absorbed.TryGetComponent<MeshRenderer>(out var from) || !kept.TryGetComponent<MeshRenderer>(out var to)) return true;
+            var keptMaterials = to.sharedMaterials;
+            return from.sharedMaterials.All(m => Array.IndexOf(keptMaterials, m) >= 0);
+        }
 
         List<TakenBy> MergesOf(MeshFilter absorbed)
         {
