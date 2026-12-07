@@ -142,8 +142,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (outcome == UiJobOutcome.Failed)
                 bakedError = "Dark probes: " + error.Message;
-            // A check that ended while the tab was away is of a bake the tab no longer watches.
-            if (outcome != UiJobOutcome.Done || !IsActive)
+            // Shown or behind another tab, a check that ran through gives its findings: a bake since would have stopped it.
+            if (outcome != UiJobOutcome.Done)
                 return;
             measured = found;
             dark = null;

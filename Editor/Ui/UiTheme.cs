@@ -157,6 +157,12 @@ namespace SashaRX.UnityMeshLab
 
         static readonly Color DefaultTabAccent = new Color(.70f, .76f, .82f);
 
+        /// <summary>The bar on a tab whose work is in flight: what is done of it, and the rest.</summary>
+        internal static Color TabProgress => PrimaryColor;
+        internal static Color TabProgressTrack => Color.Lerp(SplitBar, PrimaryColor, .25f);
+        /// <summary>The whole bar while the progress is not known.</summary>
+        internal static Color TabProgressUnknown => Color.Lerp(SplitBar, PrimaryColor, .6f);
+
         /// <summary>A button's background tint, or null when the role has none.</summary>
         internal static Color? Tint(UiRole role) => role switch
         {

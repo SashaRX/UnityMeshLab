@@ -48,6 +48,8 @@ namespace SashaRX.UnityMeshLab.Tests
             if (active)
                 tool.OnDeactivate();
             active = false;
+            // What a test left going behind the tab (a check, the watch over bakes and the scene) ends with the window.
+            tool.OnWindowClosing();
             if (previousPreferences == null) EditorPrefs.DeleteKey(PreferencesKey);
             else EditorPrefs.SetString(PreferencesKey, previousPreferences);
             // Closes A and B, whichever are still open: the last open scene cannot be closed, only replaced.
@@ -271,7 +273,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void LeavingTheTabStopsACheckOfTheBakedProbes()
+        public void ACheckOfTheBakedProbesGoesOnBehindAnotherTabAndStopsWithTheWindow()
         {
             UiJobOutcome? outcome = null;
             var check = new UiJob("A check of the bake").InSlices("Waiting", Forever).Then((ended, error) => outcome = ended);
@@ -282,13 +284,19 @@ namespace SashaRX.UnityMeshLab.Tests
                 tool.OnDeactivate();
                 active = false;
                 check.Advance();
+                Assert.IsTrue(check.IsRunning, "leaving the tab stopped its check");
+                Assert.IsTrue(tool.Working, "the tab's button does not show the check that goes on behind another tab");
+
+                tool.OnWindowClosing();
+                check.Advance();
             }
             finally
             {
                 check.Cancel();
                 check.Advance();
             }
-            Assert.AreEqual(UiJobOutcome.Cancelled, outcome, "a check went on after the tab was left: its findings would be of a bake nobody watches");
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome, "a check went on after the window closed");
+            Assert.IsFalse(tool.Working);
         }
 
         [TestCase(false)]

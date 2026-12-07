@@ -53,5 +53,30 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(0f, HubTabBar.Wheel(10f, new Vector2(0f, -3f), Content, view), "Not past the start");
             Assert.AreEqual(Content - view, HubTabBar.Wheel(Content, new Vector2(0f, 3f), Content, view), "Not past the end");
         }
+
+        [Test]
+        public void ATabsProgressLiesAlongItsLowerEdge()
+        {
+            var tab = new Rect(100f, 0f, 80f, 22f);
+
+            var track = HubTabBar.ProgressTrack(tab);
+            Assert.AreEqual(tab.yMax, track.yMax, 1e-4f, "On the tab's lower edge");
+            Assert.AreEqual(HubTabBar.ProgressHeight, track.height, 1e-4f);
+            Assert.Greater(track.xMin, tab.xMin, "Inside the button's sides");
+            Assert.Less(track.xMax, tab.xMax);
+
+            Assert.AreEqual(0f, HubTabBar.ProgressFill(track, 0f).width, 1e-4f);
+            Assert.AreEqual(track.width * .25f, HubTabBar.ProgressFill(track, .25f).width, 1e-3f);
+            Assert.AreEqual(track.width, HubTabBar.ProgressFill(track, 3f).width, 1e-3f, "Never past the tab");
+            Assert.AreEqual(track, HubTabBar.ProgressFill(track, -1f), "Not known: the whole bar, in its own colour");
+        }
+
+        [Test]
+        public void ATabAtWorkSaysSoInItsTooltip()
+        {
+            StringAssert.Contains("42 %", HubTabBar.ProgressTooltip("Visibility", .42f));
+            StringAssert.Contains("working", HubTabBar.ProgressTooltip("Visibility", -1f));
+            StringAssert.StartsWith("Visibility", HubTabBar.ProgressTooltip("Visibility", .42f));
+        }
     }
 }

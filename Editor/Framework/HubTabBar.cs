@@ -16,6 +16,21 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Points a notch of the mouse wheel moves the row.</summary>
         internal const float WheelStep = 40f;
 
+        /// <summary>The height of the bar a tab shows along its lower edge while its work is in flight.</summary>
+        internal const float ProgressHeight = 3f;
+
+        /// <summary>Where a tab's progress bar lies: along its lower edge, inside the button's sides.</summary>
+        internal static Rect ProgressTrack(Rect tab) => new Rect(tab.x + 1f, tab.yMax - ProgressHeight, Mathf.Max(0f, tab.width - 2f), ProgressHeight);
+
+        /// <summary>The part of the track that is filled at <paramref name="fraction"/>: all of it while the progress is not known (below 0).</summary>
+        internal static Rect ProgressFill(Rect track, float fraction) =>
+            fraction < 0f ? track : new Rect(track.x, track.y, track.width * Mathf.Clamp01(fraction), track.height);
+
+        /// <summary>What a tab's tooltip says while its work is in flight.</summary>
+        internal static string ProgressTooltip(string tab, float fraction) =>
+            fraction < 0f ? tab + ": working. It goes on while another tab is shown."
+                : tab + ": " + Mathf.RoundToInt(Mathf.Clamp01(fraction) * 100f) + " %. It goes on while another tab is shown.";
+
         /// <summary>The tabs need more room than the row has.</summary>
         internal static bool Overflows(float contentWidth, float rowWidth) => contentWidth > rowWidth + .5f;
 

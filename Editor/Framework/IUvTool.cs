@@ -72,6 +72,23 @@ namespace SashaRX.UnityMeshLab
     /// the hub keeps the context still while <see cref="Busy"/> and tidies up after it when
     /// the window goes first.
     /// </summary>
+    /// <summary>
+    /// A tool whose work goes on while another tab is shown: leaving the tab never stops it. The hub
+    /// draws its progress on the tool's tab and tells it when the window closes, the one moment the
+    /// work is stopped for it.
+    /// </summary>
+    internal interface IUvToolBackground
+    {
+        /// <summary>Work is in flight, on this tab or behind another.</summary>
+        bool Working { get; }
+
+        /// <summary>Its progress, 0..1; below 0 while it is not known.</summary>
+        float WorkProgress { get; }
+
+        /// <summary>The window closes: stop the work and let go of what was kept for it.</summary>
+        void OnWindowClosing();
+    }
+
     internal interface IUvToolBusy
     {
         bool Busy { get; }
