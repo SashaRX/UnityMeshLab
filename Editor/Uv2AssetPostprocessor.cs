@@ -570,23 +570,32 @@ namespace SashaRX.UnityMeshLab
                     relativeToEdges: entry.schemaVersion >= Uv2DataAsset.EdgeRelativeWeldSchemaVersion);
                 if (welded != null && welded != mesh)
                 {
-                    mesh.Clear();
-                    mesh.vertices = welded.vertices;
-                    mesh.normals = welded.normals;
-                    mesh.tangents = welded.tangents;
-                    mesh.colors = welded.colors;
-                    for (int ch = 0; ch < 8; ch++)
+                    try
                     {
-                        var uvs = new List<Vector2>();
-                        welded.GetUVs(ch, uvs);
-                        if (uvs.Count > 0) mesh.SetUVs(ch, uvs);
+                        mesh.Clear();
+                        mesh.vertices = welded.vertices;
+                        mesh.normals = welded.normals;
+                        mesh.tangents = welded.tangents;
+                        mesh.colors = welded.colors;
+                        for (int ch = 0; ch < 8; ch++)
+                        {
+                            var uvs = new List<Vector2>();
+                            welded.GetUVs(ch, uvs);
+                            if (uvs.Count > 0) mesh.SetUVs(ch, uvs);
+                        }
+                        mesh.boneWeights = welded.boneWeights;
+                        mesh.bindposes = welded.bindposes;
+                        mesh.subMeshCount = welded.subMeshCount;
+                        for (int s = 0; s < welded.subMeshCount; s++)
+                            mesh.SetTriangles(welded.GetTriangles(s), s);
+                        mesh.RecalculateBounds();
                     }
-                    mesh.boneWeights = welded.boneWeights;
-                    mesh.bindposes = welded.bindposes;
-                    mesh.subMeshCount = welded.subMeshCount;
-                    for (int s = 0; s < welded.subMeshCount; s++)
-                        mesh.SetTriangles(welded.GetTriangles(s), s);
-                    mesh.RecalculateBounds();
+                    finally
+                    {
+                        // Its channels are copied into the imported mesh: the welded copy itself
+                        // would otherwise stay in memory after every import of the model.
+                        UnityEngine.Object.DestroyImmediate(welded);
+                    }
                 }
             }
 
@@ -977,52 +986,43 @@ namespace SashaRX.UnityMeshLab
                             }
                         }
 
+                        // The unfilled vertex takes every channel of the raw vertex it stands for.
+                        void FillFromRaw(int idx, int raw)
+                        {
+                            optPos[idx] = rawPos[raw];
+                            if (optNormals != null && rawNormals != null && raw < rawNormals.Length)
+                                optNormals[idx] = rawNormals[raw];
+                            if (optTangents != null && rawTangents != null && raw < rawTangents.Length)
+                                optTangents[idx] = rawTangents[raw];
+                            if (optColors != null && rawColors != null && raw < rawColors.Length)
+                                optColors[idx] = rawColors[raw];
+                            for (int ch = 0; ch < 8; ch++)
+                            {
+                                if (ch == 1 || optUvs[ch] == null || rawUvs[ch] == null) continue;
+                                if (raw < rawUvs[ch].Count)
+                                    optUvs[ch][idx] = rawUvs[ch][raw];
+                            }
+                        }
+
+                        // The nearest raw vertex closer than 0.1 (squared), as a scan of every raw vertex
+                        // would find it, without that scan per unfilled vertex on the import thread.
+                        PointGrid rawGrid = null;
                         foreach (int idx in unfilledIndices)
                         {
                             if (optToRaw.TryGetValue(idx, out int rawIdx) && rawIdx < rawCount)
                             {
-                                optPos[idx] = rawPos[rawIdx];
-                                if (optNormals != null && rawNormals != null && rawIdx < rawNormals.Length)
-                                    optNormals[idx] = rawNormals[rawIdx];
-                                if (optTangents != null && rawTangents != null && rawIdx < rawTangents.Length)
-                                    optTangents[idx] = rawTangents[rawIdx];
-                                if (optColors != null && rawColors != null && rawIdx < rawColors.Length)
-                                    optColors[idx] = rawColors[rawIdx];
-                                for (int ch = 0; ch < 8; ch++)
-                                {
-                                    if (ch == 1 || optUvs[ch] == null || rawUvs[ch] == null) continue;
-                                    if (rawIdx < rawUvs[ch].Count)
-                                        optUvs[ch][idx] = rawUvs[ch][rawIdx];
-                                }
+                                FillFromRaw(idx, rawIdx);
                                 fixed_++;
                                 continue;
                             }
 
                             if (idx < entry.vertPositions.Length)
                             {
-                                Vector3 targetPos = entry.vertPositions[idx];
-                                float bestDist = float.MaxValue;
-                                int bestRaw = -1;
-                                for (int r = 0; r < rawCount; r++)
+                                rawGrid ??= new PointGrid(rawPos, 1e-1f);
+                                int bestRaw = rawGrid.Nearest(entry.vertPositions[idx]);
+                                if (bestRaw >= 0)
                                 {
-                                    float d = Vector3.SqrMagnitude(rawPos[r] - targetPos);
-                                    if (d < bestDist) { bestDist = d; bestRaw = r; }
-                                }
-                                if (bestRaw >= 0 && bestDist < 1e-1f)
-                                {
-                                    optPos[idx] = rawPos[bestRaw];
-                                    if (optNormals != null && rawNormals != null && bestRaw < rawNormals.Length)
-                                        optNormals[idx] = rawNormals[bestRaw];
-                                    if (optTangents != null && rawTangents != null && bestRaw < rawTangents.Length)
-                                        optTangents[idx] = rawTangents[bestRaw];
-                                    if (optColors != null && rawColors != null && bestRaw < rawColors.Length)
-                                        optColors[idx] = rawColors[bestRaw];
-                                    for (int ch = 0; ch < 8; ch++)
-                                    {
-                                        if (ch == 1 || optUvs[ch] == null || rawUvs[ch] == null) continue;
-                                        if (bestRaw < rawUvs[ch].Count)
-                                            optUvs[ch][idx] = rawUvs[ch][bestRaw];
-                                    }
+                                    FillFromRaw(idx, bestRaw);
                                     fixed_++;
                                 }
                             }

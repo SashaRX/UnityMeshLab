@@ -702,6 +702,8 @@ namespace SashaRX.UnityMeshLab
                 for (int s = 0; s < mergedSubs.Count; s++)
                     newMesh.SetTriangles(mergedSubs[s], s);
 
+                // The copy exists only in the scene: Undo takes it away again with the assignment.
+                Undo.RegisterCreatedObjectUndo(newMesh, "Merge Duplicate Material Slots");
                 Undo.RecordObject(mf, "Merge Duplicate Material Slots");
                 mf.sharedMesh = newMesh;
                 Undo.RecordObject(issue.renderer, "Merge Duplicate Material Slots");
