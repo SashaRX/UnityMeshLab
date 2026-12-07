@@ -52,8 +52,6 @@ namespace SashaRX.UnityMeshLab
         float buildPixelError = LodPipelineOps.CoreOptions.Default.pixelError;
         const float RegenerateButtonWidth = 22f;
         List<BuildValidator.Issue> buildIssues;
-        Dictionary<BuildValidator.IssueGroup, bool> buildIssueFoldouts =
-            new Dictionary<BuildValidator.IssueGroup, bool>();
 
         // ── Edge report cache ──
         struct MeshEdgeReport
@@ -108,13 +106,9 @@ namespace SashaRX.UnityMeshLab
 
         public void OnDrawSidebar()
         {
-            EditorGUILayout.Space(4);
-
             if (ctx == null || (ctx.LodGroup == null && !ctx.StandaloneMesh))
             {
-                EditorGUILayout.HelpBox(
-                    "Select a GameObject with LODGroup or MeshRenderer.",
-                    MessageType.Info);
+                UiEmptyState.Draw("No model", "Select a GameObject with a LODGroup or a MeshRenderer.");
                 return;
             }
 
@@ -151,7 +145,8 @@ namespace SashaRX.UnityMeshLab
         void DrawPreviewModeToolbar()
         {
             int current = System.Array.FindIndex(PreviewModes, m => m.mode == previewMode);
-            int chosen = EditorGUILayout.Popup("Scene Preview", Mathf.Max(0, current), PreviewLabels);
+            int chosen = UiFields.Popup("Scene Preview", "What the Scene view shows on the model's renderers: a channel, the edges or the problems.",
+                Mathf.Max(0, current), PreviewLabels);
             if (chosen != current && chosen >= 0) SetPreview(PreviewModes[chosen].mode);
         }
 
@@ -166,17 +161,9 @@ namespace SashaRX.UnityMeshLab
             requestRepaint?.Invoke();
         }
 
-        // A section header whose open state is remembered per user; the summary shows on the header line.
-        static bool Section(string key, string title, bool openByDefault, string summary = null)
-        {
-            string pref = "MeshLab.PrefabBuilder." + key;
-            bool open = EditorPrefs.GetBool(pref, openByDefault);
-            EditorGUILayout.Space(4);
-            string label = string.IsNullOrEmpty(summary) ? title : $"{title}  —  {summary}";
-            bool now = EditorGUILayout.Foldout(open, label, true, EditorStyles.foldoutHeader);
-            if (now != open) EditorPrefs.SetBool(pref, now);
-            return now;
-        }
+        // A fold of the tab, kept per project; the summary shows on the closed header.
+        static bool Section(string key, string title, bool openByDefault, string summary = null) =>
+            UiSection.Fold("PrefabBuilder." + key, title, openByDefault, summary);
 
         void ActivateCurrentPreview()
         {
@@ -288,45 +275,33 @@ namespace SashaRX.UnityMeshLab
             }
 
             // Apply / Normalize buttons
-            EditorGUILayout.Space(4);
-            EditorGUILayout.BeginHorizontal();
-
-            bool hasPending = pendingNames != null && pendingNames.Count > 0;
-            var bgc = GUI.backgroundColor;
-
-            GUI.backgroundColor = new Color(0.4f, 0.8f, 0.4f);
-            GUI.enabled = hasPending;
-            if (GUILayout.Button($"Apply Names ({(hasPending ? pendingNames.Count : 0)})", GUILayout.Height(22)))
-                ApplyPendingNames();
-            GUI.enabled = true;
-
-            GUI.backgroundColor = new Color(0.7f, 0.4f, 0.95f);
-            if (GUILayout.Button("Normalize", GUILayout.Height(22)))
-                NormalizeHierarchy();
-
-            GUI.backgroundColor = bgc;
-            EditorGUILayout.EndHorizontal();
+            int pending = pendingNames?.Count ?? 0;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button($"Apply Names ({pending})", "Rename the objects whose names were edited above (Undo).", UiRole.Apply,
+                        pending > 0 ? null : "Edit a name above first."))
+                    ApplyPendingNames();
+                if (UiActions.Button("Normalize", "Name the hierarchy after the root (LOD and COL suffixes) and reset node scales to 1 (Undo).",
+                        UiRole.Apply))
+                    NormalizeHierarchy();
+            }
 
             // Warnings
             if (MeshHygieneUtility.HasLodOrColSuffix(root.name))
-                EditorGUILayout.HelpBox("Root name has LOD/COL suffix.", MessageType.Warning);
+                UiStatus.Line(UiState.Warning, "Root name has a LOD/COL suffix.", "The root names the model: Normalize takes the suffix off.");
 
             var rootMf = root.GetComponent<MeshFilter>();
             if (rootMf != null && rootMf.sharedMesh != null)
-                EditorGUILayout.HelpBox("Root has mesh — should be empty pivot.", MessageType.Warning);
+                UiStatus.Line(UiState.Warning, "Root has a mesh: it should be an empty pivot.");
 
             // Scale warnings
             if (root.localScale != Vector3.one)
-                EditorGUILayout.HelpBox(
-                    $"Root scale: {root.localScale} — should be (1,1,1). Click Normalize to fix.",
-                    MessageType.Warning);
+                UiStatus.Line(UiState.Warning, $"Root scale {root.localScale}: should be (1,1,1).", "Normalize resets it.");
             foreach (Transform child in root)
             {
                 if (child.localScale != Vector3.one)
                 {
-                    EditorGUILayout.HelpBox(
-                        $"{child.name}: scale {child.localScale} — not normalized.",
-                        MessageType.Warning);
+                    UiStatus.Line(UiState.Warning, $"{child.name}: scale {child.localScale}, not normalized.", "Normalize resets it.");
                     break; // show only first to avoid spam
                 }
             }
@@ -343,44 +318,28 @@ namespace SashaRX.UnityMeshLab
             if (!pendingNames.TryGetValue(id, out string editName))
                 editName = go.name;
 
-            EditorGUILayout.BeginHorizontal();
-
-            // Tree indent with visual connector
-            if (indent > 0)
+            using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Space(indent * 16);
-                var lineRect = EditorGUILayout.GetControlRect(false, 18, GUILayout.Width(12));
-                if (Event.current.type == EventType.Repaint)
+                // The level in the tree, as the Hierarchy indents it.
+                if (indent > 0) GUILayout.Space(indent * UiTheme.TreeIndent);
+
+                // Editable name field
+                string newName = EditorGUILayout.TextField(editName, GUILayout.MinWidth(UiTheme.FieldMinWidth));
+                if (newName != editName)
                 {
-                    var c = new Color(0.5f, 0.5f, 0.5f, 0.5f);
-                    // Vertical line
-                    EditorGUI.DrawRect(new Rect(lineRect.x, lineRect.y, 1, lineRect.height), c);
-                    // Horizontal connector
-                    EditorGUI.DrawRect(new Rect(lineRect.x, lineRect.y + lineRect.height * 0.5f, 10, 1), c);
+                    if (newName != go.name)
+                        pendingNames[id] = newName;
+                    else
+                        pendingNames.Remove(id);
                 }
+
+                // What the node is: LOD level and size, COL, Group.
+                EditorGUILayout.LabelField(suffix, EditorStyles.miniLabel, GUILayout.Width(UiTheme.LabelWidth));
+
+                // A name edited and not applied yet.
+                if (pendingNames.ContainsKey(id))
+                    UiStatus.Icon(UiState.Stale, "Renamed here; Apply Names renames the object.");
             }
-
-            // Editable name field
-            string newName = EditorGUILayout.TextField(editName, GUILayout.MinWidth(80));
-            if (newName != editName)
-            {
-                if (newName != go.name)
-                    pendingNames[id] = newName;
-                else
-                    pendingNames.Remove(id);
-            }
-
-            // Suffix label (LOD0, COL, etc.)
-            EditorGUILayout.LabelField(suffix, EditorStyles.miniLabel, GUILayout.Width(150));
-
-            // Changed indicator
-            if (pendingNames.ContainsKey(id))
-            {
-                var r = EditorGUILayout.GetControlRect(false, 14, GUILayout.Width(14));
-                EditorGUI.DrawRect(new Rect(r.x + 2, r.y + 2, 10, 10), new Color(1f, 0.7f, 0.2f));
-            }
-
-            EditorGUILayout.EndHorizontal();
         }
 
         void ApplyPendingNames()
@@ -745,17 +704,16 @@ namespace SashaRX.UnityMeshLab
 
             if (ctx.LodGroup == null)
             {
-                EditorGUILayout.HelpBox("No LODGroup selected.", MessageType.Info);
+                UiStatus.Line(UiState.NotRun, "No LODGroup selected.");
                 return;
             }
 
             DrawBuildOpenPrefab();
-            EditorGUILayout.Space(6);
+            UiSection.Gap();
             DrawBuildGenerateLods();
-            EditorGUILayout.Space(6);
+            UiSection.Gap();
             DrawBuildValidate();
-            EditorGUILayout.Space(6);
-            EditorGUILayout.LabelField("Save using the shared footer below.", EditorStyles.miniLabel);
+            UiStatus.Note("Save with the shared footer below.");
         }
 
         void DrawBuildOpenPrefab()
@@ -766,22 +724,20 @@ namespace SashaRX.UnityMeshLab
             bool inStage = stage != null;
             editInPrefabStage = inStage;
 
-            bool desired = EditorGUILayout.Toggle("Edit in isolated Prefab Stage", editInPrefabStage);
+            bool desired = UiFields.Check("Isolated Prefab Stage", "Edit the prefab in its own stage instead of the scene.", editInPrefabStage);
 
             string prefabPath = ResolvePrefabPathForEdit();
-            using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(prefabPath) && !inStage))
-            {
-                string label = desired == inStage
-                    ? (inStage ? "Reload Prefab Stage" : "Open / Focus Prefab")
-                    : (desired ? "Open Prefab Stage" : "Return to Main Stage");
-                if (GUILayout.Button(label, GUILayout.Height(22)))
-                    ApplyPrefabStage(desired, prefabPath, inStage);
-            }
+            string label = desired == inStage
+                ? (inStage ? "Reload Prefab Stage" : "Open / Focus Prefab")
+                : (desired ? "Open Prefab Stage" : "Return to Main Stage");
+            if (UiActions.Button(label, "Open the model's prefab, or go back to the scene.", UiRole.Neutral,
+                    string.IsNullOrEmpty(prefabPath) && !inStage ? "The model is no prefab instance or prefab asset." : null))
+                ApplyPrefabStage(desired, prefabPath, inStage);
 
             if (inStage)
-                EditorGUILayout.LabelField($"Stage: {System.IO.Path.GetFileName(stage.assetPath)}", EditorStyles.miniLabel);
+                UiStatus.Note($"Stage: {System.IO.Path.GetFileName(stage.assetPath)}");
             else if (!string.IsNullOrEmpty(prefabPath))
-                EditorGUILayout.LabelField($"Source: {System.IO.Path.GetFileName(prefabPath)}", EditorStyles.miniLabel);
+                UiStatus.Note($"Source: {System.IO.Path.GetFileName(prefabPath)}");
         }
 
         string ResolvePrefabPathForEdit()
@@ -822,13 +778,14 @@ namespace SashaRX.UnityMeshLab
         {
             EditorGUILayout.LabelField("Generate LODs", EditorStyles.miniBoldLabel);
 
-            buildLodCount = EditorGUILayout.IntSlider("Count (new)", buildLodCount, 1, 4);
+            buildLodCount = UiFields.IntSlider("Count (new)", "How many LOD levels to add after the last one that has renderers.", buildLodCount, 1, 4);
             for (int i = 0; i < buildLodCount && i < buildLodRatios.Length; i++)
             {
                 float maxRatio = i == 0 ? 0.99f : buildLodRatios[i - 1] * 0.99f;
                 if (maxRatio < 0.001f) maxRatio = 0.001f;
                 if (buildLodRatios[i] > maxRatio) buildLodRatios[i] = maxRatio * 0.5f;
-                buildLodRatios[i] = EditorGUILayout.Slider($"  LOD{i + 1} ratio", buildLodRatios[i], 0.001f, maxRatio);
+                buildLodRatios[i] = UiFields.Slider($"LOD{i + 1} ratio", "The level's share of LOD0's triangles at most: a ceiling, the pixel error decides.",
+                    buildLodRatios[i], 0.001f, maxRatio);
             }
 
             buildPixelError = UiFields.Slider("Pixel error", "How far a level may move the surface, in pixels of a 1080-pixel screen, " +
@@ -838,13 +795,10 @@ namespace SashaRX.UnityMeshLab
             var preview = new System.Text.StringBuilder("scaleInLightmap: LOD0=inherit");
             for (int i = 1; i <= buildLodCount; i++)
                 preview.Append($", LOD{i}={Mathf.Pow(0.5f, i):F3}");
-            EditorGUILayout.LabelField(preview.ToString(), EditorStyles.miniLabel);
+            UiStatus.Note(preview.ToString());
 
-            var bg = GUI.backgroundColor;
-            GUI.backgroundColor = new Color(.7f, .4f, .95f);
-            if (GUILayout.Button("Generate LODs", GUILayout.Height(26)))
-                ExecBuildGenerateLods();
-            GUI.backgroundColor = bg;
+            if (UiActions.Button("Generate LODs", "Add the LOD levels above, made from LOD0 with the LOD core.", UiRole.Apply, UiJob.BusyReason))
+                AfterThisEvent(ExecBuildGenerateLods);
         }
 
         void ExecBuildGenerateLods()
@@ -875,52 +829,47 @@ namespace SashaRX.UnityMeshLab
             requestRepaint?.Invoke();
         }
 
+        // The checks a build runs before it saves, a row each: one run fills them all.
+        static readonly (BuildValidator.IssueGroup group, string name, string tooltip)[] BuildChecks =
+        {
+            (BuildValidator.IssueGroup.NullRefs, "References", "Missing meshes, renderers or materials in the LODGroup."),
+            (BuildValidator.IssueGroup.Materials, "Materials", "Material slots that do not match the mesh's submeshes."),
+            (BuildValidator.IssueGroup.Uv2Readable, "UV2, readable", "A lightmap UV and a readable mesh where the build needs them."),
+            (BuildValidator.IssueGroup.Topology, "Topology", "Faces and vertices a build cannot keep."),
+        };
+
+        UiCheck BuildCheckRow((BuildValidator.IssueGroup group, string name, string tooltip) check)
+        {
+            var found = buildIssues?.Where(i => i.group == check.group).ToList();
+            bool blocks = BuildValidator.IsBlocker(check.group);
+            return new UiCheck
+            {
+                Name = check.name,
+                Tooltip = check.tooltip + (blocks ? " A finding here blocks the save." : " A finding here does not block the save."),
+                Run = buildIssues == null ? UiCheckRun.NotChecked : UiCheckRun.Checked,
+                Found = found?.Count ?? 0,
+                Level = blocks ? UiState.Error : UiState.Warning,
+                Status = found != null && found.Count > 0 ? UiCheckRow.Counted(blocks ? found.Count : 0, blocks ? 0 : found.Count) : null,
+            };
+        }
+
         void DrawBuildValidate()
         {
             EditorGUILayout.LabelField("Validate", EditorStyles.miniBoldLabel);
-
-            EditorGUILayout.BeginHorizontal();
-            if (GUILayout.Button("Validate", GUILayout.Height(22)))
-                buildIssues = BuildValidator.Run(ctx);
-            using (new EditorGUI.DisabledScope(buildIssues == null || buildIssues.Count == 0))
+            foreach (var check in BuildChecks)
             {
-                if (GUILayout.Button("Clear", GUILayout.Width(80), GUILayout.Height(22)))
-                    buildIssues = null;
-            }
-            EditorGUILayout.EndHorizontal();
-
-            if (buildIssues == null) return;
-            if (buildIssues.Count == 0)
-            {
-                EditorGUILayout.HelpBox("No issues found.", MessageType.Info);
-                return;
-            }
-
-            int blockers = buildIssues.Count(i => BuildValidator.IsBlocker(i.group));
-            int warns = buildIssues.Count - blockers;
-            EditorGUILayout.LabelField($"Total: {buildIssues.Count}  (blockers: {blockers}, warnings: {warns})",
-                EditorStyles.miniLabel);
-
-            foreach (BuildValidator.IssueGroup grp in System.Enum.GetValues(typeof(BuildValidator.IssueGroup)))
-            {
-                var inGroup = buildIssues.Where(i => i.group == grp).ToList();
-                if (inGroup.Count == 0) continue;
-                if (!buildIssueFoldouts.TryGetValue(grp, out var open)) open = true;
-                string badge = BuildValidator.IsBlocker(grp) ? "✖" : "⚠";
-                open = EditorGUILayout.Foldout(open, $"  {badge} {grp} ({inGroup.Count})", true);
-                buildIssueFoldouts[grp] = open;
-                if (!open) continue;
-                foreach (var issue in inGroup)
-                {
-                    EditorGUILayout.BeginHorizontal();
-                    EditorGUILayout.LabelField($"    {issue.meshName}: {issue.detail}", EditorStyles.miniLabel);
-                    using (new EditorGUI.DisabledScope(issue.target == null))
+                if (UiCheckRow.Draw(BuildCheckRow(check), UiJob.BusyReason) == UiCheckPress.Check)
+                    AfterThisEvent(() => { buildIssues = BuildValidator.Run(ctx); requestRepaint?.Invoke(); });
+                if (buildIssues == null) continue;
+                var state = BuildValidator.IsBlocker(check.group) ? UiState.Error : UiState.Warning;
+                foreach (var issue in buildIssues.Where(i => i.group == check.group))
+                    using (new EditorGUILayout.HorizontalScope())
                     {
-                        if (GUILayout.Button("Ping", GUILayout.Width(40), GUILayout.Height(16)))
+                        UiStatus.Line(state, $"{issue.meshName}: {issue.detail}");
+                        if (UiActions.Row("Ping", "Show the object in the Hierarchy.", UiTheme.RowButtonWidth, UiRole.Neutral,
+                                issue.target == null ? "The object is gone." : null))
                             EditorGUIUtility.PingObject(issue.target);
                     }
-                    EditorGUILayout.EndHorizontal();
-                }
             }
         }
 
@@ -957,7 +906,7 @@ namespace SashaRX.UnityMeshLab
 
             if (ctx.LodGroup == null)
             {
-                EditorGUILayout.HelpBox("No LODGroup selected.", MessageType.Info);
+                UiStatus.Line(UiState.NotRun, "No LODGroup selected.");
                 return;
             }
 
@@ -984,7 +933,7 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.BeginHorizontal();
 
                 // LOD label
-                EditorGUILayout.LabelField($"LOD{li}", EditorStyles.boldLabel, GUILayout.Width(42));
+                EditorGUILayout.LabelField($"LOD{li}", EditorStyles.boldLabel, GUILayout.Width(UiTheme.SmallLabelWidth));
 
                 // Transition slider
                 float oldTrans = lods[li].screenRelativeTransitionHeight;
@@ -996,8 +945,8 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 // Stats
-                EditorGUILayout.LabelField($"{rendCount}r {totalVerts:N0}v",
-                    EditorStyles.miniLabel, GUILayout.Width(80));
+                EditorGUILayout.LabelField(new GUIContent($"{rendCount}r {totalVerts:N0}v", "Renderers and vertices of the level."),
+                    EditorStyles.miniLabel, GUILayout.Width(UiTheme.RowWideButtonWidth));
 
                 // Per-row Regenerate button (LOD >= 1 only — LOD0 is the source).
                 if (li > 0 && UiActions.Row("\u21BB", "Make this LOD's meshes again from LOD0 with the LOD core (Pixel error below), " +
@@ -1009,15 +958,12 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 // Remove LOD button
-                if (lods.Length > 1)
+                if (lods.Length > 1
+                    && UiActions.Row("X", "Remove this LOD level; its renderers go to the level before (Undo).", UiTheme.RowIconButtonWidth, UiRole.Danger))
                 {
-                    GUI.backgroundColor = new Color(0.9f, 0.3f, 0.3f);
-                    if (GUILayout.Button("X", GUILayout.Width(22), GUILayout.Height(18)))
-                    {
-                        RemoveLodLevel(li);
-                        return; // UI is invalidated, exit early
-                    }
-                    GUI.backgroundColor = Color.white;
+                    RemoveLodLevel(li);
+                    EditorGUILayout.EndHorizontal();
+                    return; // UI is invalidated, exit early
                 }
 
                 EditorGUILayout.EndHorizontal();
@@ -1031,29 +977,25 @@ namespace SashaRX.UnityMeshLab
                         if (r == null) continue;
 
                         EditorGUILayout.BeginHorizontal();
-                        GUILayout.Space(48);
+                        GUILayout.Space(UiTheme.SmallLabelWidth + UiTheme.RowGap);
 
                         EditorGUILayout.LabelField(r.name, EditorStyles.miniLabel);
 
-                        // Move up (to previous LOD)
-                        GUI.enabled = li > 0;
-                        if (GUILayout.Button("\u25B2", GUILayout.Width(22), GUILayout.Height(16)))
-                        {
-                            MoveRendererBetweenLods(r, li, li - 1);
-                            return;
-                        }
-                        GUI.enabled = true;
-
-                        // Move down (to next LOD)
-                        GUI.enabled = li < lods.Length - 1;
-                        if (GUILayout.Button("\u25BC", GUILayout.Width(22), GUILayout.Height(16)))
-                        {
-                            MoveRendererBetweenLods(r, li, li + 1);
-                            return;
-                        }
-                        GUI.enabled = true;
+                        // Move up (to previous LOD), down (to next LOD)
+                        int to = -1;
+                        if (UiActions.Row("\u25B2", "Move this renderer to the level before (Undo).", UiTheme.RowIconButtonWidth, UiRole.Neutral,
+                                li > 0 ? null : "LOD0 is the first level."))
+                            to = li - 1;
+                        if (UiActions.Row("\u25BC", "Move this renderer to the next level (Undo).", UiTheme.RowIconButtonWidth, UiRole.Neutral,
+                                li < lods.Length - 1 ? null : "This is the last level."))
+                            to = li + 1;
 
                         EditorGUILayout.EndHorizontal();
+                        if (to >= 0)
+                        {
+                            MoveRendererBetweenLods(r, li, to);
+                            return;
+                        }
                     }
                 }
             }
@@ -1062,12 +1004,9 @@ namespace SashaRX.UnityMeshLab
                 LodGroupUtility.ApplyLods(ctx.LodGroup, lods);
 
             // Add LOD button
-            EditorGUILayout.Space(4);
-            var bgc = GUI.backgroundColor;
-            GUI.backgroundColor = new Color(0.6f, 0.75f, 0.9f);
-            if (GUILayout.Button("+ Add LOD Level", GUILayout.Height(22)))
+            if (UiActions.Button("+ Add LOD Level", "Add an empty LOD level after the last one (Undo).", UiRole.Neutral,
+                    lods.Length >= MeshHygieneUtility.MaxLodLevels ? $"A LODGroup holds {MeshHygieneUtility.MaxLodLevels} levels at most." : null))
                 AddLodLevel();
-            GUI.backgroundColor = bgc;
         }
 
         void AddLodLevel()
@@ -1238,91 +1177,85 @@ namespace SashaRX.UnityMeshLab
                 string meshInfo = colMesh != null
                     ? $"{colMesh.name} ({colMesh.vertexCount:N0}v, {MeshHygieneUtility.GetTriangleCount(colMesh):N0}t)"
                     : "(none)";
-                EditorGUILayout.LabelField($"Root MeshCollider: {meshInfo}", EditorStyles.miniLabel);
+                UiStatus.Line(colMesh != null ? UiState.Ok : UiState.Warning, $"Root MeshCollider: {meshInfo}");
 
-                EditorGUILayout.BeginHorizontal();
                 bool convex = rootCollider.convex;
-                bool newConvex = EditorGUILayout.Toggle("Convex", convex);
+                bool newConvex = UiFields.Check("Convex", "The root's MeshCollider is convex (Undo).", convex);
                 if (newConvex != convex)
                 {
                     Undo.RecordObject(rootCollider, "Toggle Convex");
                     rootCollider.convex = newConvex;
                 }
-                EditorGUILayout.EndHorizontal();
             }
             else
             {
-                EditorGUILayout.LabelField("Root: no MeshCollider", EditorStyles.miniLabel);
+                UiStatus.Line(UiState.NotRun, "Root: no MeshCollider");
             }
 
             // Collision child objects
             if (colObjects.Count > 0)
             {
-                EditorGUILayout.Space(4);
+                UiSection.Gap();
                 EditorGUILayout.LabelField("Collision Objects", EditorStyles.boldLabel);
-
                 foreach (var colGo in colObjects)
-                {
-                    if (colGo == null) continue;
-                    var mf = colGo.GetComponent<MeshFilter>();
-                    var mr = colGo.GetComponent<MeshRenderer>();
-                    Mesh mesh = mf != null ? mf.sharedMesh : null;
-
-                    EditorGUILayout.BeginHorizontal();
-                    EditorGUILayout.LabelField($"  {colGo.name}", EditorStyles.miniLabel, GUILayout.MinWidth(100));
-
-                    if (mesh != null)
-                        EditorGUILayout.LabelField($"{mesh.vertexCount:N0}v",
-                            EditorStyles.miniLabel, GUILayout.Width(60));
-
-                    // Toggle renderer visibility
-                    if (mr != null)
-                    {
-                        bool vis = mr.enabled;
-                        bool newVis = EditorGUILayout.Toggle(vis, GUILayout.Width(16));
-                        if (newVis != vis)
-                        {
-                            Undo.RecordObject(mr, "Toggle COL Visibility");
-                            mr.enabled = newVis;
-                        }
-                    }
-
-                    // Assign to root button
-                    if (mesh != null && (rootCollider == null || rootCollider.sharedMesh != mesh))
-                    {
-                        if (GUILayout.Button("Assign", GUILayout.Width(50), GUILayout.Height(16)))
-                            AssignCollisionToRoot(mesh, colGo.transform);
-                    }
-
-                    EditorGUILayout.EndHorizontal();
-                }
+                    if (colGo != null) DrawCollisionObjectRow(colGo, rootCollider);
             }
 
             DrawCollisionOffsetBake(root, colObjects);
+            DrawCollisionActions(colObjects, rootCollider);
+        }
 
-            // Action buttons
-            EditorGUILayout.Space(4);
-            var bgc = GUI.backgroundColor;
-            EditorGUILayout.BeginHorizontal();
+        // A collision node: its size, whether its renderer shows, and Assign to put its mesh on the root's collider.
+        void DrawCollisionObjectRow(GameObject colGo, MeshCollider rootCollider)
+        {
+            var mf = colGo.GetComponent<MeshFilter>();
+            var mr = colGo.GetComponent<MeshRenderer>();
+            Mesh mesh = mf != null ? mf.sharedMesh : null;
 
-            // Add MeshCollider from first _COL child
-            if (rootCollider == null && colObjects.Count > 0)
+            using (new EditorGUILayout.HorizontalScope())
             {
-                GUI.backgroundColor = new Color(0.4f, 0.8f, 0.4f);
-                if (GUILayout.Button("Add MeshCollider to Root", GUILayout.Height(22)))
+                EditorGUILayout.LabelField(colGo.name, EditorStyles.miniLabel, GUILayout.MinWidth(UiTheme.FieldMinWidth));
+
+                if (mesh != null)
+                    EditorGUILayout.LabelField($"{mesh.vertexCount:N0}v", EditorStyles.miniLabel, GUILayout.Width(UiTheme.SmallLabelWidth));
+
+                // Toggle renderer visibility
+                if (mr != null)
+                {
+                    bool vis = mr.enabled;
+                    bool newVis = EditorGUILayout.Toggle(new GUIContent(string.Empty, "The collision mesh's renderer shows (Undo)."), vis,
+                        GUILayout.Width(UiTheme.CheckWidth));
+                    if (newVis != vis)
+                    {
+                        Undo.RecordObject(mr, "Toggle COL Visibility");
+                        mr.enabled = newVis;
+                    }
+                }
+
+                // Assign to root button
+                if (mesh != null && (rootCollider == null || rootCollider.sharedMesh != mesh)
+                    && UiActions.Row("Assign", "Put this mesh on the root's MeshCollider (Undo).", UiTheme.RowButtonWidth, UiRole.Apply))
+                    AssignCollisionToRoot(mesh, colGo.transform);
+            }
+        }
+
+        void DrawCollisionActions(List<GameObject> colObjects, MeshCollider rootCollider)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                // Add MeshCollider from first _COL child
+                if (rootCollider == null && colObjects.Count > 0
+                    && UiActions.Button("Add MeshCollider to Root", "A MeshCollider on the root with the first collision node's mesh (Undo).", UiRole.Apply))
                 {
                     var firstCol = colObjects[0];
                     var colMf = firstCol.GetComponent<MeshFilter>();
                     if (colMf != null && colMf.sharedMesh != null)
                         AssignCollisionToRoot(colMf.sharedMesh, firstCol.transform);
                 }
-            }
 
-            // Use LOD0 mesh as collision (if no _COL exists)
-            if (rootCollider == null && colObjects.Count == 0)
-            {
-                GUI.backgroundColor = new Color(0.6f, 0.75f, 0.9f);
-                if (GUILayout.Button("Use LOD0 as Collider", GUILayout.Height(22)))
+                // Use LOD0 mesh as collision (if no _COL exists)
+                if (rootCollider == null && colObjects.Count == 0
+                    && UiActions.Button("Use LOD0 as Collider", "A MeshCollider on the root with LOD0's mesh: the model has no collision node (Undo).", UiRole.Apply))
                 {
                     var lod0Entries = ctx.ForLod(0);
                     if (lod0Entries.Count > 0)
@@ -1332,37 +1265,19 @@ namespace SashaRX.UnityMeshLab
                             AssignCollisionToRoot(lod0Mesh, lod0Entries[0].renderer != null ? lod0Entries[0].renderer.transform : null);
                     }
                 }
-            }
 
-            // Disable all COL renderers
-            if (colObjects.Count > 0)
-            {
-                GUI.backgroundColor = new Color(0.7f, 0.4f, 0.95f);
-                bool anyEnabled = false;
-                foreach (var go in colObjects)
+                // Disable all COL renderers
+                var shown = colObjects.Select(go => go != null ? go.GetComponent<MeshRenderer>() : null).Where(mr => mr != null && mr.enabled).ToList();
+                if (shown.Count > 0
+                    && UiActions.Button("Hide COL Renderers", "Turn off the renderers of the collision nodes: they are for physics only (Undo).", UiRole.Apply))
                 {
-                    var mr = go != null ? go.GetComponent<MeshRenderer>() : null;
-                    if (mr != null && mr.enabled) { anyEnabled = true; break; }
-                }
-                if (anyEnabled)
-                {
-                    if (GUILayout.Button("Hide COL Renderers", GUILayout.Height(22)))
+                    foreach (var mr in shown)
                     {
-                        foreach (var go in colObjects)
-                        {
-                            var mr = go != null ? go.GetComponent<MeshRenderer>() : null;
-                            if (mr != null && mr.enabled)
-                            {
-                                Undo.RecordObject(mr, "Hide COL");
-                                mr.enabled = false;
-                            }
-                        }
+                        Undo.RecordObject(mr, "Hide COL");
+                        mr.enabled = false;
                     }
                 }
             }
-
-            GUI.backgroundColor = bgc;
-            EditorGUILayout.EndHorizontal();
         }
 
         // Collision nodes off the root's placement: their collider cannot go on the root. When the
@@ -1378,8 +1293,8 @@ namespace SashaRX.UnityMeshLab
                 && LodHierarchy.OffsetFromRoot(root, c.transform) != null).ToList();
             if (offset.Count == 0) return;
             string way = sidecar ? "or place it at the root through the sidecar (the FBX is left as it is)." : "or bake the offset into the FBX.";
-            EditorGUILayout.HelpBox($"{string.Join(", ", offset.Select(c => c.name))} sit{(offset.Count == 1 ? "s" : "")} off the root's placement: "
-                + "its mesh on the root's MeshCollider would land elsewhere. Give the collision node its own collider (Cleanup does), " + way, MessageType.Info);
+            UiStatus.Message(UiState.Warning, $"{string.Join(", ", offset.Select(c => c.name))} sit{(offset.Count == 1 ? "s" : "")} off the root's placement: "
+                + "its mesh on the root's MeshCollider would land elsewhere. Give the collision node its own collider (Cleanup does), " + way);
             if (fbxPath != null) DrawCollisionPlacementButton(fbxPath, sidecar);
         }
 
@@ -1396,16 +1311,16 @@ namespace SashaRX.UnityMeshLab
         {
             if (sidecar)
             {
-                if (GUILayout.Button(new GUIContent("Place Collision at Root (Sidecar)",
+                if (UiActions.Button("Place Collision at Root (Sidecar)",
                         "Lists each such collision node in the sidecar: every import puts it at the root's placement, its mesh where it lies. "
-                        + "The FBX is left as it is.")))
+                        + "The FBX is left as it is.", UiRole.Apply))
                     CollisionRootPlacement.PlaceInSidecar(fbxPath);
                 return;
             }
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (GUILayout.Button(new GUIContent("Bake Collision Offsets into FBX",
+            if (UiActions.Button("Bake Collision Offsets into FBX",
                     "Writes each such collision node at the root's placement, its mesh where it lies, in the FBX itself (no mesh copies). "
-                    + "The edited file is imported once and checked before it replaces the original.")))
+                    + "The edited file is imported once and checked before it replaces the original.", UiRole.Overwrite))
                 FbxCollisionPlacement.BakeOffsets(fbxPath);
 #endif
         }
@@ -1415,12 +1330,13 @@ namespace SashaRX.UnityMeshLab
         {
             var placed = SidecarStore.CollisionAtRoot(fbxPath);
             if (placed.Count == 0) return;
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField($"At the root by the sidecar: {string.Join(", ", placed.Select(CollisionHierarchyAnalyzer.NodeName))}", EditorStyles.miniLabel);
-            if (GUILayout.Button(new GUIContent("Clear", "Drops them from the sidecar and reimports the model: they are back where the FBX puts them."),
-                    GUILayout.Width(50)))
-                CollisionRootPlacement.ClearSidecar(fbxPath);
-            EditorGUILayout.EndHorizontal();
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                UiStatus.Line(UiState.Ok, $"At the root by the sidecar: {string.Join(", ", placed.Select(CollisionHierarchyAnalyzer.NodeName))}");
+                if (UiActions.Row("Clear", "Drops them from the sidecar and reimports the model: they are back where the FBX puts them.",
+                        UiTheme.RowButtonWidth, UiRole.Danger))
+                    CollisionRootPlacement.ClearSidecar(fbxPath);
+            }
         }
 
         // A mesh from a node off the root's placement is refused: on the root it would land elsewhere.
@@ -1438,132 +1354,112 @@ namespace SashaRX.UnityMeshLab
 
         void DrawSplitMergeSection()
         {
-            if (!Section("SplitMerge", "Split / Merge", false)) return;
+            if (!Section("SplitMerge", "Split / Merge", false, UiCheckRow.Summary(SplitRow(), MergeRow()))) return;
 
-            var bgc = GUI.backgroundColor;
-            GUI.backgroundColor = new Color(0.6f, 0.75f, 0.9f);
-            if (GUILayout.Button("Scan Split/Merge", GUILayout.Height(22)))
-                ScanSplitMerge();
-            GUI.backgroundColor = bgc;
+            if (UiCheckRow.Draw(SplitRow(), UiJob.BusyReason) == UiCheckPress.Check) AfterThisEvent(ScanSplitMerge);
+            DrawSplitCandidates();
+            if (UiCheckRow.Draw(MergeRow(), UiJob.BusyReason) == UiCheckPress.Check) AfterThisEvent(ScanSplitMerge);
+            DrawMergeCandidates();
+        }
 
-            // ── Split by Material ──
-            if (splitCandidates != null)
+        UiCheck SplitRow() => new UiCheck
+        {
+            Name = "Multi-material",
+            Tooltip = "Meshes with more than one submesh: Split makes an object of each material.",
+            Run = splitCandidates == null ? UiCheckRun.NotChecked : UiCheckRun.Checked,
+            Found = splitCandidates?.Count ?? 0,
+            Level = UiState.Warning,
+            Status = splitCandidates != null && splitCandidates.Count > 0
+                ? (splitCandidates.Count == 1 ? "1 mesh" : splitCandidates.Count + " meshes") : null,
+        };
+
+        UiCheck MergeRow() => new UiCheck
+        {
+            Name = "Same material",
+            Tooltip = "Objects of one LOD with one material: Merge makes one object of them.",
+            Run = mergeCandidates == null ? UiCheckRun.NotChecked : UiCheckRun.Checked,
+            Found = mergeCandidates?.Count ?? 0,
+            Level = UiState.Warning,
+            Status = mergeCandidates != null && mergeCandidates.Count > 0
+                ? (mergeCandidates.Count == 1 ? "1 group" : mergeCandidates.Count + " groups") : null,
+        };
+
+        // The meshes Split may take, each with the objects it creates, and the buttons for the chosen ones.
+        void DrawSplitCandidates()
+        {
+            if (splitCandidates == null || splitCandidates.Count == 0) return;
+            for (int i = 0; i < splitCandidates.Count; i++)
             {
-                EditorGUILayout.Space(4);
-                EditorGUILayout.LabelField("Split Multi-Material", EditorStyles.boldLabel);
+                var sc = splitCandidates[i];
+                if (sc.entry.renderer == null) continue;
+                var mesh = sc.entry.originalMesh ?? sc.entry.fbxMesh;
+                if (mesh == null) continue;
+                var mats = sc.entry.renderer.sharedMaterials;
 
-                if (splitCandidates.Count == 0)
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    EditorGUILayout.LabelField("  No multi-material meshes.", EditorStyles.miniLabel);
+                    sc.include = EditorGUILayout.Toggle(sc.include, GUILayout.Width(UiTheme.CheckWidth));
+                    splitCandidates[i] = sc;
+                    EditorGUILayout.LabelField($"LOD{sc.entry.lodIndex} {sc.entry.renderer.name}: {mesh.subMeshCount} submeshes", EditorStyles.miniLabel);
                 }
-                else
-                {
-                    for (int i = 0; i < splitCandidates.Count; i++)
-                    {
-                        var sc = splitCandidates[i];
-                        if (sc.entry.renderer == null) continue;
-                        var mesh = sc.entry.originalMesh ?? sc.entry.fbxMesh;
-                        if (mesh == null) continue;
-                        var mats = sc.entry.renderer.sharedMaterials;
+                if (!sc.include) continue;
 
-                        EditorGUILayout.BeginHorizontal();
-                        sc.include = EditorGUILayout.Toggle(sc.include, GUILayout.Width(16));
-                        splitCandidates[i] = sc;
-
-                        string info = $"LOD{sc.entry.lodIndex} {sc.entry.renderer.name}: {mesh.subMeshCount} submeshes";
-                        EditorGUILayout.LabelField(info, EditorStyles.miniLabel);
-                        EditorGUILayout.EndHorizontal();
-
-                        // Preview names
-                        if (sc.include)
-                        {
-                            string srcName = sc.entry.renderer.name;
-                            srcName = MeshNaming.SplitLodSuffix(srcName, out string lodSuffix);
-
-                            EditorGUILayout.LabelField("      Create:", EditorStyles.miniLabel);
-                            for (int s = 0; s < mesh.subMeshCount && s < mats.Length; s++)
-                            {
-                                string matName = mats[s] != null ? mats[s].name : $"mat{s}";
-                                string newName = $"{srcName}_{matName}{lodSuffix}";
-                                EditorGUILayout.LabelField($"        {newName}", EditorStyles.miniLabel);
-                            }
-                        }
-                    }
-
-                    // Split preview + apply buttons
-                    EditorGUILayout.BeginHorizontal();
-                    int splitSel = 0;
-                    foreach (var s in splitCandidates) if (s.include) splitSel++;
-
-                    GUI.backgroundColor = new Color(0.3f, 0.7f, 1f);
-                    GUI.enabled = splitSel > 0;
-                    if (GUILayout.Button("Preview Split", GUILayout.Height(24)))
-                    {
-                        preview.Restore();
-                        previewMode = PreviewMode.None;
-                        preview.ActivateSplitPreview(ctx, splitCandidates.FindAll(s => s.include)
-                            .ConvertAll(s => (s.entry.renderer, s.entry.originalMesh ?? s.entry.fbxMesh)));
-                    }
-
-                    GUI.backgroundColor = new Color(0.7f, 0.4f, 0.95f);
-                    if (GUILayout.Button($"Split ({splitSel})", GUILayout.Height(24)))
-                        FixSplitByMaterial();
-                    GUI.enabled = true;
-                    GUI.backgroundColor = bgc;
-                    EditorGUILayout.EndHorizontal();
-                }
+                // The output names, as FixSplitByMaterial makes them.
+                string srcName = MeshNaming.SplitLodSuffix(sc.entry.renderer.name, out string lodSuffix);
+                var created = new List<string>();
+                for (int s = 0; s < mesh.subMeshCount && s < mats.Length; s++)
+                    created.Add($"{srcName}_{(mats[s] != null ? mats[s].name : $"mat{s}")}{lodSuffix}");
+                UiStatus.Note($"Creates {string.Join(", ", created)}.");
             }
 
-            // ── Merge Same-Material ──
-            if (mergeCandidates != null)
+            int selected = splitCandidates.Count(s => s.include);
+            string none = selected > 0 ? null : "Choose a mesh to split.";
+            using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.Space(8);
-                EditorGUILayout.LabelField("Merge Same-Material", EditorStyles.boldLabel);
-
-                if (mergeCandidates.Count == 0)
+                if (UiActions.Button("Preview Split", "Show each chosen mesh's parts in the Scene view, a colour each.", UiRole.Neutral, none))
                 {
-                    EditorGUILayout.LabelField("  No merge candidates.", EditorStyles.miniLabel);
+                    preview.Restore();
+                    previewMode = PreviewMode.None;
+                    preview.ActivateSplitPreview(ctx, splitCandidates.FindAll(s => s.include)
+                        .ConvertAll(s => (s.entry.renderer, s.entry.originalMesh ?? s.entry.fbxMesh)));
                 }
-                else
-                {
-                    for (int i = 0; i < mergeCandidates.Count; i++)
-                    {
-                        var g = mergeCandidates[i];
-                        EditorGUILayout.BeginHorizontal();
-                        g.include = EditorGUILayout.Toggle(g.include, GUILayout.Width(16));
-                        mergeCandidates[i] = g;
-
-                        string info = $"LOD{g.lodIndex} \"{g.material.name}\": {g.entries.Count} objects";
-                        EditorGUILayout.LabelField(info, EditorStyles.miniLabel);
-                        EditorGUILayout.EndHorizontal();
-
-                        if (g.include)
-                        {
-                            int totalVerts = 0;
-                            foreach (var e in g.entries)
-                            {
-                                var mesh = e.originalMesh ?? e.fbxMesh;
-                                int verts = mesh != null ? mesh.vertexCount : 0;
-                                totalVerts += verts;
-                                EditorGUILayout.LabelField(
-                                    $"        {e.renderer.name} ({verts:N0} v)", EditorStyles.miniLabel);
-                            }
-                            EditorGUILayout.LabelField(
-                                $"      -> merged ({totalVerts:N0} v)", EditorStyles.miniLabel);
-                        }
-                    }
-
-                    int mergeSel = 0;
-                    foreach (var g in mergeCandidates) if (g.include) mergeSel++;
-
-                    GUI.backgroundColor = new Color(0.7f, 0.4f, 0.95f);
-                    GUI.enabled = mergeSel > 0;
-                    if (GUILayout.Button($"Merge ({mergeSel})", GUILayout.Height(24)))
-                        FixMerge();
-                    GUI.enabled = true;
-                    GUI.backgroundColor = bgc;
-                }
+                if (UiActions.Button($"Split ({selected})", "Make an object of each material of the chosen meshes (Undo).", UiRole.Apply,
+                        UiJob.BusyReason ?? none))
+                    AfterThisEvent(FixSplitByMaterial);
             }
+        }
+
+        // The groups Merge may take, each with what it joins, and the button for the chosen ones.
+        void DrawMergeCandidates()
+        {
+            if (mergeCandidates == null || mergeCandidates.Count == 0) return;
+            for (int i = 0; i < mergeCandidates.Count; i++)
+            {
+                var g = mergeCandidates[i];
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    g.include = EditorGUILayout.Toggle(g.include, GUILayout.Width(UiTheme.CheckWidth));
+                    mergeCandidates[i] = g;
+                    EditorGUILayout.LabelField($"LOD{g.lodIndex} \"{g.material.name}\": {g.entries.Count} objects", EditorStyles.miniLabel);
+                }
+                if (!g.include) continue;
+
+                int totalVerts = 0;
+                var parts = new List<string>();
+                foreach (var e in g.entries)
+                {
+                    var mesh = e.originalMesh ?? e.fbxMesh;
+                    int verts = mesh != null ? mesh.vertexCount : 0;
+                    totalVerts += verts;
+                    parts.Add($"{e.renderer.name} ({verts:N0} v)");
+                }
+                UiStatus.Note($"Joins {string.Join(", ", parts)} into one object ({totalVerts:N0} v).");
+            }
+
+            int selected = mergeCandidates.Count(g => g.include);
+            if (UiActions.Button($"Merge ({selected})", "Make one object of each chosen group (Undo).", UiRole.Apply,
+                    UiJob.BusyReason ?? (selected > 0 ? null : "Choose a group to merge.")))
+                AfterThisEvent(FixMerge);
         }
 
         void ScanSplitMerge()
@@ -1622,9 +1518,7 @@ namespace SashaRX.UnityMeshLab
                     totalTris += MeshHygieneUtility.GetTriangleCount(m);
                 }
 
-                EditorGUILayout.LabelField(
-                    $"  LOD{li}: {entries.Count} mesh(es), {totalVerts:N0}v / {totalTris:N0}t",
-                    EditorStyles.miniLabel);
+                UiStatus.Note($"LOD{li}: {entries.Count} mesh(es), {totalVerts:N0}v / {totalTris:N0}t");
             }
         }
 
@@ -1654,14 +1548,10 @@ namespace SashaRX.UnityMeshLab
 
         void DrawEdgeReportSection()
         {
-            EditorGUILayout.Space(4);
-            EditorGUILayout.LabelField("Edge Analysis", EditorStyles.boldLabel);
+            if (!Section("EdgeReport", "Edge Analysis", true, edgeReports.Count + " mesh(es)")) return;
 
             foreach (var er in edgeReports)
             {
-                string name = er.meshName;
-                if (name.Length > 25) name = name.Substring(0, 22) + "...";
-
                 var r = er.report;
                 var parts = new List<string>();
                 if (r.borderEdges > 0) parts.Add($"border:{r.borderEdges}");
@@ -1670,9 +1560,9 @@ namespace SashaRX.UnityMeshLab
                 if (r.nonManifoldEdges > 0) parts.Add($"non-manifold:{r.nonManifoldEdges}");
                 if (r.uvFoldoverEdges > 0) parts.Add($"foldover:{r.uvFoldoverEdges}");
 
+                var state = r.nonManifoldEdges > 0 || r.uvFoldoverEdges > 0 ? UiState.Warning : UiState.Ok;
                 string info = parts.Count > 0 ? string.Join(", ", parts) : "clean";
-                EditorGUILayout.LabelField($"  {name}", $"{r.totalEdges} edges: {info}",
-                    EditorStyles.miniLabel);
+                UiStatus.Line(state, $"{er.meshName}: {r.totalEdges} edges, {info}");
             }
         }
 
@@ -1720,20 +1610,17 @@ namespace SashaRX.UnityMeshLab
 
         void DrawProblemSummarySection()
         {
-            EditorGUILayout.Space(4);
-            EditorGUILayout.LabelField("Problem Areas", EditorStyles.boldLabel);
+            if (!Section("Problems", "Problem Areas", true,
+                    problemSummaries.Count == 0 ? "none" : problemSummaries.Count + " mesh(es)")) return;
 
             if (problemSummaries.Count == 0)
             {
-                EditorGUILayout.LabelField("  No problems detected.", EditorStyles.miniLabel);
+                UiStatus.Line(UiState.Ok, "No problems detected.");
                 return;
             }
 
             foreach (var ps in problemSummaries)
             {
-                string name = ps.meshName;
-                if (name.Length > 25) name = name.Substring(0, 22) + "...";
-
                 var parts = new List<string>();
                 if (ps.degenerateTris > 0) parts.Add($"degen:{ps.degenerateTris}");
                 if (ps.unusedVerts > 0) parts.Add($"unused:{ps.unusedVerts}");
@@ -1741,8 +1628,7 @@ namespace SashaRX.UnityMeshLab
                 if (ps.smallFaces > 0) parts.Add($"tiny:{ps.smallFaces}");
                 if (ps.shortEdges > 0) parts.Add($"short:{ps.shortEdges}");
 
-                EditorGUILayout.LabelField($"  {name}", string.Join(", ", parts),
-                    EditorStyles.miniLabel);
+                UiStatus.Line(ps.degenerateTris > 0 ? UiState.Error : UiState.Warning, $"{ps.meshName}: {string.Join(", ", parts)}");
             }
         }
 
@@ -1755,28 +1641,26 @@ namespace SashaRX.UnityMeshLab
             if (previewMode != PreviewMode.EdgeWireframe && previewMode != PreviewMode.ProblemAreas)
                 return;
 
-            EditorGUILayout.Space(8);
+            if (previewMode == PreviewMode.ProblemAreas) DrawProblemThresholds();
+            if (!Section("Legend", "Legend", true)) return;
 
             if (previewMode == PreviewMode.EdgeWireframe)
             {
-                EditorGUILayout.LabelField("Legend", EditorStyles.boldLabel);
-                DrawLegendItem(new Color(1f, 1f, 1f), "Border");
-                DrawLegendItem(new Color(1f, 0.9f, 0.2f), "UV Seam");
-                DrawLegendItem(new Color(0.3f, 0.5f, 1f), "Hard Edge");
-                DrawLegendItem(new Color(1f, 0.2f, 0.2f), "Non-Manifold");
-                DrawLegendItem(new Color(1f, 0.3f, 0.9f), "UV Foldover");
-                DrawLegendItem(new Color(0.4f, 0.4f, 0.4f), "Interior");
+                DrawLegendItem(PrefabBuilderPalette.Border, "Border");
+                DrawLegendItem(PrefabBuilderPalette.UvSeam, "UV Seam");
+                DrawLegendItem(PrefabBuilderPalette.HardEdge, "Hard Edge");
+                DrawLegendItem(PrefabBuilderPalette.NonManifold, "Non-Manifold");
+                DrawLegendItem(PrefabBuilderPalette.UvFoldover, "UV Foldover");
+                DrawLegendItem(PrefabBuilderPalette.Interior, "Interior");
             }
-            else if (previewMode == PreviewMode.ProblemAreas)
+            else
             {
-                DrawProblemThresholds();
-                EditorGUILayout.LabelField("Legend", EditorStyles.boldLabel);
-                DrawLegendItem(new Color(1f, 0.16f, 0.16f), "Degenerate Tri");
+                DrawLegendItem(PrefabBuilderPalette.Degenerate, "Degenerate Tri");
                 DrawLegendItem(PrefabBuilderPreview.ColorSmallFace, $"Tiny Face (≤ {MaxFaceArea:G3} m²)");
                 DrawLegendItem(PrefabBuilderPreview.ColorShortEdge, $"Short Edge (≤ {MaxEdgeLength:G3} m)");
-                DrawLegendItem(new Color(0.16f, 0.86f, 0.86f), "Weld Candidate");
-                DrawLegendItem(new Color(1f, 0.86f, 0.16f), "Unused Vertex (dot)");
-                DrawLegendItem(new Color(0.24f, 0.71f, 0.31f), "Healthy");
+                DrawLegendItem(PrefabBuilderPalette.Weld, "Weld Candidate");
+                DrawLegendItem(PrefabBuilderPalette.UnusedVertex, "Unused Vertex (dot)");
+                DrawLegendItem(PrefabBuilderPalette.Healthy, "Healthy");
             }
         }
 
@@ -1789,22 +1673,18 @@ namespace SashaRX.UnityMeshLab
         void DrawProblemThresholds()
         {
             EditorGUI.BeginChangeCheck();
-            float area = Mathf.Max(0f, EditorGUILayout.FloatField("Tiny face ≤ (m²)", MaxFaceArea));
-            float length = Mathf.Max(0f, EditorGUILayout.FloatField("Short edge ≤ (m)", MaxEdgeLength));
+            float area = Mathf.Max(0f, UiFields.Float("Tiny face ≤ (m²)", "A face with less area is tiny: the Problems preview marks it.", MaxFaceArea));
+            float length = Mathf.Max(0f, UiFields.Float("Short edge ≤ (m)", "An edge shorter than this is short: the Problems preview marks it.", MaxEdgeLength));
             if (!EditorGUI.EndChangeCheck()) return;
             EditorPrefs.SetFloat(MaxFaceAreaPref, area);
             EditorPrefs.SetFloat(MaxEdgeLengthPref, length);
             SetPreview(PreviewMode.ProblemAreas);
         }
 
-        void DrawLegendItem(Color color, string label)
+        static void DrawLegendItem(Color color, string label)
         {
-            var rect = EditorGUILayout.GetControlRect(false, 16);
-            rect.x += 8;
-            var colorRect = new Rect(rect.x, rect.y + 3, 10, 10);
-            EditorGUI.DrawRect(colorRect, color);
-            var labelRect = new Rect(rect.x + 16, rect.y, rect.width - 24, rect.height);
-            EditorGUI.LabelField(labelRect, label, EditorStyles.miniLabel);
+            using (new EditorGUILayout.HorizontalScope())
+                UiStatus.Swatch(color, label, small: true);
         }
 
         // ═══════════════════════════════════════════════════════════

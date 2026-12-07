@@ -125,7 +125,7 @@ Two modes for generating physics collision meshes from any LOD:
 
 ## Prefab Builder
 
-One tab for assembling a prefab: **Hierarchy** (rebuild the LODGroup from `_LOD{n}` names, move a root mesh into a LOD0 child), **LOD Levels**, **Split / Merge** by material (every vertex attribute carried, static flags and renderer settings kept), **Collision** (collider from the collision child) and a **Build Pipeline** that runs them in order. Its *Edges* and *Problems* previews colour edge classes and unused vertices in the Scene view and in the 3D canvas.
+One tab for assembling a prefab: **Hierarchy** (rebuild the LODGroup from `_LOD{n}` names, move a root mesh into a LOD0 child), **LOD Levels**, **Split / Merge** by material (every vertex attribute carried, static flags and renderer settings kept), **Collision** (collider from the collision child) and a **Build Pipeline** that runs them in order. Its checks (Validate's References, Materials, UV2 and Topology, and Split / Merge's Multi-material and Same material) are rows as in Cleanup: what the last check found, one button, the findings as lines under the row. Its *Edges* and *Problems* previews colour edge classes and unused vertices in the Scene view and in the 3D canvas, with a legend in the sidebar.
 
 ## Prepare
 
