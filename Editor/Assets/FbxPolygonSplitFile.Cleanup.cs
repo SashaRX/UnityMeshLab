@@ -1,0 +1,139 @@
+// FbxPolygonSplitFile.Cleanup.cs — a geometry cleanup (FbxGeometryCleanup) made on the file's
+// own records: polygons left out, a doubled corner left out of its polygon, unused control
+// points left out. Every value of what stays is copied as it is: per-corner and per-polygon
+// layers follow their corners and polygons, per-edge layers (smoothing, creases, visibility)
+// their sides, per-point layers, cluster weights and shape offsets their points.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal static partial class FbxPolygonSplitFile
+    {
+        internal static void ApplyCleanup(string path, IReadOnlyDictionary<string, FbxCleanupPlan> plans)
+            => Rewrite(path, (objects, meshes) => {
+                foreach (var pair in plans)
+                {
+                    var mesh = meshes(pair.Key);
+                    if (pair.Value.polygons != null) Reshape(mesh, pair.Value.polygons);
+                    if (pair.Value.keptPoints != null) KeepPoints(objects, mesh, pair.Value.keptPoints);
+                }
+            });
+
+        // The plan's polygons with the corners it names, in their order: a polygon left out takes
+        // its sides with it, unless another polygon still has one; a side made by a corner left out
+        // (one that was no side before) is a new edge, smooth where it has a smoothing value.
+        static void Reshape(Node mesh, FbxPolygonSplit plan)
+        {
+            var polygonNode = mesh.Child(PolygonIndexName) ?? throw new IOException("FBX has no polygon indices.");
+            var (oldPoints, next, polygonCount) = ReadPolygons(polygonNode);
+            if (plan.corners.Any(c => c < 0 || c >= oldPoints.Length) || plan.polygons.Any(p => p < 0 || p >= polygonCount))
+                throw new IOException("FBX cleanup names corners or polygons the mesh does not have.");
+            var points = plan.corners.Select(c => oldPoints[c]).ToArray();
+            var newNext = CornerSuccessors(plan.sizes, points.Length);
+            var (edgeMap, oldEdgeCount) = KeptEdges(mesh.Child(EdgesName), oldPoints, next, points, newNext);
+            foreach (var layer in mesh.children.Where(n => n.name.StartsWith(LayerElementPrefix, StringComparison.Ordinal)))
+                RemapLayer(layer, plan, oldPoints.Length, polygonCount, edgeMap, oldEdgeCount);
+            int at = 0;
+            foreach (int size in plan.sizes) { at += size; points[at - 1] = ~points[at - 1]; }
+            SetInts(polygonNode, points);
+        }
+
+        // Each entry of the edge table whose side some polygon still has, on a corner of that side
+        // (an entry repeated for each polygon along a side stays repeated); then a new entry for each
+        // side no entry names. Returns, for each new entry, the old entry it came from or -1.
+        static (int[] map, int count) KeptEdges(Node node, int[] oldPoints, int[] oldNext, int[] points, int[] next)
+        {
+            if (node == null) return (null, 0);
+            var oldEdges = IntArray(node);
+            var sides = new Dictionary<(int, int), int>();
+            for (int c = 0; c < points.Length; ++c) sides.TryAdd(Edge(points[c], points[next[c]]), c);
+            var newEdges = new List<int>();
+            var originals = new List<int>();
+            var named = new HashSet<(int, int)>();
+            for (int e = 0; e < oldEdges.Length; ++e)
+            {
+                int corner = oldEdges[e];
+                if (corner < 0 || corner >= oldPoints.Length) throw new IOException("FBX has an invalid edge index.");
+                var side = Edge(oldPoints[corner], oldPoints[oldNext[corner]]);
+                if (!sides.TryGetValue(side, out int kept)) continue;
+                named.Add(side);
+                newEdges.Add(kept); originals.Add(e);
+            }
+            for (int c = 0; c < points.Length; ++c)
+                if (named.Add(Edge(points[c], points[next[c]]))) { newEdges.Add(c); originals.Add(-1); }
+            SetInts(node, newEdges.ToArray());
+            return (originals.ToArray(), oldEdges.Length);
+        }
+
+        // Only the control points of `kept` (old point per new point), renumbered in that order.
+        static void KeepPoints(Node objects, Node mesh, int[] kept)
+        {
+            var vertices = mesh.Child("Vertices") ?? throw new IOException("FBX has no control points.");
+            int oldCount = BitConverter.ToInt32(vertices.properties[0], 1) / 3;
+            var newIndex = Enumerable.Repeat(-1, oldCount).ToArray();
+            for (int i = 0; i < kept.Length; ++i)
+            {
+                if (kept[i] < 0 || kept[i] >= oldCount) throw new IOException("FBX cleanup keeps a control point the mesh does not have.");
+                newIndex[kept[i]] = i;
+            }
+            var polygons = mesh.Child(PolygonIndexName) ?? throw new IOException("FBX has no polygon indices.");
+            var renumbered = IntArray(polygons).Select(v =>
+            {
+                int point = newIndex[v < 0 ? ~v : v];
+                if (point < 0) throw new IOException("FBX cleanup would leave out a control point a polygon uses.");
+                return v < 0 ? ~point : point;
+            }).ToArray();
+            RemapArray(vertices, kept, oldCount, false);
+            SetInts(polygons, renumbered);
+            foreach (var layer in mesh.children.Where(n => n.name.StartsWith(LayerElementPrefix, StringComparison.Ordinal)))
+                SplitPointLayer(layer, kept, oldCount);
+            KeepPointBindings(objects, BitConverter.ToInt64(mesh.properties[0], 1), newIndex);
+        }
+
+        // Clusters and shapes on the mesh's points keep the entries of the points that stay, renumbered.
+        static void KeepPointBindings(Node objects, long meshId, int[] newIndex)
+        {
+            var pending = new Queue<long>(); pending.Enqueue(meshId);
+            var seen = new HashSet<long> { meshId };
+            while (pending.Count > 0)
+            {
+                long parent = pending.Dequeue();
+                foreach (var child in BoundPointNodes(objects, parent))
+                {
+                    long id = BitConverter.ToInt64(child.properties[0], 1);
+                    if (!seen.Add(id)) continue;
+                    pending.Enqueue(id);
+                    KeepPointBinding(child, newIndex);
+                }
+            }
+        }
+
+        static void KeepPointBinding(Node child, int[] newIndex)
+        {
+            string kind = StringValue(child.properties[2]);
+            if (kind == "Skin" || kind == "BlendShape" || kind == "BlendShapeChannel") return;
+            if (kind != "Cluster" && kind != "Shape") throw new IOException($"FBX cleanup cannot keep the '{kind}' deformer's points.");
+            var indexNode = child.Child("Indexes");
+            if (indexNode == null) return;
+            var indices = IntArray(indexNode);
+            var entries = new List<int>();
+            var renumbered = new List<int>();
+            for (int i = 0; i < indices.Length; ++i)
+            {
+                int v = indices[i];
+                if (v < 0 || v >= newIndex.Length || newIndex[v] < 0) continue;
+                entries.Add(i); renumbered.Add(newIndex[v]);
+            }
+            if (entries.Count == indices.Length && renumbered.SequenceEqual(indices)) return;
+            foreach (string field in kind == "Cluster" ? new[] { "Weights" } : new[] { "Vertices", "Normals" })
+            {
+                var array = child.Child(field);
+                if (array != null && indices.Length > 0) RemapArray(array, entries.ToArray(), indices.Length, false);
+            }
+            SetInts(indexNode, renumbered.ToArray());
+        }
+    }
+}
