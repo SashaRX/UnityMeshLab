@@ -500,6 +500,7 @@ namespace SashaRX.UnityMeshLab
             // The lines are a run's: they do not hold a replaced run's space and geometry.
             debugStats = null;
             debugStatsOf = null;
+            ForgetFoundRooms();
         }
 
         Dictionary<string, Bounds> Zones()

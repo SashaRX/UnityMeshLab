@@ -60,6 +60,13 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Note($"and {rooms.Count - FoundRoomsListed} more, largest first.");
         }
 
+        // A new result, or none: the rooms of the old one go, and with them the hold on its geometry.
+        void ForgetFoundRooms()
+        {
+            foundRooms = null;
+            foundRoomsOf = null;
+        }
+
         static string FoundRoomName(int index) => $"Room {index + 1}";
 
         // The finder over the result's places, on a worker: the places are copied out of the surface first.
@@ -84,7 +91,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (outcome == UiJobOutcome.Failed)
                         SetStatus("Rooms: " + error.Message, true);
-                    if (outcome != UiJobOutcome.Done || found == null)
+                    // A result replaced meanwhile: its rooms are not the shown result's.
+                    if (outcome != UiJobOutcome.Done || found == null || of != result)
                         return;
                     foundRooms = found;
                     foundRoomsOf = of;
