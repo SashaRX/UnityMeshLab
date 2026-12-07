@@ -31,11 +31,15 @@ namespace SashaRX.UnityMeshLab
         // The level's own NavMesh, all of it: Unity's baked one, else the navmesh graphs of the A* Pathfinding Project (a level
         // whose bots walk with it has no Unity NavMesh). Empty when it has neither. source: what it was read from, in words.
         // Unity's NavMesh is of every open scene together: with other scenes open, the scene's own A* graph comes first.
-        public static List<ProbeTriangle> CaptureLevel(Scene scene, out string source)
+        public static List<ProbeTriangle> CaptureLevel(Scene scene, out string source) => CaptureLevel(scene, out source, null);
+
+        // unwalkable (may be null) takes the parts of the level's NavMesh its author made unwalkable (an A* graph's nodes that
+        // are not Walkable), each with the source Unwalkable: no player walks there, so no walk is let into them.
+        public static List<ProbeTriangle> CaptureLevel(Scene scene, out string source, List<ProbeTriangle> unwalkable)
         {
             if (SceneManager.sceneCount > 1)
             {
-                var astar = ProbeAstarCapture.Capture(scene, out source);
+                var astar = ProbeAstarCapture.Capture(scene, out source, unwalkable);
                 if (astar.Count > 0)
                     return astar;
             }
@@ -52,8 +56,11 @@ namespace SashaRX.UnityMeshLab
                 source = SceneManager.sceneCount > 1 ? "Unity's baked NavMesh of the open scenes" : "Unity's baked NavMesh";
                 return unity;
             }
-            return ProbeAstarCapture.Capture(scene, out source);
+            return ProbeAstarCapture.Capture(scene, out source, unwalkable);
         }
+
+        // The source of a triangle of the NavMesh its author made unwalkable (CaptureLevel's unwalkable).
+        public const int Unwalkable = -1;
 
         // Triangles touching the region; source is the NavMesh area.
         public static List<ProbeTriangle> Capture(Bounds region)
@@ -322,20 +329,20 @@ namespace SashaRX.UnityMeshLab
 
     // The navmesh graphs (Recast, Navmesh) of the A* Pathfinding Project in a scene, read by reflection: Mesh Lab does not depend
     // on it. The graphs as the editor has them loaded; when none of them has nodes, they are loaded from the AstarPath's cache
-    // (file_cachedStartup), as the game loads them at start. Walkable nodes only.
+    // (file_cachedStartup), as the game loads them at start. Walkable nodes; the others go to unwalkable when it is given.
     internal static class ProbeAstarCapture
     {
         private const BindingFlags Members = BindingFlags.Public | BindingFlags.Instance;
 
-        public static List<ProbeTriangle> Capture(Scene scene, out string source)
+        public static List<ProbeTriangle> Capture(Scene scene, out string source, List<ProbeTriangle> unwalkable = null)
         {
             // AstarPath is global in A* 4 and 5; a version that puts it under Pathfinding is found too.
             var type = AppDomain.CurrentDomain.GetAssemblies()
                 .Select(assembly => assembly.GetType("AstarPath", false) ?? assembly.GetType("Pathfinding.AstarPath", false)).FirstOrDefault(found => found != null);
-            return Capture(scene, type, out source);
+            return Capture(scene, type, out source, unwalkable);
         }
 
-        internal static List<ProbeTriangle> Capture(Scene scene, Type type, out string source)
+        internal static List<ProbeTriangle> Capture(Scene scene, Type type, out string source, List<ProbeTriangle> unwalkable = null)
         {
             source = null;
             var result = new List<ProbeTriangle>();
@@ -350,7 +357,7 @@ namespace SashaRX.UnityMeshLab
                 data.GetType().GetMethod("LoadFromCache", Members, null, Type.EmptyTypes, null)?.Invoke(data, null);
             foreach (var tile in Tiles(data))
                 foreach (var node in Nodes(tile))
-                    Add(node, result);
+                    Add(node, result, unwalkable);
             source = $"the A* Pathfinding graph of {astar.name}";
             return result;
         }
@@ -394,10 +401,14 @@ namespace SashaRX.UnityMeshLab
 
         private static Array Nodes(object tile) => Member(tile, "nodes") as Array ?? Array.Empty<object>();
 
-        // A walkable triangle node: its three vertices in the world (Int3, millimetres, to Vector3 by its own conversion).
-        private static void Add(object node, List<ProbeTriangle> result)
+        // A triangle node: its three vertices in the world (Int3, millimetres, to Vector3 by its own conversion), into result when
+        // it is walkable, else into unwalkable (when given) with the source Unwalkable.
+        private static void Add(object node, List<ProbeTriangle> result, List<ProbeTriangle> unwalkable)
         {
-            if (node == null || Member(node, "Walkable") is bool walkable && !walkable)
+            if (node == null)
+                return;
+            bool walkable = !(Member(node, "Walkable") is bool flag) || flag;
+            if (!walkable && unwalkable == null)
                 return;
             var getVertex = node.GetType().GetMethod("GetVertex", Members, null, new[] { typeof(int) }, null);
             if (getVertex == null)
@@ -411,7 +422,10 @@ namespace SashaRX.UnityMeshLab
             // A* winds its triangles clockwise seen from above: the normal is made to point up.
             if (normal.y < 0f)
                 normal = -normal;
-            result.Add(new ProbeTriangle(corners[0], corners[1], corners[2], normal.normalized, 0, false));
+            if (walkable)
+                result.Add(new ProbeTriangle(corners[0], corners[1], corners[2], normal.normalized, 0, false));
+            else
+                unwalkable.Add(new ProbeTriangle(corners[0], corners[1], corners[2], normal.normalized, ProbeNavMeshCapture.Unwalkable, false));
         }
 
         private static Vector3 ToVector3(object int3)

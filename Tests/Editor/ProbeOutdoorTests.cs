@@ -121,6 +121,40 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void NoWalkGoesIntoTheNavMeshsUnwalkablePart()
+        {
+            var scene = Ground(out _);
+            // Walkable over x 0..10; the author made x 20..40 unwalkable; x 10..20 is ground the NavMesh leaves out.
+            var navMesh = NavMesh(10f);
+            Vector3 a = new Vector3(20f, 0f, 0f), b = new Vector3(20f, 0f, 40f), c = new Vector3(40f, 0f, 40f), d = new Vector3(40f, 0f, 0f);
+            navMesh.Add(new ProbeTriangle(a, b, c, Vector3.up, ProbeNavMeshCapture.Unwalkable, false));
+            navMesh.Add(new ProbeTriangle(a, c, d, Vector3.up, ProbeNavMeshCapture.Unwalkable, false));
+
+            var surface = Build(scene, navMesh);
+
+            Assert.IsTrue(surface.Seeded);
+            Assert.IsTrue(Reachable(surface, new Vector3(15f, 0f, 5f)), "past the walkable part on the same ground");
+            Assert.IsFalse(Reachable(surface, new Vector3(30f, 0f, 30f)), "in the unwalkable part");
+            Assert.IsFalse(Reachable(surface, new Vector3(20.5f, 0f, 20f)), "just inside its edge");
+            Assert.IsTrue(surface.Notes.Any(note => note.StartsWith("The NavMesh's unwalkable part keeps")));
+            // A walkable NavMesh over it all (one built from the colliders when the graph has no walkable node) opens nothing.
+            var over = NavMesh(40f);
+            over.AddRange(navMesh.Skip(2));
+            Assert.IsFalse(Reachable(Build(scene, over), new Vector3(30f, 0f, 30f)), "under a walkable NavMesh laid over it");
+            // A sliver narrower than a column covers no column's centre: its edges close the columns under it.
+            var sliver = NavMesh(10f);
+            sliver.Add(new ProbeTriangle(new Vector3(20f, 0f, 30.1f), new Vector3(39f, 0f, 30.3f), new Vector3(39f, 0f, 30.1f), Vector3.up, ProbeNavMeshCapture.Unwalkable, false));
+            var closed = Build(scene, sliver);
+            Assert.IsFalse(Reachable(closed, new Vector3(25f, 0f, 30.15f)), "under the sliver, far from its middle");
+            Assert.IsFalse(Reachable(closed, new Vector3(38f, 0f, 30.2f)), "under the sliver, by its end");
+            Assert.IsTrue(Reachable(closed, new Vector3(25f, 0f, 32f)), "beside the sliver");
+            // Without a walkable part the ground is walked out of the colliders, still not into the unwalkable part.
+            var unwalkableOnly = Build(scene, navMesh.Skip(2).ToList());
+            Assert.IsTrue(Reachable(unwalkableOnly, new Vector3(5f, 0f, 5f)));
+            Assert.IsFalse(Reachable(unwalkableOnly, new Vector3(30f, 0f, 30f)));
+        }
+
+        [Test]
         public void ReachSpreadsFromTheNavMeshOverStepsAndSlopesButNotOverAWall()
         {
             var scene = Ground(out int ground);

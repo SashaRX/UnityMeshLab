@@ -69,15 +69,17 @@ namespace SashaRX.UnityMeshLab
                 UiColumns.Draw(ColumnsKey, ref scroll, () => DrawOpenSpaceSettings(running), () => DrawOpenSpacePane(running), width);
                 return;
             }
+            if (step == Step.Draft)
+            {
+                UiColumns.Draw(ColumnsKey, ref scroll, () => DrawDraftSettings(running), DrawDraftPane, width);
+                return;
+            }
             // The steps not yet on the two columns: one scrolling pane, as they were.
             scroll = EditorGUILayout.BeginScrollView(scroll);
             switch (step)
             {
                 case Step.Areas:
                     DrawAreas(running);
-                    break;
-                case Step.Draft:
-                    DrawDraftPanel(running);
                     break;
                 case Step.Bake:
                     DrawBakedPanel();
