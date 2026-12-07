@@ -249,31 +249,40 @@ namespace SashaRX.UnityMeshLab
             if (opts.ratios == null || opts.count <= 0) { result.error = "No ratios"; return result; }
             if (opts.count > opts.ratios.Length) { result.error = "Missing LOD ratios"; return result; }
             opts.firstGeneratedLod = startLod;
-            if (opts.screenGuidedSelection || opts.farScreenBudget)
+            if (opts.core.enabled)
             {
-                if (opts.screenPixelsByLevel == null && opts.screenObjectPixels == 0) opts = WithScreenFootprints(opts,startLod);
-                if (opts.screenPixelsByLevel != null && opts.screenPixelsByLevel.Length < opts.count)
-                { result.error = "Missing per-LOD screen footprints"; return result; }
-                for (int i = 0; i < opts.count; i++)
+                // The core reads the triangle surface alone: none of the legacy reduction's settings or preparation apply.
+                if (!opts.core.IsValid) { result.error = "Invalid LOD core settings"; return result; }
+                if (!LodReducer.NativeReady(out string nativeReason)) { result.error = nativeReason; return result; }
+                prepared = prepared ?? new Dictionary<Mesh, LodSourceTopology>();
+                partAnalyses = partAnalyses ?? new Dictionary<Mesh, LodSmallParts.Analysis>();
+            }
+            else
+            {
+                if (opts.screenGuidedSelection || opts.farScreenBudget)
                 {
-                    int pixels = ForLevelScreenPixels(opts,i);
-                    if (pixels < 16 || pixels > 248) { result.error = "LOD screen footprint must be between 16 and 248 pixels"; return result; }
+                    if (opts.screenPixelsByLevel == null && opts.screenObjectPixels == 0) opts = WithScreenFootprints(opts,startLod);
+                    if (opts.screenPixelsByLevel != null && opts.screenPixelsByLevel.Length < opts.count)
+                    { result.error = "Missing per-LOD screen footprints"; return result; }
+                    for (int i = 0; i < opts.count; i++)
+                    {
+                        int pixels = ForLevelScreenPixels(opts,i);
+                        if (pixels < 16 || pixels > 248) { result.error = "LOD screen footprint must be between 16 and 248 pixels"; return result; }
+                    }
                 }
+                if (opts.smallParts.enabled && !opts.smallParts.IsValid) { result.error = "Invalid small-part settings"; return result; }
+                if (opts.levelQuality != null)
+                {
+                    if (opts.levelQuality.Length < opts.count) { result.error = "Missing per-LOD quality settings"; return result; }
+                    for (int i = 0; i < opts.count; i++)
+                        if (!opts.levelQuality[i].IsValid) { result.error = $"Invalid quality settings for LOD{startLod+i}"; return result; }
+                }
+                if (prepared == null && !TryPrepareSources(ctx, opts.reductionMode, out prepared, out result.error)) return result;
+                if (partAnalyses == null && !TryPrepareParts(ctx,opts.smallParts,out partAnalyses,out result.error)) return result;
+                if (opts.smallParts.enabled)
+                    foreach (var analysis in partAnalyses.Values)
+                        if (!analysis.Matches(analysis.source.data.source)) { result.error = "Small-part source geometry changed after preflight"; return result; }
             }
-            if (opts.core.enabled && !opts.core.IsValid) { result.error = "Invalid LOD core settings"; return result; }
-            if (opts.core.enabled && !LodReducer.NativeReady(out string nativeReason)) { result.error = nativeReason; return result; }
-            if (opts.smallParts.enabled && !opts.smallParts.IsValid) { result.error = "Invalid small-part settings"; return result; }
-            if (opts.levelQuality != null)
-            {
-                if (opts.levelQuality.Length < opts.count) { result.error = "Missing per-LOD quality settings"; return result; }
-                for (int i = 0; i < opts.count; i++)
-                    if (!opts.levelQuality[i].IsValid) { result.error = $"Invalid quality settings for LOD{startLod+i}"; return result; }
-            }
-            if (prepared == null && !TryPrepareSources(ctx, opts.reductionMode, out prepared, out result.error)) return result;
-            if (partAnalyses == null && !TryPrepareParts(ctx,opts.smallParts,out partAnalyses,out result.error)) return result;
-            if (opts.smallParts.enabled)
-                foreach (var analysis in partAnalyses.Values)
-                    if (!analysis.Matches(analysis.source.data.source)) { result.error = "Small-part source geometry changed after preflight"; return result; }
 
             var lgGo = ctx.LodGroup.gameObject;
             var sourceMeshes = new List<(MeshEntry entry, Mesh mesh)>();

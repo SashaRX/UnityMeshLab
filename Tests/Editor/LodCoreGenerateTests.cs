@@ -53,7 +53,9 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var ratios = new float[count];
             for (int i = 0; i < count; i++) ratios[i] = Mathf.Pow(1f / 3, i + 1);
-            return new LodPipelineOps.Options { count = count, ratios = ratios, core = LodPipelineOps.CoreOptions.Default };
+            // The legacy loop mode would need the FBX's quads: the core must not ask for them.
+            return new LodPipelineOps.Options { count = count, ratios = ratios, core = LodPipelineOps.CoreOptions.Default,
+                reductionMode = LodReductionMode.FullLoops };
         }
 
         [Test]
