@@ -95,6 +95,63 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ReadingTheNextRoomAheadGivesTheSameProbes()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var settings = Settings();
+            settings.Space.MaxCells = 1_500_000;
+            ProbeRunResult Run(bool ahead)
+            {
+                bool was = ProbeRun.ReadAhead;
+                ProbeRun.ReadAhead = ahead;
+                try
+                {
+                    using (var run = new ProbeRun(scene, new ProbeSceneRules(), settings, new[] { "Area_A", "Area_B" }, Lightmapping.Tetrahedralize))
+                    {
+                        Pump(run);
+                        Assert.IsNull(run.Error, run.Error);
+                        Assert.IsNotNull(run.Result);
+                        return run.Result;
+                    }
+                }
+                finally
+                {
+                    ProbeRun.ReadAhead = was;
+                }
+            }
+
+            var alone = Run(false);
+            var ahead = Run(true);
+            Assert.AreEqual(2, ahead.Rooms.Count);
+            CollectionAssert.AreEqual(alone.Candidates.Select(candidate => candidate.position).ToList(),
+                ahead.Candidates.Select(candidate => candidate.position).ToList());
+            CollectionAssert.AreEqual(alone.Layout.Points.Select(point => point.position).ToList(),
+                ahead.Layout.Points.Select(point => point.position).ToList());
+            CollectionAssert.AreEqual(alone.Edges, ahead.Edges);
+        }
+
+        [Test]
+        public void CancellingARoomByRoomRunWithTheNextRoomStartedEndsItWithoutAResult()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var settings = Settings();
+            settings.Space.MaxCells = 1_500_000;
+            using (var run = new ProbeRun(scene, new ProbeSceneRules(), settings, new[] { "Area_A", "Area_B" }, Lightmapping.Tetrahedralize))
+            {
+                // Through both rooms' reading: the second room's worker is running when Cancel comes.
+                for (int i = 0; i < 4 && run.Advance(); i++) { }
+                run.Cancel();
+                Pump(run);
+
+                Assert.IsTrue(run.Finished);
+                Assert.IsTrue(run.Cancelled);
+                Assert.IsNull(run.Error);
+                Assert.IsNull(run.Result);
+                Assert.IsFalse(run.Waiting);
+            }
+        }
+
+        [Test]
         public void CancelStopsTheRunWithoutAResult()
         {
             var scene = Spawn(ProbeTestGeometry.Rooms(World));
