@@ -262,6 +262,23 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
+            // The centres in the cells at Chebyshev distance shell from c, the nearer one kept.
+            void ScanShell(Vector3Int c, int shell, Vector3 p, ref int best, ref float bestDistance)
+            {
+                int side = 2 * shell + 1;
+                for (int k = 0; k < side * side * side; k++)
+                {
+                    int x = k / (side * side) - shell, y = k / side % side - shell, z = k % side - shell;
+                    if (Mathf.Max(Mathf.Abs(x), Mathf.Max(Mathf.Abs(y), Mathf.Abs(z))) != shell) continue;
+                    if (!cells.TryGetValue(new Vector3Int(c.x + x, c.y + y, c.z + z), out var list)) continue;
+                    foreach (int i in list)
+                    {
+                        float d = (points[i] - p).sqrMagnitude;
+                        if (d < bestDistance) { bestDistance = d; best = i; }
+                    }
+                }
+            }
+
             Vector3Int Key(Vector3 p) => new Vector3Int(Mathf.FloorToInt(p.x / cell), Mathf.FloorToInt(p.y / cell), Mathf.FloorToInt(p.z / cell));
 
             public int Nearest(Vector3 p)
@@ -280,18 +297,7 @@ namespace SashaRX.UnityMeshLab
                     // A point in shell s is at least (s − 1)·cell away: stop once the best found is nearer.
                     float reach = (shell - 1) * cell;
                     if (shell > 0 && reach > 0f && reach * reach > bestDistance) break;
-                    for (int x = -shell; x <= shell; x++)
-                    for (int y = -shell; y <= shell; y++)
-                    for (int z = -shell; z <= shell; z++)
-                    {
-                        if (Mathf.Max(Mathf.Abs(x), Mathf.Max(Mathf.Abs(y), Mathf.Abs(z))) != shell) continue;
-                        if (!cells.TryGetValue(new Vector3Int(c.x + x, c.y + y, c.z + z), out var list)) continue;
-                        foreach (int i in list)
-                        {
-                            float d = (points[i] - p).sqrMagnitude;
-                            if (d < bestDistance || (d == bestDistance && i < best)) { bestDistance = d; best = i; }
-                        }
-                    }
+                    ScanShell(c, shell, p, ref best, ref bestDistance);
                 }
                 if (bestDistance < float.MaxValue) return best;
                 // Not reached by the shells: every centre, one by one.

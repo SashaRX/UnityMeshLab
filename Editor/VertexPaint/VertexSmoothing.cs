@@ -94,14 +94,11 @@ namespace SashaRX.UnityMeshLab
                     int matched = 0;
                     int examined = 0;
 
-                    for (int dx = -1; dx <= 1 && matched < MaxSeamCandidatesPerVertex
-                                             && examined < MaxSeamComparisonsPerVertex; dx++)
-                    for (int dy = -1; dy <= 1 && matched < MaxSeamCandidatesPerVertex
-                                             && examined < MaxSeamComparisonsPerVertex; dy++)
-                    for (int dz = -1; dz <= 1 && matched < MaxSeamCandidatesPerVertex
-                                             && examined < MaxSeamComparisonsPerVertex; dz++)
+                    // The 27 cells around, x slowest and z fastest.
+                    for (int k = 0; k < 27 && matched < MaxSeamCandidatesPerVertex
+                                           && examined < MaxSeamComparisonsPerVertex; k++)
                     {
-                        var nkey = new Vector3Int(bx + dx, by + dy, bz + dz);
+                        var nkey = new Vector3Int(bx + k / 9 - 1, by + k / 3 % 3 - 1, bz + k % 3 - 1);
                         if (!posMap.TryGetValue(nkey, out var group)) continue;
 
                         for (int i = 0; i < group.Count && matched < MaxSeamCandidatesPerVertex
@@ -180,11 +177,9 @@ namespace SashaRX.UnityMeshLab
 
                     // 27-cell neighborhood, with a per-vertex candidate budget so dense
                     // cells cannot turn this into O(n²).
-                    for (int dx = -1; dx <= 1 && checks < MaxSpatialNeighborsPerVertex; dx++)
-                    for (int dy = -1; dy <= 1 && checks < MaxSpatialNeighborsPerVertex; dy++)
-                    for (int dz = -1; dz <= 1 && checks < MaxSpatialNeighborsPerVertex; dz++)
+                    for (int k = 0; k < 27 && checks < MaxSpatialNeighborsPerVertex; k++)
                     {
-                        long nkey = PackKey(cx + dx, cy + dy, cz + dz);
+                        long nkey = PackKey(cx + k / 9 - 1, cy + k / 3 % 3 - 1, cz + k % 3 - 1);
                         if (!grid.TryGetValue(nkey, out var cell)) continue;
                         // Rotate the sample window per vertex so a cell that exceeds the
                         // budget does not always contribute its lowest indices.
