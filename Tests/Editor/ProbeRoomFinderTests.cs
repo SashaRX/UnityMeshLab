@@ -86,6 +86,8 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             // The wall between x = 11 and x = 12 is open at z = 5, 6: a 1 m doorway.
             Assert.AreEqual(2, Find(WallWithOpening(5, 6)).Count);
+            // 1.5 m: the places either side of it are deep enough in, the doorway between them is not.
+            Assert.AreEqual(2, Find(WallWithOpening(5, 7)).Count);
         }
 
         [Test]

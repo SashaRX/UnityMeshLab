@@ -92,6 +92,7 @@ namespace SashaRX.UnityMeshLab
             // place of no room), the edges looked for among the places a few steps away; the middle of a side catches a passage
             // of an even number of columns, whose middle lies between two. Twice the clearance is the passage's width.
             var core = new bool[count];
+            var wide = new byte[count]; // the sides (Side bits) a passage wider than a doorway crosses
             float half = settings.DoorWidth * .5f / columnSize;
             int reach = Mathf.CeilToInt(half) + 1;
             var near = new Dictionary<int, int>();
@@ -120,8 +121,16 @@ namespace SashaRX.UnityMeshLab
                 var cell = cells[i];
                 float clearance = Clearance(cell.x, cell.z, faces);
                 for (int d = 0; d < 4; d++)
-                    if (sides[i][d] >= 0)
-                        clearance = Mathf.Max(clearance, Clearance(cell.x + Dx[d] * .5f, cell.z + Dz[d] * .5f, faces));
+                {
+                    if (sides[i][d] < 0) continue;
+                    float sx = cell.x + Dx[d] * .5f, sz = cell.z + Dz[d] * .5f;
+                    float across = Clearance(sx, sz, faces);
+                    clearance = Mathf.Max(clearance, across);
+                    // Along the side, up to its ends: the middle of an opening of an even number of columns is at a side's end.
+                    across = Mathf.Max(across, Mathf.Max(Clearance(sx - Dz[d] * .5f, sz - Dx[d] * .5f, faces), Clearance(sx + Dz[d] * .5f, sz + Dx[d] * .5f, faces)));
+                    if (across > half + 1e-4f)
+                        wide[i] |= Side[d];
+                }
                 core[i] = clearance > half + 1e-4f;
             }
 
@@ -136,12 +145,17 @@ namespace SashaRX.UnityMeshLab
                 while (queue.Count > 0)
                 {
                     int a = queue.Dequeue();
-                    foreach (int b in neighbours[a])
-                        if (label[b] < 0 && core[b])
+                    for (int d = 0; d < 4; d++)
+                    {
+                        // Two cores are one only where the side between them is wide enough: two places either side of a
+                        // doorway may each be deep enough in, the doorway between them still narrower than DoorWidth.
+                        int b = sides[a][d];
+                        if (b >= 0 && label[b] < 0 && core[b] && ((wide[a] & Side[d]) != 0 || (wide[b] & Opposite[d]) != 0))
                         {
                             label[b] = labels;
                             queue.Enqueue(b);
                         }
+                    }
                 }
                 labels++;
             }
@@ -175,6 +189,7 @@ namespace SashaRX.UnityMeshLab
                             label[b] = labels;
                             queue.Enqueue(b);
                         }
+                    }
                 }
                 labels++;
             }
