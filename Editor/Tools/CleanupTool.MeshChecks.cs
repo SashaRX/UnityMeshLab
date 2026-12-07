@@ -17,7 +17,7 @@ namespace SashaRX.UnityMeshLab
 {
     public partial class CleanupTool : IUvTool3D
     {
-        enum MeshCheck
+        internal enum MeshCheck
         {
             Weld, EmptyChannels, Degenerate, Duplicates, Unused,
             // CleanupTool.MeshDefects.cs
@@ -284,11 +284,19 @@ namespace SashaRX.UnityMeshLab
         // out-of-date row is read again first, then what this tool can fix is fixed, and the
         // row alone is read once more. The button runs it as a job (StartMeshRow); this runs
         // it to the end at once.
-        void RunMeshRow(MeshCheck check, bool fix)
+        internal void RunMeshRow(MeshCheck check, bool fix)
         {
             if (ctx == null) return;
-            var steps = MeshRowSteps(check, fix);
-            while (steps.MoveNext()) { }
+            RunToEnd(MeshRowSteps(check, fix));
+        }
+
+        // A job's slices run at once, for the callers that wait for the result.
+        static void RunToEnd(IEnumerator<float> steps)
+        {
+            while (steps.MoveNext())
+            {
+                // Each MoveNext does a step's work; the progress it yields has no reader here.
+            }
         }
 
         // The button's run: the meshes read one a frame, the fix in one call, never a frozen editor.
@@ -326,12 +334,6 @@ namespace SashaRX.UnityMeshLab
             // The shown row is read again whichever row was fixed: a fix may change its meshes.
             if (shownCheck != null) RebuildShownShapes();
             requestRepaint?.Invoke();
-        }
-
-        void CheckRow(MeshCheck check)
-        {
-            var steps = CheckRowSteps(check);
-            while (steps.MoveNext()) { }
         }
 
         // A row read again, a mesh a step. Until the last mesh is read the row is out of date:
@@ -383,14 +385,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The checks (one, or all for null) on every mesh of the context, through a readable
-        // copy where the mesh is not readable.
-        void ReadMeshes(MeshCheck? only)
-        {
-            var steps = ReadMeshSteps(only);
-            while (steps.MoveNext()) { }
-        }
-
-        // ReadMeshes a mesh a step, yielding the share read.
+        // copy where the mesh is not readable: a mesh a step, yielding the share read.
         IEnumerator<float> ReadMeshSteps(MeshCheck? only)
         {
             meshReport.unreadMeshes.Clear();

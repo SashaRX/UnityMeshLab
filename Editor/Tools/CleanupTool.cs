@@ -1566,8 +1566,7 @@ namespace SashaRX.UnityMeshLab
 
         void ScanMesh()
         {
-            var steps = ScanMeshSteps();
-            while (steps.MoveNext()) { }
+            RunToEnd(ScanMeshSteps());
         }
 
         // The Scan Mesh button's run: the meshes read one a frame, never a frozen editor.
