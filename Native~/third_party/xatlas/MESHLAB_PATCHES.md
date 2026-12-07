@@ -111,3 +111,17 @@ the bridge's progress callback reports it to the 3D chart computation. A stopped
 returns false and leaves no output; `xatlasCreate` clears the request.
 `tests/pack_stop_test.cpp` stops a long brute-force pack from another thread and
 checks the size limit.
+
+## Waking the workers at shutdown
+
+`~TaskScheduler` set each worker's `wakeup` flag and notified its condition variable
+without holding the worker's mutex. A worker that had just checked the flag (clear) and
+was on its way into `cv.wait` missed that notify, slept on, and the `join` that follows
+never returned: `xatlasDestroy` hung, about once in several thousand atlases destroyed
+right after a small pack (the uv-input test held CI for hours on Linux and macOS). The
+destructor now sets the flag under the worker's mutex, so the notify either finds the
+worker asleep or the worker finds the flag set. `run` keeps its unlocked wake: a worker
+runs tasks while holding its mutex, so locking there would wait for it, and a wake missed
+there costs only parallelism, since `wait` runs the group's queue itself.
+`tests/scheduler_shutdown_test.cpp` packs and destroys 30000 small atlases; it hung the
+old scheduler in 7 runs of 10.
