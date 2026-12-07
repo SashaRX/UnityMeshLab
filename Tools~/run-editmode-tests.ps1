@@ -27,8 +27,9 @@ param(
     [string]$WorkRoot = $(if (Test-Path -LiteralPath 'D:/Temp') { 'D:/Temp/UnityMeshLab-EditMode' } else { Join-Path ([IO.Path]::GetTempPath()) 'UnityMeshLab-EditMode' })
 )
 $ErrorActionPreference = 'Stop'
-$Root = (Resolve-Path -LiteralPath $Root).Path
-$TemplateProject = (Resolve-Path -LiteralPath $TemplateProject).Path
+# ProviderPath: a \\wsl.localhost path stays plain, not 'Microsoft.PowerShell.Core\FileSystem::...'.
+$Root = (Resolve-Path -LiteralPath $Root).ProviderPath
+$TemplateProject = (Resolve-Path -LiteralPath $TemplateProject).ProviderPath
 if (!(Test-Path -LiteralPath $UnityPath -PathType Leaf)) { throw "Unity executable missing: $UnityPath" }
 # Output is cleared and written: never inside (or around) the template or the source, which stay untouched.
 function Test-Overlap([string]$a, [string]$b) {
@@ -38,6 +39,11 @@ function Test-Overlap([string]$a, [string]$b) {
 }
 foreach ($kept in @($TemplateProject, $Root)) {
     if (Test-Overlap $Output $kept) { throw "Output '$Output' overlaps '$kept', which the run must not change" }
+    # The generated project is copied from these trees: inside them it would copy into itself.
+    $inside = [IO.Path]::GetFullPath($WorkRoot).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+    if ($inside.StartsWith([IO.Path]::GetFullPath($kept).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "WorkRoot '$WorkRoot' is inside '$kept', which the run copies from"
+    }
 }
 $ownedBase = [IO.Path]::GetFullPath($WorkRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
 $ownedProject = Join-Path $ownedBase ([Guid]::NewGuid().ToString('N'))
@@ -45,14 +51,14 @@ $packageRoot = Join-Path $ownedProject 'package'
 $consumer = Join-Path $ownedProject 'consumer'
 $results = Join-Path $ownedProject 'results'
 $artifacts = @('tests.xml','unity.log')
-New-Item -ItemType Directory -Force -Path $packageRoot,$consumer,$results,$Output | Out-Null
-# A run that writes no results must not leave an earlier run's files in Output to be uploaded as its own.
-foreach ($file in $artifacts) {
-    $stale = Join-Path $Output $file
-    if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale -Force }
-}
 $process = $null
 try {
+    New-Item -ItemType Directory -Force -Path $packageRoot,$consumer,$results,$Output | Out-Null
+    # A run that writes no results must not leave an earlier run's files in Output to be uploaded as its own.
+    foreach ($file in $artifacts) {
+        $stale = Join-Path $Output $file
+        if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale -Force }
+    }
     foreach ($folder in @('Editor','Tests','Runtime','Plugins','Shaders')) {
         $source = Join-Path $Root $folder
         if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $packageRoot -Recurse }
@@ -140,20 +146,25 @@ try {
     if ($reasons.Count -ne 0) { throw "Unity EditMode tests failed: $($reasons -join '; ')" }
 } finally {
     if ($process -and !$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
-    foreach ($file in $artifacts) {
-        $path = Join-Path $results $file
-        if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination $Output }
-    }
-    # Delete only this generated project; never mutate the source or template.
-    $resolvedOwned = [IO.Path]::GetFullPath($ownedProject)
-    if (!$resolvedOwned.StartsWith($ownedBase + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Refusing cleanup outside the owned EditMode directory'
-    }
-    for ($attempt = 0; $attempt -lt 5; $attempt++) {
-        try { Remove-Item -LiteralPath $resolvedOwned -Recurse -Force; break }
-        catch {
-            if ($attempt -eq 4) { Write-Warning "Generated project cleanup failed: $($_.Exception.Message)" }
-            else { Start-Sleep -Seconds 1 }
+    # A failed copy to Output still fails the run, but never leaves the generated project behind.
+    try {
+        foreach ($file in $artifacts) {
+            $path = Join-Path $results $file
+            if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination $Output }
+        }
+    } finally {
+        # Delete only this generated project; never mutate the source or template.
+        $resolvedOwned = [IO.Path]::GetFullPath($ownedProject)
+        if (!$resolvedOwned.StartsWith($ownedBase + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Refusing cleanup outside the owned EditMode directory'
+        }
+        for ($attempt = 0; $attempt -lt 5; $attempt++) {
+            if (!(Test-Path -LiteralPath $resolvedOwned)) { break }
+            try { Remove-Item -LiteralPath $resolvedOwned -Recurse -Force; break }
+            catch {
+                if ($attempt -eq 4) { Write-Warning "Generated project cleanup failed: $($_.Exception.Message)" }
+                else { Start-Sleep -Seconds 1 }
+            }
         }
     }
 }

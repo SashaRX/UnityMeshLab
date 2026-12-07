@@ -15,7 +15,7 @@ pwsh -NoProfile -File Tools~/run-editmode-tests.test.ps1
 #>
 param([string]$Runner = (Join-Path $PSScriptRoot 'run-editmode-tests.ps1'))
 $ErrorActionPreference = 'Stop'
-$Runner = (Resolve-Path -LiteralPath $Runner).Path
+$Runner = (Resolve-Path -LiteralPath $Runner).ProviderPath
 $pwsh = (Get-Process -Id $PID).Path
 $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('run-editmode-tests.test-' + [Guid]::NewGuid().ToString('N'))
 $source = Join-Path $sandbox 'source'
@@ -293,6 +293,14 @@ try {
         Check ($null -eq $r.Seen) 'Unity was started'
         Check (!(Test-Path -LiteralPath $out)) 'Output was made inside the template'
         Check ((Get-TreeHash $template) -eq $templateHash) 'template project changed'
+    }
+    Test-Case 'a WorkRoot inside the copied source is refused before anything is written' {
+        $work = Join-Path $source 'Editor/Work'
+        $r = Invoke-Runner 'pass' (New-Output)
+        Check ($r.Code -ne 0) "runner exit code 0 for a WorkRoot inside the source. Output:`n$($r.Text)"
+        Check ($r.Text.Contains('copies from')) "output lacks 'copies from'. Output:`n$($r.Text)"
+        Check ($null -eq $r.Seen) 'Unity was started'
+        Check (!(Test-Path -LiteralPath $work)) 'WorkRoot was made inside the source'
     }
     Test-Case 'a failed run after a passing one does not leave the passing tests.xml' {
         $out = New-Output
