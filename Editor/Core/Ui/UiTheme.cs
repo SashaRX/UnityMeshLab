@@ -125,6 +125,9 @@ namespace SashaRX.UnityMeshLab
         internal const float FieldWidth = 180f;
         // In a settings column the user dragged wider, a wide field grows with it up to this (UiFields.FieldWidth).
         internal const float FieldMaxWidth = 2f * FieldWidth;
+        // In a column narrower than a label and a field (a sidebar the user dragged narrow), a wide field gives way
+        // to this and no further: a slider keeps its number readable.
+        internal const float FieldMinWidth = 96f;
         /// <summary>The label of a row that holds several short numbers.</summary>
         internal const float RowLabelWidth = 92f;
         internal const float SmallLabelWidth = 38f;

@@ -78,6 +78,25 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotNull(Get("pendingLodBatches"));
         }
 
+        // The GPU bake is the tab's own run: it stands in the strip at the bottom of the window, whose Cancel stops it.
+        [Test]
+        public void AGpuBakeStandsInTheStripAndStopsFromIt()
+        {
+            tool.OnActivate(new UvToolContext(), null);
+            var strip = (IUvToolOwnWork)tool;
+            Assert.IsFalse(strip.OwnWorkInFlight);
+
+            BakeInFlight(4, 1);
+            Assert.IsTrue(strip.OwnWorkInFlight);
+            Assert.AreEqual(.25f, strip.OwnWorkFraction, 1e-5f);
+            Assert.IsNotEmpty(strip.OwnWorkPhase);
+
+            strip.StopOwnWork();
+            Assert.IsFalse(strip.OwnWorkInFlight, "The strip's Cancel ends the bake");
+            Assert.IsFalse(Background.Working);
+            Assert.IsNull(Get("pendingLodBatches"));
+        }
+
         [Test]
         public void ATabWithNoBakeInFlightIsClearedWhenLeft()
         {
