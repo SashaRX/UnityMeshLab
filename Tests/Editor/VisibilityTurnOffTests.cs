@@ -113,4 +113,41 @@ namespace SashaRX.UnityMeshLab.Tests
             AssertEnabled(false);
         }
     }
+
+    // The result list's order: its own (the hidden first), or by the column whose title was clicked.
+    public sealed class VisibilityListOrderTests
+    {
+        static VisibilityResult Row(string name, VisibilityState state, int seen, int triangles) => new VisibilityResult
+        {
+            target = new VisibilityTarget { name = name, triangleCount = triangles },
+            state = state,
+            samples = 100,
+            seen = seen,
+        };
+
+        static string Names(UiSort sort, params VisibilityResult[] rows)
+        {
+            var list = new List<VisibilityResult>(rows);
+            list.Sort((a, b) => VisibilityTool.Compare(a, b, sort));
+            return string.Join(" ", list.ConvertAll(row => row.target.name));
+        }
+
+        [Test]
+        public void TheListIsOrderedByTheColumnClicked()
+        {
+            var wall = Row("Wall", VisibilityState.Visible, 90, 500);
+            var crate = Row("crate", VisibilityState.Hidden, 0, 40);
+            var pipe = Row("Pipe", VisibilityState.MostlyHidden, 5, 2000);
+            var barrel = Row("Barrel", VisibilityState.Hidden, 0, 300);
+
+            Assert.AreEqual("Barrel crate Pipe Wall", Names(default, wall, crate, pipe, barrel), "Its own order: the hidden first, the larger first among them");
+            Assert.AreEqual("Barrel crate Pipe Wall", Names(new UiSort { by = "Object" }, wall, crate, pipe, barrel), "By name, the case ignored");
+            Assert.AreEqual("Wall Pipe crate Barrel", Names(new UiSort { by = "Object", descending = true }, wall, crate, pipe, barrel));
+            Assert.AreEqual("crate Barrel Wall Pipe", Names(new UiSort { by = "Tris" }, wall, crate, pipe, barrel));
+            Assert.AreEqual("Pipe Wall Barrel crate", Names(new UiSort { by = "Tris", descending = true }, wall, crate, pipe, barrel));
+            Assert.AreEqual("Wall Pipe Barrel crate", Names(new UiSort { by = "Seen", descending = true }, wall, crate, pipe, barrel),
+                "Rows equal in the column keep the list's own order");
+            Assert.AreEqual("Wall Pipe Barrel crate", Names(new UiSort { by = "State", descending = true }, wall, crate, pipe, barrel));
+        }
+    }
 }

@@ -1,5 +1,6 @@
 // CleanupTool.MeshChecks.cs — the Mesh section's check table: one row per check (weld,
-// empty channels, degenerate faces, duplicate faces, unused vertices), each with its status
+// empty channels, degenerate faces, duplicate faces, unused vertices, and the defect rows of
+// CleanupTool.MeshDefects.cs), each with its status
 // and its own button. A row is checked, fixed and checked again on its own: a fix reads only
 // the meshes of its row and re-runs only its row's check, so no full Scan is needed between
 // fixes. The rows a fix may have changed keep their numbers, marked out of date. Check only
@@ -14,17 +15,19 @@ using UnityEditor;
 
 namespace SashaRX.UnityMeshLab
 {
-    public partial class CleanupTool : IUvTool3D
+    public partial class CleanupTool : IUvTool3D, IUvToolBusy
     {
-        enum MeshCheck { Weld, EmptyChannels, Degenerate, Duplicates, Unused }
+        internal enum MeshCheck
+        {
+            Weld, EmptyChannels, Degenerate, Duplicates, Unused,
+            // CleanupTool.MeshDefects.cs
+            NonFinite, Normals, Edges, Winding, UvArea, EmptySubmeshes, BoneWeights, Placement,
+        }
         enum CheckState { NotChecked, Checked, Stale }
 
-        const int MeshCheckCount = 5;
+        const int MeshCheckCount = 13;
         static readonly MeshCheck[] AllMeshChecks = (MeshCheck[])Enum.GetValues(typeof(MeshCheck));
 
-        static readonly Color StatusOk = new Color(.45f, .85f, .45f);
-        static readonly Color StatusIssue = new Color(1f, .72f, .3f);
-        static readonly Color StatusMuted = new Color(.6f, .6f, .6f);
         static readonly Color HighlightLine = new Color(1f, .25f, .2f, 1f);
         static readonly Color HighlightPoint = new Color(1f, .85f, .1f, 1f);
 
@@ -38,6 +41,7 @@ namespace SashaRX.UnityMeshLab
         void DrawMeshCheckTable()
         {
             checkStatusStyle ??= new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip };
+            UiStatus.Note("Fix appears where a safe automatic fix exists; the other rows only check and show.");
 
             EditorGUILayout.Space(4);
             int indent = EditorGUI.indentLevel;
@@ -56,24 +60,24 @@ namespace SashaRX.UnityMeshLab
 
             EditorGUILayout.BeginHorizontal();
             GUILayout.Space(indent * 15f);
-            EditorGUILayout.LabelField(new GUIContent(RowName(check), RowTooltip(check)), GUILayout.Width(118));
-
+            var rowState = !checkedOnce ? UiState.NotRun : state == CheckState.Stale ? UiState.Stale
+                : issues ? UiState.Warning : UiState.Ok;
             string status = !checkedOnce ? "not checked" : issues ? StatusText(check) : "OK";
             if (state == CheckState.Stale) status += " (out of date)";
-            checkStatusStyle.normal.textColor = !checkedOnce || state == CheckState.Stale ? StatusMuted
-                : issues ? StatusIssue : StatusOk;
-            GUILayout.Label(new GUIContent(status, state == CheckState.Stale
+            string statusTip = state == CheckState.Stale
                 ? "Another fix changed these meshes after this check. The row's button checks it again first."
-                : RowTooltip(check)), checkStatusStyle, GUILayout.MinWidth(40), GUILayout.ExpandWidth(true));
+                : RowTooltip(check);
+            UiStatus.Icon(rowState, statusTip);
+            EditorGUILayout.LabelField(new GUIContent(RowName(check), RowTooltip(check)), GUILayout.Width(UiTheme.CheckNameWidth));
+            GUILayout.Label(new GUIContent(status, statusTip), checkStatusStyle, GUILayout.ExpandWidth(true));
 
             // Show: the row's problems drawn on the model, in the 3D and UV previews.
-            bool drawable = issues && check != MeshCheck.EmptyChannels;
+            bool drawable = issues && Draws(check);
             using (new EditorGUI.DisabledScope(!drawable))
             {
                 bool shown = drawable && shownCheck == check;
-                bool show = GUILayout.Toggle(shown, new GUIContent("Show", "Highlight these problems in the 3D and UV previews."),
-                    EditorStyles.miniButton, GUILayout.Width(42));
-                if (show != shown)
+                bool show = shown;
+                if (UiActions.Chip(ref show, "Show", "Highlight these problems in the 3D and UV previews."))
                 {
                     var report = meshReport;
                     Later(() =>
@@ -86,10 +90,8 @@ namespace SashaRX.UnityMeshLab
 
             // Fix when the row's last check found something this tool can fix; Check otherwise.
             bool fix = OffersFix(check);
-            var bgc = GUI.backgroundColor;
-            GUI.backgroundColor = fix ? new Color(.4f, .8f, .4f) : new Color(.6f, .75f, .9f);
-            if (GUILayout.Button(new GUIContent(fix ? "Fix" : "Check", fix ? FixTooltip(check) : "Check this row only."),
-                    EditorStyles.miniButton, GUILayout.Width(46)))
+            if (UiActions.Row(fix ? "Fix" : "Check", fix ? FixTooltip(check) : "Check this row only.",
+                    UiTheme.RowButtonWidth, fix ? UiRole.Apply : UiRole.Check, UiJob.BusyReason))
             {
                 // After this event: the row's data changes between two GUI events, never
                 // between the layout and the drawing of one.
@@ -97,12 +99,15 @@ namespace SashaRX.UnityMeshLab
                 Later(() =>
                 {
                     if (meshReport != report) return;
-                    RunMeshRow(check, fix);
+                    StartMeshRow(check, fix);
                 });
             }
-            GUI.backgroundColor = bgc;
             EditorGUILayout.EndHorizontal();
         }
+
+        // Whether a row's problems have a place on the model to draw.
+        static bool Draws(MeshCheck check)
+            => check != MeshCheck.EmptyChannels && check != MeshCheck.EmptySubmeshes && check != MeshCheck.Placement;
 
         void DrawMeshCheckNotes()
         {
@@ -110,26 +115,25 @@ namespace SashaRX.UnityMeshLab
             if (StateOf(MeshCheck.Degenerate) != CheckState.NotChecked)
             {
                 string note = KeptFacesNote(meshReport.degenerateEntries, "degenerate triangle(s)");
-                if (note.Length > 0) EditorGUILayout.HelpBox(note.TrimStart('\n'), MessageType.Warning);
+                if (note.Length > 0) UiStatus.Message(UiState.Warning, note.TrimStart('\n'));
             }
             if (StateOf(MeshCheck.Duplicates) != CheckState.NotChecked)
             {
                 string note = KeptFacesNote(meshReport.duplicateEntries, "duplicate face(s)");
-                if (note.Length > 0) EditorGUILayout.HelpBox(note.TrimStart('\n'), MessageType.Warning);
+                if (note.Length > 0) UiStatus.Message(UiState.Warning, note.TrimStart('\n'));
             }
             if (StateOf(MeshCheck.Unused) != CheckState.NotChecked)
             {
                 var blocked = meshReport.unusedVertEntries.Where(u => u.hasBlendShapes).ToList();
                 if (blocked.Count > 0)
-                    EditorGUILayout.HelpBox($"{blocked.Sum(u => u.count)} unused vertex(es) on {MeshNames(blocked.Select(u => u.entry))} stay: "
-                        + "the mesh has blend shapes, whose deltas a removal would break. Remove them in the DCC and reimport.",
-                        MessageType.Warning);
+                    UiStatus.Message(UiState.Warning, $"{blocked.Sum(u => u.count)} unused vertex(es) on {MeshNames(blocked.Select(u => u.entry))} stay: "
+                        + "the mesh has blend shapes, whose deltas a removal would break. Remove them in the DCC and reimport.");
             }
+            DrawDefectNotes();
             if (meshReport.unreadMeshes.Count > 0)
-                EditorGUILayout.HelpBox(
+                UiStatus.Message(UiState.Warning,
                     $"{meshReport.unreadMeshes.Count} mesh(es) could not be read and were not checked: " +
-                    string.Join(", ", meshReport.unreadMeshes) + ".",
-                    MessageType.Warning);
+                    string.Join(", ", meshReport.unreadMeshes) + ".");
         }
 
         static string RowName(MeshCheck check) => check switch
@@ -138,7 +142,8 @@ namespace SashaRX.UnityMeshLab
             MeshCheck.EmptyChannels => "Empty channels",
             MeshCheck.Degenerate => "Degenerate tris",
             MeshCheck.Duplicates => "Duplicate faces",
-            _ => "Unused vertices",
+            MeshCheck.Unused => "Unused vertices",
+            _ => DefectRowName(check),
         };
 
         static string RowTooltip(MeshCheck check) => check switch
@@ -149,7 +154,8 @@ namespace SashaRX.UnityMeshLab
             MeshCheck.EmptyChannels => "UV channels that are set but all zero, and vertex colours that are all zero (kept: they may be full occlusion).",
             MeshCheck.Degenerate => "Faces without area: a repeated vertex, or three corners on a line.",
             MeshCheck.Duplicates => "A triangle on the same three points as another, facing the same way. The copies overlap in every UV layout, the lightmap included.",
-            _ => "Vertices no face uses.",
+            MeshCheck.Unused => "Vertices no face uses.",
+            _ => DefectRowTooltip(check),
         };
 
         static string FixTooltip(MeshCheck check) => check switch
@@ -158,11 +164,13 @@ namespace SashaRX.UnityMeshLab
             MeshCheck.EmptyChannels => "Strip the empty UV channels, then check this row again.",
             MeshCheck.Degenerate => "Remove the degenerate triangles, then check this row again.",
             MeshCheck.Duplicates => "Remove the duplicate faces, then check this row again.",
-            _ => "Remove the unused vertices, then check this row again.",
+            MeshCheck.Unused => "Remove the unused vertices, then check this row again.",
+            _ => DefectFixTooltip(check),
         };
 
         string StatusText(MeshCheck check)
         {
+            if (IsDefectCheck(check)) return DefectStatus(check);
             switch (check)
             {
                 case MeshCheck.Weld:
@@ -207,7 +215,8 @@ namespace SashaRX.UnityMeshLab
                 MeshCheck.EmptyChannels => meshReport.emptyUvEntries.Count > 0,
                 MeshCheck.Degenerate => meshReport.degenerateEntries.Count > 0,
                 MeshCheck.Duplicates => meshReport.duplicateEntries.Count > 0,
-                _ => meshReport.unusedVertEntries.Count > 0,
+                MeshCheck.Unused => meshReport.unusedVertEntries.Count > 0,
+                _ => Defects(check).Count > 0,
             };
         }
 
@@ -222,23 +231,35 @@ namespace SashaRX.UnityMeshLab
                 MeshCheck.EmptyChannels => meshReport.emptyUvEntries.Any(e => e.channels.Count > 0),
                 MeshCheck.Degenerate => meshReport.degenerateEntries.Any(d => !d.keepsFaces),
                 MeshCheck.Duplicates => meshReport.duplicateEntries.Any(d => !d.keepsFaces),
-                _ => meshReport.unusedVertEntries.Any(u => !u.hasBlendShapes),
+                MeshCheck.Unused => meshReport.unusedVertEntries.Any(u => !u.hasBlendShapes),
+                // The other defect rows only report: their repair is the DCC's.
+                MeshCheck.Normals or MeshCheck.EmptySubmeshes => Defects(check).Any(d => d.fixable),
+                _ => false,
             };
         }
 
         // The other rows a fix may change: a weld or a vertex removal renumbers vertices, a face
-        // removal leaves vertices unused, and the strict weld compares every UV.
+        // removal leaves vertices unused and changes edges, winding and submeshes, the strict
+        // weld compares every UV and normal, and a stripped UV channel takes its values along.
         static MeshCheck[] Touches(MeshCheck fix) => fix switch
         {
             MeshCheck.Weld => AllMeshChecks,
-            MeshCheck.EmptyChannels => new[] { MeshCheck.Weld },
+            MeshCheck.EmptyChannels => new[] { MeshCheck.Weld, MeshCheck.NonFinite, MeshCheck.UvArea },
             MeshCheck.Degenerate => FaceFixTouches,
             MeshCheck.Duplicates => FaceFixTouches,
-            MeshCheck.Unused => new[] { MeshCheck.Weld, MeshCheck.EmptyChannels },
+            MeshCheck.Unused => new[] { MeshCheck.Weld, MeshCheck.EmptyChannels, MeshCheck.NonFinite, MeshCheck.Normals, MeshCheck.BoneWeights },
+            MeshCheck.Normals => NormalEditTouches,
             _ => Array.Empty<MeshCheck>(),
         };
 
-        static readonly MeshCheck[] FaceFixTouches = new[] { MeshCheck.Weld, MeshCheck.Degenerate, MeshCheck.Duplicates, MeshCheck.Unused };
+        static readonly MeshCheck[] FaceFixTouches = new[]
+        {
+            MeshCheck.Weld, MeshCheck.Degenerate, MeshCheck.Duplicates, MeshCheck.Unused,
+            MeshCheck.Normals, MeshCheck.Edges, MeshCheck.Winding, MeshCheck.UvArea, MeshCheck.EmptySubmeshes,
+        };
+
+        // A change of the normals or tangents (this table's fix, Recalculate).
+        static readonly MeshCheck[] NormalEditTouches = new[] { MeshCheck.Weld, MeshCheck.NonFinite, MeshCheck.Normals };
 
         // After an edit of the meshes outside the table: the rows it may change are out of date,
         // and the summary and attribute list are read again (no mesh is read for them).
@@ -261,17 +282,78 @@ namespace SashaRX.UnityMeshLab
 
         // Check (the button's label then): the row is read again and nothing changes. Fix: an
         // out-of-date row is read again first, then what this tool can fix is fixed, and the
-        // row alone is read once more.
-        void RunMeshRow(MeshCheck check, bool fix)
+        // row alone is read once more. The button runs it as a job (StartMeshRow); this runs
+        // it to the end at once.
+        internal void RunMeshRow(MeshCheck check, bool fix)
         {
             if (ctx == null) return;
+            RunToEnd(MeshRowSteps(check, fix));
+        }
+
+        // A job's slices run at once, for the callers that wait for the result.
+        static void RunToEnd(IEnumerator<float> steps)
+        {
+            while (steps.MoveNext())
+            {
+                // Each MoveNext does a step's work; the progress it yields has no reader here.
+            }
+        }
+
+        // The button's run: the meshes read one a frame, the fix in one call, never a frozen editor.
+        void StartMeshRow(MeshCheck check, bool fix)
+        {
+            if (ctx == null) return;
+            RunMeshJob(new UiJob((fix ? "Fix " : "Check ") + RowName(check))
+                .InSlices("Reading meshes", () => MeshRowSteps(check, fix)), RowName(check));
+        }
+
+        // ── The job in flight: the hub waits for it before it changes the context ──
+
+        UiJob meshJob;
+        readonly List<Action> whenIdle = new List<Action>();
+
+        public bool Busy => meshJob != null && meshJob.IsRunning;
+
+        public void WhenIdle(Action action)
+        {
+            if (Busy) whenIdle.Add(action);
+            else action();
+        }
+
+        void RunMeshJob(UiJob job, string what)
+        {
+            if (Busy) return;
+            job.Then((outcome, error) =>
+            {
+                if (error != null) UvtLog.Error($"[Cleanup] {what} stopped: {error.Message}");
+                if (meshJob == job) meshJob = null;
+                var waiting = whenIdle.ToArray();
+                whenIdle.Clear();
+                foreach (var action in waiting)
+                {
+                    try { action(); }
+                    catch (Exception actionError) { UvtLog.Error("[Cleanup] After the job: " + actionError); }
+                }
+                requestRepaint?.Invoke();
+            });
+            meshJob = job;
+            if (!job.Start()) meshJob = null;
+        }
+
+        IEnumerator<float> MeshRowSteps(MeshCheck check, bool fix)
+        {
             bool stale = StateOf(check) != CheckState.Checked;
-            if (!fix || stale) CheckRow(check);
+            if (!fix || stale)
+            {
+                var read = CheckRowSteps(check);
+                while (read.MoveNext()) yield return fix ? read.Current * .5f : read.Current;
+            }
             if (fix && CanFix(check))
             {
                 FixRow(check);
                 MarkStale(Touches(check), check);
-                CheckRow(check);
+                var read = CheckRowSteps(check);
+                while (read.MoveNext()) yield return .5f + read.Current * .5f;
                 if (meshReport.lods.Count > 0) CollectMeshStats();
             }
 
@@ -281,19 +363,28 @@ namespace SashaRX.UnityMeshLab
             requestRepaint?.Invoke();
         }
 
-        void CheckRow(MeshCheck check)
+        // A row read again, a mesh a step. Until the last mesh is read the row is out of date:
+        // a run cancelled halfway leaves it so, and its button reads it again first.
+        IEnumerator<float> CheckRowSteps(MeshCheck check)
         {
             meshReport ??= new MeshReport();
+            var report = meshReport;
+            if (report.states[(int)check] == CheckState.Checked) report.states[(int)check] = CheckState.Stale;
             switch (check)
             {
-                case MeshCheck.Weld: meshReport.weldCandidates.Clear(); break;
-                case MeshCheck.EmptyChannels: meshReport.emptyUvEntries.Clear(); break;
-                case MeshCheck.Degenerate: meshReport.degenerateEntries.Clear(); break;
-                case MeshCheck.Duplicates: meshReport.duplicateEntries.Clear(); break;
-                default: meshReport.unusedVertEntries.Clear(); break;
+                case MeshCheck.Weld: report.weldCandidates.Clear(); break;
+                case MeshCheck.EmptyChannels: report.emptyUvEntries.Clear(); break;
+                case MeshCheck.Degenerate: report.degenerateEntries.Clear(); break;
+                case MeshCheck.Duplicates: report.duplicateEntries.Clear(); break;
+                case MeshCheck.Unused: report.unusedVertEntries.Clear(); break;
+                default: Defects(check).Clear(); break;
             }
-            ReadMeshes(check);
-            meshReport.states[(int)check] = CheckState.Checked;
+            var read = ReadMeshSteps(check);
+            // The report is checked before each mesh is read: another scan or context took over.
+            while (meshReport == report && read.MoveNext())
+                yield return read.Current;
+            if (meshReport != report) yield break;
+            report.states[(int)check] = CheckState.Checked;
         }
 
         void FixRow(MeshCheck check)
@@ -304,7 +395,9 @@ namespace SashaRX.UnityMeshLab
                 case MeshCheck.EmptyChannels: FixMeshStripUvs(); break;
                 case MeshCheck.Degenerate: FixMeshRemoveDegenerate(); break;
                 case MeshCheck.Duplicates: FixMeshRemoveDuplicateFaces(); break;
-                default: FixMeshRemoveUnusedVertices(); break;
+                case MeshCheck.Unused: FixMeshRemoveUnusedVertices(); break;
+                case MeshCheck.Normals: FixMeshNormals(); break;
+                case MeshCheck.EmptySubmeshes: FixMeshEmptySubmeshes(); break;
             }
         }
 
@@ -318,29 +411,38 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The checks (one, or all for null) on every mesh of the context, through a readable
-        // copy where the mesh is not readable.
-        void ReadMeshes(MeshCheck? only)
+        // copy where the mesh is not readable: a mesh a step, yielding the share read.
+        IEnumerator<float> ReadMeshSteps(MeshCheck? only)
         {
             meshReport.unreadMeshes.Clear();
             var tmpUv = new List<Vector2>();
-            foreach (var e in CheckedEntries())
+            var entries = CheckedEntries().ToList();
+            for (int i = 0; i < entries.Count; i++)
             {
-                var mesh = e.originalMesh ?? e.fbxMesh;
-                if (mesh == null) continue;
-                // An unreadable mesh is checked through a readable copy: skipped, it was
-                // reported as "No mesh issues found" without any check having read it.
-                Mesh readable;
-                bool isCopy;
-                try { readable = MeshAccess.Readable(mesh, out isCopy); }
-                catch (Exception error)
-                {
-                    meshReport.unreadMeshes.Add(mesh.name);
-                    UvtLog.Warn($"[Cleanup] '{mesh.name}' could not be read and is not checked: {error.Message}");
-                    continue;
-                }
-                try { CheckMeshData(e, readable, mesh.blendShapeCount > 0, tmpUv, only); }
-                finally { if (isCopy) UnityEngine.Object.DestroyImmediate(readable); }
+                ReadMesh(entries[i], only, tmpUv);
+                yield return (i + 1f) / entries.Count;
             }
+        }
+
+        void ReadMesh(MeshEntry e, MeshCheck? only, List<Vector2> tmpUv)
+        {
+            var mesh = e.originalMesh ?? e.fbxMesh;
+            if (mesh == null) return;
+            CheckMeshShape(e, mesh, only);
+            if (only.HasValue && ReadsNoVertices(only.Value)) return;
+            // An unreadable mesh is checked through a readable copy: skipped, it was
+            // reported as "No mesh issues found" without any check having read it.
+            Mesh readable;
+            bool isCopy;
+            try { readable = MeshAccess.Readable(mesh, out isCopy); }
+            catch (Exception error)
+            {
+                meshReport.unreadMeshes.Add(mesh.name);
+                UvtLog.Warn($"[Cleanup] '{mesh.name}' could not be read and is not checked: {error.Message}");
+                return;
+            }
+            try { CheckMeshData(e, readable, mesh.blendShapeCount > 0, tmpUv, only, mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.BlendWeight)); }
+            finally { if (isCopy) UnityEngine.Object.DestroyImmediate(readable); }
         }
 
         // The per-LOD vertex / triangle summary and the attribute list: counts and attribute
@@ -437,6 +539,7 @@ namespace SashaRX.UnityMeshLab
                 MeshCheck.Degenerate => meshReport.degenerateEntries.Select(d => d.entry),
                 MeshCheck.Duplicates => meshReport.duplicateEntries.Select(d => d.entry),
                 MeshCheck.Unused => meshReport.unusedVertEntries.Select(u => u.entry),
+                _ when IsDefectCheck(check) => Defects(check).Select(d => d.entry),
                 _ => Enumerable.Empty<MeshEntry>(),
             };
             foreach (var e in entries.Distinct())
@@ -490,7 +593,7 @@ namespace SashaRX.UnityMeshLab
                     return shape;
                 }
                 default:
-                    return null;
+                    return IsDefectCheck(check) ? BuildDefectShape(check, mesh) : null;
             }
         }
 

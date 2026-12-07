@@ -1,0 +1,115 @@
+// LightProbesHeader.cs — what stands over the Light Probes tab's steps: while a calculation goes on, its bar with Cancel;
+// under it one line with the tab's state at the left (the room and the stage of the run, else the last result in a few words
+// with its state as an icon) and the tab's two switches at the right (Show in Scene, Scene Rules). An error is a message
+// box under the line: it is what the user has to act on.
+
+using System;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed partial class LightProbesTool
+    {
+        const string ShowInSceneHelp = "Draw the result or the draft in the Scene view. Click a probe there to see why it is where it is.";
+        const string SceneRulesHelp = "How this project's scenes are laid out: zone prefix, containers, glass, hand-placed probes, player layer.";
+
+        // What the header shows, read once a frame on Layout: a run ends between two events of a frame, and what is drawn
+        // must not change between them.
+        bool headerRunning;
+        float headerFraction;
+        string headerBar, headerLine;
+        UiState headerState;
+
+        void DrawHeader()
+        {
+            if (Event.current.type == EventType.Layout)
+                ReadHeader();
+            GUILayout.Space(UiTheme.RowGap);
+            if (headerRunning && UiStatus.Progress(headerFraction, headerBar, "Stop the calculation"))
+                run?.Cancel();
+            bool error = headerState == UiState.Error;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (!error && !string.IsNullOrEmpty(headerLine))
+                    UiStatus.Line(headerState, headerLine);
+                GUILayout.FlexibleSpace();
+                DrawHeaderSwitches();
+            }
+            if (error)
+                UiStatus.Message(UiState.Error, headerLine);
+            GUILayout.Space(UiTheme.RowGap);
+        }
+
+        void ReadHeader()
+        {
+            headerRunning = run != null;
+            if (headerRunning)
+            {
+                headerFraction = run.Progress;
+                headerBar = RunLine();
+                headerLine = RunStage();
+                headerState = UiState.Running;
+                return;
+            }
+            headerLine = string.IsNullOrEmpty(status) ? null : StatusText;
+            headerState = StatusState;
+        }
+
+        void DrawHeaderSwitches()
+        {
+            if (UiActions.Chip(ref state.showInScene, "Show in Scene", ShowInSceneHelp))
+                SceneView.RepaintAll();
+            if (UiActions.Row("Scene Rules", SceneRulesHelp, UiTheme.RowLabelWidth))
+                SettingsService.OpenProjectSettings("Project/Mesh Lab");
+        }
+
+        // What the bar of a running calculation says: short, so a narrow tab does not cut it; the stage is on its own line below.
+        string RunLine()
+        {
+            string where = string.IsNullOrEmpty(run.Room) ? "Calculating" : char.ToUpperInvariant(run.Room[0]) + run.Room.Substring(1);
+            int name = where.IndexOf(" (", StringComparison.Ordinal);
+            if (name > 0)
+                where = where.Substring(0, name);
+            return $"{where}: {run.Progress * 100f:0}% of the whole run ({run.Seconds:0} s)";
+        }
+
+        // The room and the stage a run is at (the bar above counts).
+        string RunStage()
+        {
+            string room = string.IsNullOrEmpty(run.Room) ? "" : run.Room + ": ";
+            string stage = string.IsNullOrEmpty(run.Stage) ? "preparing" : run.Stage;
+            return $"{room}{stage}. The editor is not blocked; Cancel stops it.";
+        }
+
+        // The last result or error in words.
+        // Availability can change after Calculate (Take Result, Undo, scene or draft replacement).
+        // The hint also for an empty draft (the warning in the draft panel is for one holding older probes).
+        internal string StatusText
+        {
+            get
+            {
+                if (statusIsError)
+                    return status;
+                if (result != null && sceneChanged)
+                    return status + " The scene changed. Calculate again before taking the result into the draft.";
+                return CanTakeResult && draft.takenResultId != result.Id
+                    ? status + " Take Result applies this calculation to the draft."
+                    : status;
+            }
+        }
+
+        // The state the words above stand for, as the icon before them: an error; nothing calculated; a result of the scene
+        // as it was; a result stopped part-way; a whole result.
+        internal UiState StatusState
+        {
+            get
+            {
+                if (statusIsError) return UiState.Error;
+                if (result == null) return UiState.NotRun;
+                if (sceneChanged) return UiState.Stale;
+                return result.Interrupted ? UiState.Warning : UiState.Ok;
+            }
+        }
+    }
+}
