@@ -28,7 +28,6 @@ namespace SashaRX.UnityMeshLab
 
         public string SkipReason(PrepareContext context)
         {
-            if (context.Target.Kind == PrepareTargetKind.PrefabAsset) return "materials are remapped on the model: prepare the FBX, or a scene object made from it";
             string model = context.Target.ModelPath;
             if (model == null) return "it is not made from a model: there are no model materials to remap";
             return AssetImporter.GetAtPath(model) is ModelImporter ? null : "the model has no model importer";

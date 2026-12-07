@@ -73,7 +73,6 @@ namespace SashaRX.UnityMeshLab
 
         public string SkipReason(PrepareContext context)
         {
-            if (context.Target.Kind == PrepareTargetKind.PrefabAsset) return "the model's file is fixed from the model, or a scene object made from it";
             string model = context.Target.ModelPath;
             if (model == null) return "it is not made from a model: there is no file to fix";
             if (!model.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) return "only an FBX file can be fixed";

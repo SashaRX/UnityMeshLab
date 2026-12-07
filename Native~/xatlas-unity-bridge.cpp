@@ -401,7 +401,8 @@ EXPORT int meshoptOptimize(
 // attributeCount:      number of scalar attributes (max 16)
 // targetRatio:         fraction of triangles to keep (0.0–1.0)
 // targetError:         maximum allowed simplification error
-// options:             meshopt simplify flags (LockBorder=1, Sparse=2, ErrorAbsolute=4, Prune=8)
+// options:             meshopt simplify flags (LockBorder=1, Sparse=2, ErrorAbsolute=4, Prune=8,
+//                      Regularize=16, Permissive=32, RegularizeLight=64)
 // outIndices:          caller-allocated buffer, indexCount uint32s (only outIndexCount used)
 // outIndexCount:       receives actual output index count
 // outResultError:      receives achieved error (can be NULL)
@@ -500,7 +501,16 @@ EXPORT int meshoptSimplify(
         nullptr, output, outputCount, outputError);
 }
 
-EXPORT int meshoptConstraintVersion() { return 1; }
+// 1: Lock/Protect flags with LockBorder, Sparse, ErrorAbsolute, Prune and Permissive.
+// 2: also Regularize and RegularizeLight (meshoptimizer v1.3). Managed code that passes
+//    them asks for 2 first, so an older plugin refuses the call instead of asserting.
+EXPORT int meshoptConstraintVersion() { return 2; }
+
+// The options the constrained call accepts, by meshoptimizer's own names.
+static const uint32_t ConstrainedOptions =
+    meshopt_SimplifyLockBorder | meshopt_SimplifySparse | meshopt_SimplifyErrorAbsolute |
+    meshopt_SimplifyPrune | meshopt_SimplifyRegularize | meshopt_SimplifyPermissive |
+    meshopt_SimplifyRegularizeLight;
 
 // One Lock/Protect byte per render vertex; positional wedges are tagged together
 // by the caller. Locks still apply when all attribute costs are zero.
@@ -524,7 +534,7 @@ EXPORT int meshoptSimplifyConstrained(
     for (uint32_t i = 0; i < indexCount; ++i)
         if (indices[i] >= vertexCount) return 6;
     // Accept only the flags exposed by our managed ABI, preventing native asserts.
-    if (!(ratio >= 0 && ratio <= 1) || !(error >= 0) || !std::isfinite(error) || (options & ~47u)) return 7;
+    if (!(ratio >= 0 && ratio <= 1) || !(error >= 0) || !std::isfinite(error) || (options & ~ConstrainedOptions)) return 7;
     for (uint32_t i = 0; i < vertexCount; ++i) {
         const float* position = reinterpret_cast<const float*>(vertices + size_t(i) * vertexStride);
         for (uint32_t k = 0; k < 3; ++k) if (!std::isfinite(position[k])) return 7;

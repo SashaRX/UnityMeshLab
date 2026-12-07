@@ -532,7 +532,7 @@ namespace SashaRX.UnityMeshLab
                 var locks = MaterialSeamLocks(positions, submeshes);
                 if (locks == null) return null;
                 bool lockable;
-                try { lockable = MeshoptNative.meshoptConstraintVersion() == 1; }
+                try { lockable = MeshoptNative.meshoptConstraintVersion() >= 1; }
                 catch (System.EntryPointNotFoundException) { lockable = false; }
                 if (lockable) return locks;
                 UvtLog.Warn("[Simplify] The native plugin has no vertex locks: the seams between material slots are reduced separately and can open. Rebuild the xatlas-unity plugin.");
@@ -545,7 +545,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     try
                     {
-                        if (MeshoptNative.meshoptConstraintVersion() != 1)
+                        if (MeshoptNative.meshoptConstraintVersion() < 1)
                         { result.error = "Unsupported native crease constraint ABI."; return false; }
                     }
                     catch (System.EntryPointNotFoundException)
