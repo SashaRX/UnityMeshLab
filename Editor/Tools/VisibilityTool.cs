@@ -22,7 +22,7 @@ namespace SashaRX.UnityMeshLab
         const int SceneBoxLimit = 4000;
         // The list's columns: the state in words, the share seen, the triangles, the row's two buttons.
         // Narrow enough for a row to fit the pane beside the settings in an 800 px window.
-        const float StateColumn = 104f, ShareColumn = 56f, CountColumn = 60f, RowActionsColumn = 2f * UiTheme.RowButtonWidth + 8f;
+        const float StateColumn = 104f, ShareColumn = 48f, CountColumn = 52f, RowActionsColumn = 2f * UiTheme.RowButtonWidth + 8f;
         // The list's columns by their titles: what the list is ordered by is kept under them.
         const string StateTitle = "State", ObjectTitle = "Object", SeenTitle = "Seen", TrisTitle = "Tris";
 
