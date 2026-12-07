@@ -661,6 +661,17 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// A retry's result with the first run's reason for V-HACD: a retry runs as V-HACD
+        /// outright and knows neither that the part was open nor that CoACD was missing.
+        /// </summary>
+        static ConvexDecompResult KeepingWhyVhacd(ConvexDecompResult finer, ConvexDecompResult first)
+        {
+            finer.notClosedParts = first.notClosedParts;
+            finer.coacdUnavailable = first.coacdUnavailable;
+            return finer;
+        }
+
+        /// <summary>
         /// The settings' engine on <paramref name="mesh"/>, split further while a hull stands in space
         /// <paramref name="model"/> leaves empty wider than the settings' largest closed gap.
         /// A coarser volume error (V-HACD) or concavity (CoACD) stops splitting early and bridges
@@ -687,7 +698,7 @@ namespace SashaRX.UnityMeshLab
                     var finer = BuildConvexDecompositionReadable(mesh, finerSettings);
                     if (!finer.ok) break;
                     float finerSpan = OpenSpan(finer.hulls, surface);
-                    if (finerSpan < span) { DestroyHulls(result.hulls); result = finer; span = finerSpan; }
+                    if (finerSpan < span) { DestroyHulls(result.hulls); result = KeepingWhyVhacd(finer, result); span = finerSpan; }
                     else DestroyHulls(finer.hulls);
                 }
                 // No finer split opened it: say so, and whether the hull budget was the cause; the hulls stand.
