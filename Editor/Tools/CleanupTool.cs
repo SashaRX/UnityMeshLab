@@ -1331,6 +1331,13 @@ namespace SashaRX.UnityMeshLab
                 if (go.GetComponent<MeshRenderer>() == null &&
                     go.GetComponent<SkinnedMeshRenderer>() == null) continue;
 
+                // The scan read the instance's name: the level written to may already carry the suffix (the
+                // instance overrides its name). Never add it twice.
+                if (MeshHygieneUtility.HasLodOrColSuffix(go.name))
+                {
+                    UvtLog.Warn($"[Cleanup] '{go.name}' already has its suffix in the level Fix Scene writes to: only the instance's name override lacks it.");
+                    continue;
+                }
                 string newName = go.name + "_LOD0";
                 Undo.RecordObject(go, "Add _LOD0 Suffix");
                 go.name = newName;
