@@ -35,6 +35,8 @@ namespace SashaRX.UnityMeshLab
         float normalLength = .025f;
         internal int previewLod;
         bool showSphereEdges, assetWriteInProgress, cancelling, reloadHooked;
+        // The tab was left: its model preview is let go until it is shown again (a run may go on meanwhile).
+        bool away;
         internal bool showSamplePoints;
         public bool CanExportFbx => FoliageFbxExport.Available && CanApplyPreview;
         internal bool showProxyEdges = true, showProxySurface = true;
@@ -129,6 +131,7 @@ namespace SashaRX.UnityMeshLab
 
         protected override void OnActivated()
         {
+            away = false;
             sourcePreview.Repaint = Repaint;
             if (!reloadHooked)
             {
@@ -156,6 +159,7 @@ namespace SashaRX.UnityMeshLab
         // Leaving the tab gives back what showing it needs; a run goes on behind the next tab, and its result stays.
         protected override void OnDeactivating()
         {
+            away = true;
             FollowSelectionChanges(FollowSelection, false);
             EditorApplication.hierarchyChanged -= HierarchyChanged;
             EditorApplication.projectChanged -= OnRefresh;
@@ -247,8 +251,8 @@ namespace SashaRX.UnityMeshLab
             {
                 pipeline.InvalidateChanged(settings, root);
             }
-            // The model's preview is built only while the tab is shown.
-            if (IsActive) RefreshSourcePreview();
+            // The model's preview is not built again for a tab that was left.
+            if (!away) RefreshSourcePreview();
         }
 
         void HierarchyChanged()
