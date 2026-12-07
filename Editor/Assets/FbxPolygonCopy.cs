@@ -269,6 +269,8 @@ namespace SashaRX.UnityMeshLab
             var xyzw = new[] { v.X, v.Y, v.Z, v.W };
             read.place?.Point(xyzw);
             point = read.piece.weld && weld != null ? weld.Find(xyzw, points, piece) : -1;
+            // Two points of a welding piece never become one: a thin face keeps its corners apart.
+            if (point >= 0 && !weld.Claim(piece, point)) point = -1;
             if (point < 0)
             {
                 point = points.Count;
@@ -299,6 +301,11 @@ namespace SashaRX.UnityMeshLab
             }
 
             (long, long, long) Cell(double[] p) => ((long)Math.Floor(p[0] / reach), (long)Math.Floor(p[1] / reach), (long)Math.Floor(p[2] / reach));
+
+            readonly HashSet<(int piece, int point)> claimed = new HashSet<(int piece, int point)>();
+
+            // Whether piece may take the earlier point: false when another of its own points took it already.
+            internal bool Claim(int piece, int point) => claimed.Add((piece, point));
 
             internal void Hold(double[] p, int point, int piece)
             {

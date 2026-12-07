@@ -193,6 +193,36 @@ namespace SashaRX.UnityMeshLab.Tests
             created.Add(bakedMesh);
             Assert.IsNull(FbxCollisionPlacement.SurfaceDifference(bakedMesh, expected), "its surface stays where it was");
         }
+
+        // A face written beside kept polygons shares their corners, but two corners of its own
+        // never become one point: a thin face keeps its shape.
+        [Test]
+        public void AWeldedPieceNeverJoinsTwoOfItsOwnCorners()
+        {
+            using var manager = FbxManager.Create();
+            var scene = FbxScene.Create(manager, "Weld");
+            var kept = FbxStructureEdit.CreateMesh(scene, "kept", new FbxMeshData
+            {
+                controlPoints = new double[] { 0, 0, 0, 100, 0, 0, 100, 100, 0, 0, 100, 0 },
+                polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 },
+            });
+            // Its first two corners lie within a millionth of the extent of the kept quad's corner at the origin.
+            var thin = FbxStructureEdit.CreateMesh(scene, "thin", new FbxMeshData
+            {
+                controlPoints = new double[] { 0, 0, 0, 0.00005, 0, 0, 0, -10, 0 },
+                polygonSizes = new[] { 3 }, polygonVertices = new[] { 0, 2, 1 },
+            });
+            var made = FbxPolygonCopy.Build(scene, "made", new[]
+            {
+                new FbxPolygonCopy.Piece { mesh = kept },
+                new FbxPolygonCopy.Piece { mesh = thin, weld = true },
+            }, 0);
+            Assert.AreEqual(2, made.GetPolygonCount());
+            var corners = Enumerable.Range(0, 3).Select(k => made.GetPolygonVertex(1, k)).ToList();
+            Assert.AreEqual(3, corners.Distinct().Count(), "the thin face keeps three points");
+            Assert.AreEqual(made.GetPolygonVertex(0, 0), corners[0], "its corner at the kept corner shares that point");
+            Assert.AreEqual(6, made.GetControlPointsCount());
+        }
     }
 }
 #endif
