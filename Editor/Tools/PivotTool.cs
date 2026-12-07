@@ -328,10 +328,18 @@ namespace SashaRX.UnityMeshLab
                     bool committed = writing.Committed;
                     // Cancelled once the file is written: its instances still follow it, at once.
                     if (committed && error == null && !writing.Over) writing.FinishApplying();
-                    resultState = error != null ? UiState.Error : writing.Over ? writing.State : UiState.NotRun;
-                    resultLine = error == null ? writing.Line ?? "Cancelled before the write: nothing changed"
-                        : committed ? $"'{file}' holds the moved pivot, but what followed failed: {error.Message}. Do not move it again"
-                        : $"'{file}' was not written: {error.Message}";
+                    if (error == null)
+                    {
+                        resultState = writing.Over ? writing.State : UiState.NotRun;
+                        resultLine = writing.Line ?? "Cancelled before the write: nothing changed";
+                    }
+                    else
+                    {
+                        resultState = UiState.Error;
+                        resultLine = committed
+                            ? $"'{file}' holds the moved pivot, but what followed failed: {error.Message}. Do not move it again"
+                            : $"'{file}' was not written: {error.Message}";
+                    }
                     if (error != null) UvtLog.Error("[Pivot] " + error);
                     writing.Dispose();
                     // Once the file is replaced the pivot is where it was asked to go: a second write would move it again.

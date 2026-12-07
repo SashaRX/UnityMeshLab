@@ -64,7 +64,7 @@ namespace SashaRX.UnityMeshLab
         {
             var consumers = Begin(model, fbxPath, pivot, reference);
             var steps = consumers.Scanning();
-            while (steps.MoveNext()) { }
+            while (steps.MoveNext()) { /* each step does its work */ }
             return consumers;
         }
 
@@ -376,7 +376,7 @@ namespace SashaRX.UnityMeshLab
         internal (int scene, int prefabs, int added, List<string> unsaved) Apply()
         {
             var steps = Applying();
-            while (steps.MoveNext()) { }
+            while (steps.MoveNext()) { /* each step does its work */ }
             return Applied;
         }
 

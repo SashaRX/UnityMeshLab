@@ -185,7 +185,7 @@ namespace SashaRX.UnityMeshLab
         {
             var found = new List<string>();
             var walk = DependentPrefabs(fbxPath, found);
-            while (walk.MoveNext()) { }
+            while (walk.MoveNext()) { /* each step does its work */ }
             return found;
         }
 

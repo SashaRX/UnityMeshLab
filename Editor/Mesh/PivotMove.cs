@@ -338,7 +338,7 @@ namespace SashaRX.UnityMeshLab
             using var writing = new PivotWriting(target, pivot);
             writing.Check();
             var scanning = writing.Scanning();
-            while (scanning.MoveNext()) { }
+            while (scanning.MoveNext()) { /* each step does its work */ }
             writing.WriteFile();
             writing.FinishApplying();
             state = writing.State;
@@ -527,6 +527,8 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        string NotWritten(string why) => $"'{file}' was not written: {why}";
+
         void End(string line, UiState state = UiState.Error)
         {
             Line = line;
@@ -543,14 +545,14 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             if (PivotMove.IsNoMove(pivot, target.bounds))
-            {
                 End("The pivot is where it was: nothing to write", UiState.NotRun);
-                return;
+            else
+            {
+                // The pivot is placed on the instance; the file takes it where it falls in the model's space.
+                inModel = target.modelFromShown.MultiplyPoint3x4(pivot);
+                string refused = PivotMove.StageBlock() ?? PivotMove.UnsavedBlock(target) ?? PivotMove.PlanShifts(target, inModel, plan);
+                if (refused != null) End(refused);
             }
-            // The pivot is placed on the instance; the file takes it where it falls in the model's space.
-            inModel = target.modelFromShown.MultiplyPoint3x4(pivot);
-            string refused = PivotMove.StageBlock() ?? PivotMove.UnsavedBlock(target) ?? PivotMove.PlanShifts(target, inModel, plan);
-            if (refused != null) End(refused);
         }
 
         /// <summary>The instances in the open scenes and the prefab assets, read in steps; yields the share done.</summary>
@@ -563,7 +565,7 @@ namespace SashaRX.UnityMeshLab
             var steps = consumers.Scanning();
             while (steps.MoveNext()) yield return steps.Current;
             if (consumers.Refusals.Count == 0) yield break;
-            string why = $"'{file}' was not written: {string.Join("; ", consumers.Refusals)}";
+            string why = NotWritten(string.Join("; ", consumers.Refusals));
             UvtLog.Error("[Pivot] " + why + ".");
             End(why);
         }
@@ -575,7 +577,7 @@ namespace SashaRX.UnityMeshLab
             if (Over) return;
             if (changedMeanwhile)
             {
-                End($"'{file}' was not written: objects changed while its instances were read. Apply again", UiState.Warning);
+                End(NotWritten("objects changed while its instances were read. Apply again"), UiState.Warning);
                 return;
             }
             var bindings = FbxExport.CaptureSceneMeshReferences(target.fbxPath, Array.Empty<MeshEntry>());
@@ -587,7 +589,7 @@ namespace SashaRX.UnityMeshLab
             catch (FbxStructureRefusalException ex)
             {
                 UvtLog.Error($"[Pivot] '{target.fbxPath}' was not written: {ex.Message}");
-                End($"'{file}' was not written: {ex.Message}");
+                End(NotWritten(ex.Message));
                 return;
             }
             catch (FbxExport.PostCommitException ex)
@@ -641,7 +643,7 @@ namespace SashaRX.UnityMeshLab
         internal void FinishApplying()
         {
             var rest = Applying();
-            while (rest.MoveNext()) { }
+            while (rest.MoveNext()) { /* each step does its work */ }
         }
 
         void Failed(Exception ex)
