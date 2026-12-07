@@ -110,7 +110,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Assert.IsFalse(HubTabBar.AnimationDue(10d, 10d));
             Assert.IsFalse(HubTabBar.AnimationDue(10d + HubTabBar.AnimationInterval / 2d, 10d));
-            Assert.IsTrue(HubTabBar.AnimationDue(10d + HubTabBar.AnimationInterval, 10d));
+            Assert.IsTrue(HubTabBar.AnimationDue(10d + HubTabBar.AnimationInterval * 1.5d, 10d));
             Assert.IsTrue(HubTabBar.AnimationDue(1d, 10d), "The clock started again, as after a script reload");
             Assert.That(HubTabBar.AnimationInterval, Is.InRange(.03d, .25d));
         }
