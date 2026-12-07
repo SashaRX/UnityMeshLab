@@ -607,27 +607,8 @@ namespace SashaRX.UnityMeshLab
 
         public static void Write(string path, string json) => Write(path, json, overwrite: true);
 
-        internal static bool Write(string path, string json, bool overwrite)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
-            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                File.WriteAllText(temporary, json);
-                if (overwrite && File.Exists(path))
-                    File.Replace(temporary, path, null);
-                else
-                {
-                    try { File.Move(temporary, path); }
-                    catch (IOException) when (!overwrite && File.Exists(path)) { return false; }
-                }
-                return true;
-            }
-            finally
-            {
-                if (File.Exists(temporary))
-                    File.Delete(temporary);
-            }
-        }
+        // Whole or not at all: a write that fails leaves the file that was there.
+        internal static bool Write(string path, string json, bool overwrite) =>
+            WholeFile.Write(path, temporary => File.WriteAllText(temporary, json), overwrite);
     }
 }
