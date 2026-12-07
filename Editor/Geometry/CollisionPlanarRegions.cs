@@ -164,15 +164,20 @@ namespace SashaRX.UnityMeshLab
                 if (work.region[f] < 0) return false;
             var outline = OutlineNeighbours(work, v);
             if (outline == null) return false;
-            if (outline.Count == 0)
-            {
-                // Inside one region: any neighbour that leaves every face turned the same way.
-                foreach (int u in Neighbours(work, v))
-                    if (Collapse(work, v, u)) return true;
-                return false;
-            }
-            if (outline.Count != 2) return false;
-            int a = outline[0], b = outline[1];
+            if (outline.Count == 0) return CollapseInside(work, v);
+            return outline.Count == 2 && TryRemoveOnOutline(work, v, outline[0], outline[1], tolerance);
+        }
+
+        // Inside one region: onto any neighbour that leaves every face turned the same way.
+        static bool CollapseInside(Work work, int v)
+        {
+            foreach (int u in Neighbours(work, v))
+                if (Collapse(work, v, u)) return true;
+            return false;
+        }
+
+        static bool TryRemoveOnOutline(Work work, int v, int a, int b, float tolerance)
+        {
             Vector3 pa = work.positions[a], pb = work.positions[b];
             if (!Straight(pa, work.positions[v], pb, tolerance)) return false;
             // The new edge stands for every outline point taken out along it so far, not only for v:
@@ -269,10 +274,22 @@ namespace SashaRX.UnityMeshLab
             var kept = new List<int>();
             foreach (int f in work.vertexFaces[v])
                 if (HasVertex(work, f, u)) shared.Add(f); else kept.Add(f);
+            if (!CanCollapse(work, v, u, shared, kept)) return false;
+            ApplyCollapse(work, v, u, shared, kept);
+            return true;
+        }
+
+        static bool CanCollapse(Work work, int v, int u, List<int> shared, List<int> kept)
+        {
             if (shared.Count == 0 || work.liveFaces - shared.Count < 4) return false;
             if (!LinkCondition(work, v, u, shared)) return false;
             foreach (int f in kept)
                 if (!StaysTurned(work, f, v, u)) return false;
+            return true;
+        }
+
+        static void ApplyCollapse(Work work, int v, int u, List<int> shared, List<int> kept)
+        {
             foreach (int f in shared)
             {
                 work.alive[f] = false;
@@ -286,7 +303,6 @@ namespace SashaRX.UnityMeshLab
                 work.vertexFaces[u].Add(f);
             }
             work.vertexFaces[v].Clear();
-            return true;
         }
 
         // The vertices next to both ends are exactly the far corners of the faces they share;
@@ -387,16 +403,7 @@ namespace SashaRX.UnityMeshLab
 
         static bool TryFlip(Work work, int a, int b)
         {
-            int f = -1, g = -1;
-            foreach (int face in work.vertexFaces[a])
-            {
-                if (!HasVertex(work, face, b)) continue;
-                if (f < 0) f = face; else if (g < 0) g = face; else return false;
-            }
-            if (f < 0 || g < 0 || work.region[f] != work.region[g]) return false;
-            // Orient so that f runs a → b and g runs b → a.
-            if (!Runs(work, f, a, b)) { int swap = f; f = g; g = swap; }
-            if (!Runs(work, f, a, b) || !Runs(work, g, b, a)) return false;
+            if (!FacesOnEdge(work, a, b, out int f, out int g)) return false;
             int c = Opposite(work, f, a, b), d = Opposite(work, g, a, b);
             if (c == d || Connected(work, c, d)) return false;
             var n = work.regionNormal[work.region[f]];
@@ -413,10 +420,27 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        static bool Runs(Work work, int f, int a, int b)
+        /// <summary>The two faces of one region on edge ab, f running a → b and g running b → a.</summary>
+        static bool FacesOnEdge(Work work, int a, int b, out int f, out int g)
+        {
+            f = -1;
+            g = -1;
+            foreach (int face in work.vertexFaces[a])
+            {
+                if (!HasVertex(work, face, b)) continue;
+                if (f < 0) f = face;
+                else if (g < 0) g = face;
+                else return false;
+            }
+            if (f < 0 || g < 0 || work.region[f] != work.region[g]) return false;
+            if (!Runs(work, f, a, b)) (f, g) = (g, f);
+            return Runs(work, f, a, b) && Runs(work, g, b, a);
+        }
+
+        static bool Runs(Work work, int f, int from, int to)
         {
             for (int k = 0; k < 3; k++)
-                if (work.tris[f * 3 + k] == a && work.tris[f * 3 + (k + 1) % 3] == b) return true;
+                if (work.tris[f * 3 + k] == from && work.tris[f * 3 + (k + 1) % 3] == to) return true;
             return false;
         }
 
@@ -437,9 +461,9 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        static void Set(Work work, int f, int a, int b, int c)
+        static void Set(Work work, int f, int first, int second, int third)
         {
-            work.tris[f * 3] = a; work.tris[f * 3 + 1] = b; work.tris[f * 3 + 2] = c;
+            work.tris[f * 3] = first; work.tris[f * 3 + 1] = second; work.tris[f * 3 + 2] = third;
         }
 
         /// <summary>
@@ -479,12 +503,7 @@ namespace SashaRX.UnityMeshLab
 
         static bool WouldFlip(Work work, int a, int b)
         {
-            int f = -1, g = -1;
-            foreach (int face in work.vertexFaces[a])
-                if (HasVertex(work, face, b)) { if (f < 0) f = face; else g = face; }
-            if (f < 0 || g < 0) return false;
-            if (!Runs(work, f, a, b)) { int swap = f; f = g; g = swap; }
-            if (!Runs(work, f, a, b) || !Runs(work, g, b, a)) return false;
+            if (!FacesOnEdge(work, a, b, out int f, out int g)) return false;
             int c = Opposite(work, f, a, b), d = Opposite(work, g, a, b);
             var n = work.regionNormal[work.region[f]];
             Vector3 pa = work.positions[a], pb = work.positions[b], pc = work.positions[c], pd = work.positions[d];
