@@ -1,8 +1,10 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -14,6 +16,7 @@ namespace SashaRX.UnityMeshLab.Tests
     {
         const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
         readonly List<Object> owned = new List<Object>();
+        readonly Dictionary<string, string> preferences = new Dictionary<string, string>();
         VertexColorBakingTool tool;
 
         [SetUp]
@@ -26,6 +29,12 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var o in owned)
                 if (o != null) Object.DestroyImmediate(o);
             owned.Clear();
+            foreach (var kept in preferences)
+            {
+                if (kept.Value == null) EditorPrefs.DeleteKey(kept.Key);
+                else EditorPrefs.SetString(kept.Key, kept.Value);
+            }
+            preferences.Clear();
         }
 
         void Set(string field, object value) => typeof(VertexColorBakingTool).GetField(field, Private).SetValue(tool, value);
@@ -126,6 +135,35 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.OnRefresh();
             Assert.IsFalse(Background.Working, "The bake was for meshes that are no longer the model's");
             Assert.IsNull(Get("pendingLodBatches"));
+        }
+
+        // The hub itself, not the tab called by hand: a model changed on another tab must reach the bake behind it.
+        [Test]
+        public void TheHubTellsABakeBehindAnotherTabOfAChangedModel()
+        {
+            var hub = ScriptableObject.CreateInstance<UvToolHub>();
+            owned.Add(hub);
+            var tools = (List<IUvTool>)typeof(UvToolHub).GetField("tools", Private).GetValue(hub);
+            // Switching tabs writes each tab's fill preference: the user's are put back.
+            foreach (var available in tools)
+            {
+                string key = MeshLabWindowPreferences.Key("Fill." + available.ToolId);
+                preferences[key] = EditorPrefs.HasKey(key) ? EditorPrefs.GetString(key) : null;
+            }
+            var baking = tools.OfType<VertexColorBakingTool>().FirstOrDefault();
+            var other = tools.FirstOrDefault(candidate => !(candidate is VertexColorBakingTool));
+            if (baking == null || other == null) Assert.Ignore("The project's settings turn the tabs this needs off.");
+            var select = typeof(UvToolHub).GetMethod("SwitchTool", Private);
+
+            select.Invoke(hub, new object[] { tools.IndexOf(baking) });
+            ((IUvToolBackground)tool).OnWindowClosing();
+            tool = baking;
+            BakeInFlight(2, 0);
+            select.Invoke(hub, new object[] { tools.IndexOf(other) });
+            Assert.IsTrue(Background.Working, "Another tab is shown and the bake goes on");
+
+            typeof(UvToolHub).GetMethod("RefreshTools", Private).Invoke(hub, null);
+            Assert.IsFalse(Background.Working, "The model changed: the bake behind the shown tab was told");
         }
 
         [Test]
