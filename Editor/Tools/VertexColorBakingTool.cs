@@ -1479,9 +1479,11 @@ namespace SashaRX.UnityMeshLab
                 if (mesh == null) continue;
                 long nextVertices = vertices + mesh.vertexCount;
                 ulong nextIndices = indices + IndexCount(mesh);
-                if (meshes + 1 > MaxMeshesPerLodBatch || nextVertices > MaxVerticesPerLodBatch ||
-                    nextIndices > (ulong)MaxIndicesPerLodBatch)
+                if (meshes + 1 > MaxMeshesPerLodBatch)
                     break;
+                // A large occluder that does not fit is passed over: a smaller one farther on still may.
+                if (nextVertices > MaxVerticesPerLodBatch || nextIndices > (ulong)MaxIndicesPerLodBatch)
+                    continue;
                 meshes++;
                 vertices = nextVertices;
                 indices = nextIndices;
@@ -1631,6 +1633,10 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!box.gameObject.activeInHierarchy || !EndsWithColSuffix(box.name)) continue;
                 if (candidates.Any(c => c.go == box.gameObject)) continue;
+                // A box out of this part's reach gets no proxy: a scene baked in parts would keep one per part.
+                var boxMatrix = box.transform.localToWorldMatrix;
+                var boxBounds = TransformBounds(new Bounds(box.center, box.size), boxMatrix);
+                if (!reach.Reaches(boxBounds, boxMatrix.MultiplyPoint3x4(box.center))) continue;
                 var data = CollisionElementPreprocessor.Box(new MeshGeometry.OrientedBounds {
                     origin = box.center, axes = new[] { Vector3.right, Vector3.up, Vector3.forward },
                     min = -box.size * .5f, max = box.size * .5f
