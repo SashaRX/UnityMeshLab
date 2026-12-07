@@ -361,7 +361,10 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (!e.include || e.lodIndex != ctx.SourceLodIndex) continue;
                     Mesh src = e.repackedMesh ?? e.originalMesh;
-                    if (src != null) sources.Add((e, src));
+                    if (src == null) continue;
+                    // A source with no faces has no levels to make: refused, not written as empty levels.
+                    if (TriangleIndexCount(src) == 0) { error = $"Source mesh '{src.name}' has no faces"; return null; }
+                    sources.Add((e, src));
                 }
                 if (sources.Count == 0) { error = "No source meshes found"; return null; }
                 var lods = LodsBeforeGeneration(ctx.LodGroup.GetLODs(), replaceGenerated ? ctx.GeneratedLodObjects : null, out float cull);
@@ -632,6 +635,18 @@ namespace SashaRX.UnityMeshLab
             Undo.CollapseUndoOperations(generationUndoGroup);
             result.ok = true;
             return result;
+            }
+
+            static long TriangleIndexCount(Mesh mesh)
+            {
+                long count = 0;
+                for (int s = 0; s < mesh.subMeshCount; s++)
+                {
+                    // Quads are faces too: the source read splits them into triangles.
+                    var topology = mesh.GetTopology(s);
+                    if (topology == MeshTopology.Triangles || topology == MeshTopology.Quads) count += mesh.GetIndexCount(s);
+                }
+                return count;
             }
 
             static bool SameHeights(float[] a, float[] b)

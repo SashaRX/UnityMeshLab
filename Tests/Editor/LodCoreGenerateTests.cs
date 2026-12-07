@@ -1,8 +1,10 @@
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -197,6 +199,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(job, Is.Not.Null, reason);
             var lods = context.LodGroup.GetLODs();
             bool changed = false;
+            // A failed job reports its error in the log.
+            LogAssert.Expect(LogType.Error, new Regex("The LODGroup changed while its levels were made"));
             var outcome = RunToEnd(job, () =>
             {
                 if (changed || UvProgress.Current.phase != "Reducing") return false;
