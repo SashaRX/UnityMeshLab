@@ -20,6 +20,7 @@ namespace SashaRX.UnityMeshLab
     internal static class FbxNodeRename
     {
         const int MeshClass = 43;
+        const string First = "first", Second = "second";
 
         /// <summary>A node to rename: its path below the model root, as <see cref="CollisionHierarchyAnalyzer.RelativePath"/> writes it, and its new name.</summary>
         internal readonly struct Change
@@ -53,6 +54,7 @@ namespace SashaRX.UnityMeshLab
             internal GameObject model;
             internal readonly List<Node> nodes = new List<Node>();
             internal readonly List<Node> changed = new List<Node>();
+            /// <summary>The meshes the file renames with their node (filled as the file is written).</summary>
             internal readonly Dictionary<string, string> meshNames = new Dictionary<string, string>(StringComparer.Ordinal);
             internal readonly Dictionary<string, string> paths = new Dictionary<string, string>(StringComparer.Ordinal);
         }
@@ -136,7 +138,6 @@ namespace SashaRX.UnityMeshLab
                 plan.paths[node.oldPath] = node.newPath;
                 if (node.newName == node.oldName) continue;
                 plan.changed.Add(node);
-                if (t.GetComponent<MeshFilter>() != null || t.GetComponent<SkinnedMeshRenderer>() != null) plan.meshNames[node.oldName] = node.newName;
             }
             refusal = SiblingRefusal(names);
             return plan;
@@ -153,6 +154,10 @@ namespace SashaRX.UnityMeshLab
             if (!FileIdRebind.ProjectIsText)
                 return "the project does not save its assets as text (Project Settings > Editor > Asset Serialization: Force Text), " +
                     "so the scenes and prefabs that use the model could not follow the rename";
+            var binary = FileIdRebind.BinaryDependents(modelPath);
+            if (binary.Count > 0)
+                return $"{binary.Count} scene/prefab file(s) that use the model are saved as binary ({string.Join(", ", binary.Take(3))}); " +
+                    "they could not follow the rename. Reserialize them as text first";
             return null;
         }
 
@@ -218,17 +223,26 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
+        // Whether the scene uses the model: an object of it referenced from the scene, or an
+        // instance of it or of a prefab built on it.
         static bool HoldsModel(Scene scene, string modelPath)
         {
-            foreach (var root in scene.GetRootGameObjects())
-                foreach (var t in root.GetComponentsInChildren<Transform>(true))
-                {
-                    if (!PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject)) continue;
-                    string asset = AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromSource(t.gameObject));
-                    if (string.Equals(asset, modelPath, StringComparison.OrdinalIgnoreCase)) return true;
-                    if (!string.IsNullOrEmpty(asset) && AssetDatabase.GetDependencies(asset, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase)) return true;
-                }
-            return false;
+            var prefabs = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            bool Uses(string asset)
+            {
+                if (string.IsNullOrEmpty(asset)) return false;
+                if (string.Equals(asset, modelPath, StringComparison.OrdinalIgnoreCase)) return true;
+                if (!prefabs.TryGetValue(asset, out bool uses))
+                    prefabs[asset] = uses = AssetDatabase.GetDependencies(asset, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase);
+                return uses;
+            }
+            var roots = scene.GetRootGameObjects();
+            if (roots.SelectMany(r => r.GetComponentsInChildren<Transform>(true)).Select(t => t.gameObject)
+                .Where(PrefabUtility.IsAnyPrefabInstanceRoot)
+                .Any(g => Uses(AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromSource(g)))))
+                return true;
+            return EditorUtility.CollectDependencies(roots).Where(o => o != null && EditorUtility.IsPersistent(o))
+                .Any(o => Uses(AssetDatabase.GetAssetPath(o)));
         }
 
         // ── IDs ──
@@ -271,23 +285,12 @@ namespace SashaRX.UnityMeshLab
             Dictionary<string, long> oldMeshes, List<string> warnings)
         {
             var moved = new Dictionary<long, long>();
-            var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
-            var now = new Dictionary<(string, string), long>();
-            foreach (var t in model.GetComponentsInChildren<Transform>(true))
-            {
-                if (t == model.transform) continue;
-                string path = CollisionHierarchyAnalyzer.RelativePath(model.transform, t);
-                foreach (var (kind, obj) in Objects(t))
-                    if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) now[(path, kind)] = id;
-            }
+            var now = CurrentIds(AssetDatabase.LoadAssetAtPath<GameObject>(modelPath));
             foreach (var pair in oldIds)
             {
                 if (!now.TryGetValue(pair.Key, out long id))
-                {
                     warnings.Add($"'{CollisionHierarchyAnalyzer.NodeName(pair.Key.path)}' ({pair.Key.kind.Split('#')[0]}) is not in the import any more; what used it is left as it was");
-                    continue;
-                }
-                if (id != pair.Value) moved[pair.Value] = id;
+                else if (id != pair.Value) moved[pair.Value] = id;
             }
             var meshes = MeshIds(modelPath);
             foreach (var pair in oldMeshes)
@@ -296,6 +299,19 @@ namespace SashaRX.UnityMeshLab
                 if (meshes.TryGetValue(name, out long id) && id != pair.Value) moved[pair.Value] = id;
             }
             return moved;
+        }
+
+        // Each object of the model by its node's path and its kind, with its ID.
+        static Dictionary<(string path, string kind), long> CurrentIds(GameObject model)
+        {
+            var ids = new Dictionary<(string, string), long>();
+            foreach (var t in model.GetComponentsInChildren<Transform>(true).Where(t => t != model.transform))
+            {
+                string path = CollisionHierarchyAnalyzer.RelativePath(model.transform, t);
+                foreach (var (kind, obj) in Objects(t))
+                    if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) ids[(path, kind)] = id;
+            }
+            return ids;
         }
 
         // The importer gives a mesh the ID its name table holds for the mesh's name: the renamed
@@ -310,16 +326,16 @@ namespace SashaRX.UnityMeshLab
                 for (int i = table.arraySize - 1; i >= 0; i--)
                 {
                     var entry = table.GetArrayElementAtIndex(i);
-                    var key = entry.FindPropertyRelative("first");
-                    if (key.FindPropertyRelative("first").intValue == MeshClass &&
-                        (key.FindPropertyRelative("second").longValue == id || entry.FindPropertyRelative("second").stringValue == pair.Value))
+                    var key = entry.FindPropertyRelative(First);
+                    if (key.FindPropertyRelative(First).intValue == MeshClass &&
+                        (key.FindPropertyRelative(Second).longValue == id || entry.FindPropertyRelative(Second).stringValue == pair.Value))
                         table.DeleteArrayElementAtIndex(i);
                 }
                 table.arraySize++;
                 var added = table.GetArrayElementAtIndex(table.arraySize - 1);
-                added.FindPropertyRelative("first").FindPropertyRelative("first").intValue = MeshClass;
-                added.FindPropertyRelative("first").FindPropertyRelative("second").longValue = id;
-                added.FindPropertyRelative("second").stringValue = pair.Value;
+                added.FindPropertyRelative(First).FindPropertyRelative(First).intValue = MeshClass;
+                added.FindPropertyRelative(First).FindPropertyRelative(Second).longValue = id;
+                added.FindPropertyRelative(Second).stringValue = pair.Value;
             }
             table.serializedObject.ApplyModifiedPropertiesWithoutUndo();
         }
@@ -338,7 +354,11 @@ namespace SashaRX.UnityMeshLab
             {
                 var mesh = fbx.GetMesh();
                 // The mesh takes the new name only where it is this node's own and named after it.
-                if (mesh != null && mesh.GetName() == node.oldName && mesh.GetNodeCount() == 1) mesh.SetName(node.newName);
+                if (mesh != null && mesh.GetName() == node.oldName && mesh.GetNodeCount() == 1)
+                {
+                    mesh.SetName(node.newName);
+                    plan.meshNames[node.oldName] = node.newName;
+                }
                 fbx.SetName(node.newName);
             }
             document.SaveAtomic(AssetFilePath.Physical(plan.modelPath));

@@ -37,7 +37,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // Crate (a quad), Holder (a dummy) with Pin (a quad) below it, Other (a quad).
-        static void WriteModel(string path)
+        static void WriteModel(string path, bool otherSharesCrate = false)
         {
             using var manager = FbxManager.Create();
             var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
@@ -57,10 +57,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 return node;
             }
             var root = scene.GetRootNode();
-            Node(root, "Crate", Quad("Crate", 100), 0);
+            var crate = Quad("Crate", 100);
+            Node(root, "Crate", crate, 0);
             var holder = Node(root, "Holder", null, 300);
             Node(holder, "Pin", Quad("Pin", 20), 0);
-            Node(root, "Other", Quad("Other", 50), 600);
+            Node(root, "Other", otherSharesCrate ? crate : Quad("Other", 50), 600);
             using var exporter = FbxExporter.Create(manager, "Write");
             int format = manager.GetIOPluginRegistry().FindWriterIDByDescription("FBX binary (*.fbx)");
             Assert.IsTrue(exporter.Initialize(path, format, io) && exporter.Export(scene));
@@ -222,6 +223,40 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains($"m_CorrespondingSourceObject: {{fileID: {newId}, guid: {source}, type: 3}}", rewritten);
             StringAssert.Contains($"m_GameObject: {{fileID: {moved}}}", rewritten);
             Assert.AreEqual(moved, inner[(instance ^ oldId) & 0x7FFFFFFFFFFFFFFF]);
+        }
+
+        [Test]
+        public void ASceneWithUnsavedChangesThatUsesAMeshOfTheModelRefusesTheRename()
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, folder + "/Scene.unity"));
+            var user = new GameObject("User");
+            user.AddComponent<MeshFilter>().sharedMesh = AssetDatabase.LoadAllAssetsAtPath(model).OfType<Mesh>().First(m => m.name == "Crate");
+            EditorSceneManager.MarkSceneDirty(scene);
+
+            StringAssert.Contains("unsaved changes", FbxNodeRename.Apply(model, CrateAndHolder).refusal);
+        }
+
+        [Test]
+        public void AMeshSharedWithAnotherNodeKeepsItsName()
+        {
+            AssetDatabase.DeleteAsset(model);
+            WriteModel(Path.GetFullPath(model), otherSharesCrate: true);
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport);
+            var shared = AssetDatabase.LoadAllAssetsAtPath(model).OfType<Mesh>().Single(m => m.name == "Crate");
+            var user = new GameObject("User");
+            user.AddComponent<MeshFilter>().sharedMesh = shared;
+            string userPath = folder + "/User.prefab";
+            PrefabUtility.SaveAsPrefabAsset(user, userPath);
+            UnityEngine.Object.DestroyImmediate(user);
+
+            Assert.IsTrue(FbxNodeRename.Apply(model, CrateAndHolder).Done);
+
+            using (var document = FbxSourceDocument.Load(Path.GetFullPath(model)))
+                Assert.AreEqual("Crate", document.Scene.GetRootNode().GetChild(0).GetMesh().GetName());
+            var mesh = AssetDatabase.LoadAssetAtPath<GameObject>(userPath).GetComponent<MeshFilter>().sharedMesh;
+            Assert.IsNotNull(mesh);
+            Assert.AreEqual("Crate", mesh.name);
         }
     }
 }

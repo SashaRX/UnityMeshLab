@@ -18,11 +18,13 @@ namespace SashaRX.UnityMeshLab
         // An object inside a prefab instance: (instance ID ^ source object ID) without the sign bit.
         const long InstanceMask = 0x7FFFFFFFFFFFFFFF;
         const int PrefabInstanceClass = 1001;
+        // A scene of hundreds of megabytes is read in seconds; a match that runs this long is a fault.
+        static readonly TimeSpan Timeout = TimeSpan.FromMinutes(1);
 
-        static readonly Regex Referenced = new Regex(@"\{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: (\d+)\}", RegexOptions.Compiled);
-        static readonly Regex Local = new Regex(@"\{fileID: (-?\d+)\}", RegexOptions.Compiled);
-        static readonly Regex Header = new Regex(@"^--- !u!(\d+) &(-?\d+)", RegexOptions.Compiled | RegexOptions.Multiline);
-        static readonly Regex SourcePrefab = new Regex(@"m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}), type: \d+\}", RegexOptions.Compiled);
+        static readonly Regex Referenced = new Regex(@"\{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: (\d+)\}", RegexOptions.Compiled, Timeout);
+        static readonly Regex Local = new Regex(@"\{fileID: (-?\d+)\}", RegexOptions.Compiled, Timeout);
+        static readonly Regex Header = new Regex(@"^--- !u!(\d+) &(-?\d+)", RegexOptions.Compiled | RegexOptions.Multiline, Timeout);
+        static readonly Regex SourcePrefab = new Regex(@"m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}), type: \d+\}", RegexOptions.Compiled, Timeout);
 
         static readonly string[] TextExtensions = { ".prefab", ".unity", ".asset", ".mat", ".controller", ".overrideController", ".playable", ".anim" };
 
@@ -40,6 +42,7 @@ namespace SashaRX.UnityMeshLab
             var written = new List<string>();
             if (string.IsNullOrEmpty(guid) || moved == null || moved.Count == 0) return written;
             var files = TextAssets();
+            // Only the files that name an asset in question are kept in memory.
             var texts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var pending = new Queue<(string guid, IReadOnlyDictionary<long, long> moved)>();
@@ -49,16 +52,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var (source, map) = pending.Dequeue();
                 foreach (string file in files)
-                {
-                    // Only the files that name an asset in question are kept in memory.
-                    if (!texts.TryGetValue(file, out string text)) text = File.ReadAllText(file);
-                    if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !text.StartsWith("%YAML", StringComparison.Ordinal)) continue;
-                    texts[file] = text;
-                    string rewritten = Rewrite(text, source, map, out var inner);
-                    if (!ReferenceEquals(rewritten, text) && rewritten != text) { texts[file] = rewritten; changed.Add(file); }
-                    if (inner.Count > 0 && file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
-                        pending.Enqueue((AssetDatabase.AssetPathToGUID(file), inner));
-                }
+                    RewriteFile(file, source, map, texts, changed, pending);
             }
             foreach (string file in changed.OrderBy(f => f, StringComparer.Ordinal))
             {
@@ -66,6 +60,43 @@ namespace SashaRX.UnityMeshLab
                 written.Add(file);
             }
             return written;
+        }
+
+        static void RewriteFile(string file, string source, IReadOnlyDictionary<long, long> map, Dictionary<string, string> texts,
+            HashSet<string> changed, Queue<(string guid, IReadOnlyDictionary<long, long> moved)> pending)
+        {
+            if (!texts.TryGetValue(file, out string text)) text = File.ReadAllText(file);
+            if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) return;
+            texts[file] = text;
+            string rewritten = Rewrite(text, source, map, out var inner);
+            if (rewritten != text) { texts[file] = rewritten; changed.Add(file); }
+            if (inner.Count > 0 && file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+                pending.Enqueue((AssetDatabase.AssetPathToGUID(file), inner));
+        }
+
+        static bool IsText(string text) => text.StartsWith("%YAML", StringComparison.Ordinal);
+
+        /// <summary>
+        /// The scenes, prefabs and assets under Assets/ saved as binary that use the model at
+        /// <paramref name="modelPath"/> (directly or through a prefab): the rebind cannot rewrite them.
+        /// </summary>
+        internal static List<string> BinaryDependents(string modelPath)
+        {
+            var found = new List<string>();
+            foreach (string file in TextAssets())
+            {
+                if (StartsAsText(file)) continue;
+                if (AssetDatabase.GetDependencies(file, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase)) found.Add(file);
+            }
+            return found;
+        }
+
+        static bool StartsAsText(string file)
+        {
+            var head = new byte[5];
+            using (var stream = File.OpenRead(file))
+                if (stream.Read(head, 0, head.Length) < head.Length) return true;
+            return System.Text.Encoding.ASCII.GetString(head) == "%YAML";
         }
 
         /// <summary>
