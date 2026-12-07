@@ -39,9 +39,9 @@ namespace SashaRX.UnityMeshLab
 
         static readonly GUIContent[] OpenMeshOptions =
         {
-            new GUIContent("Close Holes", "A part that is not closed (no underside, a hole) gets a flat cap on each hole first, so CoACD takes it and the missing underside is not read as an opening. A hole a flat cap cannot close leaves the part to V-HACD."),
-            new GUIContent("Remesh", "Close Holes, and a part the caps cannot close is voxel-remeshed into a closed solid on cells a third of Keep Openings Wider Than, so the openings kept stay open. Slower."),
-            new GUIContent("Leave Open", "A part that is not closed is decomposed as it is: CoACD gives it to V-HACD."),
+            new GUIContent("Close Holes", "A piece that is not closed (no underside, a hole) gets a flat cap on each hole first: the simplification works on a solid, CoACD takes it and the missing underside is not read as an opening. A sheet without thickness (a plane, a fence card) stays a sheet. A hole a flat cap cannot close leaves the piece open (V-HACD for hulls)."),
+            new GUIContent("Remesh", "Close Holes, and a piece the caps cannot close is voxel-remeshed into a closed solid, on cells small enough to keep Keep Openings Wider Than open (hulls) and to stay within Max Error (simplified). Needing over 256 cells across, the piece stays open and the result says why. Slower."),
+            new GUIContent("Leave Open", "A piece that is not closed is used as it is: simplified with its border kept, or given by CoACD to V-HACD."),
         };
 
         // ── Simplified settings ──
@@ -52,7 +52,7 @@ namespace SashaRX.UnityMeshLab
         // ── Convex decomposition settings: the Structural preset to start with ──
         CollisionMeshBuilder.ConvexEngine convexEngine = CollisionMeshBuilder.ConvexEngine.CoACD;
         float convexConcavity       = CollisionCoacd.DefaultConcavity;
-        CollisionMeshBuilder.OpenMeshes convexOpenMeshes = CollisionMeshBuilder.OpenMeshes.CloseHoles;
+        CollisionMeshBuilder.OpenMeshes openMeshes = CollisionMeshBuilder.OpenMeshes.CloseHoles;
         int   convexMaxHulls        = 8;
         int   convexResolution      = 100000;
         int   convexMaxVertsPerHull = 16;
@@ -234,7 +234,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         CollisionSimplifier.Settings SimplifiedSettings() =>
-            new CollisionSimplifier.Settings { maxError = simplifyMaxError, featureAngle = simplifyFeatureAngle };
+            new CollisionSimplifier.Settings { maxError = simplifyMaxError, featureAngle = simplifyFeatureAngle, openMeshes = openMeshes };
 
         string GenerateTooltip => mode == CollisionMode.Simplified
             ? "Make one simplified collision mesh per source mesh of the source LOD. Runs in the background; Cancel in the strip below."
@@ -248,6 +248,7 @@ namespace SashaRX.UnityMeshLab
             simplifyFeatureAngle = UiFields.Slider("Shape Edge Angle",
                 "Degrees. Where neighbouring faces turn by more, the edge is a shape edge (outline, kink, cut-out contour) and stays in the collider; open edges always stay. Smaller: more edges kept, more triangles.",
                 simplifyFeatureAngle, 5f, 90f);
+            openMeshes = (CollisionMeshBuilder.OpenMeshes)UiActions.Segments((int)openMeshes, OpenMeshOptions);
         }, "One non-convex MeshCollider that keeps the model's shape edges.");
 
         void DrawConvexSettings() => UiSection.Draw("Convex hulls", () =>
@@ -265,7 +266,7 @@ namespace SashaRX.UnityMeshLab
                 "Most hulls per source mesh, shared between its part groups. Fewer hulls than groups: the nearest groups share a hull. More hulls keep more detail and cost more at run time.",
                 convexMaxHulls, 1, 64);
             convexEngine = (CollisionMeshBuilder.ConvexEngine)UiActions.Segments((int)convexEngine, EngineOptions);
-            convexOpenMeshes = (CollisionMeshBuilder.OpenMeshes)UiActions.Segments((int)convexOpenMeshes, OpenMeshOptions);
+            openMeshes = (CollisionMeshBuilder.OpenMeshes)UiActions.Segments((int)openMeshes, OpenMeshOptions);
             convexMaxClosedGap = Mathf.Max(0, UiFields.Float("Keep Openings Wider Than",
                 "Model units (metres for a model at scale). A doorway, a window or a cavity wider than this is not closed by a box, a profile, an element's replacement or a hull: hulls that bridge it are split further. With too few Max Hulls the result says which opening stays closed. 0 turns the limit off.",
                 convexMaxClosedGap));
@@ -450,7 +451,7 @@ namespace SashaRX.UnityMeshLab
         void ApplyConvexPreset(CollisionMeshBuilder.ConvexDecompSettings settings)
         {
             convexEngine = settings.engine;
-            convexOpenMeshes = settings.openMeshes;
+            openMeshes = settings.openMeshes;
             convexConcavity = CollisionCoacd.Concavity(settings.concavity);
             convexMaxHulls = settings.maxHulls;
             convexResolution = settings.resolution;
@@ -536,7 +537,7 @@ namespace SashaRX.UnityMeshLab
                 var settings = ConvexSettings();
                 job.InSlices("Reading meshes", () => ReadSources(sources))
                    .InSlices("Decomposing", () => DecomposeAll(sources, settings, made, infos))
-                   .OnWorker("Measuring the fit", worker => MeasureHulls(sources, worker));
+                   .OnWorker("Measuring the fit", worker => MeasureHulls(sources, settings.openMeshes, worker));
             }
             job.Then((outcome, error) => Finish(outcome, error, startedMode, made, infos, sources));
             return job;
@@ -572,8 +573,10 @@ namespace SashaRX.UnityMeshLab
                 var result = CollisionSimplifier.Simplify(source.positions, source.indices, settings);
                 source.simplified = result;
                 source.node.requestedError = settings.maxError * CollisionSimplifier.Diagonal(source.positions);
+                ReportRepair(source.node, result.repair);
+                // Measured against what was simplified: a cap over a missing underside is surface, not error.
                 if (result.ok)
-                    source.node.fit = CollisionFit.Measure(source.positions, source.indices, result.positions, result.indices, worker.Token);
+                    source.node.fit = CollisionFit.Measure(result.repairedPositions, result.repairedIndices, result.positions, result.indices, worker.Token);
             }
             worker.Report(1f);
         }
@@ -615,7 +618,7 @@ namespace SashaRX.UnityMeshLab
         CollisionMeshBuilder.ConvexDecompSettings ConvexSettings() => new CollisionMeshBuilder.ConvexDecompSettings
         {
             engine            = convexEngine,
-            openMeshes        = convexOpenMeshes,
+            openMeshes        = openMeshes,
             concavity         = convexConcavity,
             maxHulls          = convexMaxHulls,
             resolution        = convexResolution,
@@ -681,6 +684,16 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        static void ReportRepair(CollisionReport.Node node, CollisionOpenRepair.Counts repair)
+        {
+            node.cappedParts = repair.capped;
+            node.remeshedParts = repair.remeshed;
+            node.sheetParts = repair.sheets;
+            node.openParts = repair.open;
+            node.openReason = repair.openReason;
+            node.remeshMoved = repair.moved;
+        }
+
         static void ReportHulls(Source source, CollisionMeshBuilder.ConvexDecompResult result)
         {
             var node = source.node;
@@ -696,6 +709,9 @@ namespace SashaRX.UnityMeshLab
             node.overBudgetParts = result.overBudgetParts;
             node.cappedParts = result.cappedParts;
             node.remeshedParts = result.remeshedParts;
+            node.sheetParts = result.sheetParts;
+            node.openParts = result.openParts;
+            node.openReason = result.openReason;
             node.coacdUnavailable = result.coacdUnavailable;
             node.closedAtHullLimit = result.closedAtHullLimit;
             if (result.shapeReports != null)
@@ -718,7 +734,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Worker: the hulls against the model they were made from.
-        static void MeasureHulls(List<Source> sources, UiJobWorker worker)
+        // Closed holes are surface, not error: the hulls are measured against the model with its flat holes
+        // capped (a remeshed piece against the model itself, so the remesh's own error shows).
+        static void MeasureHulls(List<Source> sources, CollisionMeshBuilder.OpenMeshes openMeshes, UiJobWorker worker)
         {
             for (int i = 0; i < sources.Count; i++)
             {
@@ -726,7 +744,14 @@ namespace SashaRX.UnityMeshLab
                 var source = sources[i];
                 worker.Report((float)i / sources.Count, source.meshName);
                 if (source.madeIndices == null || source.positions == null) continue;
-                source.node.fit = CollisionFit.Measure(source.positions, source.indices, source.madePositions, source.madeIndices, worker.Token);
+                Vector3[] model = source.positions;
+                int[] faces = source.indices;
+                if (openMeshes != CollisionMeshBuilder.OpenMeshes.Leave)
+                {
+                    var capped = CollisionOpenRepair.Repair(model, faces, CollisionMeshBuilder.OpenMeshes.CloseHoles, 0);
+                    if (capped.pieces.capped > 0) { model = capped.positions; faces = capped.indices; }
+                }
+                source.node.fit = CollisionFit.Measure(model, faces, source.madePositions, source.madeIndices, worker.Token);
             }
             worker.Report(1f);
         }
