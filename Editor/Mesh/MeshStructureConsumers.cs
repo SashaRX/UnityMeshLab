@@ -282,7 +282,12 @@ namespace SashaRX.UnityMeshLab
 
         void ScanLods(Root root, Transform transform, LODGroup group)
         {
-            var levels = group.GetLODs().Select(lod => (lod.renderers ?? new Renderer[0]).Where(r => r != null)
+            // A renderer under another root has no path here: the group keeps it as it is (a
+            // merged-away one stops rendering; a split one's parts are not added, said below).
+            foreach (var r in group.GetLODs().SelectMany(lod => lod.renderers ?? new Renderer[0]))
+                if (r != null && !r.transform.IsChildOf(transform) && RoleOf(r) == Role.SplitSource)
+                    UvtLog.Warn($"[FBX Export] The LODGroup of '{group.name}' holds '{r.name}' from another object; its split parts are not added to the group, so add them there");
+            var levels = group.GetLODs().Select(lod => (lod.renderers ?? new Renderer[0]).Where(r => r != null && r.transform.IsChildOf(transform))
                 .Select(r => (PathOf(transform, r), RoleOf(r), SplitOf(r)))
                 .ToList()).ToList();
             if (levels.Exists(level => level.Exists(slot => slot.Item2 != Role.None)))
