@@ -268,21 +268,15 @@ namespace SashaRX.UnityMeshLab
 
             LodLevel Finish(Try run, int ceiling, LodLimit limit, float tolerance)
             {
-                var level = LodChain.Finish(features, reducer, run.outcome, run.measured, ceiling, limit, run.measured > tolerance * Slack);
+                var level = new LodLevel
+                {
+                    mesh = reducer.Mesh(run.outcome.indices),
+                    ceiling = ceiling, triangles = run.outcome.triangles, error = run.measured,
+                    limit = limit, overTolerance = run.measured > tolerance * Slack, shapeEdges = features.shapeEdges.Count
+                };
+                level.shapeEdgesKept = KeptShapeEdges(features, run.outcome.indices);
                 return level;
             }
-        }
-
-        static LodLevel Finish(LodFeatures features, LodReducer reducer, LodReducer.Outcome outcome, float error, int ceiling, LodLimit limit, bool over)
-        {
-            var level = new LodLevel
-            {
-                mesh = reducer.Mesh(outcome.indices),
-                ceiling = ceiling, triangles = outcome.triangles, error = error,
-                limit = limit, overTolerance = over, shapeEdges = features.shapeEdges.Count
-            };
-            level.shapeEdgesKept = KeptShapeEdges(features, outcome.indices);
-            return level;
         }
 
         /// <summary>
