@@ -37,6 +37,8 @@ namespace SashaRX.UnityMeshLab
         Action repaint;
 
         internal bool IsRunning => running;
+        /// <summary>The strip's Cancel: the bake stops at its next check.</summary>
+        internal void Cancel() => cancellation?.Cancel();
         internal void Activate(Action requestRepaint) => repaint = requestRepaint;
         internal void Clear()
         {
@@ -58,55 +60,83 @@ namespace SashaRX.UnityMeshLab
             if (r.material) Object.DestroyImmediate(r.material);
         }
 
+        static readonly (string label, int value)[] RayCounts =
+            { ("16", 16), ("32", 32), ("64", 64), ("128", 128), ("256", 256), ("512", 512), ("1024", 1024) };
+
         internal static void DrawSourceSettings(SourceAoSettings s)
         {
-            s.samples = EditorGUILayout.IntPopup("AO rays", s.samples, new[] { "16", "32", "64", "128", "256", "512", "1024" }, new[] { 16, 32, 64, 128, 256, 512, 1024 });
-            s.radius = EditorGUILayout.Slider(new GUIContent("AO radius / bounds", "Maximum ray distance as a fraction of the source bounds diagonal."), s.radius, .001f, 2f);
-            s.intensity = EditorGUILayout.Slider("AO intensity", s.intensity, .25f, 4f);
-            s.bias = EditorGUILayout.Slider(new GUIContent("AO bias / bounds", "Offset from the source surface to avoid self intersections."), s.bias, .000001f, .005f);
-            s.normalMap = EditorGUILayout.Toggle(new GUIContent("Use source normal map", "Orient the AO hemisphere using the material's tangent-space normal map, texture transform and normal strength."), s.normalMap);
-            s.cosineWeighted = EditorGUILayout.Toggle("Cosine weighted", s.cosineWeighted);
-            s.binaryHit = EditorGUILayout.Toggle(new GUIContent("Binary hit", "Any hit fully occludes. Off: occlusion decreases with distance."), s.binaryHit);
-            s.backfaceCulling = EditorGUILayout.Toggle("AO backface culling", s.backfaceCulling);
-            s.groundPlane = EditorGUILayout.Toggle("AO ground plane", s.groundPlane);
-            if (s.groundPlane) s.groundOffset = EditorGUILayout.Slider("Ground offset / bounds", s.groundOffset, 0, .2f);
+            s.samples = IntChoice("AO Rays", "Rays per sample of the source's AO.", s.samples, RayCounts);
+            s.radius = UiFields.Slider("AO Radius / Bounds", "Longest ray, as a part of the source bounds' diagonal.", s.radius, .001f, 2f);
+            s.intensity = UiFields.Slider("AO Intensity", "AO contrast. Above 1: darker.", s.intensity, .25f, 4f);
+            s.bias = UiFields.Slider("AO Bias / Bounds", "Offset from the source surface against self-hits, as a part of the bounds' diagonal.", s.bias, .000001f, .005f);
+            s.normalMap = UiFields.Check("Source Normal Map", "Turn the AO hemisphere by the material's tangent-space normal map, its tiling and strength.", s.normalMap);
+            s.cosineWeighted = UiFields.Check("Cosine Weighted", "Rays near the normal count more.", s.cosineWeighted);
+            s.binaryHit = UiFields.Check("Binary Hit", "Any hit occludes fully. Off: occlusion falls with distance.", s.binaryHit);
+            s.backfaceCulling = UiFields.Check("Backface Culling", "Ignore hits on the back of triangles.", s.backfaceCulling);
+            s.groundPlane = UiFields.Check("Ground Plane", "A virtual ground under the source occludes too.", s.groundPlane);
+            if (s.groundPlane) s.groundOffset = UiFields.Slider("Ground Offset / Bounds", "Distance of the ground below the source, as a part of the bounds' diagonal.", s.groundOffset, 0, .2f);
         }
 
         internal void Draw(List<MeshEntry> targets, GameObject defaultSource)
         {
-            using (new EditorGUI.DisabledScope(running)) {
-                sourceRoot = (GameObject)EditorGUILayout.ObjectField(new GUIContent("AO source root", "High-detail source with its original materials. Empty: the selected model root."), sourceRoot, typeof(GameObject), true);
-                lod0Only = EditorGUILayout.Toggle("Source LOD0 only", lod0Only);
-                uvChannel = EditorGUILayout.IntSlider("Target UV channel", uvChannel, 0, 7);
-                settings.gpuProjection = EditorGUILayout.Popup(new GUIContent("Bake device", "Device for projection and AO ray tracing."),
-                    settings.gpuProjection ? 1 : 0, backendLabels) == 1;
-                if (settings.gpuProjection && !SourceAoBaker.GpuSupported)
-                    EditorGUILayout.HelpBox("GPU AO is unavailable on this device. The bake will use CPU.", MessageType.Info);
-                settings.textureResolution = EditorGUILayout.IntPopup("Texture size", settings.textureResolution,
-                    new[] { "256", "512", "1024", "2048" }, new[] { 256, 512, 1024, 2048 });
-                settings.padding = EditorGUILayout.IntSlider("Padding", settings.padding, 1, 32);
-                settings.dilationRadius = Mathf.Clamp(EditorGUILayout.IntField(new GUIContent("Dilation radius (px)",
-                    "After padding, extend AO from its nearest filled pixel by this additional radius. 0 keeps padding alone."),
-                    settings.dilationRadius), 0, RemeshSettings.MaxDilationRadius);
-                settings.bakeSamples = EditorGUILayout.IntPopup("Samples per texel", settings.bakeSamples, new[] { "1", "4", "9", "16" }, new[] { 1, 4, 9, 16 });
-                settings.projectionDistance = EditorGUILayout.Slider("Projection / bounds", settings.projectionDistance, .001f, .2f);
-                DrawSourceSettings(settings.sourceAO);
-                settings.multiplySourceAO = EditorGUILayout.Toggle("Multiply source AO map", settings.multiplySourceAO);
-                EditorGUILayout.LabelField($"Targets: {targets.Count} included mesh(es)", EditorStyles.miniLabel);
-                using (new EditorGUI.DisabledScope(targets.Count == 0 || !(sourceRoot ? sourceRoot : defaultSource)))
-                    if (GUILayout.Button("Bake Texture AO", GUILayout.Height(28))) {
-                        var inputs = targets.ToArray(); var root = sourceRoot ? sourceRoot : defaultSource;
-                        _ = Bake(inputs, root);
-                    }
-            }
-            if (running && GUILayout.Button("Cancel Texture AO")) cancellation?.Cancel();
-            EditorGUILayout.HelpBox(status, MessageType.None);
-            if (results.Count == 0) return;
-            resultIndex = EditorGUILayout.Popup("Result", Mathf.Clamp(resultIndex, 0, results.Count - 1), results.Select(r => r.name).ToArray());
-            var selected = results[resultIndex];
-            if (selected.texture) GUILayout.Label(selected.texture, GUILayout.Width(180), GUILayout.Height(180));
+            var root = sourceRoot ? sourceRoot : defaultSource;
             using (new EditorGUI.DisabledScope(running))
-                if (GUILayout.Button("Save selected AO TGA (RLE)")) _ = Save(selected);
+            {
+                UiSection.Draw("Source", () =>
+                {
+                    sourceRoot = UiFields.Object("AO Source Root", "High-detail source with its own materials. Empty: the selected model's root.", sourceRoot);
+                    lod0Only = UiFields.Check("Source LOD0 Only", "Only the source's LOD0 casts the AO.", lod0Only);
+                    DrawSourceSettings(settings.sourceAO);
+                    settings.multiplySourceAO = UiFields.Check("Multiply Source AO", "Multiply by the source material's own AO map.", settings.multiplySourceAO);
+                });
+                UiSection.Gap();
+                UiSection.Draw("Texture", () =>
+                {
+                    uvChannel = UiFields.IntSlider("Target UV", "The target's UV channel the texture is baked in.", uvChannel, 0, 7);
+                    settings.gpuProjection = UiFields.Popup("Bake Device", "Device for the projection and the AO rays.", settings.gpuProjection ? 1 : 0, backendLabels) == 1;
+                    if (settings.gpuProjection && !SourceAoBaker.GpuSupported)
+                        UiStatus.Line(UiState.Warning, "No GPU AO on this device: the bake uses the CPU.");
+                    settings.textureResolution = IntChoice("Texture Size", "Width and height of the texture.", settings.textureResolution, TextureSizes);
+                    settings.padding = UiFields.IntSlider("Padding", "Pixels added around each UV island.", settings.padding, 1, 32);
+                    settings.dilationRadius = Mathf.Clamp(UiFields.Int("Dilation (px)",
+                        "After the padding, the AO spreads from its nearest filled pixel by this much more. 0 keeps the padding alone.",
+                        settings.dilationRadius), 0, RemeshSettings.MaxDilationRadius);
+                    settings.bakeSamples = IntChoice("Samples per Texel", "Samples taken in each texel.", settings.bakeSamples, TexelSamples);
+                    settings.projectionDistance = UiFields.Slider("Projection / Bounds", "How far a texel looks for the source, as a part of the bounds' diagonal.",
+                        settings.projectionDistance, .001f, .2f);
+                });
+                UiSection.Gap();
+                string blocked = targets.Count == 0 ? "Include a mesh to bake into."
+                    : !root ? "Set the AO source root or select a model."
+                    : UiJob.BusyReason;
+                UiStatus.Note($"Targets: {targets.Count} included mesh(es)");
+                if (UiActions.Primary("Bake Texture AO", "Bake the source's AO into a texture in the targets' UVs. Cancel in the strip at the bottom of the window.", blocked))
+                {
+                    var inputs = targets.ToArray();
+                    _ = Bake(inputs, root);
+                }
+            }
+            UiStatus.Line(running ? UiState.Running : results.Count > 0 ? UiState.Ok : UiState.NotRun, status);
+            if (results.Count == 0) return;
+            UiSection.Gap();
+            UiSection.Draw("Result", () =>
+            {
+                resultIndex = UiFields.Popup("Result", "The baked texture shown below.", Mathf.Clamp(resultIndex, 0, results.Count - 1), results.Select(r => r.name).ToArray());
+                var selected = results[resultIndex];
+                if (selected.texture) GUILayout.Label(selected.texture, GUILayout.Width(UiTheme.PreviewSize), GUILayout.Height(UiTheme.PreviewSize));
+                if (UiActions.Button("Save AO TGA", "Save the shown texture as a linear TGA (RLE) in the project.", UiRole.Apply, running ? "A bake is running." : null))
+                    _ = Save(selected);
+            });
+        }
+
+        static readonly (string label, int value)[] TextureSizes = { ("256", 256), ("512", 512), ("1024", 1024), ("2048", 2048) };
+        static readonly (string label, int value)[] TexelSamples = { ("1", 1), ("4", 4), ("9", 9), ("16", 16) };
+
+        static int IntChoice(string label, string tooltip, int value, (string label, int value)[] options)
+        {
+            int index = Math.Max(0, Array.FindIndex(options, o => o.value == value));
+            index = UiFields.Popup(label, tooltip, index, options.Select(o => o.label).ToArray());
+            return options[index].value;
         }
 
         async Task Bake(MeshEntry[] entries, GameObject root)
@@ -231,7 +261,7 @@ namespace SashaRX.UnityMeshLab
             running = true;
             try {
                 string absolute = Path.GetFullPath(path); byte[] tga = result.tga;
-                await Task.Run(() => File.WriteAllBytes(absolute, tga), CancellationToken.None);
+                await Task.Run(() => WholeFile.WriteAllBytes(absolute, tga), CancellationToken.None);
                 AssetDatabase.ImportAsset(path);
                 TextureAssets.Configure(path, TextureAssets.Kind.Linear, result.maps.size);
                 status = "Saved linear AO: " + path;
