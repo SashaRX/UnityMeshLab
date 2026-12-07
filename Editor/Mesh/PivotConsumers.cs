@@ -52,7 +52,7 @@ namespace SashaRX.UnityMeshLab
         /// The instances of <paramref name="model"/> (at <paramref name="fbxPath"/>) before its pivot moves to
         /// <paramref name="pivot"/> (root space), with the values that keep each in place.
         /// </summary>
-        internal static PivotConsumers Scan(GameObject model, string fbxPath, Vector3 pivot)
+        internal static PivotConsumers Scan(GameObject model, string fbxPath, Vector3 pivot, Transform reference = null)
         {
             var consumers = new PivotConsumers { model = model };
             var meshes = new HashSet<Mesh>(model.GetComponentsInChildren<MeshFilter>(true).Select(f => f.sharedMesh).Where(m => m != null));
@@ -62,7 +62,7 @@ namespace SashaRX.UnityMeshLab
                     if (PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) && IsModel(t.gameObject, model))
                     {
                         consumers.Check(t, null, meshes);
-                        consumers.scene.AddRange(Edits(t, null, pivot, model.transform));
+                        consumers.scene.AddRange(Edits(t, null, pivot, model.transform, reference));
                     }
                     if (t.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null && meshes.Contains(filter.sharedMesh)
                         && !PrefabUtility.IsPartOfPrefabInstance(filter)) consumers.Unpacked++;
@@ -76,7 +76,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         if (!PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) || !IsModel(t.gameObject, model)) continue;
                         consumers.Check(t, path, meshes);
-                        foreach (var edit in Edits(t, contents.transform, pivot, model.transform))
+                        foreach (var edit in Edits(t, contents.transform, pivot, model.transform, reference))
                             found.Add(Addressed(edit, contents.transform));
                     }
                     return false;
@@ -89,13 +89,76 @@ namespace SashaRX.UnityMeshLab
         // What keeps one instance in place: its root by the pivot when this level owns its placement (an
         // outermost instance, or one whose transform this level overrides; a prefab's own root, a variant
         // of the model, is placed by whoever uses it), and what was added to it at this level.
-        static List<Edit> Edits(Transform t, Transform contents, Vector3 pivot, Transform modelRoot)
+        static List<Edit> Edits(Transform t, Transform contents, Vector3 pivot, Transform modelRoot, Transform reference)
         {
             var edits = new List<Edit>();
+            var shift = RootShift(t, pivot, modelRoot, reference);
             if (t != contents && (PrefabUtility.IsOutermostPrefabInstanceRoot(t.gameObject) || PlacementOverridden(t)))
-                edits.Add(new Edit { target = t, value = PivotMove.MovedPosition(t.localPosition, t.localRotation, t.localScale, pivot), root = true });
-            KeepAdded(t, t, pivot, modelRoot, edits);
+                edits.Add(new Edit { target = t, value = PivotMove.MovedPosition(t.localPosition, t.localRotation, t.localScale, shift), root = true });
+            var moved = new Dictionary<Transform, Vector3>();
+            KeepNodes(t, t, Vector3.zero, pivot, shift, modelRoot, edits, moved);
+            KeepAdded(t, t, shift, modelRoot, edits, moved);
             return edits;
+        }
+
+        /// <summary>
+        /// Where an instance's root goes (its own space) for the model's pivot moved to
+        /// <paramref name="pivot"/> (the model root's space): the same point of the geometry, read
+        /// through <paramref name="reference"/>'s node as the instance places it. An instance whose
+        /// node stands as in the model (or none named) takes the pivot itself.
+        /// </summary>
+        internal static Vector3 RootShift(Transform instanceRoot, Vector3 pivot, Transform modelRoot, Transform reference)
+        {
+            if (reference == null) return pivot;
+            foreach (var node in instanceRoot.GetComponentsInChildren<Transform>(true))
+            {
+                if (PrefabUtility.GetCorrespondingObjectFromOriginalSource(node) != reference) continue;
+                var placed = instanceRoot.worldToLocalMatrix * node.localToWorldMatrix;
+                var inModel = modelRoot.worldToLocalMatrix * reference.localToWorldMatrix;
+                if (Mathf.Abs(placed.determinant) < 1e-12f || Mathf.Abs(inModel.determinant) < 1e-12f) return pivot;
+                return placed.MultiplyPoint3x4(inModel.inverse.MultiplyPoint3x4(pivot));
+            }
+            return pivot;
+        }
+
+        // A mesh node of the model placed against the instance's root otherwise than in the model (an
+        // override, a LOD rebuild's move): the file shifts its points by the model's placement, so its
+        // position takes the rest. In the moved root's space its points must stand where they stood less
+        // the root's shift S (RootShift): with N its placement now, d the points' shift, the node goes to
+        // N's position - S - N·d (no change for a node placed as in the model, where S is the pivot).
+        // Only positions change, so a node's change in the root's space carries to what hangs below it;
+        // moved collects that per node. Each level sets
+        // the value it reads (a value, not a step: a level above that set it too changes nothing twice).
+        static void KeepNodes(Transform instanceRoot, Transform node, Vector3 above, Vector3 pivot, Vector3 shift, Transform modelRoot, List<Edit> edits, Dictionary<Transform, Vector3> moved)
+        {
+            var total = above;
+            if (node != instanceRoot && node.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null
+                && PrefabUtility.GetCorrespondingObjectFromOriginalSource(filter) is MeshFilter source && source.sharedMesh == filter.sharedMesh
+                && source.transform.IsChildOf(modelRoot))
+            {
+                var placed = instanceRoot.worldToLocalMatrix * node.localToWorldMatrix;
+                var inModel = modelRoot.worldToLocalMatrix * source.transform.localToWorldMatrix;
+                if (Mathf.Abs(placed.determinant) > 1e-12f && Mathf.Abs(inModel.determinant) > 1e-12f)
+                {
+                    Vector3 position = placed.GetColumn(3);
+                    var wanted = position - shift - placed.MultiplyVector(PivotMove.MeshOffset(inModel, pivot));
+                    var change = wanted - (position + above);
+                    // Float noise on a node placed as in the model is no change (no override made of it).
+                    float tolerance = 1e-5f * Mathf.Max(1f, Mathf.Max(pivot.magnitude, Mathf.Max(shift.magnitude, position.magnitude)));
+                    if (change.magnitude > tolerance)
+                    {
+                        var parent = instanceRoot.worldToLocalMatrix * node.parent.localToWorldMatrix;
+                        edits.Add(new Edit { target = node, value = node.localPosition + parent.inverse.MultiplyVector(change) });
+                        total += change;
+                    }
+                }
+            }
+            moved[node] = total;
+            for (int i = 0; i < node.childCount; i++)
+            {
+                var child = node.GetChild(i);
+                if (FromModel(child, modelRoot)) KeepNodes(instanceRoot, child, total, pivot, shift, modelRoot, edits, moved);
+            }
         }
 
         // A prefab's edit by where its object lies below the contents, which are loaded afresh to apply it.
@@ -184,10 +247,12 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (filter.sharedMesh != source.sharedMesh)
                     return $"'{instanceRoot.name}/{filter.name}' shows '{(filter.sharedMesh != null ? filter.sharedMesh.name : "no mesh")}' instead of the model's mesh (an edit not saved into the FBX): save it or revert it first";
+                // A node moved, turned or scaled against its root otherwise than in the model is kept in
+                // place by KeepNodes (its position takes what the shift made from the model's placement
+                // leaves over); only one scaled to nothing has no way back from its points.
                 var placed = instanceRoot.worldToLocalMatrix * filter.transform.localToWorldMatrix;
-                var expected = modelRoot.worldToLocalMatrix * source.transform.localToWorldMatrix;
-                if (!CollisionConsumers.SameMatrix(placed, expected, 1e-4f))
-                    return $"'{instanceRoot.name}/{filter.name}' is moved, turned or scaled against its root otherwise than in the model: revert that override first";
+                if (Mathf.Abs(placed.determinant) < 1e-12f)
+                    return $"'{instanceRoot.name}/{filter.name}' is scaled to zero against its root: give it a scale first";
             }
             // What a base (a variant) added was kept in place in that base, in its node's space there: where
             // this level places the node otherwise, the base's fix does not fit here.
@@ -211,7 +276,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         if (collider.sharedMesh != own.sharedMesh)
                             return $"'{instanceRoot.name}/{collider.name}' has its MeshCollider set to '{collider.sharedMesh.name}' instead of the model's mesh, which does not move with the file: revert that override first";
-                        if (!CollisionConsumers.SameMatrix(instanceRoot.worldToLocalMatrix * collider.transform.localToWorldMatrix,
+                        if (!FollowsOwnNode(collider) && !CollisionConsumers.SameMatrix(instanceRoot.worldToLocalMatrix * collider.transform.localToWorldMatrix,
                                 modelRoot.worldToLocalMatrix * own.transform.localToWorldMatrix, 1e-4f))
                             return $"'{instanceRoot.name}/{collider.name}' (MeshCollider) is moved, turned or scaled against its root otherwise than in the model: revert that override first";
                         continue;
@@ -233,10 +298,18 @@ namespace SashaRX.UnityMeshLab
                     var meshNode = modelMesh ? modelRoot.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.sharedMesh == collider.sharedMesh) : null;
                     bool alike = meshNode != null && CollisionConsumers.SameMatrix(
                         instanceRoot.worldToLocalMatrix * collider.transform.localToWorldMatrix, modelRoot.worldToLocalMatrix * meshNode.transform.localToWorldMatrix, 1e-4f);
-                    if (!alike)
+                    if (!alike && !FollowsOwnNode(collider))
                         return $"'{instanceRoot.name}/{collider.name}' has a MeshCollider with '{collider.sharedMesh.name}', whose points do not move with the model's: it would part from the model; regenerate it after the pivot move, or remove it first";
                 }
             return null;
+        }
+
+        // A MeshCollider on a node of the model that shows the same mesh of the model: it stays with that
+        // node's geometry, wherever the node stands (KeepNodes keeps the node in place).
+        static bool FollowsOwnNode(MeshCollider collider)
+        {
+            if (!collider.TryGetComponent(out MeshFilter filter) || filter.sharedMesh != collider.sharedMesh) return false;
+            return PrefabUtility.GetCorrespondingObjectFromOriginalSource(filter) is MeshFilter source && source.sharedMesh == filter.sharedMesh;
         }
 
         static bool IsModel(GameObject instanceRoot, GameObject model)
@@ -286,9 +359,11 @@ namespace SashaRX.UnityMeshLab
         // added at this level, or added below and placed by this level's override. Each takes the meshes'
         // move in its node's space, from its value now. Only the model's own nodes are walked into: what
         // hangs under an addition moves with it.
-        static void KeepAdded(Transform instanceRoot, Transform node, Vector3 pivot, Transform modelRoot, List<Edit> edits)
+        static void KeepAdded(Transform instanceRoot, Transform node, Vector3 shift, Transform modelRoot, List<Edit> edits, Dictionary<Transform, Vector3> moved)
         {
-            var offset = PivotMove.MeshOffset(instanceRoot.worldToLocalMatrix * node.localToWorldMatrix, pivot);
+            // The root moves by shift and the node by what KeepNodes gave it (and its nodes above): what it holds takes the rest.
+            moved.TryGetValue(node, out var nodeMoved);
+            var offset = PivotMove.MeshOffset(instanceRoot.worldToLocalMatrix * node.localToWorldMatrix, shift + nodeMoved);
             foreach (var component in node.GetComponents<Component>())
             {
                 // One the model brings is fixed by the file's own import, unless this level overrides its point.
@@ -299,7 +374,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < node.childCount; i++)
             {
                 var child = node.GetChild(i);
-                if (FromModel(child, modelRoot)) KeepAdded(instanceRoot, child, pivot, modelRoot, edits);
+                if (FromModel(child, modelRoot)) KeepAdded(instanceRoot, child, shift, modelRoot, edits, moved);
                 else if (PrefabUtility.IsAddedGameObjectOverride(child.gameObject) || Overridden(child, "m_LocalPosition"))
                     edits.Add(new Edit { target = child, value = child.localPosition + offset });
             }
