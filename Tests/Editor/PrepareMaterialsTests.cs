@@ -111,6 +111,79 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("its model 'SM_Bench'", chain.Match);
         }
 
+        // A prefab made by hand around the model: the model under a root of the prefab's own.
+        string PrefabAround(string fbxPath, string name)
+        {
+            var root = new GameObject(name); owned.Add(root);
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath));
+            instance.transform.SetParent(root.transform, false);
+            string path = $"{folder}/{name}.prefab";
+            PrefabUtility.SaveAsPrefabAsset(root, path);
+            return path;
+        }
+
+        [Test]
+        public void PrefabAsset_AReadyPrefabAroundTheModelIsPreparedThroughItsModel()
+        {
+            string fbxPath = ExportBench();
+            AssetDatabase.CreateAsset(new Material(Shader.Find("Standard")), $"{folder}/M_Wood_Oak.mat");
+            string prefab = PrefabAround(fbxPath, "Bench_Park");
+            var target = PrepareTarget.ForAsset(prefab);
+            Assert.AreEqual(PrepareTargetKind.PrefabAsset, target.Kind);
+            Assert.AreEqual(fbxPath, target.ModelPath, "the model under the prefab's own root is the model it is made from");
+            var chain = PrepareRecipes.Chain(target, new[] { new PrepareRecipe { colliderSurfaces = false } });
+            Assert.IsNotNull(chain.Recipe, "the prefab takes its model's recipe: " + chain.Match);
+            var steps = new IPrepareStep[] { new MaterialStep(), new ColliderStep() };
+            bool Remapped() => ((ModelImporter)AssetImporter.GetAtPath(fbxPath)).GetExternalObjectMap()
+                .Any(kv => kv.Key.type == typeof(Material) && kv.Key.name == "M_Wood_Oak" && kv.Value != null);
+
+            var plan = PrepareRunner.Preview(target, steps);
+
+            Assert.IsNull(plan.Steps[0].Skipped, "Materials runs for a prefab made from a model: " + plan);
+            Assert.IsTrue(plan.Changes, plan.ToString());
+            Assert.IsFalse(Remapped(), "Preview changes nothing");
+
+            var first = PrepareRunner.Apply(target, steps);
+
+            Assert.IsTrue(first.Applied && first.Changes, first.ToString());
+            Assert.IsTrue(Remapped(), "the remap is on the model's importer");
+            var saved = AssetDatabase.LoadAssetAtPath<GameObject>(prefab);
+            Assert.IsNotNull(saved.GetComponentInChildren<Collider>(true), "the collider is saved in the prefab: " + first);
+            Assert.AreEqual($"{folder}/M_Wood_Oak.mat", AssetDatabase.GetAssetPath(saved.GetComponentInChildren<MeshRenderer>(true).sharedMaterial),
+                "the prefab shows the remapped material");
+
+            var second = PrepareRunner.Apply(target, steps);
+
+            Assert.IsFalse(second.Changes, second.ToString());
+        }
+
+        [Test]
+        public void ModelPath_APrefabThatRendersOneModelsMeshesIsMadeFromThatModel()
+        {
+            string fbxPath = ExportBench();
+            var seat = AssetDatabase.LoadAllAssetsAtPath(fbxPath).OfType<Mesh>().First(mesh => mesh.name == "Seat_LOD0");
+            // The model's mesh on a node of the prefab's own: no instance of the model at all.
+            var root = new GameObject("Bench_Loose"); owned.Add(root);
+            root.AddComponent<MeshFilter>().sharedMesh = seat;
+            root.AddComponent<MeshRenderer>();
+            string loose = $"{folder}/Bench_Loose.prefab";
+            PrefabUtility.SaveAsPrefabAsset(root, loose);
+            Assert.AreEqual(fbxPath, PrepareTarget.ForAsset(loose).ModelPath);
+
+            // A mesh of its own beside the model's: made from no one model.
+            var own = Tetra("Own");
+            AssetDatabase.CreateAsset(own, $"{folder}/Own.asset");
+            owned.Remove(own);
+            var part = new GameObject("Part"); part.transform.SetParent(root.transform, false);
+            part.AddComponent<MeshFilter>().sharedMesh = own;
+            string mixed = $"{folder}/Bench_Mixed.prefab";
+            PrefabUtility.SaveAsPrefabAsset(root, mixed);
+            Assert.IsNull(PrepareTarget.ForAsset(mixed).ModelPath);
+
+            var empty = new GameObject("Empty"); owned.Add(empty);
+            Assert.IsNull(PrepareTarget.RenderedModel(empty), "nothing rendered: no model");
+        }
+
         [Test]
         public void SceneObject_PresetAndMaterialsApplyToTheModelItIsMadeFrom()
         {
