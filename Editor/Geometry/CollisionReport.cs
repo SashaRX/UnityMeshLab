@@ -4,6 +4,7 @@
 
 using System.Collections.Generic;
 using System.Text;
+using static System.FormattableString;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -24,6 +25,8 @@ namespace SashaRX.UnityMeshLab
             internal bool closedAtHullLimit;
             /// <summary>Convex: parts decomposed by each engine; parts CoACD could not take (not closed).</summary>
             internal int coacdParts, vhacdParts, notClosedParts;
+            /// <summary>Convex: parts CoACD split into more hulls than Max Hulls allows (pieces apart from each other it cannot join).</summary>
+            internal int overBudgetParts;
             internal bool coacdUnavailable;
             /// <summary>Simplified: the error asked for, model units.</summary>
             internal float requestedError;
@@ -41,7 +44,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (node.built == Built.Failed) return $"{node.Name}: not built";
             string what = node.built == Built.Simplified ? "simplified mesh" : Hulls(node);
-            return $"{node.Name}: {what}, {node.sourceTriangles:N0} → {node.resultTriangles:N0} tris";
+            return Invariant($"{node.Name}: {what}, {node.sourceTriangles:N0} → {node.resultTriangles:N0} tris");
         }
 
         /// <summary>The lines under the headline: the fit, the groups joined, the opening closed, the failure.</summary>
@@ -54,14 +57,14 @@ namespace SashaRX.UnityMeshLab
                 return lines;
             }
             if (node.fit.Measured)
-                lines.Add($"Fit: at most {node.fit.max:0.####} units ({node.fit.MaxOfDiagonal:0.##%} of the size), {node.fit.mean:0.####} on average" +
-                          (node.built == Built.Simplified ? $"; asked for {node.requestedError:0.####}" : ""));
+                lines.Add(Invariant($"Fit: at most {node.fit.max:0.####} units ({node.fit.MaxOfDiagonal:0.##%} of the size), {node.fit.mean:0.####} on average") +
+                          (node.built == Built.Simplified ? Invariant($"; asked for {node.requestedError:0.####}") : ""));
             if (node.mergedGroups > 0)
                 lines.Add($"{node.partGroups} part groups; {node.mergedGroups} joined to their nearest to fit Max Hulls");
             string engines = Engines(node);
             if (engines != null) lines.Add(engines);
             if (node.closedOpening > 0)
-                lines.Add($"An opening of {node.closedOpening:0.###} units is closed: {CollisionOpeningGuard.ClosedCause(node.closedAtHullLimit)}");
+                lines.Add(Invariant($"An opening of {node.closedOpening:0.###} units is closed: {CollisionOpeningGuard.ClosedCause(node.closedAtHullLimit)}"));
             return lines;
         }
 
@@ -69,9 +72,10 @@ namespace SashaRX.UnityMeshLab
         internal static string Engines(Node node)
         {
             if (node.coacdUnavailable) return "CoACD is not in this build of the native plugin: V-HACD decomposed every part";
-            if (node.coacdParts == 0 && node.notClosedParts == 0) return null;
+            if (node.coacdParts == 0 && node.notClosedParts == 0 && node.overBudgetParts == 0) return null;
             string line = $"CoACD: {Parts(node.coacdParts)}";
             if (node.notClosedParts > 0) line += $"; V-HACD: {Parts(node.notClosedParts)} not closed (open edges or holes)";
+            if (node.overBudgetParts > 0) line += $"; V-HACD: {Parts(node.overBudgetParts)} of pieces apart, more than Max Hulls";
             return line;
         }
 
@@ -96,7 +100,7 @@ namespace SashaRX.UnityMeshLab
                 if (node.built == Built.Failed) failed++;
                 else triangles += node.resultTriangles;
             }
-            text.Append($"Collision: {nodes.Count} source node(s), {triangles:N0} tris");
+            text.Append(Invariant($"Collision: {nodes.Count} source node(s), {triangles:N0} tris"));
             if (failed > 0) text.Append($", {failed} not built");
             text.AppendLine();
             foreach (var node in nodes)
