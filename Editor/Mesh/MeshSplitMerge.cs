@@ -541,7 +541,20 @@ namespace SashaRX.UnityMeshLab
                 added.AddRange(child.GetComponentsInChildren<Component>(true).Where(c => c != null));
             }
             foreach (var component in added) Remap(component, map, undoLabel);
+            KeepObjectSettings(part.gameObject, imported.gameObject, undoLabel);
             KeepHidden(part, imported, undoLabel);
+        }
+
+        // The part's layer, tag and static flags (Split copies the node's onto the parts; the user
+        // may have changed them since) go to the node: a collider keeps the layer it collides on.
+        static void KeepObjectSettings(GameObject part, GameObject node, string undoLabel)
+        {
+            var flags = GameObjectUtility.GetStaticEditorFlags(part);
+            if (part.layer == node.layer && part.CompareTag(node.tag) && flags == GameObjectUtility.GetStaticEditorFlags(node)) return;
+            Undo.RecordObject(node, undoLabel);
+            node.layer = part.layer;
+            node.tag = part.tag;
+            GameObjectUtility.SetStaticEditorFlags(node, flags);
         }
 
         // A part the user moved keeps its place: the node takes it (as the instance's override).

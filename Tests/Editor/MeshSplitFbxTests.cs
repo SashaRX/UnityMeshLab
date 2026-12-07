@@ -147,6 +147,8 @@ namespace SashaRX.UnityMeshLab.Tests
             marker.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new Renderer[] { metalPart.GetComponent<MeshRenderer>() }) });
             Renderer(instance, "Crate_Wood").enabled = false;
             metalPart.transform.localPosition += new Vector3(0, 2, 0);
+            metalPart.layer = 2;
+            GameObjectUtility.SetStaticEditorFlags(metalPart, StaticEditorFlags.BatchingStatic);
             var placed = metalPart.transform.position;
 
             ctx.Assets.ExportFbxPublic(true);
@@ -187,6 +189,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreSame(metal, moved.GetComponent<LODGroup>().GetLODs()[0].renderers.Single(), "its reference to the part's renderer is the node's now");
             Assert.IsFalse(slots.Single(r => r.name == "Crate_Wood").enabled, "a part hidden before the save leaves its node hidden");
             Assert.That(Vector3.Distance(placed, metal.transform.position), Is.LessThan(1e-4f), "a part moved before the save leaves its node where it was put");
+            Assert.AreEqual(2, metal.gameObject.layer, "the part's layer goes to the node, its collider with it");
+            Assert.AreEqual(StaticEditorFlags.BatchingStatic, GameObjectUtility.GetStaticEditorFlags(metal.gameObject), "so do its static flags");
         }
 
         [Test]
