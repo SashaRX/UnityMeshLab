@@ -131,7 +131,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void CancellingARoomByRoomRunWithTheNextRoomStartedEndsItWithoutAResult()
+        public void CancellingARoomByRoomRunWithTheNextRoomStartedEndsItCancelled()
         {
             var scene = Spawn(ProbeTestGeometry.Rooms(World));
             var settings = Settings();
@@ -146,7 +146,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsTrue(run.Finished);
                 Assert.IsTrue(run.Cancelled);
                 Assert.IsNull(run.Error);
-                Assert.IsNull(run.Result);
+                // Room by room, a cancelled run may keep the rooms it finished as an interrupted result.
+                Assert.IsTrue(run.Result == null || run.Result.Interrupted, "a cancelled run gives no whole result");
                 Assert.IsFalse(run.Waiting);
             }
         }
@@ -167,8 +168,17 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.IsTrue(run.Waiting, "the room's worker started a step ago is in flight");
             Assert.IsTrue(run.Leave(out var work, out var cancellation));
-            Assert.IsTrue(work.Wait(60000), "the handed-over worker reads the cancel and ends");
-            cancellation.Dispose();
+            try
+            {
+                // A worker that reads the cancel ends as a cancelled task, and Wait throws for it.
+                try { work.Wait(60000); }
+                catch (System.AggregateException e) when (e.Flatten().InnerExceptions.All(x => x is System.OperationCanceledException)) { }
+                Assert.IsTrue(work.IsCompleted, "the handed-over worker reads the cancel and ends");
+            }
+            finally
+            {
+                cancellation.Dispose();
+            }
             Assert.IsTrue(run.Cancelled);
         }
 
