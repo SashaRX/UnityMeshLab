@@ -367,7 +367,8 @@ namespace SashaRX.UnityMeshLab
             UiStageRow.Header(Fold + "Stage.Analyze", Stage(1), ref stageRunAnalyzeUv0, false);
 
             if (UiStageRow.Header(Fold + "Stage.Weld", Stage(2), ref stageRunWeldUv0, false))
-                stageWeldRunMeshopt = UiFields.Check("Pre-optimize order",
+                using (new EditorGUI.DisabledScope(_pipelineInFlight))
+                    stageWeldRunMeshopt = UiFields.Check("Pre-optimize order",
                     "Order triangles for GPU cache/overdraw locality while preserving vertex identity, UV streams and chart seams. " +
                     "The UV-aware edge weld follows this step.", stageWeldRunMeshopt);
 
@@ -476,7 +477,7 @@ namespace SashaRX.UnityMeshLab
                 case 2: return stageWeldRunMeshopt.ToString();
                 case 3: return SymmetrySplitMode + "|" + splitTargetsInSymmetryStep;
                 case 4:
-                    return string.Join("|", ctx.SourceLodIndex, ctx.RepackResolutionMode, ctx.AtlasResolution, ctx.LightmapDensity.ToString(c),
+                    return string.Join("|", ctx.SourceLodIndex, SourceMeshesKey(), ctx.RepackResolutionMode, ctx.AtlasResolution, ctx.LightmapDensity.ToString(c),
                         ctx.ShellPaddingPx, ctx.BorderPaddingPx, ctx.RepackPerMesh, ctx.CutNarrowUvJunctions, ctx.UnfoldMirroredUvShells,
                         ctx.SewCutUvShells, ctx.CorrectSourceTextureAspect, ctx.NormalizeTexelDensity, ctx.ReparameterizeStretchedShells,
                         ctx.StretchThreshold.ToString(c), ctx.ArapIterations, ctx.TargetUvCoverage.ToString(c), ctx.XatlasBruteForce,
@@ -490,8 +491,15 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
+        // The source LOD's meshes in the pack: a mesh included after the Repack has no atlas yet.
+        string SourceMeshesKey() => string.Join(",", ctx.MeshEntries
+            .Where(e => e.include && e.lodIndex == ctx.SourceLodIndex)
+            .Select(e => e.renderer ? e.renderer.GetInstanceID() : 0));
+
         void DrawSymmetryStageSettings()
         {
+            // A run in flight reads a stage's settings as it reaches the stage: they hold still until it is over.
+            using var running = new EditorGUI.DisabledScope(_pipelineInFlight);
             SymmetrySplitMode = UiFields.Choice("Threshold mode",
                 "Strategy for picking the SymSplit separation threshold. Legacy Fixed uses 0.10; Adaptive picks per-shell from area.",
                 SymmetrySplitMode);
@@ -555,14 +563,14 @@ namespace SashaRX.UnityMeshLab
         async System.Threading.Tasks.Task RunStageRecorded(int n, Func<System.Threading.Tasks.Task> run)
         {
             string settings = StageSettings(n);
-            stageOutcome[n] = StageStatus.Running;
+            SetStageOutcome(n, StageStatus.Running);
             try
             {
                 await run();
             }
             catch
             {
-                stageOutcome[n] = StageStatus.Failed;
+                SetStageOutcome(n, StageStatus.Failed);
                 throw;
             }
             finally
@@ -571,9 +579,12 @@ namespace SashaRX.UnityMeshLab
                 if (n == 4) ForgetTransferOutcome();
             }
             // No result without an error is a cancel: the row says what is held now, nothing.
-            stageOutcome[n] = StageHolds(n) ? StageStatus.Success : StageStatus.Idle;
-            if (stageOutcome[n] == StageStatus.Success) stageSettingsAtRun[n] = settings;
+            bool holds = StageHolds(n);
+            SetStageOutcome(n, holds ? StageStatus.Success : StageStatus.Idle);
+            if (holds) stageSettingsAtRun[n] = settings;
         }
+
+        void SetStageOutcome(int n, StageStatus status) => stageOutcome[n] = status;
 
         /// <summary>The working copies are gone: no stage holds a result, whatever it did before.</summary>
         void ForgetStageOutcomes()
@@ -596,6 +607,17 @@ namespace SashaRX.UnityMeshLab
 
         void DrawRepackStage()
         {
+            // Per-mesh repack reads these group by group: they hold still while a run is in flight.
+            using (new EditorGUI.DisabledScope(_pipelineInFlight))
+                DrawRepackSettings();
+            DrawRepackOnlyAction();
+            if (HasForwardSourceAtlas())
+                UiStatus.Line(UiState.Ok, WithoutLodGroup ? "Repacked: preview UV1, then Apply UV2" : "Repacked: preview UV1, then Transfer",
+                    WithoutLodGroup ? "Without a LODGroup there is nothing to transfer: the repacked UV2 is the result." : null);
+        }
+
+        void DrawRepackSettings()
+        {
             DrawRepackResolutionControls();
             ctx.RepackPerMesh = UiFields.Check("Per-mesh repack",
                 "Pack each mesh group into its own [0,1] atlas instead of sharing one.", ctx.RepackPerMesh);
@@ -605,11 +627,6 @@ namespace SashaRX.UnityMeshLab
                     ctx.XatlasBlockAlign ? ctx.XatlasBlockSize + "×" + ctx.XatlasBlockSize + " blocks" : null))
                 DrawRepackCompressionControls();
             if (DebugUi.Enabled && UiSection.Fold(Fold + "Repack.Advanced", "Advanced (debug)", false)) DrawRepackAdvancedControls();
-
-            DrawRepackOnlyAction();
-            if (HasForwardSourceAtlas())
-                UiStatus.Line(UiState.Ok, WithoutLodGroup ? "Repacked: preview UV1, then Apply UV2" : "Repacked: preview UV1, then Transfer",
-                    WithoutLodGroup ? "Without a LODGroup there is nothing to transfer: the repacked UV2 is the result." : null);
         }
 
         void DrawRepackOnlyAction()
