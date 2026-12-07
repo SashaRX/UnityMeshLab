@@ -191,6 +191,95 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AWorkerThatDoesNotStopIsLeftBehindAfterTheWait()
+        {
+            bool wrote = false;
+            int ended = 0;
+            UiJobOutcome? outcome = null;
+            using (var started = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                try
+                {
+                    job = new UiJob("Deaf work") { CancelWait = 0.05 }
+                        // A stage that never looks at its token: a native call with no way to stop it.
+                        .OnWorker("Work", worker =>
+                        {
+                            started.Set();
+                            release.Wait(TimeoutMs);
+                        })
+                        .AtOnce("Write", () => wrote = true)
+                        .Then((result, error) =>
+                        {
+                            outcome = result;
+                            ended++;
+                        });
+                    Assert.IsTrue(job.Start(pump: false));
+                    Assert.IsTrue(started.Wait(TimeoutMs), "The worker started");
+
+                    job.Advance();
+                    Assert.IsTrue(job.IsRunning, "A worker at work holds its job while nobody cancels");
+                    job.Cancel();
+                    Pump(job);
+
+                    Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+                    Assert.AreEqual(1, ended);
+                    Assert.IsFalse(wrote, "Nothing is written after a cancel");
+                    Assert.AreEqual(Progress.Status.Canceled, UvProgress.Last.status);
+                    Assert.IsNull(UiJob.BusyReason, "The window is free for another job");
+                    Assert.AreEqual(1, UiJob.LeftBehind, "The stage is left to end on its own");
+                }
+                finally
+                {
+                    release.Set();
+                    SpinWait.SpinUntil(() =>
+                    {
+                        UiJob.WatchLeftBehind();
+                        return UiJob.LeftBehind == 0;
+                    }, TimeoutMs);
+                }
+            }
+
+            Assert.AreEqual(0, UiJob.LeftBehind, "Once it has ended nothing waits for it");
+            Assert.AreEqual(1, ended, "Its late end tells the job's callbacks nothing more");
+            Assert.IsFalse(wrote);
+        }
+
+        [Test]
+        public void AWorkerThatStopsWithinTheWaitIsWaitedFor()
+        {
+            UiJobOutcome? outcome = null;
+            using (var started = new ManualResetEventSlim())
+            using (var stopping = new ManualResetEventSlim())
+            using (var finish = new ManualResetEventSlim())
+            {
+                job = new UiJob("Slow to stop") { CancelWait = TimeoutMs / 1000.0 }
+                    .OnWorker("Work", worker =>
+                    {
+                        started.Set();
+                        worker.Token.WaitHandle.WaitOne(TimeoutMs);
+                        // Its clean-up after the cancel takes longer than a frame.
+                        stopping.Set();
+                        finish.Wait(TimeoutMs);
+                        worker.ThrowIfCancelled();
+                    })
+                    .Then((result, error) => outcome = result);
+                Assert.IsTrue(job.Start(pump: false));
+                Assert.IsTrue(started.Wait(TimeoutMs), "The worker started");
+
+                job.Cancel();
+                Assert.IsTrue(stopping.Wait(TimeoutMs), "The worker saw the cancel");
+                job.Advance();
+                Assert.IsTrue(job.IsRunning, "The job waits for a worker that is stopping");
+                finish.Set();
+                Pump(job);
+            }
+
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+            Assert.AreEqual(0, UiJob.LeftBehind);
+        }
+
+        [Test]
         public void AStepThatCancelsItsJobEndsItAsCancelled()
         {
             int done = 0;
