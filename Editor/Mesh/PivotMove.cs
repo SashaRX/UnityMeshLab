@@ -311,6 +311,7 @@ namespace SashaRX.UnityMeshLab
             }
             var bindings = FbxExport.CaptureSceneMeshReferences(target.fbxPath, Array.Empty<MeshEntry>());
             FbxWriteOutcome outcome;
+            bool relinkFailed = false;
             try
             {
                 outcome = FbxChannelWrite.WriteOutcome(target.fbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, null, null, plan);
@@ -338,7 +339,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     UvtLog.Error($"[Pivot] '{target.fbxPath}' was written, but relinking the objects that show its meshes failed: {ex.Message}");
                     UvtLog.Verbose(ex.ToString());
-                    outcome = FbxWriteOutcome.WrittenUnconfigured;
+                    relinkFailed = true;
                 }
             }
             if (outcome == FbxWriteOutcome.NotWritten) return $"'{file}' was not written (see the Console)";
@@ -363,10 +364,11 @@ namespace SashaRX.UnityMeshLab
                 + (added > 0 ? $"; {added} added object(s) or collider(s) kept where they were" : "")
                 + (consumers.Unpacked > 0 ? $"; {consumers.Unpacked} unpacked object(s) show its meshes and moved with them" : "")
                 + (unsaved.Count > 0 ? $"; prefab asset(s) not saved, their instances moved with the meshes: {string.Join(", ", unsaved)}" : "")
-                + (outcome == FbxWriteOutcome.WrittenUnconfigured ? "; its import failed: reimport it once the cause is fixed (see the Console)" : "");
+                + (outcome == FbxWriteOutcome.WrittenUnconfigured ? "; its import failed: reimport it once the cause is fixed (see the Console)" : "")
+                + (relinkFailed ? "; some objects may still show the meshes from before the import: reselect the model or reimport it (see the Console)" : "");
             if (unsaved.Count > 0) UvtLog.Warn("[Pivot] " + line + ".");
             else UvtLog.Info("[Pivot] " + line + ".");
-            state = outcome == FbxWriteOutcome.WrittenUnconfigured || consumers.Unpacked > 0 || unsaved.Count > 0 ? UiState.Warning : UiState.Ok;
+            state = outcome == FbxWriteOutcome.WrittenUnconfigured || relinkFailed || consumers.Unpacked > 0 || unsaved.Count > 0 ? UiState.Warning : UiState.Ok;
             return line;
         }
 
