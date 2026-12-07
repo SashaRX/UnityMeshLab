@@ -537,6 +537,28 @@ the voxel grid at a chosen layer (geometry, free space, where the player can be,
 not enclosed, openings), the candidates the run rejected with their reasons, and
 the problem places. A run made room by room has no one grid to show.
 
+## Speed: rays in Burst
+
+With com.unity.burst (1.8 or later) and com.unity.collections (2.1 or later) in
+the project, the placement's rays and nearest-surface queries walk the scene's
+triangle tree in a Burst kernel (`Editor/Burst/ProbeBurstRays.cs`) instead of
+C#: whether a place is free or seen from a probe, the walls between probes,
+the open space's ground, sun and walls, the light debug export. The kernel
+gives the C# walk's answers bit for bit (`ProbeBurstRaysTests`), so a run
+places the same probes with Burst and without it. Without the packages, or
+with Burst compilation off (**Jobs → Burst → Enable Compilation**), the C# walk
+runs as before. A query with a filter of its own written as a delegate, and a
+tree deeper than the kernel's stack, take the C# walk too.
+
+Measured on the Level_Plan replica (DESKTOP-SASHA, other editors running):
+the same 2,633 room probes and 730 open-space probes, rooms 1,020 → 971 s,
+Open Space 159 → 101 s. The steps made of rays went 1.5 to 3 times faster
+(the final check 48 → 33 s, coverage and leaks on the final set 49 → 32 s, the
+supports in the rooms 21 → 6 s, taking out the probes no place needs 15 → 5 s),
+but in the rooms the rays are about a twentieth of the time: reading a room,
+its space, its use points and the coverage passes on the tetrahedra take the
+rest.
+
 ## Limits
 
 * An open space is refined only at the edge of what is straight overhead and
