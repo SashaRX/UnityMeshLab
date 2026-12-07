@@ -544,7 +544,9 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 EditorGUILayout.LabelField(text, EditorStyles.wordWrappedMiniLabel);
-                if (preview.Outdated && UiActions.Row("Refresh", "The scene changed since the places were read: read them again.", UiTheme.NumberWidth))
+                if ((preview.Outdated || preview.Failed) && UiActions.Row("Refresh",
+                        preview.Failed ? "Read where the player walks again." : "The scene changed since the places were read: read them again.",
+                        UiTheme.NumberWidth))
                 {
                     preview.Refresh();
                     Updates(PreviewStep, true);
