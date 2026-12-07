@@ -392,14 +392,16 @@ namespace SashaRX.UnityMeshLab
 
         // Hover lights the point a click takes; a click takes it; the new pivot drags (snapped as the
         // mode says). Clicks elsewhere are the viewport's (orbit, selection).
-        void IUvTool3DInput.On3DInput(MeshViewport3D view, Event e)
+        void IUvTool3DInput.On3DInput(MeshViewport3D view, Event input)
         {
-            if (!Ready || e.alt) return;
-            switch (e.type)
+            if (!Ready || input.alt) return;
+            switch (input.type)
             {
                 case EventType.MouseMove:
                 {
-                    int hover = PreviewPick(view, e.mousePosition);
+                    // A move with no button down: a drag released outside the view has ended.
+                    previewDragging = false;
+                    int hover = PreviewPick(view, input.mousePosition);
                     if (hover != previewHover)
                     {
                         previewHover = hover;
@@ -407,33 +409,33 @@ namespace SashaRX.UnityMeshLab
                     }
                     break;
                 }
-                case EventType.MouseDown when e.button == 0:
+                case EventType.MouseDown when input.button == 0:
                 {
-                    if (view.TryProject(pivot, out var at, out _) && (at - e.mousePosition).magnitude <= SnapReach)
+                    if (view.TryProject(pivot, out var at, out _) && (at - input.mousePosition).magnitude <= SnapReach)
                     {
                         previewDragging = true;
-                        e.Use();
+                        input.Use();
                         Repaint();
                         break;
                     }
-                    int picked = PreviewPick(view, e.mousePosition);
+                    int picked = PreviewPick(view, input.mousePosition);
                     if (picked < 0) break;
                     SetPivot(snap == Snap.Vertex ? target.points[picked] : boundsPoints[picked]);
-                    e.Use();
+                    input.Use();
                     break;
                 }
                 case EventType.MouseDrag when previewDragging:
                 {
-                    int snapped = PreviewPick(view, e.mousePosition);
+                    int snapped = PreviewPick(view, input.mousePosition);
                     previewHover = snapped;
                     if (snapped >= 0) SetPivot(snap == Snap.Vertex ? target.points[snapped] : boundsPoints[snapped]);
-                    else if (snap == Snap.Free && DragPoint(view, e.mousePosition, out var free)) SetPivot(free);
-                    e.Use();
+                    else if (snap == Snap.Free && DragPoint(view, input.mousePosition, out var free)) SetPivot(free);
+                    input.Use();
                     break;
                 }
                 case EventType.MouseUp when previewDragging:
                     previewDragging = false;
-                    e.Use();
+                    input.Use();
                     Repaint();
                     break;
             }
