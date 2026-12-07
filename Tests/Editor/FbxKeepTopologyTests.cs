@@ -124,6 +124,24 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(new List<string> { "map1" }, saved.UvSetNames("Plate"), "the UV set keeps its name");
         }
 
+        // A file without normals cannot hold edited ones beside its polygons: the mesh is written whole, with them.
+        [Test]
+        public void EditedNormalsOfAFileWithoutNormalsAreWrittenWithTheWholeMesh()
+        {
+            string path = Import("plate", scene => Node(scene, scene.GetRootNode(), "Plate", Plate()));
+            var imported = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single(m => m.name == "Plate");
+            var edited = UnityEngine.Object.Instantiate(imported);
+            edited.name = "Plate";
+            created.Add(edited);
+            edited.normals = edited.normals.Select(n => (n + new Vector3(0.3f, 0.2f, 0)).normalized).ToArray();
+
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxExport.WriteRepairs(path, null, new[] { edited }));
+
+            using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
+            var plate = FbxStructureEdit.FindNodes(saved.Scene, "Plate").Single().GetMesh();
+            Assert.IsNotNull(FbxLayerChannels.NormalElement(plate), "the edited normals are in the file");
+        }
+
         [Test]
         public void AFaceAddedByAnEditIsWrittenBesideTheKeptPolygons()
         {

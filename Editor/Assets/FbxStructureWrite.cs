@@ -1410,6 +1410,9 @@ namespace SashaRX.UnityMeshLab
                     new FbxPolygonCopy.Piece { mesh = r.mesh, polygons = kept, uvNames = options.uvSetNamesOf?.Invoke(r.mesh.GetName()), ngon = options.ngonCut?.Invoke(r.mesh) },
                 };
                 changedFaces = used.Count(u => !u);
+                // A file without normals cannot keep edited ones on its polygons: the mesh is then written whole.
+                if (changedFaces > 0 && FbxLayerChannels.NormalElement(r.mesh) == null && NormalsEdited(tag, readable, topology, used.Length - changedFaces))
+                    return null;
                 if (changedFaces > 0) temporary = ChangedFaces(scene, r, result, options, resultFaces, used, pieces);
                 return BuildKept(scene, r, result, options, pieces);
             }
@@ -1418,6 +1421,19 @@ namespace SashaRX.UnityMeshLab
                 temporary?.Destroy();
                 if (copy) Object.DestroyImmediate(readable);
             }
+        }
+
+        // Whether more faces match the import when their normals are left out than with them: some
+        // faces changed only in their normals, which a file without normals cannot hold.
+        static bool NormalsEdited(FbxChannelWrite.Tagged tag, Mesh readable, FbxLayerChannels.Topology topology, int unchanged)
+        {
+            var keys = new FaceKeys(tag, readable, withNormals: false);
+            var resultFaces = ResultFaces(readable, keys, out var pool);
+            var polygonFaces = ImportFaces(tag, topology, keys, out var split);
+            if (polygonFaces == null) return true;
+            var used = new bool[resultFaces.Count];
+            Unchanged(topology, polygonFaces, split, pool, used);
+            return used.Count(u => u) > unchanged;
         }
 
         // The result's faces, each with its key in the pool.
@@ -1562,12 +1578,12 @@ namespace SashaRX.UnityMeshLab
             readonly double positionQuantum;
             internal readonly bool SameChannels;
 
-            internal FaceKeys(FbxChannelWrite.Tagged tag, Mesh result)
+            internal FaceKeys(FbxChannelWrite.Tagged tag, Mesh result, bool withNormals = true)
             {
                 this.tag = tag;
                 positions = result.vertices;
                 var n = result.normals;
-                normals = n != null && n.Length == positions.Length && tag.normals != null ? n : null;
+                normals = withNormals && n != null && n.Length == positions.Length && tag.normals != null ? n : null;
                 var c = result.colors;
                 colors = c != null && c.Length == positions.Length && tag.colors != null ? c : null;
                 bool same = (n != null && n.Length == positions.Length) == (tag.normals != null)
