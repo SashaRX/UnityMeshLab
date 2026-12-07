@@ -92,6 +92,10 @@ namespace SashaRX.UnityMeshLab
             Selected = selected; Links = links;
         }
 
+        /// <summary>A chain of the given levels (tests, and a caller that read them itself).</summary>
+        internal static EditTargetChain Of(GameObject selected, IEnumerable<EditTargetLink> links)
+            => new EditTargetChain(selected, links.ToList());
+
         /// <summary>The object the chain was read for.</summary>
         internal GameObject Selected { get; }
 

@@ -186,6 +186,9 @@ namespace SashaRX.UnityMeshLab
             var colliders = ColliderRow();
             if (!UiSection.Fold(FoldKey + "Hierarchy", "Hierarchy", false, Summary(sceneIssues != null || colliderIssues != null, HierarchyCounts()))) return;
 
+            // Where each fix writes: the scene's fixes go to a prefab by default, the colliders' (scene copies of meshes) to the instance.
+            UiEditTarget.Operation(ctx.EditTarget, FixSceneOperation);
+            UiEditTarget.Operation(ctx.EditTarget, FixCollidersOperation);
             DrawGroupActions("Check the scene and the colliders.", () => { ScanScene(); ScanColliders(); },
                 "Fix what the scene and collider checks found in the scene.", () => { FixScene(); FixColliders(); },
                 scene.Found + colliders.Found > 0);
@@ -1178,14 +1181,33 @@ namespace SashaRX.UnityMeshLab
             UvtLog.Info($"Scene scan: {sceneIssues.Count} issue(s) found.");
         }
 
+        /// <summary>Fix Scene: the hierarchy fixes, written to the instance or one of its prefabs (by default the nearest).</summary>
+        internal static readonly EditOperation FixSceneOperation =
+            new EditOperation("Cleanup.FixScene", "Fix Scene", EditLevel.Instance, EditLevel.Prefab);
+
+        /// <summary>Fix Colliders: on the instance only, for now: a stripped collider mesh is a copy kept in the scene until the FBX is saved.</summary>
+        internal static readonly EditOperation FixCollidersOperation =
+            new EditOperation("Cleanup.FixColliders", "Fix Colliders", EditLevel.Instance);
+
         void FixScene()
         {
             if (sceneIssues == null || sceneIssues.Count == 0) return;
 
+            var chain = ctx.EditTarget;
+            var target = EditTargetChoice.Target(FixSceneOperation, chain);
+            var sceneRoot = chain.Instance?.Root ?? ctx.ShownRoot;
+            var issues = sceneIssues;
+            var lodGroup = ctx.LodGroup;
             bool needsRefresh;
-            using (MeshHygieneUtility.BeginUndoGroup("Cleanup: Fix Scene"))
+            try
             {
-                needsRefresh = FixSceneCore();
+                needsRefresh = EditTargetWrite.Run(target, sceneRoot, "Cleanup: Fix Scene",
+                    (root, map) => FixSceneCore(issues, map, lodGroup != null ? Mapped(map(lodGroup.gameObject)) : null));
+            }
+            catch (Exception ex)
+            {
+                UvtLog.Error($"[Cleanup] Fix Scene could not write to {UiEditTarget.Describe(target)}: {ex.Message}");
+                needsRefresh = false;
             }
 
             sceneIssues = null;
@@ -1197,22 +1219,36 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        bool FixSceneCore()
+        static LODGroup Mapped(GameObject go) => go != null ? go.GetComponent<LODGroup>() : null;
+
+        /// <summary>
+        /// The scene fixes on the objects <paramref name="map"/> gives for the issues' (the scene's own, or a
+        /// prefab's loaded contents'); an issue whose object has no counterpart there is left. True when anything changed.
+        /// </summary>
+        static bool FixSceneCore(List<SceneIssue> sceneIssues, Func<GameObject, GameObject> map, LODGroup lodGroup)
         {
             bool needsRefresh = false;
+            GameObject At(SceneIssue issue)
+            {
+                if (issue.gameObject == null) return null;
+                var go = map(issue.gameObject);
+                if (go == null) UvtLog.Warn($"[Cleanup] '{issue.gameObject.name}' is not in the level Fix Scene writes to (the instance added it): left as it is.");
+                return go;
+            }
 
             // First pass: sanitize invalid characters in names
             foreach (var issue in sceneIssues)
             {
                 if (issue.kind != SceneIssue.Kind.InvalidChars) continue;
-                if (issue.gameObject == null) continue;
+                var go = At(issue);
+                if (go == null) continue;
 
-                string sanitized = MeshHygieneUtility.SanitizeName(issue.gameObject.name);
-                if (sanitized != issue.gameObject.name)
+                string sanitized = MeshHygieneUtility.SanitizeName(go.name);
+                if (sanitized != go.name)
                 {
-                    Undo.RecordObject(issue.gameObject, "Sanitize Name");
-                    UvtLog.Info($"Sanitized: {issue.gameObject.name} → {sanitized}");
-                    issue.gameObject.name = sanitized;
+                    Undo.RecordObject(go, "Sanitize Name");
+                    UvtLog.Info($"Sanitized: {go.name} → {sanitized}");
+                    go.name = sanitized;
                     needsRefresh = true;
                 }
             }
@@ -1221,14 +1257,15 @@ namespace SashaRX.UnityMeshLab
             foreach (var issue in sceneIssues)
             {
                 if (issue.kind != SceneIssue.Kind.InvalidRootName) continue;
-                if (issue.gameObject == null) continue;
+                var go = At(issue);
+                if (go == null) continue;
 
-                string cleaned = UvToolContext.ExtractGroupKey(issue.gameObject.name);
-                if (!string.IsNullOrEmpty(cleaned) && cleaned != issue.gameObject.name)
+                string cleaned = UvToolContext.ExtractGroupKey(go.name);
+                if (!string.IsNullOrEmpty(cleaned) && cleaned != go.name)
                 {
-                    Undo.RecordObject(issue.gameObject, "Strip Root Suffix");
-                    UvtLog.Info($"Cleaned root name: {issue.gameObject.name} → {cleaned}");
-                    issue.gameObject.name = cleaned;
+                    Undo.RecordObject(go, "Strip Root Suffix");
+                    UvtLog.Info($"Cleaned root name: {go.name} → {cleaned}");
+                    go.name = cleaned;
                     needsRefresh = true;
                 }
             }
@@ -1237,10 +1274,11 @@ namespace SashaRX.UnityMeshLab
             foreach (var issue in sceneIssues)
             {
                 if (issue.kind != SceneIssue.Kind.OrphanedLod) continue;
-                if (issue.gameObject == null) continue;
+                var go = At(issue);
+                if (go == null) continue;
 
-                UvtLog.Info($"Removed orphaned object: {issue.gameObject.name}");
-                Undo.DestroyObjectImmediate(issue.gameObject);
+                UvtLog.Info($"Removed orphaned object: {go.name}");
+                EditTargetWrite.Destroy(go);
                 needsRefresh = true;
             }
 
@@ -1249,16 +1287,17 @@ namespace SashaRX.UnityMeshLab
             foreach (var issue in sceneIssues)
             {
                 if (issue.kind != SceneIssue.Kind.RootHasMesh) continue;
-                if (issue.gameObject == null || ctx.LodGroup == null) continue;
-                if (LodHierarchy.RootRendererIsLod0(issue.gameObject, ctx.LodGroup.GetLODs()))
+                var go = At(issue);
+                if (go == null || lodGroup == null) continue;
+                if (LodHierarchy.RootRendererIsLod0(go, lodGroup.GetLODs()))
                 {
-                    UvtLog.Info($"Skipped root mesh move for '{issue.gameObject.name}': root renderer is already used as LOD0.");
+                    UvtLog.Info($"Skipped root mesh move for '{go.name}': root renderer is already used as LOD0.");
                     continue;
                 }
 
-                int lodCount = LodHierarchy.MoveRootMeshToChild(issue.gameObject);
+                int lodCount = LodHierarchy.MoveRootMeshToChild(go);
                 UvtLog.Info($"Moved root mesh to child, sorted {lodCount} LOD(s) by polycount.");
-                movedRoots.Add(issue.gameObject);
+                movedRoots.Add(go);
                 needsRefresh = true;
             }
 
@@ -1267,15 +1306,16 @@ namespace SashaRX.UnityMeshLab
             foreach (var issue in sceneIssues)
             {
                 if (issue.kind != SceneIssue.Kind.MissingLod0Suffix) continue;
-                if (issue.gameObject == null) continue;
-                if (movedRoots.Contains(issue.gameObject)) continue;
+                var go = At(issue);
+                if (go == null) continue;
+                if (movedRoots.Contains(go)) continue;
                 // Skip if the gameObject no longer has a mesh renderer (mesh was moved)
-                if (issue.gameObject.GetComponent<MeshRenderer>() == null &&
-                    issue.gameObject.GetComponent<SkinnedMeshRenderer>() == null) continue;
+                if (go.GetComponent<MeshRenderer>() == null &&
+                    go.GetComponent<SkinnedMeshRenderer>() == null) continue;
 
-                string newName = issue.gameObject.name + "_LOD0";
-                Undo.RecordObject(issue.gameObject, "Add _LOD0 Suffix");
-                issue.gameObject.name = newName;
+                string newName = go.name + "_LOD0";
+                Undo.RecordObject(go, "Add _LOD0 Suffix");
+                go.name = newName;
                 UvtLog.Info($"Renamed: {issue.description.Split(':')[0]} → {newName}");
                 needsRefresh = true;
             }
@@ -1283,9 +1323,9 @@ namespace SashaRX.UnityMeshLab
             // Sixth pass: rebuild LODGroup (after hierarchy is finalized)
             bool needsRebuild = sceneIssues.Any(i => i.kind == SceneIssue.Kind.LodGroupMismatch) ||
                                 movedRoots.Count > 0;
-            if (needsRebuild && ctx.LodGroup != null)
+            if (needsRebuild && lodGroup != null)
             {
-                RebuildLodGroupFromHierarchy();
+                RebuildLodGroupFromHierarchy(lodGroup);
                 needsRefresh = true;
             }
 
@@ -1293,9 +1333,10 @@ namespace SashaRX.UnityMeshLab
             foreach (var issue in sceneIssues)
             {
                 if (issue.kind != SceneIssue.Kind.MissingCollider) continue;
-                if (issue.gameObject == null) continue;
+                var go = At(issue);
+                if (go == null) continue;
 
-                LodHierarchy.AddColliderFromCollisionMesh(issue.gameObject);
+                LodHierarchy.AddColliderFromCollisionMesh(go);
                 needsRefresh = true;
             }
 
@@ -1304,9 +1345,9 @@ namespace SashaRX.UnityMeshLab
 
         // Direct children named _LOD{n}: one slot per index up to the highest (gaps stay
         // empty), halving transitions.
-        void RebuildLodGroupFromHierarchy()
+        static void RebuildLodGroupFromHierarchy(LODGroup lodGroup)
         {
-            int levels = LodHierarchy.RebuildFromNames(ctx.LodGroup, recursive: false, keepEmptySlots: true, LodHierarchy.Transitions.Halving);
+            int levels = LodHierarchy.RebuildFromNames(lodGroup, recursive: false, keepEmptySlots: true, LodHierarchy.Transitions.Halving);
             if (levels > 0) UvtLog.Info($"Rebuilt LODGroup with {levels} LOD level(s).");
         }
 

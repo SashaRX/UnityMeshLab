@@ -33,6 +33,52 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>
+        /// The level <paramref name="operation"/> writes to, as a row by its button: "Writes to" and
+        /// the level, a popup of the levels it may write to when there are several (the pick is kept
+        /// per operation). Returns the level it writes to now; null when the chain has none it can.
+        /// </summary>
+        internal static EditTargetLink Operation(EditTargetChain chain, EditOperation operation)
+        {
+            var choices = EditTargetChoice.Choices(operation, chain);
+            var target = EditTargetChoice.Target(operation, chain);
+            if (target == null)
+            {
+                UiStatus.Line(UiState.Skipped, $"{operation.Name}: nothing it can change is selected.");
+                return null;
+            }
+            string tooltip = $"{operation.Name} writes to {Describe(target)}.\n{KindTooltip(target)}"
+                + (target.Level == EditLevel.Prefab && !target.OpenInPrefabMode ? "\nThe prefab is saved: Undo does not take it back." : "");
+            if (choices.Count == 1)
+            {
+                UiStatus.Line(UiState.Ok, $"{operation.Name} → {Describe(target)}", tooltip);
+                return target;
+            }
+            var options = new string[choices.Count];
+            for (int i = 0; i < choices.Count; i++) options[i] = Describe(choices[i]);
+            int current = choices.IndexOf(target);
+            int picked = UiFields.Popup(operation.Name + " to", tooltip, current, options);
+            if (picked != current && picked >= 0 && picked < choices.Count)
+            {
+                EditTargetChoice.Keep(operation, EditTargetChoice.PickOf(choices, choices[picked]));
+                target = choices[picked];
+            }
+            return target;
+        }
+
+        /// <summary>A level in a few words: "Instance (2 overrides)", "Variant Barrier_Red.prefab", "Model Barrier.fbx".</summary>
+        internal static string Describe(EditTargetLink link)
+        {
+            if (link.Level == EditLevel.Instance)
+                return !link.PrefabInstance ? "Scene object" : link.Overrides switch
+                {
+                    0 => "Instance",
+                    1 => "Instance (1 override)",
+                    _ => $"Instance ({link.Overrides} overrides)",
+                };
+            return link.Kind + " " + link.Name;
+        }
+
         static void Row(EditTargetLink link, bool changed, string operation)
         {
             using (new EditorGUILayout.HorizontalScope())
