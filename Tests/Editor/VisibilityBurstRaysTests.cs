@@ -152,6 +152,48 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Greater(clear, 0);
         }
 
+        // Lines through walls with a checkered cutout mask, tiled and offset: the kernel reads each hole as C# does.
+        [Test]
+        public void KernelGivesTheManagedAnswerThroughCutoutHoles()
+        {
+            using var compiler = VisibilityRayAcceleration.beginTestScope?.Invoke();
+            RequireCompiledBurst();
+            var vertices = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var triangles = new List<int>();
+            for (int w = 0; w < 4; w++)
+            {
+                var (wall, wallUvs, wallTriangles) = VisibilityCutoutTests.Wall(2f + w * 1.5f, 3f);
+                foreach (int t in wallTriangles) triangles.Add(vertices.Count + t);
+                vertices.AddRange(wall);
+                uvs.AddRange(wallUvs);
+            }
+            var texels = new byte[8 * 8];
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 8; x++) texels[y * 8 + x] = (byte)((x + y) % 2 == 0 ? 0 : (x * 37 + y * 11) % 256);
+            var clip = VisibilityCutoutTests.Clip(triangles.Count / 3, uvs.ToArray(), texels, 8, 8, .4f);
+            clip.masks[0].scaleOffset = new Vector4(1.5f, 2f, .25f, -.1f);
+            // The last wall solid.
+            clip.maskOf[6] = clip.maskOf[7] = -1;
+            var bvh = new TriangleBvh(vertices.ToArray(), triangles.ToArray()) { Clip = clip };
+            var random = new System.Random(546);
+            var kernelRecent = NoBlockers(16);
+            var managedRecent = NoBlockers(16);
+            int blocked = 0, clear = 0;
+            for (int i = 0; i < 3000; i++)
+            {
+                var point = new Vector3((float)random.NextDouble() * 4f - 2f, (float)random.NextDouble() * 4f - 2f, 0f);
+                var eye = new Vector3((float)random.NextDouble() * 4f - 2f, (float)random.NextDouble() * 4f - 2f, random.Next(2) == 0 ? 4.25f : 9f);
+                AssertSameLine(bvh, point, Vector3.forward, eye, false, kernelRecent, managedRecent, "line " + i);
+                var answer = VisibilityRayAcceleration.ManagedSees(bvh, new[] { eye }, new[] { 0 }, null,
+                    new VisibilityRayAcceleration.Query { point = point, normal = Vector3.forward, maxDistance = 1000f, count = 1 });
+                if (answer.eye < 0) blocked++;
+                else clear++;
+            }
+            Assert.Greater(blocked, 0);
+            Assert.Greater(clear, 0);
+        }
+
         [Test]
         public void KernelGivesTheManagedResultsRayForRay()
         {

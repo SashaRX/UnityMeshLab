@@ -320,6 +320,8 @@ namespace SashaRX.UnityMeshLab
             var uvMeshes = donors.Where(d => d.uvs[1] != null && tagged.ContainsKey(d.name))
                 .Select(d => document.Meshes[tagged[d.name].ordinal]).ToHashSet();
             int structural = hasStructure ? FbxStructureWrite.Apply(document, tagged, structure, options, structureLog) : 0;
+            // A mesh a merge removed with its nodes is no longer in the file: its UV1 went with it.
+            uvMeshes.ExceptWith(options.removedMeshes);
             if (structural > 0) document.RefreshMeshes();
             // A collision node put at the root's placement is imported once more before the
             // file is replaced: it must land at the root, its mesh where it was.

@@ -371,6 +371,8 @@ namespace SashaRX.UnityMeshLab
 
         void PrepareModelSelection()
         {
+            // Work going on behind the shown tab was started on the entries about to go: it is dropped first.
+            RefreshToolsBehind();
             // Restore the old model before refreshing entries, retaining the user's display mode.
             RestorePreviewOverrides();
             if (ctx.LodGroup != null) ctx.LodGroup.ForceLOD(-1);
@@ -1784,6 +1786,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (ActiveTool is IUvToolAssetLifecycle lifecycle) lifecycle.AfterAssetWrite();
             else ActiveTool?.OnRefresh();
+            RefreshToolsBehind();
             InvalidateViewportCaches();
             Repaint();
         }
@@ -1796,6 +1799,23 @@ namespace SashaRX.UnityMeshLab
             reapplyPreview = true;
             InvalidateViewportCaches();
             Repaint();
+        }
+
+        /// <summary>
+        /// A tab whose work may go on behind the one shown is told of a change to the model as the shown one is:
+        /// its work was started on meshes that are no longer there, and it is the tab that knows what to drop.
+        /// It is told as the context's refresh begins (whoever asked for it: the hub, or a tab with a LODGroup
+        /// field of its own), while the old meshes are still there, and after an asset write.
+        /// </summary>
+        void RefreshToolsBehind()
+        {
+            if (tools == null) return;
+            foreach (var tool in tools)
+            {
+                if (ReferenceEquals(tool, ActiveTool) || !(tool is IUvToolBackground)) continue;
+                try { tool.OnRefresh(); }
+                catch (Exception ex) { UvtLog.Warn("[Modules] Refresh of " + tool.ToolId + " failed: " + ex.Message); }
+            }
         }
 
         static void CloseTool(IUvTool tool)

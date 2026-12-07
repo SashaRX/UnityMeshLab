@@ -14,7 +14,7 @@ links, problem places and dark probes, and **Next problem ›**.
 
 ## What the calculation needs from a scene
 
-A scene is read by its **Scene Rules** (the button next to Calculate, or
+A scene is read by its **Scene Rules** (the button over the steps, at the right, or
 **Edit → Project Settings → Mesh Lab**). One set of rules serves the whole project:
 
 | Rule | Default | Meaning |

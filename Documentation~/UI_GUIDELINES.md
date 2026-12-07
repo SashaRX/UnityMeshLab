@@ -12,15 +12,15 @@ stays as it is; new interface code is written through the layer from the start.
 | Type | What it gives a tab |
 |------|---------------------|
 | `UiTheme` | Every colour and size: button roles (`UiRole`), states (`UiState`), heights, widths, spacing, the tab colours of the hub's tab bar |
-| `UiActions` | Buttons: `Primary` (30 px, bold, one per screen), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off. `Chip` (a small toggle over a list: a state it shows, a layer of the Scene view), `Segments` (one of several, as joined buttons) |
+| `UiActions` | Buttons: `Primary` (30 px, bold, one per screen), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off. `Chip` (a small toggle over a list: a state it shows, a layer of the Scene view; as wide as its words, or at a width where chips fill a row of a Scene view panel), `Segments` (one of several, as joined buttons) |
 | `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Range` (from–to), `Choice`, `Popup`, `Text`, `Object`, `Layers`, `OptionalTag` / `OptionalLayer` (a tag or a layer behind a box: unticked is any), `Words`, `NumberRow` + `Number`; `Search` (a list's search box) |
 | `UiColumns` | A full-window tab's layout: the settings column and the result pane with a divider the user drags, stacked in a narrow window |
 | `UiSteps` | A tab that works in steps: the steps in a list on the left (each with its state, what it holds now and its action), a divider the user drags, the chosen step beside it; a row of tabs over the step in a narrow window |
 | `UiFlow` | What stands in a pane wider than a column: `Fields` (rows of fields in as many columns as fit), `Toolbars` (two rows of buttons on one line where both fit) |
 | `UiSplit` | A divider between two panes: `Vertical` (left / right), `Horizontal` (above / below); `UiSizes` keeps a pane's size per project |
-| `UiList` | A long list: `Header` (column titles), `Rows` (only the rows in view are drawn), `Row` (one row's scope) |
+| `UiList` | A long list: `Header` (column titles; with the tab's `UiSort`, a title that orders the list is a button marked ↕, ▲ or ▼), `Rows` (only the rows in view are drawn), `Row` (one row's scope) |
 | `UiSection` | Groups: `Draw` (a titled box), `Fold` (the header says what is inside while closed), `Tuning` ("(changed)" and Defaults), `Debug` (only with Show Debug UI on) |
-| `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), words in the state's colour (`Text`, a list's State column), a message that asks for action (`Message`), a few words that explain (`Note`), or the key to a Scene view colour that is no state (`Swatch`, the colour from the tab's palette) |
+| `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), words in the state's colour (`Text`, a list's State column), a message that asks for action (`Message`), a few words that explain (`Note`), the key to a Scene view colour that is no state (`Swatch`, the colour from the tab's palette; `small` in a Scene view panel), or the bar of work in flight with Cancel beside it (`Progress`: a run of the tab's own that is no `UiJob`) |
 | `UiEmptyState` | What a tab shows with nothing to work on: what is missing, how to get it, a button when one click can |
 | `UiJob` | A long operation that never holds the editor: stages `InSlices` (main thread, a few steps a frame), `OnWorker` (a worker thread), `AtOnce` (one main-thread call), progress and Cancel in the strip |
 | `MeshLabTab` (`Editor/Framework/`) | The base of a tab: `IUvTool` with nothing to implement but the identity, the context, `Repaint`, `Later`, the window preferences, `Run(job)` and the busy gate the hub reads |
@@ -153,6 +153,12 @@ tab adds its id there; a test fails until it does.
   running", "The scene changed since this result was calculated: press Calculate".
 - Over a list: chips for the states it shows, with their counts, and the search box
   on the right; a Filter fold whose closed header says what is set.
+- A list with columns is ordered by them (`UiList.Header` with the tab's `UiSort`):
+  every column that holds a value has a button for its title, marked ↕ at rest and
+  ▲ or ▼ while the list is ordered by it. A click orders ascending, a second
+  descending, a third gives the list's own order back; rows equal in the column keep
+  that order. What a list is ordered by is kept with the tab's preferences, under
+  the column's title. A column of buttons has no title and does not order.
 - One primary action per screen, in the same place in every tab.
 - Steps that follow each other show their state (`UiState`) and what the next one is
   (`UiSteps`: ✓ done, ! with places to look at, ↻ made before the scene changed,
@@ -210,7 +216,12 @@ The window never freezes the editor.
   work needs to end well: its data and its watch over what makes the result stale.
   A result that arrives while the tab is away is there when the user comes back, as
   fresh as one seen through. Only the window's end stops work (`OnClosing`), and
-  Cancel.
+  Cancel, and a change of what the work was started on: the hub hands a change of
+  the model (`OnRefresh`) to the tabs at work behind the shown one as well, and a
+  tab drops there what was for the old meshes. It hands it on as the context's
+  refresh begins, whoever asked for the refresh (the hub, or the shown tab through
+  a LODGroup field of its own), so such a tab is told while the old meshes are
+  still there and reads the new entries when it is shown again.
 - A call Unity only allows on the main thread and that cannot be sliced (an asset
   import, an FBX write) is an `AtOnce` stage and says so before it starts: its
   button's tooltip, and the strip while it runs.

@@ -35,6 +35,12 @@ namespace SashaRX.UnityMeshLab
             public TriangleBvh.Node* nodes;
             public int* order, triangles;
             public Vector3* vertices, eyes;
+            // TriangleBvh.Clip as arrays; maskOf null when every triangle is solid.
+            public int* maskOf;
+            public int maskCount;
+            public Vector2* uvs;
+            public TriangleAlphaClip.Mask* masks;
+            public byte* texels;
         }
 
         internal struct Result
@@ -52,11 +58,22 @@ namespace SashaRX.UnityMeshLab
             if (depth > MaxDepth) return VisibilityRayAcceleration.ManagedSees(bvh, eyes, sorted, recent, in query);
             var q = query;
             var result = new Result();
+            var clip = bvh.Clip;
+            // A clip with no holes is left out: the kernel then reads no mask at all.
+            bool clipped = clip != null && clip.maskOf.Length > 0 && clip.masks.Length > 0 && clip.texels.Length > 0;
             fixed (TriangleBvh.Node* nodes = bvh.Nodes)
             fixed (int* order = bvh.TriangleOrder, triangles = bvh.Triangles, sortedEyes = sorted, blockers = recent)
             fixed (Vector3* vertices = bvh.Vertices, eyePoints = eyes)
+            fixed (int* maskOf = clipped ? clip.maskOf : null)
+            fixed (Vector2* uvs = clipped ? clip.uvs : null)
+            fixed (TriangleAlphaClip.Mask* masks = clipped ? clip.masks : null)
+            fixed (byte* texels = clipped ? clip.texels : null)
             {
-                var tree = new Tree { nodes = nodes, order = order, triangles = triangles, vertices = vertices, eyes = eyePoints };
+                var tree = new Tree
+                {
+                    nodes = nodes, order = order, triangles = triangles, vertices = vertices, eyes = eyePoints,
+                    maskOf = maskOf, maskCount = clipped ? clip.maskOf.Length : 0, uvs = uvs, masks = masks, texels = texels,
+                };
                 Kernel.Sees(&tree, depth, &q, sortedEyes, blockers, recent?.Length ?? 0, &result);
             }
             return new VisibilityRayAcceleration.Answer
@@ -121,9 +138,18 @@ namespace SashaRX.UnityMeshLab
                 recent[0] = triangle;
             }
 
-            static bool Crosses(Tree* tree, in TriangleBvh.RayFrame frame, Vector3 origin, int f, float maxT) =>
-                TriangleBvh.Watertight(in frame, origin, tree->vertices[tree->triangles[f * 3]], tree->vertices[tree->triangles[f * 3 + 1]],
-                    tree->vertices[tree->triangles[f * 3 + 2]], maxT, out _, out _);
+            // TriangleBvh.Blocks: the triangle crosses the line, and not where its mask has a hole (TriangleAlphaClip.Hole).
+            static bool Crosses(Tree* tree, in TriangleBvh.RayFrame frame, Vector3 origin, int f, float maxT)
+            {
+                int a = tree->triangles[f * 3], b = tree->triangles[f * 3 + 1], c = tree->triangles[f * 3 + 2];
+                if (!TriangleBvh.Watertight(in frame, origin, tree->vertices[a], tree->vertices[b], tree->vertices[c], maxT, out _, out Vector3 bary))
+                    return false;
+                if (tree->maskOf == null || f >= tree->maskCount) return true;
+                int m = tree->maskOf[f];
+                if (m < 0) return true;
+                var mask = tree->masks[m];
+                return tree->texels[TriangleAlphaClip.Texel(in mask, tree->uvs[a], tree->uvs[b], tree->uvs[c], bary)] >= mask.threshold;
+            }
 
             // TriangleBvh.OccludedBy without recursion: the same nodes in the same order (a node's box tested on entry,
             // the nearer child first), the first crossing triangle or -1.

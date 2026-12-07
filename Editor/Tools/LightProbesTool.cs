@@ -52,6 +52,8 @@ namespace SashaRX.UnityMeshLab
             public float redundancyError = new ProbeLayoutSettings().RedundancyError;
             public bool glassIsolates = new ProbeLayoutSettings().GlassIsolates;
             public bool showInScene = true, showLinks = true, compareReference;
+            // The column the Groups step's list is ordered by; none: as the scene has them.
+            public UiSort groupSort;
             public bool onlyReferenceZones, showSettings, showDraft;
             public string zoneFilter = "";
             // Groups of the room list folded by hand, by their path in the Hierarchy.
@@ -536,80 +538,8 @@ namespace SashaRX.UnityMeshLab
             // The Rooms step counts the ticked rooms before it lists them: both go by one reading of the scene.
             if ((Step)state.step == Step.Calculate && Event.current.type == EventType.Layout)
                 Zones();
-            bool running = run != null;
-            DrawToolbar(running);
-            DrawStatus(running);
-            DrawStepFrame(running);
-        }
-
-        void DrawToolbar(bool running)
-        {
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
-            {
-                GUILayout.FlexibleSpace();
-                EditorGUI.BeginChangeCheck();
-                state.showInScene = GUILayout.Toggle(state.showInScene, new GUIContent("Show in Scene", "Draw the result or the draft in the Scene view. Click a probe there to see why it is where it is."),
-                    EditorStyles.toolbarButton);
-                if (EditorGUI.EndChangeCheck())
-                    SceneView.RepaintAll();
-                if (GUILayout.Button(new GUIContent("Scene Rules", "How this project's scenes are laid out: zone prefix, containers, glass, hand-placed probes, player layer."),
-                        EditorStyles.toolbarButton))
-                    SettingsService.OpenProjectSettings("Project/Mesh Lab");
-            }
-            DrawActions(running);
-        }
-
-        // The two calculations as large buttons; while one runs, its progress bar and Cancel in their place.
-        // A running calculation's bar and Cancel over the steps; the actions themselves are in their steps.
-        void DrawActions(bool running)
-        {
-            if (!running)
-                return;
-            var bar = GUILayoutUtility.GetRect(0f, 30f, GUILayout.ExpandWidth(true));
-            float cancel = 80f;
-            var barRect = new Rect(bar.x + 4f, bar.y + 2f, bar.width - cancel - 12f, bar.height - 4f);
-            EditorGUI.ProgressBar(barRect, run.Progress, RunLine());
-            if (GUI.Button(new Rect(barRect.xMax + 4f, barRect.y, cancel, barRect.height), new GUIContent("Cancel", "Stop the calculation")))
-                run.Cancel();
-        }
-
-        // What the bar of a running calculation says: short, so a narrow tab does not cut it; the stage is on its own line below.
-        string RunLine()
-        {
-            string where = string.IsNullOrEmpty(run.Room) ? "Calculating" : char.ToUpperInvariant(run.Room[0]) + run.Room.Substring(1);
-            int name = where.IndexOf(" (", StringComparison.Ordinal);
-            if (name > 0)
-                where = where.Substring(0, name);
-            return $"{where}: {run.Progress * 100f:0}% of the whole run ({run.Seconds:0} s)";
-        }
-
-        // The last result or error; while a run goes on, the room and the stage it is at (the bar above counts).
-        // Availability can change after Calculate (Take Result, Undo, scene or draft replacement).
-        // The hint also for an empty draft (the warning in the draft panel is for one holding older probes).
-        internal string StatusText
-        {
-            get
-            {
-                if (statusIsError)
-                    return status;
-                if (result != null && sceneChanged)
-                    return status + " The scene changed. Calculate again before taking the result into the draft.";
-                return CanTakeResult && draft.takenResultId != result.Id
-                    ? status + " Take Result applies this calculation to the draft."
-                    : status;
-            }
-        }
-
-        void DrawStatus(bool running)
-        {
-            if (running)
-            {
-                string room = string.IsNullOrEmpty(run.Room) ? "" : run.Room + ": ";
-                string stage = string.IsNullOrEmpty(run.Stage) ? "preparing" : run.Stage;
-                EditorGUILayout.LabelField($"{room}{stage}. The editor is not blocked; Cancel stops it.", EditorStyles.wordWrappedMiniLabel);
-            }
-            else if (!string.IsNullOrEmpty(status))
-                EditorGUILayout.HelpBox(StatusText, statusIsError ? MessageType.Error : MessageType.None);
+            DrawHeader();
+            DrawStepFrame(run != null);
         }
 
         // The objects from the scene root down to each zone, each with its name and identity: its GlobalObjectId, which stays
@@ -683,7 +613,7 @@ namespace SashaRX.UnityMeshLab
             bool repaint = Event.current.type == EventType.Repaint;
             if (state.showLinks && repaint)
             {
-                Handles.color = new Color(1f, .92f, .4f, .35f);
+                Handles.color = ProbePalette.Links;
                 foreach (var (a, b) in result.Edges)
                     Handles.DrawLine(a, b);
             }
@@ -734,14 +664,14 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!ProbeResultSummary.IsProblem(point, threshold))
                     continue;
-                Handles.color = point.inside ? Color.red : new Color(1f, .5f, 0f);
+                Handles.color = point.inside ? ProbePalette.BehindWall : ProbePalette.Outside;
                 Handles.DotHandleCap(0, point.position, Quaternion.identity, HandleUtility.GetHandleSize(point.position) * .05f, EventType.Repaint);
             }
         }
 
         void DrawReference()
         {
-            Handles.color = new Color(1f, 1f, 1f, .8f);
+            Handles.color = ProbePalette.Reference;
             foreach (var point in result.ReferencePoints)
                 Handles.DrawWireDisc(point, Vector3.up, .08f);
             Handles.color = Color.white;
@@ -750,257 +680,6 @@ namespace SashaRX.UnityMeshLab
                 Handles.DrawLine(point + new Vector3(-.1f, 0f, -.1f), point + new Vector3(.1f, 0f, .1f), 2f);
                 Handles.DrawLine(point + new Vector3(-.1f, 0f, .1f), point + new Vector3(.1f, 0f, -.1f), 2f);
             }
-        }
-
-        // ── Debug (Show Debug UI): the run as its author looks at it. A layer of the voxel grid, the openings, every candidate with
-        // the rejected ones, and the run's numbers. Drawn instead of the result; nothing here changes anything. ──
-
-        bool showDebug, debugScene, sliceOnTop, debugRejected = true, debugCandidates = true, debugUsePoints;
-        ProbeSliceLayers sliceShow = ProbeSliceLayers.All;
-        int sliceLayer;
-        bool sliceDirty = true;
-        Texture2D slice;
-        Material sliceMaterial;
-        List<string> debugStats;
-        ProbeRunResult debugStatsOf;
-
-        // Rooms calculated one at a time leave only the last room's space: there is no one grid to show.
-        bool DebugHasSpace => result != null && result.Rooms == null && result.Analysis != null;
-
-        bool DebugInScene => DebugUi.Enabled && debugScene && DebugHasSpace;
-
-        void DrawDebugPanel()
-        {
-            showDebug = EditorGUILayout.Foldout(showDebug, "Debug: the voxel grid, every candidate, the run's numbers", true);
-            if (!showDebug)
-                return;
-            EditorGUI.indentLevel++;
-            if (!DebugHasSpace)
-            {
-                EditorGUILayout.LabelField(result.Outdoor != null ? "An open space is not voxelised: there is no grid to show. The numbers below are of the run."
-                    : "The rooms were calculated one at a time: there is no one voxel grid to show. The numbers below are of the whole run.",
-                    EditorStyles.wordWrappedMiniLabel);
-            }
-            else
-            {
-                var grid = result.Analysis.Grid;
-                EditorGUI.BeginChangeCheck();
-                debugScene = EditorGUILayout.ToggleLeft(new GUIContent("Show in the Scene view instead of the result",
-                    "A horizontal layer of the voxel grid, the openings between rooms, the places not enclosed and every candidate."), debugScene);
-                using (new EditorGUI.DisabledScope(!debugScene))
-                {
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        sliceLayer = EditorGUILayout.IntSlider(new GUIContent("Layer", "The height of the slice, in cells from the bottom of the grid"), sliceLayer, 0, grid.SizeY - 1);
-                        GUILayout.Label($"y {ProbeDebugView.LayerHeight(grid, sliceLayer):0.00} m", EditorStyles.miniLabel, GUILayout.Width(64));
-                    }
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        GUILayout.Space(EditorGUI.indentLevel * 15f);
-                        SliceToggle(ProbeSliceLayers.Geometry, "Geometry", EditorStyles.miniButtonLeft);
-                        SliceToggle(ProbeSliceLayers.Free, "Free", EditorStyles.miniButtonMid);
-                        SliceToggle(ProbeSliceLayers.Reachable, "Player", EditorStyles.miniButtonMid);
-                        SliceToggle(ProbeSliceLayers.Leaks, "Not enclosed", EditorStyles.miniButtonMid);
-                        SliceToggle(ProbeSliceLayers.Portals, "Openings", EditorStyles.miniButtonRight);
-                    }
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        GUILayout.Space(EditorGUI.indentLevel * 15f);
-                        debugCandidates = GUILayout.Toggle(debugCandidates, "Candidates", EditorStyles.miniButtonLeft);
-                        debugRejected = GUILayout.Toggle(debugRejected, new GUIContent("Rejected", "Small red spheres: candidates a check turned down; click one to read why"),
-                            EditorStyles.miniButtonMid);
-                        debugUsePoints = GUILayout.Toggle(debugUsePoints, new GUIContent("Problem places", "Outside the probes (orange) and with light from behind a wall (red)"),
-                            EditorStyles.miniButtonMid);
-                        sliceOnTop = GUILayout.Toggle(sliceOnTop, new GUIContent("On top", "Draw the slice over the scene's geometry"), EditorStyles.miniButtonRight);
-                    }
-                }
-                if (EditorGUI.EndChangeCheck())
-                {
-                    // The Scene view shows the draft or the debug view; an empty draft is shown while it is edited.
-                    if (debugScene)
-                    {
-                        state.showDraft = false;
-                        editDraft = false;
-                    }
-                    sliceDirty = true;
-                    SceneView.RepaintAll();
-                }
-                if (debugScene)
-                    DrawSliceLegend();
-            }
-
-            if (debugStats == null || debugStatsOf != result)
-            {
-                debugStats = ProbeDebugView.Stats(result);
-                debugStatsOf = result;
-            }
-            foreach (string line in debugStats)
-                EditorGUILayout.LabelField(line, EditorStyles.wordWrappedMiniLabel);
-            if (DebugHasSpace)
-            {
-                foreach (var leak in result.Analysis.Leaks.Take(12))
-                    StepRow("debug/leak/" + leak.bounds.center, $"Not enclosed, {leak.zone}: {leak.cells:N0} cells, "
-                        + $"{leak.bounds.size.x:0.00}×{leak.bounds.size.y:0.00}×{leak.bounds.size.z:0.00} m", new[] { leak.bounds.center });
-            }
-            if (selected >= 0 && selected < result.Candidates.Count)
-                EditorGUILayout.HelpBox(ProbeDebugView.Describe(result.Candidates[selected], selected), MessageType.None);
-            EditorGUI.indentLevel--;
-        }
-
-        void SliceToggle(ProbeSliceLayers layer, string label, GUIStyle style)
-        {
-            bool on = GUILayout.Toggle((sliceShow & layer) != 0, label, style);
-            sliceShow = on ? sliceShow | layer : sliceShow & ~layer;
-        }
-
-        static void DrawSliceLegend()
-        {
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                GUILayout.Space(EditorGUI.indentLevel * 15f);
-                foreach (var (name, color) in ProbeDebugView.Legend)
-                {
-                    var rect = GUILayoutUtility.GetRect(10f, 10f, GUILayout.Width(10f), GUILayout.Height(EditorGUIUtility.singleLineHeight));
-                    EditorGUI.DrawRect(new Rect(rect.x, rect.y + 4f, 10f, 10f), new Color32(color.r, color.g, color.b, 255));
-                    GUILayout.Label(name, EditorStyles.miniLabel, GUILayout.ExpandWidth(false));
-                }
-                GUILayout.FlexibleSpace();
-            }
-        }
-
-        void ReleaseDebug()
-        {
-            if (slice != null)
-                UnityEngine.Object.DestroyImmediate(slice);
-            if (sliceMaterial != null)
-                UnityEngine.Object.DestroyImmediate(sliceMaterial);
-            slice = null;
-            sliceMaterial = null;
-            sliceDirty = true;
-        }
-
-        void DrawDebugScene(SceneView sv)
-        {
-            var space = result.Analysis;
-            var grid = space.Grid;
-            if (Event.current.type == EventType.Repaint)
-            {
-                DrawSlice(space);
-                Handles.color = new Color(1f, 1f, 1f, .5f);
-                var size = new Vector3(grid.SizeX, grid.SizeY, grid.SizeZ) * grid.CellSize;
-                using (new Handles.DrawingScope(Matrix4x4.Rotate(grid.Rotation)))
-                    Handles.DrawWireCube(grid.Origin + size * .5f, size);
-                if ((sliceShow & ProbeSliceLayers.Leaks) != 0)
-                {
-                    Handles.color = Color.red;
-                    foreach (var leak in space.Leaks)
-                        Handles.DrawWireCube(leak.bounds.center, leak.bounds.size + Vector3.one * grid.CellSize);
-                }
-                if ((sliceShow & ProbeSliceLayers.Portals) != 0)
-                {
-                    Handles.color = Color.yellow;
-                    foreach (var portal in space.Portals)
-                    {
-                        using (new Handles.DrawingScope(Matrix4x4.Rotate(grid.Rotation)))
-                            Handles.DrawWireCube(portal.localBounds.center, portal.localBounds.size);
-                        Handles.Label(portal.bounds.center, $"{space.Zones[portal.zoneA].name}\n↔ {space.Zones[portal.zoneB].name}", EditorStyles.helpBox);
-                    }
-                }
-                if (state.compareReference)
-                    DrawReference();
-                if (debugUsePoints)
-                    DrawProblemPoints(result.Layout);
-            }
-            if (debugCandidates)
-                DrawDebugCandidates(sv);
-        }
-
-        // The layer as a textured quad in the grid's own axes, turned into the world.
-        void DrawSlice(ProbeSpaceAnalysis space)
-        {
-            var grid = space.Grid;
-            if (slice == null || slice.width != grid.SizeX || slice.height != grid.SizeZ)
-            {
-                if (slice != null)
-                    UnityEngine.Object.DestroyImmediate(slice);
-                slice = new Texture2D(grid.SizeX, grid.SizeZ, TextureFormat.RGBA32, false)
-                    { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
-                sliceDirty = true;
-            }
-            if (sliceDirty)
-            {
-                slice.SetPixels32(ProbeDebugView.Slice(space, sliceLayer, sliceShow));
-                slice.Apply(false);
-                sliceDirty = false;
-            }
-            if (sliceMaterial == null)
-            {
-                var shader = Shader.Find("UI/Default");
-                if (shader == null)
-                    return;
-                sliceMaterial = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
-            }
-            sliceMaterial.mainTexture = slice;
-            sliceMaterial.SetInt("unity_GUIZTestMode", (int)(sliceOnTop ? UnityEngine.Rendering.CompareFunction.Always : UnityEngine.Rendering.CompareFunction.LessEqual));
-            sliceMaterial.SetPass(0);
-            float y = ProbeDebugView.LayerHeight(grid, sliceLayer);
-            float x0 = grid.Origin.x, z0 = grid.Origin.z, x1 = x0 + grid.SizeX * grid.CellSize, z1 = z0 + grid.SizeZ * grid.CellSize;
-            GL.PushMatrix();
-            GL.Begin(GL.QUADS);
-            GL.Color(Color.white);
-            GL.TexCoord2(0f, 0f); GL.Vertex(grid.Rotation * new Vector3(x0, y, z0));
-            GL.TexCoord2(1f, 0f); GL.Vertex(grid.Rotation * new Vector3(x1, y, z0));
-            GL.TexCoord2(1f, 1f); GL.Vertex(grid.Rotation * new Vector3(x1, y, z1));
-            GL.TexCoord2(0f, 1f); GL.Vertex(grid.Rotation * new Vector3(x0, y, z1));
-            GL.End();
-            GL.PopMatrix();
-        }
-
-        // Every candidate: accepted by what it is for, the neighbours' context ones grey, rejected ones small and red; a line to
-        // where a moved one was found and a dotted one between the two of a pair.
-        void DrawDebugCandidates(SceneView sv)
-        {
-            var candidates = result.Candidates;
-            bool repaint = Event.current.type == EventType.Repaint;
-            for (int i = 0; i < candidates.Count; i++)
-            {
-                var candidate = candidates[i];
-                bool rejected = candidate.status == ProbeCandidateStatus.Rejected;
-                if (rejected && !debugRejected)
-                    continue;
-                float size = HandleUtility.GetHandleSize(candidate.position) * (candidate.status == ProbeCandidateStatus.Accepted ? .12f : .07f);
-                Handles.color = rejected ? new Color(1f, .2f, .2f, .7f)
-                    : candidate.status == ProbeCandidateStatus.Context ? new Color(.6f, .6f, .6f, .8f)
-                    : ProbeDebugView.PurposeColor(candidate.purpose);
-                if (Handles.Button(candidate.position, Quaternion.identity, size, size, Handles.SphereHandleCap))
-                {
-                    selected = i;
-                    RequestRepaint?.Invoke();
-                }
-                if (!repaint)
-                    continue;
-                if (candidate.status == ProbeCandidateStatus.Ambiguous)
-                {
-                    Handles.color = Color.magenta;
-                    Handles.DrawWireDisc(candidate.position, sv.camera.transform.forward, size * 1.3f, 2f);
-                }
-                if (candidate.pair > i && candidate.pair < candidates.Count && !rejected && candidates[candidate.pair].status != ProbeCandidateStatus.Rejected)
-                {
-                    Handles.color = new Color(.3f, 1f, .3f, .6f);
-                    Handles.DrawDottedLine(candidate.position, candidates[candidate.pair].position, 3f);
-                }
-                if ((candidate.position - candidate.found).sqrMagnitude > 1e-6f)
-                {
-                    Handles.color = new Color(1f, 1f, 1f, .5f);
-                    Handles.DrawLine(candidate.found, candidate.position);
-                }
-            }
-            if (!repaint || selected < 0 || selected >= candidates.Count)
-                return;
-            var chosen = candidates[selected];
-            Handles.color = Color.white;
-            Handles.DrawWireDisc(chosen.position, Vector3.up, .15f, 2f);
-            Handles.Label(chosen.position + Vector3.up * .2f, $"#{selected} {chosen.purpose}\n{chosen.check}", EditorStyles.helpBox);
         }
 
         // ── The draft: the probes of a result taken into a ProbeDraft, edited in the Scene view and written to a LightProbeGroup.
@@ -1613,7 +1292,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (state.showLinks)
                 {
-                    Handles.color = new Color(1f, .92f, .4f, .35f);
+                    Handles.color = ProbePalette.Links;
                     foreach (var (a, b) in draftReport.Edges)
                         Handles.DrawLine(a, b);
                 }

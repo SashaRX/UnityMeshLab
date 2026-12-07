@@ -14,11 +14,13 @@ using UnityEditor;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("vertex_color_baking", MeshLabLibraries.Baking, MeshLabLibraries.Assets)]
-    public class VertexColorBakingTool : IUvTool, IUvToolAssetLifecycle, IUvTool3D, IUvToolUvContent, IUvToolFbxExport
+    public class VertexColorBakingTool : IUvTool, IUvToolAssetLifecycle, IUvTool3D, IUvToolUvContent, IUvToolFbxExport, IUvToolBackground
     {
         UvToolContext ctx;
         UvCanvasView canvas;
         Action requestRepaint;
+        // The tab is the one shown. A bake goes on while it is not; the preview on the model is drawn only while it is.
+        bool shown;
 
         public string ToolName  => "Vertex Color Baking";
         public string ToolId    => "vertex_color_baking";
@@ -171,21 +173,61 @@ namespace SashaRX.UnityMeshLab
         {
             this.ctx = ctx;
             this.canvas = canvas;
+            shown = true;
             textureAo.Activate(() => requestRepaint?.Invoke());
             EditorApplication.hierarchyChanged += OnEditorHierarchyChanged;
+            // The hierarchy was not watched while another tab was shown, and a bake that ended meanwhile has its result waiting.
+            hierarchyEntriesBuilt = false;
+            if (!BakeInFlight) ActivatePreview();
         }
 
         public void BeforeAssetWrite() => RestorePreview();
         public void AfterAssetWrite() => OnRefresh();
 
+        /// <summary>
+        /// The tab is left. What showing it needs is given back: the preview on the model, the hierarchy watch.
+        /// A bake in flight goes on behind the tab shown, and its result is there on return; without one the
+        /// tab is cleared as before.
+        /// </summary>
         public void OnDeactivate()
         {
+            shown = false;
             textureAo.Deactivate();
             EditorApplication.hierarchyChanged -= OnEditorHierarchyChanged;
-            CancelGpuJob();
             RestorePreview();
             if (previewMaterial != null) UnityEngine.Object.DestroyImmediate(previewMaterial);
             previewMaterial = null;
+            if (BakeInFlight) return;
+            Forget();
+        }
+
+        // ── Work behind another tab ──
+
+        bool BakeInFlight => activeGpuJob != null || pendingLodBatches != null;
+
+        bool IUvToolBackground.Working => BakeInFlight || textureAo.IsRunning;
+
+        float IUvToolBackground.WorkProgress => BakeProgress(pendingLodBatches?.Count ?? 0, pendingLodBatchIndex,
+            activeGpuJob != null ? activeGpuJob.Progress : 0f);
+
+        /// <summary>
+        /// How far a bake of <paramref name="batches"/> LODs is, the <paramref name="done"/> finished ones and
+        /// the part of the one in flight; below 0 when there is no bake to measure (the texture bake has no measure).
+        /// </summary>
+        internal static float BakeProgress(int batches, int done, float current) =>
+            batches <= 0 ? -1f : Mathf.Clamp01((Mathf.Clamp(done, 0, batches) + Mathf.Clamp01(current)) / batches);
+
+        void IUvToolBackground.OnWindowClosing()
+        {
+            shown = false;
+            textureAo.Clear();
+            RestorePreview();
+            Forget();
+        }
+
+        void Forget()
+        {
+            CancelGpuJob();
             ClearResults();
             hierarchyEntries.Clear();
             hierarchyRoot = null;
@@ -2006,7 +2048,8 @@ namespace SashaRX.UnityMeshLab
                 $"(targets={lastTargetMeshCount}, nearby={lastRenderableOccluderCount}, collision={lastColliderOccluderCount}" +
                 (lastUsedSidecarCollisionFallback ? ", sidecar collision fallback)." : ")."));
 
-            ActivatePreview();
+            // Behind another tab the result waits: the model is repainted with it when the tab is shown again.
+            if (shown) ActivatePreview();
             requestRepaint?.Invoke();
         }
 

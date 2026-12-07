@@ -22,7 +22,9 @@ namespace SashaRX.UnityMeshLab
         const int SceneBoxLimit = 4000;
         // The list's columns: the state in words, the share seen, the triangles, the row's two buttons.
         // Narrow enough for a row to fit the pane beside the settings in an 800 px window.
-        const float StateColumn = 104f, ShareColumn = 40f, CountColumn = 52f, RowActionsColumn = 2f * UiTheme.RowButtonWidth + 8f;
+        const float StateColumn = 104f, ShareColumn = 48f, CountColumn = 52f, RowActionsColumn = 2f * UiTheme.RowButtonWidth + 8f;
+        // The list's columns by their titles: what the list is ordered by is kept under them.
+        const string StateTitle = "State", ObjectTitle = "Object", SeenTitle = "Seen", TrisTitle = "Tris";
 
         [Serializable]
         sealed class State
@@ -35,6 +37,8 @@ namespace SashaRX.UnityMeshLab
             // The places that saw the selected object, marked in the Scene view.
             public bool showSeenFrom = true;
             public string filter = "";
+            // The column the list is ordered by; none: the hidden first, then by the share seen.
+            public UiSort sort;
             // How the listed objects are painted in the Scene view: off, their own colour over their meshes, or through walls
             // (the default: a never-seen object is behind a wall or under a floor, so a fill that walls hide shows nothing).
             public PaintMode paint = PaintMode.XRay;
@@ -438,8 +442,8 @@ namespace SashaRX.UnityMeshLab
         const string CalculateTooltip = "Reads the open scenes, then judges every object on a worker: the editor stays usable while it runs.";
         static readonly GUIContent AboutLabel = new GUIContent("Finds the objects the player never sees.  (?)",
             "Eyes stand over the places the player walks (the NavMesh), and each object (a LODGroup or a renderer) is seen when a straight " +
-            "line from a point on its surface reaches an eye. Glass, transparent and cutout materials and open doors do not block the view " +
-            "by default, so a mistake leans to \"visible\". Nothing changes in the scene until you turn renderers off in the result (with Undo).");
+            "line from a point on its surface reaches an eye. Glass, transparent materials and open doors do not block the view, and cutout " +
+            "ones (foliage, fences) let it through their holes, so a mistake leans to \"visible\". Nothing changes in the scene until you turn renderers off in the result (with Undo).");
         Vector2 settingsScroll;
 
         public void OnDrawWindowContent() => UiColumns.Draw("Visibility.Columns", ref settingsScroll, DrawSettingsColumn, DrawResultPane);
@@ -557,7 +561,7 @@ namespace SashaRX.UnityMeshLab
         static string BlockersSummary(VisibilitySettings s)
         {
             var on = new List<string>();
-            if (s.cutoutOccludes) on.Add("cutout blocks");
+            if (s.cutoutOccludes) on.Add("cutout blocks but its holes");
             if (s.terrainOccludes) on.Add("terrain blocks");
             if (s.glassClear) on.Add("glass clear");
             if (s.doorsOpen) on.Add("doors open");
@@ -567,7 +571,10 @@ namespace SashaRX.UnityMeshLab
         static void DrawBlockers(VisibilitySettings s)
         {
             s.cutoutOccludes = UiFields.Check("Cutout blocks the view",
-                "Alpha-cutout materials (foliage, fences) block lines of sight. Transparent ones never do.", s.cutoutOccludes);
+                "Alpha-cutout materials (foliage, fences, grates) block lines of sight except through their holes: where the alpha of " +
+                "their texture (the shader's main texture) times their colour's is under their cutoff, as the GPU clips them. A material " +
+                "is cutout in the alpha-test queue, or with alpha clipping turned on (_AlphaClip, _ALPHATEST_ON, a TransparentCutout " +
+                "tag) whatever its queue, so a custom shader is read too. Off: they never block. Transparent ones never do.", s.cutoutOccludes);
             s.terrainOccludes = UiFields.Check("Terrain blocks the view", "The terrains' heightmaps, at most 512 quads a side.", s.terrainOccludes);
             s.glassClear = UiFields.Check("Glass does not block",
                 "Windows: a material that is glass by Project Settings ▸ Mesh Lab ▸ Light Probes: Scene (glass words, transparent queue), " +
@@ -617,14 +624,8 @@ namespace SashaRX.UnityMeshLab
             {
                 if (UiActions.Primary("Calculate", CalculateTooltip, JobBlockedBy)) Later(Start);
             }
-            else
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    var rect = GUILayoutUtility.GetRect(UiTheme.NumberWidth, UiTheme.ActionHeight, GUILayout.ExpandWidth(true));
-                    DrawProgress(rect);
-                    if (UiActions.Button("Cancel", "Stops the run. A result shown before it stays.", UiRole.Neutral, null, GUILayout.Width(UiTheme.NumberWidth)))
-                        Cancel();
-                }
+            else if (UiStatus.Progress(RunFraction, RunWords, "Stops the run. A result shown before it stays."))
+                Cancel();
             UiStatus.Message(statusIsError ? UiState.Error : UiState.Ok, status);
             if (Running) return;
             if (resultScene != null)
@@ -635,16 +636,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The run's bar: the read's phase from the job's progress, then the calculation's own counts.
-        void DrawProgress(Rect rect)
-        {
-            if (task != null)
-            {
-                EditorGUI.ProgressBar(rect, progress.Fraction, $"{progress.stage}  {progress.done}/{progress.total}  {progress.rays:N0} rays");
-                return;
-            }
-            var read = UvProgress.Current;
-            EditorGUI.ProgressBar(rect, Mathf.Clamp01(read.fraction), read.phase ?? "");
-        }
+        float RunFraction => task != null ? progress.Fraction : UvProgress.Current.fraction;
+
+        string RunWords => task != null
+            ? $"{progress.stage}  {progress.done}/{progress.total}  {progress.rays:N0} rays"
+            : UvProgress.Current.phase;
 
         // Top to bottom: which states and names are listed, the filter, what the Scene view shows, what to do with the
         // listed objects, the list, whom the selected object was seen by. Every row fits the pane beside the settings
@@ -785,15 +781,37 @@ namespace SashaRX.UnityMeshLab
                 if (filter.Length > 0 && r.target.path.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
                 listed.Add(r);
             }
-            // The hidden first, then by the share seen, the largest objects first within.
-            listed.Sort((a, b) =>
-            {
-                int c = a.state.CompareTo(b.state);
-                if (c != 0) return c;
-                c = a.Share.CompareTo(b.Share);
-                return c != 0 ? c : b.target.triangleCount.CompareTo(a.target.triangleCount);
-            });
+            UiSort sort = state.sort;
+            listed.Sort((a, b) => Compare(a, b, sort));
             listedSet.UnionWith(listed);
+        }
+
+        // The list's own order: the hidden first, then by the share seen, the largest objects first within.
+        static int OwnOrder(VisibilityResult a, VisibilityResult b)
+        {
+            int c = a.state.CompareTo(b.state);
+            if (c != 0) return c;
+            c = a.Share.CompareTo(b.Share);
+            return c != 0 ? c : b.target.triangleCount.CompareTo(a.target.triangleCount);
+        }
+
+        static int ByColumn(VisibilityResult a, VisibilityResult b, string column)
+        {
+            switch (column)
+            {
+                case StateTitle: return a.state.CompareTo(b.state);
+                case ObjectTitle: return string.Compare(a.target.name, b.target.name, StringComparison.OrdinalIgnoreCase);
+                case SeenTitle: return a.Share.CompareTo(b.Share);
+                case TrisTitle: return a.target.triangleCount.CompareTo(b.target.triangleCount);
+                default: return 0;
+            }
+        }
+
+        /// <summary>Two rows of the list by the column the user ordered it by; rows equal in it, and a list not ordered, by the list's own order.</summary>
+        internal static int Compare(VisibilityResult a, VisibilityResult b, UiSort sort)
+        {
+            int c = sort.Active ? sort.Order(ByColumn(a, b, sort.by)) : 0;
+            return c != 0 ? c : OwnOrder(a, b);
         }
 
         bool Shown(VisibilityState which)
@@ -809,7 +827,13 @@ namespace SashaRX.UnityMeshLab
         // Only the rows in view are drawn: a level lists thousands.
         void DrawList()
         {
-            UiList.Header(("State", StateColumn), ("Object", 0f), ("Seen", ShareColumn), ("Tris", CountColumn), (null, RowActionsColumn));
+            if (UiList.Header(ref state.sort, (StateTitle, StateColumn, true), (ObjectTitle, 0f, true), (SeenTitle, ShareColumn, true), (TrisTitle, CountColumn, true),
+                    (null, RowActionsColumn, false)))
+            {
+                listDirty = true;
+                SaveWindowPreferences();
+                Repaint();
+            }
             UiList.Rows(ref scroll, ref listViewHeight, listed, DrawRow);
         }
 
