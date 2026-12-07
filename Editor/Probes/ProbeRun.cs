@@ -199,7 +199,10 @@ namespace SashaRX.UnityMeshLab
         // Written by the worker too (stage names), read by the GUI.
         private volatile string _stage;
 
-        public ProbeRun(Scene scene, ProbeSceneRules rules, ProbeRunSettings settings, IEnumerable<string> zones, ProbeLayout.Tetrahedralizer tetrahedralize)
+        // boxRooms: rooms given by a box instead of an object of the scene (ProbeRoomFinder's, by their names): the geometry under
+        // no room is filed under the box it stands in (ProbeGeometrySnapshot.AssignAreas). They can be among zones.
+        public ProbeRun(Scene scene, ProbeSceneRules rules, ProbeRunSettings settings, IEnumerable<string> zones, ProbeLayout.Tetrahedralizer tetrahedralize,
+            IReadOnlyDictionary<string, Bounds> boxRooms = null)
         {
             _scene = scene;
             // Rooms by their keys: two buildings may each hold a room of one name.
@@ -207,6 +210,21 @@ namespace SashaRX.UnityMeshLab
             _settings = settings.Copy();
             _zones = zones.ToArray();
             _tetrahedralize = tetrahedralize;
+            _boxRooms = boxRooms != null ? new Dictionary<string, Bounds>(boxRooms) : null;
+        }
+
+        private readonly Dictionary<string, Bounds> _boxRooms;
+
+        // The rooms of the scene by their keys with their boxes, the rooms given by a box among them (a scene's room of the
+        // name first).
+        private Dictionary<string, Bounds> SceneZones()
+        {
+            var zones = ProbeSceneCapture.Zones(_scene, _rules);
+            if (_boxRooms != null)
+                foreach (var pair in _boxRooms)
+                    if (!zones.ContainsKey(pair.Key))
+                        zones.Add(pair.Key, pair.Value);
+            return zones;
         }
 
         // The open space of a scene instead of its rooms. within: the objects whose colliders make the region; none or null:
@@ -451,7 +469,7 @@ namespace SashaRX.UnityMeshLab
                     yield return step;
                 yield break;
             }
-            var zones = ProbeSceneCapture.Zones(_scene, _rules);
+            var zones = SceneZones();
             if (_zones.Length > 1 && !FitTogether(zones, _zones, _settings))
             {
                 foreach (string step in RoomByRoom())
@@ -485,7 +503,7 @@ namespace SashaRX.UnityMeshLab
             var centres = ProbeMovingCentres.Find(_scene, _rules, _settings.MinSpacing);
             if (centres.Count == 0)
                 return;
-            var zones = ProbeSceneCapture.Zones(_scene, _rules);
+            var zones = SceneZones();
             int added = 0;
             foreach (var centre in centres)
             {
@@ -927,7 +945,8 @@ namespace SashaRX.UnityMeshLab
 
         private Captured Capture(IReadOnlyList<string> names)
         {
-            var zones = ProbeSceneCapture.Zones(_scene, _rules);
+            var sceneZones = ProbeSceneCapture.Zones(_scene, _rules);
+            var zones = SceneZones();
             var region = new Bounds();
             bool started = false;
             foreach (string name in names)
@@ -941,9 +960,13 @@ namespace SashaRX.UnityMeshLab
             if (!started)
                 throw new InvalidOperationException("No zone is selected.");
             region.Expand(_settings.Margin * 2f);
+            var snapshot = ProbeSceneCapture.Capture(_scene, region, _rules, _settings.ProxyMaxSize);
+            if (_boxRooms != null)
+                snapshot.AssignAreas(_boxRooms.Where(pair => region.Intersects(pair.Value) && !sceneZones.ContainsKey(pair.Key))
+                    .Select(pair => (pair.Key, pair.Value)).ToList());
             return new Captured
             {
-                Snapshot = ProbeSceneCapture.Capture(_scene, region, _rules, _settings.ProxyMaxSize),
+                Snapshot = snapshot,
                 Colliders = ProbeColliderCapture.Capture(_scene, region, _rules),
                 Region = region,
                 Selected = new HashSet<string>(names),
