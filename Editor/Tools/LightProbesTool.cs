@@ -363,7 +363,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Rooms given by their boxes, not by the scene's objects (the rooms found in the geometry), all of them.
-        void StartBoxRoomsRun(Dictionary<string, Bounds> boxes)
+        void StartBoxRoomsRun(Dictionary<string, Bounds> boxes, ProbeSceneRules rules = null)
         {
             if (!IsActive || run != null || boxes.Count == 0)
                 return;
@@ -383,7 +383,7 @@ namespace SashaRX.UnityMeshLab
             runSettings = state.RunSettings();
             runRoomBoxes = names.Select(name => (name, boxes[name])).ToList();
             runIsOutdoor = false;
-            run = new ProbeRun(scene, Rules, runSettings, names, Lightmapping.Tetrahedralize, boxes);
+            run = new ProbeRun(scene, rules ?? Rules, runSettings, names, Lightmapping.Tetrahedralize, boxes);
             Updates(Tick, true);
         }
 
@@ -428,6 +428,31 @@ namespace SashaRX.UnityMeshLab
             var openings = draft != null ? draft.probes.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position) : null;
             runIsOutdoor = true;
             run = ProbeRun.Outdoor(scene, rules, outdoor, within, Lightmapping.Tetrahedralize, rooms, street >= 0, openings);
+            Updates(Tick, true);
+        }
+
+        // The whole scene's open space read with no rooms named (ProbeSceneRules.WithoutRooms): no zone prefix, area, street or
+        // selection limits it, so the rooms found in it are every room the geometry holds.
+        void StartClassifyRun()
+        {
+            if (!IsActive || run != null)
+                return;
+            string blocked = ProbeRun.Blocked();
+            if (blocked != null)
+            {
+                SetStatus(blocked, true);
+                return;
+            }
+            RefreshBeforeRun();
+            var scene = SceneManager.GetActiveScene();
+            SetResult(null);
+            SetStatus("", false);
+            runScene = scene;
+            sceneChanged = false;
+            runSettings = null;
+            runRoomBoxes = null;
+            runIsOutdoor = true;
+            run = ProbeRun.Outdoor(scene, ProjectRules.WithoutRooms(), state.OutdoorSettings(), Enumerable.Empty<Transform>(), Lightmapping.Tetrahedralize);
             Updates(Tick, true);
         }
 

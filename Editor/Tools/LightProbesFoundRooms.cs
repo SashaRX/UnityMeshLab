@@ -26,9 +26,9 @@ namespace SashaRX.UnityMeshLab
 
         List<ProbeFoundRoom> FoundRooms => foundRoomsOf == result ? foundRooms : null;
 
-        const string FindAutomaticallyHelp = "Classify the scene with no zone prefix and no areas: the open space is calculated first when there is no "
-            + "result of it (it finds where the player walks, what has a ceiling and walls), then its places are split into rooms at thin walls, "
-            + "doorways and storeys. Save as Rooms Area keeps them in the list above";
+        const string FindAutomaticallyHelp = "Classify the whole scene with no zone prefix and no areas: its open space is read first, with no room "
+            + "named (where the player walks, what has a ceiling and walls), then its places are split into rooms at thin walls, doorways and "
+            + "storeys. The tab's areas, streets and scope do not limit it. Save as Rooms Area keeps them in the list above";
         const string SaveFoundHelp = "Keep the found rooms as one Rooms area, a box per room: the open space puts no probe in them. Saved again, the "
             + "area of that name is replaced";
         const string FoundAreaName = "Found rooms";
@@ -96,19 +96,27 @@ namespace SashaRX.UnityMeshLab
         {
             foundRooms = null;
             foundRoomsOf = null;
+            classifiedResult = null;
         }
 
         static string FoundRoomName(int index) => $"Found room {index + 1}";
 
+        // The result whose open space was read with no rooms named: its found rooms are calculated by the same rules.
+        ProbeRunResult classifiedResult;
+
+        bool FoundRoomsClassified => result != null && classifiedResult == result;
+
+        // A run of its own over the whole scene with no rooms named, whatever areas, streets or scope the tab holds (an Open
+        // Space result of the tab's own scope leaves out the rooms it names); its rooms found as soon as it ends.
         void FindRoomsAutomatically()
         {
-            if (result?.Outdoor?.Surface != null)
+            if (FoundRoomsClassified && result?.Outdoor?.Surface != null)
             {
                 FindRooms();
                 return;
             }
             findRoomsWhenDone = true;
-            StartOutdoorRun();
+            StartClassifyRun();
             if (run == null)
                 findRoomsWhenDone = false;
         }
@@ -122,6 +130,7 @@ namespace SashaRX.UnityMeshLab
             findRoomsWhenDone = false;
             if (result?.Outdoor?.Surface == null)
                 return;
+            classifiedResult = result;
             state.step = (int)Step.Areas;
             Later(FindRooms);
         }
@@ -189,7 +198,8 @@ namespace SashaRX.UnityMeshLab
             var boxes = new Dictionary<string, Bounds>();
             for (int i = 0; i < rooms.Count; i++)
                 boxes[FoundRoomName(i)] = rooms[i].Box;
-            StartBoxRoomsRun(boxes);
+            // Rooms found with no rooms named are calculated the same way: the scene's named rooms do not keep their geometry.
+            StartBoxRoomsRun(boxes, FoundRoomsClassified ? ProjectRules.WithoutRooms() : null);
         }
 
         void DrawFoundRoomsScene()
