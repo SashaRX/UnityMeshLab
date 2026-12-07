@@ -120,6 +120,7 @@ namespace SashaRX.UnityMeshLab
         void OnEnable()
         {
             wantsMouseMove = true;
+            EditorApplication.update += AnimateTabs;
             windowDebugTag = BuildWindowDebugTag();
             // Keep the actual dock/window title stable and aligned with the
             // EditorWindow type name. Unity can log "Invalid editor window"
@@ -189,6 +190,7 @@ namespace SashaRX.UnityMeshLab
 
         void OnDisable()
         {
+            EditorApplication.update -= AnimateTabs;
             OnLostFocus();
             // Cleanup order matters:
             // 1. Deactivate active tool (lets it restore its own preview state)
@@ -716,12 +718,36 @@ namespace SashaRX.UnityMeshLab
                 SwitchTool(index);
             GUI.backgroundColor = bg;
             if (selected) EditorGUI.DrawRect(new Rect(rect.x + 1, rect.yMax - 2, rect.width - 2, 2), accent);
-            if (!working || Event.current.type != EventType.Repaint) return;
-            var track = HubTabBar.ProgressTrack(rect);
-            EditorGUI.DrawRect(HubTabBar.ProgressWash(rect, fraction), UiTheme.TabProgressWash);
+            if (working && Event.current.type == EventType.Repaint) DrawTabProgress(rect, fraction);
+        }
+
+        // The done part of the button tinted over the bar; the tint pulses and a glint runs along the bar, so the
+        // work is seen to be alive from any tab, also while its percentage stands still (AnimateTabs repaints the row).
+        static void DrawTabProgress(Rect tab, float fraction)
+        {
+            double time = EditorApplication.timeSinceStartup;
+            var track = HubTabBar.ProgressTrack(tab);
+            EditorGUI.DrawRect(HubTabBar.ProgressWash(tab, fraction), UiTheme.TabProgressWash(HubTabBar.Pulse(time)));
             EditorGUI.DrawRect(track, fraction < 0f ? UiTheme.TabProgressUnknown : UiTheme.TabProgressTrack);
             if (fraction >= 0f) EditorGUI.DrawRect(HubTabBar.ProgressFill(track, fraction), UiTheme.TabProgress);
+            EditorGUI.DrawRect(HubTabBar.ProgressGlint(track, time), UiTheme.TabProgressGlint);
         }
+
+        // While a tab is at work the row is repainted a few times a second for its pulse; with none at work, never.
+        void AnimateTabs()
+        {
+            double now = EditorApplication.timeSinceStartup;
+            if (tools == null || !HubTabBar.AnimationDue(now, lastTabAnimation)) return;
+            foreach (var tool in tools)
+            {
+                if (!(tool is IUvToolBackground background) || !background.Working) continue;
+                lastTabAnimation = now;
+                Repaint();
+                return;
+            }
+        }
+
+        double lastTabAnimation;
 
         static float TabWidth(IUvTool tool) => Mathf.Max(80, EditorStyles.toolbarButton.CalcSize(new GUIContent(tool.ToolName)).x);
 
