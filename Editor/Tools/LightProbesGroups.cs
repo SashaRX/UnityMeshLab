@@ -57,7 +57,7 @@ namespace SashaRX.UnityMeshLab
             return groupInfos;
         }
 
-        void DrawGroupsPane(bool running)
+        void DrawGroupsPane(bool running, float width)
         {
             var groups = Groups(EditorApplication.timeSinceStartup);
             UiStatus.Note("Every LightProbeGroup of the open scene. A click on a name marks the group in the Scene view and shows its rooms and remarks under the "
@@ -92,8 +92,14 @@ namespace SashaRX.UnityMeshLab
                 UiEmptyState.Draw("No group matches", "Clear the search to see every group.");
                 return;
             }
-            UiList.Header((null, GroupMarkColumn), ("Group", 0f), ("Probes", UiTheme.NumberWidth), ("State", GroupStateColumn), (null, GroupActionsColumn));
-            UiList.Rows(ref groupScroll, ref groupViewHeight, shown, row => DrawGroupRow(row.info, row.index, running));
+            // A wide pane has room for the rooms a group stands in: the names keep one width and the rooms take the rest.
+            bool wide = width >= UiTheme.StepColumnsWidth;
+            if (wide)
+                UiList.Header((null, GroupMarkColumn), ("Group", UiTheme.FieldMaxWidth), ("Rooms", 0f), ("Probes", UiTheme.NumberWidth), ("State", GroupStateColumn),
+                    (null, GroupActionsColumn));
+            else
+                UiList.Header((null, GroupMarkColumn), ("Group", 0f), ("Probes", UiTheme.NumberWidth), ("State", GroupStateColumn), (null, GroupActionsColumn));
+            UiList.Rows(ref groupScroll, ref groupViewHeight, shown, row => DrawGroupRow(row.info, row.index, running, wide));
             DrawFocusedGroup(groups);
         }
 
@@ -143,7 +149,7 @@ namespace SashaRX.UnityMeshLab
             string.IsNullOrEmpty(groupFilter) || info.path.IndexOf(groupFilter, StringComparison.OrdinalIgnoreCase) >= 0
             || info.rooms.Any(room => room.room.IndexOf(groupFilter, StringComparison.OrdinalIgnoreCase) >= 0);
 
-        void DrawGroupRow(ProbeGroupInfo info, int index, bool running)
+        void DrawGroupRow(ProbeGroupInfo info, int index, bool running, bool wide)
         {
             bool focused = info.group == focusedGroup;
             using (UiList.Row())
@@ -152,11 +158,15 @@ namespace SashaRX.UnityMeshLab
                     info.active ? "The group's colour in the Scene view while this step is shown" : "Off: not drawn in the Scene view");
                 DrawGroupSwitch(info);
                 if (GUILayout.Button(new GUIContent(info.group.name, info.path + "\nClick: mark it in the Scene view and show its rooms and remarks under the list"),
-                        focused ? EditorStyles.boldLabel : EditorStyles.label, GUILayout.MinWidth(UiTheme.NumberWidth), GUILayout.ExpandWidth(true)))
+                        focused ? EditorStyles.boldLabel : EditorStyles.label, wide ? GUILayout.Width(UiTheme.FieldMaxWidth) : GUILayout.MinWidth(UiTheme.NumberWidth),
+                        GUILayout.ExpandWidth(!wide)))
                 {
                     focusedGroup = focused ? null : info.group;
                     SceneView.RepaintAll();
                 }
+                if (wide)
+                    GUILayout.Label(new GUIContent(RoomsText(info), "The rooms the group's probes stand in, most probes first"), EditorStyles.miniLabel,
+                        GUILayout.MinWidth(UiTheme.NumberWidth), GUILayout.ExpandWidth(true));
                 GUILayout.Label(info.Count.ToString("N0"), GUILayout.Width(UiTheme.NumberWidth));
                 var (state, words, why) = GroupState(info);
                 UiStatus.Text(state, words, GroupStateColumn, why);
@@ -256,15 +266,21 @@ namespace SashaRX.UnityMeshLab
             return draft == null ? "The draft of this scene is not ready yet." : TargetError(info.group);
         }
 
-        static void DrawGroupNotes(ProbeGroupInfo info)
+        // The rooms a group's probes stand in, most probes first.
+        static string RoomsText(ProbeGroupInfo info)
         {
             string rooms = info.rooms.Count == 0 ? "no room" : string.Join(", ", info.rooms.Take(4).Select(room => $"{room.room} {room.count}"));
             if (info.rooms.Count > 4)
                 rooms += $", +{info.rooms.Count - 4} more";
             if (info.outsideRooms > 0 && info.rooms.Count > 0)
                 rooms += $"; outside rooms {info.outsideRooms}";
+            return rooms;
+        }
+
+        static void DrawGroupNotes(ProbeGroupInfo info)
+        {
             UiStatus.Note(info.path);
-            UiStatus.Note("Rooms: " + rooms);
+            UiStatus.Note("Rooms: " + RoomsText(info));
             if (!info.active)
                 UiStatus.Note("Off: not baked, not compared with the others.");
             if (info.sharedWithOthers > 0)

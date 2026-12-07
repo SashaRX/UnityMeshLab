@@ -77,7 +77,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (step == Step.Groups)
             {
-                DrawGroupsPane(running);
+                DrawGroupsPane(running, width);
                 return;
             }
             if (step == Step.Draft)
