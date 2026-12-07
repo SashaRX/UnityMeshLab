@@ -72,6 +72,9 @@ namespace SashaRX.UnityMeshLab
             public int resultTriCount;
             public int hullCount;
             public int partGroupCount;
+            public int mergedPartGroups;
+            public float closedOpening;
+            public bool closedAtHullLimit;
             public List<CollisionMeshBuilder.ElementReport> elementReports;
             public List<CollisionMeshBuilder.ShapeReport> shapeReports;
             public string hierarchyPath;
@@ -173,6 +176,10 @@ namespace SashaRX.UnityMeshLab
                         EditorGUILayout.LabelField(
                             $"  {r.meshName}: {r.partGroupCount} groups, {r.hullCount} hulls, {r.resultTriCount:N0} tris",
                             EditorStyles.miniLabel);
+                        if (r.mergedPartGroups > 0)
+                            EditorGUILayout.LabelField($"  {r.mergedPartGroups} groups joined to their nearest to fit Max Hulls", EditorStyles.miniLabel);
+                        if (r.closedOpening > 0)
+                            EditorGUILayout.LabelField($"  An opening of {r.closedOpening:0.###} units is closed: {CollisionOpeningGuard.ClosedCause(r.closedAtHullLimit)}", EditorStyles.miniLabel);
                         if (r.elementReports != null && r.elementReports.Count > 0)
                             EditorGUILayout.LabelField("  " + ElementSummary(r.elementReports), EditorStyles.miniLabel);
                         if (r.shapeReports != null)
@@ -452,6 +459,8 @@ namespace SashaRX.UnityMeshLab
 
             if (result.elementReports != null && result.elementReports.Count > 0)
                 UvtLog.Info($"Collision elements for {sourceMesh.name}: {ElementSummary(result.elementReports)}");
+            if (result.closedOpening > 0)
+                UvtLog.Warn($"Collision for {hierarchyPath ?? sourceMesh.name}: a hull closes an opening of {result.closedOpening:0.###} model units, wider than the largest closed gap; {CollisionOpeningGuard.ClosedCause(result.closedAtHullLimit)}.");
             if (result.shapeReports != null) UvtLog.Info($"Collision shapes for {hierarchyPath ?? sourceMesh.name}: {ShapeSummary(result.shapeReports)}");
             int totalTris = 0;
             foreach (var hull in result.hulls)
@@ -467,6 +476,9 @@ namespace SashaRX.UnityMeshLab
                 resultTriCount  = totalTris,
                 hullCount       = result.hulls.Count,
                 partGroupCount  = result.partGroupCount,
+                mergedPartGroups = result.mergedPartGroups,
+                closedOpening   = result.closedOpening,
+                closedAtHullLimit = result.closedAtHullLimit,
                 elementReports  = result.elementReports,
                 shapeReports    = result.shapeReports,
                 hierarchyPath   = hierarchyPath,

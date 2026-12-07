@@ -969,6 +969,53 @@ namespace SashaRX.UnityMeshLab.Tests
             asset.AssertImporterUnchanged();
         }
 
+        /// <summary>Bake &amp; Export Variants writes the variant's colour from a Read/Write-disabled
+        /// import too, and leaves the source file and its imported mesh as they were.</summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void VariantExport_WritesTheColourOfAnUnreadableImport(bool readable)
+        {
+            using var asset = new VertexAoAsset(WriteVertexAoSource(), readable);
+            VertexChannels.LastAppliedTargetChannel = null; // No AO UV channel rides along with the colours.
+            var imported = asset.Imported();
+            var before = new VertexAoMeshState(imported);
+            var bytes = File.ReadAllBytes(asset.Path);
+            var node = new GameObject(imported.name);
+            try
+            {
+                var filter = node.AddComponent<MeshFilter>();
+                filter.sharedMesh = imported;
+                var entry = new MeshEntry { renderer = node.AddComponent<MeshRenderer>(), meshFilter = filter, originalMesh = imported, fbxMesh = imported };
+                if (!readable)
+                    Assert.IsFalse(FbxChannelWrite.HasEdits(entry, FbxExportIntent.VertexColors),
+                        "The bug's condition: the unreadable scene entry alone counts as unedited.");
+                var hidden = HiddenMeshes(imported.name);
+                var red = new Color32(255, 0, 0, 255);
+
+                var results = VariantExportPipeline.ExportVariants(new UvToolContext().Assets, asset.Path, null,
+                    new[] { entry }, new[] { new VariantExportPipeline.Variant { color = red, suffix = "Red" } },
+                    VariantExportPipeline.ConflictPolicy.Overwrite);
+
+                var result = results.Single();
+                Assert.IsTrue(result.ok, result.error);
+                Assert.AreEqual(asset.assetFolder + "/source_Red.fbx", result.fbxPath);
+                var written = AssetDatabase.LoadAllAssetsAtPath(result.fbxPath).OfType<Mesh>().Single();
+                var read = MeshAccess.Readable(written, out bool copy);
+                try { CollectionAssert.AreEqual(Enumerable.Repeat(red, read.vertexCount).ToArray(), read.colors32, "Every vertex wears the variant's colour."); }
+                finally { if (copy) UnityEngine.Object.DestroyImmediate(read); }
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(asset.Path), "The source FBX is not written.");
+                before.AssertMatches(asset.Imported());
+                Assert.AreSame(imported, entry.originalMesh, "The scene entry keeps its mesh.");
+                Assert.AreEqual(FbxExportIntent.None, entry.writtenChannels);
+                CollectionAssert.AreEquivalent(hidden, HiddenMeshes(imported.name), "The painted copies are destroyed.");
+                asset.AssertImporterUnchanged();
+            }
+            finally { UnityEngine.Object.DestroyImmediate(node); }
+        }
+
+        static int[] HiddenMeshes(string name) => Resources.FindObjectsOfTypeAll<Mesh>()
+            .Where(m => m.name == name && m.hideFlags == HideFlags.HideAndDontSave).Select(m => m.GetInstanceID()).ToArray();
+
         static FbxExportIntent AoIntent(AOTargetChannel channel)
             => channel == AOTargetChannel.UV2_X ? FbxExportIntent.UV2 : FbxExportIntent.VertexColors;
 

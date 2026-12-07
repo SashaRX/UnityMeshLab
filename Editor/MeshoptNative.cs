@@ -50,6 +50,12 @@ namespace SashaRX.UnityMeshLab
             out uint  outIndexCount,
             out float outResultError);
 
+        /// <summary>
+        /// The version of <see cref="meshoptSimplifyConstrained"/>: 1 takes Lock / Protect with
+        /// LockBorder, Sparse, ErrorAbsolute, Prune and Permissive; 2 also Regularize and
+        /// RegularizeLight. A caller that passes an option asks for its version first: an
+        /// older plugin answers less (or has no such entry point) and is not called.
+        /// </summary>
         [DllImport(DLL)]
         internal static extern int meshoptConstraintVersion();
 
@@ -72,7 +78,9 @@ namespace SashaRX.UnityMeshLab
         public const uint SimplifySparse        = 2;
         public const uint SimplifyErrorAbsolute = 4;
         public const uint SimplifyPrune         = 8;
+        public const uint SimplifyRegularize    = 1 << 4;
         // meshoptimizer v1.3, pinned in Native~/CMakeLists.txt; existing options ABI.
         public const uint SimplifyPermissive    = 1 << 5;
+        public const uint SimplifyRegularizeLight = 1 << 6;
     }
 }
