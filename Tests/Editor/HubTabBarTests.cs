@@ -72,6 +72,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheDonePartOfATabAtWorkIsTinted()
+        {
+            var tab = new Rect(100f, 0f, 80f, 22f);
+            var track = HubTabBar.ProgressTrack(tab);
+
+            var wash = HubTabBar.ProgressWash(tab, .25f);
+            Assert.AreEqual(HubTabBar.ProgressFill(track, .25f).width, wash.width, 1e-3f, "As far as the bar under it");
+            Assert.AreEqual(track.xMin, wash.xMin, 1e-4f);
+            Assert.AreEqual(tab.yMin, wash.yMin, 1e-4f);
+            Assert.AreEqual(track.yMin, wash.yMax, 1e-4f, "Down to the bar, not over it");
+            Assert.AreEqual(track.width, HubTabBar.ProgressWash(tab, -1f).width, 1e-3f, "Not known: the whole button");
+            Assert.AreEqual(0f, HubTabBar.ProgressWash(tab, 0f).width, 1e-4f);
+        }
+
+        [Test]
         public void ATabAtWorkSaysSoInItsTooltip()
         {
             StringAssert.Contains("42 %", HubTabBar.ProgressTooltip("Visibility", .42f));

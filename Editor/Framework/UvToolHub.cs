@@ -718,6 +718,7 @@ namespace SashaRX.UnityMeshLab
             if (selected) EditorGUI.DrawRect(new Rect(rect.x + 1, rect.yMax - 2, rect.width - 2, 2), accent);
             if (!working || Event.current.type != EventType.Repaint) return;
             var track = HubTabBar.ProgressTrack(rect);
+            EditorGUI.DrawRect(HubTabBar.ProgressWash(rect, fraction), UiTheme.TabProgressWash);
             EditorGUI.DrawRect(track, fraction < 0f ? UiTheme.TabProgressUnknown : UiTheme.TabProgressTrack);
             if (fraction >= 0f) EditorGUI.DrawRect(HubTabBar.ProgressFill(track, fraction), UiTheme.TabProgress);
         }
