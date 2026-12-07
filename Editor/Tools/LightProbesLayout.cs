@@ -160,6 +160,7 @@ namespace SashaRX.UnityMeshLab
             var entry = new UiStep
             {
                 Title = StepTitle(step), Summary = StepState(step), Tooltip = StepHelp(step), State = StateOf(step, running), Apart = step == Step.Groups,
+                Progress = StepProgress(step),
             };
             if (step == Step.Calculate)
             {
@@ -174,6 +175,15 @@ namespace SashaRX.UnityMeshLab
                 entry.ActionBlockedBy = running ? RunningReason : null;
             }
             return entry;
+        }
+
+        // The work in flight of a step, on its button: the calculation on the step it was started from, a check of the
+        // baked probes (the tab's job) on After a Bake.
+        float? StepProgress(Step step)
+        {
+            if (run != null)
+                return step == (runIsOutdoor ? Step.OpenSpace : Step.Calculate) ? run.Progress : (float?)null;
+            return step == Step.Bake && Busy ? UvProgress.Current.fraction : (float?)null;
         }
 
         // The icon before a step's name. The Groups step is a view of the scene, no stage of the work: it has none.
