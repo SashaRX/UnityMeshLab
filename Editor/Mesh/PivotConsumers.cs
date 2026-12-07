@@ -50,42 +50,84 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Scene objects that show the model's meshes outside an instance of it: they move with the meshes.</summary>
         internal int Unpacked { get; private set; }
 
+        string fbxPath;
+        Vector3 pivot;
+        Transform reference;
+        HashSet<Mesh> meshes;
+
         /// <summary>
         /// The instances of <paramref name="model"/> (at <paramref name="fbxPath"/>) before its pivot moves to
-        /// <paramref name="pivot"/> (root space), with the values that keep each in place.
+        /// <paramref name="pivot"/> (root space), with the values that keep each in place. All at once: a
+        /// tab reads them in steps through <see cref="Begin"/> and <see cref="Scanning"/>.
         /// </summary>
         internal static PivotConsumers Scan(GameObject model, string fbxPath, Vector3 pivot, Transform reference = null)
         {
-            var consumers = new PivotConsumers { model = model };
-            var meshes = new HashSet<Mesh>(model.GetComponentsInChildren<MeshFilter>(true).Select(f => f.sharedMesh).Where(m => m != null));
-            foreach (var root in CollisionConsumers.LoadedSceneRoots())
-                foreach (var t in root.GetComponentsInChildren<Transform>(true))
-                {
-                    if (PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) && IsModel(t.gameObject, model))
-                    {
-                        consumers.Check(t, null, meshes);
-                        consumers.scene.AddRange(Edits(t, null, pivot, model.transform, reference, meshes, consumers.refusals, null));
-                    }
-                    if (t.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null && meshes.Contains(filter.sharedMesh)
-                        && !PrefabUtility.IsPartOfPrefabInstance(filter)) consumers.Unpacked++;
-                }
-            foreach (string path in CollisionConsumers.DependentPrefabs(fbxPath))
-            {
-                var found = new List<Edit>();
-                CollisionConsumers.WithContents(path, contents =>
-                {
-                    foreach (var t in contents.GetComponentsInChildren<Transform>(true))
-                    {
-                        if (!PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) || !IsModel(t.gameObject, model)) continue;
-                        consumers.Check(t, path, meshes);
-                        foreach (var edit in Edits(t, contents.transform, pivot, model.transform, reference, meshes, consumers.refusals, path))
-                            found.Add(Addressed(edit, contents.transform));
-                    }
-                    return false;
-                });
-                if (found.Count > 0) consumers.prefabs.Add(new KeyValuePair<string, List<Edit>>(path, found));
-            }
+            var consumers = Begin(model, fbxPath, pivot, reference);
+            var steps = consumers.Scanning();
+            while (steps.MoveNext()) { }
             return consumers;
+        }
+
+        /// <summary>The consumers of a pivot move, none read yet: <see cref="Scanning"/> reads them.</summary>
+        internal static PivotConsumers Begin(GameObject model, string fbxPath, Vector3 pivot, Transform reference)
+            => new PivotConsumers
+            {
+                model = model, fbxPath = fbxPath, pivot = pivot, reference = reference,
+                meshes = new HashSet<Mesh>(model.GetComponentsInChildren<MeshFilter>(true).Select(f => f.sharedMesh).Where(m => m != null)),
+            };
+
+        /// <summary>
+        /// Reads the instances in steps a <c>UiJob</c> runs a few a frame: a scene root a step, the
+        /// project's prefabs a step each to find those that use the model, then a prefab that does a
+        /// step. Yields the share done.
+        /// </summary>
+        internal IEnumerator<float> Scanning()
+        {
+            var roots = CollisionConsumers.LoadedSceneRoots().ToList();
+            for (int r = 0; r < roots.Count; r++)
+            {
+                if (roots[r] != null) ScanSceneRoot(roots[r]);
+                yield return .1f * (r + 1) / roots.Count;
+            }
+            var paths = new List<string>();
+            var finding = CollisionConsumers.DependentPrefabs(fbxPath, paths);
+            while (finding.MoveNext()) yield return .1f + .6f * finding.Current;
+            for (int p = 0; p < paths.Count; p++)
+            {
+                ScanPrefab(paths[p]);
+                yield return .7f + .3f * (p + 1) / paths.Count;
+            }
+        }
+
+        void ScanSceneRoot(GameObject root)
+        {
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) && IsModel(t.gameObject, model))
+                {
+                    Check(t, null, meshes);
+                    scene.AddRange(Edits(t, null, pivot, model.transform, reference, meshes, refusals, null));
+                }
+                if (t.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null && meshes.Contains(filter.sharedMesh)
+                    && !PrefabUtility.IsPartOfPrefabInstance(filter)) Unpacked++;
+            }
+        }
+
+        void ScanPrefab(string path)
+        {
+            var found = new List<Edit>();
+            CollisionConsumers.WithContents(path, contents =>
+            {
+                foreach (var t in contents.GetComponentsInChildren<Transform>(true))
+                {
+                    if (!PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) || !IsModel(t.gameObject, model)) continue;
+                    Check(t, path, meshes);
+                    foreach (var edit in Edits(t, contents.transform, pivot, model.transform, reference, meshes, refusals, path))
+                        found.Add(Addressed(edit, contents.transform));
+                }
+                return false;
+            });
+            if (found.Count > 0) prefabs.Add(new KeyValuePair<string, List<Edit>>(path, found));
         }
 
         // What keeps one instance in place: its root by its shift (a prefab's own root, a variant of the
@@ -333,12 +375,28 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal (int scene, int prefabs, int added, List<string> unsaved) Apply()
         {
+            var steps = Applying();
+            while (steps.MoveNext()) { }
+            return Applied;
+        }
+
+        /// <summary>What <see cref="Applying"/> did, once it is over: as <see cref="Apply"/> returns it.</summary>
+        internal (int scene, int prefabs, int added, List<string> unsaved) Applied { get; private set; } = (0, 0, 0, new List<string>());
+
+        /// <summary>
+        /// <see cref="Apply"/> in steps a <c>UiJob</c> runs a few a frame: a prefab asset a step (a base
+        /// before what is built on it), then the scene objects. Yields the share done.
+        /// </summary>
+        internal IEnumerator<float> Applying()
+        {
             int movedScene = 0, savedPrefabs = 0, added = 0;
             var unsaved = new List<string>();
+            Applied = (0, 0, 0, unsaved);
             // Prefab assets first, a base before what is built on it; the scene last: each level then sets
             // only what its bases, saved, did not already put where it belongs.
-            foreach (var entry in prefabs)
+            for (int p = 0; p < prefabs.Count; p++)
             {
+                var entry = prefabs[p];
                 int addedHere = 0;
                 bool saved = CollisionConsumers.WithContents(entry.Key, contents =>
                 {
@@ -353,9 +411,13 @@ namespace SashaRX.UnityMeshLab
                     return changed;
                 }, out bool failed);
                 if (failed) unsaved.Add(entry.Key);
-                if (!saved) continue;
-                savedPrefabs++;
-                added += addedHere;
+                if (saved)
+                {
+                    savedPrefabs++;
+                    added += addedHere;
+                }
+                Applied = (movedScene, savedPrefabs, added, unsaved);
+                yield return .9f * (p + 1) / Math.Max(1, prefabs.Count);
             }
             foreach (var edit in scene)
             {
@@ -365,7 +427,8 @@ namespace SashaRX.UnityMeshLab
                 if (edit.root) movedScene++;
                 else if (!edit.node) added++;
             }
-            return (movedScene, savedPrefabs, added, unsaved);
+            Applied = (movedScene, savedPrefabs, added, unsaved);
+            yield return 1f;
         }
 
         // Whether target already stands at value (a base saved before put it there): nothing to set, no override made.

@@ -182,14 +182,58 @@ namespace SashaRX.UnityMeshLab
         /// the base is saved.
         /// </summary>
         internal static IEnumerable<string> DependentPrefabs(string fbxPath)
-            => AssetDatabase.FindAssets("t:Prefab", new[] { "Assets" })
+        {
+            var found = new List<string>();
+            var walk = DependentPrefabs(fbxPath, found);
+            while (walk.MoveNext()) { }
+            return found;
+        }
+
+        /// <summary>
+        /// <see cref="DependentPrefabs(string)"/> in steps, a prefab a step, for a <c>UiJob</c>'s slices:
+        /// yields the share of the project's prefabs looked at; <paramref name="found"/> holds the list,
+        /// in order, once it is over. Each asset's direct dependencies are read once and remembered
+        /// (a recursive read per prefab took minutes in a large project).
+        /// </summary>
+        internal static IEnumerator<float> DependentPrefabs(string fbxPath, List<string> found)
+        {
+            found.Clear();
+            var paths = AssetDatabase.FindAssets("t:Prefab", new[] { "Assets" })
                 .Select(AssetDatabase.GUIDToAssetPath)
                 .Distinct(StringComparer.Ordinal)
-                .Select(path => (path, dependencies: AssetDatabase.GetDependencies(path, true)))
-                .Where(p => p.dependencies.Contains(fbxPath, StringComparer.OrdinalIgnoreCase))
-                .OrderBy(p => p.dependencies.Length)
-                .Select(p => p.path)
                 .ToList();
+            var depth = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var users = new List<(string path, int depth)>();
+            for (int i = 0; i < paths.Count; i++)
+            {
+                int d = ModelDepth(paths[i], fbxPath, depth);
+                if (d >= 0) users.Add((paths[i], d));
+                yield return (i + 1) / (float)paths.Count;
+            }
+            // A base (fewer prefabs between it and the model) before what is built on it; then by path, stable.
+            found.AddRange(users.OrderBy(p => p.depth).ThenBy(p => p.path, StringComparer.Ordinal).Select(p => p.path));
+        }
+
+        // How many prefabs stand between path and the model (0: it uses the model itself); -1 when it does
+        // not use it at all. Memoized over every asset walked; an asset being walked counts as -1 (a cycle).
+        static int ModelDepth(string path, string fbxPath, Dictionary<string, int> depth)
+        {
+            if (string.Equals(path, fbxPath, StringComparison.OrdinalIgnoreCase)) return 0;
+            if (depth.TryGetValue(path, out int known)) return known;
+            depth[path] = -1;
+            int best = -1;
+            foreach (string dependency in AssetDatabase.GetDependencies(path, false))
+            {
+                if (string.Equals(dependency, path, StringComparison.OrdinalIgnoreCase)) continue;
+                if (dependency.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) continue;
+                int d = ModelDepth(dependency, fbxPath, depth);
+                if (d < 0) continue;
+                bool prefab = dependency.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase);
+                best = Math.Max(best, d + (prefab ? 1 : 0));
+            }
+            depth[path] = best;
+            return best;
+        }
 
         // Loads the prefab's contents, runs work on them and saves them when it reports a change.
         // True when they were changed and saved.
