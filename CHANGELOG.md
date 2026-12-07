@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Changed
+- Native plugin: the constrained meshoptimizer call (`meshoptSimplifyConstrained`) also takes meshoptimizer 1.3's `Regularize` and `RegularizeLight` options, by their names in the pinned header; any other option is still refused (status 7) before meshoptimizer sees it. `meshoptConstraintVersion` answers 2, and managed code that passes the new options asks for 2 first, so an older plugin is refused with a message instead of asserting. Callers of version 1 work as before. The binaries are rebuilt by the build-native workflow.
+
 ### Fixed
 - Model import: a model whose sidecar holds an edge-welded entry no longer leaves a copy of its mesh in memory on every import (the welded copy is destroyed once its channels are in the imported mesh). The import's safety net for vertices the remap left empty finds each one's nearest raw vertex through a grid (`PointGrid`) instead of a scan of every vertex per empty vertex; it picks the same vertex.
 - Undo takes away the mesh copy that Cleanup's **Merge Duplicate Material Slots** and Prefab Builder's transform bake put on a scene object, where it stayed behind without an owner. The UV Transfer tab's 3D overlay of a selected shell reads the mesh once instead of copying its vertices and triangles on every repaint. Light Probes, open spaces: a raised-ground reach of zero no longer loops without end.
