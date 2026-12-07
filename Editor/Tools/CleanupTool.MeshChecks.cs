@@ -41,7 +41,8 @@ namespace SashaRX.UnityMeshLab
         void DrawMeshCheckTable()
         {
             checkStatusStyle ??= new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip };
-            UiStatus.Note("Fix appears where a safe automatic fix exists; the other rows only check and show.");
+            UiStatus.Note("A red ✗ is an error (it breaks the model in the game, the bake or the import), a yellow ! an observation " +
+                "(worth a look, no defect). Fix appears where a safe automatic fix exists; the other rows only check and show.");
 
             EditorGUILayout.Space(4);
             int indent = EditorGUI.indentLevel;
@@ -61,12 +62,12 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.BeginHorizontal();
             GUILayout.Space(indent * 15f);
             var rowState = !checkedOnce ? UiState.NotRun : state == CheckState.Stale ? UiState.Stale
-                : issues ? UiState.Warning : UiState.Ok;
+                : issues ? RowLevel(check) : UiState.Ok;
             string status = !checkedOnce ? "not checked" : issues ? StatusText(check) : "OK";
             if (state == CheckState.Stale) status += " (out of date)";
             string statusTip = state == CheckState.Stale
                 ? "Another fix changed these meshes after this check. The row's button checks it again first."
-                : RowTooltip(check);
+                : issues ? LevelTip(rowState) + RowTooltip(check) : RowTooltip(check);
             UiStatus.Icon(rowState, statusTip);
             EditorGUILayout.LabelField(new GUIContent(RowName(check), RowTooltip(check)), GUILayout.Width(UiTheme.CheckNameWidth));
             GUILayout.Label(new GUIContent(status, statusTip), checkStatusStyle, GUILayout.ExpandWidth(true));

@@ -140,10 +140,11 @@ namespace SashaRX.UnityMeshLab
 
             if (Runs(only, MeshCheck.UvArea))
             {
-                var faces = ZeroUvAreaMask(mesh, positions, triangles, out var perChannel);
+                var faces = ZeroUvAreaMask(mesh, positions, triangles, out var perChannel, out int lightmapFaces);
                 int count = MeshDefects.CountTrue(faces);
+                // The lightmap UV's faces are the error; the faces collapsed in UV0 alone an observation.
                 if (count > 0)
-                    Defects(MeshCheck.UvArea).Add(new DefectEntry { entry = e, count = count, detail = perChannel });
+                    Defects(MeshCheck.UvArea).Add(new DefectEntry { entry = e, count = lightmapFaces, extra = count - lightmapFaces, detail = perChannel });
             }
 
             if (Runs(only, MeshCheck.BoneWeights) && skinnedSource && !mesh.HasVertexAttribute(VertexAttribute.BlendWeight))
@@ -161,9 +162,13 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The faces without area in UV0 or the lightmap UV (UV1), the two layouts a texture or
-        // the bake reads; perChannel names how many each has.
+        // the bake reads; perChannel names how many each has, lightmapFaces UV1's.
         static bool[] ZeroUvAreaMask(Mesh mesh, Vector3[] positions, int[] triangles, out string perChannel)
+            => ZeroUvAreaMask(mesh, positions, triangles, out perChannel, out _);
+
+        static bool[] ZeroUvAreaMask(Mesh mesh, Vector3[] positions, int[] triangles, out string perChannel, out int lightmapFaces)
         {
+            lightmapFaces = 0;
             var all = new bool[triangles.Length / 3];
             var parts = new List<string>();
             var uv = new List<Vector2>();
@@ -174,6 +179,7 @@ namespace SashaRX.UnityMeshLab
                 var mask = MeshDefects.ZeroUvAreaFaces(positions, triangles, uv);
                 int n = MeshDefects.CountTrue(mask);
                 if (n == 0) continue;
+                if (ch == 1) lightmapFaces = n;
                 parts.Add($"UV{ch} {n:N0}");
                 for (int f = 0; f < all.Length; f++) all[f] |= mask[f];
             }
@@ -203,9 +209,11 @@ namespace SashaRX.UnityMeshLab
         {
             MeshCheck.NonFinite => "Vertices with a position, normal, tangent or UV that is NaN or infinite. They break the bounds, the lightmap and culling. Re-export from the DCC.",
             MeshCheck.Normals => "Normals and tangents that are zero or not unit length, and tangent signs other than ±1. They shade wrong and break normal maps.",
-            MeshCheck.Edges => "Non-manifold edges (shared by more than two faces) and open edges (the rim of a hole or of an open surface: normal on a plane or a card, a hole on a closed model).",
+            MeshCheck.Edges => "Non-manifold edges (shared by more than two faces): a defect. Open edges (the rim of an open surface: a plane, a card, a wall open at the back) " +
+                "are counted apart and are no defect; on a model meant to be closed they show a hole.",
             MeshCheck.Winding => "Faces wound against their neighbours: they face the other way, so they show their back and bake dark. Flip them in the DCC.",
-            MeshCheck.UvArea => "Faces with area in 3D and none in UV0 or the lightmap UV (UV1): they take no texels and smear the lightmap.",
+            MeshCheck.UvArea => "Faces with area in 3D and none in the lightmap UV (UV1): they take no lightmap texels and smear the bake. " +
+                "Faces collapsed in UV0 alone are counted apart and are no defect: a palette or trim texture maps whole faces to one texel or a line.",
             MeshCheck.EmptySubmeshes => "Submeshes without a single index: their material slot draws nothing and costs a draw call.",
             MeshCheck.BoneWeights => "Skinned vertices whose weights do not add up to 1, or with more than 4 influences (Unity's default skin quality drops the rest).",
             _ => $"Objects with a mirrored scale (normals and the bake turn inside out) or a size over {MeshDefects.LargestSize:N0} m or under 1 mm (most often the wrong units on import).",
@@ -239,7 +247,12 @@ namespace SashaRX.UnityMeshLab
                 case MeshCheck.Winding:
                     return $"{count:N0} faces{where}";
                 case MeshCheck.UvArea:
-                    return $"{count:N0} faces ({Streams(list)}){where}";
+                {
+                    var parts = new List<string>();
+                    if (count > 0) parts.Add($"{count:N0} faces in the lightmap UV");
+                    if (extra > 0) parts.Add($"{extra:N0} in UV0 alone (texture mapping)");
+                    return string.Join(", ", parts) + where;
+                }
                 case MeshCheck.EmptySubmeshes:
                     return $"{count:N0}{where}";
                 case MeshCheck.BoneWeights:
