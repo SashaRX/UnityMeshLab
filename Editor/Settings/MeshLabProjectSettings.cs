@@ -53,6 +53,10 @@ namespace SashaRX.UnityMeshLab
         // How the project's scenes are laid out for light probe placement: zones, the shell, objects, glass, the player's layer.
         [SerializeField] internal ProbeSceneRules probeScene = new ProbeSceneRules();
 
+        // The probes and Visibility live in assemblies of their own that cannot see these settings: they read the rules here.
+        [InitializeOnLoadMethod]
+        static void ShareProbeSceneRules() => ProbeSceneRules.ProjectSource = () => Instance.probeScene;
+
         // ── Developer UI ──
         // When true, the UV2 Transfer tool exposes diagnostic / benchmarking
         // sections (Parameter Sweep, Log Filters, UV0 Analysis & Fix, the
