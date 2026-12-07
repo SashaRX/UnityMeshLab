@@ -767,7 +767,23 @@ namespace SashaRX.UnityMeshLab
         // A file of the batch that was not written (cancelled, refused, failed) while its
         // entries hold working copies keeps them: they are the only record of that work, so
         // the batch then ends without freeing, adopting or reloading anything.
-        bool sourceSavesOpen, sceneReloadPending, lodAdoptionPending, workLeftUnsaved;
+        bool sourceSavesOpen, sceneReloadPending, lodAdoptionPending, workLeftUnsaved, boundsPending;
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        // What a save's splits and merges take out of the file, and the meshes that take their faces.
+        static MeshStructureConsumers StructureConsumers(string fbxPath, FbxStructurePlan plan)
+        {
+            if (plan.splits.Count == 0 && plan.merges.Count == 0) return null;
+            var splits = plan.splits.Select(split =>
+            {
+                var s = new MeshStructureConsumers.Split { sourceMesh = split.source.meshName };
+                foreach (var part in split.parts) s.parts.Add((part.name, part.submesh));
+                return s;
+            }).ToList();
+            return MeshStructureConsumers.Scan(fbxPath, splits,
+                plan.merges.SelectMany(m => m.absorbed.Select(p => p.meshName)), plan.merges.Select(m => m.kept.meshName));
+        }
+#endif
         // The files a save wrote splits into, whose part objects take the imported nodes after it.
         readonly List<string> splitAdoptionsPending = new List<string>();
 
@@ -781,7 +797,7 @@ namespace SashaRX.UnityMeshLab
         void BeginSourceSaves()
         {
             sourceSavesOpen = true;
-            sceneReloadPending = lodAdoptionPending = workLeftUnsaved = false;
+            sceneReloadPending = lodAdoptionPending = workLeftUnsaved = boundsPending = false;
             splitAdoptionsPending.Clear();
             savedSceneEdits.Clear();
         }
@@ -823,6 +839,8 @@ namespace SashaRX.UnityMeshLab
                 // The file holds the split whatever else stayed unsaved: its parts take its nodes.
                 foreach (string file in splitAdoptionsPending) MeshSplitMerge.AdoptWrittenSplits(ctx, file);
                 splitAdoptionsPending.Clear();
+                if (boundsPending && ctx?.LodGroup != null) ctx.LodGroup.RecalculateBounds();
+                boundsPending = false;
                 ReleaseSavedSceneEdits();
                 RestoreWorkingCopiesToScene();
                 AfterWrite?.Invoke();
@@ -843,6 +861,13 @@ namespace SashaRX.UnityMeshLab
             lodAdoptionPending = false;
             foreach (string file in splitAdoptionsPending) MeshSplitMerge.AdoptWrittenSplits(ctx, file);
             splitAdoptionsPending.Clear();
+            // The parts and the merged mesh have bounds of their own: the group's follow them.
+            if (boundsPending && ctx?.LodGroup != null)
+            {
+                Undo.RecordObject(ctx.LodGroup, "Recalculate LODGroup Bounds");
+                ctx.LodGroup.RecalculateBounds();
+            }
+            boundsPending = false;
             if (ctx?.LodGroup != null) ctx.Refresh(ctx.LodGroup);
             else if (ctx != null && ctx.StandaloneMesh)
             {
@@ -1125,6 +1150,10 @@ namespace SashaRX.UnityMeshLab
                     string sidecarFbx = SidecarFbxPath(sourceFbxPath, outputFbxPath, isVariant);
                     var sidecar = sidecarFbx == null ? null : PrepareSidecarSync(sidecarFbx, kv.Value);
                     if (!isVariant) PrepareStandaloneRelink(sourceFbxPath);
+                    // The objects beyond this model that show meshes a split or a merge takes out of the
+                    // file (other scenes' objects, prefab assets): read before the write, bound after it.
+                    var consumers = isVariant ? null : StructureConsumers(sourceFbxPath, plan);
+                    if (consumers != null && consumers.Refusals.Count > 0) plan.refusals.AddRange(consumers.Refusals);
                     // Reimport may replace the Unity objects. Capture every Weld target's identity first.
                     weldsAwaitingImport.TryGetValue(sourceFbxPath, out var retry);
                     var reshaped = new HashSet<MeshEntry>(kv.Value.Select(p => p.entry)
@@ -1240,6 +1269,8 @@ namespace SashaRX.UnityMeshLab
                                 "The renderer shows the file's mesh now; the edit's vertex changes (such as removed unused vertices) are not in the file, and Undo brings the edit back.");
                         else if (!reshaped.Contains(entry) && !welds.ContainsKey(entry)) SyncSceneEditChannels(entry, resultMesh, FbxChannelWrite.Supported, "FBX Export");
                     }
+                    consumers?.Apply();
+                    if (plan.splits.Count > 0 || plan.merges.Count > 0) boundsPending = true;
                     AfterSourceSave(plan.lods.Count > 0, plan.splits.Count > 0 ? sourceFbxPath : null);
                 }
             }

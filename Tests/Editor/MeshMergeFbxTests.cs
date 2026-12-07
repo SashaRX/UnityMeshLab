@@ -163,6 +163,47 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.That(Vector3.Distance(expected[i], actual[i]), Is.LessThan(1e-4f), $"point {i}: {expected[i]} vs {actual[i]}");
         }
 
+        [Test]
+        public void AVariantOfTheModelLosesTheMergedNodesSlotsAndKeepsTheRest()
+        {
+            var (path, ctx, instance) = Scene(false);
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            go.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.1f, go.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            string variant = folder + "/Variant.prefab";
+            PrefabUtility.SaveAsPrefabAsset(go, variant);
+            UnityEngine.Object.DestroyImmediate(go);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            var root = PrefabUtility.LoadPrefabContents(variant);
+            try
+            {
+                var group = root.GetComponent<LODGroup>();
+                var slots = group.GetLODs()[0].renderers;
+                Assert.IsTrue(slots.All(r => r != null), "no empty slot where the merged-away node was");
+                CollectionAssert.AreEquivalent(new[] { "Crate", "Other" }, slots.Select(r => r.name));
+            }
+            finally { PrefabUtility.UnloadPrefabContents(root); }
+        }
+
+        [Test]
+        public void AnObjectShowingAMergedAwayNodeWithoutTheKeptOneRefusesTheSave()
+        {
+            var (path, _, _) = Scene(false);
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+            UnityEngine.Object.DestroyImmediate(go.transform.Find("Crate").gameObject);
+            PrefabUtility.SaveAsPrefabAsset(go, folder + "/BoltOnly.prefab");
+            UnityEngine.Object.DestroyImmediate(go);
+
+            var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[] { "Bolt" }, new[] { "Crate" });
+
+            Assert.That(consumers.Refusals, Has.Some.Contains("'Bolt' in '" + folder + "/BoltOnly.prefab'"));
+        }
+
         static void KeepCrateFirst(MeshSplitMerge.Report report)
             => report.merge[0].entries.Sort((a, b) => IsCrate(a) ? -1 : IsCrate(b) ? 1 : 0);
 

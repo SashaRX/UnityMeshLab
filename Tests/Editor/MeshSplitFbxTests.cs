@@ -195,6 +195,76 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2, ctx.MeshEntries.Count, "the tab shows the written parts");
         }
 
+        // A prefab asset of the model with a LODGroup over its renderers: an instance of it (a
+        // variant, as Prefab Builder makes), or an unpacked copy.
+        string PrefabOf(string path, bool unpack, string name)
+        {
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            if (unpack) PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+            var group = go.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.1f, go.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            string prefab = folder + "/" + name + ".prefab";
+            PrefabUtility.SaveAsPrefabAsset(go, prefab);
+            UnityEngine.Object.DestroyImmediate(go);
+            return prefab;
+        }
+
+        static void InPrefab(string prefab, Action<GameObject> check)
+        {
+            var root = PrefabUtility.LoadPrefabContents(prefab);
+            try { check(root); }
+            finally { PrefabUtility.UnloadPrefabContents(root); }
+        }
+
+        [Test]
+        public void PrefabsOfTheModelStayBoundToThePartsAfterTheSave()
+        {
+            var (path, instance) = Model();
+            string variant = PrefabOf(path, false, "Variant");
+            string copy = PrefabOf(path, true, "Copy");
+            var group = instance.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.1f, instance.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(group);
+            ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
+            SplitCrate(ctx);
+            group.localReferencePoint = Vector3.zero;
+            group.size = 0.001f;
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            var parts = new[] { "Crate_Wood", "Crate_Metal" };
+            InPrefab(variant, root =>
+            {
+                var slots = root.GetComponent<LODGroup>().GetLODs()[0].renderers;
+                Assert.IsTrue(slots.All(r => r != null), "no empty slot where the split node was");
+                CollectionAssert.AreEquivalent(parts.Append("Other"), slots.Select(r => r.name), "the variant's LODGroup holds the model's new nodes");
+            });
+            InPrefab(copy, root =>
+            {
+                var crate = root.transform.Find("Crate");
+                Assert.IsNotNull(crate, "the copy's object stays as the container of the parts");
+                Assert.IsNull(crate.GetComponent<MeshRenderer>());
+                Assert.IsNull(crate.GetComponent<MeshFilter>());
+                foreach (var (name, material) in new[] { ("Crate_Wood", "Wood"), ("Crate_Metal", "Metal") })
+                {
+                    var part = crate.Find(name);
+                    Assert.IsNotNull(part, name);
+                    var mesh = part.GetComponent<MeshFilter>().sharedMesh;
+                    Assert.IsNotNull(mesh, $"{name} shows the file's mesh");
+                    Assert.AreEqual(path, AssetDatabase.GetAssetPath(mesh), name);
+                    Assert.AreEqual(name, mesh.name);
+                    Assert.AreEqual(material, part.GetComponent<MeshRenderer>().sharedMaterial.name, $"{name} keeps the material it showed on its submesh");
+                }
+                var slots = root.GetComponent<LODGroup>().GetLODs()[0].renderers;
+                Assert.IsTrue(slots.All(r => r != null));
+                CollectionAssert.AreEquivalent(parts.Append("Other"), slots.Select(r => r.name), "the copy's LODGroup holds the parts where the crate was");
+            });
+            Assert.That(group.GetLODs()[0].renderers.All(r => r != null));
+            Assert.That(group.size, Is.GreaterThan(0.01f), "the scene's LODGroup bounds were calculated again");
+            Assert.That(group.localReferencePoint.x, Is.GreaterThan(0f));
+        }
+
         [Test]
         public void TwoPartsOfOneNameAreRefused()
         {
