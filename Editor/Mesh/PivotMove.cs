@@ -30,9 +30,19 @@ namespace SashaRX.UnityMeshLab
         public string fbxPath;
         /// <summary>Each mesh of the model, with its node's placement in the root's space.</summary>
         public readonly List<(string node, Mesh mesh, Matrix4x4 rootFromNode)> meshes = new List<(string, Mesh, Matrix4x4)>();
-        /// <summary>The meshes' points in the root's space, each once: what vertex snapping picks from.</summary>
+        /// <summary>
+        /// The meshes as the instance shows them, in its root's space (a node the instance places
+        /// otherwise than the model, an override or a LOD rebuild, where it stands there): what the
+        /// tab draws and picks on. The pivot the tab places is in this space.
+        /// </summary>
+        public readonly List<(Mesh mesh, Matrix4x4 rootFromNode, Material[] materials)> shown = new List<(Mesh, Matrix4x4, Material[])>();
+        /// <summary>The model's mesh node that relates the instance to the model (its first).</summary>
+        public Transform reference;
+        /// <summary>From the instance root's space (the pivot as placed) to the model root's (the pivot written).</summary>
+        public Matrix4x4 modelFromShown = Matrix4x4.identity;
+        /// <summary>The meshes' points as shown, each once: what vertex snapping picks from.</summary>
         public Vector3[] points = Array.Empty<Vector3>();
-        /// <summary>The meshes' bounds in the root's space.</summary>
+        /// <summary>The meshes' bounds as shown.</summary>
         public Bounds bounds;
         /// <summary>Why the pivot cannot be written into the FBX now; null when it can.</summary>
         public string blockedBy;
@@ -111,25 +121,59 @@ namespace SashaRX.UnityMeshLab
                 }
                 var rootFromNode = root.worldToLocalMatrix * node.localToWorldMatrix;
                 target.meshes.Add((node.name, mesh, rootFromNode));
-                var readable = MeshAccess.Readable(mesh, out bool copy);
-                try
+                if (target.reference == null) target.reference = node;
+            }
+            ReadShown(target);
+            var vertices = new Dictionary<Mesh, Vector3[]>();
+            foreach (var (mesh, rootFromNode, _) in target.shown)
+            {
+                if (!vertices.TryGetValue(mesh, out var points))
                 {
-                    target.triangles += TriangleCount(readable);
-                    foreach (var v in readable.vertices)
+                    var readable = MeshAccess.Readable(mesh, out bool copy);
+                    try
                     {
-                        var p = rootFromNode.MultiplyPoint3x4(v);
-                        if (!unique.Add(p)) continue;
-                        if (!any) { bounds = new Bounds(p, Vector3.zero); any = true; }
-                        else bounds.Encapsulate(p);
+                        points = readable.vertices;
+                        target.triangles += TriangleCount(readable);
                     }
+                    finally { if (copy) Object.DestroyImmediate(readable); }
+                    vertices.Add(mesh, points);
                 }
-                finally { if (copy) Object.DestroyImmediate(readable); }
+                foreach (var v in points)
+                {
+                    var p = rootFromNode.MultiplyPoint3x4(v);
+                    if (!unique.Add(p)) continue;
+                    if (!any) { bounds = new Bounds(p, Vector3.zero); any = true; }
+                    else bounds.Encapsulate(p);
+                }
             }
             target.points = unique.ToArray();
             target.bounds = bounds;
             if (target.meshes.Count == 0) target.blockedBy ??= "The model has no mesh to move";
             target.blockedBy ??= StageBlock() ?? SidecarBlock(fbxPath) ?? SceneEditBlock(instance, model) ?? InstancedBlock(target) ?? SingularBlock(target) ?? UnsavedBlock(target);
             return target;
+        }
+
+        // The model's meshes as the instance places them, and how its root's space relates to the
+        // model's through the reference node. A mesh the instance does not show as the model's (the
+        // write refuses that) stands where the model puts it.
+        static void ReadShown(PivotTarget target)
+        {
+            var instance = target.instance;
+            var modelRoot = target.model.transform;
+            var found = new HashSet<Mesh>();
+            foreach (var filter in instance.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (filter.sharedMesh == null || !(PrefabUtility.GetCorrespondingObjectFromOriginalSource(filter) is MeshFilter source)
+                    || source.sharedMesh != filter.sharedMesh || !source.transform.IsChildOf(modelRoot)) continue;
+                var placed = instance.worldToLocalMatrix * filter.transform.localToWorldMatrix;
+                target.shown.Add((filter.sharedMesh, placed, filter.TryGetComponent(out Renderer renderer) ? renderer.sharedMaterials : null));
+                found.Add(filter.sharedMesh);
+                if (source.transform != target.reference) continue;
+                var inModel = modelRoot.worldToLocalMatrix * source.transform.localToWorldMatrix;
+                if (Mathf.Abs(placed.determinant) > 1e-12f) target.modelFromShown = inModel * placed.inverse;
+            }
+            foreach (var (_, mesh, rootFromNode) in target.meshes)
+                if (found.Add(mesh)) target.shown.Add((mesh, rootFromNode, null));
         }
 
         static Mesh MeshOf(Transform node, out bool skinned)
@@ -282,8 +326,8 @@ namespace SashaRX.UnityMeshLab
         // ── The write ──
 
         /// <summary>
-        /// Moves the pivot of <paramref name="target"/>'s model to <paramref name="pivot"/> (root
-        /// space) in its FBX, and keeps the objects that show it in place. Returns what happened in a
+        /// Moves the pivot of <paramref name="target"/>'s model to <paramref name="pivot"/> (the
+        /// instance root's space, as the tab shows it) in its FBX, and keeps the objects that show it in place. Returns what happened in a
         /// line, with <paramref name="state"/> its state. <paramref name="committed"/> says whether the
         /// file was replaced (then the pivot is moved, even when what followed failed); nothing is changed
         /// while it is false.
@@ -300,9 +344,11 @@ namespace SashaRX.UnityMeshLab
             }
             string file = System.IO.Path.GetFileName(target.fbxPath);
             using var plan = new FbxStructurePlan();
-            string refused = StageBlock() ?? UnsavedBlock(target) ?? PlanShifts(target, pivot, plan);
+            // The pivot is placed on the instance; the file takes it where it falls in the model's space.
+            var inModel = target.modelFromShown.MultiplyPoint3x4(pivot);
+            string refused = StageBlock() ?? UnsavedBlock(target) ?? PlanShifts(target, inModel, plan);
             if (refused != null) return refused;
-            var consumers = PivotConsumers.Scan(target.model, target.fbxPath, pivot);
+            var consumers = PivotConsumers.Scan(target.model, target.fbxPath, inModel, target.reference);
             if (consumers.Refusals.Count > 0)
             {
                 string why = $"'{file}' was not written: {string.Join("; ", consumers.Refusals)}";
@@ -485,11 +531,13 @@ namespace SashaRX.UnityMeshLab
         internal static readonly Color Bounds = new Color(1f, .8f, .3f, .55f);
         /// <summary>A point of the bounds the pivot can snap to.</summary>
         internal static readonly Color BoundsPoint = new Color(1f, .8f, .3f, .9f);
-        /// <summary>The vertex under the cursor in vertex snapping.</summary>
-        internal static readonly Color Vertex = new Color(.3f, 1f, .9f, 1f);
+        /// <summary>The vertices vertex snapping picks from.</summary>
+        internal static readonly Color Vertex = new Color(.3f, 1f, .9f, .8f);
         /// <summary>Where the pivot is now.</summary>
-        internal static readonly Color Current = new Color(.75f, .75f, .75f, .9f);
+        internal static readonly Color Current = new Color(.95f, .95f, .95f, 1f);
         /// <summary>Where it moves to, and the line from the current one.</summary>
         internal static readonly Color Pending = new Color(.35f, .75f, 1f, 1f);
+        /// <summary>The point a click takes, under the cursor, and the new pivot while it is dragged.</summary>
+        internal static readonly Color Hover = new Color(1f, .35f, .25f, 1f);
     }
 }
