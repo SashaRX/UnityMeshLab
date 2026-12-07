@@ -316,14 +316,18 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void PartGroupingRejectsAnInsufficientBudgetWithoutMergingIndependentStructures()
+        public void PartGroupingJoinsTheNearestGroupsWhenTheBudgetIsSmaller()
         {
             var settings = CollisionMeshBuilder.ConvexDecompSettings.CoarseParts;
             settings.maxHulls = 3;
+            settings.resolution = 10000;
             var result = CollisionMeshBuilder.BuildConvexDecomposition(StructuralBench(Quaternion.identity), settings);
-            Assert.IsFalse(result.ok);
-            StringAssert.Contains("4 part groups", result.error);
-            Assert.IsEmpty(result.hulls);
+            owned.AddRange(result.hulls);
+            Assert.IsTrue(result.ok, result.error);
+            Assert.AreEqual(4, result.partGroupCount);
+            Assert.AreEqual(1, result.mergedPartGroups);
+            Assert.IsNotEmpty(result.hulls);
+            Assert.LessOrEqual(result.hulls.Count, 3);
         }
 
         [TestCase(float.NaN, 50)]

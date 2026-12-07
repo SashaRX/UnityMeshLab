@@ -183,7 +183,15 @@ namespace SashaRX.UnityMeshLab
             public string error;
             public List<Mesh> hulls;
             public int sourceTriCount;
+            /// <summary>Part groups found before any were joined to fit Max Hulls.</summary>
             public int partGroupCount;
+            /// <summary>Part groups joined into their nearest neighbours so the hulls fit Max Hulls.</summary>
+            public int mergedPartGroups;
+            /// <summary>
+            /// The widest opening (model units) a hull still closes although it is wider than
+            /// the settings' largest closed gap: the hull budget left no other way. 0 = none.
+            /// </summary>
+            public float closedOpening;
             public List<ElementReport> elementReports;
             public List<ShapeReport> shapeReports;
         }
@@ -455,11 +463,10 @@ namespace SashaRX.UnityMeshLab
                 elementReports = new List<ElementReport>(), shapeReports = new List<ShapeReport>()
             };
             int budget = Mathf.Clamp(settings.maxHulls, 1, 64);
-            if (parts.Count > budget)
-            {
-                result.error = $"Found {parts.Count} part groups, but Max Hulls is {budget}. Increase Max Hulls or group more nearby parts. Whole-mesh decomposition requires Group Nearby Parts and Prepare Elements off.";
-                return result;
-            }
+            // Fewer hulls than groups: the nearest groups share a hull, never an error.
+            parts = CollisionPartGrouper.MergeToBudget(parts, budget, out result.mergedPartGroups);
+            if (result.mergedPartGroups > 0)
+                UvtLog.Info($"Collision: {source.name} has {result.partGroupCount} part groups for Max Hulls {budget}; joined the nearest into {parts.Count}.");
             var meshes = new List<Mesh>();
             var outputs = new List<ConvexDecompResult>();
             var rawMeshes = new List<Mesh>();
@@ -515,6 +522,7 @@ namespace SashaRX.UnityMeshLab
                         hull.name = source.name + "_hull" + result.hulls.Count;
                         result.hulls.Add(hull);
                     }
+                    result.closedOpening = Mathf.Max(result.closedOpening, output.closedOpening);
                     if (output.shapeReports != null) result.shapeReports.AddRange(output.shapeReports);
                     else foreach (var hull in output.hulls) result.shapeReports.Add(new ShapeReport {
                         kind = ShapeKind.ConvexMesh, groupIndex = i, sampledError = -1,
@@ -574,6 +582,8 @@ namespace SashaRX.UnityMeshLab
                     if (finerSpan < span) { DestroyHulls(result.hulls); result = finer; span = finerSpan; }
                     else DestroyHulls(finer.hulls);
                 }
+                // The budget allowed no finer split: say so, the hulls stand.
+                if (span > limit) result.closedOpening = span * 2;
                 return result;
             }
             catch
