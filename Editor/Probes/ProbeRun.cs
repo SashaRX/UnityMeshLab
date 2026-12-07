@@ -477,7 +477,8 @@ namespace SashaRX.UnityMeshLab
             var settings = _outdoor.Copy();
             string sun = Sun(_scene, settings);
             string levelSource = null;
-            var level = _within.Length == 0 && !_oneStreet ? ProbeNavMeshCapture.CaptureLevel(_scene, out levelSource) : new List<ProbeTriangle>();
+            var unwalkable = new List<ProbeTriangle>();
+            var level = _within.Length == 0 && !_oneStreet ? ProbeNavMeshCapture.CaptureLevel(_scene, out levelSource, unwalkable) : new List<ProbeTriangle>();
             var scope = ProbeOutdoorScope.Read(_scene, _rules, _within, settings, level, levelSource);
             // What stands towards the sun past the region throws its shadow in: the geometry is read that far further.
             var snapshot = ProbeSceneCapture.Capture(_scene, CaptureRegion(scope.Region, settings), _rules);
@@ -495,6 +496,9 @@ namespace SashaRX.UnityMeshLab
                     settings.GroundShare, out droppedPieces, settings.MaxRaisedFloor);
                 built = navMesh.Count > 0;
             }
+            int walkableTriangles = navMesh.Count;
+            // The level NavMesh's unwalkable part goes along: the walk over the colliders is not let into it.
+            navMesh.AddRange(unwalkable.Where(triangle => triangle.Bounds.Intersects(regionBox)));
             var region = new ProbeBox(scope.Region.min, scope.Region.max);
             // The moving objects over the region and in no room's box: theirs is the open space's; fixed, as the rooms' probes.
             var centres = ProbeMovingCentres.Find(_scene, _rules, new ProbeCandidateSettings().MinSpacing)
@@ -549,7 +553,7 @@ namespace SashaRX.UnityMeshLab
             if (scope.InteriorNames.Count > 0)
                 layout.Notes.Add($"Rooms left to the interior calculation, no probes in their boxes: {scope.InteriorNames.Count}.");
             if (built)
-                layout.Notes.Add($"No baked NavMesh in the region: one was built from the colliders that stop the player ({navMesh.Count} triangles, the player "
+                layout.Notes.Add($"No baked NavMesh in the region: one was built from the colliders that stop the player ({walkableTriangles} triangles, the player "
                     + $"{settings.AgentRadius:0.##} m wide by radius, {settings.PoseHeight:0.##} m tall, steps up to {settings.StepHeight:0.##} m) and dropped again"
                     + (droppedPieces > 0 ? $"; {droppedPieces} pieces of it left out: smaller than {settings.GroundShare:P0} of the largest or more than {settings.MaxRaisedFloor:0.#} m over the ground around them (roofs, ledges, wall tops, invisible bounds)." : "."));
             layout.Notes.AddRange(found.surface.Notes);
@@ -591,7 +595,7 @@ namespace SashaRX.UnityMeshLab
             {
                 ScenePath = _scene.path, Zones = _zones, Geometry = found.geometry, Sources = snapshot.Sources, Colliders = colliders,
                 Candidates = found.candidates, Layout = layout, Edges = edges,
-                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = navMesh.Count, NavMeshBuilt = built, Placed = found.placed },
+                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = walkableTriangles, NavMeshBuilt = built, Placed = found.placed },
             };
         }
 
