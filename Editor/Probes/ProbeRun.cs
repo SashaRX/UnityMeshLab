@@ -350,23 +350,27 @@ namespace SashaRX.UnityMeshLab
 
         // The run is over without its worker part, which did not stop: cancelled. The worker still running is handed out with
         // the source of the token it reads, for whoever keeps them until it has ended (script reloads have to wait for it);
-        // null when none runs. Nothing is read from the worker afterwards.
-        public Task Leave(out CancellationTokenSource cancellation)
+        // false when none runs. Nothing is read from the worker afterwards.
+        public bool Leave(out Task work, out CancellationTokenSource cancellation)
         {
+            work = null;
             cancellation = null;
             if (_disposed)
-                return null;
-            var work = Waiting ? _work : null;
+                return false;
+            bool waiting = Waiting;
             _disposed = true;
             _cancel.Cancel();
             if (!Finished)
                 Cancelled = true;
             Finish();
-            if (work == null)
+            if (!waiting)
+            {
                 _cancel.Dispose();
-            else
-                cancellation = _cancel;
-            return work;
+                return false;
+            }
+            work = _work;
+            cancellation = _cancel;
+            return true;
         }
 
         // One short step on the main thread. False once the run is over: Result, Cancelled or Error say how.

@@ -439,8 +439,7 @@ namespace SashaRX.UnityMeshLab
             if (ended.Waiting)
             {
                 string stage = ended.Stage ?? "the calculation";
-                var work = ended.Leave(out var cancellation);
-                if (work != null)
+                if (ended.Leave(out var work, out var cancellation))
                     UiJob.LeaveBehind(ToolName, stage, work, cancellation);
             }
             ended.Dispose();
