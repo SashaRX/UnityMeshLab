@@ -16,9 +16,7 @@ namespace SashaRX.UnityMeshLab
 
         // What the header shows, read once a frame on Layout: a run ends between two events of a frame, and what is drawn
         // must not change between them.
-        bool headerRunning;
-        float headerFraction;
-        string headerBar, headerLine;
+        string headerLine;
         UiState headerState;
 
         void DrawHeader()
@@ -26,8 +24,6 @@ namespace SashaRX.UnityMeshLab
             if (Event.current.type == EventType.Layout)
                 ReadHeader();
             GUILayout.Space(UiTheme.RowGap);
-            if (headerRunning && UiStatus.Progress(headerFraction, headerBar, "Stop the calculation"))
-                run?.Cancel();
             bool error = headerState == UiState.Error;
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -43,11 +39,8 @@ namespace SashaRX.UnityMeshLab
 
         void ReadHeader()
         {
-            headerRunning = run != null;
-            if (headerRunning)
+            if (run != null)
             {
-                headerFraction = run.Progress;
-                headerBar = RunLine();
                 headerLine = RunStage();
                 headerState = UiState.Running;
                 return;

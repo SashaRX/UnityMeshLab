@@ -473,7 +473,7 @@ namespace SashaRX.UnityMeshLab
             var widths = ResolveColumnWidths(position.width, sideW, rightSideW, rightSidebar != null);
             float handleW = SplitterWidth(position.width, rightSidebar != null);
             float toolbarHeight = EditorGUIUtility.singleLineHeight + 2;
-            var body = new Rect(0, toolbarHeight, position.width, Mathf.Max(0, position.height - toolbarHeight - kProgressStripHeight));
+            var body = new Rect(0, toolbarHeight, position.width, Mathf.Max(0, position.height - toolbarHeight - ProgressStripsHeight));
             // Areas isolate content's minimum widths (toolbars, long labels and
             // scroll views) from adjacent columns. Always use the window width,
             // even if the toolbar's GUILayout group requests a wider root.
@@ -552,7 +552,8 @@ namespace SashaRX.UnityMeshLab
             // status-bar-style row that doesn't displace the toolbar / sub-tabs
             // layout when the active state toggles. The reserved height is
             // unconditional so appearing / disappearing also doesn't shift.
-            GUILayout.BeginArea(new Rect(0, position.height - kProgressStripHeight, position.width, kProgressStripHeight));
+            GUILayout.BeginArea(new Rect(0, position.height - ProgressStripsHeight, position.width, ProgressStripsHeight));
+            DrawOwnWorkStrips();
             DrawProgressStrip();
             GUILayout.EndArea();
         }
@@ -762,27 +763,67 @@ namespace SashaRX.UnityMeshLab
         // ════════════════════════════════════════════════════════════
         const float kProgressStripHeight = 22f;
 
-        void DrawProgressStrip()
+        // Every work in flight has its row in this one place, with its Cancel in the same spot: the job's strip, and
+        // over it a row for each tab's own run (IUvToolOwnWork) that goes on beside it. Read on the layout event, so
+        // the rows and the body over them agree within a frame.
+        readonly List<(IUvTool tool, IUvToolOwnWork work)> ownWorkRows = new List<(IUvTool, IUvToolOwnWork)>();
+
+        float ProgressStripsHeight
         {
-            var rect = GUILayoutUtility.GetRect(0, kProgressStripHeight,
-                GUILayout.ExpandWidth(true), GUILayout.Height(kProgressStripHeight));
+            get
+            {
+                if (Event.current == null || Event.current.type == EventType.Layout) ReadOwnWorkRows();
+                return kProgressStripHeight * OwnWorkStripRows(ownWorkRows.Count, UvProgress.IsActive);
+            }
+        }
 
-            var snap = UvProgress.Current;
+        // The rows the strips take: one for each own run and one for a job in flight; an own run alone stands in the
+        // place of the job's strip. Never less than the one row always kept.
+        internal static int OwnWorkStripRows(int ownRuns, bool jobActive) => Mathf.Max(1, ownRuns + (jobActive ? 1 : 0));
 
-            // Background — matches the toolbar so the bottom strip visually
-            // mirrors the top one. Active state darkens to draw attention.
+        void ReadOwnWorkRows()
+        {
+            ownWorkRows.Clear();
+            foreach (var tool in tools)
+                if (tool is IUvToolOwnWork work && work.OwnWorkInFlight)
+                    ownWorkRows.Add((tool, work));
+        }
+
+        void DrawOwnWorkStrips()
+        {
+            foreach (var (tool, work) in ownWorkRows)
+            {
+                var rect = GUILayoutUtility.GetRect(0, kProgressStripHeight, GUILayout.ExpandWidth(true), GUILayout.Height(kProgressStripHeight));
+                DrawStripBackground(rect, true);
+                string phase = work.OwnWorkPhase;
+                DrawWorkRow(rect, string.IsNullOrEmpty(phase) ? tool.ToolName : tool.ToolName + " · " + phase, null, work.OwnWorkFraction, null,
+                    true, work.OwnWorkStopping, work.StopOwnWork);
+            }
+        }
+
+        // The strip's ground: as the toolbar, darker under work in flight, with a hairline over it.
+        static void DrawStripBackground(Rect rect, bool active)
+        {
             Color toolbarTint = EditorGUIUtility.isProSkin
                 ? new Color(0.235f, 0.235f, 0.235f)
                 : new Color(0.78f, 0.78f, 0.78f);
             Color activeTint = EditorGUIUtility.isProSkin
                 ? new Color(0.16f, 0.16f, 0.16f)
                 : new Color(0.70f, 0.70f, 0.70f);
-            EditorGUI.DrawRect(rect, snap.active ? activeTint : toolbarTint);
-
-            // Top hairline — separates the strip from the content above.
-            // (Bottom is the window edge so no separator needed there.)
+            EditorGUI.DrawRect(rect, active ? activeTint : toolbarTint);
             var sep = new Rect(rect.x, rect.y, rect.width, 1);
             EditorGUI.DrawRect(sep, new Color(0, 0, 0, EditorGUIUtility.isProSkin ? 0.45f : 0.25f));
+        }
+
+        void DrawProgressStrip()
+        {
+            var snap = UvProgress.Current;
+
+            // With a tab's own run in flight and no job, its row stands in the strip's place.
+            if (!snap.active && ownWorkRows.Count > 0) return;
+            var rect = GUILayoutUtility.GetRect(0, kProgressStripHeight,
+                GUILayout.ExpandWidth(true), GUILayout.Height(kProgressStripHeight));
+            DrawStripBackground(rect, snap.active);
 
             if (!snap.active)
             {
@@ -821,10 +862,31 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
+            // Compose primary (title · phase) and optional detail. Drop
+            // detail when it duplicates the phase verbatim.
+            string primary = snap.title ?? string.Empty;
+            if (!string.IsNullOrEmpty(snap.phase))
+            {
+                if (!string.IsNullOrEmpty(primary)) primary += " · ";
+                primary += snap.phase;
+            }
+            string detail = snap.detail;
+            if (!string.IsNullOrEmpty(detail) && !string.IsNullOrEmpty(snap.phase)
+                && detail.StartsWith(snap.phase, System.StringComparison.Ordinal))
+                detail = null;
+            DrawWorkRow(rect, primary, detail, snap.fraction, $"{snap.Elapsed:0.0}s", snap.cancelable, snap.cancelRequested, UvProgress.RequestCancel);
+            // An unknown fraction is a band that moves: keep it moving.
+            if (snap.fraction < 0f) Repaint();
+        }
+
+        // Work in flight as a row of the strip, a job's and a tab's own run alike: the fill, what runs and where
+        // it is, the time it took so far, and Cancel in its slot at the right edge.
+        static void DrawWorkRow(Rect rect, string primary, string detail, float fraction, string elapsed, bool cancelable, bool cancelRequested, Action cancel)
+        {
             // Fill — determinate fraction or animated marquee for indeterminate.
             var innerRect = new Rect(rect.x, rect.y + 1, rect.width, rect.height - 1);
-            float frac = snap.fraction;
-            Color fillColor = snap.cancelRequested
+            float frac = fraction;
+            Color fillColor = cancelRequested
                 ? new Color(0.95f, 0.55f, 0.20f, 0.50f)
                 : new Color(0.30f, 0.60f, 0.95f, 0.50f);
             if (frac >= 0f)
@@ -844,22 +906,7 @@ namespace SashaRX.UnityMeshLab
                 var fill = new Rect(x, innerRect.y, bandW, innerRect.height);
                 fillColor.a = 0.38f;
                 EditorGUI.DrawRect(fill, fillColor);
-                Repaint(); // keep the marquee moving.
             }
-
-            // Compose primary (title · phase) and optional detail. Drop
-            // detail when it duplicates the phase verbatim.
-            string primary = snap.title ?? string.Empty;
-            if (!string.IsNullOrEmpty(snap.phase))
-            {
-                if (!string.IsNullOrEmpty(primary)) primary += " · ";
-                primary += snap.phase;
-            }
-            string detail = snap.detail;
-            if (!string.IsNullOrEmpty(detail) && !string.IsNullOrEmpty(snap.phase)
-                && detail.StartsWith(snap.phase, System.StringComparison.Ordinal))
-                detail = null;
-            string elapsed = $"{snap.Elapsed:0.0}s";
 
             // Column geometry. Cancel button gets its own slot pinned to the
             // right edge; elapsed sits to its left; primary/detail share the
@@ -868,7 +915,7 @@ namespace SashaRX.UnityMeshLab
             const float kBtnPad = 6f;
             const float kElapsedW = 44f;
             const float kColGap = 8f;
-            bool showCancel = snap.cancelable || snap.cancelRequested;
+            bool showCancel = cancelable || cancelRequested;
             float rightReserve = showCancel ? (kBtnW + kBtnPad) : kBtnPad;
 
             var elapsedRect = new Rect(rect.xMax - rightReserve - kElapsedW, rect.y,
@@ -896,21 +943,21 @@ namespace SashaRX.UnityMeshLab
             if (!string.IsNullOrEmpty(detail))
                 GUI.Label(primaryRect, detail, detailStyle);
             GUI.Label(primaryRect, primary, primaryStyle);
-            GUI.Label(elapsedRect, elapsed, elapsedStyle);
+            if (!string.IsNullOrEmpty(elapsed)) GUI.Label(elapsedRect, elapsed, elapsedStyle);
 
             // Cancel control — vertically centred against the strip and
             // sized to the strip's height (minus 4px breathing room) so it
             // sits cleanly inside the row instead of overflowing.
-            if (snap.cancelable && !snap.cancelRequested)
+            if (cancelable && !cancelRequested)
             {
                 float btnH = rect.height - 4f;
                 var btnRect = new Rect(rect.xMax - kBtnW - kBtnPad,
                                        rect.y + (rect.height - btnH) * 0.5f,
                                        kBtnW, btnH);
                 if (GUI.Button(btnRect, "Cancel", EditorStyles.miniButton))
-                    UvProgress.RequestCancel();
+                    cancel();
             }
-            else if (snap.cancelRequested)
+            else if (cancelRequested)
             {
                 var labelRect2 = new Rect(rect.xMax - kBtnW - kBtnPad, rect.y,
                                           kBtnW, rect.height);
