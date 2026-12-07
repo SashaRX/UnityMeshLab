@@ -32,6 +32,8 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Open pieces kept as they are: sheets without thickness, and pieces no repair closed (with why).</summary>
             internal int sheetParts, openParts;
             internal string openReason;
+            /// <summary>Simplified: how far a remesh may have moved the surface the fit is measured against, model units.</summary>
+            internal float remeshMoved;
             internal bool coacdUnavailable;
             /// <summary>Simplified: the error asked for, model units.</summary>
             internal float requestedError;
@@ -91,7 +93,9 @@ namespace SashaRX.UnityMeshLab
         {
             var said = new List<string>();
             if (node.cappedParts > 0) said.Add($"holes closed by flat caps in {Pieces(node.cappedParts)}");
-            if (node.remeshedParts > 0) said.Add($"{Pieces(node.remeshedParts)} remeshed into a closed solid");
+            if (node.remeshedParts > 0)
+                said.Add($"{Pieces(node.remeshedParts)} remeshed into a closed solid" +
+                         (node.remeshMoved > 0 ? Invariant($" (moved up to {node.remeshMoved:0.####} units, on top of the fit)") : ""));
             if (node.sheetParts > 0) said.Add($"{Pieces(node.sheetParts)} without thickness kept as {(node.sheetParts == 1 ? "a sheet" : "sheets")}");
             if (node.openParts > 0)
                 said.Add($"{Pieces(node.openParts)} left open" + (string.IsNullOrEmpty(node.openReason) ? "" : $" ({node.openReason})"));

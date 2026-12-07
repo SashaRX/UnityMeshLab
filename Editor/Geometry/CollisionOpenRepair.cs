@@ -37,6 +37,8 @@ namespace SashaRX.UnityMeshLab
         internal struct Counts
         {
             internal int closed, capped, remeshed, sheets, open;
+            /// <summary>How far a remesh may have moved a piece's surface, at most (model units): half a cell and its own simplification.</summary>
+            internal float moved;
             /// <summary>Why the first piece left open stays open.</summary>
             internal string openReason;
 
@@ -46,6 +48,7 @@ namespace SashaRX.UnityMeshLab
             {
                 closed += other.closed; capped += other.capped; remeshed += other.remeshed;
                 sheets += other.sheets; open += other.open;
+                moved = Math.Max(moved, other.moved);
                 openReason ??= other.openReason;
             }
         }
@@ -64,7 +67,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <param name="maxClosedGap">Openings this wide stay open through a remesh (model units, 0: none).</param>
-        /// <param name="maxError">How far a remesh may move the surface (model units, 0: no limit).</param>
+        /// <param name="maxError">How far a remesh may move the surface, voxels and simplification together (model units, 0: no limit).</param>
         internal static Repaired Repair(Vector3[] positions, int[] indices, CollisionMeshBuilder.OpenMeshes mode, float maxClosedGap, float maxError = 0)
         {
             CollisionCoacd.Weld(positions, indices, out var welded, out var faces);
@@ -116,11 +119,12 @@ namespace SashaRX.UnityMeshLab
             }
             if (mode != CollisionMeshBuilder.OpenMeshes.Remesh) return LeftOpen(result, capped.reason);
             var remeshed = result;
-            if (TryRemesh(welded, faces, maxClosedGap, maxError, ref remeshed, out float cell))
+            if (TryRemesh(welded, faces, maxClosedGap, maxError, ref remeshed, out float cell, out float moved))
             {
                 // A sheet voxelised is a shell a cell or two thick: the sheet itself is the better collider.
                 if (Thickness(remeshed.positions, remeshed.indices) < Mathf.Max(SheetThickness * diagonal, 2 * cell)) return Sheet(result);
                 remeshed.pieces.remeshed = 1;
+                remeshed.pieces.moved = moved;
                 return remeshed;
             }
             return LeftOpen(result, remeshed.reason ?? capped.reason);
@@ -276,24 +280,29 @@ namespace SashaRX.UnityMeshLab
             return cells > int.MaxValue ? int.MaxValue : (int)cells;
         }
 
-        static bool TryRemesh(Vector3[] welded, int[] faces, float maxClosedGap, float maxError, ref Repaired result, out float cell)
+        // The remesh's error budget: half to the voxels (half a cell off), half to its simplification.
+        static bool TryRemesh(Vector3[] welded, int[] faces, float maxClosedGap, float maxError, ref Repaired result, out float cell, out float moved)
         {
             cell = 0;
+            moved = 0;
             try
             {
                 float diagonal = CollisionSimplifier.Diagonal(welded);
-                int needed = Needed(diagonal, maxClosedGap, maxError);
+                int needed = Needed(diagonal, maxClosedGap, maxError * .5f);
                 if (needed > MaxResolution)
                 {
                     result.reason = $"remesh refused: keeping openings of {Units(maxClosedGap)} within an error of {Units(maxError)} needs {needed} cells across, over {MaxResolution}";
                     return false;
                 }
                 RemeshNative.CheckAvailable(() => { });
-                int resolution = Resolution(diagonal, maxClosedGap, maxError);
+                int resolution = Resolution(diagonal, maxClosedGap, maxError * .5f);
                 cell = diagonal / resolution;
                 var settings = new RemeshSettings { voxelResolution = resolution };
+                // Relative to the mesh's extent, which the diagonal never undercuts.
+                if (maxError > 0 && diagonal > 0) settings.maximumError = Mathf.Min(settings.maximumError, maxError * .5f / diagonal);
                 var voxels = RemeshNative.Voxelize(welded, faces, settings, CancellationToken.None);
                 var simple = RemeshNative.Simplify(voxels, settings, CancellationToken.None, out _);
+                moved = cell * .5f + settings.maximumError * diagonal;
                 CollisionCoacd.Weld(simple.positions, simple.indices, out var remeshed, out var remeshedFaces);
                 if (!CollisionCoacd.Closed(remeshedFaces)) { result.reason = "the remesh is not closed"; return false; }
                 result = new Repaired { outcome = Outcome.Remeshed, positions = remeshed, indices = remeshedFaces };

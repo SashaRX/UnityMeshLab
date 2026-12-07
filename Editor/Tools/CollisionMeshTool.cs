@@ -691,6 +691,7 @@ namespace SashaRX.UnityMeshLab
             node.sheetParts = repair.sheets;
             node.openParts = repair.open;
             node.openReason = repair.openReason;
+            node.remeshMoved = repair.moved;
         }
 
         static void ReportHulls(Source source, CollisionMeshBuilder.ConvexDecompResult result)

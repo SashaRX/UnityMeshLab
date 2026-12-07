@@ -131,6 +131,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var open = new CollisionReport.Node { built = CollisionReport.Built.Simplified, sheetParts = 1, openParts = 2, openReason = "edges shared by more than two faces" };
             Assert.AreEqual("1 piece without thickness kept as a sheet; 2 pieces left open (edges shared by more than two faces)", CollisionReport.Repaired(open));
             CollectionAssert.Contains(CollisionReport.Remarks(node), CollisionReport.Repaired(node));
+            node.remeshMoved = .02f;
+            StringAssert.Contains("(moved up to 0.02 units, on top of the fit)", CollisionReport.Repaired(node));
             Assert.IsNull(CollisionReport.Repaired(new CollisionReport.Node()));
         }
 

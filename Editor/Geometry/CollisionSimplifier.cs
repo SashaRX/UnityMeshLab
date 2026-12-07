@@ -63,8 +63,10 @@ namespace SashaRX.UnityMeshLab
             // A collider has no use for UVs or normals: corners are joined by position alone, degenerate and
             // repeated faces dropped, and a piece that is not closed closed first, so the simplification
             // works on a solid (a cap joins its flat neighbours; a border no longer pins its vertices).
+            // One error budget for both: a remesh takes at most half of it, the simplification what is left.
             float diagonal = Diagonal(positions);
-            var repair = CollisionOpenRepair.Repair(positions, indices, settings.openMeshes, 0, settings.maxError * diagonal);
+            float budget = settings.maxError * diagonal;
+            var repair = CollisionOpenRepair.Repair(positions, indices, settings.openMeshes, 0, budget * .5f);
             var welded = repair.positions;
             var faces = repair.indices;
             result.repair = repair.pieces;
@@ -75,7 +77,7 @@ namespace SashaRX.UnityMeshLab
             result.regions = regions.regionCount;
             if (regions.indices.Length == 0) { result.error = "Mesh has no faces with area"; return result; }
 
-            float error = settings.maxError * Diagonal(welded);
+            float error = Mathf.Max(0, budget - repair.pieces.moved);
             var output = new uint[regions.indices.Length];
             int code = MeshoptNative.meshoptSimplifyConstrained(
                 PositionBytes(regions.positions), (uint)regions.positions.Length, 12,
@@ -98,7 +100,8 @@ namespace SashaRX.UnityMeshLab
                 result.indices = indicesOut;
             }
             if (result.indices.Length == 0) { result.error = "Simplification removed all triangles; lower Max Error"; return result; }
-            result.resultError = FinalError(outError, flat, result.flat);
+            // Measured against the repaired surface, the fit misses what a remesh moved: the error says it.
+            result.resultError = FinalError(outError, flat, result.flat) + repair.pieces.moved;
             result.ok = true;
             return result;
         }
