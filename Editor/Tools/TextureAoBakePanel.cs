@@ -259,15 +259,24 @@ namespace SashaRX.UnityMeshLab
             string path = EditorUtility.SaveFilePanelInProject("Save texture AO", result.name + "_AO", "tga", "Save linear AO texture with RLE compression.");
             if (string.IsNullOrEmpty(path)) return;
             running = true;
+            // Cancel from the strip stops a save that has not written yet; once the write starts it ends whole
+            // (WholeFile), and the import of that whole file follows.
+            var cts = new CancellationTokenSource(); cancellation = cts;
+            var token = cts.Token;
             try {
                 string absolute = Path.GetFullPath(path); byte[] tga = result.tga;
-                await Task.Run(() => WholeFile.WriteAllBytes(absolute, tga), CancellationToken.None);
+                await Task.Run(() => { token.ThrowIfCancellationRequested(); WholeFile.WriteAllBytes(absolute, tga); }, token);
                 AssetDatabase.ImportAsset(path);
                 TextureAssets.Configure(path, TextureAssets.Kind.Linear, result.maps.size);
                 status = "Saved linear AO: " + path;
             }
+            catch (OperationCanceledException) { status = "Save cancelled: nothing written."; }
             catch (Exception ex) { status = ex.Message; UvtLog.Error("[Texture AO] Save failed: " + ex.Message); }
-            finally { running = false; repaint?.Invoke(); }
+            finally {
+                if (ReferenceEquals(cancellation, cts)) cancellation = null;
+                cts.Dispose();
+                running = false; repaint?.Invoke();
+            }
         }
 
         // True-colour TGA, image type 10, 24-bit BGR, bottom-left origin. Packets
