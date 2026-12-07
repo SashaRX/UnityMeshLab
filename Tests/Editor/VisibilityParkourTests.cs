@@ -150,5 +150,17 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreNotEqual(VisibilityWalking.Key(new VisibilitySettings()), VisibilityWalking.Key(settings),
                 "Turning parkour off reads the walking again.");
         }
+
+        [Test]
+        public void DefaultsFollowTheGamesControllerAndTheRadiusReadsTheWalkingAgain()
+        {
+            var settings = new VisibilitySettings();
+            Assert.AreEqual(.45f, settings.playerRadius, 1e-5f, "The controller's capsule radius.");
+            Assert.AreEqual(.8f, settings.jumpHeight, 1e-5f, "4 m/s up against gravity 10 tops at 0.8 m.");
+            Assert.AreEqual(.9f, VisibilityScene.Parkour.For(settings, settings.playerRadius).step, 1e-5f);
+            var thin = settings.Clone();
+            thin.playerRadius = .2f;
+            Assert.AreNotEqual(VisibilityWalking.Key(settings), VisibilityWalking.Key(thin), "A new radius reads the walking again.");
+        }
     }
 }

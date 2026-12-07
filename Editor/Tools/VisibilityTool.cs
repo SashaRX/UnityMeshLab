@@ -495,6 +495,9 @@ namespace SashaRX.UnityMeshLab
                 s.crouchEyeHeight = Mathf.Max(0f, UiFields.Number("Crouch", s.crouchEyeHeight));
                 s.jumpHeight = Mathf.Max(0f, UiFields.Number("Jump", s.jumpHeight));
             });
+            s.playerRadius = Mathf.Max(.05f, UiFields.Float("Player radius, m", "The player's capsule in a NavMesh built from the colliders " +
+                "(rooms behind doors, parkour, a level without its own NavMesh): a passage narrower than twice it is not walked, a ledge or " +
+                "a box top narrower is not stood on.", s.playerRadius));
             s.maxDistance = Mathf.Max(0f, UiFields.Float("Max view distance, m", "0: no limit.", s.maxDistance));
         }
 

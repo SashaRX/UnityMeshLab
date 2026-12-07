@@ -23,7 +23,11 @@ namespace SashaRX.UnityMeshLab
         public bool denserAtEdges = true;
         public float edgeSpacing = 1f;
         // The standing eye over the NavMesh; a crouching eye; the standing eye raised by a jump. 0: no crouch, no jump.
-        public float eyeHeight = 1.7f, crouchEyeHeight = 1f, jumpHeight = .5f;
+        // The jump as the game's controller makes it: 4 m/s up against gravity 10 m/s² tops at 0.8 m.
+        public float eyeHeight = 1.7f, crouchEyeHeight = 1f, jumpHeight = .8f;
+        // The player's radius in a NavMesh built from the colliders (the controller's capsule, 0.45 m): a passage narrower
+        // than twice it is not walked, a ledge or a box top narrower is not stood on.
+        public float playerRadius = .45f;
         // The furthest an eye sees, 0: no limit.
         public float maxDistance = 300f;
         // Points on each object's surface, spread by area.
@@ -83,11 +87,12 @@ namespace SashaRX.UnityMeshLab
         // The settings it was read for, as Key words them.
         public string key;
 
-        // The settings the walking depends on: the region's objects, the player's lowest pose, the rooms behind doors, the doors,
+        // The settings the walking depends on: the region's objects, the player's lowest pose and radius, the rooms behind doors, the doors,
         // the parkour reach.
         internal static string Key(VisibilitySettings s) => string.Join("|", s.layers, s.staticOnly, s.walkIntoRooms, s.doorsOpen,
             s.doorWords == null ? "" : string.Join(",", s.doorWords), s.eyeHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
             s.crouchEyeHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture), s.parkour,
+            s.playerRadius.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
             s.climbHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
             s.jumpGap.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
             s.dropHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
@@ -731,7 +736,7 @@ namespace SashaRX.UnityMeshLab
             var rules = ProbeSceneRules.Project;
             // The lowest pose the player takes: a passage only crouched through is walked too.
             float pose = settings.crouchEyeHeight > .05f ? Mathf.Min(settings.eyeHeight, settings.crouchEyeHeight) : settings.eyeHeight;
-            var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, pose) };
+            var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, pose), AgentRadius = Mathf.Max(.05f, settings.playerRadius) };
             // A collider the room build kept as a wall, the same test: it stops the player on any layer (Ignore Raycast too),
             // is not in an excluded area, and is not open (a door).
             var references = new Dictionary<Scene, (Transform root, ProbeSceneRules rules)>();

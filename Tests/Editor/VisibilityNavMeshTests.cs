@@ -72,6 +72,8 @@ namespace SashaRX.UnityMeshLab.Tests
             samplesPerObject = 16, backFaces = true, layers = 1 << FixtureLayer,
             // These fixtures test the walking and the rooms; parkour onto their boxes and roofs is VisibilityParkourTests'.
             parkour = false,
+            // Their passages are sized for the thin walking agent they were written for.
+            playerRadius = .2f,
         };
 
         Scene AddScene(string name)
