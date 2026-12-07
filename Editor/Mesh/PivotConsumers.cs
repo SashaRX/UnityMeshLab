@@ -162,15 +162,25 @@ namespace SashaRX.UnityMeshLab
             if (meshes != null)
                 foreach (var collider in instanceRoot.GetComponentsInChildren<MeshCollider>(true))
                 {
-                    if (collider.sharedMesh == null || !meshes.Contains(collider.sharedMesh) || FromModel(collider, modelRoot)) continue;
-                    // A collider added on a node of the model moves as that node's meshes do when its mesh's node
-                    // stands like that node against the root; anywhere else it would part from the model.
+                    if (collider.sharedMesh == null || FromModel(collider, modelRoot)) continue;
+                    bool modelMesh = meshes.Contains(collider.sharedMesh);
                     var node = PrefabUtility.GetCorrespondingObjectFromOriginalSource(collider.transform);
-                    var meshNode = modelRoot.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.sharedMesh == collider.sharedMesh);
-                    bool alike = node != null && node.IsChildOf(modelRoot) && meshNode != null && CollisionConsumers.SameMatrix(
+                    bool onModelNode = node != null && node.IsChildOf(modelRoot);
+                    // On an added object it moves with that object, which is kept in place: right for a mesh of
+                    // its own, wrong for one of the model's, which moves with the file as well.
+                    if (!onModelNode)
+                    {
+                        if (modelMesh)
+                            return $"'{instanceRoot.name}/{collider.name}' has a MeshCollider with the model's mesh '{collider.sharedMesh.name}' on an added object: it would part from the model; remove it or use a copy of the mesh first";
+                        continue;
+                    }
+                    // On a node of the model it moves with the root: it stays with the geometry only through a
+                    // mesh of the model whose node stands like this one against the root.
+                    var meshNode = modelMesh ? modelRoot.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.sharedMesh == collider.sharedMesh) : null;
+                    bool alike = meshNode != null && CollisionConsumers.SameMatrix(
                         modelRoot.worldToLocalMatrix * node.localToWorldMatrix, modelRoot.worldToLocalMatrix * meshNode.transform.localToWorldMatrix, 1e-4f);
                     if (!alike)
-                        return $"'{instanceRoot.name}/{collider.name}' has a MeshCollider added with the model's mesh '{collider.sharedMesh.name}' where that mesh's node does not stand: it would part from the model; remove it or use a copy of the mesh first";
+                        return $"'{instanceRoot.name}/{collider.name}' has a MeshCollider with '{collider.sharedMesh.name}', whose points do not move with the model's: it would part from the model; regenerate it after the pivot move, or remove it first";
                 }
             return null;
         }
