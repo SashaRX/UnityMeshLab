@@ -576,6 +576,23 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, plan.splits[0].parts.Count);
             StringAssert.Contains("two parts named 'Crate_Wood'", plan.refusals.Single());
         }
+
+        [Test]
+        public void PartsOfTwoSplitsUnderOneNameAreRefused()
+        {
+            // Node A with material B_C and node A_B with material C both make a part A_B_C.
+            var first = new FbxStructurePlan.Split { source = new MeshMergeRecords.Part { meshName = "A", nodeName = "A" } };
+            first.parts.Add(new FbxStructurePlan.SplitPart { name = "A_B_C", submesh = 0 });
+            var second = new FbxStructurePlan.Split { source = new MeshMergeRecords.Part { meshName = "A_B", nodeName = "A_B" } };
+            second.parts.Add(new FbxStructurePlan.SplitPart { name = "A_B_C", submesh = 1 });
+            var method = typeof(FbxStructureWrite).GetMethod("RequireDistinctPartNames", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+
+            var thrown = Assert.Throws<System.Reflection.TargetInvocationException>(
+                () => method.Invoke(null, new object[] { new List<FbxStructurePlan.Split> { first, second } }));
+
+            Assert.IsInstanceOf<FbxStructureRefusalException>(thrown.InnerException);
+            StringAssert.Contains("'A_B_C' would be the name of a part of 'A' and of 'A_B'", thrown.InnerException.Message);
+        }
     }
 }
 #endif

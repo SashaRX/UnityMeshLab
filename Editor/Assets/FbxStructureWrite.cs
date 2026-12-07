@@ -1121,6 +1121,7 @@ namespace SashaRX.UnityMeshLab
             List<(FbxStructurePlan.Merge merge, FbxNode node)> mergeRemovals, bool preserveHierarchy)
         {
             var sources = new List<(FbxStructurePlan.Split, Reference)>();
+            RequireDistinctPartNames(plan.splits);
             foreach (var split in plan.splits)
             {
                 var node = MeshNodeOf(document, tagged, split.source, null)
@@ -1131,6 +1132,19 @@ namespace SashaRX.UnityMeshLab
                 sources.Add((split, source));
             }
             return sources;
+        }
+
+        // No two parts of this save share a name: the parts are found again by name after the import.
+        static void RequireDistinctPartNames(List<FbxStructurePlan.Split> splits)
+        {
+            var owners = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var split in splits)
+                foreach (var part in split.parts)
+                {
+                    if (owners.TryGetValue(part.name, out var other))
+                        throw new FbxStructureRefusalException($"'{part.name}' would be the name of a part of '{other}' and of '{split.source.nodeName}'; rename a node or a material so their parts differ");
+                    owners.Add(part.name, split.source.nodeName);
+                }
         }
 
         // The split node is in no other change of this save.
