@@ -22,6 +22,8 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             string name = "__MeshLabPrepareWritableUndoTests_" + System.Guid.NewGuid().ToString("N");
             Folder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder("Assets", name));
+            // Records an earlier test left (objects destroyed since) must not be what Undo restores here.
+            Undo.ClearAll();
         }
 
         [TearDown]

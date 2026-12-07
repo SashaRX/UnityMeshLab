@@ -1,0 +1,19 @@
+{
+  "name": "SashaRX.UnityMeshLab.Visibility",
+  "rootNamespace": "SashaRX.UnityMeshLab",
+  "references": [
+    "SashaRX.UnityMeshLab.Core",
+    "SashaRX.UnityMeshLab.Probes"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

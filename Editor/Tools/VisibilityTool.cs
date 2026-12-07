@@ -1178,14 +1178,14 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // Baked as the analysis did (BakePosed: the bones' current pose; with scale, in the renderer's local space), so
+        // Baked as the analysis did (SkinnedMeshPose.Bake: the bones' current pose; with scale, in the renderer's local space), so
         // localToWorld places it as for a MeshRenderer.
         Mesh Posed(SkinnedMeshRenderer skinned)
         {
             if (skinned.sharedMesh == null) return null;
             if (paintPosed.TryGetValue(skinned, out var mesh) && mesh != null) return mesh;
             mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
-            RemeshSource.BakePosed(skinned, mesh);
+            SkinnedMeshPose.Bake(skinned, mesh);
             paintPosed[skinned] = mesh;
             return mesh;
         }

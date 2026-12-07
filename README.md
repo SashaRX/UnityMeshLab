@@ -11,11 +11,10 @@ Open the window with **Tools → Mesh Lab → Open Mesh Lab**. The toolbar selec
 | Tab | Purpose |
 |-----|---------|
 | **UV2 Transfer** | Build a UV2 lightmap layout by repacking the UV0 shells of LOD0, then transfer it to the other LODs (or only build it, for meshes without a LODGroup); export to FBX or the sidecar |
-| **LOD Gen** | Generate LOD meshes with meshoptimizer simplification, UV2 preserved; create the LODGroup |
+| **LOD Gen** | Generate LOD meshes from a screen error with meshoptimizer, shape edges and UV2 seams kept; create the LODGroup |
 | **Remesh & Bake** | Experimental: voxel remesh → simplify → new UV0 → bake materials or the lit scene onto a fresh low-poly model, saved as FBX / mesh + material + prefab + maps |
 | **Foliage Normals** | Build a smooth voxel envelope with uniform proxy triangles, or use a sphere/open hemisphere, then transfer normals to selected leaf cards; preview, Undo apply and separate mesh assets |
-| **Collision** | Collision meshes from any LOD: one simplified non-convex mesh, or a V-HACD convex decomposition |
-| **UV1 Hierarchy** | Per-mesh UV1 repack across a GameObject subtree, with or without a LODGroup |
+| **Collision** | Collision meshes from any LOD: one simplified non-convex mesh, or a convex decomposition (CoACD, V-HACD for parts that are not closed) |
 | **Prefab Builder** | Hierarchy, LOD levels, split / merge by material and collision of a prefab in one place, with edge and problem previews in the 3D view |
 | **Cleanup** | Scan and fix mesh, material, collider and scene hygiene after UV, LOD, collision and FBX operations |
 | **Prepare** | Prepare FBX models, prefabs and scene objects for the game through their recipe: validate, importer preset, materials, colliders with surfaces, prefab variant; Preview, then Apply |
@@ -77,8 +76,8 @@ A model without LODs (an interior part, a prop) needs no LODGroup. Select a mesh
 
 ## LOD Generation
 
-* Generate LOD meshes from LOD0 with meshoptimizer simplification
-* Configurable target ratios, error thresholds and attribute weights (UV2, normals)
+* Generate LOD meshes from LOD0 with the LOD core (meshoptimizer): each level as light as an error of about a pixel at the height it starts to show allows, shape edges and texture / lightmap seams kept, the triangle ratio a ceiling
+* Each level reports its triangles, its measured error and what held it; see [how the generator works](Documentation~/LOD_GENERATOR.md)
 * Detects LOD siblings (as siblings or children) and creates the LODGroup; a root that already carries a mesh is moved into a `_LOD0` child
 * Generated LODs are saved as `.asset` files and optionally added to the LODGroup
 
@@ -111,8 +110,8 @@ Two modes for generating physics collision meshes from any LOD:
 * Creates a single `MeshCollider(convex=false)` — for static objects, terrain, walls
 * Configurable target ratio and error tolerance
 
-### Convex Decomposition (V-HACD)
-* Decomposes the mesh into multiple convex hulls with V-HACD 4.1
+### Convex Decomposition (CoACD, V-HACD)
+* Decomposes the mesh into multiple convex hulls with CoACD by default: plane cuts where the model is concave, no voxels, so openings stay open. CoACD takes closed meshes only; a part that is not closed is decomposed with V-HACD 4.1, and the result says how many parts each engine took. **Engine** chooses V-HACD for every part.
 * Creates compound `MeshCollider(convex=true)` — for dynamic / kinematic objects
 * Full V-HACD parameter control: max hulls, resolution, verts per hull, fill mode, recursion depth, shrink wrap, best plane search
 * Generated surfaces and per-hull wireframe in the shared **3D** preview; **Source + collision wire** compares against the original. Scene View also shows the generated edges.
@@ -122,10 +121,6 @@ Two modes for generating physics collision meshes from any LOD:
 * **Apply to Scene** — creates `_COL` GameObjects with MeshCollider components, preserves nested source transforms and the root's layer, and supports Undo/Redo. Remove existing collision objects before applying a replacement.
 * **Save to Sidecar** — persists source-local hulls in `_uv2data.asset` for FBX reimport. Direct document saves preserve the source node's placement; rebuilt exports convert hulls using the source frame captured before hierarchy normalization.
 * **FBX Export** — collision meshes are included automatically when exporting FBX
-
-## UV1 Hierarchy
-
-Per-mesh UV1 pack or repack across a GameObject subtree, no LODGroup required: every included MeshRenderer under the selected root gets a fresh unique UV1 atlas on a clone; **Apply** swaps the clones into the scene, **Overwrite Selected FBX** re-saves the FBX with the new channel through the isolated channel export.
 
 ## Prefab Builder
 
@@ -213,9 +208,11 @@ The editor assembly `SashaRX.UnityMeshLab.Editor` (namespace `SashaRX.UnityMeshL
 | [xatlas](https://github.com/jpcy/xatlas) | UV chart packing | MIT |
 | [meshoptimizer v1.3](https://github.com/zeux/meshoptimizer) | Simplification, seam-aware optimisation, vertex weld, voxel remesh | MIT |
 | [V-HACD 4.1](https://github.com/kmammou/v-hacd) | Convex decomposition for collision meshes | BSD-3-Clause |
+| [CoACD](https://github.com/SarahWeiii/CoACD) | Convex decomposition of closed meshes (the default engine), built without its OpenVDB preprocessing | MIT |
+| [CDT](https://github.com/artem-ogre/CDT) | Constrained Delaunay triangulation inside CoACD (header-only, unmodified) | MPL-2.0 |
 | [FBX Exporter](https://docs.unity3d.com/Packages/com.unity.formats.fbx@latest) (`com.unity.formats.fbx`) | FBX writes; the FBX code compiles behind `LIGHTMAP_UV_TOOL_FBX_EXPORTER`, set when the package is present | Unity Companion |
 
-This repository is licensed under **MIT**. All vendored dependencies are MIT / BSD compatible.
+This repository is licensed under **MIT**. All vendored dependencies are MIT / BSD compatible; CDT, compiled into the plugin through CoACD, is MPL-2.0 (file-level copyleft: its own files stay MPL-2.0, its source is at the link above).
 
 ## Installation
 
@@ -261,7 +258,6 @@ Leave out `--depth 1 --branch upm` to work on Mesh Lab itself.
    - **LOD Gen**: configure ratios → Generate LODs (or create the LODGroup from the renderers)
    - **Remesh & Bake**: select the source root → run the stages in order (each re-runnable) → Save
    - **Collision**: choose the mode → Generate → Apply to Scene / Save to Sidecar
-   - **UV1 Hierarchy**: pick the subtree → Repack → Apply or Overwrite Selected FBX
    - **Prefab Builder** / **Cleanup**: Scan → review → Fix
    - **Vertex Color Baking**: AO mode — configure samples → Bake → Apply; Solid Color mode — add `(Color, suffix)` variants → Bake & Export All
 
@@ -303,7 +299,7 @@ cmake --build build --config Release
 ctest --test-dir build
 ```
 
-Requirements: CMake 3.20+, C++17 compiler. xatlas and V-HACD are vendored in `Native~/third_party/`; meshoptimizer is fetched by CMake FetchContent at the pinned commit.
+Requirements: CMake 3.20+, C++17 compiler. xatlas and V-HACD are vendored in `Native~/third_party/`; meshoptimizer and CoACD (with its CDT submodule) are fetched by CMake FetchContent at the pinned commits.
 
 ## Documentation
 

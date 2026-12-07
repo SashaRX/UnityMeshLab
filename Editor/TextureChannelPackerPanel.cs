@@ -59,6 +59,7 @@ namespace SashaRX.UnityMeshLab
         private readonly HashSet<string> pendingSources = new HashSet<string>();
         private readonly Dictionary<string, TexturePackingLoad> activeLoads = new Dictionary<string, TexturePackingLoad>();
         private Vector2 scroll;
+        private Vector2 texturesScroll;
         private string error = "";
         private string status = "";
         private Task<List<SaveRequest>> saveTask;
@@ -67,6 +68,8 @@ namespace SashaRX.UnityMeshLab
         private List<SaveRequest> committedRequests;
         private CancellationTokenSource saveCancellation;
         private bool selectionPending;
+        private bool shown;
+        private bool cancelled;
 
         private sealed class SaveRequest
         {
@@ -121,9 +124,21 @@ namespace SashaRX.UnityMeshLab
             loaded.Clear();
         }
 
+        /// <summary>The tab is the one shown: behind another tab the panel only ends its work, it follows no selection.</summary>
+        internal bool Shown
+        {
+            get => shown;
+            set
+            {
+                bool back = value && !shown;
+                shown = value;
+                if (back) OnSelectionChanged();
+            }
+        }
+
         private void OnSelectionChanged()
         {
-            if (!followFbx) return;
+            if (!followFbx || !shown) return;
             if (saveTask != null) { selectionPending = true; return; }
             string path = AssetDatabase.GetAssetPath(Selection.activeObject);
             if (string.IsNullOrEmpty(path) && Selection.activeGameObject != null)
@@ -148,149 +163,197 @@ namespace SashaRX.UnityMeshLab
             return name.StartsWith("SM_", StringComparison.OrdinalIgnoreCase) ? name.Substring(3) : name;
         }
 
-        internal void DrawContent()
+        const string ColumnsKey = "TexturePacker.Columns";
+        static GUIStyle dropStyle;
+        static GUIStyle DropStyle => dropStyle ??= new GUIStyle(EditorStyles.centeredGreyMiniLabel);
+        static readonly string[] RgbInputs = { "Whole RGB image", "Separate R / G / B" };
+
+        /// <summary>A load or an export is in flight: the tab keeps the panel while it is, and the hub shows it in its strip.</summary>
+        internal bool Working => saveTask != null || SourcesLoading();
+
+        /// <summary>Where the work is, in a few words.</summary>
+        internal string WorkWords
         {
-            scroll = EditorGUILayout.BeginScrollView(scroll);
-            EditorGUILayout.LabelField("Texture Channel Packer", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("Drop PNG, JPG, TGA, PSD or TIFF files from Explorer / Finder or the Project window. " +
-                "Sources stay on disk and are never copied into the project. Full-image bilinear resize; no cropping.", MessageType.Info);
-            using (new EditorGUI.DisabledScope(saveTask != null))
+            get
             {
-                DrawSettings();
-                DrawOutput(albedo, "Albedo", false);
-                DrawOutput(mrca, "MRCA", false);
-                DrawOutput(normal, "Normal", true);
+                if (saveTask == null) return SourcesLoading() ? $"Loading sources: {pendingSources.Count} left" : null;
+                if (snapshotPending) return "Checking the files already there";
+                return importTask == null ? "Resizing and encoding" : "Importing the saved textures (too late to cancel)";
             }
-            if (!string.IsNullOrEmpty(error)) EditorGUILayout.HelpBox(error, MessageType.Error);
-            if (!string.IsNullOrEmpty(status)) EditorGUILayout.HelpBox(status, MessageType.Info);
-            DrawProgress();
-            using (new EditorGUI.DisabledScope(saveTask != null || SourcesLoading() || (!albedo.enabled && !mrca.enabled && !normal.enabled)))
-                if (GUILayout.Button("Save enabled textures — TGA RLE", GUILayout.Height(30)))
-                    SaveEnabled();
-            EditorGUILayout.EndScrollView();
         }
 
-        private void DrawProgress()
+        /// <summary>Cancel was asked of the export and it has not ended yet.</summary>
+        internal bool WorkCancelling => saveTask != null && saveCancellation != null && saveCancellation.IsCancellationRequested;
+
+        /// <summary>The strip's Cancel: the export while its files are not yet in place, else the loading of sources.</summary>
+        internal void CancelWork()
         {
-            if (SourcesLoading())
-            {
-                EditorGUILayout.LabelField("Loading sources… " + pendingSources.Count + " remaining");
-                if (GUILayout.Button("Cancel loading")) CancelLoads();
-            }
             if (saveTask != null)
             {
-                EditorGUILayout.LabelField(snapshotPending ? "Checking existing outputs in the background…" :
-                    importTask == null ? "Resizing and encoding textures in the background…" : "Importing saved textures…");
-                using (new EditorGUI.DisabledScope(importTask != null))
-                    if (GUILayout.Button("Cancel export")) saveCancellation.Cancel();
+                if (importTask == null) saveCancellation.Cancel();
             }
+            else CancelLoads();
+            Repaint();
+        }
+
+        internal void DrawContent() => UiColumns.Draw(ColumnsKey, ref scroll, DrawSettingsColumn, DrawTextures);
+
+        // The left column: where the textures go and how large, then the one action of the tab.
+        private void DrawSettingsColumn()
+        {
+            UiStatus.Note("Drop PNG, JPG, TGA, PSD or TIFF files into a slot, from the Project window or from Explorer / Finder. " +
+                "Sources stay on disk and are never copied into the project; an image is resized whole, never cropped.");
+            using (new EditorGUI.DisabledScope(saveTask != null))
+                UiSection.Draw("Output", DrawSettings);
+            UiSection.Gap();
+            if (!string.IsNullOrEmpty(error)) UiStatus.Message(UiState.Error, error.TrimEnd());
+            if (!string.IsNullOrEmpty(status)) UiStatus.Message(cancelled ? UiState.Skipped : UiState.Ok, status);
+            if (UiActions.Primary("Save Enabled Textures", "Writes every enabled texture as a TGA (RLE) file in the output folder.", SaveBlockedBy()))
+                SaveEnabled();
+        }
+
+        // What the user has to do before Save, as the button says under itself; null when it can run.
+        private string SaveBlockedBy()
+        {
+            if (saveTask != null) return "An export is running: its progress and Cancel are at the bottom of the window.";
+            if (SourcesLoading()) return "The sources are still loading.";
+            return albedo.enabled || mrca.enabled || normal.enabled ? null : "Enable a texture: drop a source into one of its slots.";
         }
 
         private void DrawSettings()
         {
             EditorGUI.BeginChangeCheck();
-            followFbx = EditorGUILayout.Toggle("Use selected FBX name / folder", followFbx);
+            followFbx = UiFields.Check("Follow Selected FBX", "The base name and the folder are taken from the FBX selected in the Project window or the scene.", followFbx);
             if (EditorGUI.EndChangeCheck() && followFbx) OnSelectionChanged();
-            textureName = EditorGUILayout.TextField("Base name", textureName);
-            prefix = EditorGUILayout.Toggle("Add T_ prefix", prefix);
+            textureName = UiFields.Text("Base Name", "The files are named after it: the prefix, this name, the texture's suffix.", textureName);
+            prefix = UiFields.Check("T_ Prefix", "Puts T_ in front of the base name unless it is there already.", prefix);
+            outputFolder = UiFields.Text("Folder", "Where the TGA files are written. Inside Assets they are imported with their settings.", outputFolder);
             using (new EditorGUILayout.HorizontalScope())
             {
-                outputFolder = EditorGUILayout.TextField("Output folder", outputFolder);
-                if (GUILayout.Button("Browse", GUILayout.Width(65)))
+                GUILayout.FlexibleSpace();
+                if (UiActions.Row("Browse…", "Choose the output folder.", UiTheme.RowWideButtonWidth))
                 {
                     string folder = EditorUtility.OpenFolderPanel("Output folder", outputFolder, "");
                     if (!string.IsNullOrEmpty(folder)) outputFolder = folder;
                 }
             }
             EditorGUI.BeginChangeCheck();
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                EditorGUILayout.LabelField("Resolution", GUILayout.Width(85));
-                widthIndex = EditorGUILayout.Popup(widthIndex, SizeLabels);
-                square = GUILayout.Toggle(square, square ? "Locked 1:1" : "Unlocked", "Button", GUILayout.Width(100));
-                if (square) heightIndex = widthIndex;
-                using (new EditorGUI.DisabledScope(square)) heightIndex = EditorGUILayout.Popup(heightIndex, SizeLabels);
-            }
+            widthIndex = UiFields.Popup("Width", "The saved textures' width in pixels.", widthIndex, SizeLabels);
+            square = UiFields.Check("Square", "The height follows the width.", square);
+            if (square) heightIndex = widthIndex;
+            else heightIndex = UiFields.Popup("Height", "The saved textures' height in pixels.", heightIndex, SizeLabels);
             if (EditorGUI.EndChangeCheck()) ClearPreviews();
-            if (GUILayout.Button("Reload source files", GUILayout.Width(150))) ReloadSources();
+            if (UiActions.Button("Reload Source Files", "Reads every source again from disk: after a file was repainted outside Unity."))
+                ReloadSources();
+        }
+
+        // The right pane: the three textures, side by side in as many columns as the pane holds.
+        // Stacked under the settings the whole tab scrolls; beside them the pane scrolls on its own, up and down
+        // only, for a pane too narrow for the three side by side.
+        private void DrawTextures()
+        {
+            bool own = !UiColumns.ResultStacked;
+            if (own)
+                texturesScroll = EditorGUILayout.BeginScrollView(texturesScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
+            using (new EditorGUI.DisabledScope(saveTask != null))
+                UiFlow.Fields(UiColumns.ResultWidth,
+                    () => DrawOutput(albedo, "Albedo", false),
+                    () => DrawOutput(mrca, "MRCA", false),
+                    () => DrawOutput(normal, "Normal", true));
+            if (own) EditorGUILayout.EndScrollView();
         }
 
         private void DrawOutput(Output output, string title, bool isNormal)
         {
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            UiSection.Draw(title, () =>
             {
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    output.enabled = EditorGUILayout.ToggleLeft(title, output.enabled, EditorStyles.boldLabel, GUILayout.Width(90));
-                    output.suffix = EditorGUILayout.Popup(output.suffix, Suffixes);
-                    EditorGUILayout.LabelField(FileName(output), GUILayout.MinWidth(180));
-                }
+                output.enabled = UiFields.Check("Save", "Save Enabled Textures writes this texture.", output.enabled);
+                output.suffix = UiFields.Popup("Suffix", "What ends the file's name.", output.suffix, Suffixes);
+                UiStatus.Note(FileName(output));
                 EditorGUI.BeginChangeCheck();
-                if (!isNormal) output.split = EditorGUILayout.Popup("RGB input", output.split ? 1 : 0,
-                    new[] { "Whole RGB image", "Separate R / G / B channels" }) == 1;
+                if (!isNormal)
+                    output.split = UiFields.Popup("RGB Input", "One image for the three colour channels, or a channel of an image for each.",
+                        output.split ? 1 : 0, RgbInputs) == 1;
                 if (EditorGUI.EndChangeCheck()) ClearPreviews();
                 if (isNormal || !output.split)
                 {
-                    DrawSlot(output, output.rgb, "RGB", false);
+                    DrawSlot(output, output.rgb, "RGB", "The image whose red, green and blue are the texture's.", false);
                     EditorGUI.BeginChangeCheck();
-                    output.sourceAlpha = EditorGUILayout.Toggle("Use RGB image's alpha", output.sourceAlpha);
+                    output.sourceAlpha = UiFields.Check("Alpha From RGB Image", "The RGB image's own alpha is the texture's, unless the A slot overrides it.", output.sourceAlpha);
                     if (EditorGUI.EndChangeCheck()) ClearPreviews();
                 }
                 else
                 {
-                    DrawSlot(output, output.slots[0], "R", true);
-                    DrawSlot(output, output.slots[1], "G", true);
-                    DrawSlot(output, output.slots[2], "B", true);
+                    DrawSlot(output, output.slots[0], "R", "What the red channel is taken from.", true);
+                    DrawSlot(output, output.slots[1], "G", "What the green channel is taken from.", true);
+                    DrawSlot(output, output.slots[2], "B", "What the blue channel is taken from.", true);
                 }
-                if (!isNormal) DrawSlot(output, output.slots[3], "A (override)", true);
+                if (!isNormal) DrawSlot(output, output.slots[3], "A", "What the alpha channel is taken from: it overrides the RGB image's alpha.", true);
+                string loading = SourcesLoading() ? "The sources are still loading." : null;
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    using (new EditorGUI.DisabledScope(SourcesLoading()))
-                        if (GUILayout.Button("Preview")) RunAction(() => BuildPreview(output));
-                    using (new EditorGUI.DisabledScope(!HasInput(output) || SourcesLoading()))
-                        if (GUILayout.Button("Save TGA RLE")) RunAction(() => SaveOutputs(new[] { output }));
+                    if (UiActions.Button("Preview", "Builds this texture small and shows it here.", UiRole.Neutral, loading))
+                        RunAction(() => BuildPreview(output));
+                    if (UiActions.Button("Save", "Writes this texture alone as a TGA (RLE) file.", UiRole.Neutral,
+                        loading ?? (HasInput(output) ? null : "Drop a source into one of its slots first.")))
+                        RunAction(() => SaveOutputs(new[] { output }));
                 }
                 if (previews.TryGetValue(output, out var preview))
                 {
-                    Rect rect = GUILayoutUtility.GetRect(160, 160, GUILayout.ExpandWidth(true));
+                    Rect rect = GUILayoutUtility.GetRect(UiTheme.PreviewSize, UiTheme.PreviewSize, GUILayout.ExpandWidth(true));
                     EditorGUI.DrawTextureTransparent(rect, preview, ScaleMode.ScaleToFit);
                 }
-            }
+            });
+            UiSection.Gap();
         }
 
-        private void DrawSlot(Output output, Slot slot, string label, bool scalar)
+        // A slot: what it feeds, the source's thumbnail (the drop target), its name and size, and for a single channel
+        // which channel of the source it reads, or the constant it holds without one.
+        private void DrawSlot(Output output, Slot slot, string label, string tooltip, bool scalar)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.LabelField(label, GUILayout.Width(85));
-                Rect rect = GUILayoutUtility.GetRect(48, 48, GUILayout.Width(48));
-                GUI.Box(rect, GUIContent.none);
+                UiFields.Label(label, tooltip, UiTheme.SmallLabelWidth);
+                Rect rect = GUILayoutUtility.GetRect(UiTheme.ThumbnailSize, UiTheme.ThumbnailSize,
+                    GUILayout.Width(UiTheme.ThumbnailSize), GUILayout.Height(UiTheme.ThumbnailSize));
+                bool has = !string.IsNullOrEmpty(slot.path);
+                bool dragged = GUI.enabled && DragAndDrop.paths.Length > 0 && rect.Contains(Event.current.mousePosition);
+                EditorGUI.DrawRect(rect, dragged ? UiTheme.DropZoneHover : UiTheme.DropZone);
                 if (loaded.TryGetValue(slot.path, out var source))
                     EditorGUI.DrawTextureTransparent(rect, source.thumbnail, ScaleMode.ScaleToFit);
+                else if (!has) GUI.Label(rect, new GUIContent("Drop", "Drop a texture file here."), DropStyle);
                 HandleDrop(rect, output, slot);
                 using (new EditorGUILayout.VerticalScope())
                 {
-                    EditorGUILayout.LabelField(new GUIContent(string.IsNullOrEmpty(slot.path) ? "Drop a texture here" :
-                        Path.GetFileName(slot.path), slot.path));
-                    if (source != null) EditorGUILayout.LabelField(source.image.Width + " × " + source.image.Height);
-                    else if (pendingSources.Contains(slot.path)) EditorGUILayout.LabelField("Loading…");
+                    EditorGUILayout.LabelField(new GUIContent(has ? Path.GetFileName(slot.path) : "Drop a texture here", slot.path));
+                    if (source != null) UiStatus.Note(source.image.Width + " × " + source.image.Height);
+                    else if (pendingSources.Contains(slot.path)) UiStatus.Note("Loading…");
                     if (scalar)
                     {
                         EditorGUI.BeginChangeCheck();
                         using (new EditorGUILayout.HorizontalScope())
                         {
-                            slot.channel = EditorGUILayout.Popup(slot.channel, Channels, GUILayout.Width(55));
-                            if (string.IsNullOrEmpty(slot.path)) slot.constant = EditorGUILayout.IntSlider("Default", slot.constant, 0, 255);
+                            if (has)
+                            {
+                                UiFields.Label("Reads", "The channel of the source this slot reads.", UiTheme.SmallLabelWidth);
+                                slot.channel = EditorGUILayout.Popup(slot.channel, Channels, GUILayout.Width(UiTheme.SmallLabelWidth));
+                                GUILayout.FlexibleSpace();
+                            }
+                            else
+                            {
+                                UiFields.Label("Value", "Without a source the channel is this value everywhere, 0 to 255.", UiTheme.SmallLabelWidth);
+                                slot.constant = EditorGUILayout.IntSlider(slot.constant, 0, 255);
+                            }
                         }
                         if (EditorGUI.EndChangeCheck()) ClearPreviews();
                     }
                 }
-                if (GUILayout.Button("…", GUILayout.Width(28)))
+                if (UiActions.Row("…", "Choose a source file (PNG / JPG / TGA / PSD / TIFF).", UiTheme.RowIconButtonWidth))
                 {
                     string path = EditorUtility.OpenFilePanel("Source texture (PNG / JPG / TGA / PSD / TIFF)", "", "");
                     if (!string.IsNullOrEmpty(path)) Assign(output, slot, path);
                 }
-                if (GUILayout.Button("×", GUILayout.Width(28)))
+                if (UiActions.Row("×", "Empty the slot.", UiTheme.RowIconButtonWidth, UiRole.Neutral, has ? null : "The slot is empty."))
                 {
                     slot.path = "";
                     ClearPreviews();
@@ -642,7 +705,7 @@ namespace SashaRX.UnityMeshLab
                 importTask.GetAwaiter().GetResult();
                 status = "Saved " + committedRequests.Count + " texture(s) to " + Path.GetDirectoryName(committedRequests[0].path);
             }
-            catch (OperationCanceledException) { status = "Export cancelled; outputs were not changed."; }
+            catch (OperationCanceledException) { status = "Export cancelled; outputs were not changed."; cancelled = true; }
             catch (Exception exception)
             {
                 error = exception.Message;
@@ -805,6 +868,7 @@ namespace SashaRX.UnityMeshLab
         {
             error = "";
             status = "";
+            cancelled = false;
             try { action(); }
             catch (Exception exception)
             {

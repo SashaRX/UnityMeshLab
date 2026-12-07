@@ -13,7 +13,7 @@ namespace SashaRX.UnityMeshLab
     internal sealed class LodMeshSource
     {
         const int UvChannels = 8;
-        readonly Mesh mesh;
+        readonly bool draft;
         readonly Vector3[] positions, normals;
         readonly Vector4[] tangents;
         readonly Color[] colors;
@@ -23,27 +23,36 @@ namespace SashaRX.UnityMeshLab
 
         internal readonly LodSurface Surface;
 
+        /// <summary>
+        /// Reads <paramref name="mesh"/>, through a readable copy when its Read/Write is off (the
+        /// copy is destroyed before this returns); the mesh itself is not kept.
+        /// </summary>
         internal LodMeshSource(Mesh mesh)
         {
-            this.mesh = mesh;
-            positions = mesh.vertices;
-            int count = positions.Length;
-            normals = Channel(mesh.normals, count);
-            tangents = Channel(mesh.tangents, count);
-            colors = Channel(mesh.colors, count);
-            bytesColor = colors != null && mesh.GetVertexAttributeFormat(VertexAttribute.Color) == VertexAttributeFormat.UNorm8;
-            for (int channel = 0; channel < UvChannels; channel++)
+            draft = MeshUvState.IsDraft(mesh);
+            var readable = MeshAccess.Readable(mesh, out bool isCopy);
+            try
             {
-                var attribute = VertexAttribute.TexCoord0 + channel;
-                if (!mesh.HasVertexAttribute(attribute)) continue;
-                uvDimensions[channel] = mesh.GetVertexAttributeDimension(attribute);
-                uvs[channel] = new List<Vector4>(count);
-                mesh.GetUVs(channel, uvs[channel]);
-                if (uvs[channel].Count != count) { uvs[channel] = null; uvDimensions[channel] = 0; }
+                positions = readable.vertices;
+                int count = positions.Length;
+                normals = Channel(readable.normals, count);
+                tangents = Channel(readable.tangents, count);
+                colors = Channel(readable.colors, count);
+                bytesColor = colors != null && mesh.GetVertexAttributeFormat(VertexAttribute.Color) == VertexAttributeFormat.UNorm8;
+                for (int channel = 0; channel < UvChannels; channel++)
+                {
+                    var attribute = VertexAttribute.TexCoord0 + channel;
+                    if (!readable.HasVertexAttribute(attribute)) continue;
+                    uvDimensions[channel] = readable.GetVertexAttributeDimension(attribute);
+                    uvs[channel] = new List<Vector4>(count);
+                    readable.GetUVs(channel, uvs[channel]);
+                    if (uvs[channel].Count != count) { uvs[channel] = null; uvDimensions[channel] = 0; }
+                }
+                var submeshes = new int[readable.subMeshCount][];
+                for (int s = 0; s < submeshes.Length; s++) submeshes[s] = LodMeshData.Triangles(readable, s);
+                Surface = new LodSurface(positions, submeshes, normals, Uv(0), Uv(1), colors, Extra(count));
             }
-            var submeshes = new int[mesh.subMeshCount][];
-            for (int s = 0; s < submeshes.Length; s++) submeshes[s] = LodMeshData.Triangles(mesh, s);
-            Surface = new LodSurface(positions, submeshes, normals, Uv(0), Uv(1), colors, Extra(count));
+            finally { if (isCopy && readable != null) Object.DestroyImmediate(readable); }
         }
 
         /// <summary>
@@ -95,10 +104,18 @@ namespace SashaRX.UnityMeshLab
                 name = name,
                 indexFormat = count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16
             };
-            result.SetVertices(Pick(positions, source));
+            result.SetVertices(level.positions != null ? level.positions : Pick(positions, source));
             if (level.normals != null) result.SetNormals(level.normals);
             else if (normals != null) result.SetNormals(Pick(normals, source));
-            if (tangents != null) result.SetTangents(Pick(tangents, source));
+            if (tangents != null)
+            {
+                // The level's normals are averaged where wedges merged, and moved where the reduction
+                // updated them: each tangent is turned back square to its vertex's normal.
+                var picked = Pick(tangents, source);
+                if (level.normals != null)
+                    for (int i = 0; i < count; i++) picked[i] = LodMesh.Orthogonal(picked[i], level.normals[i]);
+                result.SetTangents(picked);
+            }
             if (colors != null)
             {
                 var picked = Pick(colors, source);
@@ -114,7 +131,7 @@ namespace SashaRX.UnityMeshLab
             result.subMeshCount = level.submeshes.Length;
             for (int s = 0; s < level.submeshes.Length; s++) result.SetTriangles(level.submeshes[s], s, false);
             MeshGeometry.EnsureMeshChannels(result);
-            if (MeshUvState.IsDraft(mesh)) MeshUvState.SetDraft(result, true);
+            if (draft) MeshUvState.SetDraft(result, true);
             result.RecalculateBounds();
             return result;
         }

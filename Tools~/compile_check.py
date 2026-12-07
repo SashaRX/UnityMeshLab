@@ -10,9 +10,13 @@ without and once with LIGHTMAP_UV_TOOL_FBX_EXPORTER (a stub stands in for the FB
 Exporter package), so both halves of every #if build. Anything the compiler
 rejects fails the check with the repo-relative file and line.
 
-Each project lives in its own folder under Projects/ so the two restores never
+Each project lives in its own folder under Projects/ so the restores never
 share an obj/ (one project.assets.json for both made the Tests build lose NUnit
-whenever Editor restored last).
+whenever Editor restored last). An asmdef in a folder under Editor/ (Core, Probes,
+Visibility; not Burst, whose files are #if'd out here) is a project of its own, its
+folder left out of Editor's and its asmdef references followed, so a file that
+reaches across an assembly boundary fails here as it does in Unity. The shims go
+into the first of them, the one every other references.
 
 The 2021.1 references predate several APIs the code uses; each is bridged by a
 line-preserving text substitution on the COPIED sources (never the repo), listed
@@ -37,6 +41,7 @@ Usage:
                                                   # commit with this script from its own ref)
 """
 import argparse
+import json
 import os
 import re
 import shutil
@@ -477,16 +482,14 @@ EDITOR_CSPROJ = f"""<Project Sdk="Microsoft.NET.Sdk">
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>disable</Nullable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <AssemblyName>SashaRX.UnityMeshLab.Editor</AssemblyName>
+    <AssemblyName>{{assembly}}</AssemblyName>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <NoWarn>$(NoWarn);{NOWARN}</NoWarn>
     <DefineConstants>$(DefineConstants);UNITY_EDITOR</DefineConstants>
     <DefineConstants Condition="'$(MeshLabFbx)' == 'true'">$(DefineConstants);{FBX_DEFINE}</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../Editor/**/*.cs" LinkBase="Editor" />
-    <Compile Include="../../Shims/UnityApiShims.cs" />
-    <Compile Include="../../Shims/FbxExporterStub.cs" Condition="'$(MeshLabFbx)' == 'true'" />
+{{compile}}
     <PackageReference Include="Unity3D.SDK" Version="{UNITY_SDK_VERSION}" NoWarn="NU1701" />
   </ItemGroup>
 </Project>
@@ -506,31 +509,81 @@ TESTS_CSPROJ = f"""<Project Sdk="Microsoft.NET.Sdk">
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Tests/**/*.cs" LinkBase="Tests" />
-    <ProjectReference Include="../Editor/Editor.csproj" />
+{{references}}
     <PackageReference Include="Unity3D.SDK" Version="{UNITY_SDK_VERSION}" NoWarn="NU1701" />
     <PackageReference Include="NUnit" Version="{NUNIT_VERSION}" />
   </ItemGroup>
 </Project>
 """
 
-SLN = """Microsoft Visual Studio Solution File, Format Version 12.00
-# Visual Studio Version 17
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Editor", "Projects\\Editor\\Editor.csproj", "{6B3C1A4E-0D4B-4D4F-9C3B-1F1C9B6D1E01}"
-EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Tests", "Projects\\Tests\\Tests.csproj", "{6B3C1A4E-0D4B-4D4F-9C3B-1F1C9B6D1E02}"
-EndProject
-Global
-	GlobalSection(SolutionConfigurationPlatforms) = preSolution
-		Debug|Any CPU = Debug|Any CPU
-	EndGlobalSection
-	GlobalSection(ProjectConfigurationPlatforms) = postSolution
-		{6B3C1A4E-0D4B-4D4F-9C3B-1F1C9B6D1E01}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{6B3C1A4E-0D4B-4D4F-9C3B-1F1C9B6D1E01}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{6B3C1A4E-0D4B-4D4F-9C3B-1F1C9B6D1E02}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{6B3C1A4E-0D4B-4D4F-9C3B-1F1C9B6D1E02}.Debug|Any CPU.Build.0 = Debug|Any CPU
-	EndGlobalSection
-EndGlobal
-"""
+def solution(names):
+    """A solution of the generated projects, one GUID each."""
+    lines = ["Microsoft Visual Studio Solution File, Format Version 12.00", "# Visual Studio Version 17"]
+    guids = [f"{{6B3C1A4E-0D4B-4D4F-9C3B-1F1C9B6D1E{i + 1:02X}}}" for i in range(len(names))]
+    for name, guid in zip(names, guids):
+        lines += [f'Project("{{9A19103F-16F7-4668-BE54-9A1E7A4F7556}}") = "{name}", "Projects\\{name}\\{name}.csproj", "{guid}"', "EndProject"]
+    lines += ["Global", "\tGlobalSection(SolutionConfigurationPlatforms) = preSolution", "\t\tDebug|Any CPU = Debug|Any CPU",
+              "\tEndGlobalSection", "\tGlobalSection(ProjectConfigurationPlatforms) = postSolution"]
+    for guid in guids:
+        lines += [f"\t\t{guid}.Debug|Any CPU.ActiveCfg = Debug|Any CPU", f"\t\t{guid}.Debug|Any CPU.Build.0 = Debug|Any CPU"]
+    lines += ["\tEndGlobalSection", "EndGlobal", ""]
+    return "\n".join(lines)
+
+
+EDITOR_ASSEMBLY = "SashaRX.UnityMeshLab.Editor"
+
+
+def editor_assemblies(root):
+    """The asmdefs in folders under Editor/ other than Burst: [(project, assembly, folder, references)], every one
+    after those it references. Their folders are not Editor's."""
+    found = {}
+    for path in sorted((root / "Editor").glob("*/*.asmdef")):
+        if path.parent.name == "Burst":
+            continue
+        data = json.loads(path.read_text(encoding="utf-8"))
+        found[data["name"]] = (path.parent.name, data["name"], path.parent.name, list(data.get("references", [])))
+    ordered, done = [], set()
+    def visit(name, trail=()):
+        if name in done or name not in found:
+            return
+        if name in trail:
+            raise SystemExit("error: the asmdefs under Editor/ reference each other in a circle: " + " -> ".join(trail + (name,)))
+        for ref in found[name][3]:
+            visit(ref, trail + (name,))
+        done.add(name)
+        ordered.append(found[name])
+    for name in found:
+        visit(name)
+    return [(p, a, f, [r for r in refs if r in found]) for p, a, f, refs in ordered]
+
+
+def project_references(names):
+    return "\n".join(f'    <ProjectReference Include="../{n}/{n}.csproj" />' for n in names)
+
+
+def editor_projects(root):
+    """(project name, csproj text) for every assembly built from Editor/, then Tests."""
+    subs = editor_assemblies(root)
+    by_assembly = {a: p for p, a, _f, _r in subs}
+    shims = ('    <Compile Include="../../Shims/UnityApiShims.cs" />')
+    projects = []
+    for i, (project, assembly, folder, refs) in enumerate(subs):
+        compile_items = f'    <Compile Include="../../Editor/{folder}/**/*.cs" LinkBase="Editor/{folder}" />'
+        if i == 0:
+            compile_items += "\n" + shims
+        if refs:
+            compile_items += "\n" + project_references(by_assembly[r] for r in refs)
+        projects.append((project, EDITOR_CSPROJ.replace("{assembly}", assembly).replace("{compile}", compile_items)))
+    removes = "".join(f'\n    <Compile Remove="../../Editor/{f}/**/*.cs" />' for _p, _a, f, _r in subs)
+    editor_items = ('    <Compile Include="../../Editor/**/*.cs" LinkBase="Editor" />' + removes
+                    + ("" if subs else "\n" + shims)
+                    + '\n    <Compile Include="../../Shims/FbxExporterStub.cs" Condition="\'$(MeshLabFbx)\' == \'true\'" />')
+    if subs:
+        editor_items += "\n" + project_references(p for p, _a, _f, _r in subs)
+    projects.append(("Editor", EDITOR_CSPROJ.replace("{assembly}", EDITOR_ASSEMBLY).replace("{compile}", editor_items)))
+    tests_refs = project_references(["Editor"] + [p for p, _a, _f, _r in subs])
+    projects.append(("Tests", TESTS_CSPROJ.replace("{references}", tests_refs)))
+    return projects
 
 
 def copy_sources(out: Path) -> None:
@@ -562,10 +615,13 @@ def prepare(out: Path) -> None:
     (out / "Shims").mkdir(exist_ok=True)
     (out / "Shims" / "UnityApiShims.cs").write_text(SHIM_SOURCE, encoding="utf-8")
     (out / "Shims" / "FbxExporterStub.cs").write_text(FBX_STUB_SOURCE, encoding="utf-8")
-    for name, csproj in (("Editor", EDITOR_CSPROJ), ("Tests", TESTS_CSPROJ)):
+    projects = editor_projects(ROOT)
+    if (out / "Projects").exists():
+        shutil.rmtree(out / "Projects")
+    for name, csproj in projects:
         (out / "Projects" / name).mkdir(parents=True, exist_ok=True)
         (out / "Projects" / name / f"{name}.csproj").write_text(csproj, encoding="utf-8")
-    (out / "MeshLab.sln").write_text(SLN, encoding="utf-8")
+    (out / "MeshLab.sln").write_text(solution([name for name, _ in projects]), encoding="utf-8")
     print(f"prepared {out} ({shims} reference-gap substitution(s) applied to the copies)")
 
 

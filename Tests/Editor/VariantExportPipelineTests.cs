@@ -43,6 +43,8 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var body = Quad("Body", Color.blue);
             var entry = Entry("Body", body);
+            // A mesh made in memory is dirty from the start: only a new change counts.
+            int dirtyCount = EditorUtility.GetDirtyCount(body);
             var meshes = new List<Mesh>();
 
             var copies = VariantExportPipeline.PaintedCopies(new[] { entry }, Color.red, meshes);
@@ -58,7 +60,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 "Without the mark a Read/Write-disabled import counts as unedited and nothing is written.");
             CollectionAssert.AreEqual(Enumerable.Repeat((Color32)Color.red, 4).ToArray(), copy.originalMesh.colors32);
             CollectionAssert.AreEqual(Enumerable.Repeat((Color32)Color.blue, 4).ToArray(), body.colors32, "The scene mesh keeps its colours.");
-            Assert.IsFalse(EditorUtility.IsDirty(body));
+            Assert.AreEqual(dirtyCount, EditorUtility.GetDirtyCount(body), "The scene mesh is not changed.");
             Assert.AreEqual(FbxExportIntent.None, entry.writtenChannels, "The scene entry is left as it was.");
             Assert.AreSame(body, entry.originalMesh);
         }
@@ -96,6 +98,86 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.IsEmpty(copies);
             Assert.IsEmpty(meshes, "Nothing is copied for an entry that is left out.");
+        }
+
+        // A prefab placed inside another (a bus stop in a street prefab), as the user selects it in a scene.
+        sealed class NestedPrefabs : System.IDisposable
+        {
+            public readonly string folder = "Assets/MeshLabVariantTest_" + System.Guid.NewGuid().ToString("N");
+            public GameObject inner, outer, sceneOuter, sceneInnerChild;
+            public Mesh oldMesh, newMesh;
+            public string newMeshPath;
+
+            public NestedPrefabs()
+            {
+                AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
+                // An asset's main object takes the file's name: both meshes are "Body", as the file's mesh and the
+                // variant's are, so each sits in a folder of its own.
+                AssetDatabase.CreateFolder(folder, "Old");
+                AssetDatabase.CreateFolder(folder, "New");
+                oldMesh = new Mesh { name = "Body", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 2, 1 } };
+                AssetDatabase.CreateAsset(oldMesh, folder + "/Old/Body.asset");
+                newMesh = new Mesh { name = "Body", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 2, 1 } };
+                newMeshPath = folder + "/New/Body.asset";
+                AssetDatabase.CreateAsset(newMesh, newMeshPath);
+
+                var innerGo = new GameObject("BusStop");
+                var part = new GameObject("Tubes");
+                part.transform.SetParent(innerGo.transform, false);
+                part.AddComponent<MeshFilter>().sharedMesh = oldMesh;
+                part.AddComponent<MeshRenderer>();
+                inner = PrefabUtility.SaveAsPrefabAsset(innerGo, folder + "/BusStop.prefab");
+                Object.DestroyImmediate(innerGo);
+
+                var outerGo = new GameObject("Street");
+                var placed = (GameObject)PrefabUtility.InstantiatePrefab(inner);
+                placed.transform.SetParent(outerGo.transform, false);
+                outer = PrefabUtility.SaveAsPrefabAsset(outerGo, folder + "/Street.prefab");
+                Object.DestroyImmediate(outerGo);
+
+                sceneOuter = (GameObject)PrefabUtility.InstantiatePrefab(outer);
+                sceneInnerChild = sceneOuter.transform.Find("BusStop/Tubes").gameObject;
+            }
+
+            public void Dispose()
+            {
+                if (sceneOuter != null) Object.DestroyImmediate(sceneOuter);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
+        public void SourcePrefabOf_ANestedPrefabsPartGivesThatPrefabsOwnAsset()
+        {
+            using (var p = new NestedPrefabs())
+            {
+                Assert.AreSame(p.inner, VariantExportPipeline.SourcePrefabOf(p.sceneInnerChild),
+                    "The nearest prefab's own asset root, not an object inside the street prefab.");
+                Assert.AreSame(p.outer, VariantExportPipeline.SourcePrefabOf(p.sceneOuter));
+                var loose = new GameObject("Loose");
+                owned.Add(loose);
+                Assert.IsNull(VariantExportPipeline.SourcePrefabOf(loose));
+                Assert.IsNull(VariantExportPipeline.SourcePrefabOf(null));
+            }
+        }
+
+        [Test]
+        public void BuildPrefabClone_TakesTheAssetRootOfAnObjectInsideIt()
+        {
+            using (var p = new NestedPrefabs())
+            {
+                // The object the old lookup handed over: the bus stop as it stands inside the street asset.
+                var insideOuter = p.outer.transform.Find("BusStop").gameObject;
+                string output = p.folder + "/Street_Gray.prefab";
+
+                Assert.DoesNotThrow(() => VariantExportPipeline.BuildPrefabClone(insideOuter, p.newMeshPath, output),
+                    "Unpack needs a prefab instance root; an object inside an asset must not reach it.");
+
+                var saved = AssetDatabase.LoadAssetAtPath<GameObject>(output);
+                Assert.IsNotNull(saved);
+                Assert.AreSame(p.newMesh, saved.transform.Find("BusStop/Tubes").GetComponent<MeshFilter>().sharedMesh);
+                Assert.IsFalse(PrefabUtility.IsPartOfVariantPrefab(saved), "A clone, not a variant of the source.");
+            }
         }
     }
 }

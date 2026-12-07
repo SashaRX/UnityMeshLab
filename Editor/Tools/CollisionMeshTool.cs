@@ -31,12 +31,20 @@ namespace SashaRX.UnityMeshLab
             new GUIContent("Convex Decomp", "Convex hulls (_COL_Hull{N}), each a convex collider: they also fit dynamic and kinematic objects."),
         };
 
+        static readonly GUIContent[] EngineOptions =
+        {
+            new GUIContent("CoACD", "Cuts the model by planes where it is concave: hulls follow the shape and keep its openings. A part that is not closed (open edges, holes) is decomposed by V-HACD instead; the result says how many."),
+            new GUIContent("V-HACD", "Voxelises the model and splits the voxels: takes any mesh, but small openings may be filled."),
+        };
+
         // ── Simplified settings ──
         // Fraction of the bounds diagonal, and the turn in degrees that makes a shape edge.
         float simplifyMaxError = CollisionSimplifier.DefaultMaxError;
         float simplifyFeatureAngle = CollisionSimplifier.DefaultFeatureAngle;
 
         // ── Convex decomposition settings: the Structural preset to start with ──
+        CollisionMeshBuilder.ConvexEngine convexEngine = CollisionMeshBuilder.ConvexEngine.CoACD;
+        float convexConcavity       = CollisionCoacd.DefaultConcavity;
         int   convexMaxHulls        = 8;
         int   convexResolution      = 100000;
         int   convexMaxVertsPerHull = 16;
@@ -248,6 +256,7 @@ namespace SashaRX.UnityMeshLab
             convexMaxHulls = UiFields.IntSlider("Max Hulls",
                 "Most hulls per source mesh, shared between its part groups. Fewer hulls than groups: the nearest groups share a hull. More hulls keep more detail and cost more at run time.",
                 convexMaxHulls, 1, 64);
+            convexEngine = (CollisionMeshBuilder.ConvexEngine)UiActions.Segments((int)convexEngine, EngineOptions);
             convexMaxClosedGap = Mathf.Max(0, UiFields.Float("Keep Openings Wider Than",
                 "Model units (metres for a model at scale). A doorway, a window or a cavity wider than this is not closed by a box, a profile, an element's replacement or a hull: hulls that bridge it are split further. With too few Max Hulls the result says which opening stays closed. 0 turns the limit off.",
                 convexMaxClosedGap));
@@ -289,6 +298,8 @@ namespace SashaRX.UnityMeshLab
                     convexElementResolution = UiFields.IntSlider("Element Voxels", "Voxels across an element when it is remeshed. More: finer, slower.", convexElementResolution, 16, 256);
                     convexElementTriangles = UiFields.IntSlider("Element Tris", "Triangles an element is decimated to before decomposition; not the hull's budget.", convexElementTriangles, 12, 4096);
                 }
+                if (convexEngine == CollisionMeshBuilder.ConvexEngine.CoACD)
+                    convexConcavity = UiFields.Slider("Concavity", "CoACD: the deepest concavity a hull may still cover, relative to the part's size. Smaller: more hulls that follow the shape more closely. The V-HACD settings below take the parts that are not closed.", convexConcavity, CollisionCoacd.MinConcavity, .5f);
                 convexVolumeError = UiFields.Slider("Volume Error (%)", "Allowed difference between a hull and the voxels it covers, relative to their volume. Larger: splitting stops earlier and more detail is closed.", convexVolumeError, .1f, 100f);
                 convexResolution = Mathf.Clamp(UiFields.Int("Resolution", "Voxels of the whole decomposition (10,000-1,000,000). More: more precise, slower.", convexResolution), 10000, 1000000);
                 convexMaxVertsPerHull = UiFields.IntSlider("Max Verts/Hull", "Unity allows a convex collider 255 triangles; 128 vertices keep a closed hull within it (2V - 4).", convexMaxVertsPerHull, 8, CollisionMeshBuilder.MaxConvexVertices);
@@ -309,6 +320,7 @@ namespace SashaRX.UnityMeshLab
             Same(convexPartGap, TuningDefaults.partMergeDistance) && Same(convexPartAngle, TuningDefaults.partMergeAngle) &&
             Same(convexBoxFill, TuningDefaults.boxFillThreshold) && Same(convexElementFit, TuningDefaults.elementFitError) &&
             convexElementResolution == TuningDefaults.elementRemeshResolution && convexElementTriangles == TuningDefaults.elementTargetTriangles &&
+            Same(convexConcavity, TuningDefaults.concavity) &&
             Same(convexVolumeError, TuningDefaults.minVolumePerHull) && convexResolution == TuningDefaults.resolution &&
             convexMaxVertsPerHull == TuningDefaults.maxVertsPerHull && convexFillMode == TuningDefaults.fillMode &&
             convexMaxRecursionDepth == TuningDefaults.maxRecursionDepth && convexMinEdgeLength == TuningDefaults.minEdgeLength &&
@@ -323,6 +335,7 @@ namespace SashaRX.UnityMeshLab
             convexPartGap = d.partMergeDistance; convexPartAngle = d.partMergeAngle;
             convexBoxFill = d.boxFillThreshold; convexElementFit = d.elementFitError;
             convexElementResolution = d.elementRemeshResolution; convexElementTriangles = d.elementTargetTriangles;
+            convexConcavity = d.concavity;
             convexVolumeError = d.minVolumePerHull; convexResolution = d.resolution;
             convexMaxVertsPerHull = d.maxVertsPerHull; convexFillMode = d.fillMode;
             convexMaxRecursionDepth = d.maxRecursionDepth; convexMinEdgeLength = d.minEdgeLength;
@@ -427,6 +440,8 @@ namespace SashaRX.UnityMeshLab
 
         void ApplyConvexPreset(CollisionMeshBuilder.ConvexDecompSettings settings)
         {
+            convexEngine = settings.engine;
+            convexConcavity = CollisionCoacd.Concavity(settings.concavity);
             convexMaxHulls = settings.maxHulls;
             convexResolution = settings.resolution;
             convexMaxVertsPerHull = settings.maxVertsPerHull;
@@ -589,6 +604,8 @@ namespace SashaRX.UnityMeshLab
 
         CollisionMeshBuilder.ConvexDecompSettings ConvexSettings() => new CollisionMeshBuilder.ConvexDecompSettings
         {
+            engine            = convexEngine,
+            concavity         = convexConcavity,
             maxHulls          = convexMaxHulls,
             resolution        = convexResolution,
             maxVertsPerHull   = convexMaxVertsPerHull,
@@ -662,6 +679,11 @@ namespace SashaRX.UnityMeshLab
             node.partGroups = result.partGroupCount;
             node.mergedGroups = result.mergedPartGroups;
             node.closedOpening = result.closedOpening;
+            node.coacdParts = result.coacdParts;
+            node.vhacdParts = result.vhacdParts;
+            node.notClosedParts = result.notClosedParts;
+            node.overBudgetParts = result.overBudgetParts;
+            node.coacdUnavailable = result.coacdUnavailable;
             node.closedAtHullLimit = result.closedAtHullLimit;
             if (result.shapeReports != null)
                 foreach (var shape in result.shapeReports)

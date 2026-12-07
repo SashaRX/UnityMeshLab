@@ -31,7 +31,7 @@ public static class UvReferenceBenchmark
 
     static int[] Charts(Vector3[] p, Vector2[] uv, int[] ix, out int count)
     {
-        var slots = (int[])Assembly.GetType("SashaRX.UnityMeshLab.MeshGeometry").GetMethod("WeldPositions", Flags)
+        var slots = (int[])typeof(UvtLog).Assembly.GetType("SashaRX.UnityMeshLab.MeshGeometry").GetMethod("WeldPositions", Flags)
             .Invoke(null, new object[] { p, 0 });
         int[] parent = Enumerable.Range(0, ix.Length / 3).ToArray();
         var edges = new Dictionary<(int, int), List<(int face, int a, int b)>>();
@@ -115,7 +115,7 @@ public static class UvReferenceBenchmark
             File.WriteAllText(Path.Combine(directory, "source.sha256"), hash);
             using (var writer = new BinaryWriter(File.Create(Path.Combine(directory, "reference-normals.bin"))))
                 foreach (var n in mesh.normals) { writer.Write(n.x); writer.Write(n.y); writer.Write(n.z); }
-            Assembly.GetType("SashaRX.UnityMeshLab.UvtLog").GetField("_cachedLevel", Flags).SetValue(null, UvtLog.Level.Info);
+            typeof(UvtLog).GetField("_cachedLevel", Flags).SetValue(null, UvtLog.Level.Info);
             _ = UvtLog.EnabledCategories;
             var diagnostics = Assembly.GetType("SashaRX.UnityMeshLab.UvAtlasDiagnostics");
             diagnostics.GetMethod("Log", Flags).Invoke(null, new object[] { reference, name + " artist", CancellationToken.None, false });

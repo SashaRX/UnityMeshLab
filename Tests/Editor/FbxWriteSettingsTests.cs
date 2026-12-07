@@ -1068,7 +1068,7 @@ namespace SashaRX.UnityMeshLab.Tests
             File.WriteAllText(meta, originalMeta);
             using (var document = FbxSourceDocument.Load(source))
             using (var locked = new FileStream(meta, FileMode.Open, FileAccess.Read, FileShare.Read))
-                Assert.Throws<IOException>(() => document.SaveAtomic(output), "metadata restoration fails after the FBX rename committed");
+                Assert.Throws<FbxExport.PostCommitException>(() => document.SaveAtomic(output), "metadata restoration fails after the FBX rename committed");
             Assert.AreEqual(originalMeta, File.ReadAllText(meta));
             string media = Path.Combine(folder, "committed.fbm");
             Assert.IsTrue(Directory.Exists(media));

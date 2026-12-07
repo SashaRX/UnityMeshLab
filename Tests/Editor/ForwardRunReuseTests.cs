@@ -21,7 +21,9 @@ namespace SashaRX.UnityMeshLab.Tests
             nameof(UvToolContext.IsolatedMeshGroupKey), nameof(UvToolContext.PreviewUvChannel), nameof(UvToolContext.PreviewLod),
             nameof(UvToolContext.PreviewCacheVersion), nameof(UvToolContext.ShellColorKeyCacheDirty),
             nameof(UvToolContext.PostResetColoring), nameof(UvToolContext.HasRepack), nameof(UvToolContext.HasTransfer),
-            nameof(UvToolContext.SourceFbxPath), nameof(UvToolContext.StandaloneMesh) };
+            nameof(UvToolContext.SourceFbxPath), nameof(UvToolContext.StandaloneMesh),
+            // What the selection is (an auto-property's field), like StandaloneMesh: no setting.
+            "<" + nameof(UvToolContext.StandaloneTakesUv2) + ">k__BackingField" };
 
         static readonly string[] WorkflowSettings = { "splitTargetsInSymmetryStep", "skipSymmetrySplitStep",
             "stageRunAnalyzeUv0", "stageRunWeldUv0", "stageWeldRunMeshopt", "stageRunRepack", "stageRunTransfer",

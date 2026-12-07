@@ -79,5 +79,33 @@ namespace SashaRX.UnityMeshLab.Tests
             changed.maxError *= 2;
             Assert.AreEqual(-1, CollisionPresets.Matching(false, changed, preset.hulls));
         }
+
+        [Test]
+        public void NumbersAreWrittenTheSameInEveryLocale()
+        {
+            var culture = System.Threading.Thread.CurrentThread.CurrentCulture;
+            try
+            {
+                System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("ru-RU");
+                StringAssert.EndsWith("1,200 → 60 tris", CollisionReport.Headline(Hulls()));
+                StringAssert.StartsWith("Fit: at most 0.02 units (1% of the size)", CollisionReport.Remarks(Hulls())[0]);
+            }
+            finally { System.Threading.Thread.CurrentThread.CurrentCulture = culture; }
+        }
+
+        [Test]
+        public void TheEngineLineSaysWhichPartsVhacdTookAndWhy()
+        {
+            var node = Hulls();
+            Assert.IsNull(CollisionReport.Engines(node), "V-HACD asked for: no line.");
+            node.coacdParts = 4;
+            node.notClosedParts = 1;
+            Assert.AreEqual("CoACD: 4 parts; V-HACD: 1 part not closed (open edges or holes)", CollisionReport.Engines(node));
+            CollectionAssert.Contains(CollisionReport.Remarks(node), CollisionReport.Engines(node));
+            node.overBudgetParts = 2;
+            StringAssert.EndsWith("; V-HACD: 2 parts of pieces apart, more than Max Hulls", CollisionReport.Engines(node));
+            node.coacdUnavailable = true;
+            StringAssert.Contains("V-HACD decomposed every part", CollisionReport.Engines(node));
+        }
     }
 }
