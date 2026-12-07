@@ -169,7 +169,7 @@ namespace SashaRX.UnityMeshLab
             return mesh;
         }
 
-        static void WriteMaterials(FbxMesh mesh, int[] polygonMaterials)
+        internal static void WriteMaterials(FbxMesh mesh, int[] polygonMaterials)
         {
             var element = FbxLayerElementMaterial.Create(mesh, "Material");
             FbxLayerChannels.Layer(mesh, 0).SetMaterials(element);

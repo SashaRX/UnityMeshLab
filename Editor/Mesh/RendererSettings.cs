@@ -31,26 +31,71 @@ namespace SashaRX.UnityMeshLab
                 if (!hasPreviewMat) dst.sharedMaterials = srcMats;
             }
 
-            dst.shadowCastingMode = src.shadowCastingMode;
-            dst.receiveShadows = src.receiveShadows;
-            dst.lightProbeUsage = src.lightProbeUsage;
-            dst.reflectionProbeUsage = src.reflectionProbeUsage;
-            dst.probeAnchor = src.probeAnchor;
-            dst.motionVectorGenerationMode = src.motionVectorGenerationMode;
-            dst.allowOcclusionWhenDynamic = src.allowOcclusionWhenDynamic;
-            dst.renderingLayerMask = src.renderingLayerMask;
-            dst.rendererPriority = src.rendererPriority;
-            dst.lightmapIndex = src.lightmapIndex;
-            dst.realtimeLightmapIndex = src.realtimeLightmapIndex;
+            Capture(src)(dst);
+        }
 
-            if (src is MeshRenderer srcMr && dst is MeshRenderer dstMr)
+        /// <summary>
+        /// Whether two renderers draw alike: the same layer and static flags on their objects and the
+        /// same shadow, probe, motion vector, occlusion, rendering layer, priority and GI settings.
+        /// Each renderer's own place in the lightmaps and its probe anchor are not compared.
+        /// </summary>
+        internal static bool DrawAlike(Renderer a, Renderer b)
+        {
+            if (a.gameObject.layer != b.gameObject.layer
+                || UnityEditor.GameObjectUtility.GetStaticEditorFlags(a.gameObject) != UnityEditor.GameObjectUtility.GetStaticEditorFlags(b.gameObject))
+                return false;
+            if (a.shadowCastingMode != b.shadowCastingMode || a.receiveShadows != b.receiveShadows
+                || a.lightProbeUsage != b.lightProbeUsage || a.reflectionProbeUsage != b.reflectionProbeUsage
+                || a.motionVectorGenerationMode != b.motionVectorGenerationMode || a.allowOcclusionWhenDynamic != b.allowOcclusionWhenDynamic
+                || a.renderingLayerMask != b.renderingLayerMask || a.rendererPriority != b.rendererPriority)
+                return false;
+            return !(a is MeshRenderer ma && b is MeshRenderer mb) || (ma.receiveGI == mb.receiveGI && ma.stitchLightmapSeams == mb.stitchLightmapSeams);
+        }
+
+        /// <summary>
+        /// The settings <see cref="Copy"/> carries (materials aside), read from <paramref name="src"/>
+        /// now: the returned action gives them to a renderer later, after <paramref name="src"/> may be gone.
+        /// </summary>
+        internal static System.Action<Renderer> Capture(Renderer src)
+        {
+            var shadowCastingMode = src.shadowCastingMode;
+            bool receiveShadows = src.receiveShadows, allowOcclusionWhenDynamic = src.allowOcclusionWhenDynamic;
+            var lightProbeUsage = src.lightProbeUsage;
+            var reflectionProbeUsage = src.reflectionProbeUsage;
+            var probeAnchor = src.probeAnchor;
+            var motionVectorGenerationMode = src.motionVectorGenerationMode;
+            uint renderingLayerMask = src.renderingLayerMask;
+            int rendererPriority = src.rendererPriority, lightmapIndex = src.lightmapIndex, realtimeLightmapIndex = src.realtimeLightmapIndex;
+            var mesh = src as MeshRenderer;
+            // Read now: the source may be gone (a prefab's contents unloaded) when the action runs.
+            bool isMesh = mesh != null;
+            var receiveGI = mesh != null ? mesh.receiveGI : default;
+            float scaleInLightmap = mesh != null ? mesh.scaleInLightmap : 1f;
+            bool stitchLightmapSeams = mesh != null && mesh.stitchLightmapSeams;
+            var lightmapScaleOffset = mesh != null ? mesh.lightmapScaleOffset : default;
+            var realtimeLightmapScaleOffset = mesh != null ? mesh.realtimeLightmapScaleOffset : default;
+            return dst =>
             {
-                dstMr.receiveGI = srcMr.receiveGI;
-                dstMr.scaleInLightmap = srcMr.scaleInLightmap;
-                dstMr.stitchLightmapSeams = srcMr.stitchLightmapSeams;
-                dstMr.lightmapScaleOffset = srcMr.lightmapScaleOffset;
-                dstMr.realtimeLightmapScaleOffset = srcMr.realtimeLightmapScaleOffset;
-            }
+                dst.shadowCastingMode = shadowCastingMode;
+                dst.receiveShadows = receiveShadows;
+                dst.lightProbeUsage = lightProbeUsage;
+                dst.reflectionProbeUsage = reflectionProbeUsage;
+                dst.probeAnchor = probeAnchor;
+                dst.motionVectorGenerationMode = motionVectorGenerationMode;
+                dst.allowOcclusionWhenDynamic = allowOcclusionWhenDynamic;
+                dst.renderingLayerMask = renderingLayerMask;
+                dst.rendererPriority = rendererPriority;
+                dst.lightmapIndex = lightmapIndex;
+                dst.realtimeLightmapIndex = realtimeLightmapIndex;
+                if (isMesh && dst is MeshRenderer dstMr)
+                {
+                    dstMr.receiveGI = receiveGI;
+                    dstMr.scaleInLightmap = scaleInLightmap;
+                    dstMr.stitchLightmapSeams = stitchLightmapSeams;
+                    dstMr.lightmapScaleOffset = lightmapScaleOffset;
+                    dstMr.realtimeLightmapScaleOffset = realtimeLightmapScaleOffset;
+                }
+            };
         }
     }
 }
