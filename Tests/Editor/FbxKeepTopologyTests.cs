@@ -164,6 +164,51 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(Plate().controlPoints.Length / 3, plate.GetControlPointsCount(), "the changed faces share the kept quads' corners: no seam, no doubled points");
         }
 
+        [Test]
+        public void AFileShadedBySmoothingAloneIsWrittenWithTheWholeMesh()
+        {
+            // The plate as ASCII, given smoothing groups by polygon and no normals.
+            string path = folder + "/smoothed.fbx";
+            using (var manager = FbxManager.Create())
+            {
+                var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
+                manager.SetIOSettings(io);
+                var scene = FbxScene.Create(manager, "Topology");
+                Node(scene, scene.GetRootNode(), "Plate", Plate());
+                using var exporter = FbxExporter.Create(manager, "Write");
+                int format = manager.GetIOPluginRegistry().FindWriterIDByDescription("FBX ascii (*.fbx)");
+                Assert.IsTrue(exporter.Initialize(Path.GetFullPath(path), format, io) && exporter.Export(scene));
+            }
+            string text = File.ReadAllText(Path.GetFullPath(path));
+            int layer = text.IndexOf("Layer: 0 {", StringComparison.Ordinal);
+            Assert.Greater(layer, 0, "the ASCII file has a layer");
+            text = text.Insert(text.IndexOf('{', layer) + 1, "\n\t\t\tLayerElement:  {\n\t\t\t\tType: \"LayerElementSmoothing\"\n\t\t\t\tTypedIndex: 0\n\t\t\t}");
+            text = text.Insert(layer, "LayerElementSmoothing: 0 {\n\t\t\tVersion: 102\n\t\t\tName: \"\"\n\t\t\tMappingInformationType: \"ByPolygon\"\n"
+                + "\t\t\tReferenceInformationType: \"Direct\"\n\t\t\tSmoothing: *4 {\n\t\t\t\ta: 1,2,1,2\n\t\t\t} \n\t\t}\n\t\t");
+            File.WriteAllText(Path.GetFullPath(path), text);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+            importer.isReadable = true;
+            importer.SaveAndReimport();
+            Assert.IsTrue(FbxUvSetNames.ReadLayers(Path.GetFullPath(path)).smoothing.TryGetValue("Plate", out bool smoothed) && smoothed,
+                "the fixture has smoothing groups");
+
+            var imported = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single(m => m.name == "Plate");
+            var edited = UnityEngine.Object.Instantiate(imported);
+            edited.name = "Plate";
+            created.Add(edited);
+            var triangles = edited.triangles;
+            int first = Enumerable.Range(0, triangles.Length / 3).First(t => Along(edited, triangles, t) < 10);
+            (triangles[first * 3 + 1], triangles[first * 3 + 2]) = (triangles[first * 3 + 2], triangles[first * 3 + 1]);
+            edited.SetTriangles(triangles, 0);
+
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxExport.WriteRepairs(path, null, new[] { edited }));
+
+            using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
+            var plate = FbxStructureEdit.FindNodes(saved.Scene, "Plate").Single().GetMesh();
+            Assert.IsNotNull(FbxLayerChannels.NormalElement(plate), "the shading is kept as Unity's normals");
+        }
+
         // A cube of six quads, side 50.
         static FbxMeshData Cube()
         {

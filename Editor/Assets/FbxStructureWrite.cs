@@ -859,6 +859,8 @@ namespace SashaRX.UnityMeshLab
             public readonly Dictionary<string, Material> materialRemaps = new Dictionary<string, Material>(StringComparer.Ordinal);
             /// <summary>Set by <see cref="Apply"/>: a mesh's UV set names as the file stores them.</summary>
             internal Func<string, List<string>> uvSetNamesOf;
+            /// <summary>Set by <see cref="Apply"/>: whether a mesh has smoothing groups in the file (null when unknown).</summary>
+            internal Func<string, bool?> smoothingOf;
             /// <summary>Set by <see cref="Apply"/>: how Unity's import cut a mesh's polygons of more than four corners (null when unknown).</summary>
             internal Func<FbxMesh, Func<int, IReadOnlyList<int[]>>> ngonCut;
             /// <summary>Set by <see cref="Apply"/>: the names of the materials the file had before the save.</summary>
@@ -918,6 +920,7 @@ namespace SashaRX.UnityMeshLab
             if (plan.refusals.Count > 0) throw new FbxStructureRefusalException(plan.refusals[0]);
             var scene = document.Scene;
             options.uvSetNamesOf = document.UvSetNames;
+            options.smoothingOf = document.HasSmoothing;
             options.ngonCut = mesh =>
             {
                 foreach (var tag in tagged.Values)
@@ -1318,6 +1321,11 @@ namespace SashaRX.UnityMeshLab
         // reason: the save then writes Unity's mesh.
         static FbxMesh Exact(FbxScene scene, string name, List<FbxPolygonCopy.Piece> pieces, int material, Mesh result, Reference r, Options options)
         {
+            if (pieces.Any(p => ShadedBySmoothingAlone(p.mesh, options)))
+            {
+                options.warnings.Add($"'{name}': the file shades it by smoothing groups alone, which a copy of its polygons cannot keep; it is written from Unity's mesh");
+                return null;
+            }
             int unity = UnityTriangles(result);
             int file = pieces.Sum(p => FbxPolygonCopy.Triangles(p.mesh, p.polygons ?? Enumerable.Range(0, p.mesh.GetPolygonCount())));
             if (file < unity)
@@ -1393,6 +1401,10 @@ namespace SashaRX.UnityMeshLab
             // The faces are told apart without their tangents (the import's tags hold none): a save
             // that writes tangents writes the mesh whole, so an edited tangent frame is never lost.
             if (options.writeTangents) return null;
+            // A file whose shading is its smoothing groups alone (no normals) cannot keep it on
+            // copied polygons (the wrapper reads no smoothing): the mesh is written whole with
+            // Unity's normals, and its smoothing then follows them.
+            if (ShadedBySmoothingAlone(r.mesh, options)) return null;
             var readable = MeshAccess.Readable(result, out bool copy);
             FbxMesh temporary = null;
             try
@@ -1422,6 +1434,11 @@ namespace SashaRX.UnityMeshLab
                 if (copy) Object.DestroyImmediate(readable);
             }
         }
+
+        // A mesh of the file with smoothing groups and no normals: its shading lives in the
+        // smoothing alone, which the wrapper cannot read and a copy of its polygons would lose.
+        static bool ShadedBySmoothingAlone(FbxMesh mesh, Options options)
+            => FbxLayerChannels.NormalElement(mesh) == null && options.smoothingOf?.Invoke(mesh.GetName()) == true;
 
         // Whether more faces match the import when their normals are left out than with them: some
         // faces changed only in their normals, which a file without normals cannot hold.
