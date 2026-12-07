@@ -184,6 +184,18 @@ namespace SashaRX.UnityMeshLab
                 if (!CollisionConsumers.SameMatrix(placed, expected, 1e-4f))
                     return $"'{instanceRoot.name}/{filter.name}' is moved, turned or scaled against its root otherwise than in the model: revert that override first";
             }
+            // What a base (a variant) added was kept in place in that base, in its node's space there: where
+            // this level places the node otherwise, the base's fix does not fit here.
+            var rootSource = PrefabUtility.GetCorrespondingObjectFromSource(instanceRoot);
+            foreach (var node in instanceRoot.GetComponentsInChildren<Transform>(true))
+            {
+                if (!FromModel(node, modelRoot) || !HoldsInherited(node, modelRoot)) continue;
+                var nodeSource = PrefabUtility.GetCorrespondingObjectFromSource(node);
+                if (rootSource == null || nodeSource == null) continue;
+                if (!CollisionConsumers.SameMatrix(instanceRoot.worldToLocalMatrix * node.localToWorldMatrix,
+                        rootSource.worldToLocalMatrix * nodeSource.localToWorldMatrix, 1e-4f))
+                    return $"'{instanceRoot.name}/{node.name}' holds objects a base prefab added, and is moved, turned or scaled against its root otherwise than there: revert that override first";
+            }
             if (meshes != null)
                 foreach (var collider in instanceRoot.GetComponentsInChildren<MeshCollider>(true))
                 {
@@ -227,12 +239,13 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Keeps every instance where it was after the pivot moved: sets the values worked out by Scan.
-        /// Returns the scene roots moved, the prefab assets saved and the added objects and components
-        /// moved back.
+        /// Returns the scene roots moved, the prefab assets saved, the added objects and components
+        /// moved back and the prefab assets whose save failed.
         /// </summary>
-        internal (int scene, int prefabs, int added) Apply()
+        internal (int scene, int prefabs, int added, List<string> unsaved) Apply()
         {
             int movedScene = 0, savedPrefabs = 0, added = 0;
+            var unsaved = new List<string>();
             foreach (var edit in scene)
             {
                 if (edit.target == null) continue;
@@ -255,12 +268,13 @@ namespace SashaRX.UnityMeshLab
                         if (!edit.root) addedHere++;
                     }
                     return changed;
-                });
+                }, out bool failed);
+                if (failed) unsaved.Add(entry.Key);
                 if (!saved) continue;
                 savedPrefabs++;
                 added += addedHere;
             }
-            return (movedScene, savedPrefabs, added);
+            return (movedScene, savedPrefabs, added, unsaved);
         }
 
         // What stands on the instance under instanceRoot without coming from the model, from node down:
@@ -272,7 +286,8 @@ namespace SashaRX.UnityMeshLab
             var offset = PivotMove.MeshOffset(instanceRoot.worldToLocalMatrix * node.localToWorldMatrix, pivot);
             foreach (var component in node.GetComponents<Component>())
             {
-                if (component == null || component is Transform || FromModel(component, modelRoot)) continue;
+                // One the model brings is fixed by the file's own import, unless this level overrides its point.
+                if (component == null || component is Transform) continue;
                 if (!PrefabUtility.IsAddedComponentOverride(component) && !Overridden(component, "m_Center", "m_LocalReferencePoint")) continue;
                 if (Get(component, out var value)) edits.Add(new Edit { target = component, value = value + offset });
             }
@@ -283,6 +298,25 @@ namespace SashaRX.UnityMeshLab
                 else if (PrefabUtility.IsAddedGameObjectOverride(child.gameObject) || Overridden(child, "m_LocalPosition"))
                     edits.Add(new Edit { target = child, value = child.localPosition + offset });
             }
+        }
+
+        // Whether node holds what a base added and this level leaves to that base: a child or a placed
+        // component neither added nor placed here.
+        static bool HoldsInherited(Transform node, Transform modelRoot)
+        {
+            for (int i = 0; i < node.childCount; i++)
+            {
+                var child = node.GetChild(i);
+                if (!FromModel(child, modelRoot) && !PrefabUtility.IsAddedGameObjectOverride(child.gameObject) && !Overridden(child, "m_LocalPosition"))
+                    return true;
+            }
+            foreach (var component in node.GetComponents<Component>())
+            {
+                if (component == null || component is Transform || FromModel(component, modelRoot) || !Get(component, out _)) continue;
+                if (!PrefabUtility.IsAddedComponentOverride(component) && !Overridden(component, "m_Center", "m_LocalReferencePoint"))
+                    return true;
+            }
+            return false;
         }
 
         static bool FromModel(Component component, Transform modelRoot)

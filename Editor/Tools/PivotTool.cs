@@ -59,6 +59,7 @@ namespace SashaRX.UnityMeshLab
         readonly List<Vector2> screen = new List<Vector2>();
         int hoverVertex = -1;
         bool toolsHidden;
+        bool toolsWereHidden; // Tools.hidden as it was before the tab hid it
 
         // ── The last write ──
         string resultLine;
@@ -290,16 +291,20 @@ namespace SashaRX.UnityMeshLab
             var moved = pivot;
             string line = null;
             var state = UiState.Error;
+            bool committed = false;
             string file = System.IO.Path.GetFileName(writing.fbxPath);
             Run(new UiJob("Pivot")
                 .AtOnce($"Writing the pivot into {file} (the FBX write and its import hold the editor)",
-                    () => line = PivotMove.Write(writing, moved, out state))
+                    () => line = PivotMove.Write(writing, moved, out state, out committed))
                 .Then((outcome, error) =>
                 {
                     resultState = error != null ? UiState.Error : outcome == UiJobOutcome.Done ? state : UiState.NotRun;
-                    resultLine = error != null ? $"'{file}' was not written: {error.Message}" : outcome == UiJobOutcome.Done ? line : "Cancelled before the write";
+                    resultLine = error == null ? outcome == UiJobOutcome.Done ? line : "Cancelled before the write"
+                        : committed ? $"'{file}' holds the moved pivot, but what followed failed: {error.Message}. Do not move it again"
+                        : $"'{file}' was not written: {error.Message}";
                     if (error != null) UvtLog.Error("[Pivot] " + error);
-                    if (outcome == UiJobOutcome.Done && (state == UiState.Ok || state == UiState.Warning))
+                    // Once the file is replaced the pivot is where it was asked to go: a second write would move it again.
+                    if (committed)
                     {
                         pivot = Vector3.zero;
                         Context?.RefreshShown();
@@ -436,6 +441,7 @@ namespace SashaRX.UnityMeshLab
         void HideUnityTools()
         {
             if (toolsHidden) return;
+            toolsWereHidden = Tools.hidden;
             Tools.hidden = true;
             toolsHidden = true;
         }
@@ -443,7 +449,7 @@ namespace SashaRX.UnityMeshLab
         void ShowUnityTools()
         {
             if (!toolsHidden) return;
-            Tools.hidden = false;
+            Tools.hidden = toolsWereHidden;
             toolsHidden = false;
         }
     }

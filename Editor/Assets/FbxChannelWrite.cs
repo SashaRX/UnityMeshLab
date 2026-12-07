@@ -440,11 +440,9 @@ namespace SashaRX.UnityMeshLab
             catch (Exception ex)
             {
                 if (shadingSelection != null) throw;
-                if (weld != null && !isVariant)
-                {
-                    weld.retryImport = configured;
-                    configured = false;
-                }
+                if (weld != null && !isVariant) weld.retryImport = configured;
+                // The file still needs an import: the caller hears it as written without its import set up.
+                configured = false;
                 UvtLog.Error($"[FBX Export] '{targetFbxPath}' was written, but setting up or running its import failed: {ex.Message}. Reimport it once the cause is fixed.");
                 UvtLog.Verbose(ex.ToString());
             }

@@ -100,7 +100,10 @@ namespace SashaRX.UnityMeshLab.Tests
             off[2] += new Vector3(0, 0, .01f);
             StringAssert.Contains("from where the move puts it", PivotMove.Difference(off, expected, false));
             Assert.IsNull(PivotMove.Difference(off, expected, true), "a compressed import is held to its quantization");
-            StringAssert.Contains("vertices instead of", PivotMove.Difference(new Vector3[2], expected, false));
+            StringAssert.Contains("vertices instead of", PivotMove.Difference(new Vector3[0], expected, false));
+            var split = new[] { expected[2], expected[0], expected[1], expected[1] };
+            Assert.IsNull(PivotMove.Difference(split, expected, false), "a layout split otherwise (generated lightmap UVs) is compared as points");
+            StringAssert.Contains("from where the move puts it", PivotMove.Difference(new[] { expected[0], expected[1] }, expected, false), "a point missing from the import");
         }
 #endif
     }

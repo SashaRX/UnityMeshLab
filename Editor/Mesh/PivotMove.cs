@@ -128,7 +128,7 @@ namespace SashaRX.UnityMeshLab
             target.points = unique.ToArray();
             target.bounds = bounds;
             if (target.meshes.Count == 0) target.blockedBy ??= "The model has no mesh to move";
-            target.blockedBy ??= StageBlock() ?? SidecarBlock(fbxPath) ?? SceneEditBlock(instance, model) ?? InstancedBlock(target);
+            target.blockedBy ??= StageBlock() ?? SidecarBlock(fbxPath) ?? SceneEditBlock(instance, model) ?? InstancedBlock(target) ?? SingularBlock(target) ?? UnsavedBlock(target);
             return target;
         }
 
@@ -184,6 +184,25 @@ namespace SashaRX.UnityMeshLab
                 if (group.Skip(1).Any(other => !CollisionConsumers.SameMatrix(other.rootFromNode, first)))
                     return $"'{group.Key.name}' is shown by several nodes placed differently ({string.Join(", ", group.Select(g => g.node))}): its points cannot move for all of them";
             }
+            return null;
+        }
+
+        // A node scaled to nothing along an axis has no inverse: its points cannot take a root-space move.
+        static string SingularBlock(PivotTarget target)
+        {
+            foreach (var (node, _, rootFromNode) in target.meshes)
+                if (Mathf.Abs(rootFromNode.determinant) < 1e-12f)
+                    return $"'{node}' is scaled to zero along an axis: its points cannot follow the pivot; give it a scale first";
+            return null;
+        }
+
+        // A mesh of the file changed in memory (Apply to Mesh, marked dirty) and not saved: the import
+        // after the write would drop that change without a word.
+        internal static string UnsavedBlock(PivotTarget target)
+        {
+            foreach (var (_, mesh, _) in target.meshes)
+                if (mesh != null && EditorUtility.IsDirty(mesh))
+                    return $"'{mesh.name}' has changes not saved into the FBX (an Apply to Mesh): save or revert them first";
             return null;
         }
 
@@ -265,11 +284,14 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Moves the pivot of <paramref name="target"/>'s model to <paramref name="pivot"/> (root
         /// space) in its FBX, and keeps the objects that show it in place. Returns what happened in a
-        /// line, with <paramref name="state"/> its state; nothing is changed when it is an error.
+        /// line, with <paramref name="state"/> its state. <paramref name="committed"/> says whether the
+        /// file was replaced (then the pivot is moved, even when what followed failed); nothing is changed
+        /// while it is false.
         /// </summary>
-        internal static string Write(PivotTarget target, Vector3 pivot, out UiState state)
+        internal static string Write(PivotTarget target, Vector3 pivot, out UiState state, out bool committed)
         {
             state = UiState.Error;
+            committed = false;
             if (target.blockedBy != null) return target.blockedBy;
             if (IsNoMove(pivot, target.bounds))
             {
@@ -278,7 +300,7 @@ namespace SashaRX.UnityMeshLab
             }
             string file = System.IO.Path.GetFileName(target.fbxPath);
             using var plan = new FbxStructurePlan();
-            string refused = StageBlock() ?? PlanShifts(target, pivot, plan);
+            string refused = StageBlock() ?? UnsavedBlock(target) ?? PlanShifts(target, pivot, plan);
             if (refused != null) return refused;
             var consumers = PivotConsumers.Scan(target.model, target.fbxPath, pivot);
             if (consumers.Refusals.Count > 0)
@@ -310,14 +332,27 @@ namespace SashaRX.UnityMeshLab
                 state = UiState.NotRun;
                 return $"'{file}' did not change";
             }
-            var (scene, prefabs, added) = consumers.Apply();
+            committed = true;
+            int scene, prefabs, added;
+            List<string> unsaved;
+            try { (scene, prefabs, added, unsaved) = consumers.Apply(); }
+            catch (Exception ex)
+            {
+                string why = $"'{file}' holds the moved pivot, but keeping its instances in place failed: {ex.Message}. Do not move it again: place what moved by hand (scene changes can be undone)";
+                UvtLog.Error("[Pivot] " + why + ".");
+                UvtLog.Verbose(ex.ToString());
+                return why;
+            }
             string line = $"'{file}': pivot moved by {Format(pivot)} in {plan.pointShifts.Count} mesh(es)"
                 + (scene > 0 ? $"; {scene} scene object(s) moved to stay in place" : "")
                 + (prefabs > 0 ? $"; {prefabs} prefab asset(s) saved with their instances in place" : "")
                 + (added > 0 ? $"; {added} added object(s) or collider(s) kept where they were" : "")
-                + (consumers.Unpacked > 0 ? $"; {consumers.Unpacked} unpacked object(s) show its meshes and moved with them" : "");
-            UvtLog.Info("[Pivot] " + line + ".");
-            state = outcome == FbxWriteOutcome.WrittenUnconfigured || consumers.Unpacked > 0 ? UiState.Warning : UiState.Ok;
+                + (consumers.Unpacked > 0 ? $"; {consumers.Unpacked} unpacked object(s) show its meshes and moved with them" : "")
+                + (unsaved.Count > 0 ? $"; prefab asset(s) not saved, their instances moved with the meshes: {string.Join(", ", unsaved)}" : "")
+                + (outcome == FbxWriteOutcome.WrittenUnconfigured ? "; its import failed: reimport it once the cause is fixed (see the Console)" : "");
+            if (unsaved.Count > 0) UvtLog.Warn("[Pivot] " + line + ".");
+            else UvtLog.Info("[Pivot] " + line + ".");
+            state = outcome == FbxWriteOutcome.WrittenUnconfigured || consumers.Unpacked > 0 || unsaved.Count > 0 ? UiState.Warning : UiState.Ok;
             return line;
         }
 
@@ -367,19 +402,60 @@ namespace SashaRX.UnityMeshLab
                 throw new FbxStructureRefusalException($"{problem}; the pivot was not moved and the file is unchanged");
         }
 
-        /// <summary>Null when <paramref name="imported"/> lies on <paramref name="expected"/> vertex by vertex; else how it does not.</summary>
+        /// <summary>
+        /// Null when <paramref name="imported"/> lies on <paramref name="expected"/>; else how it does not.
+        /// Vertex by vertex when the two match so; else as point sets, since an import that generates
+        /// lightmap UVs splits the vertices otherwise than the trial import of the file (which does not).
+        /// </summary>
         internal static string Difference(Vector3[] imported, Vector3[] expected, bool compressed)
         {
-            if (imported.Length != expected.Length)
-                return $"imports with {imported.Length} vertices instead of {expected.Length}";
-            if (expected.Length == 0) return null;
+            if (expected.Length == 0)
+                return imported.Length == 0 ? null : $"imports with {imported.Length} vertices instead of none";
+            if (imported.Length == 0) return $"imports with no vertices instead of {expected.Length}";
             var bounds = new Bounds(expected[0], Vector3.zero);
             foreach (var p in expected) bounds.Encapsulate(p);
             float scale = Mathf.Max(1f, bounds.size.magnitude, bounds.center.magnitude);
             float tolerance = (compressed ? 1e-2f : 1e-5f) * scale;
+            if (imported.Length == expected.Length)
+            {
+                float farthest = 0f;
+                for (int i = 0; i < expected.Length; i++) farthest = Mathf.Max(farthest, Vector3.Distance(imported[i], expected[i]));
+                if (farthest <= tolerance) return null;
+            }
+            float far = Mathf.Max(Farthest(imported, expected, tolerance), Farthest(expected, imported, tolerance));
+            return far <= tolerance ? null : $"imports with a vertex {far:G3} from where the move puts it";
+        }
+
+        // The farthest any point of from lies from the nearest point of to, exact up to tolerance (the
+        // first point farther is measured against every point of to and returned).
+        static float Farthest(Vector3[] from, Vector3[] to, float tolerance)
+        {
+            var cells = new Dictionary<(int, int, int), List<Vector3>>();
+            (int, int, int) Cell(Vector3 p) => (Mathf.FloorToInt(p.x / tolerance), Mathf.FloorToInt(p.y / tolerance), Mathf.FloorToInt(p.z / tolerance));
+            foreach (var p in to)
+            {
+                var key = Cell(p);
+                if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<Vector3>();
+                list.Add(p);
+            }
             float farthest = 0f;
-            for (int i = 0; i < expected.Length; i++) farthest = Mathf.Max(farthest, Vector3.Distance(imported[i], expected[i]));
-            return farthest <= tolerance ? null : $"imports with a vertex {farthest:G3} from where the move puts it";
+            foreach (var p in from)
+            {
+                var (cx, cy, cz) = Cell(p);
+                float nearest = float.MaxValue;
+                for (int x = cx - 1; x <= cx + 1; x++)
+                    for (int y = cy - 1; y <= cy + 1; y++)
+                        for (int z = cz - 1; z <= cz + 1; z++)
+                            if (cells.TryGetValue((x, y, z), out var list))
+                                foreach (var q in list) nearest = Mathf.Min(nearest, Vector3.Distance(p, q));
+                if (nearest > tolerance)
+                {
+                    foreach (var q in to) nearest = Mathf.Min(nearest, Vector3.Distance(p, q));
+                    return nearest;
+                }
+                farthest = Mathf.Max(farthest, nearest);
+            }
+            return farthest;
         }
 #endif
 

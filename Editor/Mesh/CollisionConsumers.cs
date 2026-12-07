@@ -192,14 +192,21 @@ namespace SashaRX.UnityMeshLab
                 .ToList();
 
         // Loads the prefab's contents, runs work on them and saves them when it reports a change.
-        internal static bool WithContents(string prefab, Func<GameObject, bool> work)
+        // True when they were changed and saved.
+        internal static bool WithContents(string prefab, Func<GameObject, bool> work) => WithContents(prefab, work, out _);
+
+        // As above; failed says the work changed them but the save did not succeed.
+        internal static bool WithContents(string prefab, Func<GameObject, bool> work, out bool failed)
         {
+            failed = false;
             var root = PrefabUtility.LoadPrefabContents(prefab);
             try
             {
-                bool changed = work(root);
-                if (changed) PrefabUtility.SaveAsPrefabAsset(root, prefab);
-                return changed;
+                if (!work(root)) return false;
+                PrefabUtility.SaveAsPrefabAsset(root, prefab, out bool success);
+                if (!success) UvtLog.Error($"'{prefab}' could not be saved.");
+                failed = !success;
+                return success;
             }
             finally { PrefabUtility.UnloadPrefabContents(root); }
         }
