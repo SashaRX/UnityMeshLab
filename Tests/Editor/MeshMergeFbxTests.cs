@@ -329,6 +329,26 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnUnpackedCopyOfAMergeOfTwoNodesOfOneMeshIsNoRefusal()
+        {
+            // Bolt shows Crate's mesh and merges into Crate: both objects show that one mesh.
+            var (path, _, _) = Scene(false, boltShares: true);
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            string mesh = model.transform.Find("Crate").GetComponent<MeshFilter>().sharedMesh.name;
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(model);
+            PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+            PrefabUtility.SaveAsPrefabAsset(go, folder + "/Copy.prefab");
+            UnityEngine.Object.DestroyImmediate(go);
+
+            var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[]
+            {
+                (new MeshMergeRecords.Part { meshName = mesh, nodeName = "Bolt" }, new MeshMergeRecords.Part { meshName = mesh, nodeName = "Crate" }),
+            });
+
+            Assert.That(consumers.Refusals, Has.None.Contains("Copy.prefab"), "the copy's Crate takes Bolt in where the model has it");
+        }
+
+        [Test]
         public void AnObjectAwayFromWhereTheKeptNodePutsItRefusesTheSave()
         {
             var (path, _, _) = Scene(false);

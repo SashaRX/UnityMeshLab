@@ -125,6 +125,9 @@ namespace SashaRX.UnityMeshLab
         // in and where the kept node puts that node in the model (its matrix in the kept node's
         // space; null when the model does not tell). Nodes sharing a mesh can go to different merges.
         readonly Dictionary<string, List<TakenBy>> takenBy = new Dictionary<string, List<TakenBy>>(StringComparer.Ordinal);
+        // The kept meshes of the merges, by name: a kept node may share its mesh with a node merged
+        // into it, so the mesh's role alone does not tell a kept object.
+        readonly HashSet<string> keptMeshes = new HashSet<string>(StringComparer.Ordinal);
 
         sealed class TakenBy
         {
@@ -159,7 +162,11 @@ namespace SashaRX.UnityMeshLab
                 return keeper != null;
             }
             Transform NodeOf(MeshMergeRecords.Part part) => nodes.Find(f => f.name == part.nodeName && f.sharedMesh.name == part.meshName)?.transform;
-            foreach (var (_, kept) in pairs) roles[kept.meshName] = Role.Kept;
+            foreach (var (_, kept) in pairs)
+            {
+                roles[kept.meshName] = Role.Kept;
+                keptMeshes.Add(kept.meshName);
+            }
             foreach (var (absorbed, kept) in pairs)
             {
                 var leaving = pairs.Where(p => p.absorbed.meshName == absorbed.meshName).Select(p => p.absorbed.nodeName).ToList();
@@ -213,6 +220,10 @@ namespace SashaRX.UnityMeshLab
             return role != Role.None && onlyNodes.TryGetValue(mesh.name, out var names) && !names.Contains(component.name) ? Role.None : role;
         }
 
+        // An object of a merge's kept mesh that is not itself a node merged away (one of the same mesh).
+        bool ShowsKept(MeshFilter filter)
+            => IsFileMesh(filter.sharedMesh) && keptMeshes.Contains(filter.sharedMesh.name) && RoleOf(filter, filter.sharedMesh) != Role.Absorbed;
+
         Role RoleOf(Renderer renderer)
             => renderer is MeshRenderer && renderer.TryGetComponent<MeshFilter>(out var filter) ? RoleOf(filter, filter.sharedMesh) : Role.None;
 
@@ -221,7 +232,7 @@ namespace SashaRX.UnityMeshLab
             var root = new Root { scene = prefab == null ? gameObject : null, prefab = prefab };
             var transform = gameObject.transform;
             string Where(Component c) => prefab == null ? $"'{c.name}'" : $"'{c.name}' in '{prefab}'";
-            var shownKept = gameObject.GetComponentsInChildren<MeshFilter>(true).Where(f => RoleOf(f.sharedMesh) == Role.Kept).ToList();
+            var shownKept = gameObject.GetComponentsInChildren<MeshFilter>(true).Where(ShowsKept).ToList();
             foreach (var filter in gameObject.GetComponentsInChildren<MeshFilter>(true))
             {
                 var role = RoleOf(filter, filter.sharedMesh);
