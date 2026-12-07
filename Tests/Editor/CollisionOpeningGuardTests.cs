@@ -123,5 +123,12 @@ namespace SashaRX.UnityMeshLab.Tests
             // The shapes may reach into the doorway by the tolerance, 0.1 m on each side.
             Assert.LessOrEqual(closed, doorway * (.2f / doorWidth) + 1, $"{closed} of {doorway} doorway cells are inside the collider.");
         }
+
+        [Test]
+        public void AClosedOpeningBlamesMaxHullsOnlyAtTheLimit()
+        {
+            StringAssert.Contains("Max Hulls", CollisionOpeningGuard.ClosedCause(true));
+            StringAssert.DoesNotContain("Max Hulls", CollisionOpeningGuard.ClosedCause(false));
+        }
     }
 }

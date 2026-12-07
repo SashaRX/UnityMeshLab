@@ -21,6 +21,7 @@ namespace SashaRX.UnityMeshLab
             internal int partGroups, mergedGroups;
             /// <summary>Model units; 0: no opening wider than the limit was closed.</summary>
             internal float closedOpening;
+            internal bool closedAtHullLimit;
             /// <summary>Simplified: the error asked for, model units.</summary>
             internal float requestedError;
             internal CollisionFit.Fit fit = CollisionFit.None;
@@ -55,7 +56,7 @@ namespace SashaRX.UnityMeshLab
             if (node.mergedGroups > 0)
                 lines.Add($"{node.partGroups} part groups; {node.mergedGroups} joined to their nearest to fit Max Hulls");
             if (node.closedOpening > 0)
-                lines.Add($"An opening of {node.closedOpening:0.###} units is closed: Max Hulls allows no finer split");
+                lines.Add($"An opening of {node.closedOpening:0.###} units is closed: {CollisionOpeningGuard.ClosedCause(node.closedAtHullLimit)}");
             return lines;
         }
 

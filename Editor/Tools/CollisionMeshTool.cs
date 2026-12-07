@@ -84,6 +84,7 @@ namespace SashaRX.UnityMeshLab
             public int partGroupCount;
             public int mergedPartGroups;
             public float closedOpening;
+            public bool closedAtHullLimit;
             public List<CollisionMeshBuilder.ElementReport> elementReports;
             public List<CollisionMeshBuilder.ShapeReport> shapeReports;
             public string hierarchyPath;
@@ -641,6 +642,7 @@ namespace SashaRX.UnityMeshLab
                         partGroupCount = result.partGroupCount,
                         mergedPartGroups = result.mergedPartGroups,
                         closedOpening = result.closedOpening,
+                        closedAtHullLimit = result.closedAtHullLimit,
                         elementReports = result.elementReports,
                         shapeReports = result.shapeReports,
                         hierarchyPath = source.path,
@@ -660,6 +662,7 @@ namespace SashaRX.UnityMeshLab
             node.partGroups = result.partGroupCount;
             node.mergedGroups = result.mergedPartGroups;
             node.closedOpening = result.closedOpening;
+            node.closedAtHullLimit = result.closedAtHullLimit;
             if (result.shapeReports != null)
                 foreach (var shape in result.shapeReports)
                 {
@@ -699,7 +702,7 @@ namespace SashaRX.UnityMeshLab
             if (result.elementReports != null && result.elementReports.Count > 0)
                 UvtLog.Info($"Collision elements for {source.mesh.name}: {ElementSummary(result.elementReports)}");
             if (result.closedOpening > 0)
-                UvtLog.Warn($"Collision for {name}: a hull closes an opening of {result.closedOpening:0.###} model units, wider than the largest closed gap; Max Hulls allows no finer split.");
+                UvtLog.Warn($"Collision for {name}: a hull closes an opening of {result.closedOpening:0.###} model units, wider than the largest closed gap; {CollisionOpeningGuard.ClosedCause(result.closedAtHullLimit)}.");
             if (result.shapeReports != null) UvtLog.Info($"Collision shapes for {name}: {ShapeSummary(result.shapeReports)}");
         }
 
