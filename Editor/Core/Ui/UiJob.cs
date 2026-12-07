@@ -508,8 +508,9 @@ namespace SashaRX.UnityMeshLab
             if (stall != null) throw stall;
             if (cancelRequested) throw new OperationCanceledException();
             long now = Stopwatch.GetTimestamp();
-            // NaN never equals itself: the first progress told is a move.
-            if (told && (progress != holdFraction || detail != holdDetail))
+            // The step's first progress told is a move: none was told before it (NaN).
+            bool moved = float.IsNaN(holdFraction) || Math.Abs(progress - holdFraction) > 1e-6f || detail != holdDetail;
+            if (told && moved)
             {
                 holdFraction = progress;
                 holdDetail = detail;
@@ -584,7 +585,16 @@ namespace SashaRX.UnityMeshLab
         }
 
         // 1, 3, 6, 12, then every 12 more: 10 s, 30 s, 1 min, 2 min, 4 min… with the default.
-        static double NamedAgainAfter(int named) => named == 0 ? 1 : named == 1 ? 3 : named == 2 ? 6 : 12 * (named - 2);
+        static double NamedAgainAfter(int named)
+        {
+            switch (named)
+            {
+                case 0: return 1;
+                case 1: return 3;
+                case 2: return 6;
+                default: return 12 * (named - 2);
+            }
+        }
 
         static double Ticks(long ticks) => ticks / (double)Stopwatch.Frequency;
 

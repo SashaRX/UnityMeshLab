@@ -37,13 +37,18 @@ namespace SashaRX.UnityMeshLab.Tests
             Pump(job);
         }
 
+        static readonly ManualResetEventSlim Never = new ManualResetEventSlim(false);
+
+        // Lets time pass on this thread: a wait on an event nobody sets.
+        static void Pause(int milliseconds) => Never.Wait(milliseconds);
+
         static void Pump(UiJob running)
         {
             var clock = Stopwatch.StartNew();
             while (running.IsRunning && clock.ElapsedMilliseconds < TimeoutMs)
             {
                 running.Advance();
-                if (running.IsRunning) Thread.Sleep(2);
+                if (running.IsRunning) Pause(2);
             }
             Assert.IsFalse(running.IsRunning, "The job ended");
         }
@@ -94,7 +99,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     var clock = Stopwatch.StartNew();
                     while (clock.ElapsedMilliseconds < 800)
                     {
-                        Thread.Sleep(20);
+                        Pause(20);
                         worker.Report(clock.ElapsedMilliseconds / 800f);
                     }
                 }, stallSeconds: 0.2)
@@ -116,7 +121,7 @@ namespace SashaRX.UnityMeshLab.Tests
                         var clock = Stopwatch.StartNew();
                         while (clock.ElapsedMilliseconds < 600)
                         {
-                            Thread.Sleep(20);
+                            Pause(20);
                             sign(worker);
                         }
                     }, stallSeconds: 0.2)
@@ -132,7 +137,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             UiJobOutcome? outcome = null;
             job = new UiJob("Unlimited")
-                .OnWorker("Silent", worker => Thread.Sleep(500), stallSeconds: 0)
+                .OnWorker("Silent", worker => Pause(500), stallSeconds: 0)
                 .Then((result, error) => outcome = result);
             Assert.IsTrue(job.Start(pump: false));
             Pump(job);
@@ -166,7 +171,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     while (UiJob.LeftBehind > 0 && clock.ElapsedMilliseconds < TimeoutMs)
                     {
                         UiJob.WatchLeftBehind();
-                        Thread.Sleep(2);
+                        Pause(2);
                     }
                 }
                 Assert.AreEqual(0, UiJob.LeftBehind);
@@ -334,7 +339,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 {
                     // No checkpoint: a step the watchdog cannot stop, only name.
                     var clock = Stopwatch.StartNew();
-                    while (clock.ElapsedMilliseconds < 1500 && job.HoldWarnings == 0) Thread.Sleep(5);
+                    while (clock.ElapsedMilliseconds < 1500 && job.HoldWarnings == 0) Pause(5);
                     namedDuring = job.HoldWarnings;
                 });
             job.HoldWarnAfter = 0.1;
