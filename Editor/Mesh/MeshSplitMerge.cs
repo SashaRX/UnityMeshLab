@@ -521,6 +521,29 @@ namespace SashaRX.UnityMeshLab
         /// object is no instance of the model) shows the file's mesh of its name. Returns the parts
         /// that took the file's node or mesh.
         /// </summary>
+        // What the user gave the part object besides its mesh and renderer (a collider, scripts,
+        // child objects) moves onto the imported node before the part goes; a MeshCollider of the
+        // part's mesh takes the node's.
+        static void CarryAdded(MeshRenderer part, MeshRenderer imported, string undoLabel)
+        {
+            var partMesh = part.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+            var nodeMesh = imported.TryGetComponent<MeshFilter>(out var nodeFilter) ? nodeFilter.sharedMesh : null;
+            foreach (var component in part.GetComponents<Component>())
+            {
+                if (component == null || component is Transform || component is MeshFilter || component is MeshRenderer) continue;
+                var added = Undo.AddComponent(imported.gameObject, component.GetType());
+                if (added == null)
+                {
+                    UvtLog.Warn($"[Split] '{part.name}': its {component.GetType().Name} could not be moved onto the imported node; add it there again");
+                    continue;
+                }
+                EditorUtility.CopySerialized(component, added);
+                if (added is MeshCollider collider && collider.sharedMesh == partMesh) collider.sharedMesh = nodeMesh;
+            }
+            for (int i = part.transform.childCount - 1; i >= 0; i--)
+                Undo.SetTransformParent(part.transform.GetChild(i), imported.transform, true, undoLabel);
+        }
+
         internal static int AdoptWrittenSplits(UvToolContext ctx, string fbxPath)
         {
             if (ctx?.MeshEntries == null || string.IsNullOrEmpty(fbxPath)) return 0;
@@ -541,6 +564,7 @@ namespace SashaRX.UnityMeshLab
                     RendererSettings.Copy(part, imported, includeMaterials: false);
                     if (!materials.SequenceEqual(imported.sharedMaterials)) imported.sharedMaterials = materials;
                     PrefabUtility.RecordPrefabInstancePropertyModifications(imported);
+                    CarryAdded(part, imported, undoLabel);
                     Undo.DestroyObjectImmediate(part.gameObject);
                     adopted++;
                     continue;

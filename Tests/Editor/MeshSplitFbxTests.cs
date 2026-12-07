@@ -140,6 +140,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(record.Refused, record.refusal);
             Assert.AreEqual("Crate", record.source.nodeName);
             Assert.IsFalse(record.underSource, "in a LODGroup the parts go beside the node");
+            var metalPart = Renderer(instance, "Crate_Metal").gameObject;
+            metalPart.AddComponent<MeshCollider>();
+            new GameObject("Marker").transform.SetParent(metalPart.transform, false);
 
             ctx.Assets.ExportFbxPublic(true);
 
@@ -171,6 +174,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(path, AssetDatabase.GetAssetPath(r.GetComponent<MeshFilter>().sharedMesh), r.name);
             foreach (var r in slots.Where(r => r.name.StartsWith("Crate_", StringComparison.Ordinal)))
                 Assert.IsFalse(r.receiveShadows, $"{r.name} keeps the renderer settings the split gave its part");
+            var metal = slots.Single(r => r.name == "Crate_Metal");
+            Assert.IsTrue(metal.TryGetComponent<MeshCollider>(out var added), "the collider added to the part moved onto the node");
+            Assert.AreSame(metal.GetComponent<MeshFilter>().sharedMesh, added.sharedMesh, "with the node's mesh");
+            Assert.IsNotNull(metal.transform.Find("Marker"), "so did the part's child object");
         }
 
         [Test]
