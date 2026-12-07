@@ -114,6 +114,10 @@ namespace SashaRX.UnityMeshLab
                 foreach (var (target, chain) in selection.Take(MaxListed)) DrawTarget(target, chain);
                 if (selection.Count > MaxListed)
                     UiStatus.Note($"… and {selection.Count - MaxListed} more.");
+                int without = selection.Count - WithRecipe;
+                if (without > 0)
+                    UiStatus.Line(UiState.Warning, $"{without} of {selection.Count} with no recipe: no step runs on {(without == 1 ? "it" : "them")}.",
+                        "A recipe takes a target by its name or folder. Add one in Edit Recipes…");
             }, "What the chain runs on: the selection in the Project window or a scene, each with the recipe it takes.");
         }
 
@@ -124,8 +128,7 @@ namespace SashaRX.UnityMeshLab
                 GUILayout.Label(KindName(target.Kind), EditorStyles.miniLabel, GUILayout.Width(UiTheme.RowLabelWidth));
                 if (GUILayout.Button(new GUIContent(target.Name, target.Display), EditorStyles.label)) Ping(target);
                 GUILayout.FlexibleSpace();
-                if (chain.Recipe != null) GUILayout.Label(new GUIContent(chain.Recipe.name, chain.Match), EditorStyles.miniBoldLabel);
-                else UiStatus.Line(UiState.Skipped, "no recipe", chain.Match);
+                UiStatus.Line(chain.Recipe != null ? UiState.Ok : UiState.Skipped, chain.Recipe != null ? chain.Recipe.name : "no recipe", chain.Match);
             }
         }
 
@@ -182,21 +185,25 @@ namespace SashaRX.UnityMeshLab
 
         int OnInRecipes(int index) => selection.Count(s => index < s.chain.Steps.Count && !(s.chain.Steps[index] is SkippedStep));
 
-        // On for every target, for some, or for none: a step no recipe runs is not this run's to turn on.
+        // The targets a recipe takes: a step's line counts these, the rest are named once under the selection.
+        int WithRecipe => selection.Count(s => s.chain.Recipe != null);
+
+        // On for every target a recipe takes, for some, or for none: a step no recipe runs is not this run's to turn on.
         UiState StepState(int index)
         {
             int on = OnInRecipes(index);
-            if (on == selection.Count) return UiState.Ok;
-            return on == 0 ? UiState.Skipped : UiState.Warning;
+            if (on == 0) return UiState.Skipped;
+            return on >= WithRecipe ? UiState.Ok : UiState.Warning;
         }
 
-        // "On in the recipe of all 3", "On for 2 of 3 (off in their recipe or no recipe for the rest)".
+        // "On in the recipe of all 3", "On for 2 of 3; off in the recipe of the rest."
         string InRecipes(int index)
         {
-            int on = OnInRecipes(index);
-            if (on == selection.Count) return selection.Count == 1 ? "On in the recipe." : $"On in the recipe of all {selection.Count}.";
-            if (on == 0) return "Off: off in the recipe, or no recipe matches.";
-            return $"On for {on} of {selection.Count}; off in the recipe of the rest, or no recipe matches.";
+            int on = OnInRecipes(index), with = WithRecipe;
+            if (with == 0) return "Off: no recipe matches.";
+            if (on == 0) return "Off in the recipe.";
+            if (on >= with) return with == 1 ? "On in the recipe." : $"On in the recipe of all {with}.";
+            return $"On for {on} of {with}; off in the recipe of the rest.";
         }
 
         // Preview looks, Apply is the tab's one main action. Both wait for a selection and for the job in flight.
