@@ -225,10 +225,14 @@ namespace SashaRX.UnityMeshLab
             }
             DeactivateDraft();
             ReleaseDebug();
-            // The dark probes found are not kept over the tab's absence: a bake meanwhile would go unnoticed.
+            // What the checks of the baked probes found is not kept over the tab's absence, nor is a check still going: a bake
+            // meanwhile would go unnoticed.
             Bakes(OnBaked, false);
+            StopBakeCheck();
             dark = null;
             measured = null;
+            prediction = null;
+            gaps = null;
             // A result outlives the tab's absence, and so does the watch over its scene.
             if (result == null || sceneChanged)
                 SceneChanges(OnSceneChanged, false);
@@ -1473,9 +1477,7 @@ namespace SashaRX.UnityMeshLab
             gaps = null;
             // A check of the bake before this one is still going: what it reads is gone. Only the check: another job of the
             // tab is not the bake's to stop.
-            if (bakeCheck != null && bakeCheck.IsRunning)
-                bakeCheck.Cancel();
-            bakeCheck = null;
+            StopBakeCheck();
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
         }

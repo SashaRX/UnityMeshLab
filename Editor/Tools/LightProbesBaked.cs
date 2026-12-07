@@ -130,11 +130,20 @@ namespace SashaRX.UnityMeshLab
                 bakedError = JobBlockedBy ?? notStarted;
         }
 
+        // The check going, if any, is asked to stop and what it finds is not taken.
+        void StopBakeCheck()
+        {
+            if (bakeCheck != null && bakeCheck.IsRunning)
+                bakeCheck.Cancel();
+            bakeCheck = null;
+        }
+
         void DarkFound(List<BakedProbeCheck.Finding> found, UiJobOutcome outcome, Exception error)
         {
             if (outcome == UiJobOutcome.Failed)
                 bakedError = "Dark probes: " + error.Message;
-            if (outcome != UiJobOutcome.Done)
+            // A check that ended while the tab was away is of a bake the tab no longer watches.
+            if (outcome != UiJobOutcome.Done || !IsActive)
                 return;
             measured = found;
             dark = null;
