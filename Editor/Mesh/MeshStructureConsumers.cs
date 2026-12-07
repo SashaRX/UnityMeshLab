@@ -385,7 +385,9 @@ namespace SashaRX.UnityMeshLab
         // drawn alike (layer, static flags, shadows, probes...: one renderer cannot keep two of them).
         static bool SameLook(MeshFilter absorbed, MeshFilter kept)
         {
-            if (!absorbed.TryGetComponent<MeshRenderer>(out var from) || !kept.TryGetComponent<MeshRenderer>(out var to)) return true;
+            if (!kept.TryGetComponent<MeshRenderer>(out var to)) return true;
+            // An absorbed object without a renderer showed nothing: its faces may join only a hidden one.
+            if (!absorbed.TryGetComponent<MeshRenderer>(out var from)) return !Shown(to);
             if (Shown(from) != Shown(to) || !RendererSettings.DrawAlike(from, to)) return false;
             var keptMaterials = to.sharedMaterials;
             return from.sharedMaterials.All(m => Array.IndexOf(keptMaterials, m) >= 0);

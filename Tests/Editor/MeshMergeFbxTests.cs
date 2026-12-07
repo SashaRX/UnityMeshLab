@@ -454,14 +454,16 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AKeptObjectShownOtherwiseThanTheMergedAwayOneTakesNothingIn([Values("Crate", "Bolt")] string hidden)
+        public void AKeptObjectShownOtherwiseThanTheMergedAwayOneTakesNothingIn([Values("Crate", "Bolt", "BoltRenderer")] string hidden)
         {
-            // Crate hidden: Bolt's faces would be hidden with it. Bolt switched off: its faces would show.
+            // Crate hidden: Bolt's faces would be hidden with it. Bolt switched off or without its
+            // renderer: its faces would show.
             var (path, _, _) = Scene(false);
             var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
             PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
             if (hidden == "Crate") go.transform.Find("Crate").GetComponent<MeshRenderer>().enabled = false;
-            else go.transform.Find("Bolt").gameObject.SetActive(false);
+            else if (hidden == "Bolt") go.transform.Find("Bolt").gameObject.SetActive(false);
+            else UnityEngine.Object.DestroyImmediate(go.transform.Find("Bolt").GetComponent<MeshRenderer>());
             PrefabUtility.SaveAsPrefabAsset(go, folder + "/Hidden.prefab");
             UnityEngine.Object.DestroyImmediate(go);
 
