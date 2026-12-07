@@ -192,8 +192,8 @@ namespace SashaRX.UnityMeshLab
                 DoorLeaves = doorLeaves.ToList(),
             };
             // A leaf that moves stays out, as in the layout's own barrier: only the fixed part of a door group stands.
-            Func<int, bool> barrier = source => Separates(sources[source], settings) || (sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].moves
-                && doorLeaves.Contains(sources[source].group));
+            var barrier = new ProbeSourceFilter(source => Separates(sources[source], settings) || (sources[source].kind == ProbeGeometryClass.Furniture
+                && !sources[source].moves && doorLeaves.Contains(sources[source].group)));
             Evaluate(geometry, barrier, probes, report, settings, tetrahedralize, out var tetrahedra);
             Diagnose(geometry, barrier, tetrahedra, report, settings);
             return report;
@@ -208,8 +208,8 @@ namespace SashaRX.UnityMeshLab
                 Points = points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone }).ToList(),
                 DoorLeaves = doorLeaves.ToList(),
             };
-            Func<int, bool> barrier = source => Separates(sources[source], settings) || (sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].moves
-                && doorLeaves.Contains(sources[source].group));
+            var barrier = new ProbeSourceFilter(source => Separates(sources[source], settings) || (sources[source].kind == ProbeGeometryClass.Furniture
+                && !sources[source].moves && doorLeaves.Contains(sources[source].group)));
             using (ProbeTimings.Measure(ProbeTimings.Evaluate))
                 Evaluate(geometry, barrier, set.Probes, set.Lookup, report, settings, out _);
             Diagnose(geometry, barrier, set.UniqueEdges, set.Stretched, report);
@@ -218,14 +218,14 @@ namespace SashaRX.UnityMeshLab
 
         // §9.1: the shell and glass, and whatever fills an opening closed for the player (a door leaf that is furniture is
         // furniture by class, but it separates the rooms like a wall).
-        private static Func<int, bool> Barrier(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeLayoutReport report, ProbeLayoutSettings settings)
+        private static ProbeSourceFilter Barrier(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeLayoutReport report, ProbeLayoutSettings settings)
         {
             var closed = space.ShellPortals.Where(shell => !space.Portals.Any(portal => portal.MatchesOpening(shell, space.Grid.CellSize)))
                 .Select(shell => { var bounds = shell.bounds; bounds.Expand(.1f); return bounds; }).ToList();
             var leaves = new HashSet<int>(Enumerable.Range(0, sources.Count)
                 .Where(source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].moves && closed.Any(bounds => bounds.Intersects(sources[source].groupBounds))));
             report.DoorLeaves = leaves.Select(source => sources[source].group).Distinct().ToList();
-            return source => Separates(sources[source], settings) || leaves.Contains(source);
+            return new ProbeSourceFilter(source => Separates(sources[source], settings) || leaves.Contains(source));
         }
 
         // The shell separates light, and glass unless the settings take it as clear.
@@ -416,7 +416,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Tetrahedralizes the accepted probes and measures every use point; returns the problems (point, isolation?).
-        private static List<(ProbeUsePoint point, bool isolation)> Evaluate(ProbeGeometryIndex geometry, Func<int, bool> barrier, List<ProbeCandidate> candidates,
+        private static List<(ProbeUsePoint point, bool isolation)> Evaluate(ProbeGeometryIndex geometry, ProbeSourceFilter barrier, List<ProbeCandidate> candidates,
             ProbeLayoutReport report, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize, out List<Vector3[]> tetrahedra)
         {
             using var timing = ProbeTimings.Measure(ProbeTimings.Evaluate);
@@ -426,7 +426,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The check on a given hull of the candidates' Accepted and Context probes (null: fewer than four of them).
-        private static List<(ProbeUsePoint point, bool isolation)> Evaluate(ProbeGeometryIndex geometry, Func<int, bool> barrier, List<ProbeCandidate> candidates,
+        private static List<(ProbeUsePoint point, bool isolation)> Evaluate(ProbeGeometryIndex geometry, ProbeSourceFilter barrier, List<ProbeCandidate> candidates,
             Hull hull, ProbeLayoutReport report, ProbeLayoutSettings settings, out List<Vector3[]> tetrahedra)
         {
             tetrahedra = new List<Vector3[]>();
@@ -496,7 +496,7 @@ namespace SashaRX.UnityMeshLab
         // remaining probes must be close to its own, and without it no use point may fall outside the hull or above the
         // behind-the-wall threshold. Only removable probes are considered (§8: a needed support never goes). Least error
         // first, ties by candidate order: deterministic.
-        private static IEnumerable<string> Thin(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, Func<int, bool> barrier, List<ProbeCandidate> candidates, ProbeLayoutReport report,
+        private static IEnumerable<string> Thin(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeSourceFilter barrier, List<ProbeCandidate> candidates, ProbeLayoutReport report,
             ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
         {
             var predictor = new Predictor(space, geometry, settings, tetrahedralize);
@@ -659,7 +659,7 @@ namespace SashaRX.UnityMeshLab
 
         // Rows and crowds of the selected zones' probes (see ProbeLayoutSettings.ClusterRadius), least important first, each removed
         // only if the others predict it and no use point gets worse. Repeats while anything goes: a removal can end a row.
-        private static IEnumerable<string> Optimize(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, Func<int, bool> barrier, List<ProbeCandidate> candidates,
+        private static IEnumerable<string> Optimize(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeSourceFilter barrier, List<ProbeCandidate> candidates,
             ProbeLayoutReport report, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
         {
             var selected = new HashSet<string>(space.Zones.Where(zone => zone.selected).Select(zone => zone.name));
@@ -867,7 +867,7 @@ namespace SashaRX.UnityMeshLab
 
         // Each isolation probe left after thinning, taken out alone and measured again on the final set: a fix of an early round
         // can be made pointless by later ones. One by one, so two that cover for each other do not both go.
-        private static IEnumerable<string> PruneIsolation(ProbeGeometryIndex geometry, Func<int, bool> barrier, List<ProbeCandidate> candidates, ProbeLayoutReport report,
+        private static IEnumerable<string> PruneIsolation(ProbeGeometryIndex geometry, ProbeSourceFilter barrier, List<ProbeCandidate> candidates, ProbeLayoutReport report,
             ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
         {
             var isolation = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.purpose == ProbeCandidatePurpose.Isolation).ToList();
@@ -939,7 +939,7 @@ namespace SashaRX.UnityMeshLab
         // and plan position). Else a column at the offset from a vertical wall, low and high by the local floor and ceiling, in a
         // slot along the wall — never at the heights where rays happened to cross it. Not a vertical wall: at the crossing,
         // halfway back to the use point, then the use point itself.
-        private static IEnumerable<ProbeCandidate[]> IsolationProbes(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, Func<int, bool> barrier, List<ProbeCandidate> candidates,
+        private static IEnumerable<ProbeCandidate[]> IsolationProbes(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeSourceFilter barrier, List<ProbeCandidate> candidates,
             ProbeUsePoint point, ProbeCandidateSettings settings, ProbeLayoutSettings layout)
         {
             if (point.worst < 0)
@@ -1024,11 +1024,11 @@ namespace SashaRX.UnityMeshLab
         private static bool InHull(ProbeCandidate candidate) =>
             candidate.status == ProbeCandidateStatus.Accepted || candidate.status == ProbeCandidateStatus.Context;
 
-        private static void Diagnose(ProbeGeometryIndex geometry, Func<int, bool> barrier, List<Vector3[]> tetrahedra, ProbeLayoutReport report, ProbeLayoutSettings settings) =>
+        private static void Diagnose(ProbeGeometryIndex geometry, ProbeSourceFilter barrier, List<Vector3[]> tetrahedra, ProbeLayoutReport report, ProbeLayoutSettings settings) =>
             Diagnose(geometry, barrier, Edges(tetrahedra, settings, out int stretched), stretched, report);
 
         // The edges against this geometry's walls.
-        private static void Diagnose(ProbeGeometryIndex geometry, Func<int, bool> barrier, List<(Vector3 a, Vector3 b)> edges, int stretched, ProbeLayoutReport report)
+        private static void Diagnose(ProbeGeometryIndex geometry, ProbeSourceFilter barrier, List<(Vector3 a, Vector3 b)> edges, int stretched, ProbeLayoutReport report)
         {
             using var timing = ProbeTimings.Measure(ProbeTimings.Diagnose);
             foreach (var edge in edges)

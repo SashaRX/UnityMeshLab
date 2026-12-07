@@ -308,6 +308,7 @@ namespace SashaRX.UnityMeshLab
             float up = 0f)
         {
             var normals = new List<Vector3>();
+            var walls = new ProbeSourceFilter(source => sources[source].kind != ProbeGeometryClass.Furniture || IsLarge(sources[source], settings));
             for (int i = 0; i < (up > 0f ? 48 : 16); i++)
             {
                 var origin = point + Vector3.up * (up * (i / 16) * .3f);
@@ -315,7 +316,7 @@ namespace SashaRX.UnityMeshLab
                 float angle = (i % 16 + .5f) * Mathf.PI / 8f;
                 // In the grid's axes (the walls'), so a turned room is probed the same way.
                 var direction = axes * new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
-                if (!geometry.Ray(origin, direction, reach, out var hit, source => sources[source].kind != ProbeGeometryClass.Furniture || IsLarge(sources[source], settings)))
+                if (!geometry.Ray(origin, direction, reach, out var hit, walls))
                     continue;
                 var normal = new Vector3(hit.normal.x, 0f, hit.normal.z);
                 if (normal.sqrMagnitude < .25f)

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using UnityEngine;
 
@@ -38,16 +40,55 @@ namespace SashaRX.UnityMeshLab
 
     internal struct ProbeSurfaceHit { public Vector3 point, normal; public float distance; public int source; }
 
+    // Which of an index's sources a query takes (ProbeGeometryIndex.Ray / Nearest), for the Burst kernel as a table read once.
+    // Accepts must be a pure function of the source while the filter lives: the table is built on the first query through the
+    // kernel and kept for the index it was built for. Build a filter once for a pass, never per ray: each new filter costs a
+    // call of Accepts per source of the index.
+    internal sealed class ProbeSourceFilter
+    {
+        private sealed class Table
+        {
+            public readonly ProbeGeometryIndex index;
+            public readonly byte[] accept;
+            public Table(ProbeGeometryIndex index, byte[] accept) { this.index = index; this.accept = accept; }
+        }
+
+        private Table _table;
+
+        public ProbeSourceFilter(Func<int, bool> accepts) => Accepts = accepts ?? throw new ArgumentNullException(nameof(accepts));
+
+        public Func<int, bool> Accepts { get; }
+
+        // The table of this index's sources (null: too wide a span of sources for a table, the query stays managed).
+        internal byte[] TableFor(ProbeGeometryIndex index)
+        {
+            var table = Volatile.Read(ref _table);
+            if (table != null && table.index == index)
+                return table.accept;
+            table = new Table(index, index.SourceTable(Accepts));
+            Volatile.Write(ref _table, table);
+            return table.accept;
+        }
+    }
+
     // The probes' view of the package's TriangleBvh: hits carry the triangle's normal and source, and a query can be limited to
-    // some sources (e.g. the room shell) without a second tree.
+    // some sources (e.g. the room shell) without a second tree. Queries run in the Burst kernel when com.unity.burst is in the
+    // project (ProbeRayAcceleration), with the managed walk's answers.
     internal sealed class ProbeGeometryIndex
     {
         // A ray starts on or next to a surface often (a probe candidate on a wall): hits nearer than this are that surface.
         public const float MinRayDistance = .00001f;
 
+        // Sources spread wider than this get no table: a filtered query stays managed.
+        private const int MaxTableSpan = 1 << 24;
+
         private readonly TriangleBvh _bvh;
         private readonly Vector3[] _normals;
         private readonly int[] _sources;
+        // The sources met in the triangles, each once, and their span; read by a filter's table.
+        private readonly int[] _sourceSet;
+        private readonly int _firstSource, _lastSource;
+        private readonly int _pathNodes;
 
         public ProbeGeometryIndex(ProbeTriangle[] triangles, CancellationToken cancel)
         {
@@ -67,40 +108,108 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < indices.Length; i++)
                 indices[i] = i;
             _bvh = new TriangleBvh(vertices, indices, cancel);
+            _pathNodes = _bvh.PathNodes;
+            _sourceSet = new HashSet<int>(_sources).ToArray();
+            _firstSource = _sourceSet.Length > 0 ? _sourceSet.Min() : 0;
+            _lastSource = _sourceSet.Length > 0 ? _sourceSet.Max() : -1;
         }
 
-        public bool Nearest(Vector3 p, float radius, out ProbeSurfaceHit hit, Func<int, bool> sourceFilter = null)
+        // A filter's verdict per source of this index, from the first source (null: the span is too wide).
+        internal byte[] SourceTable(Func<int, bool> accepts)
         {
+            long span = (long)_lastSource - _firstSource + 1;
+            if (span > MaxTableSpan)
+                return null;
+            var table = new byte[span];
+            foreach (int source in _sourceSet)
+                table[source - _firstSource] = accepts(source) ? (byte)1 : (byte)0;
+            return table;
+        }
+
+        public bool Nearest(Vector3 p, float radius, out ProbeSurfaceHit hit) => Nearest(p, radius, out hit, (ProbeSourceFilter)null);
+
+        // A one-off filter stays managed; a filter used for many queries goes as a ProbeSourceFilter.
+        public bool Nearest(Vector3 p, float radius, out ProbeSurfaceHit hit, Func<int, bool> sourceFilter)
+        {
+            if (sourceFilter == null)
+                return Nearest(p, radius, out hit);
             var found = _bvh.FindNearestInGroups(p, radius, _sources, sourceFilter);
-            if (found.triangleIndex < 0)
+            return NearestHit(radius, found.triangleIndex, found.point, found.distSq, out hit);
+        }
+
+        public bool Nearest(Vector3 p, float radius, out ProbeSurfaceHit hit, ProbeSourceFilter filter)
+        {
+            var kernel = ProbeRayAcceleration.Nearest;
+            var accept = kernel != null && filter != null ? filter.TableFor(this) : null;
+            if (kernel == null || filter != null && accept == null)
+            {
+                var found = _bvh.FindNearestInGroups(p, radius, _sources, filter?.Accepts);
+                return NearestHit(radius, found.triangleIndex, found.point, found.distSq, out hit);
+            }
+            var query = new ProbeRayAcceleration.Query { origin = p, reach = radius, pathNodes = _pathNodes, firstSource = _firstSource };
+            var answer = kernel(_bvh, _sources, accept, in query);
+            return NearestHit(radius, answer.triangle, answer.point, answer.distSq, out hit);
+        }
+
+        private bool NearestHit(float radius, int triangle, Vector3 point, float distSq, out ProbeSurfaceHit hit)
+        {
+            if (triangle < 0)
             {
                 hit = new ProbeSurfaceHit { distance = radius };
                 return false;
             }
             hit = new ProbeSurfaceHit
             {
-                point = found.point,
-                normal = _normals[found.triangleIndex],
-                distance = Mathf.Sqrt(found.distSq),
-                source = _sources[found.triangleIndex],
+                point = point,
+                normal = _normals[triangle],
+                distance = Mathf.Sqrt(distSq),
+                source = _sources[triangle],
             };
             return true;
         }
 
-        public bool Ray(Vector3 origin, Vector3 direction, float distance, out ProbeSurfaceHit hit, Func<int, bool> sourceFilter = null)
+        public bool Ray(Vector3 origin, Vector3 direction, float distance, out ProbeSurfaceHit hit) =>
+            Ray(origin, direction, distance, out hit, (ProbeSourceFilter)null);
+
+        // A one-off filter stays managed; a filter used for many rays goes as a ProbeSourceFilter.
+        public bool Ray(Vector3 origin, Vector3 direction, float distance, out ProbeSurfaceHit hit, Func<int, bool> sourceFilter)
         {
+            if (sourceFilter == null)
+                return Ray(origin, direction, distance, out hit);
             var found = _bvh.RaycastInGroups(origin, direction, distance, MinRayDistance, _sources, sourceFilter);
-            if (found.triangleIndex < 0)
+            return RayHit(origin, direction, distance, found.triangleIndex, found.t, out hit);
+        }
+
+        public bool Ray(Vector3 origin, Vector3 direction, float distance, out ProbeSurfaceHit hit, ProbeSourceFilter filter)
+        {
+            var kernel = ProbeRayAcceleration.Ray;
+            var accept = kernel != null && filter != null ? filter.TableFor(this) : null;
+            if (kernel == null || filter != null && accept == null)
+            {
+                var found = _bvh.RaycastInGroups(origin, direction, distance, MinRayDistance, _sources, filter?.Accepts);
+                return RayHit(origin, direction, distance, found.triangleIndex, found.t, out hit);
+            }
+            var query = new ProbeRayAcceleration.Query
+            {
+                origin = origin, direction = direction, reach = distance, minDistance = MinRayDistance, pathNodes = _pathNodes, firstSource = _firstSource,
+            };
+            var answer = kernel(_bvh, _sources, accept, in query);
+            return RayHit(origin, direction, distance, answer.triangle, answer.t, out hit);
+        }
+
+        private bool RayHit(Vector3 origin, Vector3 direction, float distance, int triangle, float t, out ProbeSurfaceHit hit)
+        {
+            if (triangle < 0)
             {
                 hit = new ProbeSurfaceHit { distance = distance };
                 return false;
             }
             hit = new ProbeSurfaceHit
             {
-                point = origin + direction * found.t,
-                normal = _normals[found.triangleIndex],
-                distance = found.t,
-                source = _sources[found.triangleIndex],
+                point = origin + direction * t,
+                normal = _normals[triangle],
+                distance = t,
+                source = _sources[triangle],
             };
             return true;
         }

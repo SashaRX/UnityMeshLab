@@ -376,7 +376,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        private ProbePlaceKind KindOf(int span, int column, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Func<int, bool> wall,
+        private ProbePlaceKind KindOf(int span, int column, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeSourceFilter wall,
             Func<int, float> groundAt, Vector3[] around, ProbeOutdoorSettings settings)
         {
             var place = Spans[span];
@@ -402,7 +402,7 @@ namespace SashaRX.UnityMeshLab
             return OnBuilding(new Vector3(center.x, place.floor + .2f, center.z), geometry, sources, wall, settings) ? ProbePlaceKind.Roof : ProbePlaceKind.RaisedStreet;
         }
 
-        private static Func<int, bool> Walls(IReadOnlyList<ProbeGeometrySource> sources, ProbeOutdoorSettings settings)
+        private static ProbeSourceFilter Walls(IReadOnlyList<ProbeGeometrySource> sources, ProbeOutdoorSettings settings)
         {
             if (sources == null)
                 return null;
@@ -419,7 +419,7 @@ namespace SashaRX.UnityMeshLab
                 wall[s] = !source.moves && source.kind != ProbeGeometryClass.Glass && source.groupExtents.y * 2f >= settings.Storey
                     && Mathf.Max(source.groupExtents.x, source.groupExtents.z) * 2f >= settings.RoomWallWidth && !settings.PlantWords.Any(path.Contains);
             }
-            return source => source >= 0 && source < wall.Length && wall[source];
+            return new ProbeSourceFilter(source => source >= 0 && source < wall.Length && wall[source]);
         }
 
         private Vector3[] _skyRays;
@@ -514,7 +514,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Whether what a place stands on is a structure a storey tall: a building's top.
-        private static bool OnBuilding(Vector3 from, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Func<int, bool> wall,
+        private static bool OnBuilding(Vector3 from, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeSourceFilter wall,
             ProbeOutdoorSettings settings)
         {
             if (geometry == null || !geometry.Ray(from, Vector3.down, .6f, out var hit, wall))
@@ -690,9 +690,9 @@ namespace SashaRX.UnityMeshLab
             if (geometry == null || settings.SunDirection.sqrMagnitude < 1e-6f)
                 return false;
             var rays = SunRays(settings.SunDirection.normalized, settings.SunAngle);
-            Func<int, bool> casts = null;
+            ProbeSourceFilter casts = null;
             if (sources != null)
-                casts = source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves;
+                casts = new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves);
             for (int column = 0; column < ColumnCount; column++)
             {
                 if (column % SizeX == 0)
