@@ -173,6 +173,37 @@ namespace SashaRX.UnityMeshLab
             return mask;
         }
 
+        /// <summary>A tag that may be left unset: the box ticked gives the tag chosen beside it, unticked "" (any tag).</summary>
+        internal static string OptionalTag(string label, string tooltip, string tag)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                bool set = EditorGUILayout.Toggle(!string.IsNullOrEmpty(tag), GUILayout.Width(UiTheme.CheckWidth));
+                tag = set ? EditorGUILayout.TagField(string.IsNullOrEmpty(tag) ? UntaggedTag : tag, GUILayout.Width(OptionalFieldWidth)) : "";
+                GUILayout.FlexibleSpace();
+            }
+            return tag;
+        }
+
+        /// <summary>A layer that may be left unset: the box ticked gives the layer chosen beside it, unticked -1 (any layer).</summary>
+        internal static int OptionalLayer(string label, string tooltip, int layer)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                bool set = EditorGUILayout.Toggle(layer >= 0, GUILayout.Width(UiTheme.CheckWidth));
+                layer = set ? EditorGUILayout.LayerField(Mathf.Max(0, layer), GUILayout.Width(OptionalFieldWidth)) : -1;
+                GUILayout.FlexibleSpace();
+            }
+            return layer;
+        }
+
+        const string UntaggedTag = "Untagged";
+
+        // The field beside the box of an optional setting: the two together take a field's width.
+        static float OptionalFieldWidth => FieldWidth - UiTheme.CheckWidth - EditorGUIUtility.standardVerticalSpacing;
+
         /// <summary>A list of words typed with commas between them ("door, gate").</summary>
         internal static List<string> Words(string label, string tooltip, List<string> words)
         {
