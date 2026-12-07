@@ -2,7 +2,8 @@
 // settings change, so the tab shows them in the Scene view before a run. Where the player walks is read on the main thread
 // (it may build a NavMesh from the colliders) once a setting it depends on has stopped changing; the places are laid out
 // on a worker (VisibilityPlaces) each time a place setting changes. A change in the scenes marks the walking out of date
-// and the tab offers to read it again: a NavMesh build is too slow to follow every edit.
+// and the tab offers to read it again: a NavMesh build is too slow to follow every edit. The read is a job (UiJob), so it
+// stands in the window's strip and its Cancel works like any other; a NavMesh is still read or built in one call.
 
 using System;
 using System.Globalization;
@@ -29,8 +30,8 @@ namespace SashaRX.UnityMeshLab
         public bool Outdated { get; private set; }
         // The last read found no walking: a change in the scenes may give one.
         public bool Failed => Walking == null && failedWalkKey != null;
-        // A layout is being made for settings other than the shown one's.
-        public bool Busy => placing != null;
+        // A layout is being made for settings other than the shown one's, or the walking is being read.
+        public bool Busy => placing != null || reading != null;
 
         int walkStamp;
         string layoutKey, failedWalkKey, pendingWalkKey, pendingLayoutKey;
@@ -38,13 +39,18 @@ namespace SashaRX.UnityMeshLab
         Task<VisibilityPlaces.Layout> placing;
         string placingKey;
         CancellationTokenSource placingCancel;
+        // The job reading the walking, and its answer once it has ended (taken by the next step).
+        UiJob reading;
+        int readStamp;
+        bool readEnded;
 
         /// <summary>
         /// Advances the preview for the settings, from the editor update; true when the layout or the error changed.
         /// </summary>
         public bool Step(VisibilitySettings settings)
         {
-            bool changed = Collect();
+            bool changed = Collect() | TakeRead();
+            if (reading != null) return changed;
             string walkKey = VisibilityWalking.Key(settings);
             if (!Outdated && (Walking == null || Walking.key != walkKey) && failedWalkKey != walkKey)
             {
@@ -56,8 +62,8 @@ namespace SashaRX.UnityMeshLab
                     settleAt = Walking == null && Error == null ? now : now + Settle;
                 }
                 if (now < settleAt) return changed;
-                Read(settings, walkKey);
-                changed = true;
+                // Read on the next step, with the strip taken by another job; its answer comes with a later one.
+                return Read(settings, walkKey) | changed;
             }
             if (Walking != null) Relay(settings);
             return changed;
@@ -100,6 +106,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Reads the walking again on the next step.</summary>
         public void Refresh()
         {
+            // A read under way was for the scene as it was: its answer is dropped.
+            readStamp++;
+            reading?.Cancel();
             Outdated = false;
             Walking = null;
             Error = null;
@@ -107,29 +116,55 @@ namespace SashaRX.UnityMeshLab
             layoutKey = null;
         }
 
-        void Read(VisibilitySettings settings, string walkKey)
+        // Starts the job that reads the walking (the strip shows it a frame before the editor waits for the call); false
+        // while another job holds the strip: the read waits for it.
+        bool Read(VisibilitySettings settings, string walkKey)
         {
-            pendingWalkKey = null;
-            VisibilityWalking walking;
-            string error;
-            try
+            if (UiJob.BusyReason != null) return false;
+            var copy = settings.Clone();
+            int stamp = ++readStamp;
+            VisibilityWalking walking = null;
+            string error = null;
+            var job = new UiJob("Visibility places").AtOnce("Reading where the player walks", () =>
             {
-                EditorUtility.DisplayProgressBar("Visibility", "Reading where the player walks", 0f);
-                walking = VisibilityScene.ReadWalking(settings.Clone(), out error);
-            }
-            catch (Exception ex)
+                try { walking = VisibilityScene.ReadWalking(copy, out error); }
+                catch (Exception ex)
+                {
+                    walking = null;
+                    error = ex.Message;
+                    UvtLog.Warn("[Visibility] Reading the places for the preview failed: " + ex.Message);
+                }
+            });
+            job.Then((outcome, _) =>
             {
-                walking = null;
-                error = ex.Message;
-                UvtLog.Warn("[Visibility] Reading the places for the preview failed: " + ex.Message);
-            }
-            finally { EditorUtility.ClearProgressBar(); }
-            Walking = walking;
-            Error = error;
-            failedWalkKey = walking == null ? walkKey : null;
-            walkStamp++;
-            layoutKey = null;
-            if (walking == null) Layout = null;
+                if (ReferenceEquals(reading, job)) reading = null;
+                if (stamp != readStamp) return;
+                pendingWalkKey = null;
+                if (outcome == UiJobOutcome.Cancelled)
+                {
+                    walking = null;
+                    error = "Cancelled: change a setting or Refresh to read the places again.";
+                }
+                Walking = walking;
+                Error = error;
+                failedWalkKey = walking == null ? walkKey : null;
+                walkStamp++;
+                layoutKey = null;
+                if (walking == null) Layout = null;
+                readEnded = true;
+            });
+            reading = job;
+            if (job.Start()) return true;
+            reading = null;
+            return false;
+        }
+
+        // A read's answer arrived since the last step: true once, so the tab shows it.
+        bool TakeRead()
+        {
+            if (!readEnded) return false;
+            readEnded = false;
+            return true;
         }
 
         void Lay(VisibilitySettings settings, string key)
