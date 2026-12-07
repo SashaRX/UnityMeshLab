@@ -166,28 +166,29 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void BoneWeightsThatDoNotAddUpAreReportedWithoutAFix()
+        public void BoneWeightsWithMoreThanFourInfluencesAreReportedWithoutAFix()
         {
             OpenDefectMesh();
-            // Set through the per-vertex counts: the BoneWeight[] setter scales each vertex's weights to add up to 1.
+            // Unity scales every vertex's weights to add up to 1 on any setter (MeshDefectsTests
+            // covers weights that do not); five influences stay, and Unity's default skin quality drops one.
             var perVertex = Enumerable.Repeat((byte)1, mesh.vertexCount).ToArray();
-            perVertex[2] = 2;
+            perVertex[2] = 5;
             var weights = new List<BoneWeight1>();
             for (int i = 0; i < mesh.vertexCount; i++)
             {
                 if (i != 2) { weights.Add(new BoneWeight1 { boneIndex = 0, weight = 1f }); continue; }
-                weights.Add(new BoneWeight1 { boneIndex = 0, weight = .5f });
-                weights.Add(new BoneWeight1 { boneIndex = 1, weight = .2f });
+                for (int b = 0; b < 5; b++) weights.Add(new BoneWeight1 { boneIndex = b, weight = .2f });
             }
             using (var counts = new Unity.Collections.NativeArray<byte>(perVertex, Unity.Collections.Allocator.Temp))
             using (var all = new Unity.Collections.NativeArray<BoneWeight1>(weights.ToArray(), Unity.Collections.Allocator.Temp))
                 mesh.SetBoneWeights(counts, all);
-            mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+            mesh.bindposes = Enumerable.Repeat(Matrix4x4.identity, 5).ToArray();
             Run("BoneWeights", false);
             Assert.IsTrue(HasIssues("BoneWeights"), "weights as read back: " +
                 string.Join(" ", mesh.GetAllBoneWeights().Select(w => w.boneIndex + ":" + w.weight)));
-            StringAssert.StartsWith("1 not summing to 1", Status("BoneWeights"));
+            StringAssert.StartsWith("1 over 4", Status("BoneWeights"));
             Assert.IsFalse(OffersFix("BoneWeights"));
+            Assert.AreEqual(UiState.Warning, Level("BoneWeights"), "more than four influences is an observation");
         }
 
         UiState Level(string row) => (UiState)Call("RowLevel", Check(row));
