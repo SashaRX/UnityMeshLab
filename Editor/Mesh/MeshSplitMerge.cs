@@ -522,26 +522,78 @@ namespace SashaRX.UnityMeshLab
         /// that took the file's node or mesh.
         /// </summary>
         // What the user gave the part object besides its mesh and renderer (a collider, scripts,
-        // child objects) moves onto the imported node before the part goes; a MeshCollider of the
-        // part's mesh takes the node's.
+        // child objects) moves onto the imported node before the part goes, with references to
+        // the part's objects turned to the node's; a MeshCollider of the part's mesh takes the
+        // node's, and a hidden or switched-off part leaves the node so.
         static void CarryAdded(MeshRenderer part, MeshRenderer imported, string undoLabel)
+        {
+            var map = new Dictionary<Object, Object>
+            {
+                [part.gameObject] = imported.gameObject, [part.transform] = imported.transform, [part] = imported,
+            };
+            if (part.TryGetComponent<MeshFilter>(out var filter) && imported.TryGetComponent<MeshFilter>(out var nodeFilter)) map[filter] = nodeFilter;
+            var added = CopyComponents(part, imported, map);
+            for (int i = part.transform.childCount - 1; i >= 0; i--)
+            {
+                var child = part.transform.GetChild(i);
+                Undo.SetTransformParent(child, imported.transform, true, undoLabel);
+                added.AddRange(child.GetComponentsInChildren<Component>(true).Where(c => c != null));
+            }
+            foreach (var component in added) Remap(component, map, undoLabel);
+            KeepHidden(part, imported, undoLabel);
+        }
+
+        static List<Component> CopyComponents(MeshRenderer part, MeshRenderer imported, Dictionary<Object, Object> map)
         {
             var partMesh = part.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
             var nodeMesh = imported.TryGetComponent<MeshFilter>(out var nodeFilter) ? nodeFilter.sharedMesh : null;
+            var added = new List<Component>();
             foreach (var component in part.GetComponents<Component>())
             {
                 if (component == null || component is Transform || component is MeshFilter || component is MeshRenderer) continue;
-                var added = Undo.AddComponent(imported.gameObject, component.GetType());
-                if (added == null)
+                var copy = Undo.AddComponent(imported.gameObject, component.GetType());
+                if (copy == null)
                 {
                     UvtLog.Warn($"[Split] '{part.name}': its {component.GetType().Name} could not be moved onto the imported node; add it there again");
                     continue;
                 }
-                EditorUtility.CopySerialized(component, added);
-                if (added is MeshCollider collider && collider.sharedMesh == partMesh) collider.sharedMesh = nodeMesh;
+                EditorUtility.CopySerialized(component, copy);
+                if (copy is MeshCollider collider && collider.sharedMesh == partMesh) collider.sharedMesh = nodeMesh;
+                map[component] = copy;
+                added.Add(copy);
             }
-            for (int i = part.transform.childCount - 1; i >= 0; i--)
-                Undo.SetTransformParent(part.transform.GetChild(i), imported.transform, true, undoLabel);
+            return added;
+        }
+
+        static void KeepHidden(MeshRenderer part, MeshRenderer imported, string undoLabel)
+        {
+            if (!part.enabled) imported.enabled = false;
+            if (!part.gameObject.activeSelf)
+            {
+                Undo.RecordObject(imported.gameObject, undoLabel);
+                imported.gameObject.SetActive(false);
+            }
+            if (!PrefabUtility.IsPartOfPrefabInstance(imported)) return;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(imported);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(imported.gameObject);
+        }
+
+        // A component's references to the part's objects point at the node's instead.
+        static void Remap(Component component, Dictionary<Object, Object> map, string undoLabel)
+        {
+            var serialized = new SerializedObject(component);
+            var property = serialized.GetIterator();
+            bool changed = false;
+            while (property.Next(true))
+            {
+                if (property.propertyType != SerializedPropertyType.ObjectReference || property.objectReferenceValue == null) continue;
+                if (!map.TryGetValue(property.objectReferenceValue, out var to)) continue;
+                property.objectReferenceValue = to;
+                changed = true;
+            }
+            if (!changed) return;
+            Undo.RecordObject(component, undoLabel);
+            serialized.ApplyModifiedProperties();
         }
 
         internal static int AdoptWrittenSplits(UvToolContext ctx, string fbxPath)

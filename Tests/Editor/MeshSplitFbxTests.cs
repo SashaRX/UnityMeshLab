@@ -142,7 +142,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(record.underSource, "in a LODGroup the parts go beside the node");
             var metalPart = Renderer(instance, "Crate_Metal").gameObject;
             metalPart.AddComponent<MeshCollider>();
-            new GameObject("Marker").transform.SetParent(metalPart.transform, false);
+            var marker = new GameObject("Marker");
+            marker.transform.SetParent(metalPart.transform, false);
+            marker.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new Renderer[] { metalPart.GetComponent<MeshRenderer>() }) });
+            Renderer(instance, "Crate_Wood").enabled = false;
 
             ctx.Assets.ExportFbxPublic(true);
 
@@ -177,7 +180,10 @@ namespace SashaRX.UnityMeshLab.Tests
             var metal = slots.Single(r => r.name == "Crate_Metal");
             Assert.IsTrue(metal.TryGetComponent<MeshCollider>(out var added), "the collider added to the part moved onto the node");
             Assert.AreSame(metal.GetComponent<MeshFilter>().sharedMesh, added.sharedMesh, "with the node's mesh");
-            Assert.IsNotNull(metal.transform.Find("Marker"), "so did the part's child object");
+            var moved = metal.transform.Find("Marker");
+            Assert.IsNotNull(moved, "so did the part's child object");
+            Assert.AreSame(metal, moved.GetComponent<LODGroup>().GetLODs()[0].renderers.Single(), "its reference to the part's renderer is the node's now");
+            Assert.IsFalse(slots.Single(r => r.name == "Crate_Wood").enabled, "a part hidden before the save leaves its node hidden");
         }
 
         [Test]
