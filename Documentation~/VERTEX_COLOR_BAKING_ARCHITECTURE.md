@@ -14,6 +14,26 @@ predictably instead of accumulating as ad-hoc `if/else` branches.
 
 ---
 
+## 0. 2026-12 update: the vertex paint library
+
+The layered system is being built as a library first, `Editor/VertexPaint/`, so the tab, the
+AO bake and any later tool share one set of pure functions instead of stages with their own
+`DrawSettings`. A stack is data (`VertexColorLayers.cs`); evaluation composes the library:
+
+| File | What it does |
+|------|--------------|
+| `VertexPaintMesh.cs` | `VertexPaintMesh`: a mesh's positions, normals, submesh triangles, colours, UV0–4 in the model's frame (read on the main thread, used on a worker); each vertex's submesh and element (connected piece welded by position). `VertexPaintModel`: a model's meshes, the frame (bounds) the fields span, element keys shared across LODs (an element takes the key of the first LOD's element nearest its centre). |
+| `VertexFields.cs` | Scalar fields: Linear, Radial, Spherical (in the frame's 0..1 coordinates), Noise (model units), Element, Submesh, Channel, Facing; `Shape`: remap → repeat with Clamp / Repeat / PingPong → Smooth / Step / Window cut with softness → invert. Stripes are Repeat + Step, bands Repeat + Window. |
+| `VertexBlend.cs` | Blend modes (Normal, Multiply, Add, Subtract, Screen, Overlay, Min, Max, Difference), mask joins (Multiply, Max, Min, Subtract), `Composite`: per component `under + (clamp(blend) − under) · opacity · mask`, only the components the RGBA write mask marks. |
+| `VertexSmoothing.cs` | The AO bake's edge blur (hard edges / UV seams optionally crossed) and space blur, moved here; `VertexAOBaker.BlurAO` / `BlurAO3D` forward. `Apply` runs a `VertexColorBlur` on a scalar or on chosen colour components. |
+| `VertexNoise.cs` | Perlin's improved 3D noise with a fixed permutation, and fBm. |
+| `VertexColorStackEval.cs` | A layer: source (Solid, Ramp of a field, Palette by element / submesh / mesh, Existing) → source blur → mask (terms joined, submesh bits) → mask blur → composite. The stack: base colour or existing colours, layers bottom to top, final blur. |
+
+Plan: PR 1 the library and its tests; PR 2 the tab's layer stack UI on the shared layer with a
+live preview, each export variant a stack (a Solid Color variant is a stack of one solid
+layer); PR 3 presets saved as assets, curvature and baked AO as fields. Sections 1–8 below are
+the April design; where they differ, this section wins.
+
 ## 1. Goals
 
 1. **Multiple bake modes that compose.** Solid, Gradient (axis-aligned),
