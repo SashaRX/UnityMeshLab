@@ -133,6 +133,37 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void RemovedChildCountsAsAnOverride()
+        {
+            var instance = Instantiate(basePrefab);
+            var part = instance.transform.GetChild(0).gameObject;
+            if (typeof(PrefabUtility).GetMethod("GetRemovedGameObjects", new[] { typeof(GameObject) }) == null)
+                Assert.Ignore("This Unity cannot remove a prefab's object from an instance.");
+
+            Undo.DestroyObjectImmediate(part);
+
+            Assert.AreEqual(1, EditTargetChain.Resolve(instance).Instance.Overrides);
+        }
+
+        [Test]
+        public void ClearedContextForgetsItsChain()
+        {
+            var lodRoot = new GameObject("Lods", typeof(LODGroup));
+            sceneObjects.Add(lodRoot);
+            var renderer = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            renderer.transform.SetParent(lodRoot.transform, false);
+            var lodGroup = lodRoot.GetComponent<LODGroup>();
+            lodGroup.SetLODs(new[] { new LOD(.5f, new Renderer[] { renderer.GetComponent<MeshRenderer>() }) });
+            var ctx = new UvToolContext();
+
+            ctx.Refresh(lodGroup);
+            Assert.AreSame(lodRoot, ctx.EditTarget.Instance.Root);
+
+            ctx.Refresh(null);
+            Assert.IsTrue(ctx.EditTarget.IsEmpty, "Nothing is shown: the last model's chain must not stay.");
+        }
+
+        [Test]
         public void SummaryReadsFromTheInstanceToTheBase()
         {
             var instance = Instantiate(variant);
