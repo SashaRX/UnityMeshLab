@@ -1059,6 +1059,9 @@ namespace SashaRX.UnityMeshLab
                     int uv = VertexChannels.UvChannel(TargetChannel);
                     copy.writtenChannels = uv >= 0 ? (FbxExportIntent)(1 << uv) : FbxExportIntent.VertexColors;
                 }
+                // So is a baked solid colour: a Read/Write-disabled import would otherwise count as unedited.
+                else if (bakeKind == BakeKind.SolidColor)
+                    copy.writtenChannels = FbxExportIntent.VertexColors;
                 entries.Add(copy);
             }
             return entries;
