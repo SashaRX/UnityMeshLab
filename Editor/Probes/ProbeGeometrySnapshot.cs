@@ -42,11 +42,18 @@ namespace SashaRX.UnityMeshLab
         // The material the submesh renders with; null for a submesh past the renderer's materials.
         public Material material;
 
-        // The same submesh filed under another room: the part of it inside a room given by a box (AssignAreas).
-        public ProbeGeometrySource WithArea(string room)
+        // The same submesh filed under another room: the part of it inside a room given by a box (AssignAreas). shell: it is
+        // large, static and not glass, so it is taken as the room's shell when the rules did not name it architecture (a room
+        // found in the geometry is found by its walls, wherever the scene files them).
+        public ProbeGeometrySource WithArea(string room, bool shell = false)
         {
             var copy = (ProbeGeometrySource)MemberwiseClone();
             copy.area = room;
+            if (shell && !transparent && !moves && kind != ProbeGeometryClass.Glass)
+            {
+                copy.kind = ProbeGeometryClass.Architecture;
+                copy.architecture = true;
+            }
             return copy;
         }
     }
@@ -78,6 +85,9 @@ namespace SashaRX.UnityMeshLab
         private readonly Dictionary<(int source, int box), int> _areaSources = new Dictionary<(int source, int box), int>();
         // How far a triangle's middle may stand outside a room's box and still be the room's: a floor or a ceiling on its face.
         public const float AreaBoxMargin = .05f;
+        // A piece under no room at least this long on some side is a shell piece of a room given by a box (a wall, a floor
+        // slab), not furniture.
+        public const float ShellMinSize = 2.5f;
 
         public IReadOnlyList<ProbeGeometrySource> Sources => _sources;
         public int InstanceCount => _instances.Count;
@@ -131,14 +141,16 @@ namespace SashaRX.UnityMeshLab
             {
                 var mesh = _meshes[instance.Mesh];
                 var bounds = WorldBounds(mesh.Vertices, instance.Matrix);
+                bool shell = Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z)) >= ShellMinSize;
                 for (int submesh = 0; submesh < mesh.Submeshes.Length; submesh++)
-                    CopyForRooms(instance.FirstSource + submesh, bounds);
+                    CopyForRooms(instance.FirstSource + submesh, bounds, shell);
             }
+            // A box stands in for a small piece of furniture: never a shell.
             foreach (var (bounds, source) in _boxes)
-                CopyForRooms(source, bounds);
+                CopyForRooms(source, bounds, false);
         }
 
-        private void CopyForRooms(int source, Bounds bounds)
+        private void CopyForRooms(int source, Bounds bounds, bool shell)
         {
             if (_sources[source].area != null)
                 return;
@@ -146,7 +158,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!_areaBoxes[box].box.Intersects(bounds) || _areaSources.ContainsKey((source, box)))
                     continue;
-                _sources.Add(_sources[source].WithArea(_areaBoxes[box].room));
+                _sources.Add(_sources[source].WithArea(_areaBoxes[box].room, shell));
                 _areaSources[(source, box)] = _sources.Count - 1;
             }
         }
@@ -188,7 +200,6 @@ namespace SashaRX.UnityMeshLab
                 for (int submesh = 0; submesh < mesh.Submeshes.Length; submesh++)
                 {
                     int source = instance.FirstSource + submesh;
-                    bool architecture = _sources[source].architecture;
                     var indices = mesh.Submeshes[submesh];
                     for (int i = 0; i < indices.Length; i += 3)
                     {
@@ -199,12 +210,16 @@ namespace SashaRX.UnityMeshLab
                         float length = cross.magnitude;
                         if (length < 1e-10f)
                             continue;
-                        result.Add(new ProbeTriangle(a, b, c, cross * (side / length), AreaSource(source, (a + b + c) / 3f), architecture));
+                        int filed = AreaSource(source, (a + b + c) / 3f);
+                        result.Add(new ProbeTriangle(a, b, c, cross * (side / length), filed, _sources[filed].architecture));
                     }
                 }
             }
             foreach (var (bounds, source) in _boxes)
-                AddBoxTriangles(result, bounds, AreaSource(source, bounds.center), _sources[source].architecture);
+            {
+                int filed = AreaSource(source, bounds.center);
+                AddBoxTriangles(result, bounds, filed, _sources[filed].architecture);
+            }
             return result.ToArray();
         }
 

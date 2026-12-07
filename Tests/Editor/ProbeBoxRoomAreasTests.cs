@@ -11,7 +11,7 @@ namespace SashaRX.UnityMeshLab.Tests
     public class ProbeBoxRoomAreasTests
     {
         // A floor 20 m along x, two triangles a metre wide each 10 m long: one in each half.
-        static ProbeGeometrySnapshot Floor(string area = null)
+        static ProbeGeometrySnapshot Floor(string area = null, bool architecture = true, bool moves = false)
         {
             var snapshot = new ProbeGeometrySnapshot();
             var vertices = new[]
@@ -20,7 +20,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 new Vector3(10f, 0f, 0f), new Vector3(10f, 0f, 1f), new Vector3(20f, 0f, 0f),
             };
             int mesh = snapshot.AddMesh(vertices, new[] { new[] { 0, 1, 2, 3, 4, 5 } });
-            snapshot.AddInstance(mesh, Matrix4x4.identity, new[] { new ProbeGeometrySource { path = "Floor", area = area, architecture = true } });
+            snapshot.AddInstance(mesh, Matrix4x4.identity, new[] { new ProbeGeometrySource
+            {
+                path = "Floor", area = area, architecture = architecture, moves = moves,
+                kind = architecture ? ProbeGeometryClass.Architecture : ProbeGeometryClass.Furniture,
+            } });
             return snapshot;
         }
 
@@ -55,6 +59,26 @@ namespace SashaRX.UnityMeshLab.Tests
             var snapshot = Floor();
             snapshot.AssignAreas(new List<(string room, Bounds box)> { TwoRooms[0] });
             CollectionAssert.AreEqual(new[] { "Found room 1", null }, Areas(snapshot));
+        }
+
+        [Test]
+        public void ALargeStaticPieceTheRulesDidNotNameIsTheFoundRoomsShell()
+        {
+            var snapshot = Floor(architecture: false);
+            snapshot.AssignAreas(TwoRooms);
+            var triangles = snapshot.BuildTriangles(CancellationToken.None);
+            Assert.IsTrue(triangles.All(triangle => triangle.architecture));
+            Assert.IsTrue(triangles.All(triangle => snapshot.Sources[triangle.source].kind == ProbeGeometryClass.Architecture));
+        }
+
+        [Test]
+        public void AMovingPieceStaysFurniture()
+        {
+            var snapshot = Floor(architecture: false, moves: true);
+            snapshot.AssignAreas(TwoRooms);
+            var triangles = snapshot.BuildTriangles(CancellationToken.None);
+            Assert.IsTrue(triangles.All(triangle => !triangle.architecture));
+            CollectionAssert.AreEqual(new[] { "Found room 1", "Found room 2" }, triangles.Select(triangle => snapshot.Sources[triangle.source].area).ToArray());
         }
 
         [Test]
