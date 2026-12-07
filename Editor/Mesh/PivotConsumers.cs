@@ -200,10 +200,11 @@ namespace SashaRX.UnityMeshLab
                         continue;
                     }
                     // On a node of the model it moves with the root: it stays with the geometry only through a
-                    // mesh of the model whose node stands like this one against the root.
+                    // mesh of the model whose node stands in the model as this collider stands now against the
+                    // instance's root (its node's own overrides counted).
                     var meshNode = modelMesh ? modelRoot.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.sharedMesh == collider.sharedMesh) : null;
                     bool alike = meshNode != null && CollisionConsumers.SameMatrix(
-                        modelRoot.worldToLocalMatrix * node.localToWorldMatrix, modelRoot.worldToLocalMatrix * meshNode.transform.localToWorldMatrix, 1e-4f);
+                        instanceRoot.worldToLocalMatrix * collider.transform.localToWorldMatrix, modelRoot.worldToLocalMatrix * meshNode.transform.localToWorldMatrix, 1e-4f);
                     if (!alike)
                         return $"'{instanceRoot.name}/{collider.name}' has a MeshCollider with '{collider.sharedMesh.name}', whose points do not move with the model's: it would part from the model; regenerate it after the pivot move, or remove it first";
                 }
