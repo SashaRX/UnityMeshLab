@@ -1,0 +1,94 @@
+// CleanupTool.Levels.cs — every Cleanup finding at one of two levels. An error breaks the model
+// in the game, the bake or the import (a red ✗): a collision mesh drawn, an empty material slot,
+// faces without area in the lightmap UV. An observation is worth a look and is no defect (a
+// yellow !): open edges on an open surface, faces a palette texture maps to one texel, vertices
+// left to weld. The group headers count the two apart.
+
+using System.Linq;
+
+namespace SashaRX.UnityMeshLab
+{
+    public partial class CleanupTool
+    {
+        const string ErrorTip = "Error: breaks the model in the game, the bake or the import. ";
+        const string ObservationTip = "Observation: worth a look, no defect. ";
+
+        static UiState Level(bool error) => error ? UiState.Error : UiState.Warning;
+
+        static string LevelTip(UiState level) => level == UiState.Error ? ErrorTip : ObservationTip;
+
+        static UiState LevelOf(SceneIssue.Kind kind) => Level(kind == SceneIssue.Kind.OrphanedLod
+            || kind == SceneIssue.Kind.LodGroupMismatch || kind == SceneIssue.Kind.MissingCollider);
+
+        // A collision object drawn in the game, or one no collider uses, is an error; a copy or
+        // channels it does not need are observations.
+        static UiState LevelOf(ColliderIssue.Kind kind) => Level(kind == ColliderIssue.Kind.RendererActive);
+
+        // An empty slot or a tool's preview material left on the model shows wrong in the game; a
+        // LOD with its own material, a spare slot or a material in two slots may be meant.
+        static UiState LevelOf(MaterialIssue.Kind kind) => Level(kind == MaterialIssue.Kind.NullSlot
+            || kind == MaterialIssue.Kind.HiddenShader || kind == MaterialIssue.Kind.ImporterRemap);
+
+        static UiState LevelOf(MeshHygieneUtility.ImportSettingsIssue issue) => Level(issue.isHardIssue);
+
+        // A row of the Mesh check table with findings: an error where it breaks shading, the bake
+        // or skinning; open edges, faces collapsed in UV0 alone and weights over four influences
+        // are the observations of their rows (DefectEntry.extra).
+        UiState RowLevel(MeshCheck check) => check switch
+        {
+            MeshCheck.Degenerate or MeshCheck.Duplicates or MeshCheck.NonFinite
+                or MeshCheck.Normals or MeshCheck.Winding => UiState.Error,
+            MeshCheck.Edges or MeshCheck.UvArea or MeshCheck.BoneWeights => Level(Defects(check).Any(d => d.count > 0)),
+            _ => UiState.Warning,
+        };
+
+        /// <summary>"2 errors, 1 observation", "OK" when there is neither.</summary>
+        static string Counted(int errors, int observations)
+        {
+            if (errors == 0 && observations == 0) return "OK";
+            string e = errors == 1 ? "1 error" : errors + " errors";
+            string o = observations == 1 ? "1 observation" : observations + " observations";
+            if (errors == 0) return o;
+            return observations == 0 ? e : e + ", " + o;
+        }
+
+        (int errors, int observations) HierarchyCounts()
+        {
+            int errors = 0, observations = 0;
+            foreach (var issue in sceneIssues ?? Enumerable.Empty<SceneIssue>())
+                if (LevelOf(issue.kind) == UiState.Error) errors++; else observations++;
+            foreach (var issue in colliderIssues ?? Enumerable.Empty<ColliderIssue>())
+                if (LevelOf(issue.kind) == UiState.Error) errors++; else observations++;
+            return (errors, observations);
+        }
+
+        (int errors, int observations) MaterialCounts()
+        {
+            int errors = materialIssues?.Count(i => LevelOf(i.kind) == UiState.Error) ?? 0;
+            return (errors, (materialIssues?.Count ?? 0) - errors);
+        }
+
+        // The rows of the Mesh check table with findings, by level; Split / Merge candidates are observations.
+        (int errors, int observations) MeshCounts()
+        {
+            int errors = 0, observations = 0;
+            if (meshReport != null)
+                foreach (var check in AllMeshChecks)
+                {
+                    if (StateOf(check) == CheckState.NotChecked || !HasIssues(check)) continue;
+                    if (RowLevel(check) == UiState.Error) errors++; else observations++;
+                }
+            observations += (splitCandidates?.Count(s => s.include) ?? 0) + (mergeCandidates?.Count(g => g.include) ?? 0);
+            return (errors, observations);
+        }
+
+        (int errors, int observations) ImportCounts()
+        {
+            int errors = importIssues?.Count(i => i.isHardIssue) ?? 0;
+            return (errors, (importIssues?.Count ?? 0) - errors);
+        }
+
+        static string Header(string name, bool scanned, (int errors, int observations) counts)
+            => scanned ? $"{name} ({Counted(counts.errors, counts.observations)})" : name;
+    }
+}
