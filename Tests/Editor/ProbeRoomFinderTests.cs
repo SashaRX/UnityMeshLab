@@ -249,8 +249,14 @@ namespace SashaRX.UnityMeshLab.Tests
             var box = room.Box;
             Assert.IsFalse(room.Contains(new Vector3(box.min.x + .5f, 1.5f, box.max.z - .5f)));
             Assert.IsFalse(room.Contains(new Vector3(box.max.x - .5f, 1.5f, box.min.z + .5f)));
-            float footprint = room.Boxes.Sum(b => b.size.x * b.size.z);
-            Assert.Less(footprint, box.size.x * box.size.z, "Its boxes cover less than the box around it.");
+            int inBox = 0, inShape = 0;
+            for (float x = box.min.x; x < box.max.x; x += .1f)
+                for (float z = box.min.z; z < box.max.z; z += .1f)
+                {
+                    inBox++;
+                    if (room.Contains(new Vector3(x, 1.5f, z))) inShape++;
+                }
+            Assert.Less(inShape, inBox * .8f, "Its shape is well inside the box around it.");
         }
     }
 }

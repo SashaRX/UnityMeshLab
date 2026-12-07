@@ -325,13 +325,17 @@ namespace SashaRX.UnityMeshLab
                     }
                 boxes.Add(BoxOf(piece, cells, columnSize, origin, settings));
 
+                // The next row joins only with the same run: free over the span, and ending where it ends (a T's bar,
+                // wider than its stem, is a box of its own, not the stem's box and two pieces beside it).
                 bool RowFree(int z)
                 {
                     for (int x = start.x; x <= x1; x++)
                         if (!columns.ContainsKey((x, z)) || used.Contains((x, z)))
                             return false;
-                    return true;
+                    return !Free(start.x - 1, z) && !Free(x1 + 1, z);
                 }
+
+                bool Free(int x, int z) => columns.ContainsKey((x, z)) && !used.Contains((x, z));
             }
             return boxes;
         }

@@ -195,9 +195,11 @@ namespace SashaRX.UnityMeshLab
             return Mathf.Min(across, Mathf.Min(min.y, max.y) + FloorAllowance);
         }
 
-        // The source a triangle under no room is filed under: the copy of the room whose box it is deepest in.
-        private int AreaSource(int source, Vector3 middle)
+        // The source a triangle under no room is filed under: the copy of the room whose box it is deepest in; at equal depth
+        // (a piece in the middle of a wall), the room whose name comes first, whatever order the rooms were given in.
+        private int AreaSource(int source, Vector3 middle, out int filedRoom)
         {
+            filedRoom = -1;
             if (_areaBoxes == null)
                 return source;
             int best = source;
@@ -205,16 +207,108 @@ namespace SashaRX.UnityMeshLab
             for (int box = 0; box < _areaBoxes.Length; box++)
             {
                 var bounds = _areaBoxes[box].box;
-                if (!bounds.Contains(middle) || !_areaSources.TryGetValue((source, _areaRooms[box]), out int copy))
+                int room = _areaRooms[box];
+                if (!bounds.Contains(middle) || !_areaSources.TryGetValue((source, room), out int copy))
                     continue;
                 float depth = Depth(bounds, middle);
-                if (depth > bestDepth)
+                if (depth > bestDepth + DepthTie
+                    || depth > bestDepth - DepthTie && string.CompareOrdinal(_areaBoxes[box].room, _sources[best].area) < 0)
                 {
                     best = copy;
-                    bestDepth = depth;
+                    bestDepth = Mathf.Max(depth, bestDepth);
+                    filedRoom = room;
                 }
             }
             return best;
+        }
+
+        private const float DepthTie = 1e-4f;
+
+        // A large piece (a floor slab, a ceiling) reaching from the room its middle is in into another room, past the walls
+        // between (ShareInset in from that room's boxes): no room is filed the whole of it, or the box it would give the room
+        // reaches next door, and no room is left without its floor because the slab's middle stands next door. The piece stays
+        // whole under no room (it still blocks), and each room it reaches is filed the part of it in each of its boxes.
+        private const float ShareInset = .5f;
+
+        // Whether a piece filed under a room reaches into another room's boxes past the walls.
+        private bool ReachesOtherRoom(int source, int filedRoom, Vector3 a, Vector3 b, Vector3 c)
+        {
+            if (_areaBoxes == null || filedRoom < 0)
+                return false;
+            // A piece inside one of its own room's boxes is that room's, whatever other box holds it too.
+            var bounds = new Bounds(a, Vector3.zero);
+            bounds.Encapsulate(b);
+            bounds.Encapsulate(c);
+            for (int box = 0; box < _areaBoxes.Length; box++)
+            {
+                var own = _areaBoxes[box].box;
+                if (_areaRooms[box] == filedRoom && own.min.x <= bounds.min.x && own.min.z <= bounds.min.z
+                    && own.max.x >= bounds.max.x && own.max.z >= bounds.max.z)
+                    return false;
+            }
+            for (int box = 0; box < _areaBoxes.Length; box++)
+                if (_areaRooms[box] != filedRoom && _areaSources.ContainsKey((source, _areaRooms[box])) && Overlaps(box, a, b, c))
+                    return true;
+            return false;
+        }
+
+        private bool Overlaps(int box, Vector3 a, Vector3 b, Vector3 c)
+        {
+            var bounds = _areaBoxes[box].box;
+            var clip = new Vector4(bounds.min.x + ShareInset, bounds.max.x - ShareInset, bounds.min.z + ShareInset, bounds.max.z - ShareInset);
+            if (clip.x >= clip.y || clip.z >= clip.w)
+                return false;
+            if (Mathf.Max(a.y, Mathf.Max(b.y, c.y)) < bounds.min.y || Mathf.Min(a.y, Mathf.Min(b.y, c.y)) > bounds.max.y)
+                return false;
+            return ClipXZ(new List<Vector3> { a, b, c }, clip).Count >= 3;
+        }
+
+        // The parts of a large piece in each room's boxes, filed under the rooms (where two boxes overlap, by a wall or where
+        // one room's boxes meet, the part is in both).
+        private void AddParts(List<ProbeTriangle> result, int source, Vector3 a, Vector3 b, Vector3 c, Vector3 normal)
+        {
+            float minY = Mathf.Min(a.y, Mathf.Min(b.y, c.y)), maxY = Mathf.Max(a.y, Mathf.Max(b.y, c.y));
+            for (int box = 0; box < _areaBoxes.Length; box++)
+            {
+                var bounds = _areaBoxes[box].box;
+                if (maxY < bounds.min.y || minY > bounds.max.y || !_areaSources.TryGetValue((source, _areaRooms[box]), out int copy))
+                    continue;
+                var piece = ClipXZ(new List<Vector3> { a, b, c }, new Vector4(bounds.min.x, bounds.max.x, bounds.min.z, bounds.max.z));
+                for (int i = 1; i + 1 < piece.Count; i++)
+                {
+                    if (Vector3.Cross(piece[i] - piece[0], piece[i + 1] - piece[0]).sqrMagnitude < 1e-12f)
+                        continue;
+                    result.Add(new ProbeTriangle(piece[0], piece[i], piece[i + 1], normal, copy, _sources[copy].architecture));
+                }
+            }
+        }
+
+        // A polygon cut to a rectangle of x and z, its heights carried along the cut edges.
+        // rect: x from, x to, z from, z to.
+        private static List<Vector3> ClipXZ(List<Vector3> polygon, Vector4 rect)
+        {
+            if (rect.x >= rect.y || rect.z >= rect.w)
+                return new List<Vector3>();
+            polygon = Clip(polygon, p => p.x - rect.x);
+            polygon = Clip(polygon, p => rect.y - p.x);
+            polygon = Clip(polygon, p => p.z - rect.z);
+            return Clip(polygon, p => rect.w - p.z);
+
+            static List<Vector3> Clip(List<Vector3> input, Func<Vector3, float> inside)
+            {
+                var output = new List<Vector3>(input.Count + 2);
+                for (int i = 0; i < input.Count; i++)
+                {
+                    var from = input[i];
+                    var to = input[(i + 1) % input.Count];
+                    float d0 = inside(from), d1 = inside(to);
+                    if (d0 >= 0f)
+                        output.Add(from);
+                    if (d0 >= 0f != d1 >= 0f)
+                        output.Add(Vector3.Lerp(from, to, d0 / (d0 - d1)));
+                }
+                return output;
+            }
         }
 
         // Front-face normals follow Unity's rendering: a mirrored transform flips the winding, so the sign of the determinant flips the normal back.
@@ -243,14 +337,21 @@ namespace SashaRX.UnityMeshLab
                         float length = cross.magnitude;
                         if (length < 1e-10f)
                             continue;
-                        int filed = AreaSource(source, (a + b + c) / 3f);
-                        result.Add(new ProbeTriangle(a, b, c, cross * (side / length), filed, _sources[filed].architecture));
+                        int filed = AreaSource(source, (a + b + c) / 3f, out int filedRoom);
+                        var normal = cross * (side / length);
+                        if (ReachesOtherRoom(source, filedRoom, a, b, c))
+                        {
+                            result.Add(new ProbeTriangle(a, b, c, normal, source, _sources[source].architecture));
+                            AddParts(result, source, a, b, c, normal);
+                        }
+                        else
+                            result.Add(new ProbeTriangle(a, b, c, normal, filed, _sources[filed].architecture));
                     }
                 }
             }
             foreach (var (bounds, source) in _boxes)
             {
-                int filed = AreaSource(source, bounds.center);
+                int filed = AreaSource(source, bounds.center, out _);
                 AddBoxTriangles(result, bounds, filed, _sources[filed].architecture);
             }
             return result.ToArray();
