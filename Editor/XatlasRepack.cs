@@ -1226,9 +1226,14 @@ namespace SashaRX.UnityMeshLab
         // to finish on its own thread, so that Cancel frees the editor in any case.
         internal static double StopGraceSeconds { get; set; } = 5;
 
-        // The native pack the editor stopped waiting for. It still uses the atlas: the session it
-        // holds ends when it does (EndNativeSession).
-        static Task s_abandonedPack;
+        // A native pack the editor stopped waiting for. It still uses the atlas: the session it
+        // holds ends when it does (EndNativeSession), and script reloads wait until then.
+        sealed class AbandonedPack
+        {
+            internal Task pack;
+            internal volatile bool sessionEnded;
+        }
+        static AbandonedPack s_abandonedPack;
 
         /// <summary>
         /// Destroys the atlas and frees the session. After a pack the editor stopped waiting for,
@@ -1238,15 +1243,38 @@ namespace SashaRX.UnityMeshLab
         internal static void EndNativeSession()
         {
             var abandoned = System.Threading.Interlocked.Exchange(ref s_abandonedPack, null);
-            if (abandoned != null && !abandoned.IsCompleted)
+            if (abandoned != null && !abandoned.pack.IsCompleted)
             {
-                abandoned.ContinueWith(_ => EndNativeSessionNow(), TaskScheduler.Default);
+                abandoned.pack.ContinueWith(_ =>
+                {
+                    try { EndNativeSessionNow(); }
+                    finally { abandoned.sessionEnded = true; }
+                }, TaskScheduler.Default);
                 return;
             }
-            EndNativeSessionNow();
+            try { EndNativeSessionNow(); }
+            finally { if (abandoned != null) abandoned.sessionEnded = true; }
         }
 
-        static void Abandon(Task pack) => s_abandonedPack = pack;
+        /// <summary>
+        /// Leaves <paramref name="pack"/> to finish on its own. Script reloads stay locked until its
+        /// session has ended: a domain reload under the running native call would leave the atlas
+        /// and the session to nobody. Called on the main thread.
+        /// </summary>
+        static void Abandon(Task pack)
+        {
+            var abandoned = new AbandonedPack { pack = pack };
+            s_abandonedPack = abandoned;
+            EditorApplication.LockReloadAssemblies();
+            EditorApplication.CallbackFunction unlock = null;
+            unlock = () =>
+            {
+                if (!abandoned.sessionEnded) return;
+                EditorApplication.update -= unlock;
+                EditorApplication.UnlockReloadAssemblies();
+            };
+            EditorApplication.update += unlock;
+        }
 
         static void EndNativeSessionNow()
         {

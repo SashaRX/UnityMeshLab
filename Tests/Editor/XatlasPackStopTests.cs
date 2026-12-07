@@ -152,6 +152,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 release.Set();
                 yield return Until(() => Volatile.Read(ref destroyed) == 1, 10);
                 Assert.AreEqual(1, destroyed, "the atlas goes once the pack has ended");
+                yield return null; // script reloads, locked while the pack ran, are unlocked on the next update
                 yield return Until(() => XatlasRepack.TryAcquireNativeSession(), 5);
                 // Until() acquired the session when it returned true.
                 XatlasRepack.ReleaseNativeSession();
