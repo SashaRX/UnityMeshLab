@@ -1243,10 +1243,8 @@ namespace SashaRX.UnityMeshLab
         internal static bool UsedBy(LODGroup lodGroup, GameObject go)
         {
             if (lodGroup == null || go == null) return false;
-            foreach (var lod in lodGroup.GetLODs())
-                foreach (var renderer in lod.renderers ?? Array.Empty<Renderer>())
-                    if (renderer != null && renderer.transform.IsChildOf(go.transform)) return true;
-            return false;
+            return lodGroup.GetLODs().SelectMany(lod => lod.renderers ?? Array.Empty<Renderer>())
+                .Any(renderer => renderer != null && renderer.transform.IsChildOf(go.transform));
         }
 
         static LODGroup Mapped(GameObject go) => go != null ? go.GetComponent<LODGroup>() : null;
@@ -1257,114 +1255,15 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         static bool FixSceneCore(List<SceneIssue> sceneIssues, Func<GameObject, GameObject> map, LODGroup lodGroup)
         {
-            bool needsRefresh = false;
-            GameObject At(SceneIssue issue)
-            {
-                if (issue.gameObject == null) return null;
-                var go = map(issue.gameObject);
-                if (go == null) UvtLog.Warn($"[Cleanup] '{issue.gameObject.name}' is not in the level Fix Scene writes to (the instance added it): left as it is.");
-                return go;
-            }
+            var at = new SceneFixTargets(sceneIssues, map);
+            bool changed = false;
+            changed |= Rename(at.Of(SceneIssue.Kind.InvalidChars), MeshHygieneUtility.SanitizeName, "Sanitize Name", "Sanitized");
+            changed |= Rename(at.Of(SceneIssue.Kind.InvalidRootName), UvToolContext.ExtractGroupKey, "Strip Root Suffix", "Cleaned root name");
+            changed |= RemoveOrphans(at.Of(SceneIssue.Kind.OrphanedLod), lodGroup);
+            var movedRoots = MoveRootMeshes(at.Of(SceneIssue.Kind.RootHasMesh), lodGroup);
+            changed |= movedRoots.Count > 0;
+            changed |= AddLod0Suffixes(at.Of(SceneIssue.Kind.MissingLod0Suffix).Where(go => !movedRoots.Contains(go)));
 
-            // First pass: sanitize invalid characters in names
-            foreach (var issue in sceneIssues)
-            {
-                if (issue.kind != SceneIssue.Kind.InvalidChars) continue;
-                var go = At(issue);
-                if (go == null) continue;
-
-                string sanitized = MeshHygieneUtility.SanitizeName(go.name);
-                if (sanitized != go.name)
-                {
-                    Undo.RecordObject(go, "Sanitize Name");
-                    UvtLog.Info($"Sanitized: {go.name} → {sanitized}");
-                    go.name = sanitized;
-                    needsRefresh = true;
-                }
-            }
-
-            // Second pass: strip LOD/COL suffix from root name
-            foreach (var issue in sceneIssues)
-            {
-                if (issue.kind != SceneIssue.Kind.InvalidRootName) continue;
-                var go = At(issue);
-                if (go == null) continue;
-
-                string cleaned = UvToolContext.ExtractGroupKey(go.name);
-                if (!string.IsNullOrEmpty(cleaned) && cleaned != go.name)
-                {
-                    Undo.RecordObject(go, "Strip Root Suffix");
-                    UvtLog.Info($"Cleaned root name: {go.name} → {cleaned}");
-                    go.name = cleaned;
-                    needsRefresh = true;
-                }
-            }
-
-            // Third pass: remove orphans
-            foreach (var issue in sceneIssues)
-            {
-                if (issue.kind != SceneIssue.Kind.OrphanedLod) continue;
-                var go = At(issue);
-                if (go == null) continue;
-                // The scan read the instance's LODGroup; the level written to may use the object (an instance
-                // whose LODGroup override left a renderer out): never delete what that level's LODGroup holds.
-                if (UsedBy(lodGroup, go))
-                {
-                    UvtLog.Warn($"[Cleanup] '{go.name}' is used by the LODGroup of the level Fix Scene writes to: kept (only the instance left it out).");
-                    continue;
-                }
-
-                UvtLog.Info($"Removed orphaned object: {go.name}");
-                EditTargetWrite.Destroy(go);
-                needsRefresh = true;
-            }
-
-            // Fourth pass: move root mesh to child LOD0 (restructures hierarchy)
-            var movedRoots = new HashSet<GameObject>();
-            foreach (var issue in sceneIssues)
-            {
-                if (issue.kind != SceneIssue.Kind.RootHasMesh) continue;
-                var go = At(issue);
-                if (go == null || lodGroup == null) continue;
-                if (LodHierarchy.RootRendererIsLod0(go, lodGroup.GetLODs()))
-                {
-                    UvtLog.Info($"Skipped root mesh move for '{go.name}': root renderer is already used as LOD0.");
-                    continue;
-                }
-
-                int lodCount = LodHierarchy.MoveRootMeshToChild(go);
-                UvtLog.Info($"Moved root mesh to child, sorted {lodCount} LOD(s) by polycount.");
-                movedRoots.Add(go);
-                needsRefresh = true;
-            }
-
-            // Fifth pass: add _LOD0 suffix to LOD0 renderers
-            // Skip roots that had their mesh moved — the new child is already named _LOD0.
-            foreach (var issue in sceneIssues)
-            {
-                if (issue.kind != SceneIssue.Kind.MissingLod0Suffix) continue;
-                var go = At(issue);
-                if (go == null) continue;
-                if (movedRoots.Contains(go)) continue;
-                // Skip if the gameObject no longer has a mesh renderer (mesh was moved)
-                if (go.GetComponent<MeshRenderer>() == null &&
-                    go.GetComponent<SkinnedMeshRenderer>() == null) continue;
-
-                // The scan read the instance's name: the level written to may already carry the suffix (the
-                // instance overrides its name). Never add it twice.
-                if (MeshHygieneUtility.HasLodOrColSuffix(go.name))
-                {
-                    UvtLog.Warn($"[Cleanup] '{go.name}' already has its suffix in the level Fix Scene writes to: only the instance's name override lacks it.");
-                    continue;
-                }
-                string newName = go.name + "_LOD0";
-                Undo.RecordObject(go, "Add _LOD0 Suffix");
-                go.name = newName;
-                UvtLog.Info($"Renamed: {issue.description.Split(':')[0]} → {newName}");
-                needsRefresh = true;
-            }
-
-            // Sixth pass: rebuild LODGroup (after hierarchy is finalized)
             // The scan compared the instance's LODGroup with the instance's names; the level written to may
             // already match its own (the instance renamed or overrode it): its authored transitions stay then.
             bool needsRebuild = movedRoots.Count > 0 ||
@@ -1372,21 +1271,115 @@ namespace SashaRX.UnityMeshLab
             if (needsRebuild && lodGroup != null)
             {
                 RebuildLodGroupFromHierarchy(lodGroup);
-                needsRefresh = true;
+                changed = true;
             }
 
-            // Seventh pass: add MeshCollider from collision mesh
-            foreach (var issue in sceneIssues)
+            foreach (var go in at.Of(SceneIssue.Kind.MissingCollider))
             {
-                if (issue.kind != SceneIssue.Kind.MissingCollider) continue;
-                var go = At(issue);
-                if (go == null) continue;
-
                 LodHierarchy.AddColliderFromCollisionMesh(go);
-                needsRefresh = true;
+                changed = true;
             }
+            return changed;
+        }
 
-            return needsRefresh;
+        /// <summary>The objects of the level written to that the scan's issues of a kind name; an issue whose object is not there is left with a warning.</summary>
+        sealed class SceneFixTargets
+        {
+            readonly List<SceneIssue> issues;
+            readonly Func<GameObject, GameObject> map;
+
+            internal SceneFixTargets(List<SceneIssue> issues, Func<GameObject, GameObject> map) { this.issues = issues; this.map = map; }
+
+            internal List<GameObject> Of(SceneIssue.Kind kind) => issues.Where(i => i.kind == kind && i.gameObject != null)
+                .Select(Mapped).Where(go => go != null).ToList();
+
+            GameObject Mapped(SceneIssue issue)
+            {
+                var go = map(issue.gameObject);
+                if (go == null) UvtLog.Warn($"[Cleanup] '{issue.gameObject.name}' is not in the level Fix Scene writes to (the instance added it): left as it is.");
+                return go;
+            }
+        }
+
+        /// <summary>Names each object as <paramref name="rename"/> gives it from its own name (the level written to's, not the scan's).</summary>
+        static bool Rename(IEnumerable<GameObject> targets, Func<string, string> rename, string undoLabel, string logWord)
+        {
+            bool changed = false;
+            foreach (var go in targets)
+            {
+                string renamed = rename(go.name);
+                if (string.IsNullOrEmpty(renamed) || renamed == go.name) continue;
+                Undo.RecordObject(go, undoLabel);
+                UvtLog.Info($"{logWord}: {go.name} → {renamed}");
+                go.name = renamed;
+                changed = true;
+            }
+            return changed;
+        }
+
+        /// <summary>
+        /// Removes the orphans. The scan read the instance's LODGroup; the level written to may use the object (an
+        /// instance whose LODGroup override left a renderer out): what that level's LODGroup holds is kept.
+        /// </summary>
+        static bool RemoveOrphans(IEnumerable<GameObject> targets, LODGroup lodGroup)
+        {
+            bool changed = false;
+            foreach (var go in targets)
+            {
+                if (UsedBy(lodGroup, go))
+                {
+                    UvtLog.Warn($"[Cleanup] '{go.name}' is used by the LODGroup of the level Fix Scene writes to: kept (only the instance left it out).");
+                    continue;
+                }
+                UvtLog.Info($"Removed orphaned object: {go.name}");
+                EditTargetWrite.Destroy(go);
+                changed = true;
+            }
+            return changed;
+        }
+
+        /// <summary>Moves each root's mesh to an LOD0 child (restructures the hierarchy); returns the roots moved.</summary>
+        static HashSet<GameObject> MoveRootMeshes(IEnumerable<GameObject> targets, LODGroup lodGroup)
+        {
+            var moved = new HashSet<GameObject>();
+            if (lodGroup == null) return moved;
+            foreach (var go in targets)
+            {
+                if (LodHierarchy.RootRendererIsLod0(go, lodGroup.GetLODs()))
+                {
+                    UvtLog.Info($"Skipped root mesh move for '{go.name}': root renderer is already used as LOD0.");
+                    continue;
+                }
+                int lodCount = LodHierarchy.MoveRootMeshToChild(go);
+                UvtLog.Info($"Moved root mesh to child, sorted {lodCount} LOD(s) by polycount.");
+                moved.Add(go);
+            }
+            return moved;
+        }
+
+        /// <summary>
+        /// Adds _LOD0 to each renderer's name. The scan read the instance's name: the level written to may already
+        /// carry the suffix (the instance overrides its name), and it is never added twice.
+        /// </summary>
+        static bool AddLod0Suffixes(IEnumerable<GameObject> targets)
+        {
+            bool changed = false;
+            foreach (var go in targets)
+            {
+                // A root whose mesh was moved has no renderer left: its new child is already _LOD0.
+                if (go.GetComponent<MeshRenderer>() == null && go.GetComponent<SkinnedMeshRenderer>() == null) continue;
+                if (MeshHygieneUtility.HasLodOrColSuffix(go.name))
+                {
+                    UvtLog.Warn($"[Cleanup] '{go.name}' already has its suffix in the level Fix Scene writes to: only the instance's name override lacks it.");
+                    continue;
+                }
+                string newName = go.name + "_LOD0";
+                Undo.RecordObject(go, "Add _LOD0 Suffix");
+                UvtLog.Info($"Renamed: {go.name} → {newName}");
+                go.name = newName;
+                changed = true;
+            }
+            return changed;
         }
 
         // Direct children named _LOD{n}: one slot per index up to the highest (gaps stay

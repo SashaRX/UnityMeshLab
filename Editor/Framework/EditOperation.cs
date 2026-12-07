@@ -60,6 +60,9 @@ namespace SashaRX.UnityMeshLab
             return choices.FirstOrDefault(l => l.Level == EditLevel.Prefab) ?? choices[0];
         }
 
+        /// <summary>The link <paramref name="operation"/> writes to now on <paramref name="chain"/>.</summary>
+        internal static EditTargetLink Target(EditOperation operation, EditTargetChain chain) => Target(operation, chain, KeptPick(operation));
+
         /// <summary>The link a kept pick names: "instance", "model", or "prefab:N", the Nth prefab from the instance (0 the nearest).</summary>
         internal static EditTargetLink Find(IReadOnlyList<EditTargetLink> choices, string pick)
         {
@@ -97,7 +100,5 @@ namespace SashaRX.UnityMeshLab
             else EditorPrefs.SetString(PrefKey(operation), pick);
         }
 
-        /// <summary>The link <paramref name="operation"/> writes to now on <paramref name="chain"/>.</summary>
-        internal static EditTargetLink Target(EditOperation operation, EditTargetChain chain) => Target(operation, chain, KeptPick(operation));
     }
 }

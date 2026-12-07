@@ -11,6 +11,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -78,10 +79,10 @@ namespace SashaRX.UnityMeshLab
             // The loaded contents are a copy of the asset, object for object in the same order.
             var contentsOf = new Dictionary<GameObject, GameObject>();
             Pair(asset.transform, contentsRoot.transform, contentsOf);
-            foreach (var t in sceneRoot.GetComponentsInChildren<Transform>(true))
+            foreach (var go in sceneRoot.GetComponentsInChildren<Transform>(true).Select(t => t.gameObject))
             {
-                var source = PrefabUtility.GetCorrespondingObjectFromSourceAtPath(t.gameObject, assetPath);
-                if (source != null && contentsOf.TryGetValue(source, out var counterpart)) map[t.gameObject] = counterpart;
+                var source = PrefabUtility.GetCorrespondingObjectFromSourceAtPath(go, assetPath);
+                if (source != null && contentsOf.TryGetValue(source, out var counterpart)) map[go] = counterpart;
             }
             return map;
         }
