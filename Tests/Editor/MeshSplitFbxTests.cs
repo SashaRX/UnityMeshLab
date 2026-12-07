@@ -611,6 +611,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void APartNamedLikeAMeshElsewhereInTheFileIsRefused()
+        {
+            using var manager = FbxManager.Create();
+            var scene = FbxScene.Create(manager, "Names");
+            var data = new FbxMeshData { controlPoints = new double[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, polygonSizes = new[] { 3 }, polygonVertices = new[] { 0, 1, 2 } };
+            var group = FbxNode.Create(scene, "Group");
+            scene.GetRootNode().AddChild(group);
+            var crate = FbxNode.Create(scene, "Crate");
+            crate.SetNodeAttribute(FbxStructureEdit.CreateMesh(scene, "Crate", data));
+            scene.GetRootNode().AddChild(crate);
+            var other = FbxNode.Create(scene, "Crate_Wood");
+            other.SetNodeAttribute(FbxStructureEdit.CreateMesh(scene, "Crate_Wood", data));
+            group.AddChild(other);
+            var method = typeof(FbxStructureWrite).GetMethod("MeshNamed", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+
+            Assert.IsTrue((bool)method.Invoke(null, new object[] { scene.GetRootNode(), "Crate_Wood", crate }), "a mesh of that name under another parent");
+            Assert.IsFalse((bool)method.Invoke(null, new object[] { scene.GetRootNode(), "Crate", crate }), "the split node itself does not count");
+            Assert.IsFalse((bool)method.Invoke(null, new object[] { scene.GetRootNode(), "Group", crate }), "a node without a mesh does not count");
+        }
+
+        [Test]
         public void PartsOfTwoSplitsUnderOneNameAreRefused()
         {
             // Node A with material B_C and node A_B with material C both make a part A_B_C.

@@ -384,6 +384,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AKeptObjectWithoutItsRendererTakesNothingIn()
+        {
+            var (path, _, _) = Scene(false);
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+            UnityEngine.Object.DestroyImmediate(go.transform.Find("Crate").GetComponent<MeshRenderer>());
+            PrefabUtility.SaveAsPrefabAsset(go, folder + "/CrateUnrendered.prefab");
+            UnityEngine.Object.DestroyImmediate(go);
+
+            var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[] { (Node("Bolt"), Node("Crate")) });
+
+            Assert.That(consumers.Refusals, Has.Some.Contains("'Bolt' in '" + folder + "/CrateUnrendered.prefab'"), "nothing there would render Bolt's faces");
+        }
+
+        [Test]
         public void ASkinnedRendererOfAMergedAwayMeshRefusesTheSave()
         {
             var (path, _, _) = Scene(false);

@@ -1176,7 +1176,21 @@ namespace SashaRX.UnityMeshLab
                 RequirePlaceable(source, part.mesh, part.name);
                 if (FbxStructureEdit.ChildrenNamed(siblings, part.name).Exists(n => n != node))
                     throw new FbxStructureRefusalException($"'{part.name}', a part of the split of '{nodeName}', is the name of a node already there");
+                if (MeshNamed(document.Scene.GetRootNode(), part.name, node))
+                    throw new FbxStructureRefusalException($"'{part.name}', a part of the split of '{nodeName}', is the name of a mesh elsewhere in the file; the import would not tell the two apart");
             }
+        }
+
+        // A node other than the split one that shows a mesh by that name (its own or its mesh's):
+        // the parts are found again by mesh name after the import.
+        static bool MeshNamed(FbxNode node, string name, FbxNode except)
+        {
+            if (node == null) return false;
+            var mesh = node.GetMesh();
+            if (node != except && mesh != null && (node.GetName() == name || mesh.GetName() == name)) return true;
+            for (int i = 0; i < node.GetChildCount(); i++)
+                if (MeshNamed(node.GetChild(i), name, except)) return true;
+            return false;
         }
 
         static void RequireNoAnimation(Reference source)
