@@ -100,5 +100,23 @@ namespace SashaRX.UnityMeshLab.Tests
             group.probePositions = local;
             return group;
         }
+
+        [Test]
+        public void TheGroupsListIsOrderedByTheColumnClicked()
+        {
+            var few = new ProbeGroupInfo { positions = new Vector3[2] };
+            var many = new ProbeGroupInfo { positions = new Vector3[9] };
+            var alsoFew = new ProbeGroupInfo { positions = new Vector3[2] };
+            var rows = new List<(ProbeGroupInfo info, int index)> { (few, 0), (many, 1), (alsoFew, 2) };
+
+            rows.Sort((a, b) => LightProbesTool.CompareGroups(a, b, new UiSort { by = "Probes", descending = true }));
+            CollectionAssert.AreEqual(new[] { 1, 0, 2 }, rows.Select(row => row.index), "The most probes first; equal ones as the scene has them");
+
+            rows.Sort((a, b) => LightProbesTool.CompareGroups(a, b, new UiSort { by = "Probes" }));
+            CollectionAssert.AreEqual(new[] { 0, 2, 1 }, rows.Select(row => row.index));
+
+            rows.Sort((a, b) => LightProbesTool.CompareGroups(a, b, default));
+            CollectionAssert.AreEqual(new[] { 0, 1, 2 }, rows.Select(row => row.index), "Not ordered: as the scene has them");
+        }
     }
 }

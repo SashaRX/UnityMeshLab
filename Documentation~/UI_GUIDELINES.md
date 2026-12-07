@@ -18,7 +18,7 @@ stays as it is; new interface code is written through the layer from the start.
 | `UiSteps` | A tab that works in steps: the steps in a list on the left (each with its state, what it holds now and its action), a divider the user drags, the chosen step beside it; a row of tabs over the step in a narrow window |
 | `UiFlow` | What stands in a pane wider than a column: `Fields` (rows of fields in as many columns as fit), `Toolbars` (two rows of buttons on one line where both fit) |
 | `UiSplit` | A divider between two panes: `Vertical` (left / right), `Horizontal` (above / below); `UiSizes` keeps a pane's size per project |
-| `UiList` | A long list: `Header` (column titles), `Rows` (only the rows in view are drawn), `Row` (one row's scope) |
+| `UiList` | A long list: `Header` (column titles; with the tab's `UiSort`, a title that orders the list is a button marked ↕, ▲ or ▼), `Rows` (only the rows in view are drawn), `Row` (one row's scope) |
 | `UiSection` | Groups: `Draw` (a titled box), `Fold` (the header says what is inside while closed), `Tuning` ("(changed)" and Defaults), `Debug` (only with Show Debug UI on) |
 | `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), words in the state's colour (`Text`, a list's State column), a message that asks for action (`Message`), a few words that explain (`Note`), or the key to a Scene view colour that is no state (`Swatch`, the colour from the tab's palette) |
 | `UiEmptyState` | What a tab shows with nothing to work on: what is missing, how to get it, a button when one click can |
@@ -153,6 +153,12 @@ tab adds its id there; a test fails until it does.
   running", "The scene changed since this result was calculated: press Calculate".
 - Over a list: chips for the states it shows, with their counts, and the search box
   on the right; a Filter fold whose closed header says what is set.
+- A list with columns is ordered by them (`UiList.Header` with the tab's `UiSort`):
+  every column that holds a value has a button for its title, marked ↕ at rest and
+  ▲ or ▼ while the list is ordered by it. A click orders ascending, a second
+  descending, a third gives the list's own order back; rows equal in the column keep
+  that order. What a list is ordered by is kept with the tab's preferences, under
+  the column's title. A column of buttons has no title and does not order.
 - One primary action per screen, in the same place in every tab.
 - Steps that follow each other show their state (`UiState`) and what the next one is
   (`UiSteps`: ✓ done, ! with places to look at, ↻ made before the scene changed,
