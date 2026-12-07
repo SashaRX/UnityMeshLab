@@ -57,7 +57,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 viewport.Mode = MeshViewport3D.Shading.Normals; viewport.ShowGrid = false; viewport.Lit = false;
                 viewport.Up = MeshViewport3D.UpAxis.Z;
                 var tool = window.FindTool<RemeshBakeTool>();
-                Set(tool, "chartFold", true); Get<bool[]>(tool, "folds")[1] = false;
+                // The stage folds are UiFolds (kept per project); the tab's window preferences are these two.
+                Set(tool, "highlightFilterPreview", true); Set(tool, "maximumClosureArea", 2.5f);
                 Set(Get<RemeshPreview>(tool, "previews"), "bumpMap", false);
                 // Invoke the real close lifecycle via destruction, not a save helper.
             }
@@ -79,8 +80,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.That(viewport.ShowGrid, Is.False); Assert.That(viewport.Lit, Is.False);
                 Assert.That(viewport.Up, Is.EqualTo(MeshViewport3D.UpAxis.Z));
                 var tool = window.FindTool<RemeshBakeTool>();
-                Assert.That(Get<bool>(tool, "chartFold"), Is.True);
-                Assert.That(Get<bool[]>(tool, "folds")[1], Is.False);
+                Assert.That(Get<bool>(tool, "highlightFilterPreview"), Is.True);
+                Assert.That(Get<float>(tool, "maximumClosureArea"), Is.EqualTo(2.5f));
                 Assert.That(Get<bool>(Get<RemeshPreview>(tool, "previews"), "bumpMap"), Is.False);
             }
             finally { UnityEngine.Object.DestroyImmediate(window); }
