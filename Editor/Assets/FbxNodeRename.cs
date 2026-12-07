@@ -447,7 +447,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var entry in data.collisionEntries)
             {
                 changed |= Rename(ref entry.sourceHierarchyPath, plan.paths);
-                changed |= RenameDocumentPath(ref entry.sourceDocumentHierarchyPath, plan);
+                changed |= RenameDocumentPath(ref entry.sourceDocumentHierarchyPath, plan.paths);
             }
             for (int i = 0; i < (data.collisionAtRoot?.Count ?? 0); i++)
             {
@@ -465,14 +465,15 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A document path may begin with the top-level node the import leaves out.
-        static bool RenameDocumentPath(ref string path, Plan plan)
+        internal static bool RenameDocumentPath(ref string path, Dictionary<string, string> paths)
         {
             if (string.IsNullOrEmpty(path)) return false;
-            if (Rename(ref path, plan.paths)) return true;
+            // A path the import knows is its own: renamed or not, it never takes the fallback below.
+            if (paths.ContainsKey(path)) return Rename(ref path, paths);
             int slash = path.IndexOf('/');
             if (slash < 0) return false;
             string rest = path.Substring(slash + 1);
-            if (!Rename(ref rest, plan.paths)) return false;
+            if (!Rename(ref rest, paths)) return false;
             path = path.Substring(0, slash + 1) + rest;
             return true;
         }

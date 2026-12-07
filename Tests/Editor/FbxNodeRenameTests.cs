@@ -3,6 +3,7 @@
 // built on a prefab holding the model and in an open scene; references to the renamed meshes.
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Autodesk.Fbx;
@@ -258,6 +259,24 @@ namespace SashaRX.UnityMeshLab.Tests
             var mesh = AssetDatabase.LoadAssetAtPath<GameObject>(userPath).GetComponent<MeshFilter>().sharedMesh;
             Assert.IsNotNull(mesh, "a reference to the shared mesh");
             Assert.AreSame(Deep(Model.transform, "Other").GetComponent<MeshFilter>().sharedMesh, mesh);
+        }
+
+        [Test]
+        public void ADocumentPathKnownUnchangedNeverTakesTheWrapperFallback()
+        {
+            var paths = new Dictionary<string, string>
+            {
+                ["Holder[0]"] = "Holder[0]",
+                ["Pin[0]"] = "Button[0]",
+                ["Holder[0]/Pin[0]"] = "Holder[0]/Pin[0]",
+            };
+            string nested = "Holder[0]/Pin[0]";
+            Assert.IsFalse(FbxNodeRename.RenameDocumentPath(ref nested, paths));
+            Assert.AreEqual("Holder[0]/Pin[0]", nested);
+
+            string wrapped = "Root[0]/Pin[0]";
+            Assert.IsTrue(FbxNodeRename.RenameDocumentPath(ref wrapped, paths));
+            Assert.AreEqual("Root[0]/Button[0]", wrapped);
         }
     }
 }
