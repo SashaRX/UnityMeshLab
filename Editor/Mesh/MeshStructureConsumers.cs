@@ -63,6 +63,7 @@ namespace SashaRX.UnityMeshLab
             public bool inherited;
             public Material[] materials;
             public Action<Renderer> rendererSettings;
+            public bool rendererEnabled = true;
             /// <summary>Gives a collider the MeshCollider's settings, read at the scan: the import may take its object away.</summary>
             public Action<MeshCollider> settings;
         }
@@ -101,7 +102,8 @@ namespace SashaRX.UnityMeshLab
         readonly string fbxPath;
         readonly List<Split> splits;
         readonly Dictionary<string, Role> roles = new Dictionary<string, Role>(StringComparer.Ordinal);
-        readonly Dictionary<string, int> splitOf = new Dictionary<string, int>(StringComparer.Ordinal);
+        // A split mesh → the splits of it, one per node taken apart (nodes sharing a mesh).
+        readonly Dictionary<string, List<int>> splitsOf = new Dictionary<string, List<int>>(StringComparer.Ordinal);
         // A merged-away mesh → the kept mesh that takes its faces in, and where the kept node puts
         // the merged-away node in the model (its matrix in the kept node's space; null when the
         // model does not tell).
@@ -139,10 +141,14 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < splits.Count; i++)
             {
                 foreach (var (name, _) in splits[i].parts) roles[name] = Role.Kept;
-                if (Stays(splits[i].sourceMesh, new[] { splits[i].sourceNode }))
-                    onlyNodes[splits[i].sourceMesh] = new HashSet<string>(StringComparer.Ordinal) { splits[i].sourceNode };
                 roles[splits[i].sourceMesh] = Role.SplitSource;
-                splitOf[splits[i].sourceMesh] = i;
+                if (!splitsOf.TryGetValue(splits[i].sourceMesh, out var of)) splitsOf[splits[i].sourceMesh] = of = new List<int>();
+                of.Add(i);
+            }
+            foreach (var (mesh, of) in splitsOf)
+            {
+                var leaving = of.Select(i => splits[i].sourceNode).ToList();
+                if (Stays(mesh, leaving)) onlyNodes[mesh] = new HashSet<string>(leaving, StringComparer.Ordinal);
             }
         }
 
@@ -192,7 +198,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (role == Role.Absorbed && !TakenIn(filter, shownKept))
                     refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows '{keptOf[filter.sharedMesh.name]}', the node that takes its faces in, where the model has it");
-                root.uses.Add(new Use { path = PathOf(transform, filter), role = role, split = SplitOf(filter.sharedMesh, role), mesh = filter.sharedMesh.name });
+                root.uses.Add(new Use { path = PathOf(transform, filter), role = role, split = SplitOf(filter, filter.sharedMesh, role), mesh = filter.sharedMesh.name });
             }
             foreach (var collider in gameObject.GetComponentsInChildren<MeshCollider>(true))
                 ScanCollider(root, transform, collider, Where);
@@ -208,8 +214,8 @@ namespace SashaRX.UnityMeshLab
             if (!filter.TryGetComponent<MeshRenderer>(out var renderer) || !Overridden(renderer)) return;
             root.uses.Add(new Use
             {
-                path = PathOf(transform, filter), role = Role.SplitSource, split = SplitOf(filter.sharedMesh, Role.SplitSource), mesh = filter.sharedMesh.name,
-                inherited = true, materials = renderer.sharedMaterials, rendererSettings = RendererSettings.Capture(renderer),
+                path = PathOf(transform, filter), role = Role.SplitSource, split = SplitOf(filter, filter.sharedMesh, Role.SplitSource), mesh = filter.sharedMesh.name,
+                inherited = true, materials = renderer.sharedMaterials, rendererSettings = RendererSettings.Capture(renderer), rendererEnabled = renderer.enabled,
             });
         }
 
@@ -233,7 +239,7 @@ namespace SashaRX.UnityMeshLab
             int index = Array.IndexOf(collider.GetComponents<MeshCollider>(), collider);
             root.uses.Add(new Use
             {
-                path = PathOf(transform, collider), role = role, split = SplitOf(collider.sharedMesh, role), collider = index, mesh = collider.sharedMesh.name,
+                path = PathOf(transform, collider), role = role, split = SplitOf(collider, collider.sharedMesh, role), collider = index, mesh = collider.sharedMesh.name,
                 settings = SettingsOf(collider),
             });
         }
@@ -268,10 +274,20 @@ namespace SashaRX.UnityMeshLab
 
         static string PathOf(Transform root, Component component) => CollisionHierarchyAnalyzer.RelativePath(root, component.transform);
 
-        int SplitOf(Mesh mesh, Role role) => role == Role.SplitSource ? splitOf[mesh.name] : -1;
+        // The split a component's mesh is part of: the one of its node's name, else the first of the mesh.
+        int SplitOf(Component component, Mesh mesh, Role role)
+        {
+            if (role != Role.SplitSource) return -1;
+            var of = splitsOf[mesh.name];
+            int named = of.FindIndex(i => splits[i].sourceNode == component.name);
+            return named >= 0 ? of[named] : of[0];
+        }
 
         int SplitOf(Renderer renderer)
-            => RoleOf(renderer) == Role.SplitSource ? splitOf[renderer.GetComponent<MeshFilter>().sharedMesh.name] : -1;
+        {
+            var filter = renderer.GetComponent<MeshFilter>();
+            return filter != null ? SplitOf(filter, filter.sharedMesh, RoleOf(renderer)) : -1;
+        }
 
         // The component shows the mesh because its prefab does (the model itself for an instance of
         // it): that prefab is updated by the import or by this pass, and the component follows it.
@@ -364,7 +380,12 @@ namespace SashaRX.UnityMeshLab
                 var part = NewPart(node, name, flags, undo);
                 part.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var renderer = part.AddComponent<MeshRenderer>();
-                if (source != null) RendererSettings.Copy(source, renderer, includeMaterials: false);
+                if (source != null)
+                {
+                    RendererSettings.Copy(source, renderer, includeMaterials: false);
+                    // A hidden object stays hidden.
+                    renderer.enabled = source.enabled;
+                }
                 renderer.sharedMaterial = submesh < materials.Length && materials[submesh] != null ? materials[submesh] : ModelMaterial(model, name);
                 created.Add(renderer);
             }
@@ -384,6 +405,7 @@ namespace SashaRX.UnityMeshLab
                 if (part < 0) continue;
                 if (undo) Undo.RecordObject(renderer, UndoLabel);
                 use.rendererSettings(renderer);
+                renderer.enabled = use.rendererEnabled;
                 int submesh = split.parts[part].submesh;
                 if (submesh < use.materials.Length && use.materials[submesh] != null) renderer.sharedMaterial = use.materials[submesh];
                 if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);

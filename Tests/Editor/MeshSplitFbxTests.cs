@@ -395,6 +395,32 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AHiddenCopyOfTheSplitNodeStaysHidden()
+        {
+            var (path, instance) = Model();
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+            Renderer(go, "Crate").enabled = false;
+            string copy = folder + "/Hidden.prefab";
+            PrefabUtility.SaveAsPrefabAsset(go, copy);
+            UnityEngine.Object.DestroyImmediate(go);
+            var group = instance.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.1f, instance.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(group);
+            ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
+            SplitCrate(ctx);
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            InPrefab(copy, root =>
+            {
+                foreach (var name in new[] { "Crate_Wood", "Crate_Metal" })
+                    Assert.IsFalse(Renderer(root, name).enabled, $"{name} is hidden as the object it replaced was");
+            });
+        }
+
+        [Test]
         public void ASaveWithoutEveryPartOfASplitIsRefused()
         {
             var (path, instance) = Model();
