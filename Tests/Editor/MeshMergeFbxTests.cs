@@ -437,6 +437,23 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AKeptObjectDrawnOtherwiseThanTheMergedAwayOneTakesNothingIn([Values("layer", "shadows")] string change)
+        {
+            var (path, _, _) = Scene(false);
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+            var bolt = go.transform.Find("Bolt");
+            if (change == "layer") bolt.gameObject.layer = 2;
+            else bolt.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            PrefabUtility.SaveAsPrefabAsset(go, folder + "/Drawn.prefab");
+            UnityEngine.Object.DestroyImmediate(go);
+
+            var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[] { (Node("Bolt"), Node("Crate")) });
+
+            Assert.That(consumers.Refusals, Has.Some.Contains("'Bolt' in '" + folder + "/Drawn.prefab'"), "one renderer cannot keep both " + change);
+        }
+
+        [Test]
         public void AKeptObjectShownOtherwiseThanTheMergedAwayOneTakesNothingIn([Values("Crate", "Bolt")] string hidden)
         {
             // Crate hidden: Bolt's faces would be hidden with it. Bolt switched off: its faces would show.

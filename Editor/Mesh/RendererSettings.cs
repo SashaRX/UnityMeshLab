@@ -35,6 +35,24 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// Whether two renderers draw alike: the same layer and static flags on their objects and the
+        /// same shadow, probe, motion vector, occlusion, rendering layer, priority and GI settings.
+        /// Each renderer's own place in the lightmaps and its probe anchor are not compared.
+        /// </summary>
+        internal static bool DrawAlike(Renderer a, Renderer b)
+        {
+            if (a.gameObject.layer != b.gameObject.layer
+                || UnityEditor.GameObjectUtility.GetStaticEditorFlags(a.gameObject) != UnityEditor.GameObjectUtility.GetStaticEditorFlags(b.gameObject))
+                return false;
+            if (a.shadowCastingMode != b.shadowCastingMode || a.receiveShadows != b.receiveShadows
+                || a.lightProbeUsage != b.lightProbeUsage || a.reflectionProbeUsage != b.reflectionProbeUsage
+                || a.motionVectorGenerationMode != b.motionVectorGenerationMode || a.allowOcclusionWhenDynamic != b.allowOcclusionWhenDynamic
+                || a.renderingLayerMask != b.renderingLayerMask || a.rendererPriority != b.rendererPriority)
+                return false;
+            return !(a is MeshRenderer ma && b is MeshRenderer mb) || (ma.receiveGI == mb.receiveGI && ma.stitchLightmapSeams == mb.stitchLightmapSeams);
+        }
+
+        /// <summary>
         /// The settings <see cref="Copy"/> carries (materials aside), read from <paramref name="src"/>
         /// now: the returned action gives them to a renderer later, after <paramref name="src"/> may be gone.
         /// </summary>

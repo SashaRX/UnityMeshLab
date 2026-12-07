@@ -252,7 +252,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 }
                 if (role == Role.Absorbed && !TakenIn(filter, shownKept))
-                    refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows {KeptNames(filter)}, the node that takes its faces in, where the model has it, shown and with its materials");
+                    refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows {KeptNames(filter)}, the node that takes its faces in, where the model has it, shown, drawn alike and with its materials");
                 root.uses.Add(new Use { path = PathOf(transform, filter), role = role, split = SplitOf(filter, filter.sharedMesh, role), mesh = filter.sharedMesh.name });
             }
             foreach (var collider in gameObject.GetComponentsInChildren<MeshCollider>(true))
@@ -381,11 +381,12 @@ namespace SashaRX.UnityMeshLab
 
         // The kept object renders the faces it takes in as the absorbed object did: with a material
         // the absorbed object gave them (every one of its renderer's is among the kept one's), and
-        // shown exactly where the absorbed object was: neither hides its faces nor reveals hidden ones.
+        // shown exactly where the absorbed object was (neither hides its faces nor reveals hidden ones),
+        // drawn alike (layer, static flags, shadows, probes...: one renderer cannot keep two of them).
         static bool SameLook(MeshFilter absorbed, MeshFilter kept)
         {
             if (!absorbed.TryGetComponent<MeshRenderer>(out var from) || !kept.TryGetComponent<MeshRenderer>(out var to)) return true;
-            if (Shown(from) != Shown(to)) return false;
+            if (Shown(from) != Shown(to) || !RendererSettings.DrawAlike(from, to)) return false;
             var keptMaterials = to.sharedMaterials;
             return from.sharedMaterials.All(m => Array.IndexOf(keptMaterials, m) >= 0);
         }
