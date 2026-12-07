@@ -322,6 +322,18 @@ namespace SashaRX.UnityMeshLab
             Finish(UiJobOutcome.Cancelled, null);
         }
 
+        /// <summary>
+        /// The worker of a run that is no job (a tab's own, advanced from the editor update) left as a job's worker
+        /// is: the run is over without it, script reloads wait for it, and <paramref name="cancellation"/>, the
+        /// source of the token it reads, is disposed once it has ended.
+        /// </summary>
+        internal static void LeaveBehind(string title, string phase, Task task, CancellationTokenSource cancellation)
+        {
+            UvtLog.Warn("[" + title + "] \"" + phase + "\" had not stopped when its run was ended. It ends on its own, nothing of it is used, "
+                + "and scripts reload once it has ended.");
+            Keep(new LateWorker { title = title, phase = phase, task = task, cancellation = cancellation });
+        }
+
         static void Keep(LateWorker left)
         {
             EditorApplication.LockReloadAssemblies();

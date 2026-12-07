@@ -170,30 +170,12 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.LabelField("Cleanup", EditorStyles.boldLabel);
             EditorGUILayout.Space(4);
 
-            if (ctx.LodGroup == null)
+            if (!HasModel)
             {
-                EditorGUILayout.HelpBox(
-                    "Select a GameObject with LODGroup, or add one below.",
-                    MessageType.Info);
-
-                // Offer to add LODGroup to selected GameObject
-                var selected = Selection.activeGameObject;
-                if (selected != null && selected.GetComponent<LODGroup>() == null)
-                {
-                    var bgc = GUI.backgroundColor;
-                    GUI.backgroundColor = new Color(.6f, .75f, .9f);
-                    if (GUILayout.Button($"Add LODGroup to \"{selected.name}\"", GUILayout.Height(24)))
-                    {
-                        // Every renderer below the root becomes LOD0.
-                        var lodGroup = LodHierarchy.CreateFromRenderers(selected, 0.5f, requireRenderers: false, out int rendererCount);
-                        ctx.Refresh(lodGroup);
-                        requestRepaint?.Invoke();
-                        UvtLog.Info($"Added LODGroup to {selected.name} with {rendererCount} renderer(s)");
-                    }
-                    GUI.backgroundColor = bgc;
-                }
+                DrawNoModel(Selection.activeGameObject);
                 return;
             }
+            if (ctx.LodGroup == null) DrawWithoutLodGroup();
 
             DrawHierarchyGroup();
             DrawMaterialsGroup();
@@ -802,13 +784,14 @@ namespace SashaRX.UnityMeshLab
         void ScanColliders()
         {
             colliderIssues = new List<ColliderIssue>();
-            if (ctx.LodGroup == null) return;
+            var root = ModelRoot;
+            if (root == null) return;
 
             // Track meshes already checked (avoid duplicates)
             var checkedMeshes = new HashSet<int>();
 
             // 1. Scan scene children with _COL in name
-            var colObjects = MeshHygieneUtility.FindCollisionObjects(ctx.LodGroup.transform);
+            var colObjects = MeshHygieneUtility.FindCollisionObjects(root);
             foreach (var go in colObjects)
             {
                 var mf = go.GetComponent<MeshFilter>();
@@ -1100,13 +1083,14 @@ namespace SashaRX.UnityMeshLab
         void ScanScene()
         {
             sceneIssues = new List<SceneIssue>();
-            if (ctx.LodGroup == null) return;
-
-            var root = ctx.LodGroup.transform;
+            var root = ModelRoot;
+            if (root == null) return;
+            // Without a LODGroup there are no LODs to check: the collider and the names are.
+            bool lodGroup = ctx.LodGroup != null;
 
             // Build set of GameObjects referenced by LODGroup
             var referenced = new HashSet<GameObject>();
-            var lods = ctx.LodGroup.GetLODs();
+            var lods = lodGroup ? ctx.LodGroup.GetLODs() : Array.Empty<LOD>();
             foreach (var lod in lods)
             {
                 if (lod.renderers == null) continue;
@@ -1134,7 +1118,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             // Check for orphaned LOD objects
-            for (int i = 0; i < root.childCount; i++)
+            for (int i = 0; lodGroup && i < root.childCount; i++)
             {
                 var child = root.GetChild(i);
                 if (colSet.Contains(child.gameObject)) continue;
@@ -1163,7 +1147,7 @@ namespace SashaRX.UnityMeshLab
 
             // Check if LODGroup can be rebuilt from hierarchy naming
             var lodChildren = new Dictionary<int, List<Renderer>>();
-            for (int i = 0; i < root.childCount; i++)
+            for (int i = 0; lodGroup && i < root.childCount; i++)
             {
                 var child = root.GetChild(i);
                 if (colSet.Contains(child.gameObject)) continue;
@@ -1240,7 +1224,7 @@ namespace SashaRX.UnityMeshLab
             bool rootHasRenderableMesh =
                 (rootMf != null && rootMf.sharedMesh != null) ||
                 (rootSmr != null && rootSmr.sharedMesh != null);
-            if (rootHasRenderableMesh && !LodHierarchy.RootRendererIsLod0(root.gameObject, lods))
+            if (lodGroup && rootHasRenderableMesh && !LodHierarchy.RootRendererIsLod0(root.gameObject, lods))
             {
                 sceneIssues.Add(new SceneIssue
                 {
@@ -1263,7 +1247,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             // Check if root name has _LOD/_COL/_Collider suffix (should be clean base name)
-            if (MeshHygieneUtility.HasLodOrColSuffix(root.name))
+            if (lodGroup && MeshHygieneUtility.HasLodOrColSuffix(root.name))
             {
                 sceneIssues.Add(new SceneIssue
                 {
@@ -1314,7 +1298,7 @@ namespace SashaRX.UnityMeshLab
 
             if (needsRefresh)
             {
-                ctx.Refresh(ctx.LodGroup);
+                ctx.RefreshShown();
                 requestRepaint?.Invoke();
             }
         }
@@ -1472,7 +1456,7 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.Space(6);
             EditorGUILayout.LabelField("Recalculate / Optimize", EditorStyles.boldLabel);
             EditorGUILayout.LabelField(
-                "Standalone operations on current LODGroup meshes.",
+                "Standalone operations on the meshes shown (a LODGroup or a model without one).",
                 EditorStyles.miniLabel);
 
             var bgc = GUI.backgroundColor;
@@ -1847,7 +1831,7 @@ namespace SashaRX.UnityMeshLab
 
         void FixMeshRecalculate(RecalcKind kind)
         {
-            if (ctx.LodGroup == null || ctx.MeshEntries == null) return;
+            if (!HasModel || ctx.MeshEntries == null) return;
 
             string label = kind switch
             {
@@ -1880,7 +1864,7 @@ namespace SashaRX.UnityMeshLab
 
         void FixMeshOptimize()
         {
-            if (ctx.LodGroup == null || ctx.MeshEntries == null) return;
+            if (!HasModel || ctx.MeshEntries == null) return;
 
             using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Optimize Mesh");
             int touched = 0, fromFbx = 0;
@@ -1983,9 +1967,9 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.Space(6);
             EditorGUILayout.LabelField("Split / Merge", EditorStyles.boldLabel);
 
-            if (ctx.LodGroup == null)
+            if (!HasModel)
             {
-                EditorGUILayout.HelpBox("Select a LODGroup first.", MessageType.Info);
+                UiStatus.Message(UiState.NotRun, "Select a model or a mesh first.");
                 return;
             }
 
@@ -2253,7 +2237,7 @@ namespace SashaRX.UnityMeshLab
         void ScanImportSettings()
         {
             importIssues = new List<MeshHygieneUtility.ImportSettingsIssue>();
-            if (ctx.LodGroup == null || ctx.MeshEntries == null) return;
+            if (!HasModel || ctx.MeshEntries == null) return;
 
             var fbxPaths = new HashSet<string>();
             foreach (var e in ctx.MeshEntries)
@@ -2296,7 +2280,7 @@ namespace SashaRX.UnityMeshLab
 
             UvtLog.Info($"Import Settings: fixed {paths.Count} FBX file(s).");
             importIssues = null;
-            if (ctx.LodGroup != null) ctx.Refresh(ctx.LodGroup);
+            ctx.RefreshShown();
             requestRepaint?.Invoke();
         }
 
