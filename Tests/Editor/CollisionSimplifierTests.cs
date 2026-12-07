@@ -130,6 +130,28 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheEarlierPublicEntryPointStillWorks()
+        {
+            // Code outside the package may call BuildSimplified(Mesh, ratio, error); it is kept, obsolete.
+            var method = typeof(CollisionMeshBuilder).GetMethod("BuildSimplified",
+                new[] { typeof(Mesh), typeof(float), typeof(float) });
+            Assert.IsNotNull(method);
+            Assert.IsTrue(method.IsPublic);
+            CollisionTestShapes.GridBox(new Vector3(2, 1, 1), 6, out var positions, out var indices);
+            var mesh = new Mesh();
+            mesh.SetVertices(positions);
+            mesh.SetTriangles(indices, 0);
+            try
+            {
+                var result = (CollisionMeshBuilder.SimplifiedResult)method.Invoke(null, new object[] { mesh, 0f, .005f });
+                Assert.IsTrue(result.ok, result.error);
+                Assert.AreEqual(12, result.resultTriCount);
+                Object.DestroyImmediate(result.mesh);
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
         public void SameInputGivesTheSameMesh()
         {
             CollisionTestShapes.Barrier(2, out var positions, out var indices);
