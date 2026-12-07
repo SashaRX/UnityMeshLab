@@ -14,8 +14,8 @@ namespace SashaRX.UnityMeshLab
     {
         /// <summary>
         /// The largest distance from a point of one surface to the other, both ways, with
-        /// <paramref name="samples"/> points spread over each surface by area (and every
-        /// vertex and edge midpoint).
+        /// <paramref name="samples"/> points spread over each surface by area, and every
+        /// triangle's vertices, edge midpoints and centre.
         /// </summary>
         internal static float Hausdorff(Vector3[] sourcePositions, int[] source, Vector3[] levelPositions, int[] level, int samples = 20000)
         {
@@ -42,8 +42,12 @@ namespace SashaRX.UnityMeshLab
                         float distance = Mathf.Sqrt(tree.FindNearest(point).distSq);
                         if (distance > worst) worst = distance;
                     }
+                // However small the triangle, its edges' midpoints and its centre are measured.
+                worst = Mathf.Max(worst, Nearest((a + b) * .5f), Nearest((b + c) * .5f), Nearest((c + a) * .5f), Nearest((a + b + c) / 3));
             }
             return worst;
+
+            float Nearest(Vector3 point) => Mathf.Sqrt(tree.FindNearest(point).distSq);
         }
 
         static float Area(Vector3 a, Vector3 b, Vector3 c) => Vector3.Cross(b - a, c - a).magnitude * .5f;
