@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -144,11 +145,81 @@ namespace SashaRX.UnityMeshLab.Tests
                 yield return Await(repeated); Assert.IsTrue(repeated.Result, tool.pipeline.Status);
                 Assert.IsTrue(tool.CanApplyPreview);
                 tool.OnDeactivate();
-                Assert.IsFalse(tool.CanApplyPreview);
+                Assert.IsTrue(tool.CanApplyPreview, "A result stays while the tab is left: the work goes on behind another tab.");
+                tool.OnWindowClosing();
+                Assert.IsFalse(tool.CanApplyPreview, "Closing the window lets the result go.");
             }
             finally
             {
                 tool.OnDeactivate();
+                tool.OnWindowClosing();
+                if (previous == null) EditorPrefs.DeleteKey(preference); else EditorPrefs.SetString(preference, previous);
+            }
+        }
+
+        // SashaRX's rule: leaving a tab never stops its work; the hub's strip shows it and its Cancel stops it.
+        [UnityTest]
+        public IEnumerator ARunGoesOnBehindAnotherTabAndTheStripCancelsIt()
+        {
+            const string preference = "MeshLab.FoliageNormals.Settings";
+            string previous = EditorPrefs.HasKey(preference) ? EditorPrefs.GetString(preference) : null;
+            using var fixture = new FoliageNormalTransferTests.Fixture();
+            var tool = new FoliageNormalsTool();
+            IUvToolOwnWork work = tool;
+            try
+            {
+                tool.settings = FoliageSurfaceSamplerTests.Settings();
+                tool.settings.normalSource = FoliageNormalSource.Sphere;
+                tool.settings.recalculateTangents = false;
+                tool.SetRoot(fixture.root);
+                tool.OnActivate(null, null);
+                var task = tool.Run(FoliageNormalsPipeline.Stage.Transfer);
+                Assert.IsTrue(work.OwnWorkInFlight);
+                Assert.IsTrue(tool.Working, "The hub shows the run on the tab's button.");
+                tool.OnDeactivate();
+                Assert.IsTrue(tool.pipeline.IsRunning, "Leaving the tab does not cancel the run.");
+                yield return Await(task);
+                Assert.IsTrue(tool.pipeline.Has(FoliageNormalsPipeline.Stage.Transfer), tool.pipeline.Status);
+                Assert.IsFalse(work.OwnWorkInFlight);
+
+                tool.OnActivate(null, null);
+                Assert.IsTrue(tool.pipeline.Has(FoliageNormalsPipeline.Stage.Transfer), "A result made behind another tab is there on return.");
+                tool.pipeline.ClearFrom(FoliageNormalsPipeline.Stage.Capture);
+                var cancelled = tool.Run(FoliageNormalsPipeline.Stage.Transfer);
+                work.StopOwnWork();
+                Assert.IsTrue(work.OwnWorkStopping);
+                yield return Await(cancelled);
+                Assert.IsFalse(tool.pipeline.Has(FoliageNormalsPipeline.Stage.Transfer), "Cancel from the strip stops the run.");
+                Assert.IsFalse(work.OwnWorkStopping);
+            }
+            finally
+            {
+                tool.OnDeactivate();
+                tool.OnWindowClosing();
+                if (previous == null) EditorPrefs.DeleteKey(preference); else EditorPrefs.SetString(preference, previous);
+            }
+        }
+
+        [Test]
+        public void AStageRowCountsOnlyTheStagesOfItsSource()
+        {
+            const string preference = "MeshLab.FoliageNormals.Settings";
+            string previous = EditorPrefs.HasKey(preference) ? EditorPrefs.GetString(preference) : null;
+            var tool = new FoliageNormalsTool();
+            try
+            {
+                tool.settings.normalSource = FoliageNormalSource.VoxelEnvelope;
+                Assert.AreEqual(6, tool.Stages().Count());
+                Assert.AreEqual(6, tool.StageRow(FoliageNormalsPipeline.Stage.Transfer, null).Number);
+                Assert.AreEqual(UiState.NotRun, tool.StageRow(FoliageNormalsPipeline.Stage.Scatter, null).State);
+                tool.settings.normalSource = FoliageNormalSource.Sphere;
+                Assert.AreEqual(3, tool.Stages().Count(), "A shape needs no Scatter, Smooth or Remesh.");
+                Assert.AreEqual(2, tool.StageRow(FoliageNormalsPipeline.Stage.Envelope, null).Number);
+                Assert.AreEqual(3, tool.StageRow(FoliageNormalsPipeline.Stage.Transfer, null).Number);
+            }
+            finally
+            {
+                tool.OnWindowClosing();
                 if (previous == null) EditorPrefs.DeleteKey(preference); else EditorPrefs.SetString(preference, previous);
             }
         }

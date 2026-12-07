@@ -260,7 +260,12 @@ namespace Autodesk.Fbx
         public FbxPropertyEInheritType Set(FbxTransform.EInheritType value) => this;
     }
     public class FbxEuler { public enum EOrder { eOrderXYZ, eOrderXZY, eOrderYZX, eOrderYXZ, eOrderZXY, eOrderZYX, eOrderSphericXYZ } }
-    public class FbxAMatrix { public double Get(int row, int column) => 0; }
+    public class FbxAMatrix {
+        public FbxAMatrix() { }
+        public FbxAMatrix(FbxVector4 t, FbxVector4 r, FbxVector4 s) { }
+        public double Get(int row, int column) => 0;
+        public FbxVector4 MultT(FbxVector4 v) => v;
+    }
     public class FbxSurfaceMaterial : FbxObject {
         public static string sDiffuse => "DiffuseColor";
         public static string sShininess => "ShininessExponent";

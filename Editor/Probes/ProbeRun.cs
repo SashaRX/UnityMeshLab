@@ -346,7 +346,7 @@ namespace SashaRX.UnityMeshLab
         // The seconds since Cancel was asked (0 before it), and whether the run waits for its worker part: one that has not
         // stopped long after a cancel is not waited for any more (Leave).
         public double SinceCancel => _sinceCancel.Elapsed.TotalSeconds;
-        public bool Waiting => !Finished && _work != null && !_work.IsCompleted;
+        public bool Waiting => !Finished && InFlight(out _);
 
         // The run is over without its worker part, which did not stop: cancelled. The worker still running is handed out with
         // the source of the token it reads, for whoever keeps them until it has ended (script reloads have to wait for it);
@@ -357,18 +357,20 @@ namespace SashaRX.UnityMeshLab
             cancellation = null;
             if (_disposed)
                 return false;
-            bool waiting = Waiting;
+            // The workers in flight, taken before the cancel lets them end: the task handed out is never null.
+            Task running = null;
+            bool inFlight = !Finished && InFlight(out running);
             _disposed = true;
             _cancel.Cancel();
             if (!Finished)
                 Cancelled = true;
             Finish();
-            if (!waiting)
+            if (!inFlight)
             {
                 _cancel.Dispose();
                 return false;
             }
-            work = _work;
+            work = running;
             cancellation = _cancel;
             return true;
         }
@@ -946,6 +948,82 @@ namespace SashaRX.UnityMeshLab
             };
         }
 
+        // A room read here and its worker part started, ahead of the room in hand: rooms are independent until they are put
+        // together, so the next room's worker runs while this one's main-thread steps (the tetrahedra) go on, and each room's
+        // answer is the one it gets alone. A failure while reading it is the room's own, thrown when its turn comes.
+        private sealed class Ahead<T>
+        {
+            public Captured Scene;
+            public Task<T> Work;
+            public System.Runtime.ExceptionServices.ExceptionDispatchInfo Failure;
+
+            public Captured Take()
+            {
+                Failure?.Throw();
+                return Scene;
+            }
+        }
+
+        private Ahead<T> Start<T>(IReadOnlyList<string> names, Func<Captured, T> work)
+        {
+            var ahead = new Ahead<T>();
+            try
+            {
+                var scene = Capture(names);
+                ahead.Scene = scene;
+                ahead.Work = Task.Run(() => work(scene), _cancel.Token);
+                _started.RemoveAll(task => task.IsCompleted);
+                _started.Add(ahead.Work);
+            }
+            catch (Exception exception)
+            {
+                ahead.Failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception);
+            }
+            return ahead;
+        }
+
+        // Every worker a room-by-room run started, the next room's included, registered the moment it starts: Waiting, Leave
+        // and Drain see each until it has ended, whatever the run was doing when Cancel or a closed window came.
+        private readonly List<Task> _started = new List<Task>();
+
+        // Whether worker parts have not ended yet: _work and the registered ones, handed out as one task. Their failures are
+        // read where each room's turn comes; the combined task's own is observed here.
+        private bool InFlight(out Task inFlight)
+        {
+            var running = _started.Where(task => !task.IsCompleted).ToList();
+            if (_work != null && !_work.IsCompleted && !running.Contains(_work))
+                running.Add(_work);
+            if (running.Count == 0)
+                inFlight = Task.CompletedTask;
+            else if (running.Count == 1)
+                inFlight = running[0];
+            else
+                inFlight = Task.WhenAll(running).ContinueWith(all => _ = all.Exception, CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return running.Count > 0;
+        }
+
+        // Off: each room is read when its turn comes, nothing ahead (tests compare the two; the answers are the same).
+        internal static bool ReadAhead { get; set; } = true;
+
+        // The room in hand: only its worker names the stage.
+        private volatile int _turn;
+
+        private void StageOf(int turn, string stage)
+        {
+            if (turn == _turn)
+                _stage = stage;
+        }
+
+        // A run stopped with a room's worker still going (the next room's, started ahead): it reads the cancelled token; the
+        // run ends once every one has, as it did when only the room in hand had a worker.
+        private IEnumerable<string> Drain()
+        {
+            while (InFlight(out _))
+                yield return null;
+            _started.Clear();
+        }
+
         // The zones on one voxel grid: stages 1 to 4 on a worker, stage 5 here in short steps.
         private sealed class ZoneRun
         {
@@ -973,27 +1051,52 @@ namespace SashaRX.UnityMeshLab
         private IEnumerable<string> Calculate(IReadOnlyList<string> names, ZoneRun run)
         {
             yield return "reading the scene's geometry";
-            var scene = Capture(names);
-            var sources = scene.Snapshot.Sources;
+            foreach (string step in Calculate(StartZone(names, 0), run))
+                yield return step;
+        }
+
+        // Stages 1 to 4 of a calculation: the scene read here, the space and the candidates started on a worker. The stage
+        // names reach the GUI only while the calculation is the one in hand (`turn` is _turn then).
+        private Ahead<ZoneWork> StartZone(IReadOnlyList<string> names, int turn)
+        {
             var token = _cancel.Token;
             var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing, GlassIsolates = _settings.GlassIsolates };
             var space = _settings.Space;
-            var work = Task.Run(() =>
+            return Start(names, scene =>
             {
-                _stage = TrianglesStage;
+                var sources = scene.Snapshot.Sources;
+                StageOf(turn, TrianglesStage);
                 var triangles = scene.Snapshot.BuildTriangles(token);
                 var analysis = ProbeSpaceAnalysis.Run(triangles, sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token,
-                    done => _stage = $"space: {done} done");
-                _stage = "candidates: corners, openings, furniture";
+                    done => StageOf(turn, $"space: {done} done"));
+                StageOf(turn, "candidates: corners, openings, furniture");
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 var found = ProbeCandidateGenerator.Run(analysis, triangles, sources, candidateSettings, token, out var index);
                 analysis.Timings["Candidates"] = watch.Elapsed.TotalSeconds;
-                return (analysis, found, index);
-            }, token);
+                return new ZoneWork { Analysis = analysis, Candidates = found, Geometry = index };
+            });
+        }
+
+        private sealed class ZoneWork
+        {
+            public ProbeSpaceAnalysis Analysis;
+            public List<ProbeCandidate> Candidates;
+            public ProbeGeometryIndex Geometry;
+        }
+
+        // A calculation started by StartZone, finished here.
+        private IEnumerable<string> Calculate(Ahead<ZoneWork> started, ZoneRun run)
+        {
+            var scene = started.Take();
+            var sources = scene.Snapshot.Sources;
+            var token = _cancel.Token;
+            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing, GlassIsolates = _settings.GlassIsolates };
+            var work = started.Work;
             _work = work;
             while (!work.IsCompleted)
                 yield return null;
-            var (spaceAnalysis, candidates, geometry) = work.GetAwaiter().GetResult();
+            var done = work.GetAwaiter().GetResult();
+            var (spaceAnalysis, candidates, geometry) = (done.Analysis, done.Candidates, done.Geometry);
 
             // Stage 5 on the main thread (the tetrahedra are an editor call), the editor getting control back between its steps.
             var watchLayout = System.Diagnostics.Stopwatch.StartNew();
@@ -1055,13 +1158,27 @@ namespace SashaRX.UnityMeshLab
                 var rooms = new List<ProbeRoomRun>();
                 ZoneRun last = null;
                 bool stopped = false;
+                Ahead<ZoneWork> next = null;
                 for (int i = 0; i < _zones.Length && !stopped; i++)
                 {
                     Room = $"room {i + 1} of {_zones.Length} ({_zones[i]})";
                     SetPass(0, i, _zones.Length);
+                    _turn = i + 1;
+                    if (next == null)
+                    {
+                        yield return "reading the room's geometry";
+                        next = StartZone(new[] { _zones[i] }, i + 1);
+                    }
+                    var current = next;
+                    next = null;
+                    if (i + 1 < _zones.Length && ReadAhead)
+                    {
+                        yield return "reading the next room's geometry";
+                        next = StartZone(new[] { _zones[i + 1] }, i + 2);
+                    }
                     var run = new ZoneRun();
                     Exception failure = null;
-                    foreach (string step in Guarded(Calculate(new[] { _zones[i] }, run), exception => failure = exception))
+                    foreach (string step in Guarded(Calculate(current, run), exception => failure = exception))
                         yield return step;
                     if (failure is OperationCanceledException)
                         stopped = true;
@@ -1084,6 +1201,10 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
 
+                foreach (string step in Drain())
+                    yield return step;
+                _turn = 0;
+
                 // Pass 1 put together: probes merged, reference matches summed (each room against its own points).
                 var done = rooms.Where(room => room.Error == null).ToList();
                 var result = last != null ? last.ToResult(_scene.path, _zones) : new ProbeRunResult { ScenePath = _scene.path, Zones = _zones };
@@ -1100,6 +1221,10 @@ namespace SashaRX.UnityMeshLab
                     Exception failure = null;
                     foreach (string step in Guarded(RefineAndMeasure(done, refined), exception => failure = exception))
                         yield return step;
+                    // Stopped there with the next room's worker started: the run ends once it has.
+                    foreach (string step in Drain())
+                        yield return step;
+                    _turn = 0;
                     if (failure == null)
                         refined.Commit(done, result);
                     else
@@ -1145,27 +1270,48 @@ namespace SashaRX.UnityMeshLab
             var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing, GlassIsolates = _settings.GlassIsolates };
             var layoutSettings = _settings.Layout();
             var space = _settings.Space;
+            // A room's space and triangles do not depend on the probes the rooms before it changed: the next room's are
+            // worked out while this one is refined (Ahead).
+            Ahead<(ProbeSpaceAnalysis analysis, ProbeGeometryIndex geometry)> StartSpace(int room)
+            {
+                return Start(new[] { rooms[room].Zone }, scene =>
+                {
+                    var watch = ProbeTimings.Measure(ProbeTimings.Space);
+                    StageOf(room + 1, "the room's space");
+                    var triangles = scene.Snapshot.BuildTriangles(token);
+                    var analysis = ProbeSpaceAnalysis.Run(triangles, scene.Snapshot.Sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token);
+                    var answer = (analysis, new ProbeGeometryIndex(triangles, token));
+                    watch.Dispose();
+                    return answer;
+                });
+            }
+            Ahead<(ProbeSpaceAnalysis analysis, ProbeGeometryIndex geometry)> nextSpace = null;
             for (int i = 0; i < rooms.Count; i++)
             {
                 string zone = rooms[i].Zone;
                 Room = $"assembly: room {i + 1} of {rooms.Count} ({zone})";
                 SetPass(1, i, rooms.Count);
-                yield return "reading the room's geometry";
-                token.ThrowIfCancellationRequested();
-                var scene = Capture(new[] { zone });
-                var spaceWatch = ProbeTimings.Measure(ProbeTimings.Space);
-                var work = Task.Run(() =>
+                _turn = i + 1;
+                if (nextSpace == null)
                 {
-                    _stage = "the room's space";
-                    var triangles = scene.Snapshot.BuildTriangles(token);
-                    var analysis = ProbeSpaceAnalysis.Run(triangles, scene.Snapshot.Sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token);
-                    return (analysis, new ProbeGeometryIndex(triangles, token));
-                }, token);
+                    yield return "reading the room's geometry";
+                    token.ThrowIfCancellationRequested();
+                    nextSpace = StartSpace(i);
+                }
+                var started = nextSpace;
+                nextSpace = null;
+                if (i + 1 < rooms.Count && ReadAhead)
+                {
+                    yield return "reading the next room's geometry";
+                    token.ThrowIfCancellationRequested();
+                    nextSpace = StartSpace(i + 1);
+                }
+                var scene = started.Take();
+                var work = started.Work;
                 _work = work;
                 while (!work.IsCompleted)
                     yield return null;
                 var (roomSpace, geometry) = work.GetAwaiter().GetResult();
-                spaceWatch.Dispose();
                 var layout = new ProbeLayoutReport();
                 foreach (string step in ProbeAssembly.RefineRoom(zone, roomSpace, geometry, scene.Snapshot.Sources, refined.Candidates, candidateSettings, layoutSettings,
                              _tetrahedralize, layout))
@@ -1178,15 +1324,27 @@ namespace SashaRX.UnityMeshLab
 
             // The set is the same for every room now: its tetrahedra, their lookup and edges are made once.
             ProbeLayout.Prepared prepared = null;
+            Ahead<ProbeGeometryIndex> StartTriangles(int room) =>
+                Start(new[] { rooms[room].Zone }, scene => new ProbeGeometryIndex(scene.Snapshot.BuildTriangles(token), token));
+            Ahead<ProbeGeometryIndex> nextTriangles = null;
             for (int i = 0; i < rooms.Count; i++)
             {
                 string zone = rooms[i].Zone;
                 Room = $"final check: room {i + 1} of {rooms.Count} ({zone})";
                 SetPass(2, i, rooms.Count);
+                _turn = i + 1;
                 yield return "the room's triangles";
                 token.ThrowIfCancellationRequested();
-                var scene = Capture(new[] { zone });
-                var work = Task.Run(() => new ProbeGeometryIndex(scene.Snapshot.BuildTriangles(token), token), token);
+                var started = nextTriangles ?? StartTriangles(i);
+                nextTriangles = null;
+                if (i + 1 < rooms.Count && ReadAhead)
+                {
+                    yield return "the next room's triangles";
+                    token.ThrowIfCancellationRequested();
+                    nextTriangles = StartTriangles(i + 1);
+                }
+                var scene = started.Take();
+                var work = started.Work;
                 _work = work;
                 while (!work.IsCompleted)
                     yield return null;

@@ -207,6 +207,8 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The bar along a step's lower edge under the wash.</summary>
         internal const float StepProgressHeight = 3f;
+        /// <summary>A pipeline stage's header (UiStageRow): its icon, switch and fold on one line.</summary>
+        internal const float StageHeaderHeight = 20f;
 
         internal static Color TabProgressGlint => Color.Lerp(PrimaryColor, Color.white, .65f);
 

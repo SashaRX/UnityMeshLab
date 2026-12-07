@@ -89,9 +89,7 @@ namespace SashaRX.UnityMeshLab
             internal static void Sees(Tree* tree, int depth, VisibilityRayAcceleration.Query* query, int* sorted, int* recent,
                 int recentLength, Result* result)
             {
-                bool native = true;
-                Managed(ref native);
-                result->native = (byte)(native ? 1 : 0);
+                result->native = BurstBvh.Native();
                 result->eye = -1;
                 int* stack = stackalloc int[depth + 2];
                 int end = query->start + query->count;
@@ -108,9 +106,6 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
             }
-
-            [BurstDiscard]
-            static void Managed(ref bool native) { native = false; }
 
             // TriangleBvh.Occluded with recent blockers.
             static bool Occluded(Tree* tree, Vector3 origin, Vector3 direction, float maxT, int* recent, int recentLength, int* stack,
@@ -167,18 +162,7 @@ namespace SashaRX.UnityMeshLab
                             if (Crosses(tree, in frame, origin, tree->order[i], maxT)) return tree->order[i];
                         continue;
                     }
-                    var l = tree->nodes[node.left];
-                    var r = tree->nodes[node.right];
-                    bool hitL = TriangleBvh.RayEntersAabb(origin, dir, l.bMin, l.bMax, maxT, out float tL);
-                    bool hitR = TriangleBvh.RayEntersAabb(origin, dir, r.bMin, r.bMax, maxT, out float tR);
-                    if (hitL && hitR)
-                    {
-                        bool leftFirst = tL <= tR;
-                        stack[top++] = leftFirst ? node.right : node.left;
-                        stack[top++] = leftFirst ? node.left : node.right;
-                    }
-                    else if (hitL) stack[top++] = node.left;
-                    else if (hitR) stack[top++] = node.right;
+                    BurstBvh.PushNearerFirst(tree->nodes, in node, origin, dir, maxT, stack, ref top);
                 }
                 return -1;
             }

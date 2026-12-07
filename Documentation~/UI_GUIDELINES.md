@@ -13,9 +13,10 @@ stays as it is; new interface code is written through the layer from the start.
 |------|---------------------|
 | `UiTheme` | Every colour and size: button roles (`UiRole`), states (`UiState`), heights, widths, spacing, the tab colours of the hub's tab bar |
 | `UiActions` | Buttons: `Primary` (30 px, bold, one per screen), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off. `Chip` (a small toggle over a list: a state it shows, a layer of the Scene view; as wide as its words, or at a width where chips fill a row of a Scene view panel), `Segments` (one of several, as joined buttons) |
-| `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Range` (from–to), `Choice`, `Popup`, `Text`, `Object`, `Layers`, `OptionalTag` / `OptionalLayer` (a tag or a layer behind a box: unticked is any), `Words`, `NumberRow` + `Number`; `Search` (a list's search box) |
+| `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Range` (from–to), `Choice`, `Popup`, `DelayedInt`, `Text`, `Object`, `Vector`, `Layers`, `OptionalTag` / `OptionalLayer` (a tag or a layer behind a box: unticked is any), `Words`, `NumberRow` + `Number`; `Search` (a list's search box) |
 | `UiColumns` | A full-window tab's layout: the settings column and the result pane with a divider the user drags, stacked in a narrow window |
 | `UiSteps` | A tab that works in steps: the steps in a list on the left (each with its state, what it holds now and its action), a divider the user drags, the chosen step beside it; a row of tabs over the step in a narrow window |
+| `UiStageRow` | A stage of a pipeline in a sidebar tab (Foliage Normals, Remesh & Bake, UV2 Transfer): `Header` (number, state icon, title, what the stage holds, "(settings changed)" while out of date; a fold kept per project; a switch for a stage that can be off), `Action` (the stage's button, its work in flight drawn on it in the state's colour) |
 | `UiFlow` | What stands in a pane wider than a column: `Fields` (rows of fields in as many columns as fit), `Toolbars` (two rows of buttons on one line where both fit) |
 | `UiSplit` | A divider between two panes: `Vertical` (left / right), `Horizontal` (above / below); `UiSizes` keeps a pane's size per project |
 | `UiList` | A long list: `Header` (column titles; with the tab's `UiSort`, a title that orders the list is a button marked ↕, ▲ or ▼), `Rows` (only the rows in view are drawn), `Row` (one row's scope) |
@@ -70,6 +71,14 @@ another tab.
   the pane. Under 1032 px of window, where the list would leave the step less than its
   two columns (370 + 420 px), the steps are a row of tabs over the step, their
   summaries in the tooltips.
+- A sidebar tab that runs a pipeline (Foliage Normals, Remesh & Bake, UV2 Transfer)
+  has its stages one under another, each a `UiStageRow`: a header with the number,
+  the state's icon, the title and what the stage holds now ("2,340 tris"), marked
+  "(settings changed)" while the result was made with other settings; the stage's
+  settings under it, then its action. A stage that can be turned off has its switch in
+  the header, and its settings go while it is off. The whole run is the tab's primary
+  action under the stages, Apply and Clear beside each other under it. All three
+  pipelines look and work the same.
 - A field never stretches to the window: a 150 px label, then a 64 px number or a
   180 px slider, popup, text or object field, then free space. A row of several short
   numbers has a 92 px label and 34 px numbers with their own small labels.
