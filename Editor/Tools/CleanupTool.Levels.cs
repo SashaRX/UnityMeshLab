@@ -39,6 +39,8 @@ namespace SashaRX.UnityMeshLab
             MeshCheck.Degenerate or MeshCheck.Duplicates or MeshCheck.NonFinite
                 or MeshCheck.Normals or MeshCheck.Winding => UiState.Error,
             MeshCheck.Edges or MeshCheck.UvArea or MeshCheck.BoneWeights => Level(Defects(check).Any(d => d.count > 0)),
+            // A polygon without area or a repeated one is the Degenerate / Duplicates rows' error; a doubled corner or an unused point is untidy.
+            MeshCheck.FbxFile => Level(meshReport.fbxFindings.Any(f => f.plan.flatPolygons + f.plan.repeatedPolygons > 0)),
             _ => UiState.Warning,
         };
 

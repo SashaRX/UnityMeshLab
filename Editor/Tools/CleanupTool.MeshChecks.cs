@@ -20,12 +20,14 @@ namespace SashaRX.UnityMeshLab
         internal enum MeshCheck
         {
             Weld, EmptyChannels, Degenerate, Duplicates, Unused,
+            // The model's FBX file itself (FbxGeometryCleanup): read per file, not per mesh.
+            FbxFile,
             // CleanupTool.MeshDefects.cs
             NonFinite, Normals, Edges, Winding, UvArea, EmptySubmeshes, BoneWeights, Placement,
         }
         enum CheckState { NotChecked, Checked, Stale }
 
-        const int MeshCheckCount = 13;
+        const int MeshCheckCount = 14;
         static readonly MeshCheck[] AllMeshChecks = (MeshCheck[])Enum.GetValues(typeof(MeshCheck));
 
         static readonly Color HighlightLine = new Color(1f, .25f, .2f, 1f);
@@ -108,7 +110,8 @@ namespace SashaRX.UnityMeshLab
 
         // Whether a row's problems have a place on the model to draw.
         static bool Draws(MeshCheck check)
-            => check != MeshCheck.EmptyChannels && check != MeshCheck.EmptySubmeshes && check != MeshCheck.Placement;
+            => check != MeshCheck.EmptyChannels && check != MeshCheck.EmptySubmeshes && check != MeshCheck.Placement
+                && check != MeshCheck.FbxFile;
 
         void DrawMeshCheckNotes()
         {
@@ -144,6 +147,7 @@ namespace SashaRX.UnityMeshLab
             MeshCheck.Degenerate => "Degenerate tris",
             MeshCheck.Duplicates => "Duplicate faces",
             MeshCheck.Unused => "Unused vertices",
+            MeshCheck.FbxFile => "FBX geometry",
             _ => DefectRowName(check),
         };
 
@@ -156,6 +160,8 @@ namespace SashaRX.UnityMeshLab
             MeshCheck.Degenerate => "Faces without area: a repeated vertex, or three corners on a line.",
             MeshCheck.Duplicates => "A triangle on the same three points as another, facing the same way. The copies overlap in every UV layout, the lightmap included.",
             MeshCheck.Unused => "Vertices no face uses.",
+            MeshCheck.FbxFile => "Faults in the model's FBX file that Unity's import hides: a corner on the point of the corner before it "
+                + "(a quad that is a triangle), a polygon without area, a polygon repeated on the same points, control points no polygon uses.",
             _ => DefectRowTooltip(check),
         };
 
@@ -166,6 +172,8 @@ namespace SashaRX.UnityMeshLab
             MeshCheck.Degenerate => "Remove the degenerate triangles, then check this row again.",
             MeshCheck.Duplicates => "Remove the duplicate faces, then check this row again.",
             MeshCheck.Unused => "Remove the unused vertices, then check this row again.",
+            MeshCheck.FbxFile => "Remove them from the FBX now and import it again: what stays keeps its polygons, corners, UVs, normals, "
+                + "smoothing and weights as the file has them, nothing is triangulated. The file is rewritten: Ctrl+Z does not bring it back.",
             _ => DefectFixTooltip(check),
         };
 
@@ -189,6 +197,8 @@ namespace SashaRX.UnityMeshLab
                     return $"{meshReport.degenerateEntries.Sum(d => d.count):N0} in {Meshes(meshReport.degenerateEntries.Count)}";
                 case MeshCheck.Duplicates:
                     return $"{meshReport.duplicateEntries.Sum(d => d.count):N0} in {Meshes(meshReport.duplicateEntries.Count)}";
+                case MeshCheck.FbxFile:
+                    return FbxFileStatus();
                 default:
                     return $"{meshReport.unusedVertEntries.Sum(u => u.count):N0} in {Meshes(meshReport.unusedVertEntries.Count)}";
             }
@@ -217,6 +227,7 @@ namespace SashaRX.UnityMeshLab
                 MeshCheck.Degenerate => meshReport.degenerateEntries.Count > 0,
                 MeshCheck.Duplicates => meshReport.duplicateEntries.Count > 0,
                 MeshCheck.Unused => meshReport.unusedVertEntries.Count > 0,
+                MeshCheck.FbxFile => meshReport.fbxFindings.Count > 0,
                 _ => Defects(check).Count > 0,
             };
         }
@@ -233,6 +244,7 @@ namespace SashaRX.UnityMeshLab
                 MeshCheck.Degenerate => meshReport.degenerateEntries.Any(d => !d.keepsFaces),
                 MeshCheck.Duplicates => meshReport.duplicateEntries.Any(d => !d.keepsFaces),
                 MeshCheck.Unused => meshReport.unusedVertEntries.Any(u => !u.hasBlendShapes),
+                MeshCheck.FbxFile => meshReport.fbxFindings.Count > 0,
                 // The other defect rows only report: their repair is the DCC's.
                 MeshCheck.Normals or MeshCheck.EmptySubmeshes => Defects(check).Any(d => d.fixable),
                 _ => false,
@@ -250,6 +262,8 @@ namespace SashaRX.UnityMeshLab
             MeshCheck.Duplicates => FaceFixTouches,
             MeshCheck.Unused => new[] { MeshCheck.Weld, MeshCheck.EmptyChannels, MeshCheck.NonFinite, MeshCheck.Normals, MeshCheck.BoneWeights },
             MeshCheck.Normals => NormalEditTouches,
+            // The file is imported again: every mesh of it may have changed.
+            MeshCheck.FbxFile => AllMeshChecks,
             _ => Array.Empty<MeshCheck>(),
         };
 
@@ -378,6 +392,7 @@ namespace SashaRX.UnityMeshLab
                 case MeshCheck.Degenerate: report.degenerateEntries.Clear(); break;
                 case MeshCheck.Duplicates: report.duplicateEntries.Clear(); break;
                 case MeshCheck.Unused: report.unusedVertEntries.Clear(); break;
+                case MeshCheck.FbxFile: report.fbxFindings.Clear(); break;
                 default: Defects(check).Clear(); break;
             }
             var read = ReadMeshSteps(check);
@@ -399,6 +414,7 @@ namespace SashaRX.UnityMeshLab
                 case MeshCheck.Unused: FixMeshRemoveUnusedVertices(); break;
                 case MeshCheck.Normals: FixMeshNormals(); break;
                 case MeshCheck.EmptySubmeshes: FixMeshEmptySubmeshes(); break;
+                case MeshCheck.FbxFile: FixFbxFiles(); break;
             }
         }
 
@@ -418,10 +434,19 @@ namespace SashaRX.UnityMeshLab
             meshReport.unreadMeshes.Clear();
             var tmpUv = new List<Vector2>();
             var entries = CheckedEntries().ToList();
-            for (int i = 0; i < entries.Count; i++)
+            // The FBX row reads the model's files, a file a step; the other rows its meshes.
+            var meshes = only == MeshCheck.FbxFile ? new List<MeshEntry>() : entries;
+            var files = only == null || only == MeshCheck.FbxFile ? ModelFiles(entries) : new List<string>();
+            int total = Math.Max(1, meshes.Count + files.Count), done = 0;
+            foreach (var entry in meshes)
             {
-                ReadMesh(entries[i], only, tmpUv);
-                yield return (i + 1f) / entries.Count;
+                ReadMesh(entry, only, tmpUv);
+                yield return ++done / (float)total;
+            }
+            foreach (string file in files)
+            {
+                ReadFbxFile(file, entries);
+                yield return ++done / (float)total;
             }
         }
 

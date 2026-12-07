@@ -238,6 +238,46 @@ namespace SashaRX.UnityMeshLab.Tests
             using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
             CollectionAssert.AreEqual(new[] { 4, 4, 4 }, Sizes(Saved(saved)));
         }
+
+        // ── The Cleanup tab's row ──
+
+        [Test]
+        public void TheCleanupRowFindsTheFilesFaultsAndItsFixRemovesThem()
+        {
+            string path = Import(Strip(new[] { new[] { 8, 9, 10, 11 } }));
+            var imported = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single(m => m.name == "Strip");
+            var go = new GameObject("Strip");
+            created.Add(go);
+            var filter = go.AddComponent<MeshFilter>();
+            filter.sharedMesh = imported;
+            var entry = new MeshEntry { renderer = go.AddComponent<MeshRenderer>(), meshFilter = filter, originalMesh = imported, fbxMesh = imported, lodIndex = 0 };
+            var context = new UvToolContext { StandaloneMesh = true };
+            context.MeshEntries.Add(entry);
+            var tool = new CleanupTool();
+            tool.OnActivate(context, null);
+            try
+            {
+                const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                var checkType = typeof(CleanupTool).GetNestedType("MeshCheck", System.Reflection.BindingFlags.NonPublic);
+                var row = Enum.Parse(checkType, "FbxFile");
+                object Call(string method, params object[] args) => typeof(CleanupTool).GetMethod(method, all).Invoke(tool, args);
+
+                Call("RunMeshRow", row, false);
+                Assert.IsTrue((bool)Call("HasIssues", row));
+                StringAssert.Contains("1 polygon without area", (string)Call("StatusText", row));
+                StringAssert.Contains("6 unused points", (string)Call("StatusText", row));
+                using (var unchanged = FbxSourceDocument.Load(Path.GetFullPath(path)))
+                    Assert.AreEqual(4, Saved(unchanged).GetPolygonCount(), "a check writes nothing");
+
+                Call("RunMeshRow", row, true);
+
+                Assert.IsFalse((bool)Call("HasIssues", row), "the row is read again after its fix");
+                using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
+                CollectionAssert.AreEqual(new[] { 4, 4, 4 }, Sizes(Saved(saved)));
+                Assert.AreEqual(8, Saved(saved).GetControlPointsCount());
+            }
+            finally { tool.OnDeactivate(); }
+        }
     }
 }
 #endif
