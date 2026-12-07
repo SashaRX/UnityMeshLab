@@ -4,8 +4,6 @@ param(
     [Parameter(Mandatory)][string]$TemplateProject,
     [Parameter(Mandatory)][string]$UnityPath,
     [Parameter(Mandatory)][string]$Output,
-    [string]$ModelCases,
-    [string]$ScreenInput,
     # Full measured model/viewport suites can exceed 30 minutes on the runner.
     # Keep five minutes inside the 40-minute job for setup, cleanup and upload.
     [int]$TimeoutSeconds = 2100
@@ -13,8 +11,6 @@ param(
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath $Root).Path
 $TemplateProject = (Resolve-Path -LiteralPath $TemplateProject).Path
-if ($ModelCases) { $ModelCases = (Resolve-Path -LiteralPath $ModelCases).Path }
-if ($ScreenInput) { $ScreenInput = (Resolve-Path -LiteralPath $ScreenInput).Path }
 if (!(Test-Path -LiteralPath $UnityPath -PathType Leaf)) { throw "Unity executable missing: $UnityPath" }
 $ownedBase = [IO.Path]::GetFullPath('D:/Temp/UnityMeshLab-Coverage')
 $ownedProject = Join-Path $ownedBase ([Guid]::NewGuid().ToString('N'))
@@ -86,23 +82,13 @@ try {
         'ModelValidationTests','FindCollisionObjectsTests','CollisionRootPlacementTests','FbxCollisionPlacementTests',
         'PrepareCollidersTests','PreparePrefabTests','PrepareMaterialsTests','PrepareRecipesTests','PrepareValidateTests')
     $requiredSuites = $texturePackingSuites + $assetTransferSuites + $viewportSuites + $transferPreparationSuites + $prepareSuites
-    $testFilter = 'LodHardEdgeTests;LodSmoothingRegionTests;LodQslimTransferTests;LodAttributeCorrectionTests;LodQualitySelectionTests;LodGenerationToolTests;LodLoopSimplifierTests;LodSmallPartsTests;LodScreenAcceptanceTests;LodScreenValidationTests;LodProjectVisualQualityTests;CollisionElementTests;CollisionMeshToolTests;LodSharedUvTransferTests;LodPaintRetriangulationTests;' + ($requiredSuites -join ';')
+    $testFilter = 'LodChainTests;LodCoreGenerateTests;LodMeasureTests;LodGenerationToolTests;CollisionElementTests;CollisionMeshToolTests;' + ($requiredSuites -join ';')
     $testFilter += ';' + (($viewportRegressions | ForEach-Object { "PreviewLodSwitchTests.$_" }) -join ';')
     $testFilter += ';' + (($assetPreviewRegressions.Keys | ForEach-Object { "FbxChannelWriteTests.$_" }) -join ';')
     $arguments = @('-batchmode','-projectPath',$consumer,'-runTests','-testPlatform','EditMode','-testFilter',$testFilter,
         '-testResults',(Join-Path $results 'tests.xml'),'-logFile',(Join-Path $results 'unity.log'),
         '-enableCodeCoverage','-debugCodeOptimization','-coverageResultsPath',(Join-Path $results 'coverage'),
-        '-coverageOptions','assemblyFilters:+SashaRX.UnityMeshLab.Editor',
-        '-meshlabLodVisualOutput',(Join-Path $results 'visual'))
-    if ($ModelCases) {
-        if (!(Test-Path -LiteralPath $ModelCases)) { throw "Model case manifest missing: $ModelCases" }
-        $arguments += @('-meshlabLodProjectCases',$ModelCases,
-            '-meshlabLodBudget','-meshlabLodHardEdges','-meshlabLodFarBudget','-meshlabLodPaintDiagnostics','-meshlabLodAuthored','-meshlabLodAllColorViews')
-    }
-    if ($ScreenInput) {
-        if (!(Test-Path -LiteralPath $ScreenInput)) { throw "Screen fixtures missing: $ScreenInput" }
-        $arguments += @('-meshlabLodScreenInput',$ScreenInput)
-    }
+        '-coverageOptions','assemblyFilters:+SashaRX.UnityMeshLab.Editor')
     $start = [Diagnostics.ProcessStartInfo]::new($UnityPath)
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -164,8 +150,6 @@ try {
         $path = Join-Path $results $file
         if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination $Output }
     }
-    $visual = Join-Path $results 'visual'
-    if (Test-Path -LiteralPath $visual) { Copy-Item -LiteralPath $visual -Destination (Join-Path $Output 'visual') -Recurse }
     # Delete only this generated project; never mutate the source or template.
     $resolvedOwned = [IO.Path]::GetFullPath($ownedProject)
     if (!$resolvedOwned.StartsWith($ownedBase + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) {
