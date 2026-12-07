@@ -76,7 +76,9 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The model the target is made from: a model's own path; a prefab's or a scene object's
-        /// whose root is an instance of a model's root (a variant of it included); else null.
+        /// whose root is an instance of a model's root (a variant of it included); else the one
+        /// model every mesh it renders comes from (a prefab built by hand around a model: the
+        /// model under a root of its own, or its meshes on the prefab's own nodes); else null.
         /// </summary>
         internal string ModelPath
         {
@@ -84,11 +86,29 @@ namespace SashaRX.UnityMeshLab
             {
                 if (Kind == PrepareTargetKind.ModelAsset) return AssetPath;
                 var root = SceneObject != null ? SceneObject : AssetDatabase.LoadAssetAtPath<GameObject>(AssetPath);
-                var source = root != null ? PrefabUtility.GetCorrespondingObjectFromOriginalSource(root) : null;
-                if (source == null || source.transform.parent != null) return null;
-                string path = AssetDatabase.GetAssetPath(source);
-                return AssetImporter.GetAtPath(path) is ModelImporter ? path : null;
+                if (root == null) return null;
+                var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(root);
+                if (source != null && source.transform.parent == null)
+                {
+                    string path = AssetDatabase.GetAssetPath(source);
+                    if (AssetImporter.GetAtPath(path) is ModelImporter) return path;
+                }
+                return RenderedModel(root);
             }
+        }
+
+        /// <summary>
+        /// The model whose meshes <paramref name="root"/> renders, when they all come from one model's file; null
+        /// when it renders no model's mesh, or meshes of several models or of none (a mesh asset of its own).
+        /// </summary>
+        internal static string RenderedModel(GameObject root)
+        {
+            var meshes = root.GetComponentsInChildren<MeshFilter>(true).Select(filter => filter.sharedMesh)
+                .Concat(root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(renderer => renderer.sharedMesh))
+                .Where(mesh => mesh != null).Distinct().ToList();
+            if (meshes.Count == 0) return null;
+            var paths = meshes.Select(AssetDatabase.GetAssetPath).Distinct(StringComparer.Ordinal).ToList();
+            return paths.Count == 1 && AssetImporter.GetAtPath(paths[0]) is ModelImporter ? paths[0] : null;
         }
 
         /// <summary>The target for the asset at <paramref name="path"/>: a model or a prefab; null for any other asset.</summary>
