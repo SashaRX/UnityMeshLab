@@ -36,6 +36,12 @@ namespace SashaRX.UnityMeshLab
         // The most nodes on a path from the root to a leaf.
         internal int PathNodes => Depth + 1;
 
+        /// <summary>
+        /// Triangles with holes (alpha-tested materials) for the line-of-sight queries (Occluded): a ray crossing one where
+        /// its mask is open passes on. Null: every triangle is solid. The closest-hit queries do not read it.
+        /// </summary>
+        internal TriangleAlphaClip Clip { get; set; }
+
         // Leaves: the SAH decides (a split must beat C_INT × count), with a hard cap so
         // piles of coincident triangles still terminate; below MIN_SPLIT nothing is tried.
         const int MAX_LEAF = 8, MIN_SPLIT = 3, BINS = 8;
@@ -260,7 +266,7 @@ namespace SashaRX.UnityMeshLab
             {
                 int f = recent[i];
                 if (f < 0) break;
-                if (!Watertight(in frame, origin, verts[tris[f * 3]], verts[tris[f * 3 + 1]], verts[tris[f * 3 + 2]], maxDist, out _, out _))
+                if (!Blocks(in frame, origin, f, maxDist))
                     continue;
                 ToFront(recent, i, f);
                 hits++;
@@ -270,6 +276,14 @@ namespace SashaRX.UnityMeshLab
             if (blocker < 0) return false;
             if (recent.Length > 0) ToFront(recent, recent.Length - 1, blocker);
             return true;
+        }
+
+        // Whether triangle f stops the ray before maxT: it crosses it, and not where the clip's mask has a hole.
+        bool Blocks(in RayFrame frame, Vector3 origin, int f, float maxT)
+        {
+            int a = tris[f * 3], b = tris[f * 3 + 1], c = tris[f * 3 + 2];
+            if (!Watertight(in frame, origin, verts[a], verts[b], verts[c], maxT, out _, out Vector3 bary)) return false;
+            return Clip == null || !Clip.Hole(f, a, b, c, bary);
         }
 
         static void ToFront(int[] recent, int from, int triangle)
@@ -289,7 +303,7 @@ namespace SashaRX.UnityMeshLab
                 for (int i = node.triStart; i < node.triStart + node.triCount; i++)
                 {
                     int f = triIndices[i];
-                    if (Watertight(in frame, origin, verts[tris[f * 3]], verts[tris[f * 3 + 1]], verts[tris[f * 3 + 2]], maxT, out _, out _))
+                    if (Blocks(in frame, origin, f, maxT))
                         return f;
                 }
                 return -1;
@@ -650,7 +664,7 @@ namespace SashaRX.UnityMeshLab
                 for (int i = node.triStart; i < node.triStart + node.triCount; i++)
                 {
                     int f = triIndices[i];
-                    if (Watertight(in frame, origin, verts[tris[f * 3]], verts[tris[f * 3 + 1]], verts[tris[f * 3 + 2]], maxT, out _, out _))
+                    if (Blocks(in frame, origin, f, maxT))
                         return true;
                 }
                 return false;

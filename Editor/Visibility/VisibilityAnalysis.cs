@@ -62,7 +62,7 @@ namespace SashaRX.UnityMeshLab
             Func<Vector3[], CancellationToken, VisibilitySeen> render = null)
         {
             progress.stage = "Indexing the scene's triangles";
-            var bvh = new TriangleBvh(scene.vertices, scene.occluders, cancel);
+            var bvh = new TriangleBvh(scene.vertices, scene.occluders, cancel) { Clip = scene.clip };
             cancel.ThrowIfCancellationRequested();
 
             progress.stage = "Placing the eyes";
