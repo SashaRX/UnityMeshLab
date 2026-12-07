@@ -302,6 +302,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     lod.renderers[i] = written;
                     KeepMaterials(r, written);
+                    Reactivate(written.gameObject);
                     replaced.Add(r.gameObject);
                     adopted++;
                 }
@@ -321,6 +322,17 @@ namespace SashaRX.UnityMeshLab
             ctx.GeneratedLodObjects.RemoveAll(replaced.Contains);
             Undo.CollapseUndoOperations(undoGroup);
             return adopted;
+        }
+
+        // A level object switched off by RemoveLevelObject (a prefab's, kept in the instance) shows again
+        // once its imported node takes the slot back: the override would survive the reimport.
+        static void Reactivate(GameObject go)
+        {
+            if (go.activeSelf) return;
+            Undo.RecordObject(go, "Adopt Written LODs");
+            go.SetActive(true);
+            if (PrefabUtility.IsPartOfPrefabInstance(go))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(go);
         }
 
         // The imported renderer shows what the generated one did: materials the import does not
