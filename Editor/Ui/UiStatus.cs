@@ -1,5 +1,6 @@
 // UiStatus.cs — a state shown the same way in every tab: an icon in the state's
-// colour (✓ ! ✗ · ↻ … ⏭), a line of text after it, or a message that asks for action.
+// colour (✓ ! ✗ · ↻ … ⏭), a line of text after it, a message that asks for action, or
+// the bar of work in flight with Cancel beside it.
 using UnityEditor;
 using UnityEngine;
 
@@ -105,6 +106,20 @@ namespace SashaRX.UnityMeshLab
         {
             if (string.IsNullOrEmpty(text)) return;
             EditorGUILayout.HelpBox(text, Box(state));
+        }
+
+        /// <summary>
+        /// Work in flight: its bar over the width there is, with a few words of where it is, and Cancel beside it.
+        /// True when Cancel was pressed. A fraction not known yet (under 0) is an empty bar.
+        /// </summary>
+        internal static bool Progress(float fraction, string text, string cancelTooltip)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Rect bar = GUILayoutUtility.GetRect(UiTheme.NumberWidth, UiTheme.ActionHeight, GUILayout.ExpandWidth(true));
+                EditorGUI.ProgressBar(bar, Mathf.Clamp01(fraction), text ?? "");
+                return UiActions.Button("Cancel", cancelTooltip, UiRole.Neutral, null, GUILayout.Width(UiTheme.NumberWidth));
+            }
         }
 
         internal static MessageType Box(UiState state) => state switch

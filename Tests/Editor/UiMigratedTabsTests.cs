@@ -24,6 +24,7 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/LightProbesPrediction.cs",
             "Editor/Tools/LightProbesGroups.cs",
             "Editor/Tools/LightProbesAreas.cs",
+            "Editor/Tools/LightProbesHeader.cs",
         };
 
         static readonly (string pattern, string instead)[] Banned =

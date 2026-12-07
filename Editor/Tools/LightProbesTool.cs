@@ -536,80 +536,8 @@ namespace SashaRX.UnityMeshLab
             // The Rooms step counts the ticked rooms before it lists them: both go by one reading of the scene.
             if ((Step)state.step == Step.Calculate && Event.current.type == EventType.Layout)
                 Zones();
-            bool running = run != null;
-            DrawToolbar(running);
-            DrawStatus(running);
-            DrawStepFrame(running);
-        }
-
-        void DrawToolbar(bool running)
-        {
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
-            {
-                GUILayout.FlexibleSpace();
-                EditorGUI.BeginChangeCheck();
-                state.showInScene = GUILayout.Toggle(state.showInScene, new GUIContent("Show in Scene", "Draw the result or the draft in the Scene view. Click a probe there to see why it is where it is."),
-                    EditorStyles.toolbarButton);
-                if (EditorGUI.EndChangeCheck())
-                    SceneView.RepaintAll();
-                if (GUILayout.Button(new GUIContent("Scene Rules", "How this project's scenes are laid out: zone prefix, containers, glass, hand-placed probes, player layer."),
-                        EditorStyles.toolbarButton))
-                    SettingsService.OpenProjectSettings("Project/Mesh Lab");
-            }
-            DrawActions(running);
-        }
-
-        // The two calculations as large buttons; while one runs, its progress bar and Cancel in their place.
-        // A running calculation's bar and Cancel over the steps; the actions themselves are in their steps.
-        void DrawActions(bool running)
-        {
-            if (!running)
-                return;
-            var bar = GUILayoutUtility.GetRect(0f, 30f, GUILayout.ExpandWidth(true));
-            float cancel = 80f;
-            var barRect = new Rect(bar.x + 4f, bar.y + 2f, bar.width - cancel - 12f, bar.height - 4f);
-            EditorGUI.ProgressBar(barRect, run.Progress, RunLine());
-            if (GUI.Button(new Rect(barRect.xMax + 4f, barRect.y, cancel, barRect.height), new GUIContent("Cancel", "Stop the calculation")))
-                run.Cancel();
-        }
-
-        // What the bar of a running calculation says: short, so a narrow tab does not cut it; the stage is on its own line below.
-        string RunLine()
-        {
-            string where = string.IsNullOrEmpty(run.Room) ? "Calculating" : char.ToUpperInvariant(run.Room[0]) + run.Room.Substring(1);
-            int name = where.IndexOf(" (", StringComparison.Ordinal);
-            if (name > 0)
-                where = where.Substring(0, name);
-            return $"{where}: {run.Progress * 100f:0}% of the whole run ({run.Seconds:0} s)";
-        }
-
-        // The last result or error; while a run goes on, the room and the stage it is at (the bar above counts).
-        // Availability can change after Calculate (Take Result, Undo, scene or draft replacement).
-        // The hint also for an empty draft (the warning in the draft panel is for one holding older probes).
-        internal string StatusText
-        {
-            get
-            {
-                if (statusIsError)
-                    return status;
-                if (result != null && sceneChanged)
-                    return status + " The scene changed. Calculate again before taking the result into the draft.";
-                return CanTakeResult && draft.takenResultId != result.Id
-                    ? status + " Take Result applies this calculation to the draft."
-                    : status;
-            }
-        }
-
-        void DrawStatus(bool running)
-        {
-            if (running)
-            {
-                string room = string.IsNullOrEmpty(run.Room) ? "" : run.Room + ": ";
-                string stage = string.IsNullOrEmpty(run.Stage) ? "preparing" : run.Stage;
-                EditorGUILayout.LabelField($"{room}{stage}. The editor is not blocked; Cancel stops it.", EditorStyles.wordWrappedMiniLabel);
-            }
-            else if (!string.IsNullOrEmpty(status))
-                EditorGUILayout.HelpBox(StatusText, statusIsError ? MessageType.Error : MessageType.None);
+            DrawHeader();
+            DrawStepFrame(run != null);
         }
 
         // The objects from the scene root down to each zone, each with its name and identity: its GlobalObjectId, which stays

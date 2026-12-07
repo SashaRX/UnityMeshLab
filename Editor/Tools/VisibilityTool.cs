@@ -617,14 +617,8 @@ namespace SashaRX.UnityMeshLab
             {
                 if (UiActions.Primary("Calculate", CalculateTooltip, JobBlockedBy)) Later(Start);
             }
-            else
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    var rect = GUILayoutUtility.GetRect(UiTheme.NumberWidth, UiTheme.ActionHeight, GUILayout.ExpandWidth(true));
-                    DrawProgress(rect);
-                    if (UiActions.Button("Cancel", "Stops the run. A result shown before it stays.", UiRole.Neutral, null, GUILayout.Width(UiTheme.NumberWidth)))
-                        Cancel();
-                }
+            else if (UiStatus.Progress(RunFraction, RunWords, "Stops the run. A result shown before it stays."))
+                Cancel();
             UiStatus.Message(statusIsError ? UiState.Error : UiState.Ok, status);
             if (Running) return;
             if (resultScene != null)
@@ -635,16 +629,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The run's bar: the read's phase from the job's progress, then the calculation's own counts.
-        void DrawProgress(Rect rect)
-        {
-            if (task != null)
-            {
-                EditorGUI.ProgressBar(rect, progress.Fraction, $"{progress.stage}  {progress.done}/{progress.total}  {progress.rays:N0} rays");
-                return;
-            }
-            var read = UvProgress.Current;
-            EditorGUI.ProgressBar(rect, Mathf.Clamp01(read.fraction), read.phase ?? "");
-        }
+        float RunFraction => task != null ? progress.Fraction : UvProgress.Current.fraction;
+
+        string RunWords => task != null
+            ? $"{progress.stage}  {progress.done}/{progress.total}  {progress.rays:N0} rays"
+            : UvProgress.Current.phase;
 
         // Top to bottom: which states and names are listed, the filter, what the Scene view shows, what to do with the
         // listed objects, the list, whom the selected object was seen by. Every row fits the pane beside the settings
