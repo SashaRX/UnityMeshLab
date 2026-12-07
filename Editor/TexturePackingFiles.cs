@@ -46,6 +46,8 @@ namespace SashaRX.UnityMeshLab
             private byte[] stagedHash;
             private long stagedLength;
             private FileIdentity stagedIdentity;
+            private FileIdentity installedIdentity;
+            private bool installedIdentityKnown;
             private DateTime installedModified;
             private DateTime installedCreated;
             private FileStream rollbackSource;
@@ -169,7 +171,9 @@ namespace SashaRX.UnityMeshLab
                 {
                     using (var stream = new FileStream(Destination, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
                     {
-                        if (!SameAcrossRename(stagedIdentity, GetIdentity(stream)))
+                        installedIdentity = GetIdentity(stream);
+                        installedIdentityKnown = true;
+                        if (!SameAcrossRename(stagedIdentity, installedIdentity))
                             throw new IOException("Installed output replaced: " + Destination);
                     }
                 }
@@ -178,6 +182,17 @@ namespace SashaRX.UnityMeshLab
             internal void VerifyInstalled()
             {
                 if (!committed) return;
+                // A FAT index held only to its volume across the install's rename says little: the installed
+                // file's bytes stand for it.
+                if (Path.DirectorySeparatorChar == '\\' && !installedIdentity.renameStable)
+                {
+                    using (var installed = new FileStream(Destination, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                    {
+                        if (!SameIdentity(GetIdentity(installed), installedIdentity) || installed.Length != stagedLength ||
+                            !HashesEqual(stagedHash, ContentHash(installed, CancellationToken.None)))
+                            throw new IOException("Installed output changed during installation; batch will be restored: " + Destination);
+                    }
+                }
                 if (existed && !BackupMatchesVerifiedSource())
                     throw new IOException("Output changed during installation; batch will be restored: " + Destination);
             }
@@ -235,7 +250,9 @@ namespace SashaRX.UnityMeshLab
                     if (Path.DirectorySeparatorChar == '\\')
                     {
                         rollbackIdentity = GetIdentity(source);
-                        if (!SameAcrossRename(rollbackIdentity, stagedIdentity))
+                        // Taken right after the install's rename where it got that far: no rename since, a strict match.
+                        if (installedIdentityKnown ? !SameIdentity(rollbackIdentity, installedIdentity)
+                                                   : !SameAcrossRename(rollbackIdentity, stagedIdentity))
                             throw new IOException("Installed output was replaced; rollback will preserve it: " + Destination);
                     }
                     rollbackSource = source;
