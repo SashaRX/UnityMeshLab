@@ -142,23 +142,32 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
-        // A run does not outlive the tab: it holds script reloads off and nothing would show its progress. Cancel only asks;
-        // Poll ends the run (and lets reloads go) once the worker has actually stopped.
+        // A run goes on behind the next tab, and the scene stays watched while the tab is away: a run that ends then gives a
+        // result as good as one seen through, and a result kept is stale only when the scene did change. What goes is what
+        // showing the tab needs: the selection's watch, the place preview, the paint in the Scene view.
         protected override void OnDeactivating()
         {
-            if (Running) Cancel();
-            SceneChanges(OnSceneChanged, false);
             SelectionChanges(OnSelectionChanged, false);
             Updates(PreviewStep, false);
             // The walking may change while the tab is away; it is read again when it comes back.
             preview.Refresh();
-            // Changes while the tab is away are not watched: a result kept over that is stale.
-            if (results != null) stale = true;
             AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
             DropPaint();
             SaveWindowPreferences();
             SceneView.RepaintAll();
         }
+
+        // The window closes: the run stops with it. Cancel only asks; Poll ends the run (and lets reloads go) once the worker
+        // has actually stopped.
+        protected override void OnClosing()
+        {
+            if (Running) Cancel();
+            SceneChanges(OnSceneChanged, false);
+        }
+
+        // The calculation is the tab's own work (the read before it is its job): both show on the tab while another is shown.
+        protected override bool OwnWork => task != null;
+        protected override float OwnWorkProgress => progress != null ? progress.Fraction : -1f;
 
         public void SaveWindowPreferences() => SavePreferences(state);
 
@@ -190,7 +199,7 @@ namespace SashaRX.UnityMeshLab
         // The read is over, one way or another: the calculation starts over the scene it gave.
         void Calculate(VisibilityScene.Reading reading, UiJobOutcome outcome, Exception error)
         {
-            if (outcome == UiJobOutcome.Cancelled || !IsActive)
+            if (outcome == UiJobOutcome.Cancelled)
             {
                 SetStatus("Cancelled.", false);
                 return;
@@ -340,7 +349,7 @@ namespace SashaRX.UnityMeshLab
             results = finished.Result;
             scene.ReleaseGeometry();
             DropPosed();
-            stale = runStale || !IsActive;
+            stale = runStale;
             resultScene = scene;
             resultSettings = runSettings;
             eyeLines = null;

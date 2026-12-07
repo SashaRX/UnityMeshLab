@@ -241,6 +241,10 @@ namespace SashaRX.UnityMeshLab
                         UvProgress.RequestCancel();
                         busy.WhenIdle(RestoreWorkingMeshes);
                     }
+            // Work that went on behind another tab ends with the window: every tab is told, shown or not.
+            if (tools != null)
+                foreach (var tool in tools)
+                    CloseTool(tool);
             RestoreWorkingMeshes();
         }
 
@@ -703,10 +707,20 @@ namespace SashaRX.UnityMeshLab
             Color accent = UiTheme.TabAccent(tools[index].ToolId);
             float tint = EditorGUIUtility.isProSkin ? (selected ? .7f : .35f) : (selected ? .4f : .2f);
             GUI.backgroundColor = bg * Color.Lerp(Color.white, accent, tint);
-            if (GUI.Button(rect, tools[index].ToolName, EditorStyles.toolbarButton) && index != activeToolIndex)
+            // A tab whose work is in flight says so wherever the user is: the work goes on behind the tab shown.
+            var background = tools[index] as IUvToolBackground;
+            bool working = background != null && background.Working;
+            float fraction = working ? background.WorkProgress : 0f;
+            var label = working ? new GUIContent(tools[index].ToolName, HubTabBar.ProgressTooltip(tools[index].ToolName, fraction)) : new GUIContent(tools[index].ToolName);
+            if (GUI.Button(rect, label, EditorStyles.toolbarButton) && index != activeToolIndex)
                 SwitchTool(index);
             GUI.backgroundColor = bg;
             if (selected) EditorGUI.DrawRect(new Rect(rect.x + 1, rect.yMax - 2, rect.width - 2, 2), accent);
+            if (!working || Event.current.type != EventType.Repaint) return;
+            var track = HubTabBar.ProgressTrack(rect);
+            EditorGUI.DrawRect(HubTabBar.ProgressWash(rect, fraction), UiTheme.TabProgressWash);
+            EditorGUI.DrawRect(track, fraction < 0f ? UiTheme.TabProgressUnknown : UiTheme.TabProgressTrack);
+            if (fraction >= 0f) EditorGUI.DrawRect(HubTabBar.ProgressFill(track, fraction), UiTheme.TabProgress);
         }
 
         static float TabWidth(IUvTool tool) => Mathf.Max(80, EditorStyles.toolbarButton.CalcSize(new GUIContent(tool.ToolName)).x);
@@ -1738,6 +1752,11 @@ namespace SashaRX.UnityMeshLab
             var next = registry.CreateTools(MeshLabModuleRegistry.ToolTypes(), Repaint, tools);
             bool keepActive = previous != null && next.Contains(previous) && (DebugUi.Enabled || !(previous is IUvToolDebugOnly));
             if (!keepActive) DeactivateTool();
+            // A tab the settings took out is never shown again: its work behind the others ends here, as with the window.
+            if (tools != null)
+                foreach (var tool in tools)
+                    if (!next.Contains(tool))
+                        CloseTool(tool);
             modules = registry;
             tools = next;
             activeToolIndex = keepActive ? tools.IndexOf(previous) : tools.FindIndex(t => DebugUi.Enabled || !(t is IUvToolDebugOnly));
@@ -1768,6 +1787,13 @@ namespace SashaRX.UnityMeshLab
             reapplyPreview = true;
             InvalidateViewportCaches();
             Repaint();
+        }
+
+        static void CloseTool(IUvTool tool)
+        {
+            if (!(tool is IUvToolBackground background)) return;
+            try { background.OnWindowClosing(); }
+            catch (Exception ex) { UvtLog.Warn("[Modules] Closing " + tool.ToolId + " failed: " + ex.Message); }
         }
 
         void DeactivateTool()

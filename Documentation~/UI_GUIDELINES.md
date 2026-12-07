@@ -199,6 +199,17 @@ The window never freezes the editor.
   scene are written in the job's last stages, on the main thread, after every
   calculation: a cancel before them leaves everything as it was, and a worker never
   writes a file the user keeps.
+- Work belongs to its tab, not to the tab being shown: switching to another tab
+  never stops it. It goes on behind the tab shown, and the tab's button in the row
+  shows its progress, the done part tinted over a bar along its lower edge (`IUvToolBackground`, which
+  `MeshLabTab` implements: a job, or a run the tab advances itself and names as
+  `OwnWork`); the strip at the bottom keeps a job's phase and Cancel in view from
+  any tab. `OnDeactivating` gives back only what showing the tab needs (paint in the
+  Scene view, previews, handles, the watch over the selection) and keeps what the
+  work needs to end well: its data and its watch over what makes the result stale.
+  A result that arrives while the tab is away is there when the user comes back, as
+  fresh as one seen through. Only the window's end stops work (`OnClosing`), and
+  Cancel.
 - A call Unity only allows on the main thread and that cannot be sliced (an asset
   import, an FBX write) is an `AtOnce` stage and says so before it starts: its
   button's tooltip, and the strip while it runs.
