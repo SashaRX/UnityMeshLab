@@ -8,13 +8,15 @@ extern "C" int meshoptConstraintVersion();
 extern "C" int meshoptSimplifyConstrained(const unsigned char*, uint32_t, uint32_t,
     const uint32_t*, uint32_t, const float*, uint32_t, const float*, uint32_t,
     const unsigned char*, uint32_t, float, float, uint32_t, uint32_t*, uint32_t*, float*);
+extern "C" int meshoptSimplifyConstrainedUpdate(float*, uint32_t, uint32_t*, uint32_t,
+    float*, const float*, uint32_t, const unsigned char*, float, float, uint32_t, uint32_t*, float*);
 
 static void check(bool condition, const char* message) {
     if (!condition) { std::cerr << message << '\n'; std::exit(1); }
 }
 
 int main() {
-    check(meshoptConstraintVersion() == 2, "constraint ABI");
+    check(meshoptConstraintVersion() == 3, "constraint ABI");
     // Two perpendicular grids with independent render wedges on their crease.
     const uint32_t n = 8, panel = (n + 1) * (n + 1), count = panel * 2;
     std::vector<float> positions;
@@ -63,7 +65,23 @@ int main() {
     // Version 2: Regularize (16) and RegularizeLight (64) pass, an option the bridge does not know is refused.
     check(runWith(locks, 32 | 4 | 64) == 0 && outputCount > 0, "light regularization accepted");
     check(runWith(locks, 32 | 4 | 16) == 0 && outputCount > 0, "regularization accepted");
-    check(runWith(locks, 32 | 128) == 7, "unknown option rejected");
+    // Version 3: PreserveFolds (128) and ErrorClamped (256) pass; 512 is unknown.
+    check(runWith(locks, 32 | 4 | 128 | 256) == 0 && outputCount > 0, "folds and clamped error accepted");
+    check(runWith(locks, 32 | 512) == 7, "unknown option rejected");
+    {
+        // The update call: the kept vertices may move, a locked one stays put.
+        std::vector<float> moved = positions;
+        std::vector<uint32_t> indices = triangles;
+        uint32_t updatedCount = 0; float updatedError = 0;
+        check(meshoptSimplifyConstrainedUpdate(moved.data(), count, indices.data(), uint32_t(indices.size()),
+            nullptr, nullptr, 0, locks.data(), 0.f, 1.f, 32 | 4 | 128, &updatedCount, &updatedError) == 0, "update accepted");
+        check(updatedCount > 0 && updatedCount < triangles.size(), "update reduces");
+        for (uint32_t i = 0; i < count; ++i)
+            if (locks[i] == 1)
+                for (uint32_t k = 0; k < 3; ++k) check(moved[i * 3 + k] == positions[i * 3 + k], "locked vertex stays put");
+        check(meshoptSimplifyConstrainedUpdate(moved.data(), count, indices.data(), uint32_t(indices.size()),
+            nullptr, nullptr, 0, locks.data(), 0.f, 1.f, 512, &updatedCount, &updatedError) == 7, "update: unknown option rejected");
+    }
     auto invalid = locks; invalid.pop_back();
     check(run(invalid) == 5, "lock count rejected before native read");
     invalid = locks; invalid[0] = 4;

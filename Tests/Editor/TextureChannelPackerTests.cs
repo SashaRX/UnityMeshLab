@@ -254,6 +254,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 yield return WaitForSources(window);
                 InvokePrivate(window, "SaveEnabled");
                 SetPrivate(window, "followFbx", true);
+                // The tab is shown (a hidden panel follows no selection): the selection waits for the export.
+                SetPrivate(window, "shown", true);
                 InvokePrivate(window, "OnSelectionChanged");
                 Assert.IsTrue((bool)GetPrivate(window, "selectionPending"));
                 yield return WaitForExport(window);

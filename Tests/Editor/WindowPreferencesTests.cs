@@ -134,6 +134,65 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TexturePackerAtWorkStaysBehindAnotherTabAndStopsFromTheStrip()
+        {
+            var window = ScriptableObject.CreateInstance<UvToolHub>();
+            try
+            {
+                var tool = window.FindTool<TextureChannelPackerTool>();
+                Call(window, "SelectToolById", tool.ToolId);
+                var panel = Get<TextureChannelPackerPanel>(tool, "panel");
+                var work = (IUvToolOwnWork)tool;
+                Assert.That(work.OwnWorkInFlight, Is.False, "nothing loads in a fresh tab");
+                // A source on its way in: no editor update runs inside a test, so it stays pending.
+                Get<HashSet<string>>(panel, "pendingSources").Add("a-source-still-loading");
+                Assert.That(work.OwnWorkInFlight, Is.True);
+                StringAssert.Contains("1 left", work.OwnWorkPhase);
+
+                var other = Get<List<IUvTool>>(window, "tools").Find(t => t != tool);
+                Call(window, "SelectToolById", other.ToolId);
+
+                Assert.That(Get<TextureChannelPackerPanel>(tool, "panel"), Is.SameAs(panel), "work in flight keeps the panel behind another tab");
+                Assert.That(panel.Shown, Is.False, "behind another tab the panel follows no selection");
+                Assert.That(tool.Working, Is.True, "the hub draws the work on the tab's button");
+
+                work.StopOwnWork();
+
+                Assert.That(work.OwnWorkInFlight, Is.False, "the strip's Cancel stops the loading");
+                Call(window, "SelectToolById", tool.ToolId);
+                Assert.That(panel.Shown, Is.True);
+                Call(window, "SelectToolById", other.ToolId);
+                Assert.That(panel == null, Is.True, "with no work the panel goes with the tab");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(window); }
+        }
+
+        [Test]
+        public void TexturePackerPanelGoesOnceItsWorkEndsBehindAnotherTab()
+        {
+            var window = ScriptableObject.CreateInstance<UvToolHub>();
+            try
+            {
+                var tool = window.FindTool<TextureChannelPackerTool>();
+                Call(window, "SelectToolById", tool.ToolId);
+                var panel = Get<TextureChannelPackerPanel>(tool, "panel");
+                var pending = Get<HashSet<string>>(panel, "pendingSources");
+                pending.Add("a-source-still-loading");
+                var other = Get<List<IUvTool>>(window, "tools").Find(t => t != tool);
+                Call(window, "SelectToolById", other.ToolId);
+
+                Call(tool, "ReleaseIfIdle");
+                Assert.That(Get<TextureChannelPackerPanel>(tool, "panel"), Is.SameAs(panel), "work in flight keeps the panel");
+
+                pending.Clear(); // the load ends behind the other tab
+                Call(tool, "ReleaseIfIdle"); // what the panel's last repaint schedules
+                Assert.That(Get<TextureChannelPackerPanel>(tool, "panel") == null, Is.True, "with its work over the hidden panel goes");
+                Assert.That(panel == null, Is.True);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(window); }
+        }
+
+        [Test]
         public void TexturePackerHasOnlyAnEmbeddedTabEntryPoint()
         {
             var assembly = typeof(TextureChannelPackerTool).Assembly;

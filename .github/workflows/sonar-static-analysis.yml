@@ -213,8 +213,6 @@ jobs:
     env:
       UNITY_PATH: ${{ vars.UNITY_COVERAGE_EDITOR_PATH }}
       TEMPLATE_PROJECT: ${{ vars.UNITY_COVERAGE_TEMPLATE_PROJECT }}
-      MODEL_CASES: ${{ vars.UNITY_COVERAGE_MODEL_CASES }}
-      SCREEN_INPUT: ${{ vars.UNITY_COVERAGE_SCREEN_INPUT }}
       POWERSHELL: ${{ vars.UNITY_COVERAGE_POWERSHELL || 'pwsh.exe' }}
     steps:
       # Trusted main only. Never execute a fork's Unity code on the licensed host.
@@ -233,8 +231,6 @@ jobs:
           UNITY_ARGS=(-Root "$(wslpath -w "$GITHUB_WORKSPACE")"
             -Output "$(wslpath -w "$RUNNER_TEMP/unity-coverage")"
             -UnityPath "$UNITY_PATH" -TemplateProject "$TEMPLATE_PROJECT")
-          if [ -n "$MODEL_CASES" ]; then UNITY_ARGS+=(-ModelCases "$MODEL_CASES"); fi
-          if [ -n "$SCREEN_INPUT" ]; then UNITY_ARGS+=(-ScreenInput "$SCREEN_INPUT"); fi
           # WSL's UNC checkout is remote to Windows; allow this trusted main script
           # for this PowerShell process without changing the host execution policy.
           "$POWERSHELL" -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$GITHUB_WORKSPACE/Tools~/run-unity-coverage.ps1")" \
