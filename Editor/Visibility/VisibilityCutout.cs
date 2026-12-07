@@ -22,44 +22,74 @@ namespace SashaRX.UnityMeshLab
         // The properties a shader keeps them in, the first one the material has. The texture also as the shader's
         // [MainTexture] and the colour as its [MainColor].
         internal static readonly string[] TextureNames = { "_BaseMap", "_MainTex", "_BaseColorMap", "_AlbedoMap", "_Albedo", "_DiffuseMap" };
-        internal static readonly string[] ColorNames = { "_BaseColor", "_Color", "_MainColor", "_TintColor" };
-        internal static readonly string[] CutoffNames = { "_Cutoff", "_AlphaCutoff", "_AlphaClipThreshold", "_ClipThreshold", "_AlphaTestRef" };
+        internal static readonly string[] ColorNames = { "_BaseColor", "_Color", "_MainColor", "_TintColor", "_BaseLayerTint" };
+        internal static readonly string[] CutoffNames = { "_AlphaClipThreshold", "_Cutoff", "_AlphaCutoff", "_ClipThreshold", "_AlphaTestRef" };
         // Switches a material turns alpha clipping on with: a float above .5 or the keyword.
         internal static readonly string[] ClipSwitches = { "_AlphaClip", "_AlphaTest", "_AlphaCutoffEnable", "_UseAlphaClip", "_ALPHATEST" };
         internal static readonly string[] ClipKeywords = { "_ALPHATEST_ON", "_ALPHACLIP_ON", "_ALPHA_CLIP", "_ALPHATEST", "_CUTOUT", "_CUTOUT_ON", "ALPHA_CUTOUT" };
+        // A shader whose texture has no tiling of its own ([NoScaleOffset]) tiles its UV by vectors instead, each multiplying
+        // the scale and adding to the offset: (scale x, y, offset z, w) vectors, scale-only (x, y) and offset-only (x, y) ones.
+        internal static readonly string[] TilingOffsetVectors = { "_GlobalUVTilingOffset", "_BaseLayerUVTilingOffset" };
+        internal static readonly string[] TilingVectors = { "_Tile", "_Tiling" };
+        internal static readonly string[] OffsetVectors = { "_Offset" };
+        // A float under .5 means the texture is not used, only the colour's alpha (a "use albedo map" toggle)…
+        internal static readonly string[] TextureOnSwitches = { "_UseBaseLayerAlbedoMap" };
+        // …at or over .5 that the texture's alpha is put to another use and the material clips nothing (alpha 1).
+        internal static readonly string[] AlphaElsewhereSwitches = { "_UseAlbedoAlphaAsAOMobileOnly" };
+        // An atlas whose cell each object picks in the shader (x, y: cells; 1 × 1: no atlas): its holes are not known here.
+        internal static readonly string[] AtlasGrids = { "_VegetationAtlasGrid" };
 
         readonly Dictionary<Material, int> known = new Dictionary<Material, int>();
         // A texture's alpha times a colour's, read once: where its texels start, its size.
         readonly Dictionary<(int texture, int alpha), (int start, int width, int height)> images = new Dictionary<(int, int), (int, int, int)>();
         readonly List<TriangleAlphaClip.Mask> masks = new List<TriangleAlphaClip.Mask>();
         readonly List<byte> texels = new List<byte>();
-        // Names for the notes: the materials taken as cutout, those whose texture could not be read.
+        // Names for the notes: the materials taken as cutout, those whose holes could not be read (they let the view through).
         public readonly SortedSet<string> cutout = new SortedSet<string>(StringComparer.Ordinal);
         public readonly SortedSet<string> unread = new SortedSet<string>(StringComparer.Ordinal);
 
         public int MaskCount => masks.Count;
 
         /// <summary>
-        /// Whether the material clips its alpha: drawn in the alpha-test queue (up to the transparent one), or turned on by a
-        /// clip switch or keyword, or tagged TransparentCutout.
+        /// Whether the material clips its alpha: a clip keyword on (a custom shader in the opaque queue whose inspector turns
+        /// it on), drawn in the alpha-test queue (up to the transparent one), or tagged TransparentCutout. A clip switch
+        /// counts only for a shader that declares no clip keyword: with one, a switch left at 1 without the keyword clips
+        /// nothing.
         /// </summary>
         internal static bool IsCutout(Material material)
         {
             if (material == null) return false;
-            int queue = material.renderQueue;
-            if (queue >= (int)RenderQueue.AlphaTest && queue < (int)RenderQueue.Transparent) return true;
-            if (string.Equals(material.GetTag("RenderType", false, ""), "TransparentCutout", StringComparison.OrdinalIgnoreCase)) return true;
+            if (material.shader != null)
+            {
+                var space = material.shader.keywordSpace;
+                bool declared = false;
+                foreach (var name in ClipKeywords)
+                {
+                    var keyword = space.FindKeyword(name);
+                    if (!keyword.isValid) continue;
+                    declared = true;
+                    if (material.IsKeywordEnabled(keyword)) return true;
+                }
+                if (declared) return QueuedOrTagged(material);
+            }
+            if (QueuedOrTagged(material)) return true;
             foreach (var name in ClipSwitches)
                 if (material.HasProperty(name) && material.GetFloat(name) > .5f) return true;
-            foreach (var keyword in ClipKeywords)
-                if (material.IsKeywordEnabled(keyword)) return true;
             return false;
         }
 
+        static bool QueuedOrTagged(Material material)
+        {
+            int queue = material.renderQueue;
+            if (queue >= (int)RenderQueue.AlphaTest && queue < (int)RenderQueue.Transparent) return true;
+            return string.Equals(material.GetTag("RenderType", false, ""), "TransparentCutout", StringComparison.OrdinalIgnoreCase);
+        }
+
         /// <summary>
-        /// The mask of a cutout material (its index), Solid when its alpha cannot be read (no texture and a colour at or above
-        /// the cutoff, or a texture that cannot be read: blocking is the safe answer for a wall), or Clear when nothing of
-        /// it stays.
+        /// The mask of a cutout material (its index); Solid when it clips nothing (no texture and a colour at or above the
+        /// cutoff, or its alpha put to another use); Clear when nothing of it stays, or when its holes cannot be read (a
+        /// texture that cannot be read, a per-object atlas cell): as with glass, a wrong "visible" costs less than a wrong
+        /// "never seen".
         /// </summary>
         public int Mask(Material material)
         {
@@ -73,12 +103,18 @@ namespace SashaRX.UnityMeshLab
 
         int Read(Material material)
         {
+            if (Switched(material, AlphaElsewhereSwitches, true)) return Solid;
             float cutoff = Cutoff(material);
             int threshold = TriangleAlphaClip.Threshold(cutoff);
             float colourAlpha = ColourAlpha(material);
-            var (texture, property) = AlphaTexture(material);
+            var (texture, property) = Switched(material, TextureOnSwitches, false) ? (null, null) : AlphaTexture(material);
             if (texture == null)
                 return colourAlpha * 255f < threshold ? Clear : Solid;
+            if (Atlas(material))
+            {
+                unread.Add(material.name);
+                return Clear;
+            }
             int alpha = Mathf.Clamp(Mathf.RoundToInt(colourAlpha * 255f), 0, 255);
             if (!images.TryGetValue((texture.GetInstanceID(), alpha), out var image))
             {
@@ -88,14 +124,12 @@ namespace SashaRX.UnityMeshLab
             if (image.width == 0)
             {
                 unread.Add(material.name);
-                return Solid;
+                return Clear;
             }
-            var scale = material.GetTextureScale(property);
-            var offset = material.GetTextureOffset(property);
             masks.Add(new TriangleAlphaClip.Mask
             {
                 start = image.start, width = image.width, height = image.height, threshold = threshold,
-                scaleOffset = new Vector4(scale.x, scale.y, offset.x, offset.y),
+                scaleOffset = Tiling(material, property),
                 clampU = texture.wrapModeU == TextureWrapMode.Clamp ? 1 : 0,
                 clampV = texture.wrapModeV == TextureWrapMode.Clamp ? 1 : 0,
             });
@@ -119,6 +153,56 @@ namespace SashaRX.UnityMeshLab
                 return (start, width, height);
             }
             finally { UnityEngine.Object.DestroyImmediate(copy); }
+        }
+
+        // Whether one of the switches the material has is on (at or over .5, as the shaders test it) when on is true, or off
+        // when false.
+        static bool Switched(Material material, string[] switches, bool on)
+        {
+            foreach (var name in switches)
+                if (material.HasProperty(name) && (material.GetFloat(name) >= .5f) == on) return true;
+            return false;
+        }
+
+        static bool Atlas(Material material)
+        {
+            foreach (var name in AtlasGrids)
+            {
+                if (!material.HasProperty(name)) continue;
+                var grid = material.GetVector(name);
+                if (Mathf.Abs(grid.x - 1f) > 1e-3f || Mathf.Abs(grid.y - 1f) > 1e-3f) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// How the material tiles the texture's UV, (scale x, y, offset z, w): the texture's own tiling, or for a texture
+        /// without it ([NoScaleOffset]) the shader's tiling vectors, the scales multiplied and the offsets added.
+        /// </summary>
+        internal static Vector4 Tiling(Material material, string property)
+        {
+            var shader = material.shader;
+            int index = shader != null ? shader.FindPropertyIndex(property) : -1;
+            if (index >= 0 && (shader.GetPropertyFlags(index) & ShaderPropertyFlags.NoScaleOffset) == 0)
+            {
+                var ownScale = material.GetTextureScale(property);
+                var ownOffset = material.GetTextureOffset(property);
+                return new Vector4(ownScale.x, ownScale.y, ownOffset.x, ownOffset.y);
+            }
+            var scale = Vector2.one;
+            var offset = Vector2.zero;
+            foreach (var name in TilingOffsetVectors)
+            {
+                if (!material.HasProperty(name)) continue;
+                var v = material.GetVector(name);
+                scale = Vector2.Scale(scale, new Vector2(v.x, v.y));
+                offset += new Vector2(v.z, v.w);
+            }
+            foreach (var name in TilingVectors)
+                if (material.HasProperty(name)) { var v = material.GetVector(name); scale = Vector2.Scale(scale, new Vector2(v.x, v.y)); }
+            foreach (var name in OffsetVectors)
+                if (material.HasProperty(name)) { var v = material.GetVector(name); offset += new Vector2(v.x, v.y); }
+            return new Vector4(scale.x, scale.y, offset.x, offset.y);
         }
 
         /// <summary>The cutoff a material clips at: the first cutoff property it has, else .5 (Unity's default).</summary>

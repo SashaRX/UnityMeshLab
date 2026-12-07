@@ -142,7 +142,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void TheAlphaTestQueueAClipKeywordOrTheCutoutTagMakeAMaterialCutout()
+        public void WithoutAClipKeywordTheAlphaTestQueueOrTheCutoutTagMakeAMaterialCutout()
         {
             var shader = Shader.Find("Hidden/MeshLab/VisibilityId");
             Assert.IsNotNull(shader);
@@ -160,9 +160,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 var queued = Make();
                 queued.renderQueue = 2450;
                 Assert.IsTrue(VisibilityCutout.IsCutout(queued), "the alpha-test queue");
-                var keyword = Make();
-                keyword.EnableKeyword("_ALPHATEST_ON");
-                Assert.IsTrue(VisibilityCutout.IsCutout(keyword), "the URP / built-in clip keyword in the opaque queue");
                 var tagged = Make();
                 tagged.SetOverrideTag("RenderType", "TransparentCutout");
                 Assert.IsTrue(VisibilityCutout.IsCutout(tagged), "the TransparentCutout tag");
@@ -173,6 +170,98 @@ namespace SashaRX.UnityMeshLab.Tests
             finally
             {
                 foreach (var m in materials) Object.DestroyImmediate(m);
+            }
+        }
+
+        // A shader that declares the clip keyword (as the built-in Standard, URP Lit or a custom shader with an inspector that
+        // sets it) clips with the keyword on, whatever its queue.
+        [Test]
+        public void TheClipKeywordMakesAMaterialCutoutInTheOpaqueQueue()
+        {
+            var shader = Shader.Find("Standard");
+            if (shader == null || !shader.keywordSpace.FindKeyword("_ALPHATEST_ON").isValid)
+                Assert.Ignore("The built-in Standard shader with _ALPHATEST_ON is not in this editor.");
+            var material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                Assert.IsFalse(VisibilityCutout.IsCutout(material), "opaque");
+                material.EnableKeyword("_ALPHATEST_ON");
+                Assert.IsTrue(VisibilityCutout.IsCutout(material), "the keyword in the opaque queue");
+            }
+            finally { Object.DestroyImmediate(material); }
+        }
+
+        static Material Master()
+        {
+            var shader = Shader.Find("Hidden/MeshLab/Tests/VisibilityCutoutMaster");
+            Assert.IsNotNull(shader, "the test shader laid out as Environment Master");
+            return new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+        }
+
+        // Environment Master clips by its keyword in the opaque queue; its _AlphaClip switch left at 1 clips nothing.
+        [Test]
+        public void AMasterMaterialIsCutoutByItsKeywordNotItsSwitch()
+        {
+            var material = Master();
+            try
+            {
+                material.SetFloat("_AlphaClip", 1f);
+                Assert.IsFalse(VisibilityCutout.IsCutout(material), "the switch without the keyword");
+                material.EnableKeyword("_ALPHATEST_ON");
+                Assert.IsTrue(VisibilityCutout.IsCutout(material), "the keyword");
+                material.SetFloat("_AlphaClipThreshold", .7f);
+                Assert.AreEqual(.7f, VisibilityCutout.Cutoff(material), 1e-6f);
+            }
+            finally { Object.DestroyImmediate(material); }
+        }
+
+        // uv0 × (global.xy × base.xy) + (base.zw + global.zw), as Environment Master samples _MainTex; its stale _MainTex_ST
+        // is not read.
+        [Test]
+        public void AMasterMaterialsTilingComesFromItsTwoVectors()
+        {
+            var material = Master();
+            try
+            {
+                material.SetVector("_GlobalUVTilingOffset", new Vector4(2f, 3f, .1f, .2f));
+                material.SetVector("_BaseLayerUVTilingOffset", new Vector4(4f, .5f, .3f, .4f));
+                material.SetTextureScale("_MainTex", new Vector2(9f, 9f));
+                var tiling = VisibilityCutout.Tiling(material, "_MainTex");
+                Assert.AreEqual(8f, tiling.x, 1e-6f);
+                Assert.AreEqual(1.5f, tiling.y, 1e-6f);
+                Assert.AreEqual(.4f, tiling.z, 1e-6f);
+                Assert.AreEqual(.6f, tiling.w, 1e-6f);
+            }
+            finally { Object.DestroyImmediate(material); }
+        }
+
+        // The albedo map off leaves the tint's alpha; the alpha used as AO clips nothing.
+        [Test]
+        public void AMasterMaterialsSwitchesChooseWhereItsAlphaComesFrom()
+        {
+            var material = Master();
+            var texture = new Texture2D(2, 1, TextureFormat.RGBA32, false, true) { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                texture.SetPixels32(new[] { new Color32(0, 0, 0, 0), new Color32(0, 0, 0, 255) });
+                texture.Apply();
+                material.EnableKeyword("_ALPHATEST_ON");
+                material.SetTexture("_MainTex", texture);
+                Assert.AreEqual(0, new VisibilityCutout().Mask(material), "the texture's mask");
+
+                material.SetFloat("_UseAlbedoAlphaAsAOMobileOnly", 1f);
+                Assert.AreEqual(VisibilityCutout.Solid, new VisibilityCutout().Mask(material), "the alpha is the AO");
+                material.SetFloat("_UseAlbedoAlphaAsAOMobileOnly", 0f);
+
+                material.SetFloat("_UseBaseLayerAlbedoMap", 0f);
+                Assert.AreEqual(VisibilityCutout.Solid, new VisibilityCutout().Mask(material), "no map, the tint's alpha 1");
+                material.SetColor("_BaseLayerTint", new Color(1f, 1f, 1f, .2f));
+                Assert.AreEqual(VisibilityCutout.Clear, new VisibilityCutout().Mask(material), "no map, the tint's alpha .2");
+            }
+            finally
+            {
+                Object.DestroyImmediate(material);
+                Object.DestroyImmediate(texture);
             }
         }
 

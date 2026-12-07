@@ -292,7 +292,8 @@ namespace SashaRX.UnityMeshLab
                     ? $"{cutout.cutout.Count} cutout material(s), the view passes through their holes: " + Sample(cutout.cutout)
                     : $"{cutout.cutout.Count} cutout material(s) taken as see-through (Cutout blocks the view is off): " + Sample(cutout.cutout));
             if (cutout.unread.Count > 0)
-                scene.notes.Add($"{cutout.unread.Count} cutout material(s) block whole, their texture could not be read: " + Sample(cutout.unread));
+                scene.notes.Add($"{cutout.unread.Count} cutout material(s) let the view through, their holes cannot be read (a texture " +
+                    "that cannot be read, an atlas cell picked per object): " + Sample(cutout.unread));
         }
 
         // An object of the open scenes as a run takes it: a LODGroup (every LOD's renderers, judged by its first LOD with any)
@@ -569,7 +570,8 @@ namespace SashaRX.UnityMeshLab
             foreach (var v in local) verts.Add(matrix.MultiplyPoint3x4(v));
             var materials = r.sharedMaterials;
             bool open = reader.Open(r.transform);
-            // The UVs are read for the first cutout submesh; without them its cutout triangles block whole.
+            // The UVs are read for the first cutout submesh; without them its holes are not known, and its cutout triangles let
+            // the view through, as with cutout off.
             int uvs = 0;
             for (int s = 0; s < submeshes.Length; s++)
             {
@@ -577,7 +579,7 @@ namespace SashaRX.UnityMeshLab
                 if (tris.Length < 3) continue;
                 int surface = open ? VisibilityCutout.Clear : SubmeshSurface(materials, s, submeshes.Length, reader);
                 if (surface >= 0 && uvs == 0) uvs = ReadUvs(r, baked, first, local.Length, occluders) ? 1 : -1;
-                if (surface >= 0 && uvs < 0) surface = VisibilityCutout.Solid;
+                if (surface >= 0 && uvs < 0) surface = VisibilityCutout.Clear;
                 if (surface == VisibilityCutout.Clear) seeThrough = true;
                 AddSubmesh(tris, first, mirrored, surface, own, occluders);
             }
@@ -618,7 +620,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The renderer's first UV channel for its vertices from first on (a skinned one's from its baked pose); false when
-        // it has none, and its cutout triangles then block whole.
+        // it has none.
         static bool ReadUvs(Renderer r, Mesh baked, int first, int count, Blocking occluders)
         {
             Vector2[] uv;
