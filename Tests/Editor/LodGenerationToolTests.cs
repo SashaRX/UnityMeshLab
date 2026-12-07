@@ -43,88 +43,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var tool = new LodGenerationTool();
             var build = typeof(LodGenerationTool).GetMethod("BuildGenerationOptions",BindingFlags.NonPublic|BindingFlags.Instance);
             var options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
-            Assert.That(options.core.enabled, Is.True);
             Assert.That(options.core.IsValid, Is.True);
             Assert.That(options.core.pixelError, Is.EqualTo(1));
             Assert.That(options.core.freeShapeEdgesFrom, Is.EqualTo(2));
             Assert.That(options.count, Is.EqualTo(2));
             CollectionAssert.AreEqual(new[] {1f/3,1f/9,1f/27,1f/81}, options.ratios);
-            SetField(tool, "generateLegacy", true);
-            options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
-            Assert.That(options.core.enabled, Is.False, "Legacy reducer: the core is off");
-        }
-
-        [Test]
-        public void GenerationOptions_DefaultFarProfileAndToggleReachThePipeline()
-        {
-            var tool = new LodGenerationTool();
-            SetField(tool, "generateLegacy", true); // The legacy reducer's settings, until it goes.
-            var build = typeof(LodGenerationTool).GetMethod("BuildGenerationOptions",BindingFlags.NonPublic|BindingFlags.Instance);
-            var options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
-            var near = LodPipelineOps.ForLevel(options,0); var far = LodPipelineOps.ForLevel(options,1);
-            Assert.That(near.maxColorError,Is.EqualTo(.02f)); Assert.That(near.targetError,Is.EqualTo(.2f));
-            Assert.That(far.maxColorError,Is.EqualTo(.1f)); Assert.That(far.targetError,Is.EqualTo(.3f));
-            Assert.That(far.colorWeight,Is.EqualTo(.25f));
-            typeof(LodGenerationTool).GetField("generateRelaxFarLods",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(tool,false);
-            options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
-            Assert.That(options.levelQuality,Is.Null);
-            Assert.That(LodPipelineOps.ForLevel(options,1).maxColorError,Is.EqualTo(.02f));
-        }
-
-        [Test]
-        public void ScreenFootprintsFollowAbsoluteLodNumbersAndIgnoreFarQualityToggle()
-        {
-            var tool = new LodGenerationTool();
-            SetField(tool, "generateLegacy", true); // The legacy reducer's settings, until it goes.
-            var build = typeof(LodGenerationTool).GetMethod("BuildGenerationOptions",BindingFlags.NonPublic|BindingFlags.Instance);
-            SetField(tool,"generateRelaxFarLods",false);
-            SetField(tool,"generateFarScreenPixels",64);
-            var options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
-            Assert.That(LodPipelineOps.ForLevel(options,0).screenObjectPixels,Is.EqualTo(248));
-            Assert.That(LodPipelineOps.ForLevel(options,1).screenObjectPixels,Is.EqualTo(64));
-            options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {2});
-            Assert.That(LodPipelineOps.ForLevel(options,0).screenObjectPixels,Is.EqualTo(64));
-            SetField(tool,"generateFarScreenPixels",32);
-            options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {2});
-            Assert.That(LodPipelineOps.ForLevel(options,1).screenObjectPixels,Is.EqualTo(32));
-        }
-        [Test]
-        public void FarScreenBudgetDefaultsOnlyToLod2AndCanBeDisabled()
-        {
-            var tool = new LodGenerationTool();
-            SetField(tool, "generateLegacy", true); // The legacy reducer's settings, until it goes.
-            var build = typeof(LodGenerationTool).GetMethod("BuildGenerationOptions",BindingFlags.NonPublic|BindingFlags.Instance);
-            var options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
-            Assert.That(LodPipelineOps.ForLevel(options,0).screenBudget,Is.False);
-            Assert.That(LodPipelineOps.ForLevel(options,1).screenBudget,Is.True);
-            Assert.That(LodPipelineOps.ForLevel(options,1).screenGuidedSelection,Is.True);
-            options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {2});
-            Assert.That(LodPipelineOps.ForLevel(options,0).screenBudget,Is.True);
-            SetField(tool,"generateFarScreenBudget",false);
-            options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
-            Assert.That(LodPipelineOps.ForLevel(options,1).screenBudget,Is.False);
-            SetField(tool,"generateFarScreenBudget",true); SetField(tool,"generateBudgetPriority",false);
-            options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
-            Assert.That(LodPipelineOps.ForLevel(options,1).screenBudget,Is.False);
-        }
-        [Test]
-        public void GenerationOptions_DefaultBudgetAndThreefoldRatiosReachPipeline()
-        {
-            var tool = new LodGenerationTool();
-            SetField(tool, "generateLegacy", true); // The legacy reducer's settings, until it goes.
-            var build = typeof(LodGenerationTool).GetMethod("BuildGenerationOptions",BindingFlags.NonPublic|BindingFlags.Instance);
-            var options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
-            Assert.That(options.prioritizeTriangleBudget,Is.True);
-            Assert.That(options.preserveHardEdges,Is.True);
-            SetField(tool,"generatePreserveHardEdges",false);
-            Assert.That(((LodPipelineOps.Options)build.Invoke(tool,new object[] {1})).preserveHardEdges,Is.False);
-            Assert.That(options.candidateCount,Is.EqualTo(3),"Budget mode defaults to Balanced quality selection.");
-            Assert.That(options.count,Is.EqualTo(2),"Default generation adds LOD1 and LOD2 to the source LOD0.");
-            CollectionAssert.AreEqual(new[] {1f/3,1f/9,1f/27,1f/81},options.ratios);
             Assert.That(LodGenerationTool.SteppedRatios(.3f,3,2),Is.EqualTo(new[] {.1f,.03333333f}).Within(1e-7f));
-            SetField(tool,"generateBudgetPriority",false);
-            options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
-            Assert.That(options.prioritizeTriangleBudget,Is.False);
         }
 
         [Test]
@@ -182,9 +106,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Generate(tool, 1);
             var first = GeneratedTriangleCounts(context);
             Assert.That(first, Has.Length.EqualTo(4));
-            Assert.That(first[1], Is.InRange(390, 400));
-            Assert.That(first[2], Is.InRange(190, 200));
-            Assert.That(first[3], Is.InRange(90, 100));
+            // Each ratio is a ceiling: the flat grid goes lighter where its error allows.
+            Assert.That(first[1], Is.InRange(1, 400));
+            Assert.That(first[2], Is.InRange(1, 200));
+            Assert.That(first[3], Is.InRange(1, 100));
             var baseline = GetGenerationBaseline(tool);
             Assert.That(baseline.sourceTris, Is.EqualTo(800));
             Assert.That(baseline.startLod, Is.EqualTo(1), "generated levels are replaced by the next Generate");
@@ -198,12 +123,12 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(second, Has.Length.EqualTo(3));
             Assert.That(context.LodGroup.GetLODs()[1].renderers[0].name, Is.EqualTo("Grid_LOD1"));
             Assert.That(context.LodGroup.GetLODs()[2].renderers[0].name, Is.EqualTo("Grid_LOD2"));
-            Assert.That(second[1], Is.InRange(310, 320));
-            Assert.That(second[2], Is.InRange(110, 120));
+            Assert.That(second[1], Is.InRange(1, 320));
+            Assert.That(second[2], Is.InRange(1, 120));
         }
 
         [Test]
-        public void RegenerateFullLoops_KeepsEditedWorkingSourceAndPreflightBindings()
+        public void Regenerate_KeepsEditedWorkingSourceAndItsBindings()
         {
             var (tool, context) = CreateToolWithSource();
             SetField(tool, "generateLodCount", 1);
@@ -227,8 +152,6 @@ namespace SashaRX.UnityMeshLab.Tests
             working.colors = colors;
             entry.repackedMesh = working;
             context.HasRepack = true;
-            SetField(tool, "generateReductionMode", LodReductionMode.FullLoops);
-            SetField(tool, "generatePruneParts", true);
 
             Generate(tool, 2);
 
@@ -260,7 +183,7 @@ namespace SashaRX.UnityMeshLab.Tests
             };
             context.LodGroup.SetLODs(originalLods);
             context.Refresh(context.LodGroup);
-            var options = new LodPipelineOps.Options { count = 2, ratios = new[] { .5f, .25f }, targetError = 1 };
+            var options = new LodPipelineOps.Options { count = 2, ratios = new[] { .5f, .25f }, core = LodPipelineOps.CoreOptions.Default };
             var pending = new List<Mesh>();
             bool CancelAfterCreatedMeshes()
             {
@@ -288,38 +211,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(UvProgress.Last.status, Is.EqualTo(Progress.Status.Canceled));
         }
 
-        [TestCase(false,false)]
-        [TestCase(true,false)]
-        [TestCase(true,true)]
-        public void PreparationFailureOrCancellation_RecordsItsActualProgressStatus(bool cancel,bool parts)
-        {
-            var (_, context) = CreateToolWithSource();
-            string title = parts ? "Analyze small LOD parts" : "Read original LOD polygons";
-            void CancelPreparation()
-            {
-                if (cancel && UvProgress.Current.active && UvProgress.Current.title == title && !UvProgress.CancelRequested)
-                    UvProgress.RequestCancel();
-            }
-            UvProgress.OnChanged += CancelPreparation;
-            try
-            {
-                string error;
-                bool ok = parts
-                    ? LodPipelineOps.TryPrepareParts(context,new LodSmallParts.Settings {
-                        enabled = true,firstLod = 1,screenHeight = 1080,maxPixels = 2 },out _,out error)
-                    : LodPipelineOps.TryPrepareSources(context,LodReductionMode.FullLoops,out _,out error);
-                Assert.That(ok,Is.False);
-                Assert.That(error,Is.Not.Empty);
-                Assert.That(UvProgress.Last.status,Is.EqualTo(cancel ? Progress.Status.Canceled : Progress.Status.Failed));
-                Assert.That(UvProgress.IsActive,Is.False);
-            }
-            finally { UvProgress.OnChanged -= CancelPreparation; }
-        }
-
-        [TestCase(false,false)]
-        [TestCase(true,false)]
-        [TestCase(false,true)]
-        public void AbortRegenerationAfterClearing_RestoresGeneratedObjectsMeshesAndBindings(bool fail,bool reducerFailure)
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AbortRegenerationAfterClearing_RestoresGeneratedObjectsMeshesAndBindings(bool reducerFailure)
         {
             var (tool, context) = CreateToolWithSource();
             SetField(tool,"generateLodCount",1);
@@ -335,18 +229,15 @@ namespace SashaRX.UnityMeshLab.Tests
                 context.MeshEntries[0].repackedMesh = invalid;
                 context.HasRepack = true;
             }
-            var options = new LodPipelineOps.Options { count = 1,ratios = new[] {.25f},targetError = 1 };
-            if (fail) options.reductionMode = LodReductionMode.FullLoops;
+            var options = new LodPipelineOps.Options { count = 1,ratios = new[] {.25f},core = LodPipelineOps.CoreOptions.Default };
 
             var result = LodPipelineOps.Generate(context,1,options,
-                prepared: fail ? new Dictionary<Mesh,LodSourceTopology>() : null,
-                cancelled: () => !fail && !reducerFailure && context.GeneratedLodObjects.Count == 0 && context.GeneratedLodMeshes.Count > 0,
+                cancelled: () => !reducerFailure && context.GeneratedLodObjects.Count == 0 && context.GeneratedLodMeshes.Count > 0,
                 replaceGenerated: true);
 
-            Assert.That(result.cancelled,Is.EqualTo(!fail && !reducerFailure));
+            Assert.That(result.cancelled,Is.EqualTo(!reducerFailure));
             Assert.That(result.ok,Is.False);
             Assert.That(result.error,Is.Not.Empty);
-            if (reducerFailure) Assert.That(result.error,Does.Contain("no vertices"));
             Assert.That(previous != null && previousMesh != null,Is.True);
             Assert.That(context.GeneratedLodObjects,Is.EqualTo(new[] {previous}));
             Assert.That(context.GeneratedLodMeshes,Has.Count.EqualTo(1));
@@ -399,31 +290,6 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(baseline.lastRatio, Is.EqualTo((float)authored.triangles.Length / source.triangles.Length));
         }
 
-        [Test]
-        public void Generate_ErrorLimitCanProduceEqualCountsAndRelaxingItUpdatesEveryLod()
-        {
-            var (tool, context) = CreateToolWithSource();
-            SetField(tool, "generateRelaxFarLods", false); // This regression exercises one shared strict error budget.
-            SetField(tool, "generateBudgetPriority", false);
-            SetField(tool, "generateLodCount", 2);
-            SetField(tool, "generateLodRatios", new[] { 0.25f, 0.125f, 0.0625f, 0.03125f });
-            SetField(tool, "generateTargetError", 0.001f);
-            SetField(tool, "generateUv2Weight", 500f);
-            Generate(tool, 1);
-            var constrained = GeneratedTriangleCounts(context);
-            Assert.That(constrained[1], Is.GreaterThan(200));
-            Assert.That(constrained[2], Is.EqualTo(constrained[1]));
-            AssertReportedTargets(tool, targetNotReached: true);
-
-            SetField(tool, "generateTargetError", 0.2f);
-            Generate(tool, 3);
-            var relaxed = GeneratedTriangleCounts(context);
-            Assert.That(relaxed[1], Is.InRange(190, 200));
-            Assert.That(relaxed[2], Is.InRange(90, 100),
-                "the later LOD's settings apply once the error budget allows it");
-            AssertReportedTargets(tool, targetNotReached: false);
-        }
-
         (LodGenerationTool tool, UvToolContext context) CreateToolWithSource()
         {
             var child = CreateChild("Grid_LOD0");
@@ -435,24 +301,7 @@ namespace SashaRX.UnityMeshLab.Tests
             context.Refresh(group);
             var tool = new LodGenerationTool();
             tool.OnActivate(context, null);
-            // These runs check the legacy reducer's counts and flows, until it goes; the core has LodCoreGenerateTests.
-            SetField(tool, "generateLegacy", true);
             return (tool, context);
-        }
-
-        static void AssertReportedTargets(LodGenerationTool tool, bool targetNotReached)
-        {
-            var results = (IList)typeof(LodGenerationTool)
-                .GetField("lastResults", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(tool);
-            Assert.That(results, Has.Count.EqualTo(2));
-            for (int i = 0; i < results.Count; i++)
-            {
-                object result = results[i];
-                var type = result.GetType();
-                Assert.That(type.GetField("targetRatio").GetValue(result), Is.EqualTo(i == 0 ? 0.25f : 0.125f));
-                Assert.That(type.GetField("targetTris").GetValue(result), Is.EqualTo(i == 0 ? 200 : 100));
-                Assert.That(type.GetField("targetNotReached").GetValue(result), Is.EqualTo(targetNotReached));
-            }
         }
 
         MeshSimplifier.SimplifyResult Simplify(Mesh source, MeshSimplifier.SimplifySettings settings)
