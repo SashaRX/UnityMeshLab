@@ -40,6 +40,7 @@ For mutation safety, package structure, serialization, CI, and release mechanics
 For review, the actually-important things to catch in this package:
 
 1. **API breaks** — public method signatures, removed types, renamed serialized fields.
+   A tab class (an `IUvTool` under `Editor/Tools/`) is not public API: it may be removed or made `internal` in any version, without an `[Obsolete]` period; what settings keep of it is its `[MeshLabTool]` id, which the hub ignores once the tab is gone.
 2. **Editor/Runtime leakage** — runtime code referencing `UnityEditor`; editor code missing platform guards.
 3. **Serialization** — changed `[Serializable]` field types/names break existing sidecar assets.
 4. **Domain reload** — static state that survives assembly reload without cleanup.
