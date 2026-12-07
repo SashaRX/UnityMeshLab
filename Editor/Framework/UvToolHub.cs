@@ -120,7 +120,7 @@ namespace SashaRX.UnityMeshLab
         void OnEnable()
         {
             wantsMouseMove = true;
-            EditorApplication.update += AnimateTabs;
+            FollowUpdates(AnimateTabs, true);
             windowDebugTag = BuildWindowDebugTag();
             // Keep the actual dock/window title stable and aligned with the
             // EditorWindow type name. Unity can log "Invalid editor window"
@@ -190,7 +190,7 @@ namespace SashaRX.UnityMeshLab
 
         void OnDisable()
         {
-            EditorApplication.update -= AnimateTabs;
+            FollowUpdates(AnimateTabs, false);
             OnLostFocus();
             // Cleanup order matters:
             // 1. Deactivate active tool (lets it restore its own preview state)
@@ -748,6 +748,12 @@ namespace SashaRX.UnityMeshLab
         }
 
         double lastTabAnimation;
+
+        static void FollowUpdates(EditorApplication.CallbackFunction handler, bool follow)
+        {
+            EditorApplication.update -= handler;
+            if (follow) EditorApplication.update += handler;
+        }
 
         static float TabWidth(IUvTool tool) => Mathf.Max(80, EditorStyles.toolbarButton.CalcSize(new GUIContent(tool.ToolName)).x);
 
