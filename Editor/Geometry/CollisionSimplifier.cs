@@ -56,8 +56,10 @@ namespace SashaRX.UnityMeshLab
             var slots = MeshGeometry.WeldPositions(positions, out int count);
             var welded = new Vector3[count];
             for (int v = 0; v < positions.Length; v++) welded[slots[v]] = positions[v];
-            var faces = new int[indices.Length - indices.Length % 3];
-            for (int i = 0; i < faces.Length; i++) faces[i] = slots[indices[i]];
+            var mapped = new int[indices.Length - indices.Length % 3];
+            for (int i = 0; i < mapped.Length; i++) mapped[i] = slots[indices[i]];
+            // A degenerate or repeated face would only weigh on the regions and the simplification.
+            var faces = CollisionFaceFilter.Filter(welded, mapped);
             var regions = CollisionSurfaceRegions.Build(welded, faces, settings.featureAngle);
             result.shapeEdges = regions.shapeEdgeCount;
             result.regions = regions.regionCount;

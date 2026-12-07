@@ -53,7 +53,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The version of <see cref="meshoptSimplifyConstrained"/>: 1 takes Lock / Protect with
         /// LockBorder, Sparse, ErrorAbsolute, Prune and Permissive; 2 also Regularize and
-        /// RegularizeLight. A caller that passes an option asks for its version first: an
+        /// RegularizeLight; 3 also PreserveFolds, ErrorClamped and
+        /// <see cref="meshoptSimplifyConstrainedUpdate"/>. A caller that passes an option asks for its version first: an
         /// older plugin answers less (or has no such entry point) and is not called.
         /// </summary>
         [DllImport(DLL)]
@@ -70,6 +71,37 @@ namespace SashaRX.UnityMeshLab
             float targetRatio, float targetError, uint options,
             uint[] outIndices, out uint outIndexCount, out float outResultError);
 
+        [DllImport(DLL, EntryPoint = "meshoptFilterFaces")]
+        static extern int meshoptFilterFacesNative(float[] positions, uint vertexCount,
+            uint[] indices, uint indexCount, uint[] output);
+
+        /// <summary>
+        /// meshopt_filterIndexBuffer on float3 positions: the faces without a degenerate or a
+        /// repeated triangle (one and its reverse both stay). The number of indices kept in
+        /// <paramref name="output"/>, or -1 when the arrays do not hold a triangle list.
+        /// </summary>
+        internal static int meshoptFilterFaces(float[] positions, uint[] indices, uint[] output)
+        {
+            if (positions == null || indices == null || output == null ||
+                positions.Length % 3 != 0 || indices.Length % 3 != 0 || output.Length < indices.Length)
+                return -1;
+            return meshoptFilterFacesNative(positions, (uint)(positions.Length / 3), indices, (uint)indices.Length, output);
+        }
+
+        /// <summary>
+        /// meshopt_simplifyWithUpdate with the constrained call's checks (version 3): positions
+        /// (float3 packed), attributes and indices are updated in place, the kept vertices moved
+        /// to where they fit the source best.
+        /// </summary>
+        [DllImport(DLL)]
+        internal static extern int meshoptSimplifyConstrainedUpdate(
+            float[] positions, uint vertexCount,
+            uint[] indices, uint indexCount,
+            float[] attributes, float[] attributeWeights, uint attributeCount,
+            byte[] vertexLocks,
+            float targetRatio, float targetError, uint options,
+            out uint outIndexCount, out float outResultError);
+
         internal const byte VertexLock = 1;
         internal const byte VertexProtect = 2;
 
@@ -82,5 +114,9 @@ namespace SashaRX.UnityMeshLab
         // meshoptimizer v1.3, pinned in Native~/CMakeLists.txt; existing options ABI.
         public const uint SimplifyPermissive    = 1 << 5;
         public const uint SimplifyRegularizeLight = 1 << 6;
+        /// <summary>Keep fold lines between opposite-facing triangles (version 3).</summary>
+        public const uint SimplifyPreserveFolds = 1 << 7;
+        /// <summary>Clamp the attribute error to the position error's scale (version 3).</summary>
+        public const uint SimplifyErrorClamped = 1 << 8;
     }
 }
