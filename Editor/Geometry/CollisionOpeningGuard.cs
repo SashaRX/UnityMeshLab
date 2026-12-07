@@ -34,6 +34,13 @@ namespace SashaRX.UnityMeshLab
             return maxClosedGap > 0 ? Mathf.Min(tolerance, maxClosedGap * .5f) : tolerance;
         }
 
+        /// <summary>
+        /// Why an opening wider than the largest closed gap is still closed: the hulls had
+        /// reached Max Hulls, or the finer splits tried did not open it.
+        /// </summary>
+        internal static string ClosedCause(bool atHullLimit) =>
+            atHullLimit ? "Max Hulls allows no finer split" : "finer splits did not open it";
+
         /// <summary>The volume errors below <paramref name="current"/> to retry a decomposition with.</summary>
         internal static IEnumerable<float> FinerVolumeErrors(float current)
         {
