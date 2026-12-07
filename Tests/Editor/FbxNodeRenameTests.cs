@@ -254,9 +254,10 @@ namespace SashaRX.UnityMeshLab.Tests
 
             using (var document = FbxSourceDocument.Load(Path.GetFullPath(model)))
                 Assert.AreEqual("Crate", document.Scene.GetRootNode().GetChild(0).GetMesh().GetName());
+            // Unity names the mesh after a node that shows it; whatever its name now, it is the same mesh.
             var mesh = AssetDatabase.LoadAssetAtPath<GameObject>(userPath).GetComponent<MeshFilter>().sharedMesh;
-            Assert.IsNotNull(mesh);
-            Assert.AreEqual("Crate", mesh.name);
+            Assert.IsNotNull(mesh, "a reference to the shared mesh");
+            Assert.AreSame(Deep(Model.transform, "Other").GetComponent<MeshFilter>().sharedMesh, mesh);
         }
     }
 }

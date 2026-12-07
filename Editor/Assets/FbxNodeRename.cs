@@ -20,6 +20,7 @@ namespace SashaRX.UnityMeshLab
     internal static class FbxNodeRename
     {
         const int MeshClass = 43;
+        const string MeshKind = "Mesh";
         const string First = "first", Second = "second";
 
         /// <summary>A node to rename: its path below the model root, as <see cref="CollisionHierarchyAnalyzer.RelativePath"/> writes it, and its new name.</summary>
@@ -54,7 +55,7 @@ namespace SashaRX.UnityMeshLab
             internal GameObject model;
             internal readonly List<Node> nodes = new List<Node>();
             internal readonly List<Node> changed = new List<Node>();
-            /// <summary>The meshes the file renames with their node (filled as the file is written).</summary>
+            /// <summary>The meshes the import named otherwise, old name to new (told by the first import).</summary>
             internal readonly Dictionary<string, string> meshNames = new Dictionary<string, string>(StringComparer.Ordinal);
             internal readonly Dictionary<string, string> paths = new Dictionary<string, string>(StringComparer.Ordinal);
         }
@@ -88,7 +89,8 @@ namespace SashaRX.UnityMeshLab
             if (!outcome.Done || plan.changed.Count == 0) return outcome;
 
             var oldIds = ObjectIds(plan);
-            var oldMeshes = MeshIds(modelPath);
+            var newPaths = plan.nodes.ToDictionary(n => n.transform, n => n.newPath);
+            var oldMeshes = NodeMeshes(plan.model, t => newPaths[t]);
             try { WriteFile(plan); }
             catch (Exception ex) when (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
             {
@@ -96,12 +98,24 @@ namespace SashaRX.UnityMeshLab
                 return outcome;
             }
             outcome.renamed = plan.changed.Count;
-            RenameInSidecar(plan);
+            // The sidecar's node paths are read by the import (collision placed at the root): they follow first.
+            RenameInSidecar(plan, null);
             var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
-            KeepMeshIds(importer, plan, oldMeshes);
             importer.SaveAndReimport();
+            // Unity names a mesh after a node that shows it: which meshes took a new name is told by the import.
+            // They get their IDs back through the name table, and the sidecar's entries follow, in one more import.
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            var meshes = RenamedMeshes(oldMeshes, NodeMeshes(model, t => CollisionHierarchyAnalyzer.RelativePath(model.transform, t)));
+            if (meshes.Count > 0)
+            {
+                plan.meshNames.Clear();
+                foreach (var m in meshes.Values) plan.meshNames[m.oldName] = m.newName;
+                RenameInSidecar(plan, plan.meshNames);
+                KeepMeshIds(importer, meshes);
+                importer.SaveAndReimport();
+            }
 
-            var moved = MovedIds(modelPath, plan, oldIds, oldMeshes, outcome.warnings);
+            var moved = MovedIds(modelPath, oldIds, outcome.warnings);
             outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings));
             foreach (string file in outcome.rebound) AssetDatabase.ImportAsset(file, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
             ReloadScenes(outcome.rebound);
@@ -261,6 +275,9 @@ namespace SashaRX.UnityMeshLab
         static IEnumerable<(string kind, UnityEngine.Object obj)> Objects(Transform node)
         {
             yield return ("GameObject", node.gameObject);
+            var mesh = node.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh
+                : node.TryGetComponent<SkinnedMeshRenderer>(out var skinned) ? skinned.sharedMesh : null;
+            if (mesh != null && EditorUtility.IsPersistent(mesh)) yield return (MeshKind, mesh);
             var seen = new Dictionary<Type, int>();
             foreach (var component in node.GetComponents<Component>())
             {
@@ -272,17 +289,21 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static Dictionary<string, long> MeshIds(string modelPath)
+        // The name of each mesh the nodes show, by its ID.
+        // Each mesh a node shows, by the node's path: its ID and name.
+        static Dictionary<string, (long id, string name)> NodeMeshes(GameObject model, Func<Transform, string> pathOf)
         {
-            var ids = new Dictionary<string, long>(StringComparer.Ordinal);
-            foreach (var mesh in AssetDatabase.LoadAllAssetsAtPath(modelPath).OfType<Mesh>())
-                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out _, out long id)) ids[mesh.name] = id;
-            return ids;
+            var meshes = new Dictionary<string, (long, string)>(StringComparer.Ordinal);
+            foreach (var t in model.GetComponentsInChildren<Transform>(true).Where(t => t != model.transform))
+            {
+                var mesh = Objects(t).Where(o => o.kind == MeshKind).Select(o => o.obj).FirstOrDefault();
+                if (mesh != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out _, out long id)) meshes[pathOf(t)] = (id, mesh.name);
+            }
+            return meshes;
         }
 
         // The model's objects whose IDs the import changed, old ID to new.
-        static Dictionary<long, long> MovedIds(string modelPath, Plan plan, Dictionary<(string path, string kind), long> oldIds,
-            Dictionary<string, long> oldMeshes, List<string> warnings)
+        static Dictionary<long, long> MovedIds(string modelPath, Dictionary<(string path, string kind), long> oldIds, List<string> warnings)
         {
             var moved = new Dictionary<long, long>();
             var now = CurrentIds(AssetDatabase.LoadAssetAtPath<GameObject>(modelPath));
@@ -292,13 +313,18 @@ namespace SashaRX.UnityMeshLab
                     warnings.Add($"'{CollisionHierarchyAnalyzer.NodeName(pair.Key.path)}' ({pair.Key.kind.Split('#')[0]}) is not in the import any more; what used it is left as it was");
                 else if (id != pair.Value) moved[pair.Value] = id;
             }
-            var meshes = MeshIds(modelPath);
-            foreach (var pair in oldMeshes)
-            {
-                string name = plan.meshNames.TryGetValue(pair.Key, out string renamed) ? renamed : pair.Key;
-                if (meshes.TryGetValue(name, out long id) && id != pair.Value) moved[pair.Value] = id;
-            }
             return moved;
+        }
+
+        // The meshes the import named otherwise, by their old ID: their old and new names.
+        static Dictionary<long, (string oldName, string newName)> RenamedMeshes(Dictionary<string, (long id, string name)> before,
+            Dictionary<string, (long id, string name)> after)
+        {
+            var renamed = new Dictionary<long, (string, string)>();
+            foreach (var pair in before)
+                if (after.TryGetValue(pair.Key, out var now) && now.name != pair.Value.name && !renamed.ContainsKey(pair.Value.id))
+                    renamed[pair.Value.id] = (pair.Value.name, now.name);
+            return renamed;
         }
 
         // Each object of the model by its node's path and its kind, with its ID.
@@ -316,26 +342,25 @@ namespace SashaRX.UnityMeshLab
 
         // The importer gives a mesh the ID its name table holds for the mesh's name: the renamed
         // meshes keep theirs, and everything that uses one (also in binary assets) keeps it.
-        static void KeepMeshIds(ModelImporter importer, Plan plan, Dictionary<string, long> oldMeshes)
+        static void KeepMeshIds(ModelImporter importer, Dictionary<long, (string oldName, string newName)> meshes)
         {
             var table = new SerializedObject(importer).FindProperty("m_InternalIDToNameTable");
             if (table == null) return;
-            foreach (var pair in plan.meshNames)
+            foreach (var pair in meshes)
             {
-                if (!oldMeshes.TryGetValue(pair.Key, out long id)) continue;
                 for (int i = table.arraySize - 1; i >= 0; i--)
                 {
                     var entry = table.GetArrayElementAtIndex(i);
                     var key = entry.FindPropertyRelative(First);
                     if (key.FindPropertyRelative(First).intValue == MeshClass &&
-                        (key.FindPropertyRelative(Second).longValue == id || entry.FindPropertyRelative(Second).stringValue == pair.Value))
+                        (key.FindPropertyRelative(Second).longValue == pair.Key || entry.FindPropertyRelative(Second).stringValue == pair.Value.newName))
                         table.DeleteArrayElementAtIndex(i);
                 }
                 table.arraySize++;
                 var added = table.GetArrayElementAtIndex(table.arraySize - 1);
                 added.FindPropertyRelative(First).FindPropertyRelative(First).intValue = MeshClass;
-                added.FindPropertyRelative(First).FindPropertyRelative(Second).longValue = id;
-                added.FindPropertyRelative(Second).stringValue = pair.Value;
+                added.FindPropertyRelative(First).FindPropertyRelative(Second).longValue = pair.Key;
+                added.FindPropertyRelative(Second).stringValue = pair.Value.newName;
             }
             table.serializedObject.ApplyModifiedPropertiesWithoutUndo();
         }
@@ -355,10 +380,7 @@ namespace SashaRX.UnityMeshLab
                 var mesh = fbx.GetMesh();
                 // The mesh takes the new name only where it is this node's own and named after it.
                 if (mesh != null && mesh.GetName() == node.oldName && mesh.GetNodeCount() == 1)
-                {
                     mesh.SetName(node.newName);
-                    plan.meshNames[node.oldName] = node.newName;
-                }
                 fbx.SetName(node.newName);
             }
             document.SaveAtomic(AssetFilePath.Physical(plan.modelPath));
@@ -394,19 +416,36 @@ namespace SashaRX.UnityMeshLab
         // ── Sidecar ──
 
         // The sidecar names meshes by name and nodes by path: both follow, before the import reads them.
-        static void RenameInSidecar(Plan plan)
+        // With meshNames, the mesh names follow (after the import told them); without, the node paths.
+        static bool RenameInSidecar(Plan plan, Dictionary<string, string> meshNames)
         {
             var data = SidecarStore.Load(plan.modelPath);
-            if (data == null) return;
+            if (data == null) return false;
+            bool changed = meshNames != null ? RenameMeshes(data, meshNames) : RenamePaths(data, plan);
+            if (changed) SidecarStore.Save(data);
+            return changed;
+        }
+
+        static bool RenameMeshes(Uv2DataAsset data, Dictionary<string, string> meshNames)
+        {
             bool changed = false;
             foreach (var entry in data.entries)
-                changed |= Rename(ref entry.meshName, plan.meshNames);
+                changed |= Rename(ref entry.meshName, meshNames);
             foreach (var entry in data.collisionEntries)
             {
                 string source = entry.sourceMeshName;
-                if (Rename(ref entry.sourceMeshName, plan.meshNames) && MeshNaming.GroupKey(source) == entry.meshGroupKey)
-                    entry.meshGroupKey = MeshNaming.GroupKey(entry.sourceMeshName);
-                changed |= entry.sourceMeshName != source;
+                if (!Rename(ref entry.sourceMeshName, meshNames)) continue;
+                if (MeshNaming.GroupKey(source) == entry.meshGroupKey) entry.meshGroupKey = MeshNaming.GroupKey(entry.sourceMeshName);
+                changed = true;
+            }
+            return changed;
+        }
+
+        static bool RenamePaths(Uv2DataAsset data, Plan plan)
+        {
+            bool changed = false;
+            foreach (var entry in data.collisionEntries)
+            {
                 changed |= Rename(ref entry.sourceHierarchyPath, plan.paths);
                 changed |= RenameDocumentPath(ref entry.sourceDocumentHierarchyPath, plan);
             }
@@ -415,7 +454,7 @@ namespace SashaRX.UnityMeshLab
                 string path = data.collisionAtRoot[i];
                 if (Rename(ref path, plan.paths)) { data.collisionAtRoot[i] = path; changed = true; }
             }
-            if (changed) SidecarStore.Save(data);
+            return changed;
         }
 
         static bool Rename(ref string value, Dictionary<string, string> map)
