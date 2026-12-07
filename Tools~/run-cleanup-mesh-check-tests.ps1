@@ -33,11 +33,13 @@ $cleanupPackage = (Resolve-Path -LiteralPath $PackagePath).Path
 $cleanupUnity = (Resolve-Path -LiteralPath $UnityEditor).Path
 $cleanupPackageInfo = Get-Content -LiteralPath (Join-Path $cleanupPackage 'package.json') -Raw | ConvertFrom-Json
 if ($cleanupPackageInfo.name -ne 'com.sasharx.unitymeshlab') { throw 'PackagePath must point to UnityMeshLab.' }
-$cleanupFixtureNames = @('CleanupMeshCheckTests', 'CleanupMeshCheckHighlightTests', 'CleanupMeshCheckUndoTests')
+$cleanupFixtureNames = @('CleanupMeshCheckTests', 'CleanupMeshCheckHighlightTests', 'CleanupMeshCheckUndoTests', 'CleanupMeshDefectRowTests', 'MeshDefectsTests')
 $cleanupExpectedCases = @{
     'SashaRX.UnityMeshLab.Tests.CleanupMeshCheckTests' = 24
     'SashaRX.UnityMeshLab.Tests.CleanupMeshCheckHighlightTests' = 16
     'SashaRX.UnityMeshLab.Tests.CleanupMeshCheckUndoTests' = 4
+    'SashaRX.UnityMeshLab.Tests.CleanupMeshDefectRowTests' = 16
+    'SashaRX.UnityMeshLab.Tests.MeshDefectsTests' = 14
 }
 foreach ($cleanupName in $cleanupFixtureNames) {
     if (!(Test-Path -LiteralPath (Join-Path $cleanupPackage "Tests/Editor/$cleanupName.cs"))) {

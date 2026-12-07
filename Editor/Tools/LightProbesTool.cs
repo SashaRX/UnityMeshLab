@@ -52,6 +52,8 @@ namespace SashaRX.UnityMeshLab
             public float redundancyError = new ProbeLayoutSettings().RedundancyError;
             public bool glassIsolates = new ProbeLayoutSettings().GlassIsolates;
             public bool showInScene = true, showLinks = true, compareReference;
+            // The column the Groups step's list is ordered by; none: as the scene has them.
+            public UiSort groupSort;
             public bool onlyReferenceZones, showSettings, showDraft;
             public string zoneFilter = "";
             // Groups of the room list folded by hand, by their path in the Hierarchy.

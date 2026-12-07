@@ -29,9 +29,13 @@ namespace SashaRX.UnityMeshLab
         // The list's columns: the group's colour and its switch, what it is in a few words, its three buttons.
         const float GroupMarkColumn = UiTheme.SwatchSize + UiTheme.CheckWidth + 2f * UiTheme.RowGap;
         const float GroupStateColumn = 2f * UiTheme.RowLabelWidth;
+        // The count of probes: a number's width and room for the mark of what the list is ordered by.
+        const float GroupCountColumn = UiTheme.NumberWidth + UiTheme.StateIconWidth;
+        // The list's columns by their titles: what the list is ordered by is kept under them.
+        const string GroupTitle = "Group", RoomsTitle = "Rooms", ProbesTitle = "Probes", StateTitle = "State";
         const float GroupActionsColumn = 2f * UiTheme.RowButtonWidth + UiTheme.RowWideButtonWidth + 3f * UiTheme.RowGap;
         // The pane's width from which a row holds the rooms a group stands in beside a name of one width, its buttons still in view.
-        internal const float GroupWideWidth = GroupMarkColumn + UiTheme.FieldMaxWidth + UiTheme.FieldWidth + UiTheme.NumberWidth + GroupStateColumn
+        internal const float GroupWideWidth = GroupMarkColumn + UiTheme.FieldMaxWidth + UiTheme.FieldWidth + GroupCountColumn + GroupStateColumn
             + GroupActionsColumn + UiTheme.SettingsChrome;
         // Read again like the room list: after hierarchy changes or a new Undo step, at most once per ZonesRereadSeconds while the
         // step is drawn.
@@ -97,13 +101,57 @@ namespace SashaRX.UnityMeshLab
             }
             // A wide pane has room for the rooms a group stands in: the names keep one width and the rooms take the rest.
             bool wide = width >= GroupWideWidth;
-            if (wide)
-                UiList.Header((null, GroupMarkColumn), ("Group", UiTheme.FieldMaxWidth), ("Rooms", 0f), ("Probes", UiTheme.NumberWidth), ("State", GroupStateColumn),
-                    (null, GroupActionsColumn));
-            else
-                UiList.Header((null, GroupMarkColumn), ("Group", 0f), ("Probes", UiTheme.NumberWidth), ("State", GroupStateColumn), (null, GroupActionsColumn));
+            if (DrawGroupsHeader(wide))
+            {
+                SaveWindowPreferences();
+                Repaint();
+            }
+            UiSort sort = state.groupSort;
+            if (sort.Active)
+                shown.Sort((a, b) => CompareGroups(a, b, sort));
             UiList.Rows(ref groupScroll, ref groupViewHeight, shown, row => DrawGroupRow(row.info, row.index, running, wide));
             DrawFocusedGroup(groups);
+        }
+
+        // The titles over the list; a click on one orders the list by it. True when the order changed.
+        bool DrawGroupsHeader(bool wide)
+        {
+            if (wide)
+                return UiList.Header(ref state.groupSort, (null, GroupMarkColumn, false), (GroupTitle, UiTheme.FieldMaxWidth, true), (RoomsTitle, 0f, true),
+                    (ProbesTitle, GroupCountColumn, true), (StateTitle, GroupStateColumn, true), (null, GroupActionsColumn, false));
+            return UiList.Header(ref state.groupSort, (null, GroupMarkColumn, false), (GroupTitle, 0f, true), (ProbesTitle, GroupCountColumn, true),
+                (StateTitle, GroupStateColumn, true), (null, GroupActionsColumn, false));
+        }
+
+        static int ByGroupColumn(ProbeGroupInfo a, ProbeGroupInfo b, string column)
+        {
+            switch (column)
+            {
+                case GroupTitle: return string.Compare(a.group.name, b.group.name, StringComparison.OrdinalIgnoreCase);
+                case RoomsTitle: return string.Compare(FirstRoom(a), FirstRoom(b), StringComparison.OrdinalIgnoreCase);
+                case ProbesTitle: return a.Count.CompareTo(b.Count);
+                case StateTitle: return GroupStateOrder(a, b);
+                default: return 0;
+            }
+        }
+
+        // The room most of a group's probes stand in: what the Rooms column begins with.
+        static string FirstRoom(ProbeGroupInfo info) => info.rooms.Count == 0 ? "" : info.rooms[0].room;
+
+        // By how much a group's state asks for a look, then by its words.
+        static int GroupStateOrder(ProbeGroupInfo a, ProbeGroupInfo b)
+        {
+            var (stateA, wordsA, _) = GroupState(a);
+            var (stateB, wordsB, _) = GroupState(b);
+            int c = UiStatus.Rank(stateA).CompareTo(UiStatus.Rank(stateB));
+            return c != 0 ? c : string.Compare(wordsA, wordsB, StringComparison.Ordinal);
+        }
+
+        /// <summary>Two rows of the list by the column the user ordered it by; rows equal in it stay as the scene has them.</summary>
+        internal static int CompareGroups((ProbeGroupInfo info, int index) a, (ProbeGroupInfo info, int index) b, UiSort sort)
+        {
+            int c = sort.Active ? sort.Order(ByGroupColumn(a.info, b.info, sort.by)) : 0;
+            return c != 0 ? c : a.index.CompareTo(b.index);
         }
 
         static string GroupsSummary(List<ProbeGroupInfo> groups)
@@ -170,7 +218,7 @@ namespace SashaRX.UnityMeshLab
                 if (wide)
                     GUILayout.Label(new GUIContent(RoomsText(info), "The rooms the group's probes stand in, most probes first"), EditorStyles.miniLabel,
                         GUILayout.MinWidth(UiTheme.FieldWidth), GUILayout.ExpandWidth(true));
-                GUILayout.Label(info.Count.ToString("N0"), GUILayout.Width(UiTheme.NumberWidth));
+                GUILayout.Label(info.Count.ToString("N0"), GUILayout.Width(GroupCountColumn));
                 var (grade, words, why) = GroupState(info);
                 UiStatus.Text(grade, words, GroupStateColumn, why);
                 DrawGroupButtons(info, running);
