@@ -1,11 +1,10 @@
 // PrepareTool.cs — the Prepare tab: the prepare chain (PrepareRunner) over the models, prefabs
-// and scene objects selected in the Project window or a scene. The chain's steps head the tab,
-// Preview and Apply under them, above both pages: after a Preview the Result page still has Apply.
-// The Chain page lists the selection with the recipe each target takes, and a card per step:
-// what it does, and whether it runs this time. That is a run's choice: the recipes stay as they
-// are, and Edit Recipes opens them in Project Settings. Preview plans the chain and changes
-// nothing. Apply makes the changes, an Error in a plan blocking it. The Result page shows a
-// block per target and a row per step, its report's lines under it.
+// and scene objects selected in the Project window or a scene. The settings column holds the
+// selection with the recipe each target takes, a box per step of the chain (what it does, and
+// whether it runs this time: a run's choice, the recipes stay as they are, Edit Recipes opens
+// them in Project Settings), and Preview and Apply. Preview plans the chain and changes nothing.
+// Apply makes the changes, an Error in a plan blocking it. Both are the tab's job, a target a
+// step. The result pane shows a block per target and a row per step, its report's lines under it.
 
 using System;
 using System.Collections.Generic;
@@ -16,18 +15,17 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("prepare", MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets)]
-    public sealed class PrepareTool : IUvTool, IUvToolFullWindow
+    internal sealed class PrepareTool : MeshLabTab, IUvToolFullWindow
     {
-        enum Page { Chain, Result }
-
-        static readonly GUIContent[] Pages =
-        {
-            new GUIContent("Chain", "The selection, the recipe each takes and the steps of this run."),
-            new GUIContent("Result", "What the last Preview or Apply found or changed, per target and step."),
-        };
-
         const string OffThisRun = "off for this run";
-        const float StepWidth = 110, LineIndent = 30, LevelWidth = 70;
+        const string ColumnsKey = "Prepare.Columns";
+        const string About = "Checks the selected models, prefabs and scene objects against their recipe and makes them ready: "
+            + "the fixes in the FBX, the importer, materials, colliders, the prefab.";
+        const string NothingSelected = "Select FBX models, prefabs or scene objects in the Project window or a scene.";
+        // A step's name beside its fold arrow in a result, a line's level in words, a line under its step, and how
+        // many of a long selection the column lists.
+        const float StepWidth = UiTheme.CheckNameWidth, LevelWidth = UiTheme.NumberWidth, LineIndent = 2f * UiTheme.StateIconWidth;
+        const int MaxListed = 12;
 
         readonly HashSet<string> offThisRun = new HashSet<string>(StringComparer.Ordinal);
         readonly Dictionary<string, bool> openRows = new Dictionary<string, bool>(StringComparer.Ordinal);
@@ -35,35 +33,23 @@ namespace SashaRX.UnityMeshLab
         List<PrepareResult> results = new List<PrepareResult>();
         IReadOnlyList<IPrepareStep> chainSteps;
         string resultTitle;
-        Page page;
-        Vector2 scroll;
-        Dictionary<PrepareLevel, GUIStyle> levelStyles;
-        GUIStyle stepBox;
+        Vector2 settingsScroll, resultScroll;
 
-        public string ToolName => "Prepare";
-        public string ToolId => "prepare";
-        public int ToolOrder => 46;
-        public Action RequestRepaint { get; set; }
+        public override string ToolName => "Prepare";
+        public override string ToolId => "prepare";
+        public override int ToolOrder => 46;
 
-        public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
+        protected override void OnActivated()
         {
             Listen(OnSelectionChanged, true);
             ReadSelection();
         }
 
-        public void OnDeactivate()
-        {
-            Listen(OnSelectionChanged, false);
-        }
+        // A run in flight goes on behind the next tab: it took its targets when it started.
+        protected override void OnDeactivating() => Listen(OnSelectionChanged, false);
 
-        public void OnRefresh() { /* The tab follows the selection, not the LODGroup context. */ }
-        public void OnDrawSidebar() { /* Controls occupy the full window body. */ }
-        public void OnDrawToolbarExtra() { /* No mesh canvas toolbar. */ }
-        public void OnDrawStatusBar() { /* Results are shown on the Result page. */ }
-        public void OnDrawCanvasOverlay(UvCanvasView canvas, float cx, float cy, float sz) { /* No mesh canvas. */ }
-        public IEnumerable<UvCanvasView.FillModeEntry> GetFillModes() => Array.Empty<UvCanvasView.FillModeEntry>();
         // The steps edit through the runner; the scene view only shows a finding asked for (Show in Scene).
-        public void OnSceneGUI(SceneView sv)
+        public override void OnSceneGUI(SceneView sv)
         {
             if (Event.current.type == EventType.Repaint) DrawFinding();
         }
@@ -83,13 +69,10 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // A run starts after the GUI event that asked for it, outside its layout.
-        static void Later(Action action) => EditorApplication.delayCall += () => action();
-
         void OnSelectionChanged()
         {
             ReadSelection();
-            RequestRepaint?.Invoke();
+            Repaint();
         }
 
         // The selected targets and their chains; the chain's steps (names, purposes) from the first, else a recipe's.
@@ -99,43 +82,58 @@ namespace SashaRX.UnityMeshLab
             chainSteps = selection.Count > 0 ? selection[0].chain.Steps : new PrepareRecipe { colliderSurfaces = false }.Steps();
         }
 
-        public void OnDrawWindowContent()
+        public void OnDrawWindowContent() => UiColumns.Draw(ColumnsKey, ref settingsScroll, DrawChainColumn, DrawResultPane);
+
+        // ── The settings column: what is selected, the steps of this run, Preview and Apply ──
+
+        void DrawChainColumn()
         {
-            InitStyles();
-            EditorGUILayout.Space(4);
-            DrawChainHeader();
-            EditorGUILayout.Space(4);
-            // Above both pages: Apply follows a Preview without going back to the Chain page.
-            DrawButtons();
-            EditorGUILayout.Space(4);
-            page = (Page)GUILayout.Toolbar((int)page, Pages);
-            scroll = EditorGUILayout.BeginScrollView(scroll);
-            if (page == Page.Chain) DrawChainPage();
-            else DrawResultPage();
-            EditorGUILayout.EndScrollView();
+            UiStatus.Note(About);
+            using (new EditorGUI.DisabledScope(Busy))
+            {
+                DrawSelection();
+                UiSection.Gap();
+                for (int i = 0; i < chainSteps.Count; i++) DrawStep(i, chainSteps[i]);
+            }
+            UiSection.Gap();
+            DrawActions();
+            UiSection.Gap();
+            if (UiActions.Button("Edit Recipes…", "Open the recipes in Project Settings ▸ Mesh Lab: the steps, their settings and the requirements Validate checks."))
+                SettingsService.OpenProjectSettings("Project/Mesh Lab");
         }
 
-        // ── Header: what is selected → each step of the chain ──
+        void DrawSelection()
+        {
+            if (selection.Count == 0)
+            {
+                UiEmptyState.Draw("Nothing selected", NothingSelected);
+                return;
+            }
+            UiSection.Draw("Selected: " + SelectionName(), () =>
+            {
+                foreach (var (target, chain) in selection.Take(MaxListed)) DrawTarget(target, chain);
+                if (selection.Count > MaxListed)
+                    UiStatus.Note($"… and {selection.Count - MaxListed} more.");
+                int without = selection.Count - WithRecipe;
+                if (without > 0)
+                    UiStatus.Line(UiState.Warning, $"{without} of {selection.Count} with no recipe: no step runs on {(without == 1 ? "it" : "them")}.",
+                        "A recipe takes a target by its name or folder. Add one in Edit Recipes…");
+            }, "What the chain runs on: the selection in the Project window or a scene, each with the recipe it takes.");
+        }
 
-        void DrawChainHeader()
+        static void DrawTarget(PrepareTarget target, PrepareChain chain)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label(new GUIContent(SelectionName(), "What the chain runs on: the selection in the Project window or a scene."), stepBox);
-                for (int i = 0; i < chainSteps.Count; i++)
-                {
-                    var step = chainSteps[i];
-                    GUILayout.Label("→", EditorStyles.miniLabel, GUILayout.ExpandWidth(false));
-                    using (new EditorGUI.DisabledScope(offThisRun.Contains(step.Name)))
-                        GUILayout.Label(new GUIContent($"{i + 1} {step.Name}", step.Purpose), stepBox);
-                }
+                GUILayout.Label(KindName(target.Kind), EditorStyles.miniLabel, GUILayout.Width(UiTheme.RowLabelWidth));
+                if (GUILayout.Button(new GUIContent(target.Name, target.Display), EditorStyles.label)) Ping(target);
                 GUILayout.FlexibleSpace();
+                UiStatus.Line(chain.Recipe != null ? UiState.Ok : UiState.Skipped, chain.Recipe != null ? chain.Recipe.name : "no recipe", chain.Match);
             }
         }
 
         string SelectionName()
         {
-            if (selection.Count == 0) return "Nothing selected";
             var kinds = selection.GroupBy(s => s.target.Kind).Select(g => KindCount(g.Key, g.Count()));
             return string.Join(", ", kinds);
         }
@@ -160,49 +158,16 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // ── Chain page: the selection, a card per step ──
-
-        void DrawChainPage()
-        {
-            EditorGUILayout.Space(4);
-            DrawSelection();
-            EditorGUILayout.Space(6);
-            for (int i = 0; i < chainSteps.Count; i++) DrawCard(i, chainSteps[i]);
-            EditorGUILayout.Space(6);
-            if (GUILayout.Button(new GUIContent("Edit Recipes…", "Open the recipes in Project Settings ▸ Mesh Lab: the steps, their settings and the requirements Validate checks."), GUILayout.Height(20)))
-                SettingsService.OpenProjectSettings("Project/Mesh Lab");
-        }
-
-        void DrawSelection()
-        {
-            EditorGUILayout.LabelField("Selected", EditorStyles.boldLabel);
-            if (selection.Count == 0)
-            {
-                EditorGUILayout.HelpBox("Select FBX models, prefabs or scene objects in the Project window or a scene.", MessageType.Info);
-                return;
-            }
-            foreach (var (target, chain) in selection)
-            {
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    GUILayout.Label(KindName(target.Kind), EditorStyles.miniLabel, GUILayout.Width(80));
-                    if (GUILayout.Button(new GUIContent(target.Name, target.Display), EditorStyles.label)) Ping(target);
-                    GUILayout.FlexibleSpace();
-                    var recipe = new GUIContent(chain.Recipe != null ? chain.Recipe.name : "no recipe", chain.Match);
-                    GUILayout.Label(recipe, chain.Recipe != null ? EditorStyles.miniBoldLabel : levelStyles[PrepareLevel.Unchanged]);
-                }
-            }
-        }
-
         static void Ping(PrepareTarget target)
         {
             var obj = target.SceneObject != null ? target.SceneObject : AssetDatabase.LoadMainAssetAtPath(target.AssetPath);
             if (obj != null) EditorGUIUtility.PingObject(obj);
         }
 
-        void DrawCard(int index, IPrepareStep step)
+        // A step of the chain: whether it runs this time, what it does, and what the selection's recipes say of it.
+        void DrawStep(int index, IPrepareStep step)
         {
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            UiSection.Draw(null, () =>
             {
                 bool on = !offThisRun.Contains(step.Name);
                 bool next = EditorGUILayout.ToggleLeft(new GUIContent($"{index + 1}  {step.Name}",
@@ -212,77 +177,103 @@ namespace SashaRX.UnityMeshLab
                     if (next) offThisRun.Remove(step.Name);
                     else offThisRun.Add(step.Name);
                 }
-                EditorGUILayout.LabelField(step.Purpose, EditorStyles.wordWrappedMiniLabel);
+                UiStatus.Note(step.Purpose);
                 if (selection.Count > 0)
-                    EditorGUILayout.LabelField(next ? InRecipes(index) : "Off for this run.", EditorStyles.miniLabel);
-            }
+                    UiStatus.Line(next ? StepState(index) : UiState.Skipped, next ? InRecipes(index) : "Off for this run.");
+            });
         }
 
-        // "On in the recipe of all 3", "On for 2 of 3 (off in their recipe or no recipe for the rest)".
+        int OnInRecipes(int index) => selection.Count(s => index < s.chain.Steps.Count && !(s.chain.Steps[index] is SkippedStep));
+
+        // The targets a recipe takes: a step's line counts these, the rest are named once under the selection.
+        int WithRecipe => selection.Count(s => s.chain.Recipe != null);
+
+        // On for every target a recipe takes, for some, or for none: a step no recipe runs is not this run's to turn on.
+        UiState StepState(int index)
+        {
+            int on = OnInRecipes(index);
+            if (on == 0) return UiState.Skipped;
+            return on >= WithRecipe ? UiState.Ok : UiState.Warning;
+        }
+
+        // "On in the recipe of all 3", "On for 2 of 3; off in the recipe of the rest."
         string InRecipes(int index)
         {
-            int on = selection.Count(s => index < s.chain.Steps.Count && !(s.chain.Steps[index] is SkippedStep));
-            if (on == selection.Count) return selection.Count == 1 ? "On in the recipe." : $"On in the recipe of all {selection.Count}.";
-            if (on == 0) return "Off: off in the recipe, or no recipe matches.";
-            return $"On for {on} of {selection.Count}; off in the recipe of the rest, or no recipe matches.";
+            int on = OnInRecipes(index), with = WithRecipe;
+            if (with == 0) return "Off: no recipe matches.";
+            if (on == 0) return "Off in the recipe.";
+            if (on >= with) return with == 1 ? "On in the recipe." : $"On in the recipe of all {with}.";
+            return $"On for {on} of {with}; off in the recipe of the rest.";
         }
 
-        void DrawButtons()
+        // Preview looks, Apply is the tab's one main action. Both wait for a selection and for the job in flight.
+        void DrawActions()
         {
-            using (new EditorGUILayout.HorizontalScope())
-            using (new EditorGUI.DisabledScope(selection.Count == 0))
-            {
-                var color = GUI.backgroundColor;
-                GUI.backgroundColor = new Color(.6f, .75f, .9f);
-                if (GUILayout.Button(new GUIContent("Preview", "Plan every step and change nothing."), GUILayout.Height(24)))
-                    Later(() => Run(false));
-                GUI.backgroundColor = new Color(.4f, .8f, .4f);
-                if (GUILayout.Button(new GUIContent("Apply", "Make the changes; an error in any step's plan blocks them."), GUILayout.Height(24)))
-                    Later(() => Run(true));
-                GUI.backgroundColor = color;
-            }
+            string blocked = selection.Count == 0 ? NothingSelected : JobBlockedBy;
+            if (UiActions.Button("Preview", "Plan every step and change nothing.", UiRole.Check, blocked))
+                Later(() => StartRun(false));
+            if (UiActions.Primary("Apply", "Make the changes; an error in any step's plan blocks them.", blocked))
+                Later(() => StartRun(true));
         }
 
-        void Run(bool apply)
+        // ── The run: the tab's job, a target a step ──
+
+        void StartRun(bool apply)
         {
             ReadSelection();
+            if (selection.Count == 0) return;
+            var targets = selection.ToList();
             var runs = new List<PrepareResult>();
-            try
+            Run(new UiJob(apply ? "Prepare: Apply" : "Prepare: Preview")
+                .InSlices(apply ? "Applying the chain" : "Planning the chain", () => RunTargets(targets, apply, runs))
+                .Then((outcome, error) => ShowRun(runs, apply ? "Apply" : "Preview", outcome)));
+        }
+
+        // One target a step: the editor has a frame between two, and a cancel stops before the next.
+        IEnumerator<float> RunTargets(List<(PrepareTarget target, PrepareChain chain)> targets, bool apply, List<PrepareResult> runs)
+        {
+            for (int i = 0; i < targets.Count; i++)
             {
-                for (int i = 0; i < selection.Count; i++)
-                {
-                    var (target, chain) = selection[i];
-                    if (EditorUtility.DisplayCancelableProgressBar(apply ? "Prepare: Apply" : "Prepare: Preview", target.Display, (float)i / selection.Count))
-                        break;
-                    var run = chain.Without(offThisRun, OffThisRun);
-                    var result = apply ? PrepareRunner.Apply(target, run) : PrepareRunner.Preview(target, run);
-                    result.Log();
-                    runs.Add(result);
-                }
+                var (target, chain) = targets[i];
+                var run = chain.Without(offThisRun, OffThisRun);
+                var result = apply ? PrepareRunner.Apply(target, run) : PrepareRunner.Preview(target, run);
+                result.Log();
+                runs.Add(result);
+                yield return (i + 1f) / targets.Count;
             }
-            finally { EditorUtility.ClearProgressBar(); }
+        }
+
+        // What the run did, also when it was cancelled or failed on the way: the targets it reached.
+        void ShowRun(List<PrepareResult> runs, string what, UiJobOutcome outcome)
+        {
             results = runs;
             openRows.Clear();
             HideFinding();   // the run may have changed the mesh it was drawn from
-            resultTitle = $"{(apply ? "Apply" : "Preview")} at {DateTime.Now:HH:mm:ss}";
-            page = Page.Result;
+            resultTitle = $"{what} at {DateTime.Now:HH:mm:ss}" + (outcome == UiJobOutcome.Done ? "" : outcome == UiJobOutcome.Cancelled ? ", cancelled" : ", failed");
             ReadSelection();
-            RequestRepaint?.Invoke();
+            Repaint();
         }
 
-        // ── Result page: a block per target, a row per step, its lines under it ──
+        // ── The result pane: a block per target, a row per step, its lines under it ──
 
-        void DrawResultPage()
+        void DrawResultPane()
         {
-            EditorGUILayout.Space(4);
             if (results.Count == 0)
             {
-                EditorGUILayout.HelpBox("Preview or Apply the chain to see what it finds and changes.", MessageType.Info);
+                if (Busy) UiEmptyState.Draw("Running…", "The result appears when the run is over. The editor stays usable meanwhile.");
+                else UiEmptyState.Draw("No result yet", "Preview the chain to see what it finds and would change, or Apply it.");
                 return;
             }
-            EditorGUILayout.LabelField(resultTitle, ResultCounts(), EditorStyles.boldLabel);
+            // Stacked under the settings the whole tab scrolls; beside them the result scrolls on its own, up and down only.
+            if (!UiColumns.ResultStacked)
+                resultScroll = EditorGUILayout.BeginScrollView(resultScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
+            UiStatus.Line(ResultState(), $"{resultTitle}: {ResultCounts()}");
             for (int r = 0; r < results.Count; r++) DrawResult(r, results[r]);
+            if (!UiColumns.ResultStacked)
+                EditorGUILayout.EndScrollView();
         }
+
+        UiState ResultState() => results.Select(r => r.Refused != null ? UiState.Error : LevelState(r.Level)).Aggregate(UiState.Skipped, UiStatus.Worst);
 
         string ResultCounts()
         {
@@ -291,20 +282,33 @@ namespace SashaRX.UnityMeshLab
             return $"{MeshValidation.Plural(results.Count, "target", "targets")}, {changed} with changes, {blocked} not applied";
         }
 
+        // A report's level as the layer's state: nothing to do, done, look at it, blocks Apply.
+        static UiState LevelState(PrepareLevel level)
+        {
+            switch (level)
+            {
+                case PrepareLevel.Changed: return UiState.Ok;
+                case PrepareLevel.Warning: return UiState.Warning;
+                case PrepareLevel.Error: return UiState.Error;
+                default: return UiState.Skipped;
+            }
+        }
+
         void DrawResult(int index, PrepareResult result)
         {
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            UiSection.Draw(null, () =>
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    GUILayout.Label("●", levelStyles[result.Level], GUILayout.Width(14));
+                    UiStatus.Icon(result.Refused != null ? UiState.Error : LevelState(result.Level));
                     if (GUILayout.Button(new GUIContent(result.Target.Name, result.Target.Display), EditorStyles.boldLabel)) Ping(result.Target);
                     GUILayout.FlexibleSpace();
-                    GUILayout.Label(result.State(), result.Refused != null ? levelStyles[PrepareLevel.Error] : EditorStyles.miniLabel);
+                    if (result.Refused != null) UiStatus.Line(UiState.Error, result.State());
+                    else GUILayout.Label(result.State(), EditorStyles.miniLabel);
                 }
-                if (result.Recipe != null) EditorGUILayout.LabelField(result.Recipe, EditorStyles.wordWrappedMiniLabel);
+                if (result.Recipe != null) UiStatus.Note(result.Recipe);
                 for (int s = 0; s < result.Steps.Count; s++) DrawStepRow($"{index}/{s}", s, result.Steps[s], result.Target);
-            }
+            });
         }
 
         void DrawStepRow(string key, int index, PrepareStepResult step, PrepareTarget target)
@@ -313,17 +317,38 @@ namespace SashaRX.UnityMeshLab
             if (!openRows.TryGetValue(key, out bool open)) open = step.Report.Level >= PrepareLevel.Warning;
             using (new EditorGUILayout.HorizontalScope())
             {
-                var style = step.Skipped != null ? levelStyles[PrepareLevel.Unchanged] : levelStyles[step.Report.Level];
-                GUILayout.Label("●", style, GUILayout.Width(14));
+                UiStatus.Icon(step.Skipped != null ? UiState.Skipped : LevelState(step.Report.Level));
                 string title = $"{index + 1}  {step.Step.Name}";
                 var rect = GUILayoutUtility.GetRect(StepWidth, EditorGUIUtility.singleLineHeight, GUILayout.Width(StepWidth));
                 if (hasLines) open = EditorGUI.Foldout(rect, open, title, true);
-                else EditorGUI.LabelField(new Rect(rect.x + 13, rect.y, rect.width - 13, rect.height), title);
-                GUILayout.Label(step.Summary, EditorStyles.wordWrappedMiniLabel);
+                else EditorGUI.LabelField(rect, title);
+                UiStatus.Note(step.Summary);
             }
             openRows[key] = open;
             if (!hasLines || !open) return;
             foreach (var line in step.Report.Lines.OrderByDescending(l => l.level)) DrawLine(line, target);
+        }
+
+        void DrawLine(PrepareLine line, PrepareTarget target)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Space(LineIndent);
+                UiStatus.Text(LevelState(line.level), line.level.ToString(), LevelWidth);
+                UiStatus.Note($"{line.subject} — {line.check}: {line.message}");
+            }
+            foreach (string detail in line.details) DrawUnderLine(() => UiStatus.Note(detail));
+            DrawHint(line, target);
+        }
+
+        // Under a line's words, past its level.
+        static void DrawUnderLine(Action body)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Space(LineIndent + LevelWidth + UiTheme.RowGap * 2f);
+                body();
+            }
         }
 
         // A warning or an error says, under its message, why it matters and how it is fixed
@@ -335,33 +360,31 @@ namespace SashaRX.UnityMeshLab
             bool hasHint = PrepareHelp.TryGet(line.check, out var hint);
             bool draws = FindingGeometry.Draws(line.check);
             if (!hasHint && !draws) return;
-            using (new EditorGUILayout.HorizontalScope())
+            DrawUnderLine(() =>
             {
-                GUILayout.Space(LineIndent + LevelWidth + 4);
-                GUILayout.Label(hasHint ? hint.Why : "", EditorStyles.wordWrappedMiniLabel);
-                if (line.check == LightmapCheck && GUILayout.Button(new GUIContent("Fix: clamp UV",
+                UiStatus.Note(hasHint ? hint.Why : "");
+                if (line.check == LightmapCheck && UiActions.Row("Fix: clamp UV",
                         "Clamp the model's lightmap UVs that lie outside [0,1] onto the unit square's edge, in its FBX, now, and preview again. "
                         + "However far out they lie: far out, their faces are squashed on the edge and a repack is the better fix. "
-                        + "The file's change has no Undo."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                        + "The file's change has no Undo.", UiTheme.RowLabelWidth, UiRole.Apply, JobBlockedBy))
                     Later(() => ClampLightmap(target));
                 if (!draws) return;
                 // A subject is a path within its target: two instances of one model have the same.
                 string key = TargetKey(target) + "|" + line.subject + "|" + line.check;
                 bool shown = shownKey == key;
-                if (GUILayout.Button(new GUIContent(shown ? "Hide" : "Show in Scene",
-                        "Draw the faces, edges or vertices this finding is about on the model, and frame them in the Scene view."),
-                        EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
-                {
-                    if (shown) Later(HideFinding);
-                    else Later(() => ShowFinding(key, target, line));
-                }
-            }
+                if (!UiActions.Row(shown ? "Hide" : "Show in Scene", "Draw the faces, edges or vertices this finding is about on the model, and frame them in the Scene view.",
+                        UiTheme.RowLabelWidth))
+                    return;
+                if (shown) Later(HideFinding);
+                else Later(() => ShowFinding(key, target, line));
+            });
         }
 
         const string LightmapCheck = "Lightmap UV";
 
         // The Fix step's clamp for this one target, asked for by hand: whatever the recipe's limit
-        // and whether or not the recipe has the step on. The preview follows, on the fixed model.
+        // and whether or not the recipe has the step on. The preview follows, on the fixed model. The
+        // tab's job: the FBX write in one call, then the results' targets previewed again, one a step.
         void ClampLightmap(PrepareTarget target)
         {
             var step = new FixStep(float.MaxValue, ModelFixes.LightmapUv);
@@ -372,32 +395,40 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn($"[{PrepareRunner.Tag}] {target.Display}: the lightmap UVs were not clamped: {skipped}");
                 return;
             }
-            var report = new PrepareReport(target.Display);
-            try
-            {
-                EditorUtility.DisplayProgressBar("Prepare: Fix", "Clamping lightmap UVs into [0,1]…", .5f);
-                step.Apply(context, report);
-            }
-            finally { EditorUtility.ClearProgressBar(); }
-            report.Log(FixStep.StepName);
-            PreviewAgain();
+            var again = results.ToList();
+            var previews = new List<PrepareResult>();
+            Run(new UiJob("Prepare: Fix")
+                .AtOnce("Clamping lightmap UVs into [0,1]", () =>
+                {
+                    var report = new PrepareReport(target.Display);
+                    step.Apply(context, report);
+                    report.Log(FixStep.StepName);
+                })
+                .InSlices("Previewing again", () => PreviewAgain(again, previews))
+                .Then((outcome, error) =>
+                {
+                    // Cancelled or failed on the way: the rows not reached keep their last result.
+                    previews.AddRange(again.Skip(previews.Count));
+                    ShowRun(previews, "Preview", outcome);
+                }));
         }
 
         // The results' own targets previewed again, whatever is selected now: the row a fix was
         // asked from shows the fixed model. A scene object deleted since keeps its last result.
-        void PreviewAgain()
+        IEnumerator<float> PreviewAgain(List<PrepareResult> again, List<PrepareResult> previews)
         {
-            results = results.Select(result =>
+            for (int i = 0; i < again.Count; i++)
             {
-                var target = result.Target;
-                if (target.Kind == PrepareTargetKind.SceneObject && target.SceneObject == null) return result;
-                var preview = PrepareRunner.Preview(target, PrepareRunner.Chain(target).Without(offThisRun, OffThisRun));
-                preview.Log();
-                return preview;
-            }).ToList();
-            HideFinding();
-            resultTitle = $"Preview at {DateTime.Now:HH:mm:ss}";
-            RequestRepaint?.Invoke();
+                var target = again[i].Target;
+                if (target.Kind == PrepareTargetKind.SceneObject && target.SceneObject == null) previews.Add(again[i]);
+                else
+                {
+                    var preview = PrepareRunner.Preview(target, PrepareRunner.Chain(target).Without(offThisRun, OffThisRun));
+                    preview.Log();
+                    previews.Add(preview);
+                }
+                yield return (i + 1f) / again.Count;
+            }
         }
 
         static string TargetKey(PrepareTarget target)
@@ -411,13 +442,12 @@ namespace SashaRX.UnityMeshLab
         FindingShape shownShape;
         string shownLabel;
         const int MaxDrawn = 4000;
-        static readonly Color FindingFill = new Color(1f, .15f, .15f, .45f), FindingLine = new Color(1f, .9f, .1f, 1f);
 
         void HideFinding()
         {
             shownKey = null; shownNode = null; shownShape = null; shownLabel = null; shownSkin = null;
             SceneView.RepaintAll();
-            RequestRepaint?.Invoke();
+            Repaint();
         }
 
         // Selects the node the finding is about and, when it is in a scene, draws the finding on it.
@@ -450,7 +480,7 @@ namespace SashaRX.UnityMeshLab
             shownLabel = $"{line.check}: {line.message}";
             Frame(shownNode, shape);
             SceneView.RepaintAll();
-            RequestRepaint?.Invoke();
+            Repaint();
         }
 
         // The mesh a finding is about: the node's render mesh or a collider's (a collision mesh is
@@ -513,10 +543,10 @@ namespace SashaRX.UnityMeshLab
             var color = Handles.color;
             Handles.zTest = UnityEngine.Rendering.CompareFunction.Always;
             Vector3 P(int i) => shownNode.TransformPoint(shape.positions[i]);
-            Handles.color = FindingFill;
+            Handles.color = PreparePalette.FindingFill;
             for (int t = 0; t + 2 < shape.triangles.Count && t < MaxDrawn * 3; t += 3)
                 Handles.DrawAAConvexPolygon(P(shape.triangles[t]), P(shape.triangles[t + 1]), P(shape.triangles[t + 2]));
-            Handles.color = FindingLine;
+            Handles.color = PreparePalette.FindingLine;
             for (int t = 0; t + 2 < shape.triangles.Count && t < MaxDrawn * 3; t += 3)
                 Handles.DrawAAPolyLine(2f, P(shape.triangles[t]), P(shape.triangles[t + 1]), P(shape.triangles[t + 2]), P(shape.triangles[t]));
             for (int e = 0; e + 1 < shape.edges.Count && e < MaxDrawn * 2; e += 2)
@@ -544,47 +574,6 @@ namespace SashaRX.UnityMeshLab
             if (node == null)
                 node = root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t != root.transform && MeshNaming.GroupKey(t.name) == path);
             return node != null ? node.gameObject : root;
-        }
-
-        void DrawLine(PrepareLine line, PrepareTarget target)
-        {
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                GUILayout.Space(LineIndent);
-                GUILayout.Label(line.level.ToString(), levelStyles[line.level], GUILayout.Width(LevelWidth));
-                GUILayout.Label($"{line.subject} — {line.check}: {line.message}", EditorStyles.wordWrappedMiniLabel);
-            }
-            foreach (string detail in line.details)
-            {
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    GUILayout.Space(LineIndent + LevelWidth + 4);
-                    GUILayout.Label(detail, EditorStyles.wordWrappedMiniLabel);
-                }
-            }
-            DrawHint(line, target);
-        }
-
-        // Styles are built inside OnGUI, where EditorStyles exist.
-        void InitStyles()
-        {
-            if (levelStyles != null) return;
-            bool dark = EditorGUIUtility.isProSkin;
-            levelStyles = new Dictionary<PrepareLevel, GUIStyle>
-            {
-                [PrepareLevel.Unchanged] = Colored(dark ? new Color(.6f, .6f, .6f) : new Color(.4f, .4f, .4f)),
-                [PrepareLevel.Changed] = Colored(dark ? new Color(.45f, .8f, .45f) : new Color(.1f, .5f, .1f)),
-                [PrepareLevel.Warning] = Colored(dark ? new Color(.95f, .75f, .3f) : new Color(.65f, .45f, 0f)),
-                [PrepareLevel.Error] = Colored(dark ? new Color(.95f, .4f, .4f) : new Color(.75f, .1f, .1f)),
-            };
-            stepBox = new GUIStyle(EditorStyles.helpBox) { alignment = TextAnchor.MiddleCenter, fontSize = EditorStyles.miniLabel.fontSize + 1 };
-        }
-
-        static GUIStyle Colored(Color color)
-        {
-            var style = new GUIStyle(EditorStyles.miniBoldLabel);
-            style.normal.textColor = color;
-            return style;
         }
     }
 }

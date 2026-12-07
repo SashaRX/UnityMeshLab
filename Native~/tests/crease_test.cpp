@@ -14,7 +14,7 @@ static void check(bool condition, const char* message) {
 }
 
 int main() {
-    check(meshoptConstraintVersion() == 1, "constraint ABI");
+    check(meshoptConstraintVersion() == 2, "constraint ABI");
     // Two perpendicular grids with independent render wedges on their crease.
     const uint32_t n = 8, panel = (n + 1) * (n + 1), count = panel * 2;
     std::vector<float> positions;
@@ -36,11 +36,12 @@ int main() {
     std::vector<uint32_t> output(triangles.size());
     uint32_t outputCount = 0;
     float error = 0;
-    auto run = [&](const std::vector<unsigned char>& flags) {
+    auto runWith = [&](const std::vector<unsigned char>& flags, uint32_t options) {
         return meshoptSimplifyConstrained(reinterpret_cast<const unsigned char*>(positions.data()), count, 12,
             triangles.data(), uint32_t(triangles.size()), nullptr, 0, nullptr, 0,
-            flags.data(), uint32_t(flags.size()), .02f, 1.f, 32, output.data(), &outputCount, &error);
+            flags.data(), uint32_t(flags.size()), .02f, 1.f, options, output.data(), &outputCount, &error);
     };
+    auto run = [&](const std::vector<unsigned char>& flags) { return runWith(flags, 32); };
     check(run(locks) == 0, "zero-attribute protected seam");
     check(outputCount > 0 && outputCount < triangles.size(), "protected seam reduces triangles");
     for (uint32_t side = 0; side < 2; ++side)
@@ -59,11 +60,15 @@ int main() {
                     edge |= output[t + k] == a && output[t + (k + 1) % 3] == b;
             check(edge, "every locked oriented crease segment survives");
         }
+    // Version 2: Regularize (16) and RegularizeLight (64) pass, an option the bridge does not know is refused.
+    check(runWith(locks, 32 | 4 | 64) == 0 && outputCount > 0, "light regularization accepted");
+    check(runWith(locks, 32 | 4 | 16) == 0 && outputCount > 0, "regularization accepted");
+    check(runWith(locks, 32 | 128) == 7, "unknown option rejected");
     auto invalid = locks; invalid.pop_back();
     check(run(invalid) == 5, "lock count rejected before native read");
     invalid = locks; invalid[0] = 4;
     check(run(invalid) == 5, "unknown vertex flag rejected");
     auto saved = triangles[0]; triangles[0] = count;
     check(run(locks) == 6, "invalid index rejected before native read"); triangles[0] = saved;
-    std::cout << "native crease constraints: zero attributes, oriented seams, lock validation passed\n";
+    std::cout << "native crease constraints: zero attributes, oriented seams, options, lock validation passed\n";
 }
