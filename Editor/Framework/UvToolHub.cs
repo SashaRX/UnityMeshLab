@@ -488,7 +488,10 @@ namespace SashaRX.UnityMeshLab
             // ── Left sidebar ���─
             GUILayout.BeginArea(leftRect);
             sideScroll = EditorGUILayout.BeginScrollView(sideScroll);
-            ActiveTool?.OnDrawSidebar();
+            // The sidebar is a settings column as wide as the user dragged it: its fields fit it (UiFields).
+            float outerColumn = UiFields.BeginColumn(widths.x);
+            try { ActiveTool?.OnDrawSidebar(); }
+            finally { UiFields.EndColumn(outerColumn); }
             EditorGUILayout.EndScrollView();
             DrawSidebarFooter();
             GUILayout.EndArea();

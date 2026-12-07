@@ -106,7 +106,7 @@ namespace SashaRX.UnityMeshLab
                     var node = tree->nodes[stack[--top]];
                     if (!TriangleBvh.RayEntersAabb(origin, dir, node.bMin, node.bMax, best, out _)) continue;
                     if (node.left == -1) RayLeaf(tree, &node, in frame, origin, query->minDistance, ref best, ref found);
-                    else Push(tree, &node, origin, dir, best, stack, ref top);
+                    else BurstBvh.PushNearerFirst(tree->nodes, in node, origin, dir, best, stack, ref top);
                 }
                 result->triangle = found;
                 result->t = best;
@@ -125,23 +125,6 @@ namespace SashaRX.UnityMeshLab
                         found = f;
                     }
                 }
-            }
-
-            // TriangleBvh.OrderChildren: the second child goes on the stack first, so the first is walked first.
-            static void Push(Tree* tree, TriangleBvh.Node* node, Vector3 origin, Vector3 dir, float maxT, int* stack, ref int top)
-            {
-                var l = tree->nodes[node->left];
-                var r = tree->nodes[node->right];
-                bool hitL = TriangleBvh.RayEntersAabb(origin, dir, l.bMin, l.bMax, maxT, out float tL);
-                bool hitR = TriangleBvh.RayEntersAabb(origin, dir, r.bMin, r.bMax, maxT, out float tR);
-                if (hitL && hitR)
-                {
-                    bool leftFirst = tL <= tR;
-                    stack[top++] = leftFirst ? node->right : node->left;
-                    stack[top++] = leftFirst ? node->left : node->right;
-                }
-                else if (hitL) stack[top++] = node->left;
-                else if (hitR) stack[top++] = node->right;
             }
 
             // TriangleBvh.FindNearestInGroups without recursion: a node pruned on entry when its box is no nearer than the best
@@ -204,15 +187,7 @@ namespace SashaRX.UnityMeshLab
 
             static Vector3 Vertex(Tree* tree, int f, int corner) => tree->vertices[tree->triangles[f * 3 + corner]];
 
-            static void Native(Result* result)
-            {
-                bool native = true;
-                Managed(ref native);
-                result->native = (byte)(native ? 1 : 0);
-            }
-
-            [BurstDiscard]
-            static void Managed(ref bool native) { native = false; }
+            static void Native(Result* result) => result->native = BurstBvh.Native();
         }
 
         // TriangleBvh's nearest-point arithmetic as the editor's Mono evaluates float code: each expression in double, rounded
