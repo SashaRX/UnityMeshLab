@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -36,7 +37,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var child = new GameObject("Barrier_LOD0");
             child.transform.SetParent(root.transform, false);
-            var mesh = LodKnownDefectTests.ToMesh(LodTestShapes.Barrier());
+            var mesh = ToMesh(LodTestShapes.Barrier());
             mesh.name = "Barrier";
             owned.Add(mesh);
             child.AddComponent<MeshFilter>().sharedMesh = mesh;
@@ -53,9 +54,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var ratios = new float[count];
             for (int i = 0; i < count; i++) ratios[i] = Mathf.Pow(1f / 3, i + 1);
-            // The legacy loop mode would need the FBX's quads: the core must not ask for them.
-            return new LodPipelineOps.Options { count = count, ratios = ratios, core = LodPipelineOps.CoreOptions.Default,
-                reductionMode = LodReductionMode.FullLoops };
+            return new LodPipelineOps.Options { count = count, ratios = ratios, core = LodPipelineOps.CoreOptions.Default };
         }
 
         [Test]
@@ -151,6 +150,20 @@ namespace SashaRX.UnityMeshLab.Tests
             var result = LodPipelineOps.Generate(context, 1, options);
             Assert.That(result.ok, Is.False);
             Assert.That(result.error, Does.Contain("core"));
+        }
+
+        internal static Mesh ToMesh(LodSurface surface)
+        {
+            var mesh = new Mesh { indexFormat = surface.positions.Length > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
+            mesh.vertices = surface.positions;
+            if (surface.normals != null) mesh.normals = surface.normals;
+            if (surface.uv0 != null) mesh.uv = surface.uv0;
+            if (surface.uv2 != null) mesh.uv2 = surface.uv2;
+            if (surface.colors != null) mesh.colors = surface.colors;
+            mesh.subMeshCount = surface.submeshes.Length;
+            for (int s = 0; s < surface.submeshes.Length; s++) mesh.SetTriangles(surface.submeshes[s], s);
+            mesh.RecalculateBounds();
+            return mesh;
         }
     }
 }

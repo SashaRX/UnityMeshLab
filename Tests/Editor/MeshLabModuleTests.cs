@@ -240,7 +240,7 @@ namespace SashaRX.UnityMeshLab.Tests
             try
             {
                 var context = new UvToolContext(); context.Refresh(group);
-                var result = LodPipelineOps.Generate(context, 1, new LodPipelineOps.Options { count = 1, ratios = new[] { 1f }, targetError = .01f });
+                var result = LodPipelineOps.Generate(context, 1, new LodPipelineOps.Options { count = 1, ratios = new[] { 1f }, core = LodPipelineOps.CoreOptions.Default });
                 Assert.IsTrue(result.ok, result.error);
                 Assert.AreEqual(1, result.generatedObjects.Count);
                 CollectionAssert.AreEqual(result.generatedObjects, context.GeneratedLodObjects);
