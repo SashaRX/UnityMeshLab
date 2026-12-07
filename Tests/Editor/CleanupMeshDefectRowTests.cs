@@ -165,26 +165,27 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.IsSubsetOf(new[] { "Edges", "Winding", "UvArea", "EmptySubmeshes", "Normals" }, names);
         }
 
+        // Unity normalizes a mesh's bone weights as they are set (boneWeights and SetBoneWeights
+        // alike), so a sum other than 1 cannot be made here; MeshDefectsTests covers that half.
         [Test]
-        public void BoneWeightsThatDoNotAddUpAreReportedWithoutAFix()
+        public void BoneWeightsWithMoreThanFourInfluencesAreReportedWithoutAFix()
         {
             OpenDefectMesh();
-            // Mesh.boneWeights normalizes each vertex's weights; SetBoneWeights keeps them as given.
             var perVertex = Enumerable.Repeat((byte)1, mesh.vertexCount).ToArray();
-            perVertex[2] = 2;
+            perVertex[2] = 5;
             var weights = new List<BoneWeight1>();
             for (int v = 0; v < mesh.vertexCount; v++)
             {
-                if (v == 2) weights.AddRange(new[] { new BoneWeight1 { boneIndex = 0, weight = .5f }, new BoneWeight1 { boneIndex = 1, weight = .2f } });
+                if (v == 2) for (int b = 0; b < 5; b++) weights.Add(new BoneWeight1 { boneIndex = b, weight = .2f });
                 else weights.Add(new BoneWeight1 { boneIndex = 0, weight = 1f });
             }
             using (var counts = new Unity.Collections.NativeArray<byte>(perVertex, Unity.Collections.Allocator.Temp))
             using (var all = new Unity.Collections.NativeArray<BoneWeight1>(weights.ToArray(), Unity.Collections.Allocator.Temp))
                 mesh.SetBoneWeights(counts, all);
-            mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+            mesh.bindposes = Enumerable.Repeat(Matrix4x4.identity, 5).ToArray();
             Run("BoneWeights", false);
             Assert.IsTrue(HasIssues("BoneWeights"));
-            StringAssert.StartsWith("1 not summing to 1", Status("BoneWeights"));
+            StringAssert.StartsWith("1 over 4", Status("BoneWeights"));
             Assert.IsFalse(OffersFix("BoneWeights"));
         }
 
