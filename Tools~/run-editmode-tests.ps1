@@ -30,6 +30,15 @@ $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath $Root).Path
 $TemplateProject = (Resolve-Path -LiteralPath $TemplateProject).Path
 if (!(Test-Path -LiteralPath $UnityPath -PathType Leaf)) { throw "Unity executable missing: $UnityPath" }
+# Output is cleared and written: never inside (or around) the template or the source, which stay untouched.
+function Test-Overlap([string]$a, [string]$b) {
+    $sep = [IO.Path]::DirectorySeparatorChar
+    $a = [IO.Path]::GetFullPath($a).TrimEnd('\','/') + $sep; $b = [IO.Path]::GetFullPath($b).TrimEnd('\','/') + $sep
+    return $a.StartsWith($b, [StringComparison]::OrdinalIgnoreCase) -or $b.StartsWith($a, [StringComparison]::OrdinalIgnoreCase)
+}
+foreach ($kept in @($TemplateProject, $Root)) {
+    if (Test-Overlap $Output $kept) { throw "Output '$Output' overlaps '$kept', which the run must not change" }
+}
 $ownedBase = [IO.Path]::GetFullPath($WorkRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
 $ownedProject = Join-Path $ownedBase ([Guid]::NewGuid().ToString('N'))
 $packageRoot = Join-Path $ownedProject 'package'
