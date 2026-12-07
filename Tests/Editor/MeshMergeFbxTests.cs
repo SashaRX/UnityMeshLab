@@ -34,17 +34,23 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // Three quad nodes: Crate at the origin, Bolt beside it, Other further away. With
         // instanced, Other shows Crate's mesh; with boltShares, Bolt does.
-        static void WriteModel(string path, bool instanced, bool boltShares)
+        static void WriteModel(string path, bool instanced, bool boltShares, bool uv0 = false)
         {
             using var manager = FbxManager.Create();
             var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
             manager.SetIOSettings(io);
             var scene = FbxScene.Create(manager, "Merge");
-            FbxMesh Quad(string name, double size) => FbxStructureEdit.CreateMesh(scene, name, new FbxMeshData
+            FbxMesh Quad(string name, double size)
             {
-                controlPoints = new double[] { 0, 0, 0, size, 0, 0, size, size, 0, 0, size, 0 },
-                polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 },
-            });
+                var data = new FbxMeshData
+                {
+                    controlPoints = new double[] { 0, 0, 0, size, 0, 0, size, size, 0, 0, size, 0 },
+                    polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 },
+                };
+                // A UV1 is written only after a UV0.
+                if (uv0) { data.uvNames.Add("map1"); data.uvs.Add(new double[] { 0, 0, 1, 0, 1, 1, 0, 1 }); }
+                return FbxStructureEdit.CreateMesh(scene, name, data);
+            }
             var crate = Quad("Crate", 100);
             void Node(string name, FbxMesh mesh, double x)
             {
@@ -66,7 +72,7 @@ namespace SashaRX.UnityMeshLab.Tests
         (string path, UvToolContext ctx, GameObject instance) Scene(bool instanced, bool boltShares = false, bool unpack = false, bool lightmapUvs = false)
         {
             string path = folder + "/model.fbx";
-            WriteModel(Path.GetFullPath(path), instanced, boltShares);
+            WriteModel(Path.GetFullPath(path), instanced, boltShares, uv0: lightmapUvs);
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
             var importer = (ModelImporter)AssetImporter.GetAtPath(path);
             importer.isReadable = true;
