@@ -62,7 +62,7 @@ namespace SashaRX.UnityMeshLab
 
         // ── Results ──
         CollisionMode generatedMode;
-        List<GeneratedCollisionInfo> lastResults = new List<GeneratedCollisionInfo>();
+        readonly List<GeneratedCollisionInfo> lastResults = new List<GeneratedCollisionInfo>();
         // A node a source mesh of the last generation, the ones not built too.
         readonly List<CollisionReport.Node> lastReport = new List<CollisionReport.Node>();
         readonly List<Mesh> generatedMeshes = new List<Mesh>(); // kept alive for the FBX save and preview
@@ -304,14 +304,16 @@ namespace SashaRX.UnityMeshLab
         static readonly CollisionMeshBuilder.ConvexDecompSettings TuningDefaults = CollisionMeshBuilder.ConvexDecompSettings.Structural;
 
         bool TuningIsDefault =>
-            convexShapeFit == TuningDefaults.shapeFitError && convexProjectionThickness == TuningDefaults.projectionThicknessRatio &&
-            convexPartGap == TuningDefaults.partMergeDistance && convexPartAngle == TuningDefaults.partMergeAngle &&
-            convexBoxFill == TuningDefaults.boxFillThreshold && convexElementFit == TuningDefaults.elementFitError &&
+            Same(convexShapeFit, TuningDefaults.shapeFitError) && Same(convexProjectionThickness, TuningDefaults.projectionThicknessRatio) &&
+            Same(convexPartGap, TuningDefaults.partMergeDistance) && Same(convexPartAngle, TuningDefaults.partMergeAngle) &&
+            Same(convexBoxFill, TuningDefaults.boxFillThreshold) && Same(convexElementFit, TuningDefaults.elementFitError) &&
             convexElementResolution == TuningDefaults.elementRemeshResolution && convexElementTriangles == TuningDefaults.elementTargetTriangles &&
-            convexVolumeError == TuningDefaults.minVolumePerHull && convexResolution == TuningDefaults.resolution &&
+            Same(convexVolumeError, TuningDefaults.minVolumePerHull) && convexResolution == TuningDefaults.resolution &&
             convexMaxVertsPerHull == TuningDefaults.maxVertsPerHull && convexFillMode == TuningDefaults.fillMode &&
             convexMaxRecursionDepth == TuningDefaults.maxRecursionDepth && convexMinEdgeLength == TuningDefaults.minEdgeLength &&
             convexShrinkWrap == TuningDefaults.shrinkWrap && convexFindBestPlane == TuningDefaults.findBestPlane;
+
+        static bool Same(float a, float b) => Mathf.Approximately(a, b);
 
         void ResetTuning()
         {
@@ -400,12 +402,24 @@ namespace SashaRX.UnityMeshLab
             if (ctx?.LodGroup == null) return;
             foreach (var go in FindExistingCollisionObjects(ctx.LodGroup.transform))
             {
-                var mc = go.GetComponent<MeshCollider>();
-                string info = mc != null && mc.sharedMesh != null
-                    ? $"{mc.sharedMesh.triangles.Length / 3} tris, convex={mc.convex}"
-                    : go.GetComponent<BoxCollider>() != null ? "BoxCollider" : "container";
-                existingObjects.Add((go.name, info));
+                existingObjects.Add((go.name, ExistingInfo(go)));
             }
+        }
+
+        static string ExistingInfo(GameObject go)
+        {
+            var mc = go.GetComponent<MeshCollider>();
+            if (mc != null && mc.sharedMesh != null)
+                return $"{TriangleCount(mc.sharedMesh)} tris, convex={mc.convex}";
+            return go.GetComponent<BoxCollider>() != null ? "BoxCollider" : "container";
+        }
+
+        // Counted from the submesh index counts: no copy of the triangle array.
+        static long TriangleCount(Mesh mesh)
+        {
+            long indices = 0;
+            for (int s = 0; s < mesh.subMeshCount; s++) indices += mesh.GetIndexCount(s);
+            return indices / 3;
         }
 
         // ── Generate ──

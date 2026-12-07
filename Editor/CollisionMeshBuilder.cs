@@ -35,8 +35,8 @@ namespace SashaRX.UnityMeshLab
         /// The earlier entry point, kept for code outside the package: <paramref name="targetError"/>
         /// (meshoptimizer's relative error, a fraction of the mesh's size) is taken as the fraction
         /// of the bounds diagonal, with the default shape edge angle and the triangle ratio as a target.
+        /// New code takes the overload with <see cref="CollisionSimplifier.Settings"/>.
         /// </summary>
-        [Obsolete("Use the overload taking CollisionSimplifier.Settings: Max Error is a fraction of the bounds diagonal, and shape edges are kept.")]
         public static SimplifiedResult BuildSimplified(Mesh sourceMesh, float targetRatio, float targetError) =>
             BuildSimplified(sourceMesh, new CollisionSimplifier.Settings
             {
