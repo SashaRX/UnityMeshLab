@@ -747,6 +747,10 @@ namespace SashaRX.UnityMeshLab
                     && !(reference.rules.Areas != null && reference.rules.Areas.IsExcluded(collider.transform))
                     && (walls == null || walls(collider));
             }
+            // Every scene's floors a NavMesh built from the colliders walks, and every level's unwalkable part: what parkour
+            // climbs onto, and what it never does.
+            var climbing = new List<ProbeTriangle>();
+            var climbingUnwalkable = new List<ProbeTriangle>();
             for (int s = 0; s < SceneManager.sceneCount; s++)
             {
                 var each = SceneManager.GetSceneAt(s);
@@ -796,13 +800,22 @@ namespace SashaRX.UnityMeshLab
                         }
                     }
                 }
-                if (!settings.parkour || climbable == null || climbable.Count == 0 || reach.Count == 0) continue;
+                if (!settings.parkour || climbable == null || climbable.Count == 0) continue;
+                // Climbed once for every open scene together: a chain of moves crosses from one scene's floors to another's.
+                climbing.AddRange(climbable);
+                climbingUnwalkable.AddRange(unwalkable);
+            }
+            if (climbing.Count > 0 && triangles.Count > 0)
+            {
                 Physics.SyncTransforms();
-                var climbed = Climbed(climbable, reach, Parkour.For(settings, walk.AgentRadius), (from, to) => OverObstructed(from, to, Blocks), unwalkable);
-                if (climbed.Count == 0) continue;
-                triangles.AddRange(climbed);
-                scene.notes.Add($"Places in {each.name} added where parkour gets the player (climbing up to {settings.climbHeight:0.##} m, " +
-                    $"jumping {settings.jumpGap:0.##} m, dropping {settings.dropHeight:0.##} m): {Area(climbed):0} m².");
+                var climbed = Climbed(climbing, triangles, Parkour.For(settings, walk.AgentRadius), (from, to) => OverObstructed(from, to, Blocks),
+                    climbingUnwalkable);
+                if (climbed.Count > 0)
+                {
+                    triangles.AddRange(climbed);
+                    scene.notes.Add($"Places added where parkour gets the player (climbing up to {settings.climbHeight:0.##} m, " +
+                        $"jumping {settings.jumpGap:0.##} m, dropping {settings.dropHeight:0.##} m): {Area(climbed):0} m².");
+                }
             }
             if (triangles.Count == 0 && !ProbeNavMeshCapture.Available)
             {

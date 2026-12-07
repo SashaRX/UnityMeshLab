@@ -526,7 +526,7 @@ namespace SashaRX.UnityMeshLab
             if (s.parkour)
                 UiFields.NumberRow("Parkour reach, m", "Climb: the highest floor the player gets up onto from where it stands (a mantle, a " +
                     "climb). Jump: the widest gap between two floors' edges the player jumps across. Drop: the deepest the player drops down " +
-                    "onto a floor. 0 turns that move off.", () =>
+                    "onto a floor. 0 turns that move off (with Jump 0, a climb or a drop still takes the player from one floor's edge onto the next).", () =>
                 {
                     s.climbHeight = Mathf.Max(0f, UiFields.Number("Climb", s.climbHeight));
                     s.jumpGap = Mathf.Max(0f, UiFields.Number("Jump", s.jumpGap));

@@ -13,8 +13,10 @@ namespace SashaRX.UnityMeshLab
         /// <summary>How far parkour takes the player from a floor it stands on, metres.</summary>
         internal struct Parkour
         {
-            // Up onto a higher floor (a climb, a mantle), across between two floors' walkable edges (a jump), down onto a lower one.
-            public float climb, gap, drop;
+            // Up onto a higher floor (a climb, a mantle), across between two floors' walkable edges (a jump; 0: none), down onto
+            // a lower one; step: how far apart two floors' edges lie with no gap between them (a climb or a drop from one edge
+            // onto the next floor), two agent radii.
+            public float climb, gap, drop, step;
 
             /// <summary>
             /// The settings' reach between two NavMesh edges: a built NavMesh stops an agent's radius short of each edge, so a
@@ -23,8 +25,9 @@ namespace SashaRX.UnityMeshLab
             internal static Parkour For(VisibilitySettings settings, float agentRadius) => new Parkour
             {
                 climb = Mathf.Max(0f, settings.climbHeight),
-                gap = Mathf.Max(0f, settings.jumpGap) + 2f * Mathf.Max(0f, agentRadius),
+                gap = settings.jumpGap > 0f ? settings.jumpGap + 2f * Mathf.Max(0f, agentRadius) : 0f,
                 drop = Mathf.Max(0f, settings.dropHeight),
+                step = 2f * Mathf.Max(0f, agentRadius),
             };
         }
 
@@ -51,7 +54,8 @@ namespace SashaRX.UnityMeshLab
             Func<Vector3, Vector3, bool> blocked = null, List<ProbeTriangle> unwalkable = null)
         {
             var result = new List<ProbeTriangle>();
-            if (built == null || level == null || built.Count == 0 || level.Count == 0 || reach.climb <= 0f && reach.gap <= 0f && reach.drop <= 0f)
+            if (built == null || level == null || built.Count == 0 || level.Count == 0 || reach.climb <= 0f && reach.gap <= 0f && reach.drop <= 0f
+                || reach.gap <= 0f && reach.step <= 0f)
                 return result;
             if (unwalkable != null && unwalkable.Count > 0)
                 built = OffUnwalkable(built, unwalkable);
@@ -74,14 +78,17 @@ namespace SashaRX.UnityMeshLab
                     break;
                 }
 
-            float far = Mathf.Sqrt(reach.gap * reach.gap + Mathf.Max(reach.climb, reach.drop) * Mathf.Max(reach.climb, reach.drop));
+            float across = Mathf.Max(reach.gap, reach.step);
+            float far = Mathf.Sqrt(across * across + Mathf.Max(reach.climb, reach.drop) * Mathf.Max(reach.climb, reach.drop));
             far = Mathf.Max(far, .01f);
             bool Accept(Vector3 to, Vector3 from, float squared)
             {
                 float rise = to.y - from.y;
                 if (rise > reach.climb || -rise > reach.drop) return false;
                 float dx = to.x - from.x, dz = to.z - from.z;
-                if (dx * dx + dz * dz > reach.gap * reach.gap) return false;
+                if (dx * dx + dz * dz > across * across) return false;
+                // With no jump, a move between floors of one height is none: only a climb or a drop takes the player over.
+                if (reach.gap <= 0f && Mathf.Abs(rise) < SameFloor) return false;
                 return blocked == null || !blocked(from, to);
             }
 

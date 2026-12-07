@@ -19,7 +19,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         static VisibilityScene.Parkour Reach(float climb = 2f, float gap = 2.4f, float drop = 4f) =>
-            new VisibilityScene.Parkour { climb = climb, gap = gap, drop = drop };
+            new VisibilityScene.Parkour { climb = climb, gap = gap, drop = drop, step = .4f };
 
         // The street from x 0 to 10; a NavMesh built from the colliders also walks it.
         static List<ProbeTriangle> Street() => new List<ProbeTriangle>(Quad(0, 0, 10, 10));
@@ -73,6 +73,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void WithJumpOffNoGapIsCrossedButABoxIsStillClimbed()
+        {
+            // A floor at the street's height 0.35 m past a kerb the walk does not cross, and a 1.5 m box top 0.35 m past the edge.
+            var across = Built(Quad(10.35f, 0, 20, 10, .05f));
+            var box = Built(Quad(10.35f, 4, 11.8f, 6, 1.5f));
+            var noJump = Reach(gap: 0f);
+            Assert.IsEmpty(VisibilityScene.Climbed(across, Street(), noJump), "With Jump 0 a floor of the same height is not jumped to.");
+            Assert.IsNotEmpty(VisibilityScene.Climbed(across, Street(), Reach()), "With a jump it is.");
+            Assert.IsNotEmpty(VisibilityScene.Climbed(box, Street(), noJump), "A climb still takes the player onto the box.");
+            var settings = new VisibilitySettings { jumpGap = 0f };
+            Assert.AreEqual(0f, VisibilityScene.Parkour.For(settings, .2f).gap, "Jump 0 is no gap at all, not two agent radii.");
+        }
+
+        [Test]
         public void ADropOntoALowerFloorIsReachedWithinTheDrop()
         {
             // A sunken yard 3 m below the street, past a wall the walk does not cross.
@@ -112,6 +126,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var settings = new VisibilitySettings { climbHeight = 2f, jumpGap = 2f, dropHeight = 4f };
             var reach = VisibilityScene.Parkour.For(settings, .2f);
             Assert.AreEqual(2.4f, reach.gap, 1e-5f);
+            Assert.AreEqual(.4f, reach.step, 1e-5f);
             Assert.AreEqual(2f, reach.climb, 1e-5f);
             Assert.AreEqual(4f, reach.drop, 1e-5f);
             settings.parkour = false;
