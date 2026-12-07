@@ -23,7 +23,7 @@ namespace SashaRX.UnityMeshLab
             {
                 panel = ScriptableObject.CreateInstance<TextureChannelPackerPanel>();
                 panel.hideFlags = HideFlags.HideAndDontSave;
-                panel.RequestRepaint = Repaint;
+                panel.RequestRepaint = PanelChanged;
                 panel.RestoreWindowPreferences();
             }
             panel.Shown = true;
@@ -40,6 +40,19 @@ namespace SashaRX.UnityMeshLab
         }
 
         protected override void OnClosing() => Release();
+
+        // The panel repaints whenever its work moves or ends: behind another tab, once nothing is in flight,
+        // it goes as it would have gone on leaving the tab (after the panel's own call has returned).
+        void PanelChanged()
+        {
+            Repaint();
+            if (panel && !panel.Shown && !panel.Working) Later(ReleaseIfIdle);
+        }
+
+        void ReleaseIfIdle()
+        {
+            if (panel && !panel.Shown && !panel.Working) Release();
+        }
 
         void Release()
         {

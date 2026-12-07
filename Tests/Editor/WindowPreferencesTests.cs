@@ -168,6 +168,31 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TexturePackerPanelGoesOnceItsWorkEndsBehindAnotherTab()
+        {
+            var window = ScriptableObject.CreateInstance<UvToolHub>();
+            try
+            {
+                var tool = window.FindTool<TextureChannelPackerTool>();
+                Call(window, "SelectToolById", tool.ToolId);
+                var panel = Get<TextureChannelPackerPanel>(tool, "panel");
+                var pending = Get<HashSet<string>>(panel, "pendingSources");
+                pending.Add("a-source-still-loading");
+                var other = Get<List<IUvTool>>(window, "tools").Find(t => t != tool);
+                Call(window, "SelectToolById", other.ToolId);
+
+                Call(tool, "ReleaseIfIdle");
+                Assert.That(Get<TextureChannelPackerPanel>(tool, "panel"), Is.SameAs(panel), "work in flight keeps the panel");
+
+                pending.Clear(); // the load ends behind the other tab
+                Call(tool, "ReleaseIfIdle"); // what the panel's last repaint schedules
+                Assert.That(Get<TextureChannelPackerPanel>(tool, "panel") == null, Is.True, "with its work over the hidden panel goes");
+                Assert.That(panel == null, Is.True);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(window); }
+        }
+
+        [Test]
         public void TexturePackerHasOnlyAnEmbeddedTabEntryPoint()
         {
             var assembly = typeof(TextureChannelPackerTool).Assembly;
