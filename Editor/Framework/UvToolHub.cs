@@ -462,10 +462,13 @@ namespace SashaRX.UnityMeshLab
 
             if (ActiveTool is IUvToolFullWindow fullWindow)
             {
+                // A full-window tab takes the body, never the strips: its work in flight and its Cancel stand
+                // where every other tab's do.
                 float top = EditorGUIUtility.singleLineHeight + 2;
-                GUILayout.BeginArea(new Rect(0, top, position.width, Mathf.Max(0, position.height - top)));
+                GUILayout.BeginArea(new Rect(0, top, position.width, Mathf.Max(0, position.height - top - ProgressStripsHeight)));
                 fullWindow.OnDrawWindowContent();
                 GUILayout.EndArea();
+                DrawProgressStrips();
                 return;
             }
 
@@ -552,7 +555,14 @@ namespace SashaRX.UnityMeshLab
             // status-bar-style row that doesn't displace the toolbar / sub-tabs
             // layout when the active state toggles. The reserved height is
             // unconditional so appearing / disappearing also doesn't shift.
-            GUILayout.BeginArea(new Rect(0, position.height - ProgressStripsHeight, position.width, ProgressStripsHeight));
+            DrawProgressStrips();
+        }
+
+        // The strips at the bottom of the window, under whatever tab is shown.
+        void DrawProgressStrips()
+        {
+            float height = ProgressStripsHeight;
+            GUILayout.BeginArea(new Rect(0, position.height - height, position.width, height));
             DrawOwnWorkStrips();
             DrawProgressStrip();
             GUILayout.EndArea();
