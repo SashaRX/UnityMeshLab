@@ -29,6 +29,9 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class FbxPolygonCopy
     {
+        /// <summary>As the material of <see cref="Build"/>: each polygon keeps its source polygon's node material.</summary>
+        internal const int KeepMaterials = -2;
+
         internal sealed class Piece
         {
             public FbxMesh mesh;
@@ -43,6 +46,13 @@ namespace SashaRX.UnityMeshLab
             /// import cut it; null or an empty list cuts it as a fan from its first corner.
             /// </summary>
             public Func<int, IReadOnlyList<int[]>> ngon;
+            /// <summary>Only the shape: the piece's UV sets and vertex colours are left out (a collision mesh).</summary>
+            public bool shapeOnly;
+            /// <summary>
+            /// A point of this piece where an earlier piece has one becomes that point: faces written
+            /// beside the file's polygons share their corners instead of opening a seam.
+            /// </summary>
+            public bool weld;
         }
 
         /// <summary>An affine map of doubles: x' = L x + t, L row by row.</summary>
@@ -208,7 +218,16 @@ namespace SashaRX.UnityMeshLab
             }
             WriteElements(mesh, name, reads, layout, notes);
             if (material >= 0) FbxStructureEdit.WriteMaterials(mesh, Enumerable.Repeat(material, layout.sizes.Count).ToArray());
+            else if (material == KeepMaterials) WriteSourceMaterials(mesh, reads, layout);
             return mesh;
+        }
+
+        // Each polygon on the node material slot its source polygon was on.
+        static void WriteSourceMaterials(FbxMesh mesh, List<Read> reads, Layout layout)
+        {
+            var sourceMaterials = reads.Select(r => FbxStructureEdit.PolygonMaterials(r.piece.mesh)).ToList();
+            var kept = layout.polygonSource.Select(ps => sourceMaterials[ps.piece][ps.polygon]).ToArray();
+            if (Array.Exists(kept, m => m >= 0)) FbxStructureEdit.WriteMaterials(mesh, kept.Select(m => Math.Max(m, 0)).ToArray());
         }
 
         // Points in first use, polygons in order; each corner remembers where it came from.
@@ -216,39 +235,110 @@ namespace SashaRX.UnityMeshLab
         {
             var pointOf = new Dictionary<(int piece, int point), int>();
             var points = new List<double[]>();
+            var weld = reads.Exists(r => r.piece.weld) ? new Welding(reads) : null;
             var sizes = new List<int>();
             var cornerPoint = new List<int>();
             var cornerSource = new List<(int piece, int corner)>();
+            var polygonSource = new List<(int piece, int polygon)>();
             for (int r = 0; r < reads.Count; r++)
             {
                 var read = reads[r];
-                foreach (var (_, face) in Faces(read))
+                foreach (var (polygon, face) in Faces(read))
                 {
                     int size = face.Length;
                     sizes.Add(size);
+                    polygonSource.Add((r, polygon));
                     for (int k = 0; k < size; k++)
                     {
                         // A mirroring map reverses the winding: the first corner stays, the others run back.
                         int corner = face[read.mirrored && k > 0 ? size - k : k];
-                        cornerPoint.Add(PointOf(read, r, read.topology.cornerControlPoint[corner], pointOf, points));
+                        cornerPoint.Add(PointOf(read, r, read.topology.cornerControlPoint[corner], pointOf, points, weld));
                         cornerSource.Add((r, corner));
                     }
                 }
             }
-            return new Layout(sizes, cornerPoint, cornerSource, points);
+            return new Layout(sizes, cornerPoint, cornerSource, polygonSource, points);
         }
 
-        // The new mesh's point for a piece's control point, added at its first use.
-        static int PointOf(Read read, int piece, int sourcePoint, Dictionary<(int piece, int point), int> pointOf, List<double[]> points)
+        // The new mesh's point for a piece's control point, added at its first use (or, for a
+        // welding piece, an earlier piece's point at its place).
+        static int PointOf(Read read, int piece, int sourcePoint, Dictionary<(int piece, int point), int> pointOf, List<double[]> points, Welding weld)
         {
             if (pointOf.TryGetValue((piece, sourcePoint), out int point)) return point;
             var v = read.piece.mesh.GetControlPointAt(sourcePoint);
             var xyzw = new[] { v.X, v.Y, v.Z, v.W };
             read.place?.Point(xyzw);
-            point = points.Count;
+            point = read.piece.weld && weld != null ? weld.Find(xyzw, points, piece) : -1;
+            // Two points of a welding piece never become one: a thin face keeps its corners apart.
+            if (point >= 0 && !weld.Claim(piece, point)) point = -1;
+            if (point < 0)
+            {
+                point = points.Count;
+                points.Add(xyzw);
+                weld?.Hold(xyzw, point, piece);
+            }
             pointOf[(piece, sourcePoint)] = point;
-            points.Add(xyzw);
             return point;
+        }
+
+        // The points laid out so far in cells of the reach a millionth of the pieces' extent: a
+        // welding piece's point finds an earlier piece's point within reach.
+        sealed class Welding
+        {
+            readonly double reach;
+            readonly Dictionary<(long, long, long), List<(int point, int piece)>> cells = new Dictionary<(long, long, long), List<(int point, int piece)>>();
+
+            internal Welding(List<Read> reads)
+            {
+                double extent = 0;
+                foreach (var mesh in reads.Select(read => read.piece.mesh))
+                    for (int i = 0; i < mesh.GetControlPointsCount(); i++)
+                    {
+                        var v = mesh.GetControlPointAt(i);
+                        extent = Math.Max(extent, Math.Max(Math.Abs(v.X), Math.Max(Math.Abs(v.Y), Math.Abs(v.Z))));
+                    }
+                reach = Math.Max(extent * 1e-6, 1e-9);
+            }
+
+            (long, long, long) Cell(double[] p) => ((long)Math.Floor(p[0] / reach), (long)Math.Floor(p[1] / reach), (long)Math.Floor(p[2] / reach));
+
+            readonly HashSet<(int piece, int point)> claimed = new HashSet<(int piece, int point)>();
+
+            // Whether piece may take the earlier point: false when another of its own points took it already.
+            internal bool Claim(int piece, int point) => claimed.Add((piece, point));
+
+            internal void Hold(double[] p, int point, int piece)
+            {
+                var cell = Cell(p);
+                if (!cells.TryGetValue(cell, out var list)) cells[cell] = list = new List<(int, int)>();
+                list.Add((point, piece));
+            }
+
+            // An earlier piece's point within reach of p, or -1.
+            internal int Find(double[] p, List<double[]> points, int piece)
+            {
+                foreach (var cell in Around(Cell(p)))
+                {
+                    if (!cells.TryGetValue(cell, out var list)) continue;
+                    foreach (var (point, owner) in list)
+                        if (owner < piece && Near(points[point], p)) return point;
+                }
+                return -1;
+            }
+
+            static IEnumerable<(long, long, long)> Around((long x, long y, long z) c)
+            {
+                for (long dx = -1; dx <= 1; dx++)
+                    for (long dy = -1; dy <= 1; dy++)
+                        for (long dz = -1; dz <= 1; dz++)
+                            yield return (c.x + dx, c.y + dy, c.z + dz);
+            }
+
+            bool Near(double[] a, double[] b)
+            {
+                double ex = a[0] - b[0], ey = a[1] - b[1], ez = a[2] - b[2];
+                return ex * ex + ey * ey + ez * ez <= reach * reach;
+            }
         }
 
         // Every element any piece has, in a fixed order; a tangent frame only when every piece has it.
@@ -350,6 +440,9 @@ namespace SashaRX.UnityMeshLab
                 var layer = mesh.GetLayer(l);
                 if (layer != null) uv = ReadLayer(read, layer, l, uv);
             }
+            if (piece.shapeOnly)
+                foreach (var key in read.elements.Keys.Where(k => k.kind == Kind.Uv || k.kind == Kind.Color).ToList())
+                    read.elements.Remove(key);
             return read;
         }
 
@@ -407,14 +500,15 @@ namespace SashaRX.UnityMeshLab
         {
             public readonly List<int> sizes, cornerPoint;
             public readonly List<(int piece, int corner)> cornerSource;
+            public readonly List<(int piece, int polygon)> polygonSource;
             public readonly List<double[]> points;
             public readonly int[] polygonStart, cornerPolygon, pointCorner;
 
             public int PointCount => points.Count;
 
-            public Layout(List<int> sizes, List<int> cornerPoint, List<(int, int)> cornerSource, List<double[]> points)
+            public Layout(List<int> sizes, List<int> cornerPoint, List<(int, int)> cornerSource, List<(int, int)> polygonSource, List<double[]> points)
             {
-                this.sizes = sizes; this.cornerPoint = cornerPoint; this.cornerSource = cornerSource; this.points = points;
+                this.sizes = sizes; this.cornerPoint = cornerPoint; this.cornerSource = cornerSource; this.polygonSource = polygonSource; this.points = points;
                 polygonStart = new int[sizes.Count];
                 cornerPolygon = new int[cornerPoint.Count];
                 for (int p = 0, c = 0; p < sizes.Count; p++)
