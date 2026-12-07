@@ -61,8 +61,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           lfs: true
-          path: package
 
+      # The game-ci CLI needs the git checkout as its working directory, so the
+      # host project is made inside it (ci-project/ holds only copies).
       # The repository root is a UPM package, not a Unity project. Build the
       # same host project the local Tools~/run-*-tests.ps1 scripts build: the
       # package copied in as a local package, the modules its tests need
@@ -74,10 +75,10 @@ jobs:
           pkg="$proj/LocalPackages/com.sasharx.unitymeshlab"
           mkdir -p "$proj/Assets" "$proj/Packages" "$proj/ProjectSettings" "$pkg"
           for f in Editor Tests Runtime Plugins Shaders; do
-            [ -e "package/$f" ] && cp -R "package/$f" "$pkg/"
-            [ -e "package/$f.meta" ] && cp "package/$f.meta" "$pkg/"
+            [ -e "$f" ] && cp -R "$f" "$pkg/"
+            [ -e "$f.meta" ] && cp "$f.meta" "$pkg/"
           done
-          cp package/package.json "$pkg/"
+          cp package.json "$pkg/"
           cat > "$proj/Packages/manifest.json" <<'JSON'
           {
             "dependencies": {
@@ -108,7 +109,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ci-project/Library
-          key: Library-${{ matrix.unity-version }}-${{ hashFiles('package/package.json', 'package/**/*.asmdef', 'package/**/*.cs') }}
+          key: Library-${{ matrix.unity-version }}-${{ hashFiles('package.json', 'Editor/**/*.asmdef', 'Tests/**/*.asmdef', 'Editor/**/*.cs', 'Tests/**/*.cs') }}
           restore-keys: |
             Library-${{ matrix.unity-version }}-
 
