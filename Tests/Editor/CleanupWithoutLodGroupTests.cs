@@ -81,6 +81,78 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(8, ctx.MeshEntries[0].meshFilter.sharedMesh.vertexCount);
         }
 
+        // A quad of two submeshes, one triangle each, with two materials.
+        GameObject TwoMaterials(string name, Transform parent = null)
+        {
+            var go = Node(name, parent);
+            var mesh = go.GetComponent<MeshFilter>().sharedMesh;
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(new[] { 0, 2, 1 }, 0);
+            mesh.SetTriangles(new[] { 1, 2, 3 }, 1);
+            var second = new Material(shared) { name = "Second" };
+            owned.Add(second);
+            go.GetComponent<MeshRenderer>().sharedMaterials = new[] { shared, second };
+            return go;
+        }
+
+        static void SplitAll(UvToolContext ctx)
+        {
+            var report = MeshSplitMerge.Scan(ctx);
+            Assert.AreEqual(1, report.split.Count, "One mesh of two materials is one split.");
+            Assert.AreEqual(1, MeshSplitMerge.SplitByMaterial(ctx, report.split, "split"));
+        }
+
+        [Test]
+        public void SplitOfAMeshShownAloneKeepsItsPartsShown()
+        {
+            var go = TwoMaterials("Barrel");
+            go.transform.localPosition = new Vector3(3, 0, 0);
+            var ctx = new UvToolContext();
+            ctx.RefreshStandalone(go.GetComponent<MeshRenderer>());
+            SplitAll(ctx);
+
+            Assert.IsTrue(go, "The mesh's object stays as the container of its parts.");
+            Assert.IsNull(go.GetComponent<MeshRenderer>(), "The container no longer draws the whole mesh.");
+            Assert.IsTrue(ctx.StandaloneMesh, "The parts are still shown.");
+            Assert.AreSame(go, ctx.StandaloneRoot, "The container is the model now.");
+            Assert.AreEqual(2, ctx.MeshEntries.Count);
+            foreach (var e in ctx.MeshEntries)
+            {
+                Assert.AreSame(go.transform, e.renderer.transform.parent, e.renderer.name);
+                Assert.AreEqual(new Vector3(3, 0, 0), e.renderer.transform.position, "A part stays where the mesh was.");
+            }
+        }
+
+        [Test]
+        public void SplitOfTheShownModelsOwnMeshKeepsItsPartsInsideTheModel()
+        {
+            var root = TwoMaterials("Crate");
+            Node("Lid", root.transform, x: 2f);
+            var ctx = new UvToolContext();
+            ctx.RefreshStandaloneHierarchy(root);
+            Assert.AreEqual(2, ctx.MeshEntries.Count);
+            SplitAll(ctx);
+
+            Assert.AreSame(root, ctx.StandaloneRoot);
+            Assert.AreEqual(3, ctx.MeshEntries.Count, "The lid and the two parts of the crate's own mesh.");
+            Assert.IsTrue(ctx.MeshEntries.TrueForAll(e => e.renderer.transform.IsChildOf(root.transform)));
+        }
+
+        [Test]
+        public void SplitOfAMeshUnderTheShownRootGoesBesideIt()
+        {
+            var root = Node("Shelf", mesh: false);
+            TwoMaterials("Board", root.transform);
+            var ctx = new UvToolContext();
+            ctx.RefreshStandaloneHierarchy(root);
+            SplitAll(ctx);
+
+            Assert.AreSame(root, ctx.StandaloneRoot);
+            Assert.AreEqual(2, ctx.MeshEntries.Count, "The two parts of the board, beside where it was.");
+            Assert.IsTrue(ctx.MeshEntries.TrueForAll(e => e.renderer.transform.parent == root.transform));
+            Assert.IsNull(root.transform.Find("Board"), "The board without other children or components is gone.");
+        }
+
         [Test]
         public void HierarchyScanOfAModelWithoutLodGroupLeavesTheLodChecksOut()
         {

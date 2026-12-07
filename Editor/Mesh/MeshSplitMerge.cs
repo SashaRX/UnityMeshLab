@@ -79,13 +79,17 @@ namespace SashaRX.UnityMeshLab
         /// Replaces every included candidate by one child per submesh, named
         /// <c>{base}_{material}{lodSuffix}</c> (the LOD suffix stays last so the group
         /// key still pairs them), with the source renderer's settings and static flags,
-        /// slotted into the LODGroup where the source was. Returns how many were split.
+        /// slotted into the LODGroup where the source was. In a model without a LODGroup shown alone
+        /// or from its own object, the source object stays as the container of its parts and the
+        /// context shows it again, so the parts stay the model the tab works on.
+        /// Returns how many were split.
         /// </summary>
         public static int SplitByMaterial(UvToolContext ctx, IEnumerable<SplitCandidate> candidates, string undoLabel)
         {
             RestorePreviews();
             using var _undo = MeshHygieneUtility.BeginUndoGroup(undoLabel);
             int split = 0;
+            GameObject shownContainer = null;
             foreach (var sc in candidates)
             {
                 if (sc == null || !sc.include) continue;
@@ -105,6 +109,7 @@ namespace SashaRX.UnityMeshLab
                 string baseName = MeshNaming.SplitLodSuffix(e.renderer.name, out string lodSuffix);
                 var source = e.renderer.transform;
                 var staticFlags = GameObjectUtility.GetStaticEditorFlags(e.renderer.gameObject);
+                var container = StandaloneContainer(ctx, source);
                 var created = new List<Renderer>();
                 for (int s = 0; s < subCount; s++)
                 {
@@ -119,10 +124,7 @@ namespace SashaRX.UnityMeshLab
 
                     var go = new GameObject(childName);
                     Undo.RegisterCreatedObjectUndo(go, undoLabel);
-                    go.transform.SetParent(source.parent, false);
-                    go.transform.localPosition = source.localPosition;
-                    go.transform.localRotation = source.localRotation;
-                    go.transform.localScale = source.localScale;
+                    PlacePart(go.transform, source, container);
                     GameObjectUtility.SetStaticEditorFlags(go, staticFlags);
                     go.AddComponent<MeshFilter>().sharedMesh = mesh;
                     var mr = go.AddComponent<MeshRenderer>();
@@ -137,11 +139,13 @@ namespace SashaRX.UnityMeshLab
                 }
                 ReplaceInLodGroup(ctx.LodGroup, e.renderer, created, undoLabel);
                 UvtLog.Info($"Split {e.renderer.name}: {subCount} submeshes → {created.Count} objects");
-                RemoveSource(e.renderer.gameObject);
+                if (container != null) { RemoveRendering(source.gameObject); shownContainer = source.gameObject; }
+                else RemoveSource(e.renderer.gameObject);
                 split++;
             }
             UvtLog.Info($"Split {split} multi-material mesh(es).");
-            if (split > 0) ctx.RefreshShown();
+            if (split > 0 && shownContainer != null) ctx.RefreshStandaloneHierarchy(shownContainer);
+            else if (split > 0) ctx.RefreshShown();
             return split;
         }
 
@@ -462,11 +466,44 @@ namespace SashaRX.UnityMeshLab
         {
             bool keepNode = source.transform.childCount > 0 || source.GetComponents<Component>().Length > 3;
             if (!keepNode) { Undo.DestroyObjectImmediate(source); return; }
+            RemoveRendering(source);
+        }
+
+        // The source node kept as a container: only its renderer and mesh filter go.
+        static void RemoveRendering(GameObject source)
+        {
             var mr = source.GetComponent<MeshRenderer>();
             var mf = source.GetComponent<MeshFilter>();
             if (mr != null) Undo.DestroyObjectImmediate(mr);
             if (mf != null) Undo.DestroyObjectImmediate(mf);
             UvtLog.Info($"Split '{source.name}': the node stays as a container for its children / other components.");
+        }
+
+        // The node that holds a split's parts in a model without a LODGroup: the source itself when it
+        // is the mesh shown alone or the shown model's own object, so the parts stay inside what the
+        // context shows; null when they go beside the source (a LODGroup, or a mesh under the shown root).
+        internal static Transform StandaloneContainer(UvToolContext ctx, Transform source)
+        {
+            if (ctx == null || ctx.LodGroup != null || !ctx.StandaloneMesh || source == null) return null;
+            bool shownRoot = ctx.StandaloneRoot != null && ctx.StandaloneRoot.transform == source;
+            return ctx.StandaloneRoot == null || shownRoot ? source : null;
+        }
+
+        // A part beside the source, where the source was, or inside the container at its origin.
+        static void PlacePart(Transform part, Transform source, Transform container)
+        {
+            if (container != null)
+            {
+                part.SetParent(container, false);
+                part.localPosition = Vector3.zero;
+                part.localRotation = Quaternion.identity;
+                part.localScale = Vector3.one;
+                return;
+            }
+            part.SetParent(source.parent, false);
+            part.localPosition = source.localPosition;
+            part.localRotation = source.localRotation;
+            part.localScale = source.localScale;
         }
 
         static UnityEngine.Rendering.VertexAttribute UvAttribute(int channel) => UnityEngine.Rendering.VertexAttribute.TexCoord0 + channel;

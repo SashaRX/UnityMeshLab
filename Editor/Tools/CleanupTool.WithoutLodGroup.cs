@@ -74,8 +74,9 @@ namespace SashaRX.UnityMeshLab
                 if (selected == root) DrawAddLodGroup(root);
                 return;
             }
-            // One mesh shown: offer the meshes of the model it belongs to, the selection's or its parent's.
+            // One mesh shown: a LODGroup on it, or the meshes of the model it belongs to, the selection's or its parent's.
             if (selected == null) return;
+            if (ctx.ShowsStandalone(selected)) DrawAddLodGroup(selected);
             var (meshes, parentMeshes) = StandaloneSelection(selected);
             var whole = meshes > 1 ? selected : selected.transform.parent != null ? selected.transform.parent.gameObject : null;
             int wholeMeshes = whole == selected ? meshes : parentMeshes;
