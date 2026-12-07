@@ -525,26 +525,31 @@ namespace SashaRX.UnityMeshLab
         // child objects) moves onto the imported node before the part goes, with references to
         // the part's objects turned to the node's; a MeshCollider of the part's mesh takes the
         // node's, and a hidden or switched-off part leaves the node so.
-        static void CarryAdded(MeshRenderer part, MeshRenderer imported, string undoLabel)
+        // The part's place, components, children, layer and visibility go to the imported node; the
+        // part → node pairs go into the map every reference is remapped through once all parts are
+        // adopted (a part may point at another part).
+        static void CarryAdded(MeshRenderer part, MeshRenderer imported, string undoLabel, Dictionary<Object, Object> map)
         {
-            var map = new Dictionary<Object, Object>
-            {
-                [part.gameObject] = imported.gameObject, [part.transform] = imported.transform, [part] = imported,
-            };
+            map[part.gameObject] = imported.gameObject;
+            map[part.transform] = imported.transform;
+            map[part] = imported;
             if (part.TryGetComponent<MeshFilter>(out var filter) && imported.TryGetComponent<MeshFilter>(out var nodeFilter)) map[filter] = nodeFilter;
             KeepPlace(part.transform, imported.transform, undoLabel);
-            var added = CopyComponents(part, imported, map);
+            CopyComponents(part, imported, map);
             for (int i = part.transform.childCount - 1; i >= 0; i--)
-            {
-                var child = part.transform.GetChild(i);
-                Undo.SetTransformParent(child, imported.transform, true, undoLabel);
-                added.AddRange(child.GetComponentsInChildren<Component>(true).Where(c => c != null));
-            }
-            foreach (var component in added) Remap(component, map, undoLabel);
-            // The settings copied onto the node's renderer may point at the part (its own probe anchor).
-            Remap(imported, map, undoLabel);
+                Undo.SetTransformParent(part.transform.GetChild(i), imported.transform, true, undoLabel);
             KeepObjectSettings(part.gameObject, imported.gameObject, undoLabel);
             KeepHidden(part, imported, undoLabel);
+        }
+
+        // Every reference to an adopted part in the model instances holding the nodes (the copied
+        // components, the moved children, the nodes' own renderers, the other objects) goes to the node.
+        static void RemapAdopted(IEnumerable<MeshRenderer> nodes, Dictionary<Object, Object> map, string undoLabel)
+        {
+            var roots = nodes.Select(n => PrefabUtility.GetOutermostPrefabInstanceRoot(n) ?? n.transform.root.gameObject).Distinct().ToList();
+            foreach (var root in roots)
+                foreach (var component in root.GetComponentsInChildren<Component>(true))
+                    if (component != null && !map.ContainsKey(component.gameObject)) Remap(component, map, undoLabel);
         }
 
         // The part's layer, tag and static flags (Split copies the node's onto the parts; the user
@@ -632,6 +637,8 @@ namespace SashaRX.UnityMeshLab
             if (ctx?.MeshEntries == null || string.IsNullOrEmpty(fbxPath)) return 0;
             const string undoLabel = "Adopt Written Split";
             var fileMeshes = AssetDatabase.LoadAllAssetsAtPath(fbxPath).OfType<Mesh>().ToList();
+            var map = new Dictionary<Object, Object>();
+            var nodes = new List<MeshRenderer>();
             int adopted = 0;
             foreach (var entry in ctx.MeshEntries.ToList())
             {
@@ -647,8 +654,8 @@ namespace SashaRX.UnityMeshLab
                     RendererSettings.Copy(part, imported, includeMaterials: false);
                     if (!materials.SequenceEqual(imported.sharedMaterials)) imported.sharedMaterials = materials;
                     PrefabUtility.RecordPrefabInstancePropertyModifications(imported);
-                    CarryAdded(part, imported, undoLabel);
-                    Undo.DestroyObjectImmediate(part.gameObject);
+                    CarryAdded(part, imported, undoLabel, map);
+                    nodes.Add(imported);
                     adopted++;
                     continue;
                 }
@@ -662,6 +669,9 @@ namespace SashaRX.UnityMeshLab
                 }
                 adopted++;
             }
+            RemapAdopted(nodes, map, undoLabel);
+            // The parts go only now: until every reference is remapped, one may still point at them.
+            foreach (var part in map.Keys.OfType<GameObject>().ToList()) Undo.DestroyObjectImmediate(part);
             if (adopted > 0) UvtLog.Info($"[Split] {adopted} part(s) show the nodes written into '{System.IO.Path.GetFileName(fbxPath)}'.");
             return adopted;
         }

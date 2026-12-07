@@ -144,7 +144,8 @@ namespace SashaRX.UnityMeshLab.Tests
             metalPart.AddComponent<MeshCollider>();
             var marker = new GameObject("Marker");
             marker.transform.SetParent(metalPart.transform, false);
-            marker.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new Renderer[] { metalPart.GetComponent<MeshRenderer>() }) });
+            // It points at its own part and at the other one.
+            marker.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new Renderer[] { metalPart.GetComponent<MeshRenderer>(), Renderer(instance, "Crate_Wood") }) });
             Renderer(instance, "Crate_Wood").enabled = false;
             metalPart.transform.localPosition += new Vector3(0, 2, 0);
             metalPart.layer = 2;
@@ -187,7 +188,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreSame(metal.GetComponent<MeshFilter>().sharedMesh, added.sharedMesh, "with the node's mesh");
             var moved = metal.transform.Find("Marker");
             Assert.IsNotNull(moved, "so did the part's child object");
-            Assert.AreSame(metal, moved.GetComponent<LODGroup>().GetLODs()[0].renderers.Single(), "its reference to the part's renderer is the node's now");
+            CollectionAssert.AreEqual(new Renderer[] { metal, slots.Single(r => r.name == "Crate_Wood") }, moved.GetComponent<LODGroup>().GetLODs()[0].renderers,
+                "its references to the parts' renderers, its own and the other's, are the nodes' now");
             Assert.IsFalse(slots.Single(r => r.name == "Crate_Wood").enabled, "a part hidden before the save leaves its node hidden");
             Assert.That(Vector3.Distance(placed, metal.transform.position), Is.LessThan(1e-4f), "a part moved before the save leaves its node where it was put");
             Assert.AreEqual(2, metal.gameObject.layer, "the part's layer goes to the node, its collider with it");
