@@ -117,8 +117,14 @@ namespace SashaRX.UnityMeshLab
             ctx = Context;
             existingStale = true;
             EditorApplication.hierarchyChanged += MarkExistingStale;
-            EditorApplication.update -= EstimateStep;
-            EditorApplication.update += EstimateStep;
+            Updates(EstimateStep, true);
+        }
+
+        // The editor's update is static: the tab joins and leaves it here, never twice.
+        static void Updates(EditorApplication.CallbackFunction step, bool on)
+        {
+            EditorApplication.update -= step;
+            if (on) EditorApplication.update += step;
         }
 
         // Leaving the tab gives back the preview copies; the result stays for the FBX save, and a
@@ -126,7 +132,7 @@ namespace SashaRX.UnityMeshLab
         protected override void OnDeactivating()
         {
             EditorApplication.hierarchyChanged -= MarkExistingStale;
-            EditorApplication.update -= EstimateStep;
+            Updates(EstimateStep, false);
             estimate.Stop();
             DestroyPreviewMeshes();
         }
@@ -134,7 +140,7 @@ namespace SashaRX.UnityMeshLab
         protected override void OnClosing()
         {
             EditorApplication.hierarchyChanged -= MarkExistingStale;
-            EditorApplication.update -= EstimateStep;
+            Updates(EstimateStep, false);
             estimate.Stop();
             DestroyGeneratedMeshes();
         }
