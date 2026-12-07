@@ -39,7 +39,7 @@ $navExpectedCases = [ordered]@{
     'SashaRX.UnityMeshLab.Tests.VisibilityNavMeshTests' = 9
     'SashaRX.UnityMeshLab.Tests.ProbeNavMeshCaptureTests' = 13
     'SashaRX.UnityMeshLab.Tests.VisibilityAnalysisTests' = 11
-    'SashaRX.UnityMeshLab.Tests.VisibilityRoomWalkTests' = 5
+    'SashaRX.UnityMeshLab.Tests.VisibilityRoomWalkTests' = 8
     'SashaRX.UnityMeshLab.Tests.VisibilityRoomWalkPhysicsTests' = 12
 }
 foreach ($navFixture in $navExpectedCases.Keys) {
