@@ -25,6 +25,8 @@ namespace SashaRX.UnityMeshLab
         Vector2 bakedScroll;
         // Why the last check gave nothing: it could not start, or it threw.
         string bakedError;
+        // The check of the baked probes that is going, for a bake that ends meanwhile to stop.
+        UiJob bakeCheck;
         int probesInGroups = -1;
         double groupsCountedAt;
 
@@ -115,10 +117,17 @@ namespace SashaRX.UnityMeshLab
                     BakedProbeCheck.MapToZones(found, DarkZoneBoxes());
                 })
                 .Then((outcome, error) => DarkFound(found, outcome, error));
-            // The findings are this bake's: the next one drops them, and stops a check still going.
+            StartBakeCheck(job, "The check could not start.");
+        }
+
+        // The findings are this bake's: the next one drops them, and stops the check if it is still going (OnBaked).
+        internal void StartBakeCheck(UiJob job, string notStarted)
+        {
             Bakes(OnBaked, true);
-            if (!Run(job))
-                bakedError = JobBlockedBy ?? "The check could not start.";
+            if (Run(job))
+                bakeCheck = job;
+            else
+                bakedError = JobBlockedBy ?? notStarted;
         }
 
         void DarkFound(List<BakedProbeCheck.Finding> found, UiJobOutcome outcome, Exception error)
