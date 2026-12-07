@@ -484,7 +484,11 @@ namespace SashaRX.UnityMeshLab
             {
                 foreach (int f in overlapTrisDiffSrc)
                     if (f < report.perTriangle.Length)
+                    {
+                        // A triangle Validate counted clean is not clean once it overlaps.
+                        if (report.perTriangle[f] == TriIssue.None && report.cleanCount > 0) report.cleanCount--;
                         report.perTriangle[f] |= TriIssue.Overlap;
+                    }
             }
 
             if (!log) return;

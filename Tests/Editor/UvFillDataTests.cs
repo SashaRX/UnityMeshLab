@@ -70,6 +70,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 var report = new UvFillData.Cache().Validation(entry, mesh, uv, mesh.triangles);
                 Assert.IsNotNull(report);
                 Assert.AreEqual(4, report.overlapTriangleCount);
+                Assert.AreEqual(0, report.cleanCount, "an overlapping triangle is not clean");
                 foreach (var issue in report.perTriangle)
                     Assert.IsTrue((issue & TransferValidator.TriIssue.Overlap) != 0);
             }
