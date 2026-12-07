@@ -61,6 +61,8 @@ namespace SashaRX.UnityMeshLab
         // ── Lists ──
         internal const float RowHeight = 20f;
         internal const float StateIconWidth = 16f;
+        /// <summary>The name of a check in a table of checks, each with its state, numbers and buttons (Cleanup's Mesh checks).</summary>
+        internal const float CheckNameWidth = 118f;
         /// <summary>The side of a colour square in a key to the Scene view's colours (UiStatus.Swatch).</summary>
         internal const float SwatchSize = 12f;
         // A list in a pane that stands under the settings in one scrolling column has no window height to fill.
