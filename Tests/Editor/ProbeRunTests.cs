@@ -424,6 +424,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void APathfindingGraphsUnwalkableNodesAreReadApartWhenAskedFor()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var holder = Track(new GameObject("Unwalkable graph fixture"));
+            var graph = holder.AddComponent<VisibilityAstarFixture>();
+            Vector3 a = new Vector3(6000f, 0f, 6000f), b = new Vector3(6000f, 0f, 6010f), c = new Vector3(6010f, 0f, 6010f), d = new Vector3(6010f, 0f, 6000f);
+            var closed = new VisibilityAstarFixture.Node(a, c, d) { Walkable = false };
+            graph.data.graphs = new[] { new VisibilityAstarFixture.Graph(new VisibilityAstarFixture.Tile(new VisibilityAstarFixture.Node(a, b, c), closed)) };
+
+            Assert.AreEqual(1, ProbeAstarCapture.Capture(scene, typeof(VisibilityAstarFixture), out _).Count, "walkable nodes only by default");
+            var unwalkable = new List<ProbeTriangle>();
+            var walkable = ProbeAstarCapture.Capture(scene, typeof(VisibilityAstarFixture), out _, unwalkable);
+
+            Assert.AreEqual(1, walkable.Count);
+            Assert.AreEqual(0, walkable[0].source);
+            Assert.AreEqual(1, unwalkable.Count);
+            Assert.AreEqual(ProbeNavMeshCapture.Unwalkable, unwalkable[0].source);
+            Assert.Greater(unwalkable[0].normal.y, .99f);
+        }
+
+        [Test]
         public void OpenSpaceOfTheSelectedObjectsTakesARoomAsOpen()
         {
             var zone = OpenGround(out var hut);
