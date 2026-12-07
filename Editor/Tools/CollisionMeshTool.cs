@@ -756,8 +756,15 @@ namespace SashaRX.UnityMeshLab
                 var source = sources[i];
                 worker.Report((float)i / sources.Count, source.meshName);
                 if (source.error != null || source.positions == null) continue;
-                lock (DecomposeGate)
+                bool taken = false;
+                try
+                {
+                    // The wait for a run left behind stops at a cancel, and a run cancelled meanwhile does not start.
+                    while (!(taken = System.Threading.Monitor.TryEnter(DecomposeGate, 100))) worker.ThrowIfCancelled();
+                    worker.ThrowIfCancelled();
                     source.convex = CollisionMeshBuilder.Decompose(source.sourceName, source.positions, source.indices, settings);
+                }
+                finally { if (taken) System.Threading.Monitor.Exit(DecomposeGate); }
             }
             worker.Report(1f);
         }
