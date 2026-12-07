@@ -162,7 +162,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void BuildPrefabClone_TakesTheAssetRootOfAnObjectInsideIt()
+        public void BuildPrefabVariant_TakesTheAssetRootOfAnObjectInsideIt()
         {
             using (var p = new NestedPrefabs())
             {
@@ -170,13 +170,79 @@ namespace SashaRX.UnityMeshLab.Tests
                 var insideOuter = p.outer.transform.Find("BusStop").gameObject;
                 string output = p.folder + "/Street_Gray.prefab";
 
-                Assert.DoesNotThrow(() => VariantExportPipeline.BuildPrefabClone(insideOuter, p.newMeshPath, output),
-                    "Unpack needs a prefab instance root; an object inside an asset must not reach it.");
+                Assert.DoesNotThrow(() => VariantExportPipeline.BuildPrefabVariant(insideOuter, p.newMeshPath, output),
+                    "A variant needs a prefab instance root; an object inside an asset must not reach it.");
 
                 var saved = AssetDatabase.LoadAssetAtPath<GameObject>(output);
                 Assert.IsNotNull(saved);
                 Assert.AreSame(p.newMesh, saved.transform.Find("BusStop/Tubes").GetComponent<MeshFilter>().sharedMesh);
-                Assert.IsFalse(PrefabUtility.IsPartOfVariantPrefab(saved), "A clone, not a variant of the source.");
+                Assert.AreEqual(PrefabAssetType.Variant, PrefabUtility.GetPrefabAssetType(saved));
+                Assert.AreSame(p.outer, PrefabUtility.GetCorrespondingObjectFromSource(saved), "A variant of the asset's root.");
+            }
+        }
+
+        [Test]
+        public void BuildPrefabVariant_FollowsTheSourcePrefabAndOverridesOnlyTheMeshes()
+        {
+            using (var p = new NestedPrefabs())
+            {
+                string output = p.folder + "/BusStop_Red.prefab";
+                var saved = VariantExportPipeline.BuildPrefabVariant(p.inner, p.newMeshPath, output);
+
+                Assert.AreEqual(PrefabAssetType.Variant, PrefabUtility.GetPrefabAssetType(saved));
+                Assert.AreSame(p.inner, PrefabUtility.GetCorrespondingObjectFromSource(saved));
+                Assert.AreSame(p.newMesh, saved.transform.Find("Tubes").GetComponent<MeshFilter>().sharedMesh);
+                Assert.AreSame(p.oldMesh, p.inner.transform.Find("Tubes").GetComponent<MeshFilter>().sharedMesh, "The source keeps its mesh.");
+                var overridden = PrefabUtility.GetPropertyModifications(saved)
+                    .Where(m => m.target is Component c && !(c is Transform)).Select(m => m.propertyPath).Distinct().ToArray();
+                CollectionAssert.AreEqual(new[] { "m_Mesh" }, overridden, "The mesh is the variant's only component override.");
+
+                // A change to the source reaches the variant.
+                var contents = PrefabUtility.LoadPrefabContents(AssetDatabase.GetAssetPath(p.inner));
+                try
+                {
+                    contents.AddComponent<BoxCollider>();
+                    PrefabUtility.SaveAsPrefabAsset(contents, AssetDatabase.GetAssetPath(p.inner));
+                }
+                finally { PrefabUtility.UnloadPrefabContents(contents); }
+                Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(output).GetComponent<BoxCollider>());
+            }
+        }
+
+        [Test]
+        public void InstancesOf_TakesTheOutermostInstancesOfTheSourcePrefabOnce()
+        {
+            using (var p = new NestedPrefabs())
+            {
+                var selected = new[] { p.sceneInnerChild, p.sceneOuter, null, p.inner };
+                CollectionAssert.AreEqual(new[] { p.sceneOuter }, VariantExportPipeline.InstancesOf(p.outer, selected));
+                Assert.IsEmpty(VariantExportPipeline.InstancesOf(p.inner, selected),
+                    "A bus stop inside the street's instance is the street prefab's to change.");
+                Assert.IsEmpty(VariantExportPipeline.InstancesOf(null, selected));
+            }
+        }
+
+        [Test]
+        public void UseVariant_SwapsTheInstancesPrefabAndKeepsTheirOverridesAndNames()
+        {
+            using (var p = new NestedPrefabs())
+            {
+                var variant = VariantExportPipeline.BuildPrefabVariant(p.inner, p.newMeshPath, p.folder + "/BusStop_Red.prefab");
+                var placed = (GameObject)PrefabUtility.InstantiatePrefab(p.inner);
+                owned.Add(placed);
+                placed.name = "BusStop (Corner)";
+                placed.transform.position = new Vector3(3, 0, 7);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(placed.transform);
+
+                Assert.AreEqual(1, VariantExportPipeline.UseVariant(new[] { placed, null }, variant));
+
+                Assert.AreSame(variant, PrefabUtility.GetCorrespondingObjectFromSource(placed));
+                Assert.AreEqual("BusStop (Corner)", placed.name);
+                Assert.AreEqual(new Vector3(3, 0, 7), placed.transform.position);
+                Assert.AreSame(p.newMesh, placed.transform.Find("Tubes").GetComponent<MeshFilter>().sharedMesh);
+
+                Undo.PerformUndo();
+                Assert.AreSame(p.inner, PrefabUtility.GetCorrespondingObjectFromSource(placed), "Undo puts the source prefab back.");
             }
         }
     }
