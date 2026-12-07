@@ -311,7 +311,7 @@ namespace SashaRX.UnityMeshLab.Tests
             string variant = folder + "/ColliderVariant.prefab";
             PrefabUtility.SaveAsPrefabAsset(go, variant);
             UnityEngine.Object.DestroyImmediate(go);
-            var only = new GameObject("CollisionOnly");
+            var only = new GameObject("CollisionOnly") { tag = "Respawn" };
             var collider = only.AddComponent<MeshCollider>();
             collider.sharedMesh = crateMesh;
             collider.isTrigger = false;
@@ -354,6 +354,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     var moved = part.GetComponent<MeshCollider>();
                     Assert.AreEqual(name, moved.sharedMesh.name);
                     Assert.IsTrue(moved.convex, "with the collider's settings");
+                    Assert.AreEqual("Respawn", part.tag, "and the object's tag, which collision handlers read");
 #if UNITY_2022_2_OR_NEWER
                     Assert.AreEqual(1 << 3, moved.excludeLayers.value, "its layer filtering included");
 #endif

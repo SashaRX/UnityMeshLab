@@ -603,6 +603,8 @@ namespace SashaRX.UnityMeshLab
             if (undo) Undo.RegisterCreatedObjectUndo(part, UndoLabel);
             part.transform.SetParent(node, false);
             part.layer = node.gameObject.layer;
+            // A collider's tag is what a collision handler reads: the part answers as the node did.
+            part.tag = node.gameObject.tag;
             GameObjectUtility.SetStaticEditorFlags(part, flags);
             return part;
         }
