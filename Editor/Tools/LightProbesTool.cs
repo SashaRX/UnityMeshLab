@@ -1081,6 +1081,18 @@ namespace SashaRX.UnityMeshLab
             return calculated.CompletedRoomBoxes(requested);
         }
 
+        // The draft's room resolver with a result's rooms given by a box (the found rooms): the scene's keys do not know them, so
+        // their names stand for themselves, and a recalculation replaces their probes like a scene room's.
+        Func<string, Vector3, string> ResolveWithBoxRooms(ProbeRunResult calculated)
+        {
+            var known = zones;
+            var boxRooms = calculated.RoomBoxes?.Select(room => room.room).Where(name => known == null || !known.ContainsKey(name)).ToHashSet();
+            if (boxRooms == null || boxRooms.Count == 0 || resolveRoom == null)
+                return resolveRoom;
+            var scene = resolveRoom;
+            return (stored, point) => stored != null && boxRooms.Contains(stored) ? stored : scene(stored, point);
+        }
+
         internal void TakeResultIntoDraft()
         {
             if (!CanTakeResult)
@@ -1088,7 +1100,8 @@ namespace SashaRX.UnityMeshLab
             Undo.RecordObject(draft, "Take the result into the draft");
             if (result.Outdoor == null)
                 Zones();
-            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, result.Outdoor == null ? CalculatedRooms(result) : null, resolveRoom);
+            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, result.Outdoor == null ? CalculatedRooms(result) : null,
+                ResolveWithBoxRooms(result));
             draftSelection.Clear();
             state.showDraft = true;
             SetDraftMessage($"{MeshValidation.Plural(taken, Probe, Probes)} taken from the calculation; your edits are kept.", false);
