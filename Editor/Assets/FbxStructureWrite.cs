@@ -1388,6 +1388,9 @@ namespace SashaRX.UnityMeshLab
         {
             changedFaces = 0;
             if (tag?.submeshCorners == null || tag.cornerPositions == null) return null;
+            // The faces are told apart without their tangents (the import's tags hold none): a save
+            // that writes tangents writes the mesh whole, so an edited tangent frame is never lost.
+            if (options.writeTangents) return null;
             var readable = MeshAccess.Readable(result, out bool copy);
             FbxMesh temporary = null;
             try
@@ -1458,6 +1461,9 @@ namespace SashaRX.UnityMeshLab
                 if (changedFaces > 0)
                 {
                     var source = SourceOf(result, r, options);
+                    // A file without normals has them calculated on import: the changed faces go in
+                    // without normals too, or the kept polygons would be given flat ones beside them.
+                    if (FbxLayerChannels.NormalElement(r.mesh) == null) source.normals = null;
                     for (int s = 0; s < source.submeshTriangles.Length; s++)
                     {
                         if (source.submeshTriangles[s] == null) continue;
