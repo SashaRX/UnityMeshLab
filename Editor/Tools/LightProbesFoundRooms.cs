@@ -74,7 +74,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             UiStatus.Line(UiState.Ok, $"{MeshValidation.Plural(rooms.Count, "room", "rooms")}, {rooms.Sum(room => room.Area):0} m² in all.",
-                "Each room's box reaches past its places to the walls and up to its ceiling");
+                "Each room in its own shape (an L, U or T shaped room in several boxes), past its places to the walls and up to its ceiling");
             for (int i = 0; i < rooms.Count && i < FoundRoomsListed; i++)
             {
                 var room = rooms[i];
@@ -84,7 +84,7 @@ namespace SashaRX.UnityMeshLab
                     GUILayout.Label($"{FoundRoomName(i)}: {room.Area:0} m², floor at {room.Box.min.y + new ProbeRoomFinderSettings().WallMargin:0.0} m",
                         GUILayout.ExpandWidth(true));
                     if (UiActions.Row("Frame", "Frame the room in the Scene view", UiTheme.RowButtonWidth))
-                        Frame(room.Box.center);
+                        Frame((room.Boxes.Count > 0 ? room.Boxes.OrderByDescending(box => box.size.x * box.size.z).First() : room.Box).center);
                 }
             }
             if (rooms.Count > FoundRoomsListed)
@@ -135,7 +135,7 @@ namespace SashaRX.UnityMeshLab
             Later(FindRooms);
         }
 
-        // The found rooms as one Rooms area, a box per room, replacing the area saved before under that name.
+        // The found rooms as one Rooms area, a room in as many boxes as its shape takes, replacing the area saved before under that name.
         void SaveFoundRoomsArea()
         {
             var rooms = FoundRooms;
@@ -147,7 +147,8 @@ namespace SashaRX.UnityMeshLab
             {
                 kind = ProbeAreaKind.Rooms,
                 name = FoundAreaName,
-                boxes = rooms.Select(room => new ProbeAreaBox { center = room.Box.center, size = room.Box.size }).ToList(),
+                // Each room in its shape: an L-shaped room's boxes do not reach over its neighbour.
+                boxes = rooms.SelectMany(room => room.Boxes).Select(box => new ProbeAreaBox { center = box.center, size = box.size }).ToList(),
             });
             ChooseArea(set.areas.Count - 1);
             AreasChanged();
@@ -189,15 +190,16 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(JobBlockedBy ?? "The rooms could not be looked for now.", true);
         }
 
-        // The found rooms calculated as rooms, each by its box (ProbeRun's boxRooms): the open space's result gives way to theirs.
+        // The found rooms calculated as rooms, each by the boxes of its shape (ProbeRun's boxRooms): the open space's result gives
+        // way to theirs.
         void StartFoundRoomsRun()
         {
             var rooms = FoundRooms;
             if (rooms == null || rooms.Count == 0)
                 return;
-            var boxes = new Dictionary<string, Bounds>();
+            var boxes = new List<(string room, Bounds box)>();
             for (int i = 0; i < rooms.Count; i++)
-                boxes[FoundRoomName(i)] = rooms[i].Box;
+                boxes.AddRange(rooms[i].Boxes.Select(box => (FoundRoomName(i), box)));
             // Rooms found with no rooms named are calculated the same way: the scene's named rooms do not keep their geometry.
             StartBoxRoomsRun(boxes, FoundRoomsClassified ? ProjectRules.WithoutRooms() : null);
         }
@@ -209,10 +211,13 @@ namespace SashaRX.UnityMeshLab
                 return;
             for (int i = 0; i < rooms.Count; i++)
             {
-                var box = rooms[i].Box;
+                // The room's own shape, at its floor and its ceiling: not the box around it, which may reach over a neighbour.
+                var room = rooms[i];
                 Handles.color = ProbePalette.Group(i);
-                Handles.DrawWireCube(box.center, box.size);
-                Handles.Label(box.center + Vector3.up * box.size.y * .5f, FoundRoomName(i), EditorStyles.miniLabel);
+                if (room.Outline.Length > 0)
+                    Handles.DrawLines(room.Outline);
+                var labelled = room.Boxes.Count > 0 ? room.Boxes.OrderByDescending(box => box.size.x * box.size.z).First() : room.Box;
+                Handles.Label(labelled.center + Vector3.up * labelled.size.y * .5f, FoundRoomName(i), EditorStyles.miniLabel);
             }
         }
     }

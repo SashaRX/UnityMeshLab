@@ -362,8 +362,9 @@ namespace SashaRX.UnityMeshLab
             Updates(Tick, true);
         }
 
-        // Rooms given by their boxes, not by the scene's objects (the rooms found in the geometry), all of them.
-        void StartBoxRoomsRun(Dictionary<string, Bounds> boxes, ProbeSceneRules rules = null)
+        // Rooms given by their boxes, not by the scene's objects (the rooms found in the geometry), all of them; a room of any
+        // shape by several boxes of its name.
+        void StartBoxRoomsRun(List<(string room, Bounds box)> boxes, ProbeSceneRules rules = null)
         {
             if (!IsActive || run != null || boxes.Count == 0)
                 return;
@@ -375,13 +376,14 @@ namespace SashaRX.UnityMeshLab
             }
             RefreshBeforeRun();
             var scene = SceneManager.GetActiveScene();
-            var names = boxes.Keys.ToList();
+            var names = boxes.Select(shape => shape.room).Distinct().ToList();
             SetResult(null);
             SetStatus("", false);
             runScene = scene;
             sceneChanged = false;
             runSettings = state.RunSettings();
-            runRoomBoxes = names.Select(name => (name, boxes[name])).ToList();
+            // Each room in its shape: Take Result replaces the probes in it, not in the box around it.
+            runRoomBoxes = boxes.ToList();
             runIsOutdoor = false;
             run = new ProbeRun(scene, rules ?? Rules, runSettings, names, Lightmapping.Tetrahedralize, boxes);
             Updates(Tick, true);
