@@ -171,5 +171,25 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(a, b);
             CollectionAssert.AreEqual(first, second);
         }
+
+        [Test]
+        public void ADenseCurvedOutlineStaysWithinTheTolerance()
+        {
+            // A disc of 1,000 rim points fanned from one: taking rim points out one after another
+            // must not let the outline drift from the rim by more than the tolerance in all.
+            const int count = 1000;
+            var positions = new Vector3[count];
+            for (int i = 0; i < count; i++)
+            {
+                float t = 2 * Mathf.PI * i / count;
+                positions[i] = new Vector3(Mathf.Cos(t), 0, Mathf.Sin(t));
+            }
+            var indices = new System.Collections.Generic.List<int>();
+            for (int i = 1; i < count - 1; i++) indices.AddRange(new[] { 0, i + 1, i });
+            var settings = new CollisionPlanarRegions.Settings { angle = 1, planeTolerance = 1e-3f };
+            CollisionPlanarRegions.Rebuild(positions, indices.ToArray(), settings, out var rebuilt, out var tris, out var stats);
+            Assert.Greater(stats.removedVertices, 0);
+            Assert.LessOrEqual(CollisionTestShapes.SampledDistance(positions, indices.ToArray(), rebuilt, tris), 1e-3f + 1e-5f);
+        }
     }
 }

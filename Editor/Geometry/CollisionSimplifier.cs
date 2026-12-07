@@ -87,22 +87,24 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Faces within 1° (never more than the shape edge angle, so a shape edge kept by the
         /// simplification is never merged away) and near one plane are one flat area. The distance to the
-        /// plane is a quarter of the error at most, and no more than half of what meshoptimizer left of it,
-        /// so the cleanup's bound (twice the distance, see <see cref="FinalError"/>) keeps the whole within the error.
+        /// plane is a quarter of the error at most, and no more than a third of what meshoptimizer left of it,
+        /// so the cleanup's bound (three times the distance, see <see cref="FinalError"/>) keeps the whole within the error.
         /// </summary>
         internal static CollisionPlanarRegions.Settings FlatSettings(float error, float simplifyError, float diagonal, float featureAngle)
         {
-            float left = Mathf.Max(0, error - simplifyError) * .5f;
+            float left = Mathf.Max(0, error - simplifyError) / 3f;
             return new CollisionPlanarRegions.Settings { angle = Mathf.Min(CollisionPlanarRegions.DefaultAngle, featureAngle),
                 planeTolerance = Mathf.Max(Mathf.Min(error * .25f, left), diagonal * 1e-6f) };
         }
 
         /// <summary>
-        /// The error after the flat cleanup: meshoptimizer's own, plus, when the cleanup moved vertices,
-        /// its bound: every face of a flat area lies within the tolerance of its plane on either side.
+        /// The error after the flat cleanup: meshoptimizer's own, plus, when the cleanup took vertices out or flipped edges,
+        /// its bound: every face of a flat area lies within the tolerance of its plane on either side (twice the
+        /// tolerance across), and an outline vertex goes only while every outline point taken out stays within
+        /// the tolerance of the new edge (once more).
         /// </summary>
         internal static float FinalError(float simplifyError, CollisionPlanarRegions.Settings flat, CollisionPlanarRegions.Stats stats) =>
-            stats.removedVertices > 0 ? simplifyError + 2 * flat.planeTolerance : simplifyError;
+            stats.removedVertices > 0 || stats.flips > 0 ? simplifyError + 3 * flat.planeTolerance : simplifyError;
 
         internal static float Diagonal(Vector3[] points)
         {
