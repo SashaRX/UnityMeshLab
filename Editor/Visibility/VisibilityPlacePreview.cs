@@ -49,7 +49,9 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         public bool Step(VisibilitySettings settings)
         {
-            bool changed = Collect() | TakeRead();
+            bool collected = Collect();
+            bool taken = TakeRead();
+            bool changed = collected || taken;
             if (reading != null) return changed;
             string walkKey = VisibilityWalking.Key(settings);
             if (!Outdated && (Walking == null || Walking.key != walkKey) && failedWalkKey != walkKey)

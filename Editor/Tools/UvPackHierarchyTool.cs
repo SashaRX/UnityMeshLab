@@ -322,7 +322,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUI.DisabledScope(blocked != null))
             {
                 if (GUILayout.Button(new GUIContent(packing ? $"Packing {packDone} / {packTotal}…" : "Pack UV1", blocked), GUILayout.Height(28)))
-                    ExecutePack();
+                    _ = ExecutePack();
             }
             GUI.backgroundColor = new Color(.9f, .3f, .3f);
             using (new EditorGUI.DisabledScope(packing || packedMeshes.Count == 0))
@@ -381,7 +381,8 @@ namespace SashaRX.UnityMeshLab
 
         // ── Pack ──
 
-        async void ExecutePack()
+        // Its own catch logs any failure, so the caller lets the task go.
+        async Task ExecutePack()
         {
             if (packing || UiJob.BusyReason != null) return;
             RestoreScene();
