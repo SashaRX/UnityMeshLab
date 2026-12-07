@@ -1,0 +1,170 @@
+#requires -Version 7.0
+<#
+.SYNOPSIS
+Run every EditMode test of the package in a new, isolated Unity project (the
+Unity Tests workflow on the self-hosted runner, or by hand).
+.DESCRIPTION
+The package (Editor, Tests, Runtime, Plugins, Shaders, package.json) is copied
+into a generated project next to a copy of the template project, the template's
+manifest gains the package and lists it in testables, and Unity runs all
+EditMode tests. tests.xml and unity.log are copied to Output; a previous run's
+copies there are removed first. Failed cases and suites are named in the
+output. The run passes only when Unity exits with code 0 and tests.xml is a
+complete NUnit result with no failed case or suite and at least one passed
+case. Only the generated project is deleted; the source and the template are
+never changed. Tools~/run-editmode-tests.test.ps1 checks this with a fake Unity.
+.EXAMPLE
+pwsh -File Tools~/run-editmode-tests.ps1 -Root . -TemplateProject D:\Unity\MeshLabTemplate -UnityPath 'C:\Program Files\Unity\Hub\Editor\6000.2.6f2\Editor\Unity.exe' -Output D:\Temp\EditMode
+#>
+param(
+    [Parameter(Mandatory)][string]$Root,
+    [Parameter(Mandatory)][string]$TemplateProject,
+    [Parameter(Mandatory)][string]$UnityPath,
+    [Parameter(Mandatory)][string]$Output,
+    [string]$TestFilter,
+    [int]$TimeoutSeconds = 5400,
+    # Where generated projects are made; each run gets its own folder under it.
+    [string]$WorkRoot = $(if (Test-Path -LiteralPath 'D:/Temp') { 'D:/Temp/UnityMeshLab-EditMode' } else { Join-Path ([IO.Path]::GetTempPath()) 'UnityMeshLab-EditMode' })
+)
+$ErrorActionPreference = 'Stop'
+# ProviderPath: a \\wsl.localhost path stays plain, not 'Microsoft.PowerShell.Core\FileSystem::...'.
+$Root = (Resolve-Path -LiteralPath $Root).ProviderPath
+$TemplateProject = (Resolve-Path -LiteralPath $TemplateProject).ProviderPath
+if (!(Test-Path -LiteralPath $UnityPath -PathType Leaf)) { throw "Unity executable missing: $UnityPath" }
+# Output is cleared and written: never inside (or around) the template or the source, which stay untouched.
+function Test-Overlap([string]$a, [string]$b) {
+    $sep = [IO.Path]::DirectorySeparatorChar
+    $a = [IO.Path]::GetFullPath($a).TrimEnd('\','/') + $sep; $b = [IO.Path]::GetFullPath($b).TrimEnd('\','/') + $sep
+    return $a.StartsWith($b, [StringComparison]::OrdinalIgnoreCase) -or $b.StartsWith($a, [StringComparison]::OrdinalIgnoreCase)
+}
+foreach ($kept in @($TemplateProject, $Root)) {
+    if (Test-Overlap $Output $kept) { throw "Output '$Output' overlaps '$kept', which the run must not change" }
+    # The generated project is copied from these trees: inside them it would copy into itself.
+    $inside = [IO.Path]::GetFullPath($WorkRoot).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+    if ($inside.StartsWith([IO.Path]::GetFullPath($kept).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "WorkRoot '$WorkRoot' is inside '$kept', which the run copies from"
+    }
+}
+$ownedBase = [IO.Path]::GetFullPath($WorkRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+$ownedProject = Join-Path $ownedBase ([Guid]::NewGuid().ToString('N'))
+$packageRoot = Join-Path $ownedProject 'package'
+$consumer = Join-Path $ownedProject 'consumer'
+$results = Join-Path $ownedProject 'results'
+$artifacts = @('tests.xml','unity.log')
+$process = $null
+try {
+    New-Item -ItemType Directory -Force -Path $packageRoot,$consumer,$results,$Output | Out-Null
+    # A run that writes no results must not leave an earlier run's files in Output to be uploaded as its own.
+    foreach ($file in $artifacts) {
+        $stale = Join-Path $Output $file
+        if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale -Force }
+    }
+    foreach ($folder in @('Editor','Tests','Runtime','Plugins','Shaders')) {
+        $source = Join-Path $Root $folder
+        if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $packageRoot -Recurse }
+        if (Test-Path -LiteralPath ($source + '.meta')) { Copy-Item -LiteralPath ($source + '.meta') -Destination $packageRoot }
+    }
+    Copy-Item -LiteralPath (Join-Path $Root 'package.json') -Destination $packageRoot
+    foreach ($folder in @('Assets','ProjectSettings','Packages')) {
+        Copy-Item -LiteralPath (Join-Path $TemplateProject $folder) -Destination $consumer -Recurse
+    }
+    $manifestPath = Join-Path $consumer 'Packages/manifest.json'
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
+    $manifest.dependencies['com.sasharx.unitymeshlab'] = 'file:' + $packageRoot.Replace('\','/')
+    $testables = @()
+    if ($manifest.ContainsKey('testables')) { $testables = @($manifest.testables) }
+    if ($testables -notcontains 'com.sasharx.unitymeshlab') { $testables += 'com.sasharx.unitymeshlab' }
+    $manifest['testables'] = $testables
+    $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifestPath
+    # A copied lockfile may bind the template's package to its previous location.
+    $lockfile = Join-Path $consumer 'Packages/packages-lock.json'
+    if (Test-Path -LiteralPath $lockfile) { Remove-Item -LiteralPath $lockfile }
+
+    $arguments = @('-batchmode','-projectPath',$consumer,'-runTests','-testPlatform','EditMode',
+        '-testResults',(Join-Path $results 'tests.xml'),'-logFile',(Join-Path $results 'unity.log'))
+    if ($TestFilter) { $arguments += @('-testFilter',$TestFilter) }
+    $start = [Diagnostics.ProcessStartInfo]::new($UnityPath)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
+    # Test Runner exits by itself; -quit can stop the editor before results are written.
+    $process = [Diagnostics.Process]::Start($start)
+    if (!$process.WaitForExit($TimeoutSeconds * 1000)) { throw "Unity EditMode run timed out after $TimeoutSeconds s" }
+
+    $exitCode = $process.ExitCode
+    $testsPath = Join-Path $results 'tests.xml'
+    if (!(Test-Path -LiteralPath $testsPath)) {
+        $log = Join-Path $results 'unity.log'
+        if (Test-Path -LiteralPath $log) {
+            Get-Content -LiteralPath $log | Select-String -Pattern 'error CS|Exception|Aborting' | Select-Object -First 40 | ForEach-Object { Write-Output $_.Line }
+        }
+        throw "Unity exited with code $exitCode and wrote no test results (compile error or crash; see unity.log)"
+    }
+    $run = [xml]::new()
+    try { $run.Load($testsPath) }
+    catch { throw "Unity exited with code $exitCode and tests.xml is not valid XML (cut short?): $($_.Exception.Message)" }
+    $summary = $run.DocumentElement
+    if ($summary.LocalName -ne 'test-run') { throw "Unity exited with code $exitCode and tests.xml has no NUnit test-run root" }
+    $passed = 0
+    [void][int]::TryParse($summary.GetAttribute('passed'), [ref]$passed)
+    $failed = @($run.SelectNodes("//test-case[@result='Failed']"))
+    # A suite fails by itself in OneTimeSetUp / OneTimeTearDown (site SetUp / TearDown), even when
+    # every case passed; site Child only repeats a failed case below it.
+    $failedSuites = @($run.SelectNodes("//test-suite[@result='Failed' and not(@site='Child')]"))
+    Write-Output "Unity tests: $passed passed, $($failed.Count) failed, $($summary.GetAttribute('skipped')) skipped, $($summary.GetAttribute('inconclusive')) inconclusive (of $($summary.GetAttribute('total'))); $($failedSuites.Count) suite errors; run result '$($summary.GetAttribute('result'))'; exit code $exitCode"
+    foreach ($case in ($failed | Select-Object -First 100)) {
+        $message = $case.SelectSingleNode('failure/message')
+        $stack = $case.SelectSingleNode('failure/stack-trace')
+        $text = if ($message) { $message.InnerText.Trim() } else { '' }
+        if ($text.Length -gt 800) { $text = $text.Substring(0, 800) + '...' }
+        Write-Output "FAILED $($case.fullname): $text"
+        if ($stack) { ($stack.InnerText.Trim() -split "`n" | Select-Object -First 3) | ForEach-Object { Write-Output "    $($_.Trim())" } }
+        $logged = $case.SelectSingleNode('output')
+        if ($logged -and $logged.InnerText.Trim()) {
+            ($logged.InnerText.Trim() -split "`n" | Select-Object -Last 15) | ForEach-Object {
+                $line = $_.Trim()
+                if ($line.Length -gt 300) { $line = $line.Substring(0, 300) + '...' }
+                Write-Output "    | $line"
+            }
+        }
+    }
+    foreach ($suite in ($failedSuites | Select-Object -First 50)) {
+        $message = $suite.SelectSingleNode('failure/message')
+        $text = if ($message) { $message.InnerText.Trim() } else { '' }
+        if ($text.Length -gt 800) { $text = $text.Substring(0, 800) + '...' }
+        Write-Output "SUITE ERROR $($suite.GetAttribute('fullname')) (site $($suite.GetAttribute('site'))): $text"
+    }
+    # Every signal can fail alone: a crash after the XML, a suite error with no failed case,
+    # a run Unity itself reports as failed, a filter that ran nothing.
+    $reasons = [Collections.Generic.List[string]]::new()
+    if ($exitCode -ne 0) { $reasons.Add("Unity exited with code $exitCode") }
+    if ($failed.Count -ne 0) { $reasons.Add("$($failed.Count) test case(s) failed") }
+    if ($failedSuites.Count -ne 0) { $reasons.Add("$($failedSuites.Count) test suite(s) failed in setup or teardown") }
+    if ($summary.GetAttribute('result').StartsWith('Failed')) { $reasons.Add("Unity reported the run as '$($summary.GetAttribute('result'))'") }
+    if ($passed -le 0) { $reasons.Add('no test passed (none ran?)') }
+    if ($reasons.Count -ne 0) { throw "Unity EditMode tests failed: $($reasons -join '; ')" }
+} finally {
+    if ($process -and !$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
+    # A failed copy to Output still fails the run, but never leaves the generated project behind.
+    try {
+        foreach ($file in $artifacts) {
+            $path = Join-Path $results $file
+            if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination $Output }
+        }
+    } finally {
+        # Delete only this generated project; never mutate the source or template.
+        $resolvedOwned = [IO.Path]::GetFullPath($ownedProject)
+        if (!$resolvedOwned.StartsWith($ownedBase + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Refusing cleanup outside the owned EditMode directory'
+        }
+        for ($attempt = 0; $attempt -lt 5; $attempt++) {
+            if (!(Test-Path -LiteralPath $resolvedOwned)) { break }
+            try { Remove-Item -LiteralPath $resolvedOwned -Recurse -Force; break }
+            catch {
+                if ($attempt -eq 4) { Write-Warning "Generated project cleanup failed: $($_.Exception.Message)" }
+                else { Start-Sleep -Seconds 1 }
+            }
+        }
+    }
+}
