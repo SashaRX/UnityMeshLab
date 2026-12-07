@@ -32,6 +32,20 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// The earlier entry point, kept for code outside the package: <paramref name="targetError"/>
+        /// (meshoptimizer's relative error, a fraction of the mesh's size) is taken as the fraction
+        /// of the bounds diagonal, with the default shape edge angle and the triangle ratio as a target.
+        /// </summary>
+        [Obsolete("Use the overload taking CollisionSimplifier.Settings: Max Error is a fraction of the bounds diagonal, and shape edges are kept.")]
+        public static SimplifiedResult BuildSimplified(Mesh sourceMesh, float targetRatio, float targetError) =>
+            BuildSimplified(sourceMesh, new CollisionSimplifier.Settings
+            {
+                maxError = Mathf.Clamp01(targetError),
+                featureAngle = CollisionSimplifier.DefaultFeatureAngle,
+                targetRatio = Mathf.Clamp01(targetRatio),
+            });
+
+        /// <summary>
         /// A simplified non-convex collision mesh: positions only, welded, reduced within
         /// <see cref="CollisionSimplifier.Settings.maxError"/> of the bounds diagonal while
         /// every shape edge (a turn sharper than the feature angle, an open edge) stays an edge.
