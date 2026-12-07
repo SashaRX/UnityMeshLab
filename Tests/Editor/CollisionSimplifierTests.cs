@@ -174,6 +174,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var moved = new CollisionPlanarRegions.Stats { removedVertices = 3 };
             Assert.LessOrEqual(CollisionSimplifier.FinalError(.8f, flat, moved), 1f + 1e-5f);
             Assert.AreEqual(.8f, CollisionSimplifier.FinalError(.8f, flat, default));
+            var flipped = new CollisionPlanarRegions.Stats { flips = 1 };
+            Assert.Greater(CollisionSimplifier.FinalError(.8f, flat, flipped), .8f, "a flip moves the surface within the tolerance too");
         }
 
         [TestCase(-.1f, 20f, 0f)]
