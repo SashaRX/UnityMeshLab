@@ -15,14 +15,19 @@ namespace SashaRX.UnityMeshLab
         public int x, z;
         public float floor, ceiling;
         public byte walled;
+        // How much the floor rises over one column towards +x and +z (a ramp's slope; 0 on a flat floor): a step to the next
+        // column is measured from the floor's own slope, as ProbeOutdoorSurface measures it.
+        public float riseX, riseZ;
 
-        public ProbeRoomCell(int x, int z, float floor, float ceiling, byte walled = 0)
+        public ProbeRoomCell(int x, int z, float floor, float ceiling, byte walled = 0, float riseX = 0f, float riseZ = 0f)
         {
             this.x = x;
             this.z = z;
             this.floor = floor;
             this.ceiling = ceiling;
             this.walled = walled;
+            this.riseX = riseX;
+            this.riseZ = riseZ;
         }
     }
 
@@ -212,7 +217,10 @@ namespace SashaRX.UnityMeshLab
                     foreach (int j in there)
                     {
                         if ((cells[j].walled & Opposite[d]) != 0) continue;
-                        float gap = Mathf.Abs(cells[j].floor - cell.floor);
+                        float rise = cells[j].floor - cell.floor;
+                        float bySlopeHere = cell.riseX * Dx[d] + cell.riseZ * Dz[d];
+                        float bySlopeThere = cells[j].riseX * Dx[d] + cells[j].riseZ * Dz[d];
+                        float gap = Mathf.Min(Mathf.Abs(rise - bySlopeHere), Mathf.Abs(rise - bySlopeThere));
                         if (gap <= step && gap < bestGap)
                         {
                             sides[d] = j;

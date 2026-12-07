@@ -106,6 +106,16 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARampSteeperThanAStepPerColumnIsOneRoom()
+        {
+            // A covered ramp rising .45 m a column along x: more than StepHeight between columns, but along the floor's slope.
+            var ramp = Rect(0, 0, 20, 8).Select(cell => new ProbeRoomCell(cell.x, cell.z, cell.x * .45f, cell.x * .45f + 3f, 0, .45f, 0f)).ToList();
+            var rooms = Find(ramp);
+            Assert.AreEqual(1, rooms.Count);
+            Assert.AreEqual(ramp.Count, rooms[0].Cells.Count);
+        }
+
+        [Test]
         public void StoreysAreSeparateRooms()
         {
             var cells = new List<ProbeRoomCell>();

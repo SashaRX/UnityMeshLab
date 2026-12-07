@@ -586,7 +586,10 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!Open(Spans[i]) || Spans[i].kind != ProbePlaceKind.Room) continue;
                 int column = columnOf[i];
-                cells.Add(new ProbeRoomCell(column % SizeX, column / SizeX, Spans[i].floor, Spans[i].ceiling, _roomWalls != null ? _roomWalls[i] : (byte)0));
+                var normal = Spans[i].normal;
+                float riseX = normal.y > 1e-4f ? -normal.x / normal.y * ColumnSize : 0f, riseZ = normal.y > 1e-4f ? -normal.z / normal.y * ColumnSize : 0f;
+                cells.Add(new ProbeRoomCell(column % SizeX, column / SizeX, Spans[i].floor, Spans[i].ceiling, _roomWalls != null ? _roomWalls[i] : (byte)0,
+                    riseX, riseZ));
             }
             return cells;
         }
