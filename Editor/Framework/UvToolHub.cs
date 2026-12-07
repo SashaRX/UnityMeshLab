@@ -716,11 +716,20 @@ namespace SashaRX.UnityMeshLab
                 SwitchTool(index);
             GUI.backgroundColor = bg;
             if (selected) EditorGUI.DrawRect(new Rect(rect.x + 1, rect.yMax - 2, rect.width - 2, 2), accent);
-            if (!working || Event.current.type != EventType.Repaint) return;
-            var track = HubTabBar.ProgressTrack(rect);
-            EditorGUI.DrawRect(HubTabBar.ProgressWash(rect, fraction), UiTheme.TabProgressWash);
+            if (working && Event.current.type == EventType.Repaint) DrawTabProgress(rect, fraction);
+        }
+
+        // The done part of the button tinted over the bar; the tint pulses and a glint runs along the bar, so the
+        // work is seen to be alive from any tab, also while its percentage stands still. Nothing repaints the row
+        // for it: the window's OnInspectorUpdate already repaints it ten times a second.
+        static void DrawTabProgress(Rect tab, float fraction)
+        {
+            double time = EditorApplication.timeSinceStartup;
+            var track = HubTabBar.ProgressTrack(tab);
+            EditorGUI.DrawRect(HubTabBar.ProgressWash(tab, fraction), UiTheme.TabProgressWash(HubTabBar.Pulse(time)));
             EditorGUI.DrawRect(track, fraction < 0f ? UiTheme.TabProgressUnknown : UiTheme.TabProgressTrack);
             if (fraction >= 0f) EditorGUI.DrawRect(HubTabBar.ProgressFill(track, fraction), UiTheme.TabProgress);
+            EditorGUI.DrawRect(HubTabBar.ProgressGlint(track, time), UiTheme.TabProgressGlint);
         }
 
         static float TabWidth(IUvTool tool) => Mathf.Max(80, EditorStyles.toolbarButton.CalcSize(new GUIContent(tool.ToolName)).x);
