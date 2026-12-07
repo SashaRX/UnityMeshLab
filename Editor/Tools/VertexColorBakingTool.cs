@@ -14,7 +14,7 @@ using UnityEditor;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("vertex_color_baking", MeshLabLibraries.Baking, MeshLabLibraries.Assets)]
-    internal sealed class VertexColorBakingTool : MeshLabTab, IUvToolAssetLifecycle, IUvTool3D, IUvToolUvContent, IUvToolFbxExport
+    internal sealed partial class VertexColorBakingTool : MeshLabTab, IUvToolAssetLifecycle, IUvTool3D, IUvToolUvContent, IUvToolFbxExport
     {
         UvToolContext ctx;
         UvCanvasView canvas;
@@ -93,7 +93,7 @@ namespace SashaRX.UnityMeshLab
         int selectedSubmeshIndex;
 
         // ── Bake Kind (AO vs Solid Color) ──
-        internal enum BakeKind { AO = 0, SolidColor = 1, TextureAO = 2 }
+        internal enum BakeKind { AO = 0, SolidColor = 1, TextureAO = 2, Layers = 3 }
         BakeKind bakeKind = BakeKind.AO;
         static readonly string[] bakeKindLabels = { "Vertex AO", "Solid Color", "Texture AO" };
         readonly TextureAoBakePanel textureAo = new TextureAoBakePanel();
@@ -273,6 +273,7 @@ namespace SashaRX.UnityMeshLab
             hierarchyEntriesBuilt = false;
             ScheduleHierarchyRefresh();
             if (!BakeInFlight) ActivatePreview();
+            if (bakeKind == BakeKind.Layers) RequestLayers();
         }
 
         public void BeforeAssetWrite() => RestorePreview();
@@ -343,6 +344,7 @@ namespace SashaRX.UnityMeshLab
 
         void Forget()
         {
+            ForgetLayers();
             CancelGpuJob();
             ClearResults();
             hierarchyEntries.Clear();
@@ -355,6 +357,7 @@ namespace SashaRX.UnityMeshLab
 
         public override void OnRefresh()
         {
+            ForgetLayers();
             textureAo.Clear();
             CancelGpuJob();
             RestorePreview();
@@ -669,6 +672,7 @@ namespace SashaRX.UnityMeshLab
             new GUIContent("Vertex AO", "Ambient occlusion or thickness into a vertex channel."),
             new GUIContent("Solid Color", "One colour into the vertex colours, a variant FBX per colour."),
             new GUIContent("Texture AO", "Ambient occlusion from a source model into a texture in the target's UVs."),
+            new GUIContent("Layers", "Vertex colours from a stack of layers: gradients, noise, palettes per piece, masks, blends."),
         };
 
         public override void OnDrawSidebar()
@@ -693,6 +697,8 @@ namespace SashaRX.UnityMeshLab
                 UiSection.Gap();
                 DrawApplyAndExportRow();
             }
+            else if (bakeKind == BakeKind.Layers)
+                DrawLayers();
             else if (bakeKind == BakeKind.TextureAO)
             {
                 var targets = ActiveEntries().Where(e => e.include && e.originalMesh && e.renderer &&
@@ -722,6 +728,8 @@ namespace SashaRX.UnityMeshLab
             bakeKind = (BakeKind)newKind;
             if (bakeKind != BakeKind.AO && previewActive)
                 RestorePreview();
+            if (bakeKind != BakeKind.Layers) RestoreLayerPreview();
+            else RequestLayers();
             Repaint();
         }
 
@@ -998,6 +1006,7 @@ namespace SashaRX.UnityMeshLab
                 return variants.Count > 0 && variants[0].color.Equals(bakedSolidColor) && mesh != null &&
                     bakedSolidMeshes.TryGetValue(mesh, out int revision) && EditorUtility.GetDirtyCount(mesh) == revision;
             }
+            if (bakeKind == BakeKind.Layers) return IsLayerSaveEntry(entry);
             if (bakeKind != BakeKind.AO) return false;
             if (applySelectedRendererOnly && entry.renderer != (Selection.activeGameObject != null
                 ? Selection.activeGameObject.GetComponentInParent<Renderer>() : null)) return false;
@@ -1022,7 +1031,7 @@ namespace SashaRX.UnityMeshLab
                     copy.writtenChannels = uv >= 0 ? (FbxExportIntent)(1 << uv) : FbxExportIntent.VertexColors;
                 }
                 // So is a baked solid colour: a Read/Write-disabled import would otherwise count as unedited.
-                else if (bakeKind == BakeKind.SolidColor)
+                else if (bakeKind == BakeKind.SolidColor || bakeKind == BakeKind.Layers)
                     copy.writtenChannels = FbxExportIntent.VertexColors;
                 entries.Add(copy);
             }
@@ -2376,7 +2385,13 @@ namespace SashaRX.UnityMeshLab
         void ActivatePreview()
         {
             if (bakedFinalAO == null || previewActive) return;
+            PreviewMaterial();
+            ActivateAoPreview();
+        }
 
+        // The unlit material the previews show vertex colours with, made once.
+        Material PreviewMaterial()
+        {
             if (previewMaterial == null)
             {
                 var sh = Shader.Find("Hidden/Internal-Colored");
@@ -2389,7 +2404,11 @@ namespace SashaRX.UnityMeshLab
                 previewMaterial.SetInt("_Cull", (int)CullMode.Back);
                 previewMaterial.SetInt("_ZWrite", 1);
             }
+            return previewMaterial;
+        }
 
+        void ActivateAoPreview()
+        {
             var previewedMeshFilters = new HashSet<MeshFilter>();
             foreach (var e in ActiveEntries())
             {
@@ -2424,6 +2443,7 @@ namespace SashaRX.UnityMeshLab
 
         internal void RestorePreview()
         {
+            RestoreLayerPreview();
             if (!previewActive && previewBackups.Count == 0 && previewMeshes.Count == 0) return;
             foreach (var (mf, originalMesh, originalMats) in previewBackups)
             {

@@ -105,6 +105,30 @@ namespace SashaRX.UnityMeshLab
             return value;
         }
 
+        /// <summary>A colour, alpha shown (a vertex colour's A is data).</summary>
+        internal static Color Colour(string label, string tooltip, Color value)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = EditorGUILayout.ColorField(GUIContent.none, value, true, true, false, GUILayout.Width(FieldWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
+        /// <summary>A colour ramp.</summary>
+        internal static Gradient Ramp(string label, string tooltip, Gradient value)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = EditorGUILayout.GradientField(GUIContent.none, value, false, GUILayout.Width(FieldWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
         internal static float Slider(string label, string tooltip, float value, float min, float max)
         {
             using (new EditorGUILayout.HorizontalScope())

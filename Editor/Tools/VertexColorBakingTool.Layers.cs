@@ -1,0 +1,566 @@
+// VertexColorBakingTool.Layers.cs — the Vertex Color Baking tab's Layers kind: a stack of vertex colour
+// layers (Editor/VertexPaint) edited in the sidebar, shown live on the model, applied to the meshes with
+// Undo and saved to the FBX like a solid colour. The meshes are read on the main thread when the selection
+// changes; the stack is worked out on a worker after each edit, an older run cancelled between two layers.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed partial class VertexColorBakingTool
+    {
+        // ── The stack and what is being edited ──
+        VertexColorStack layerStack = DefaultLayerStack();
+        int selectedLayer;
+        readonly Dictionary<VertexColorRamp, Gradient> rampGradients = new Dictionary<VertexColorRamp, Gradient>();
+
+        // ── The model read for the stack, and its colours ──
+        List<MeshEntry> layerTargets = new List<MeshEntry>();
+        VertexPaintModel layerModel;
+        string layerModelKey;
+        Color[][] layerColors;
+        // The stack's colours are worked out for the stack as last edited.
+        Task<Color[][]> layerTask;
+        CancellationTokenSource layerCancel;
+        List<MeshEntry> layerTaskTargets;
+        bool layerDirty, layerUpdateHooked, layerFailed;
+
+        // ── On the model ──
+        bool layerPreviewOn = true;
+        readonly List<(MeshFilter filter, Mesh mesh, Material[] materials)> layerPreviewBackups =
+            new List<(MeshFilter, Mesh, Material[])>();
+        readonly Dictionary<MeshFilter, Mesh> layerPreviewClones = new Dictionary<MeshFilter, Mesh>();
+        // Meshes Apply wrote the stack into, at their revision then: what Overwrite FBX saves.
+        readonly Dictionary<Mesh, int> appliedLayerMeshes = new Dictionary<Mesh, int>();
+
+        static VertexColorStack DefaultLayerStack()
+        {
+            var stack = new VertexColorStack();
+            stack.layers.Add(new VertexColorLayer
+            {
+                name = "Height",
+                source = VertexColorSourceKind.Ramp,
+                field = new VertexColorField { kind = VertexColorFieldKind.Linear, direction = Vector3.up },
+            });
+            return stack;
+        }
+
+        // ── Drawing ──
+
+        void DrawLayers()
+        {
+            SyncLayerTargets();
+            UiSection.Draw("Stack", DrawStackSection);
+            UiSection.Gap();
+            var layer = SelectedLayer;
+            if (layer != null)
+            {
+                UiSection.Draw("Layer: " + layer.name, () => DrawLayerSettings(layer));
+                UiSection.Gap();
+            }
+            UiSection.Draw("Result", DrawLayerResult);
+        }
+
+        VertexColorLayer SelectedLayer =>
+            selectedLayer >= 0 && selectedLayer < layerStack.layers.Count ? layerStack.layers[selectedLayer] : null;
+
+        void DrawStackSection()
+        {
+            EditorGUI.BeginChangeCheck();
+            layerStack.startFromExisting = UiFields.Check("Start from Existing",
+                "Start from the colours the meshes carry (white where they carry none); otherwise from the base colour.",
+                layerStack.startFromExisting);
+            if (!layerStack.startFromExisting)
+                layerStack.baseColor = UiFields.Colour("Base Colour", "The colour under the first layer.", layerStack.baseColor);
+
+            int? remove = null, up = null, down = null;
+            // Top of the stack first, as an image editor lists layers.
+            for (int i = layerStack.layers.Count - 1; i >= 0; i--)
+            {
+                var l = layerStack.layers[i];
+                using (UiList.Row())
+                {
+                    l.enabled = EditorGUILayout.Toggle(l.enabled, GUILayout.Width(UiTheme.CheckWidth));
+                    string label = (i == selectedLayer ? "▸ " : "") + l.name + "  ·  " + l.blend + (l.opacity < 1f ? $" {l.opacity:P0}" : "");
+                    if (GUILayout.Button(new GUIContent(label, "Edit this layer."), EditorStyles.label))
+                        selectedLayer = i;
+                    GUILayout.FlexibleSpace();
+                    if (UiActions.Row("▲", "Move the layer up: over the one above it.", UiTheme.RowIconButtonWidth, UiRole.Neutral,
+                            i == layerStack.layers.Count - 1 ? "It is the top layer." : null)) up = i;
+                    if (UiActions.Row("▼", "Move the layer down: under the one below it.", UiTheme.RowIconButtonWidth, UiRole.Neutral,
+                            i == 0 ? "It is the bottom layer." : null)) down = i;
+                    if (UiActions.Row("−", "Remove the layer.", UiTheme.RowIconButtonWidth, UiRole.Danger)) remove = i;
+                }
+            }
+            if (up.HasValue) { Swap(up.Value, up.Value + 1); selectedLayer = up.Value + 1; }
+            if (down.HasValue) { Swap(down.Value, down.Value - 1); selectedLayer = down.Value - 1; }
+            if (remove.HasValue)
+            {
+                layerStack.layers.RemoveAt(remove.Value);
+                selectedLayer = Mathf.Clamp(selectedLayer, 0, layerStack.layers.Count - 1);
+            }
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button("Add Layer", "A layer over the others, a solid colour to start with."))
+                {
+                    layerStack.layers.Add(new VertexColorLayer { name = "Layer " + (layerStack.layers.Count + 1) });
+                    selectedLayer = layerStack.layers.Count - 1;
+                }
+                if (UiActions.Button("Duplicate", "A copy of the selected layer over it.", UiRole.Neutral,
+                        SelectedLayer == null ? "Select a layer." : null))
+                {
+                    var copy = SelectedLayer.Clone();
+                    copy.name += " copy";
+                    layerStack.layers.Insert(selectedLayer + 1, copy);
+                    selectedLayer++;
+                }
+            }
+
+            if (UiSection.Fold("vertex_layers.final_blur", "Blur the Result", false, BlurSummary(layerStack.finalBlur)))
+                DrawBlur(layerStack.finalBlur, "the whole result");
+            if (EditorGUI.EndChangeCheck()) RequestLayers();
+        }
+
+        void Swap(int a, int b)
+        {
+            if (a < 0 || b < 0 || a >= layerStack.layers.Count || b >= layerStack.layers.Count) return;
+            (layerStack.layers[a], layerStack.layers[b]) = (layerStack.layers[b], layerStack.layers[a]);
+        }
+
+        void DrawLayerSettings(VertexColorLayer layer)
+        {
+            EditorGUI.BeginChangeCheck();
+            layer.name = UiFields.Text("Name", "The layer's name in the stack.", layer.name);
+            layer.blend = UiFields.Choice("Blend", "How the layer mixes with the colour under it.", layer.blend);
+            layer.opacity = UiFields.Slider("Opacity", "How much of the layer is laid on, times its mask.", layer.opacity, 0f, 1f);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                UiFields.Label("Writes", "The components the layer writes; the others keep the colour under it.");
+                UiActions.Chip(ref layer.writeR, "R", "The layer writes red.");
+                UiActions.Chip(ref layer.writeG, "G", "The layer writes green.");
+                UiActions.Chip(ref layer.writeB, "B", "The layer writes blue.");
+                UiActions.Chip(ref layer.writeA, "A", "The layer writes alpha.");
+                GUILayout.FlexibleSpace();
+            }
+
+            layer.source = UiFields.Choice("Fill", "What the layer fills with: one colour, a field through a ramp, a palette, the colours there.", layer.source);
+            switch (layer.source)
+            {
+                case VertexColorSourceKind.Solid:
+                    layer.color = UiFields.Colour("Colour", "The layer's colour.", layer.color);
+                    break;
+                case VertexColorSourceKind.Ramp:
+                    DrawRamp(layer.ramp ??= new VertexColorRamp(), "Ramp", "The colour for each value of the field, 0 at the left, 1 at the right.");
+                    DrawField(layer.field ??= new VertexColorField(), "vertex_layers.fill_shape");
+                    break;
+                case VertexColorSourceKind.Palette:
+                    DrawPalette(layer);
+                    break;
+            }
+            layer.submeshes = DrawSubmeshes(layer.submeshes);
+
+            DrawMasks(layer);
+            if (UiSection.Fold("vertex_layers.source_blur", "Blur the Fill", false, BlurSummary(layer.sourceBlur)))
+                DrawBlur(layer.sourceBlur ??= new VertexColorBlur(), "the layer's fill");
+            if (UiSection.Fold("vertex_layers.mask_blur", "Blur the Mask", false, BlurSummary(layer.maskBlur)))
+                DrawBlur(layer.maskBlur ??= new VertexColorBlur(), "the layer's mask");
+            if (EditorGUI.EndChangeCheck()) RequestLayers();
+        }
+
+        void DrawRamp(VertexColorRamp ramp, string label, string tooltip)
+        {
+            if (!rampGradients.TryGetValue(ramp, out var gradient) || gradient == null)
+                rampGradients[ramp] = gradient = ramp.ToGradient();
+            EditorGUI.BeginChangeCheck();
+            gradient = UiFields.Ramp(label, tooltip, gradient);
+            if (!EditorGUI.EndChangeCheck()) return;
+            rampGradients[ramp] = gradient;
+            ramp.stops = VertexColorRamp.FromGradient(gradient).stops;
+        }
+
+        void DrawPalette(VertexColorLayer layer)
+        {
+            layer.paletteBy = UiFields.Choice("By", "Element: a random colour of the palette per connected piece, the same on every LOD. Submesh and Mesh: the palette in order.", layer.paletteBy);
+            if (layer.paletteBy == VertexColorPaletteBy.Element)
+                layer.paletteSeed = UiFields.Int("Seed", "Another seed deals the colours to the pieces again.", layer.paletteSeed);
+            layer.palette ??= new List<Color>();
+            int? remove = null;
+            for (int i = 0; i < layer.palette.Count; i++)
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    layer.palette[i] = UiFields.Colour("Colour " + (i + 1), "A colour of the palette.", layer.palette[i]);
+                    if (UiActions.Row("−", "Remove this colour.", UiTheme.RowIconButtonWidth, UiRole.Danger,
+                            layer.palette.Count <= 1 ? "A palette keeps one colour." : null)) remove = i;
+                }
+            if (remove.HasValue) layer.palette.RemoveAt(remove.Value);
+            if (UiActions.Button("Add Colour", "Another colour in the palette."))
+                layer.palette.Add(layer.palette.Count > 0 ? layer.palette[layer.palette.Count - 1] : Color.white);
+        }
+
+        static int DrawSubmeshes(int bits)
+        {
+            string text = bits == -1 ? "" : string.Join(", ", Enumerable.Range(0, 32).Where(s => (bits & (1 << s)) != 0));
+            string edited = UiFields.Text("Submeshes", "The submeshes the layer reaches, as 0, 2; empty reaches every submesh.", text);
+            if (edited == text) return bits;
+            int result = 0;
+            bool any = false;
+            foreach (string word in edited.Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries))
+                if (int.TryParse(word, out int s) && s >= 0) { result |= 1 << Mathf.Min(s, 31); any = true; }
+            return any ? result : -1;
+        }
+
+        void DrawMasks(VertexColorLayer layer)
+        {
+            layer.masks ??= new List<VertexColorMaskTerm>();
+            int? remove = null;
+            for (int i = 0; i < layer.masks.Count; i++)
+            {
+                var term = layer.masks[i];
+                string title = "Mask " + (i + 1) + ": " + term.field.kind + (term.enabled ? "" : " (off)");
+                if (!UiSection.Fold("vertex_layers.mask" + i, title, true)) continue;
+                term.enabled = UiFields.Check("On", "The term counts in the mask.", term.enabled);
+                if (i > 0)
+                    term.combine = UiFields.Choice("Join", "How the term joins the mask of the terms above it: Multiply keeps both, Max either, Min the lesser, Subtract cuts it out.", term.combine);
+                DrawField(term.field ??= new VertexColorField { cut = VertexColorCut.Step }, "vertex_layers.mask_shape" + i);
+                if (UiActions.Button("Remove Mask " + (i + 1), "Take this term out of the mask.", UiRole.Danger)) remove = i;
+            }
+            if (remove.HasValue) layer.masks.RemoveAt(remove.Value);
+            if (UiActions.Button("Add Mask", "Limit the layer to where a field is past an edge, within a band, or in stripes. Terms join one under the other."))
+                layer.masks.Add(new VertexColorMaskTerm());
+        }
+
+        // A field's kind and settings, then its shape in a fold.
+        static void DrawField(VertexColorField field, string shapeFold)
+        {
+            field.kind = UiFields.Choice("Field", "What the value at a vertex is read from.", field.kind);
+            switch (field.kind)
+            {
+                case VertexColorFieldKind.Linear:
+                    field.direction = UiFields.Vector("Direction", "0 at the side of the model's box lowest along it, 1 at the highest.", field.direction);
+                    break;
+                case VertexColorFieldKind.Radial:
+                    field.direction = UiFields.Vector("Axis", "The axis the distance is measured from.", field.direction);
+                    field.center = UiFields.Vector("Centre", "Where the axis passes, in the box's 0..1 coordinates.", field.center);
+                    break;
+                case VertexColorFieldKind.Spherical:
+                    field.center = UiFields.Vector("Centre", "The centre, in the box's 0..1 coordinates.", field.center);
+                    break;
+                case VertexColorFieldKind.Noise:
+                    field.frequency = UiFields.Float("Frequency", "Cycles per model unit: more is finer.", field.frequency);
+                    field.octaves = UiFields.IntSlider("Octaves", "Finer noise added on top, each twice as fine.", field.octaves, 1, 8);
+                    field.roughness = UiFields.Slider("Roughness", "Each octave's weight against the one before.", field.roughness, 0f, 1f);
+                    field.seed = UiFields.Int("Seed", "Another pattern.", field.seed);
+                    break;
+                case VertexColorFieldKind.Element:
+                    field.seed = UiFields.Int("Seed", "Another random value per piece.", field.seed);
+                    break;
+                case VertexColorFieldKind.Channel:
+                    field.channel = UiFields.Choice("Channel", "The colour or UV component read.", field.channel);
+                    break;
+                case VertexColorFieldKind.Facing:
+                    field.direction = UiFields.Vector("Direction", "1 where the surface faces it, 0 where it faces away.", field.direction);
+                    break;
+            }
+            if (!UiSection.Fold(shapeFold, "Shape", false, ShapeSummary(field))) return;
+            UiFields.Range("In Range", "The part of the field stretched to 0..1.", ref field.inMin, ref field.inMax, -1f, 2f);
+            field.repeat = Mathf.Max(0.01f, UiFields.Float("Repeat", "How many times the field runs over its range: with Repeat or Ping-Pong, stripes and bands.", field.repeat));
+            field.wrap = UiFields.Choice("Wrap", "Past 1: held (Clamp), starting again (Repeat) or turning back (Ping-Pong).", field.wrap);
+            field.cut = UiFields.Choice("Cut", "Smooth keeps the value; Step is 1 past the edge; Window is 1 between the two edges.", field.cut);
+            if (field.cut != VertexColorCut.Smooth)
+            {
+                field.edge = UiFields.Slider(field.cut == VertexColorCut.Window ? "From" : "Edge", "Where the cut starts.", field.edge, 0f, 1f);
+                if (field.cut == VertexColorCut.Window)
+                    field.edgeHigh = UiFields.Slider("To", "Where the window ends.", field.edgeHigh, 0f, 1f);
+                field.softness = UiFields.Slider("Softness", "The width the cut blends over; 0 cuts hard.", field.softness, 0f, 1f);
+            }
+            field.invert = UiFields.Check("Invert", "1 becomes 0 and 0 becomes 1.", field.invert);
+        }
+
+        static string ShapeSummary(VertexColorField f)
+        {
+            var parts = new List<string>();
+            if (f.repeat != 1f) parts.Add($"×{f.repeat:0.##} {f.wrap}");
+            if (f.cut != VertexColorCut.Smooth) parts.Add(f.cut.ToString());
+            if (f.invert) parts.Add("inverted");
+            return parts.Count == 0 ? null : string.Join(", ", parts);
+        }
+
+        static void DrawBlur(VertexColorBlur blur, string what)
+        {
+            blur.edgePasses = UiFields.IntSlider("Edge Passes", "Blur " + what + " along the mesh's edges, this many passes.", blur.edgePasses, 0, 20);
+            if (blur.edgePasses > 0)
+            {
+                blur.edgeStrength = UiFields.Slider("Edge Strength", "How far a pass moves a vertex to its neighbours' mean.", blur.edgeStrength, 0f, 1f);
+                blur.crossHardEdges = UiFields.Check("Cross Hard Edges", "The edge blur crosses hard edges.", blur.crossHardEdges);
+                blur.crossUvSeams = UiFields.Check("Cross UV Seams", "The edge blur crosses UV seams.", blur.crossUvSeams);
+            }
+            blur.spacePasses = UiFields.IntSlider("Space Passes", "Blur " + what + " in space, this many passes: crosses every seam and gap.", blur.spacePasses, 0, 20);
+            if (blur.spacePasses > 0)
+            {
+                blur.spaceStrength = UiFields.Slider("Space Strength", "How far a pass moves a vertex to the mean around it.", blur.spaceStrength, 0f, 1f);
+                blur.spaceRadius = UiFields.Float("Space Radius", "How far around a vertex the space blur reaches, in model units.", blur.spaceRadius);
+            }
+        }
+
+        static string BlurSummary(VertexColorBlur blur)
+        {
+            if (blur == null || !blur.IsOn) return "off";
+            var parts = new List<string>();
+            if (blur.edgePasses > 0) parts.Add(blur.edgePasses + " along edges");
+            if (blur.spacePasses > 0) parts.Add(blur.spacePasses + " in space");
+            return string.Join(", ", parts);
+        }
+
+        void DrawLayerResult()
+        {
+            int vertices = layerModel?.meshes.Sum(m => m.VertexCount) ?? 0;
+            if (layerTargets.Count == 0)
+                UiStatus.Line(UiState.Warning, "No mesh to paint: include a mesh that is not collision.");
+            else if (layerFailed)
+                UiStatus.Line(UiState.Error, "The stack could not be worked out: the Console says why.");
+            else if (layerTask != null || layerDirty)
+                UiStatus.Line(UiState.Running, $"Working out {layerTargets.Count} mesh(es), {vertices:N0} vertices…");
+            else if (layerColors != null)
+                UiStatus.Line(UiState.Ok, $"{layerTargets.Count} mesh(es), {vertices:N0} vertices.");
+
+            bool on = UiFields.Check("Show on Model", "Show the stack on the model as you edit. Nothing is written until Apply.", layerPreviewOn);
+            if (on != layerPreviewOn)
+            {
+                layerPreviewOn = on;
+                if (on) ShowLayerPreview(); else RestoreLayerPreview();
+            }
+            string blocked = layerColors == null || layerTask != null || layerDirty ? "Wait for the stack to be worked out." : UiJob.BusyReason;
+            if (UiActions.Button("Apply to Mesh", "Write the stack into the meshes' vertex colours, with Undo. Overwrite FBX saves it.", UiRole.Apply, blocked))
+                ApplyLayers();
+        }
+
+        // ── The model and the work ──
+
+        // The meshes the stack paints: the included, non-collision meshes with a filter.
+        List<MeshEntry> CollectLayerTargets() => ActiveEntries()
+            .Where(e => e != null && e.include && e.renderer != null && e.meshFilter != null && LayerSourceMesh(e) != null &&
+                        !MeshNaming.IsCollision(e.renderer.name))
+            .ToList();
+
+        Mesh LayerSourceMesh(MeshEntry e) => ctx?.Assets?.GetResultMesh(e) ?? e.originalMesh ?? e.fbxMesh;
+
+        string LayerTargetsKey(List<MeshEntry> targets) => string.Join(";", targets.Select(e =>
+        {
+            var mesh = LayerSourceMesh(e);
+            return mesh.GetInstanceID() + ":" + EditorUtility.GetDirtyCount(mesh) + ":" + e.renderer.GetInstanceID();
+        }));
+
+        // The selection or a mesh changed: the model is read again and the stack worked out for it.
+        void SyncLayerTargets()
+        {
+            var targets = CollectLayerTargets();
+            string key = LayerTargetsKey(targets);
+            if (key == layerModelKey) return;
+            RestoreLayerPreview();
+            layerTargets = targets;
+            layerModelKey = key;
+            layerModel = null;
+            layerColors = null;
+            RequestLayers();
+        }
+
+        Transform LayerModelRoot()
+        {
+            if (hierarchyMode && hierarchyRoot != null) return hierarchyRoot.transform;
+            if (ctx?.LodGroup != null) return ctx.LodGroup.transform;
+            var first = layerTargets.FirstOrDefault()?.renderer;
+            return first != null ? first.transform.root : null;
+        }
+
+        VertexPaintModel ReadLayerModel()
+        {
+            var root = LayerModelRoot();
+            var worldToModel = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
+            var meshes = new List<VertexPaintMesh>();
+            for (int i = 0; i < layerTargets.Count; i++)
+            {
+                var e = layerTargets[i];
+                meshes.Add(VertexPaintMesh.Read(LayerSourceMesh(e), worldToModel * e.renderer.transform.localToWorldMatrix,
+                    hierarchyMode ? 0 : e.lodIndex, i));
+            }
+            return new VertexPaintModel(meshes);
+        }
+
+        void RequestLayers()
+        {
+            layerDirty = true;
+            layerCancel?.Cancel();
+            if (layerUpdateHooked) return;
+            EditorApplication.update += LayerUpdate;
+            layerUpdateHooked = true;
+        }
+
+        void UnhookLayerUpdate()
+        {
+            if (!layerUpdateHooked) return;
+            EditorApplication.update -= LayerUpdate;
+            layerUpdateHooked = false;
+        }
+
+        // From the editor update: takes a finished run's colours, starts the next run for the stack as edited.
+        void LayerUpdate()
+        {
+            if (layerTask != null)
+            {
+                if (!layerTask.IsCompleted) return;
+                TakeLayerResult();
+            }
+            if (layerDirty && bakeKind == BakeKind.Layers && shown) StartLayerRun();
+            if (layerTask == null) UnhookLayerUpdate();
+        }
+
+        void TakeLayerResult()
+        {
+            var task = layerTask;
+            layerTask = null;
+            layerCancel?.Dispose();
+            layerCancel = null;
+            if (task.IsFaulted)
+            {
+                layerFailed = true;
+                UvtLog.Error("[Vertex Colors] The layer stack failed: " + task.Exception?.GetBaseException().Message);
+            }
+            else if (!task.IsCanceled && task.Result != null && layerTaskTargets == layerTargets && !layerDirty)
+            {
+                layerFailed = false;
+                layerColors = task.Result;
+                if (layerPreviewOn) ShowLayerPreview();
+            }
+            Repaint();
+        }
+
+        void StartLayerRun()
+        {
+            layerDirty = false;
+            if (layerTargets.Count == 0) { layerColors = null; return; }
+            if (layerModel == null)
+            {
+                try { layerModel = ReadLayerModel(); }
+                catch (Exception ex)
+                {
+                    layerFailed = true;
+                    UvtLog.Error("[Vertex Colors] Could not read the meshes for the layers: " + ex.Message);
+                    return;
+                }
+            }
+            var stack = layerStack.Clone();
+            var model = layerModel;
+            var cancel = new CancellationTokenSource();
+            var token = cancel.Token;
+            layerCancel = cancel;
+            layerTaskTargets = layerTargets;
+            layerTask = Task.Run(() => VertexColorStackEval.Evaluate(stack, model, () => token.IsCancellationRequested), token);
+        }
+
+        void ForgetLayers()
+        {
+            layerCancel?.Cancel();
+            UnhookLayerUpdate();
+            layerTask = null;
+            layerCancel = null;
+            RestoreLayerPreview();
+            layerModel = null;
+            layerModelKey = null;
+            layerColors = null;
+            layerDirty = false;
+            layerFailed = false;
+            layerTargets = new List<MeshEntry>();
+        }
+
+        // ── On the model ──
+
+        void ShowLayerPreview()
+        {
+            if (!shown || bakeKind != BakeKind.Layers || layerColors == null || layerColors.Length != layerTargets.Count) return;
+            var material = PreviewMaterial();
+            for (int i = 0; i < layerTargets.Count; i++)
+            {
+                var e = layerTargets[i];
+                var filter = e.meshFilter;
+                var renderer = e.renderer as MeshRenderer;
+                var colors = layerColors[i];
+                if (filter == null || renderer == null || colors == null) continue;
+                if (!layerPreviewClones.TryGetValue(filter, out var clone) || clone == null)
+                {
+                    var source = LayerSourceMesh(e);
+                    var readable = MeshAccess.Readable(source, out bool isCopy);
+                    clone = isCopy ? readable : UnityEngine.Object.Instantiate(source);
+                    clone.hideFlags = HideFlags.HideAndDontSave;
+                    layerPreviewClones[filter] = clone;
+                    layerPreviewBackups.Add((filter, filter.sharedMesh, renderer.sharedMaterials));
+                    filter.sharedMesh = clone;
+                    renderer.sharedMaterials = Enumerable.Repeat(material, renderer.sharedMaterials.Length).ToArray();
+                }
+                if (clone.vertexCount == colors.Length) clone.colors = colors;
+            }
+            SceneView.RepaintAll();
+        }
+
+        void RestoreLayerPreview()
+        {
+            if (layerPreviewBackups.Count == 0 && layerPreviewClones.Count == 0) return;
+            foreach (var (filter, mesh, materials) in layerPreviewBackups)
+            {
+                if (filter == null) continue;
+                filter.sharedMesh = mesh;
+                var renderer = filter.GetComponent<MeshRenderer>();
+                if (renderer != null) renderer.sharedMaterials = materials;
+            }
+            layerPreviewBackups.Clear();
+            foreach (var clone in layerPreviewClones.Values)
+                if (clone != null)
+                {
+                    VertexChannels.RaiseChanged(clone);
+                    UnityEngine.Object.DestroyImmediate(clone);
+                }
+            layerPreviewClones.Clear();
+            SceneView.RepaintAll();
+        }
+
+        // ── Apply ──
+
+        void ApplyLayers()
+        {
+            if (layerColors == null || layerColors.Length != layerTargets.Count) return;
+            RestoreLayerPreview();
+            appliedLayerMeshes.Clear();
+            int painted = 0;
+            for (int i = 0; i < layerTargets.Count; i++)
+            {
+                var e = layerTargets[i];
+                var colors = layerColors[i];
+                // Every mesh the entry shows or saves through, where it has the source's vertices.
+                foreach (var mesh in new[] { LayerSourceMesh(e), e.originalMesh, e.repackedMesh, e.transferredMesh, e.fbxMesh }.Distinct())
+                {
+                    if (mesh == null || colors == null || mesh.vertexCount != colors.Length) continue;
+                    Undo.RecordObject(mesh, "Apply Vertex Colour Layers");
+                    VertexChannels.SetColors(mesh, colors);
+                    EditorUtility.SetDirty(mesh);
+                    appliedLayerMeshes[mesh] = EditorUtility.GetDirtyCount(mesh);
+                    painted++;
+                }
+            }
+            UvtLog.Info($"[Vertex Colors] Layers applied to {painted} mesh(es).");
+            // The meshes changed: their key too, so the stack is read from them again on the next draw.
+            Repaint();
+        }
+
+        bool IsLayerSaveEntry(MeshEntry entry)
+        {
+            var mesh = ctx.Assets.GetResultMesh(entry);
+            return mesh != null && appliedLayerMeshes.TryGetValue(mesh, out int revision) && EditorUtility.GetDirtyCount(mesh) == revision;
+        }
+    }
+}

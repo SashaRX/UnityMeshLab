@@ -32,8 +32,18 @@ namespace SashaRX.UnityMeshLab
 
         public int VertexCount => positions?.Length ?? 0;
 
-        /// <summary>Reads a mesh (main thread), its vertices taken into the model's frame by <paramref name="toModel"/>.</summary>
+        /// <summary>
+        /// Reads a mesh (main thread), its vertices taken into the model's frame by <paramref name="toModel"/>. A
+        /// Read/Write-disabled import is read through MeshAccess, its importer untouched.
+        /// </summary>
         public static VertexPaintMesh Read(Mesh mesh, Matrix4x4 toModel, int lodIndex = 0, int meshIndex = 0)
+        {
+            var readable = MeshAccess.Readable(mesh, out bool isCopy);
+            try { return ReadReadable(readable, toModel, lodIndex, meshIndex); }
+            finally { if (isCopy && readable != null) UnityEngine.Object.DestroyImmediate(readable); }
+        }
+
+        static VertexPaintMesh ReadReadable(Mesh mesh, Matrix4x4 toModel, int lodIndex, int meshIndex)
         {
             var input = new VertexPaintMesh { lodIndex = lodIndex, meshIndex = meshIndex };
             if (mesh == null) return input;
