@@ -152,6 +152,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ClosingWhileTheNextRoomIsReadAheadHandsOverEveryWorker()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var settings = Settings();
+            settings.Space.MaxCells = 1_500_000;
+            var run = new ProbeRun(scene, new ProbeSceneRules(), settings, new[] { "Area_A", "Area_B" }, Lightmapping.Tetrahedralize);
+            // Up to the second pass's first room, then one step: its worker has just started (a voxel space takes far longer
+            // than a step) and the next room is about to be read.
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            while (run.Advance() && !(run.Room != null && run.Room.StartsWith("assembly", System.StringComparison.Ordinal)))
+                Assert.Less(watch.Elapsed.TotalSeconds, 300.0, "never reached the second pass: " + run.Stage);
+            Assert.IsTrue(run.Advance(), run.Error);
+
+            Assert.IsTrue(run.Waiting, "the room's worker started a step ago is in flight");
+            Assert.IsTrue(run.Leave(out var work, out var cancellation));
+            Assert.IsTrue(work.Wait(60000), "the handed-over worker reads the cancel and ends");
+            cancellation.Dispose();
+            Assert.IsTrue(run.Cancelled);
+        }
+
+        [Test]
         public void CancelStopsTheRunWithoutAResult()
         {
             var scene = Spawn(ProbeTestGeometry.Rooms(World));
