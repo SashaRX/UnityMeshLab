@@ -768,6 +768,8 @@ namespace SashaRX.UnityMeshLab
         // entries hold working copies keeps them: they are the only record of that work, so
         // the batch then ends without freeing, adopting or reloading anything.
         bool sourceSavesOpen, sceneReloadPending, lodAdoptionPending, workLeftUnsaved;
+        // The files a save wrote splits into, whose part objects take the imported nodes after it.
+        readonly List<string> splitAdoptionsPending = new List<string>();
 
         // The scene edits (MeshEntry.sceneEditMesh) whose geometry a save writes into the file, with
         // the file, local id and name that find the written mesh after the import. They are marked
@@ -780,6 +782,7 @@ namespace SashaRX.UnityMeshLab
         {
             sourceSavesOpen = true;
             sceneReloadPending = lodAdoptionPending = workLeftUnsaved = false;
+            splitAdoptionsPending.Clear();
             savedSceneEdits.Clear();
         }
 
@@ -817,6 +820,9 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn("[FBX Export] Some mesh edits are still unsaved. Their working copies stay loaded.");
                 standaloneRelinks.Clear();
                 lodAdoptionPending = false;
+                // The file holds the split whatever else stayed unsaved: its parts take its nodes.
+                foreach (string file in splitAdoptionsPending) MeshSplitMerge.AdoptWrittenSplits(ctx, file);
+                splitAdoptionsPending.Clear();
                 ReleaseSavedSceneEdits();
                 RestoreWorkingCopiesToScene();
                 AfterWrite?.Invoke();
@@ -826,13 +832,17 @@ namespace SashaRX.UnityMeshLab
         }
 
         // adoptLods: the save wrote generated LODs, whose slots take the imported renderers.
-        void AfterSourceSave(bool adoptLods = false)
+        // splitFile: the save wrote a split into that file, whose parts take the imported nodes.
+        void AfterSourceSave(bool adoptLods = false, string splitFile = null)
         {
             lodAdoptionPending |= adoptLods;
+            if (splitFile != null && !splitAdoptionsPending.Contains(splitFile)) splitAdoptionsPending.Add(splitFile);
             if (sourceSavesOpen) { sceneReloadPending = true; return; }
             if (ctx?.LodGroup != null) ReleaseWorkingMeshes();
             if (lodAdoptionPending) LodGroupUtility.AdoptImportedLods(ctx);
             lodAdoptionPending = false;
+            foreach (string file in splitAdoptionsPending) MeshSplitMerge.AdoptWrittenSplits(ctx, file);
+            splitAdoptionsPending.Clear();
             if (ctx?.LodGroup != null) ctx.Refresh(ctx.LodGroup);
             else if (ctx != null && ctx.StandaloneMesh)
             {
@@ -1230,7 +1240,7 @@ namespace SashaRX.UnityMeshLab
                                 "The renderer shows the file's mesh now; the edit's vertex changes (such as removed unused vertices) are not in the file, and Undo brings the edit back.");
                         else if (!reshaped.Contains(entry) && !welds.ContainsKey(entry)) SyncSceneEditChannels(entry, resultMesh, FbxChannelWrite.Supported, "FBX Export");
                     }
-                    AfterSourceSave(plan.lods.Count > 0);
+                    AfterSourceSave(plan.lods.Count > 0, plan.splits.Count > 0 ? sourceFbxPath : null);
                 }
             }
             finally { EndSourceSaves(); }

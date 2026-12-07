@@ -111,6 +111,7 @@ namespace SashaRX.UnityMeshLab
                 var staticFlags = GameObjectUtility.GetStaticEditorFlags(e.renderer.gameObject);
                 var container = StandaloneContainer(ctx, source);
                 var created = new List<Renderer>();
+                var parts = new List<(Mesh mesh, int submesh, Material material)>();
                 for (int s = 0; s < subCount; s++)
                 {
                     var tris = srcMesh.GetTriangles(s);
@@ -131,12 +132,15 @@ namespace SashaRX.UnityMeshLab
                     mr.sharedMaterial = s < mats.Length ? mats[s] : null;
                     RendererSettings.Copy(e.renderer, mr, includeMaterials: false);
                     created.Add(mr);
+                    parts.Add((mesh, s, mr.sharedMaterial));
                 }
                 if (created.Count == 0)
                 {
                     UvtLog.Warn($"Split '{e.renderer.name}': every submesh is empty; nothing to split, the object stays.");
                     continue;
                 }
+                // Read before the source goes: the node of its FBX that the save takes apart.
+                foreach (var record in MeshSplitRecords.ForSplit(e, parts, container != null)) MeshSplitRecords.Add(record);
                 ReplaceInLodGroup(ctx.LodGroup, e.renderer, created, undoLabel);
                 UvtLog.Info($"Split {e.renderer.name}: {subCount} submeshes → {created.Count} objects");
                 if (container != null) { RemoveRendering(source.gameObject); shownContainer = source.gameObject; }
@@ -505,6 +509,70 @@ namespace SashaRX.UnityMeshLab
             part.localPosition = source.localPosition;
             part.localRotation = source.localRotation;
             part.localScale = source.localScale;
+        }
+
+        /// <summary>
+        /// After a split was written into <paramref name="fbxPath"/> and the file reimported: a part
+        /// object inside an instance of the model gives its place (its LOD slots, its materials) to
+        /// the imported node of its name beside it and goes; a part with no such counterpart (the
+        /// object is no instance of the model) shows the file's mesh of its name. Returns the parts
+        /// that took the file's node or mesh.
+        /// </summary>
+        internal static int AdoptWrittenSplits(UvToolContext ctx, string fbxPath)
+        {
+            if (ctx?.MeshEntries == null || string.IsNullOrEmpty(fbxPath)) return 0;
+            const string undoLabel = "Adopt Written Split";
+            var fileMeshes = AssetDatabase.LoadAllAssetsAtPath(fbxPath).OfType<Mesh>().ToList();
+            int adopted = 0;
+            foreach (var entry in ctx.MeshEntries.ToList())
+            {
+                var record = MeshSplitRecords.Find(entry?.fbxMesh ?? entry?.originalMesh, fbxPath);
+                if (record == null || record.Refused || !(entry.renderer is MeshRenderer part) || part == null) continue;
+                var imported = ImportedCounterpart(part, record.name, fbxPath);
+                if (imported != null)
+                {
+                    ReplaceInLodGroup(ctx.LodGroup, part, new List<Renderer> { imported }, undoLabel);
+                    var materials = UvToolHub.OriginalPreviewMaterials(part, forAssetWrite: true);
+                    if (!materials.SequenceEqual(imported.sharedMaterials))
+                    {
+                        Undo.RecordObject(imported, undoLabel);
+                        imported.sharedMaterials = materials;
+                        PrefabUtility.RecordPrefabInstancePropertyModifications(imported);
+                    }
+                    Undo.DestroyObjectImmediate(part.gameObject);
+                    adopted++;
+                    continue;
+                }
+                var named = fileMeshes.Where(m => m.name == record.name).ToList();
+                var filter = entry.meshFilter;
+                if (named.Count != 1 || filter == null) continue;
+                if (filter.sharedMesh != named[0])
+                {
+                    Undo.RecordObject(filter, undoLabel);
+                    filter.sharedMesh = named[0];
+                }
+                adopted++;
+            }
+            if (adopted > 0) UvtLog.Info($"[Split] {adopted} part(s) show the nodes written into '{System.IO.Path.GetFileName(fbxPath)}'.");
+            return adopted;
+        }
+
+        // The one renderer of the model's instance named <paramref name="name"/> next to the part,
+        // showing a mesh of the file; null when there is none or several.
+        static MeshRenderer ImportedCounterpart(MeshRenderer part, string name, string fbxPath)
+        {
+            var parent = part.transform.parent;
+            if (parent == null) return null;
+            MeshRenderer found = null;
+            foreach (Transform sibling in parent)
+            {
+                if (sibling == part.transform || sibling.name != name || !PrefabUtility.IsPartOfPrefabInstance(sibling.gameObject)) continue;
+                if (!sibling.TryGetComponent<MeshRenderer>(out var renderer) || !sibling.TryGetComponent<MeshFilter>(out var filter)) continue;
+                if (filter.sharedMesh == null || !string.Equals(AssetDatabase.GetAssetPath(filter.sharedMesh), fbxPath, System.StringComparison.OrdinalIgnoreCase)) continue;
+                if (found != null) return null;
+                found = renderer;
+            }
+            return found;
         }
 
         static UnityEngine.Rendering.VertexAttribute UvAttribute(int channel) => UnityEngine.Rendering.VertexAttribute.TexCoord0 + channel;

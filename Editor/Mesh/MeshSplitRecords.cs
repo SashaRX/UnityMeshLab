@@ -1,0 +1,99 @@
+// MeshSplitRecords.cs — which FBX node a Split by Material took apart, for the save that writes it into the file.
+
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    /// <summary>
+    /// What a Split by Material of an FBX-backed renderer made, by each part's mesh: the file, the
+    /// node it took apart, the submesh the part holds and that submesh's material at the split, the
+    /// part's name, and whether the parts went under the node (it stays as their container) or
+    /// beside it (it leaves the file). The FBX save writes each part as a node of its own and
+    /// takes the source node's mesh out of the file, or says why it cannot (a node it cannot tell,
+    /// a merge not saved yet). Records live as long as the editor session, like the scene objects
+    /// they describe; a record is a few names per part.
+    /// </summary>
+    sealed class MeshSplitRecords : ScriptableSingleton<MeshSplitRecords>
+    {
+        [Serializable]
+        internal sealed class Record
+        {
+            public Mesh part;
+            public string fbxPath;
+            /// <summary>The node taken apart and the FBX mesh it showed.</summary>
+            public MeshMergeRecords.Part source;
+            /// <summary>The submesh of the source the part holds.</summary>
+            public int submesh;
+            /// <summary>The part's object and node name.</summary>
+            public string name;
+            /// <summary>The submesh's material at the split: what the part's node takes unless its renderer was given another since.</summary>
+            public Material material;
+            /// <summary>The parts sit under the source object, which stays as their container.</summary>
+            public bool underSource;
+            /// <summary>Why the file cannot take this split; null or empty when it can (a domain reload brings null back as empty).</summary>
+            public string refusal;
+
+            internal bool Refused => !string.IsNullOrEmpty(refusal);
+        }
+
+        [SerializeField] List<Record> records = new List<Record>();
+
+        /// <summary>Records <paramref name="record"/> for its part's mesh, replacing an earlier record of that mesh.</summary>
+        internal static void Add(Record record)
+        {
+            if (record?.part == null) return;
+            instance.records.RemoveAll(r => r.part == record.part);
+            instance.records.Add(record);
+        }
+
+        /// <summary>The split that made <paramref name="part"/> from a node of <paramref name="fbxPath"/>; null when there is none.</summary>
+        internal static Record Find(Mesh part, string fbxPath)
+        {
+            if (part == null || string.IsNullOrEmpty(fbxPath) || EditorUtility.IsPersistent(part)) return null;
+            return instance.records.Find(r => r.part == part && string.Equals(r.fbxPath, fbxPath, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>The FBX a split took <paramref name="part"/> from; null when no split made it.</summary>
+        internal static string FileOf(Mesh part)
+        {
+            if (part == null || EditorUtility.IsPersistent(part)) return null;
+            return instance.records.Find(r => r.part == part)?.fbxPath;
+        }
+
+        /// <summary>
+        /// The record of every part of a split of <paramref name="entry"/>'s renderer into the FBX its
+        /// mesh is imported from; empty when the mesh is not an FBX's. <paramref name="parts"/> are the
+        /// created parts with their submesh and the submesh's material.
+        /// </summary>
+        internal static List<Record> ForSplit(MeshEntry entry, IReadOnlyList<(Mesh mesh, int submesh, Material material)> parts, bool underSource)
+        {
+            var made = new List<Record>();
+            string fbxPath = entry?.fbxMesh != null ? AssetDatabase.GetAssetPath(entry.fbxMesh) : null;
+            if (!SidecarStore.IsFbxPath(fbxPath) || entry.renderer == null) return made;
+            var source = MeshMergeRecords.PartOf(entry, fbxPath);
+            string refusal = Refusal(entry, fbxPath, source);
+            source ??= new MeshMergeRecords.Part { meshName = entry.fbxMesh.name, nodeName = entry.renderer.name };
+            foreach (var (mesh, submesh, material) in parts)
+                made.Add(new Record
+                {
+                    part = mesh, fbxPath = fbxPath, source = source, submesh = submesh, name = mesh.name,
+                    material = material, underSource = underSource, refusal = refusal,
+                });
+            return made;
+        }
+
+        // Why a split of the entry's node cannot be written into its file, or null when it can.
+        static string Refusal(MeshEntry entry, string fbxPath, MeshMergeRecords.Part source)
+        {
+            string file = System.IO.Path.GetFileName(fbxPath);
+            if (source == null)
+                return $"'{entry.renderer.name}' was split, but which node of '{file}' it is cannot be told (no prefab instance of the model, and its mesh is shown by several nodes or none)";
+            if (MeshMergeRecords.Find(entry.sceneEditMesh, fbxPath) != null)
+                return $"'{entry.renderer.name}' was split after a merge that is not saved yet; save the merge into '{file}' first, then split";
+            return null;
+        }
+    }
+}

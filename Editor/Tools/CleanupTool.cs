@@ -2040,6 +2040,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     GUI.enabled = true;
                     GUI.backgroundColor = bgc;
+                    UiStatus.Note("Overwrite FBX writes a split of an FBX node into the file: each part becomes a node of its own (beside the node, or under it when the node stays as their container), and the node's mesh leaves the file.");
                 }
             }
 
