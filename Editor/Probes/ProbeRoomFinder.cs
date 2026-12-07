@@ -189,7 +189,6 @@ namespace SashaRX.UnityMeshLab
                             label[b] = labels;
                             queue.Enqueue(b);
                         }
-                    }
                 }
                 labels++;
             }
