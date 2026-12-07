@@ -481,6 +481,8 @@ namespace SashaRX.UnityMeshLab
         internal UiState State { get; private set; } = UiState.Error;
         /// <summary>Whether the file was replaced: the pivot is moved, even when what followed failed.</summary>
         internal bool Committed { get; private set; }
+        const string LogPrefix = "[Pivot] ";
+
         internal bool Over => Line != null;
         internal string File => file;
 
@@ -585,7 +587,7 @@ namespace SashaRX.UnityMeshLab
             while (steps.MoveNext()) yield return steps.Current;
             if (consumers.Refusals.Count == 0) yield break;
             string why = NotWritten(string.Join("; ", consumers.Refusals));
-            UvtLog.Error("[Pivot] " + why + ".");
+            UvtLog.Error(LogPrefix + why + ".");
             End(why);
         }
 
@@ -607,15 +609,14 @@ namespace SashaRX.UnityMeshLab
             }
             catch (FbxStructureRefusalException ex)
             {
-                UvtLog.Error($"[Pivot] '{target.fbxPath}' was not written: {ex.Message}");
+                UvtLog.Error($"{LogPrefix}'{target.fbxPath}' was not written: {ex.Message}");
                 End(NotWritten(ex.Message));
-                return;
             }
             catch (FbxExport.PostCommitException ex)
             {
                 // The file is replaced; what followed failed. Its meshes are moved from its next import on,
                 // so the objects that show them follow now.
-                UvtLog.Error($"[Pivot] {ex.Message} '{target.fbxPath}' holds the moved pivot; the objects that show it are kept in place, and the file needs a reimport once the cause is fixed.");
+                UvtLog.Error($"{LogPrefix}{ex.Message} '{target.fbxPath}' holds the moved pivot; the objects that show it are kept in place, and the file needs a reimport once the cause is fixed.");
                 UvtLog.Verbose(ex.ToString());
                 outcome = FbxWriteOutcome.WrittenUnconfigured;
                 Committed = true;
@@ -626,11 +627,12 @@ namespace SashaRX.UnityMeshLab
                 try { bindings?.Relink(target.fbxPath); }
                 catch (Exception ex) when (Committed)
                 {
-                    UvtLog.Error($"[Pivot] '{target.fbxPath}' was written, but relinking the objects that show its meshes failed: {ex.Message}");
+                    UvtLog.Error($"{LogPrefix}'{target.fbxPath}' was written, but relinking the objects that show its meshes failed: {ex.Message}");
                     UvtLog.Verbose(ex.ToString());
                     relinkFailed = true;
                 }
             }
+            if (Over) return;
             if (outcome == FbxWriteOutcome.NotWritten) End($"'{file}' was not written (see the Console)");
             else if (outcome == FbxWriteOutcome.Unchanged) End($"'{file}' did not change", UiState.NotRun);
         }
@@ -668,7 +670,7 @@ namespace SashaRX.UnityMeshLab
         void Failed(Exception ex)
         {
             string why = $"'{file}' holds the moved pivot, but keeping its instances in place failed: {ex.Message}. Do not move it again: place what moved by hand (scene changes can be undone)";
-            UvtLog.Error("[Pivot] " + why + ".");
+            UvtLog.Error(LogPrefix + why + ".");
             UvtLog.Verbose(ex.ToString());
             End(why);
         }
@@ -684,8 +686,8 @@ namespace SashaRX.UnityMeshLab
                 + (unsaved.Count > 0 ? $"; prefab asset(s) not saved, their instances moved with the meshes: {string.Join(", ", unsaved)}" : "")
                 + (outcome == FbxWriteOutcome.WrittenUnconfigured ? "; its import failed: reimport it once the cause is fixed (see the Console)" : "")
                 + (relinkFailed ? "; some objects may still show the meshes from before the import: reselect the model or reimport it (see the Console)" : "");
-            if (unsaved.Count > 0) UvtLog.Warn("[Pivot] " + line + ".");
-            else UvtLog.Info("[Pivot] " + line + ".");
+            if (unsaved.Count > 0) UvtLog.Warn(LogPrefix + line + ".");
+            else UvtLog.Info(LogPrefix + line + ".");
             End(line, outcome == FbxWriteOutcome.WrittenUnconfigured || relinkFailed || consumers.Unpacked > 0 || unsaved.Count > 0 ? UiState.Warning : UiState.Ok);
         }
     }
