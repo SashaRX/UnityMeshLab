@@ -14,6 +14,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Corners closer than this fraction of the mesh's diagonal are one vertex.</summary>
         internal const float RelativeTolerance = 1e-5f;
 
+        // Cells along an axis at most: the cell grows past twice the tolerance for a mesh wider than this.
+        const float MaxCells = 1 << 20;
+
         /// <summary>slot[i]: the welded vertex of position i (0..count−1), in first-seen order.</summary>
         internal static int[] Slots(Vector3[] positions, float tolerance, out int count, out Vector3[] welded)
         {
@@ -26,13 +29,19 @@ namespace SashaRX.UnityMeshLab
                 for (int v = 0; v < positions.Length; v++) welded[slots[v]] = positions[v];
                 return slots;
             }
-            float cell = tolerance * 2;
+            // Cells counted from the mesh's own corner, so their range follows the mesh's size and
+            // not its offset from the origin; never more than about a million along an axis.
+            var origin = positions.Length > 0 ? positions[0] : Vector3.zero;
+            var top = origin;
+            foreach (var q in positions) { origin = Vector3.Min(origin, q); top = Vector3.Max(top, q); }
+            var size = top - origin;
+            float cell = Mathf.Max(tolerance * 2, Mathf.Max(size.x, Mathf.Max(size.y, size.z)) / MaxCells);
             var grid = new Dictionary<(int, int, int), List<int>>();
             float limit = tolerance * tolerance;
             for (int v = 0; v < positions.Length; v++)
             {
                 var p = positions[v];
-                var key = Cell(p, cell);
+                var key = Cell(p - origin, cell);
                 int found = Nearby(grid, key, kept, p, limit);
                 if (found < 0)
                 {

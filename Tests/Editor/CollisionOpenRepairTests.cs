@@ -87,6 +87,18 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void CornersFarFromTheOriginWeldAsNearIt()
+        {
+            var far = new Vector3(100000, 100000, 100000);
+            var points = new[] { far, far + new Vector3(1e-6f, 0, 0), far + Vector3.one, far + new Vector3(.5f, .5f, .5f) };
+            var slots = CollisionWeld.Slots(points, CollisionWeld.Tolerance(points), out int count, out _);
+            Assert.AreEqual(3, count, "Float steps out there are ~0.008, so the first two are one position.");
+            Assert.AreEqual(slots[0], slots[1]);
+            CollisionWeld.Slots(points, 1e-12f, out int tiny, out _);
+            Assert.AreEqual(3, tiny, "A tolerance far under the mesh size still welds exact repeats.");
+        }
+
+        [Test]
         public void ARemeshThatWouldCloseTheKeptOpeningsIsRefused()
         {
             Assert.AreEqual(10000, CollisionOpenRepair.Needed(1000, .3f), "Unclamped: what the kept openings need.");
