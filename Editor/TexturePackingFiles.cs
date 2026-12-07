@@ -82,8 +82,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     using (var currentInput = new FileStream(Destination, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
                     {
-                        var identity = GetIdentity(currentInput);
-                        if (identity.volume != verifiedIdentity.volume || identity.low != verifiedIdentity.low || identity.high != verifiedIdentity.high)
+                        if (!SameIdentity(GetIdentity(currentInput), verifiedIdentity))
                             throw new IOException("Output replaced during export; save again to confirm overwrite: " + Destination);
                     }
                 }
@@ -270,8 +269,12 @@ namespace SashaRX.UnityMeshLab
                 committed = false;
             }
 
+            // A FAT or exFAT file index can change when the file is renamed, and every check here spans a rename
+            // (the original to its backup name, the staged file to the output's): there only the volume is held to,
+            // the length, times and content hash still guard the file.
             private static bool SameIdentity(FileIdentity left, FileIdentity right)
-                => left.volume == right.volume && left.low == right.low && left.high == right.high;
+                => left.volume == right.volume &&
+                   (!left.renameStable || !right.renameStable || (left.low == right.low && left.high == right.high));
 
             public void DiscardBackup() => Discard(backup);
         }
@@ -361,8 +364,17 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        [StructLayout(LayoutKind.Sequential)]
         internal struct FileIdentity
+        {
+            public ulong volume;
+            public ulong low;
+            public ulong high;
+            // False for the fallback's file index, which FAT and exFAT may change on a rename.
+            public bool renameStable;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct FileIdInformation
         {
             public ulong volume;
             public ulong low;
@@ -374,7 +386,8 @@ namespace SashaRX.UnityMeshLab
         // stand for it, which every Windows file system gives.
         internal static FileIdentity GetIdentity(FileStream input)
         {
-            if (GetFileInformationByHandleEx(input.SafeFileHandle, FileIdInfo, out var identity, 24)) return identity;
+            if (GetFileInformationByHandleEx(input.SafeFileHandle, FileIdInfo, out var id, 24))
+                return new FileIdentity { volume = id.volume, low = id.low, high = id.high, renameStable = true };
             int error = Marshal.GetLastWin32Error();
             if (error != ErrorInvalidParameter && error != ErrorNotSupported) throw new Win32Exception(error);
             if (!GetFileInformationByHandle(input.SafeFileHandle, out var info)) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -403,7 +416,7 @@ namespace SashaRX.UnityMeshLab
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int informationClass,
-            out FileIdentity information, uint size);
+            out FileIdInformation information, uint size);
 
         public static string ResolveDirectory(string path)
         {
