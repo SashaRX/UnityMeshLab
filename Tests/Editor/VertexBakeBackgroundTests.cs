@@ -187,5 +187,50 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1f, VertexColorBakingTool.BakeProgress(2, 2, 0f), 1e-5f);
             Assert.AreEqual(1f, VertexColorBakingTool.BakeProgress(2, 5, 3f), 1e-5f);
         }
+
+        static FieldInfo PanelField(string name) => typeof(TextureAoBakePanel).GetField(name, Private);
+
+        // A panel holding one result, as after a bake: what leaving the tab clears or keeps.
+        static TextureAoBakePanel PanelWithAResult(out IList results)
+        {
+            var panel = new TextureAoBakePanel();
+            results = (IList)PanelField("results").GetValue(panel);
+            results.Add(Activator.CreateInstance(typeof(TextureAoBakePanel).GetNestedType("Result", BindingFlags.NonPublic), true));
+            return panel;
+        }
+
+        [Test]
+        public void ATextureAoBakeInFlightGoesOnWhenTheTabIsLeft()
+        {
+            var panel = PanelWithAResult(out var results);
+            PanelField("running").SetValue(panel, true);
+            int generation = (int)PanelField("generation").GetValue(panel);
+            panel.Activate(() => { });
+
+            panel.Deactivate();
+
+            Assert.IsTrue(panel.IsRunning, "The bake goes on");
+            Assert.AreEqual(generation, (int)PanelField("generation").GetValue(panel), "Its result is still taken: the generation it started in stands");
+            Assert.AreEqual(1, results.Count, "What the panel holds is kept for the return");
+            Assert.IsNull(PanelField("repaint").GetValue(panel), "A tab that is not shown is not asked to repaint");
+
+            PanelField("running").SetValue(panel, false);
+            panel.Clear();
+        }
+
+        [Test]
+        public void ATextureAoPanelWithNoBakeInFlightIsClearedWhenTheTabIsLeft()
+        {
+            var panel = PanelWithAResult(out var results);
+            int generation = (int)PanelField("generation").GetValue(panel);
+            panel.Activate(() => { });
+
+            panel.Deactivate();
+
+            Assert.IsFalse(panel.IsRunning);
+            Assert.AreEqual(0, results.Count, "Nothing in flight: the panel is cleared as before");
+            Assert.AreEqual(generation + 1, (int)PanelField("generation").GetValue(panel));
+            Assert.IsNull(PanelField("repaint").GetValue(panel));
+        }
     }
 }
