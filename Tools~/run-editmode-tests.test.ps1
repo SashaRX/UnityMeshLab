@@ -285,6 +285,15 @@ try {
         $hung = Invoke-Runner 'hang' $out 8; Expect-Fail $hung $out @('timed out')
         $next = Invoke-Runner 'pass' $out; Expect-Pass $next $out
     }
+    Test-Case 'an Output inside the template is refused before anything is written' {
+        $out = Join-Path $template 'Results'
+        $r = Invoke-Runner 'pass' $out
+        Check ($r.Code -ne 0) "runner exit code 0 for an Output inside the template. Output:`n$($r.Text)"
+        Check ($r.Text.Contains('overlaps')) "output lacks 'overlaps'. Output:`n$($r.Text)"
+        Check ($null -eq $r.Seen) 'Unity was started'
+        Check (!(Test-Path -LiteralPath $out)) 'Output was made inside the template'
+        Check ((Get-TreeHash $template) -eq $templateHash) 'template project changed'
+    }
     Test-Case 'a failed run after a passing one does not leave the passing tests.xml' {
         $out = New-Output
         $first = Invoke-Runner 'pass' $out; Expect-Pass $first $out
