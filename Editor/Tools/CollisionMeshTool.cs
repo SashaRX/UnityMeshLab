@@ -566,10 +566,13 @@ namespace SashaRX.UnityMeshLab
             internal MeshEntry entry;
             internal Mesh mesh;
             internal string path, meshName;
+            // The mesh's own name, read on the main thread: hulls are named after it.
+            internal string sourceName;
             internal Vector3[] positions;
             internal int[] indices;
             internal string error;
             internal CollisionSimplifier.Result simplified;
+            internal CollisionMeshBuilder.ConvexDecompResult convex;
             internal CollisionReport.Node node;
             // Convex: the hulls as one mesh, for the fit.
             internal Vector3[] madePositions;
@@ -612,7 +615,9 @@ namespace SashaRX.UnityMeshLab
             {
                 var settings = ConvexSettings();
                 job.InSlices("Reading meshes", () => ReadSources(sources))
-                   .InSlices("Decomposing", () => DecomposeAll(sources, settings, made, infos))
+                   // CoACD / V-HACD answer only when a part is done, with no sign of life between: no stall limit.
+                   .OnWorker("Decomposing", worker => DecomposeAll(sources, settings, worker), stallSeconds: 0)
+                   .InSlices("Making hulls", () => MakeConvex(sources, made, infos))
                    .OnWorker("Measuring the fit", worker => MeasureHulls(sources, settings.openMeshes, worker), stallSeconds: 0); // reports per source only
             }
             job.Then((outcome, error) => Finish(outcome, error, startedMode, made, infos, sources));
@@ -645,6 +650,7 @@ namespace SashaRX.UnityMeshLab
                 bool isCopy = false;
                 try
                 {
+                    source.sourceName = source.mesh.name;
                     readable = MeshAccess.Readable(source.mesh, out isCopy);
                     if (!CollisionMeshBuilder.ValidateSource(readable, out source.error)) continue;
                     CollisionMeshBuilder.ExtractMeshData(readable, out source.positions, out source.indices);
@@ -737,15 +743,44 @@ namespace SashaRX.UnityMeshLab
         };
 
         // One source mesh a step on the main thread: the decomposition makes Unity meshes.
-        static IEnumerator<float> DecomposeAll(List<Source> sources, CollisionMeshBuilder.ConvexDecompSettings settings,
-            List<Mesh> made, List<GeneratedCollisionInfo> infos)
+        // CoACD and V-HACD are not known to run twice at once: a decomposition left behind by a cancel holds this until it
+        // ends, and the next job's waits for it on its worker.
+        static readonly object DecomposeGate = new object();
+
+        // Worker: plain arrays only. A source is one piece of work; cancel is looked at between them.
+        static void DecomposeAll(List<Source> sources, CollisionMeshBuilder.ConvexDecompSettings settings, UiJobWorker worker)
+        {
+            for (int i = 0; i < sources.Count; i++)
+            {
+                worker.ThrowIfCancelled();
+                var source = sources[i];
+                worker.Report((float)i / sources.Count, source.meshName);
+                if (source.error != null || source.positions == null) continue;
+                bool taken = false;
+                try
+                {
+                    // The wait for a run left behind stops at a cancel, and a run cancelled meanwhile does not start.
+                    while (!(taken = System.Threading.Monitor.TryEnter(DecomposeGate, 100))) worker.ThrowIfCancelled();
+                    worker.ThrowIfCancelled();
+                    source.convex = CollisionMeshBuilder.Decompose(source.sourceName, source.positions, source.indices, settings);
+                }
+                finally { if (taken) System.Threading.Monitor.Exit(DecomposeGate); }
+            }
+            worker.Report(1f);
+        }
+
+        // Main thread: each source's hulls as meshes, its lines in the log and the report.
+        static IEnumerator<float> MakeConvex(List<Source> sources, List<Mesh> made, List<GeneratedCollisionInfo> infos)
         {
             for (int i = 0; i < sources.Count; i++)
             {
                 var source = sources[i];
                 var result = source.error == null
-                    ? CollisionMeshBuilder.BuildConvexDecomposition(source.mesh, settings)
+                    ? source.convex
                     : new CollisionMeshBuilder.ConvexDecompResult { error = source.error };
+                if (source.error == null && result.pieces == null && result.hulls == null)
+                    result.error ??= "The decomposition did not run";
+                CollisionMeshBuilder.Materialize(ref result);
                 if (!result.ok)
                 {
                     source.node.built = CollisionReport.Built.Failed;

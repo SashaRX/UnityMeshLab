@@ -22,16 +22,26 @@ namespace SashaRX.UnityMeshLab
 
         static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
+        /// <summary>The fit on a mesh, its hulls as meshes (main thread).</summary>
         internal static bool TryBuild(Mesh mesh, CollisionMeshBuilder.ConvexDecompSettings settings, int group,
             out CollisionMeshBuilder.ConvexDecompResult result)
         {
             CollisionMeshBuilder.ExtractMeshData(mesh, out var points, out var indices);
-            if (!TryFit(points, indices, settings, group, out var proxies, out var reports, out string error))
+            bool fitted = TryBuild(new CollisionMeshBuilder.Piece(mesh.name, points, indices), settings, group, out result);
+            if (fitted) CollisionMeshBuilder.Materialize(ref result);
+            return fitted;
+        }
+
+        /// <summary>The fit on plain data, its hulls as pieces: safe on a worker.</summary>
+        internal static bool TryBuild(CollisionMeshBuilder.Piece piece, CollisionMeshBuilder.ConvexDecompSettings settings, int group,
+            out CollisionMeshBuilder.ConvexDecompResult result)
+        {
+            if (!TryFit(piece.positions, piece.indices, settings, group, out var proxies, out var reports, out string error))
             {
                 result = new CollisionMeshBuilder.ConvexDecompResult { error = error };
                 return false;
             }
-            result = Result(mesh.name, proxies, reports);
+            result = Result(piece.name, proxies, reports);
             return true;
         }
 
@@ -355,22 +365,11 @@ namespace SashaRX.UnityMeshLab
         static CollisionMeshBuilder.ConvexDecompResult Result(string name, IEnumerable<RemeshNative.IndexedMesh> proxies,
             IEnumerable<CollisionMeshBuilder.ShapeReport> reports)
         {
-            var result = new CollisionMeshBuilder.ConvexDecompResult { ok = true, hulls = new List<Mesh>(),
+            var result = new CollisionMeshBuilder.ConvexDecompResult { ok = true, pieces = new List<CollisionMeshBuilder.Piece>(),
                 shapeReports = new List<CollisionMeshBuilder.ShapeReport>(reports) };
-            try {
-                foreach (var proxy in proxies) {
-                    var mesh = new Mesh { name = $"{name}_hull{result.hulls.Count}" };
-                    result.hulls.Add(mesh);
-                    mesh.SetVertices(proxy.positions); mesh.SetTriangles(proxy.indices, 0); mesh.RecalculateBounds();
-                }
-                return result;
-            }
-            catch
-            {
-                foreach (var mesh in result.hulls)
-                    UnityEngine.Object.DestroyImmediate(mesh);
-                throw;
-            }
+            foreach (var proxy in proxies)
+                result.pieces.Add(new CollisionMeshBuilder.Piece($"{name}_hull{result.pieces.Count}", proxy.positions, proxy.indices));
+            return result;
         }
     }
 }

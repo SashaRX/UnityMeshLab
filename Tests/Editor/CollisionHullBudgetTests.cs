@@ -175,5 +175,31 @@ namespace SashaRX.UnityMeshLab.Tests
                 CollectionAssert.AreEqual(first.hulls[h].triangles, second.hulls[h].triangles);
             }
         }
+    
+        [Test]
+        public void TheDecompositionRunsOnAWorkerWithTheSameHulls()
+        {
+            // The Collision tab decomposes on a worker over plain arrays and makes the meshes afterwards: the hulls are
+            // those of the main-thread entry point, and the worker touches no Unity object (it would throw there).
+            var settings = CollisionMeshBuilder.ConvexDecompSettings.CoarseParts;
+            settings.maxHulls = 2;
+            settings.resolution = 10000;
+            var onMain = CollisionMeshBuilder.BuildConvexDecomposition(FiveBoxMesh(), settings);
+            owned.AddRange(onMain.hulls);
+            FiveBoxes(out var positions, out var indices);
+            var onWorker = System.Threading.Tasks.Task.Run(() => CollisionMeshBuilder.Decompose("FiveBoxes", positions, indices, settings)).Result;
+            Assert.IsTrue(onWorker.ok, onWorker.error);
+            Assert.IsNull(onWorker.hulls, "No mesh is made on the worker");
+            CollisionMeshBuilder.Materialize(ref onWorker);
+            owned.AddRange(onWorker.hulls);
+            Assert.IsNull(onWorker.pieces);
+            Assert.AreEqual(onMain.hulls.Count, onWorker.hulls.Count);
+            for (int h = 0; h < onMain.hulls.Count; h++)
+            {
+                Assert.AreEqual(onMain.hulls[h].name, onWorker.hulls[h].name);
+                CollectionAssert.AreEqual(onMain.hulls[h].vertices, onWorker.hulls[h].vertices);
+                CollectionAssert.AreEqual(onMain.hulls[h].triangles, onWorker.hulls[h].triangles);
+            }
+        }
     }
 }
