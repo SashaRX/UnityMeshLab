@@ -22,6 +22,11 @@ namespace SashaRX.UnityMeshLab
         internal static readonly Color Redundant = new Color(.6f, .6f, .6f, .8f);
         internal static readonly Color Gap = new Color(.2f, 1f, .3f);
 
+        static readonly Color[] Areas = { new Color(.95f, .85f, .25f), new Color(.35f, .75f, 1f), new Color(1f, .35f, .35f) };
+
+        /// <summary>An area of the scene by its kind: a street, rooms, what is left out.</summary>
+        internal static Color Area(ProbeAreaKind kind) => Areas[(int)kind];
+
         /// <summary>A LightProbeGroup of the scene, by its place in the list: neighbours in the list are far apart in hue.</summary>
         internal static Color Group(int index) => Color.HSVToRGB(index * .61803398875f % 1f, .65f, 1f);
 
