@@ -1,0 +1,160 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    /// <summary>
+    /// A non-convex collision mesh from a render mesh: positions only, welded, simplified by
+    /// meshoptimizer within an error in model units while every shape edge stays an edge
+    /// (<see cref="CollisionSurfaceRegions"/>). Arrays in, arrays out: no Unity object, so it
+    /// runs on a worker.
+    /// </summary>
+    internal static class CollisionSimplifier
+    {
+        internal struct Settings
+        {
+            /// <summary>Largest distance from the source, as a fraction of its bounds diagonal.</summary>
+            internal float maxError;
+            /// <summary>Degrees: faces that turn by more meet at a shape edge that is kept.</summary>
+            internal float featureAngle;
+            /// <summary>Upper bound on the triangles kept, as a fraction of the source's; 0 = as few as the error allows.</summary>
+            internal float targetRatio;
+
+            internal static Settings Default => new Settings { maxError = DefaultMaxError, featureAngle = DefaultFeatureAngle };
+        }
+
+        // Half a percent of the diagonal: about 1 cm on a 2 m block.
+        internal const float DefaultMaxError = .005f;
+        // A jersey barrier's kink between its two slopes turns by about 29°; 20° keeps it,
+        // and a cylinder of 24 or more sides stays one smooth region.
+        internal const float DefaultFeatureAngle = 20f;
+
+        internal struct Result
+        {
+            internal bool ok;
+            internal string error;
+            internal Vector3[] positions;
+            internal int[] indices;
+            internal int sourceTriangles;
+            /// <summary>meshoptimizer's own estimate, model units.</summary>
+            internal float resultError;
+            internal int shapeEdges, regions;
+            /// <summary>Flat regions rebuilt, vertices taken out of them, edges flipped.</summary>
+            internal CollisionPlanarRegions.Stats flat;
+        }
+
+        internal static bool ValidSettings(Settings settings) =>
+            settings.maxError >= 0 && settings.maxError <= 1 &&
+            settings.featureAngle >= 0 && settings.featureAngle <= 180 &&
+            settings.targetRatio >= 0 && settings.targetRatio <= 1;
+
+        internal static Result Simplify(Vector3[] positions, int[] indices, Settings settings)
+        {
+            var result = new Result { sourceTriangles = indices.Length / 3 };
+            if (!ValidSettings(settings)) { result.error = "Max error must be 0-100% of the size, the shape edge angle 0-180°, the triangle ratio 0-1"; return result; }
+            var slots = MeshGeometry.WeldPositions(positions, out int count);
+            var welded = new Vector3[count];
+            for (int v = 0; v < positions.Length; v++) welded[slots[v]] = positions[v];
+            var faces = new int[indices.Length - indices.Length % 3];
+            for (int i = 0; i < faces.Length; i++) faces[i] = slots[indices[i]];
+            var regions = CollisionSurfaceRegions.Build(welded, faces, settings.featureAngle);
+            result.shapeEdges = regions.shapeEdgeCount;
+            result.regions = regions.regionCount;
+            if (regions.indices.Length == 0) { result.error = "Mesh has no faces with area"; return result; }
+
+            float error = settings.maxError * Diagonal(welded);
+            var output = new uint[regions.indices.Length];
+            int code = MeshoptNative.meshoptSimplifyConstrained(
+                PositionBytes(regions.positions), (uint)regions.positions.Length, 12,
+                Array.ConvertAll(regions.indices, i => (uint)i), (uint)regions.indices.Length,
+                null, 0, null, 0,
+                regions.locks, (uint)regions.locks.Length,
+                settings.targetRatio, error, MeshoptNative.SimplifyErrorAbsolute,
+                output, out uint outCount, out float outError);
+            if (code != 0) { result.error = $"meshoptimizer refused the mesh (code {code})"; return result; }
+            Compact(welded, regions.weldedOf, output, (int)outCount, out var positionsOut, out var indicesOut);
+            // meshoptimizer fans a flat area from whatever vertices it kept: rebuild those areas.
+            // With no error left over the cleanup is skipped: it may move the surface only within that budget.
+            var flat = FlatSettings(error, outError, settings.featureAngle);
+            if (flat.planeTolerance > 0)
+                CollisionPlanarRegions.Rebuild(positionsOut, indicesOut, flat,
+                    out result.positions, out result.indices, out result.flat);
+            else
+            {
+                result.positions = positionsOut;
+                result.indices = indicesOut;
+            }
+            if (result.indices.Length == 0) { result.error = "Simplification removed all triangles; lower Max Error"; return result; }
+            result.resultError = FinalError(outError, flat, result.flat);
+            result.ok = true;
+            return result;
+        }
+
+        /// <summary>
+        /// Faces within 1° (never more than the shape edge angle, so a shape edge kept by the
+        /// simplification is never merged away) and near one plane are one flat area. The distance to the
+        /// plane is a quarter of the error at most, and no more than a third of what meshoptimizer left of it,
+        /// so the cleanup's bound (three times the distance, see <see cref="FinalError"/>) keeps the whole within the error.
+        /// No error left over gives no tolerance, and the cleanup is skipped.
+        /// </summary>
+        internal static CollisionPlanarRegions.Settings FlatSettings(float error, float simplifyError, float featureAngle)
+        {
+            float left = Mathf.Max(0, error - simplifyError) / 3f;
+            return new CollisionPlanarRegions.Settings { angle = Mathf.Min(CollisionPlanarRegions.DefaultAngle, featureAngle),
+                planeTolerance = Mathf.Max(0, Mathf.Min(error * .25f, left)) };
+        }
+
+        /// <summary>
+        /// The error after the flat cleanup: meshoptimizer's own, plus, when the cleanup took vertices out or flipped edges,
+        /// its bound: every face of a flat area lies within the tolerance of its plane on either side (twice the
+        /// tolerance across), and an outline vertex goes only while every outline point taken out stays within
+        /// the tolerance of the new edge (once more).
+        /// </summary>
+        internal static float FinalError(float simplifyError, CollisionPlanarRegions.Settings flat, CollisionPlanarRegions.Stats stats) =>
+            stats.removedVertices > 0 || stats.flips > 0 ? simplifyError + 3 * flat.planeTolerance : simplifyError;
+
+        internal static float Diagonal(Vector3[] points)
+        {
+            if (points.Length == 0) return 0;
+            Vector3 min = points[0], max = min;
+            foreach (var p in points) { min = Vector3.Min(min, p); max = Vector3.Max(max, p); }
+            return (max - min).magnitude;
+        }
+
+        static byte[] PositionBytes(Vector3[] points)
+        {
+            var bytes = new byte[points.Length * 12];
+            for (int v = 0; v < points.Length; v++)
+            {
+                Buffer.BlockCopy(BitConverter.GetBytes(points[v].x), 0, bytes, v * 12, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes(points[v].y), 0, bytes, v * 12 + 4, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes(points[v].z), 0, bytes, v * 12 + 8, 4);
+            }
+            return bytes;
+        }
+
+        // Back to one vertex per position, in the order the faces first use them; a face
+        // that lost its area to the weld is left out.
+        static void Compact(Vector3[] welded, int[] weldedOf, uint[] output, int count, out Vector3[] positions, out int[] indices)
+        {
+            var remap = new Dictionary<int, int>();
+            var points = new List<Vector3>();
+            var tris = new List<int>(count);
+            for (int f = 0; f + 2 < count; f += 3)
+            {
+                int a = weldedOf[output[f]], b = weldedOf[output[f + 1]], c = weldedOf[output[f + 2]];
+                if (a == b || b == c || a == c) continue;
+                tris.Add(Slot(a)); tris.Add(Slot(b)); tris.Add(Slot(c));
+            }
+            positions = points.ToArray();
+            indices = tris.ToArray();
+
+            int Slot(int w)
+            {
+                if (!remap.TryGetValue(w, out int index)) { index = points.Count; remap.Add(w, index); points.Add(welded[w]); }
+                return index;
+            }
+        }
+    }
+}

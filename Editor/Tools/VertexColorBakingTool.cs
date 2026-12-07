@@ -140,6 +140,8 @@ namespace SashaRX.UnityMeshLab
         List<MeshEntry> pendingBakeEntries;
         VertexAOSettings pendingBakeSettings;
         Stopwatch bakeStopwatch;
+        // The CPU bake: a job that reads the meshes a LOD a step and bakes on a worker.
+        UiJob cpuJob;
 
         // ── Preview ──
         bool previewActive;
@@ -203,12 +205,12 @@ namespace SashaRX.UnityMeshLab
 
         // ── Work behind another tab ──
 
-        bool BakeInFlight => activeGpuJob != null || pendingLodBatches != null;
+        bool BakeInFlight => activeGpuJob != null || pendingLodBatches != null || cpuJob != null;
 
         bool IUvToolBackground.Working => BakeInFlight || textureAo.IsRunning;
 
-        float IUvToolBackground.WorkProgress => BakeProgress(pendingLodBatches?.Count ?? 0, pendingLodBatchIndex,
-            activeGpuJob != null ? activeGpuJob.Progress : 0f);
+        float IUvToolBackground.WorkProgress => cpuJob != null ? (UvProgress.IsActive ? UvProgress.Current.fraction : -1f)
+            : BakeProgress(pendingLodBatches?.Count ?? 0, pendingLodBatchIndex, activeGpuJob != null ? activeGpuJob.Progress : 0f);
 
         /// <summary>
         /// How far a bake of <paramref name="batches"/> LODs is, the <paramref name="done"/> finished ones and
@@ -436,9 +438,13 @@ namespace SashaRX.UnityMeshLab
 
         void CancelGpuJob()
         {
+            // The CPU job's own end disposes the meshes it read from (StartCpuJob).
+            var cpu = cpuJob;
+            cpuJob = null;
+            cpu?.Cancel();
             if (activeGpuJob != null && activeGpuJob.IsRunning)
                 activeGpuJob.Cancel();
-            EditorApplication.update -= RepaintDuringBake;
+            RepaintsDuringBake(RepaintDuringBake, false);
             activeGpuJob = null;
             DisposePendingBatchTempMeshes();
             pendingLodBatches = null;
@@ -850,11 +856,18 @@ namespace SashaRX.UnityMeshLab
 
             EditorGUILayout.BeginHorizontal();
             GUI.backgroundColor = new Color(.4f, .8f, .4f);
-            if (GUILayout.Button("Bake Vertex AO", GUILayout.Height(28)))
-                ExecuteBake();
+            string busy = cpuJob != null ? "The bake is running: the strip at the bottom shows it, with Cancel." : UiJob.BusyReason;
+            using (new EditorGUI.DisabledScope(busy != null))
+            {
+                if (GUILayout.Button(new GUIContent("Bake Vertex AO", busy), GUILayout.Height(28)))
+                    ExecuteBake();
+            }
             GUI.backgroundColor = new Color(.6f, .75f, .9f);
-            if (GUILayout.Button("Load from Mesh", GUILayout.Height(28)))
-                LoadFromMesh();
+            using (new EditorGUI.DisabledScope(cpuJob != null))
+            {
+                if (GUILayout.Button("Load from Mesh", GUILayout.Height(28)))
+                    LoadFromMesh();
+            }
             GUI.backgroundColor = bgc;
             EditorGUILayout.EndHorizontal();
 
@@ -862,7 +875,7 @@ namespace SashaRX.UnityMeshLab
 
             var selectedEntry = FindSelectedHierarchyEntry();
             GUI.backgroundColor = new Color(.85f, .75f, .4f);
-            using (new EditorGUI.DisabledScope(selectedEntry == null))
+            using (new EditorGUI.DisabledScope(selectedEntry == null || cpuJob != null || UiJob.BusyReason != null))
             {
                 string label = selectedEntry != null
                     ? $"Rebake Selected ({selectedEntry.renderer.name})"
@@ -1021,7 +1034,7 @@ namespace SashaRX.UnityMeshLab
         void DrawFbxOverwritePicker()
             => FbxSaveSelection.Draw(hierarchyEntries, fbxOverwriteMap, ref fbxOverwriteFoldout, ref fbxOverwriteScroll, listVisibleRows);
 
-        bool HasSaveEntries => ctx != null && !UvProgress.IsActive && activeGpuJob == null &&
+        bool HasSaveEntries => ctx != null && !UvProgress.IsActive && activeGpuJob == null && cpuJob == null &&
             bakeKind != BakeKind.TextureAO && ActiveEntries().Any(IsSaveEntry);
         public bool CanExportFbx => HasSaveEntries && ActiveEntries().Any(e => IsSaveEntry(e) &&
             SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(e.fbxMesh)) &&
@@ -1059,6 +1072,9 @@ namespace SashaRX.UnityMeshLab
                     int uv = VertexChannels.UvChannel(TargetChannel);
                     copy.writtenChannels = uv >= 0 ? (FbxExportIntent)(1 << uv) : FbxExportIntent.VertexColors;
                 }
+                // So is a baked solid colour: a Read/Write-disabled import would otherwise count as unedited.
+                else if (bakeKind == BakeKind.SolidColor)
+                    copy.writtenChannels = FbxExportIntent.VertexColors;
                 entries.Add(copy);
             }
             return entries;
@@ -1204,7 +1220,7 @@ namespace SashaRX.UnityMeshLab
                 pendingBakeSettings = settings;
 
                 // Subscribe repaint pump so progress bar updates.
-                EditorApplication.update += RepaintDuringBake;
+                RepaintsDuringBake(RepaintDuringBake, true);
                 StartNextGpuLodBatch();
             }
             else
@@ -1941,45 +1957,34 @@ namespace SashaRX.UnityMeshLab
             if (pendingLodBatches == null || pendingBakeSettings == null)
                 return;
 
-            for (int i = startIndex; i < pendingLodBatches.Count; i++)
-            {
-                var batch = pendingLodBatches[i];
-                UvtLog.Info(
-                    $"[Vertex AO] CPU fallback for LOD{batch.lodIndex} — targets={batch.targetMeshes.Count}, nearby={batch.renderableOccluderCount}, collision={batch.colliderOccluderCount}" +
-                    (batch.usedSidecarCollisionFallback ? ", sidecar collision fallback." : "."));
+            // The LODs left go to the CPU job, with what the GPU baked so far as its seed.
+            var remaining = pendingLodBatches.GetRange(startIndex, pendingLodBatches.Count - startIndex);
+            var settings = pendingBakeSettings;
+            var entries = pendingBakeEntries ?? new List<MeshEntry>();
+            var seedRaw = pendingRawAO ?? new Dictionary<Mesh, float[]>();
+            var seedFace = pendingFaceAreaAO ?? new Dictionary<Mesh, float[]>();
+            pendingLodBatches = null;
+            pendingLodBatchIndex = 0;
+            pendingRawAO = null;
+            pendingFaceAreaAO = null;
+            pendingBakeEntries = null;
+            pendingBakeSettings = null;
+            RepaintsDuringBake(RepaintDuringBake, false);
+            ExecuteBakeCPU(remaining, settings, entries, seedRaw, seedFace);
+        }
 
-                try
-                {
-                    var raw = VertexAOBaker.BakeMultiMesh(batch.targetMeshes, batch.occluderMeshes, pendingBakeSettings);
-                    var face = VertexAOBaker.ApplyFaceAreaCorrection(
-                        raw,
-                        batch.targetMeshes,
-                        batch.occluderMeshes,
-                        pendingBakeSettings);
-
-                    if (pendingRawAO == null) pendingRawAO = new Dictionary<Mesh, float[]>();
-                    foreach (var kvp in raw)
-                        pendingRawAO[kvp.Key] = kvp.Value;
-
-                    if (pendingFaceAreaAO == null) pendingFaceAreaAO = new Dictionary<Mesh, float[]>();
-                    foreach (var kvp in face)
-                        pendingFaceAreaAO[kvp.Key] = kvp.Value;
-                }
-                finally
-                {
-                    DisposeBatchTemporaryMeshes(batch);
-                }
-            }
-
-            pendingLodBatchIndex = pendingLodBatches.Count;
-            StartNextGpuLodBatch();
+        // EditorApplication.update is a static delegate: it is set from a static helper (Sonar S2696).
+        static void RepaintsDuringBake(EditorApplication.CallbackFunction repaint, bool on)
+        {
+            EditorApplication.update -= repaint;
+            if (on) EditorApplication.update += repaint;
         }
 
         void RepaintDuringBake()
         {
             if (activeGpuJob == null || !activeGpuJob.IsRunning)
             {
-                EditorApplication.update -= RepaintDuringBake;
+                RepaintsDuringBake(RepaintDuringBake, false);
                 return;
             }
             requestRepaint?.Invoke();
@@ -1992,17 +1997,22 @@ namespace SashaRX.UnityMeshLab
             Dictionary<Mesh, float[]> seedRaw = null,
             Dictionary<Mesh, float[]> seedFace = null)
         {
-            bakedRawAO = seedRaw ?? new Dictionary<Mesh, float[]>();
-            bakedFaceAreaAO = seedFace ?? new Dictionary<Mesh, float[]>();
+            seedRaw = seedRaw ?? new Dictionary<Mesh, float[]>();
+            seedFace = seedFace ?? new Dictionary<Mesh, float[]>();
+            if (UiJob.BusyReason == null)
+            {
+                StartCpuJob(batches, settings, entries, seedRaw, seedFace);
+                return;
+            }
 
+            // The strip is taken (an older operation): the bake runs here, holding the editor, as it always did.
+            bakedRawAO = seedRaw;
+            bakedFaceAreaAO = seedFace;
             try
             {
                 foreach (var batch in batches)
                 {
-                    UvtLog.Info(
-                        $"[Vertex AO] CPU bake for LOD{batch.lodIndex} — targets={batch.targetMeshes.Count}, nearby={batch.renderableOccluderCount}, collision={batch.colliderOccluderCount}" +
-                        (batch.usedSidecarCollisionFallback ? ", sidecar collision fallback." : "."));
-
+                    LogCpuBatch(batch);
                     try
                     {
                         var raw = VertexAOBaker.BakeMultiMesh(batch.targetMeshes, batch.occluderMeshes, settings);
@@ -2027,6 +2037,87 @@ namespace SashaRX.UnityMeshLab
             }
 
             FinalizeBake(entries);
+        }
+
+        static void LogCpuBatch(LodBakeBatch batch) => UvtLog.Info(
+            $"[Vertex AO] CPU bake for LOD{batch.lodIndex} — targets={batch.targetMeshes.Count}, nearby={batch.renderableOccluderCount}, collision={batch.colliderOccluderCount}" +
+            (batch.usedSidecarCollisionFallback ? ", sidecar collision fallback." : "."));
+
+        /// <summary>
+        /// The CPU bake as a job, so the editor stays live: the meshes of a LOD read a step at a time on the main thread
+        /// (the batch's temporary occluder meshes are let go once read), the rays and the face-area correction on a worker,
+        /// the result taken on the main thread. Cancel in the strip stops it; a cancelled bake leaves the earlier result.
+        /// </summary>
+        void StartCpuJob(List<LodBakeBatch> batches, VertexAOSettings settings, List<MeshEntry> entries,
+            Dictionary<Mesh, float[]> seedRaw, Dictionary<Mesh, float[]> seedFace)
+        {
+            var reads = new List<VertexAOBaker.CpuBake>();
+            UiJob job = null;
+            job = new UiJob("Vertex AO (CPU)")
+                .InSlices("Reading meshes", () => ReadCpuBatches(batches, settings, reads))
+                .OnWorker("Baking", worker =>
+                {
+                    long total = 0, done = 0;
+                    foreach (var read in reads) total += read.VertexCount;
+                    foreach (var read in reads)
+                    {
+                        long before = done;
+                        if (!read.Bake(() => worker.Cancelled,
+                                (vertices, _) => worker.Report(total > 0 ? (float)(before + vertices) / total : -1f, "rays")))
+                            worker.ThrowIfCancelled();
+                        done += read.VertexCount;
+                        if (!read.Correct(() => worker.Cancelled))
+                            worker.ThrowIfCancelled();
+                        // One LOD's geometry and tree at a time: the next LOD builds its own.
+                        read.Release();
+                    }
+                })
+                .AtOnce("Taking the result", () =>
+                {
+                    if (!ReferenceEquals(cpuJob, job)) return;
+                    foreach (var read in reads)
+                    {
+                        foreach (var kvp in read.Raw()) seedRaw[kvp.Key] = kvp.Value;
+                        foreach (var kvp in read.Face()) seedFace[kvp.Key] = kvp.Value;
+                    }
+                })
+                .Then((outcome, error) =>
+                {
+                    foreach (var batch in batches)
+                        DisposeBatchTemporaryMeshes(batch);
+                    if (!ReferenceEquals(cpuJob, job)) return;
+                    cpuJob = null;
+                    if (outcome == UiJobOutcome.Done)
+                    {
+                        bakedRawAO = seedRaw;
+                        bakedFaceAreaAO = seedFace;
+                        FinalizeBake(entries);
+                        return;
+                    }
+                    bakeStopwatch = null;
+                    if (outcome == UiJobOutcome.Cancelled) UvtLog.Info("[Vertex AO] CPU bake cancelled.");
+                    if (shown) ActivatePreview();
+                    requestRepaint?.Invoke();
+                });
+            cpuJob = job;
+            if (job.Start()) return;
+            // Nothing could start it (another job took the strip meanwhile): the meshes read for it are let go.
+            cpuJob = null;
+            foreach (var batch in batches)
+                DisposeBatchTemporaryMeshes(batch);
+            UvtLog.Warn("[Vertex AO] " + (UiJob.BusyReason ?? "The bake could not start."));
+        }
+
+        static IEnumerator<float> ReadCpuBatches(List<LodBakeBatch> batches, VertexAOSettings settings, List<VertexAOBaker.CpuBake> reads)
+        {
+            for (int i = 0; i < batches.Count; i++)
+            {
+                var batch = batches[i];
+                LogCpuBatch(batch);
+                try { reads.Add(VertexAOBaker.CpuBake.Read(batch.targetMeshes, batch.occluderMeshes, settings)); }
+                finally { DisposeBatchTemporaryMeshes(batch); }
+                yield return (i + 1f) / batches.Count;
+            }
         }
 
         void FinalizeBake(List<MeshEntry> entries)

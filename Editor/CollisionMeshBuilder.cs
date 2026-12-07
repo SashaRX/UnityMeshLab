@@ -1,5 +1,5 @@
 // CollisionMeshBuilder.cs — High-level API for collision mesh generation.
-// Simplified mode reuses MeshSimplifier; Convex Decomposition uses V-HACD via ConvexDecompNative.
+// Simplified mode: CollisionSimplifier (meshoptimizer, shape edges kept); Convex Decomposition uses V-HACD via ConvexDecompNative.
 
 using System;
 using System.Collections.Generic;
@@ -32,17 +32,32 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Build a simplified collision mesh by aggressively reducing triangle count.
-        /// Reuses MeshSimplifier with collision-appropriate settings (no UV/normal preservation).
+        /// The earlier entry point, kept for code outside the package: <paramref name="targetError"/>
+        /// (meshoptimizer's relative error, a fraction of the mesh's size) is taken as the fraction
+        /// of the bounds diagonal, with the default shape edge angle and the triangle ratio as a target.
+        /// New code takes the overload with <see cref="CollisionSimplifier.Settings"/>.
         /// </summary>
-        public static SimplifiedResult BuildSimplified(Mesh sourceMesh, float targetRatio, float targetError)
+        public static SimplifiedResult BuildSimplified(Mesh sourceMesh, float targetRatio, float targetError) =>
+            BuildSimplified(sourceMesh, new CollisionSimplifier.Settings
+            {
+                maxError = Mathf.Clamp01(targetError),
+                featureAngle = CollisionSimplifier.DefaultFeatureAngle,
+                targetRatio = Mathf.Clamp01(targetRatio),
+            });
+
+        /// <summary>
+        /// A simplified non-convex collision mesh: positions only, welded, reduced within
+        /// <see cref="CollisionSimplifier.Settings.maxError"/> of the bounds diagonal while
+        /// every shape edge (a turn sharper than the feature angle, an open edge) stays an edge.
+        /// </summary>
+        internal static SimplifiedResult BuildSimplified(Mesh sourceMesh, CollisionSimplifier.Settings settings)
         {
             Mesh readable = null;
             bool isCopy = false;
             try
             {
                 readable = MeshAccess.Readable(sourceMesh, out isCopy);
-                return BuildSimplifiedReadable(readable, targetRatio, targetError);
+                return BuildSimplifiedReadable(readable, settings);
             }
             catch (Exception e) when (IsNativeLoadFailure(e))
             {
@@ -51,81 +66,30 @@ namespace SashaRX.UnityMeshLab
             finally { if (isCopy && readable != null) UnityEngine.Object.DestroyImmediate(readable); }
         }
 
-        static SimplifiedResult BuildSimplifiedReadable(Mesh sourceMesh, float targetRatio, float targetError)
+        static SimplifiedResult BuildSimplifiedReadable(Mesh sourceMesh, CollisionSimplifier.Settings settings)
         {
             var result = new SimplifiedResult();
+            if (sourceMesh == null) { result.error = "Source mesh is null"; return result; }
+            if (!ValidateSource(sourceMesh, out string error)) { result.error = error; return result; }
 
-            if (sourceMesh == null)
-            {
-                result.error = "Source mesh is null";
-                return result;
-            }
-
-            if (!ValidateSource(sourceMesh, out string error))
-            {
-                result.error = error;
-                return result;
-            }
-
-            var settings = new MeshSimplifier.SimplifySettings
-            {
-                targetRatio  = targetRatio,
-                targetError  = targetError,
-                uv2Weight    = 0f,
-                normalWeight = 0f,
-                lockBorder   = false,
-                uvChannel    = 0
-            };
-
-            MeshSimplifier.SimplifyResult sr;
-            var geometry = BuildSimplificationGeometry(sourceMesh);
-            try { sr = MeshSimplifier.Simplify(geometry, settings); }
-            finally { UnityEngine.Object.DestroyImmediate(geometry); }
-            result.ok              = sr.ok;
-            result.error           = sr.error;
-            result.mesh            = sr.simplifiedMesh;
-            result.sourceTriCount  = sr.originalTriCount;
-            result.resultTriCount  = sr.simplifiedTriCount;
-            result.resultError     = sr.resultError;
-
-            if (result.ok && (result.mesh == null || result.mesh.vertexCount == 0 || result.resultTriCount == 0))
-            {
-                if (result.mesh != null) UnityEngine.Object.DestroyImmediate(result.mesh);
-                result.mesh = null;
-                result.ok = false;
-                result.error = "Simplification removed all triangles; increase Target Ratio or lower Target Error";
-                return result;
-            }
-
-            if (result.mesh != null)
-            {
-                StripCollisionMesh(result.mesh);
-                result.mesh.name = sourceMesh.name + "_collision";
-            }
-
+            ExtractMeshData(sourceMesh, out var positions, out var triangles);
+            var simplified = CollisionSimplifier.Simplify(positions, triangles, settings);
+            result.sourceTriCount = simplified.sourceTriangles;
+            if (!simplified.ok) { result.error = simplified.error; return result; }
+            result.ok = true;
+            result.resultTriCount = simplified.indices.Length / 3;
+            result.resultError = simplified.resultError;
+            result.mesh = CreateMesh(sourceMesh.name + "_collision", simplified.positions, simplified.indices);
             return result;
         }
 
-        // Collision has no material, UV, colour or shading boundaries. Merely setting
-        // attribute weights to zero still leaves the source's split-vertex topology
-        // and per-material submesh borders in the general-purpose simplifier.
-        static Mesh BuildSimplificationGeometry(Mesh source)
+        internal static Mesh CreateMesh(string name, Vector3[] positions, int[] indices)
         {
-            ExtractMeshData(source, out var positions, out var triangles);
-            var slots = MeshGeometry.WeldPositions(positions, out int count);
-            var welded = new Vector3[count];
-            for (int v = 0; v < positions.Length; ++v) welded[slots[v]] = positions[v];
-            for (int i = 0; i < triangles.Length; ++i) triangles[i] = slots[triangles[i]];
-            var geometry = new Mesh { name = source.name, hideFlags = HideFlags.HideAndDontSave,
-                indexFormat = count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
-            try
-            {
-                geometry.SetVertices(welded);
-                geometry.SetTriangles(triangles, 0);
-                geometry.RecalculateBounds();
-                return geometry;
-            }
-            catch { UnityEngine.Object.DestroyImmediate(geometry); throw; }
+            var mesh = new Mesh { name = name, indexFormat = positions.Length > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
+            mesh.SetVertices(positions);
+            mesh.SetTriangles(indices, 0);
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         // ── Convex Decomposition mode ──
@@ -233,7 +197,17 @@ namespace SashaRX.UnityMeshLab
             public string error;
             public List<Mesh> hulls;
             public int sourceTriCount;
+            /// <summary>Part groups found before any were joined to fit Max Hulls.</summary>
             public int partGroupCount;
+            /// <summary>Part groups joined into their nearest neighbours so the hulls fit Max Hulls.</summary>
+            public int mergedPartGroups;
+            /// <summary>
+            /// The widest opening (model units) a hull still closes although it is wider than
+            /// the settings' largest closed gap. 0 = none.
+            /// </summary>
+            public float closedOpening;
+            /// <summary>Whether the hulls that close <see cref="closedOpening"/> had reached Max Hulls.</summary>
+            public bool closedAtHullLimit;
             public List<ElementReport> elementReports;
             public List<ShapeReport> shapeReports;
         }
@@ -251,9 +225,11 @@ namespace SashaRX.UnityMeshLab
                 readable = MeshAccess.Readable(sourceMesh, out isCopy);
                 // The grouped path keeps openings per part group; the whole mesh is one V-HACD run.
                 bool grouped = settings.groupNearbyParts || settings.prepareElements || settings.preferSimpleShapes;
-                return grouped || readable == null
+                var result = grouped || readable == null
                     ? BuildConvexDecompositionReadable(readable, settings)
                     : DecomposeKeepingOpenings(readable, readable, settings);
+                if (result.ok) RebuildFlatHullFaces(result.hulls);
+                return result;
             }
             catch (Exception e) when (IsNativeLoadFailure(e))
             {
@@ -262,10 +238,39 @@ namespace SashaRX.UnityMeshLab
             finally { if (isCopy && readable != null) UnityEngine.Object.DestroyImmediate(readable); }
         }
 
+        /// <summary>
+        /// A hull's coplanar faces are one flat area: its inner points go and its triangles are
+        /// flipped to the Delaunay ones, so a hull face has no needles (CollisionPlanarRegions).
+        /// </summary>
+        internal static void RebuildFlatHullFaces(List<Mesh> hulls)
+        {
+            foreach (var hull in hulls)
+            {
+                ExtractMeshData(hull, out var positions, out var triangles);
+                var slots = MeshGeometry.WeldPositions(positions, out int count);
+                var welded = new Vector3[count];
+                for (int v = 0; v < positions.Length; v++) welded[slots[v]] = positions[v];
+                for (int i = 0; i < triangles.Length; i++) triangles[i] = slots[triangles[i]];
+                var flat = new CollisionPlanarRegions.Settings { angle = CollisionPlanarRegions.DefaultAngle,
+                    planeTolerance = CollisionSimplifier.Diagonal(welded) * HullPlaneTolerance };
+                CollisionPlanarRegions.Rebuild(welded, triangles, flat, out var rebuilt, out var indices, out _);
+                if (indices.Length < 12) continue;
+                hull.Clear();
+                hull.indexFormat = rebuilt.Length > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+                hull.SetVertices(rebuilt);
+                hull.SetTriangles(indices, 0);
+                hull.RecalculateBounds();
+            }
+        }
+
+        // A hull's points are a convex hull's corners in floats: a face's are coplanar to
+        // about a ten-thousandth of the hull's size.
+        const float HullPlaneTolerance = 1e-4f;
+
         static bool IsNativeLoadFailure(Exception e) => e is DllNotFoundException ||
             e is EntryPointNotFoundException || e is BadImageFormatException;
 
-        static bool ValidateSource(Mesh mesh, out string error)
+        internal static bool ValidateSource(Mesh mesh, out string error)
         {
             error = null;
             var vertices = mesh.vertices;
@@ -474,11 +479,10 @@ namespace SashaRX.UnityMeshLab
                 elementReports = new List<ElementReport>(), shapeReports = new List<ShapeReport>()
             };
             int budget = Mathf.Clamp(settings.maxHulls, 1, 64);
-            if (parts.Count > budget)
-            {
-                result.error = $"Found {parts.Count} part groups, but Max Hulls is {budget}. Increase Max Hulls or group more nearby parts. Whole-mesh decomposition requires Group Nearby Parts and Prepare Elements off.";
-                return result;
-            }
+            // Fewer hulls than groups: the nearest groups share a hull, never an error.
+            parts = CollisionPartGrouper.MergeToBudget(parts, budget, out result.mergedPartGroups);
+            if (result.mergedPartGroups > 0)
+                UvtLog.Info($"Collision: {source.name} has {result.partGroupCount} part groups for Max Hulls {budget}; joined the nearest into {parts.Count}.");
             var meshes = new List<Mesh>();
             var outputs = new List<ConvexDecompResult>();
             var rawMeshes = new List<Mesh>();
@@ -533,6 +537,11 @@ namespace SashaRX.UnityMeshLab
                     {
                         hull.name = source.name + "_hull" + result.hulls.Count;
                         result.hulls.Add(hull);
+                    }
+                    if (output.closedOpening > result.closedOpening)
+                    {
+                        result.closedOpening = output.closedOpening;
+                        result.closedAtHullLimit = output.closedAtHullLimit;
                     }
                     if (output.shapeReports != null) result.shapeReports.AddRange(output.shapeReports);
                     else foreach (var hull in output.hulls) result.shapeReports.Add(new ShapeReport {
@@ -592,6 +601,12 @@ namespace SashaRX.UnityMeshLab
                     float finerSpan = OpenSpan(finer.hulls, surface);
                     if (finerSpan < span) { DestroyHulls(result.hulls); result = finer; span = finerSpan; }
                     else DestroyHulls(finer.hulls);
+                }
+                // No finer split opened it: say so, and whether the hull budget was the cause; the hulls stand.
+                if (span > limit)
+                {
+                    result.closedOpening = span * 2;
+                    result.closedAtHullLimit = result.hulls.Count >= Mathf.Clamp(settings.maxHulls, 1, 64);
                 }
                 return result;
             }
@@ -661,25 +676,6 @@ namespace SashaRX.UnityMeshLab
         static void DestroyHulls(List<Mesh> hulls)
         {
             foreach (var hull in hulls) UnityEngine.Object.DestroyImmediate(hull);
-        }
-
-        /// <summary>
-        /// Extract combined positions and triangles from a mesh (merging all submeshes).
-        /// Useful for building collision data from multi-material meshes.
-        /// </summary>
-        /// <summary>
-        /// Strip all channels except positions and triangles from a collision mesh.
-        /// Colliders only need geometry — normals, tangents, UVs, colors waste memory.
-        /// </summary>
-        static void StripCollisionMesh(Mesh mesh)
-        {
-            var positions = mesh.vertices;
-            var triangles = mesh.triangles;
-
-            mesh.Clear(false);
-            mesh.SetVertices(positions);
-            mesh.SetTriangles(triangles, 0);
-            mesh.RecalculateBounds();
         }
 
         public static void ExtractMeshData(Mesh mesh, out Vector3[] positions, out int[] triangles)

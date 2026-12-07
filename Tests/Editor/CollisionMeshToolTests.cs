@@ -25,7 +25,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [TearDown]
         public void Cleanup()
         {
-            tool?.OnDeactivate();
+            tool?.OnWindowClosing();
             tool = null;
             foreach (var obj in owned) if (obj) Object.DestroyImmediate(obj);
             owned.Clear();
@@ -316,14 +316,18 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void PartGroupingRejectsAnInsufficientBudgetWithoutMergingIndependentStructures()
+        public void PartGroupingJoinsTheNearestGroupsWhenTheBudgetIsSmaller()
         {
             var settings = CollisionMeshBuilder.ConvexDecompSettings.CoarseParts;
             settings.maxHulls = 3;
+            settings.resolution = 10000;
             var result = CollisionMeshBuilder.BuildConvexDecomposition(StructuralBench(Quaternion.identity), settings);
-            Assert.IsFalse(result.ok);
-            StringAssert.Contains("4 part groups", result.error);
-            Assert.IsEmpty(result.hulls);
+            owned.AddRange(result.hulls);
+            Assert.IsTrue(result.ok, result.error);
+            Assert.AreEqual(4, result.partGroupCount);
+            Assert.AreEqual(1, result.mergedPartGroups);
+            Assert.IsNotEmpty(result.hulls);
+            Assert.LessOrEqual(result.hulls.Count, 3);
         }
 
         [TestCase(float.NaN, 50)]
@@ -405,9 +409,9 @@ namespace SashaRX.UnityMeshLab.Tests
             decorated.SetTriangles(first, 0);
             decorated.SetTriangles(second, 1);
 
-            var baseline = CollisionMeshBuilder.BuildSimplified(plain, .25f, .02f);
+            var baseline = CollisionMeshBuilder.BuildSimplified(plain, new CollisionSimplifier.Settings { maxError = .02f, featureAngle = 20 });
             if (baseline.mesh) owned.Add(baseline.mesh);
-            var result = CollisionMeshBuilder.BuildSimplified(decorated, .25f, .02f);
+            var result = CollisionMeshBuilder.BuildSimplified(decorated, new CollisionSimplifier.Settings { maxError = .02f, featureAngle = 20 });
             if (result.mesh) owned.Add(result.mesh);
             Assert.IsTrue(baseline.ok, baseline.error);
             Assert.IsTrue(result.ok, result.error);
@@ -444,7 +448,7 @@ namespace SashaRX.UnityMeshLab.Tests
             owned.AddRange(result.hulls);
             Assert.IsTrue(result.ok, result.error);
             Assert.IsNotEmpty(result.hulls);
-            var simplified = CollisionMeshBuilder.BuildSimplified(mesh, .5f, .1f);
+            var simplified = CollisionMeshBuilder.BuildSimplified(mesh, CollisionSimplifier.Settings.Default);
             if (simplified.mesh) owned.Add(simplified.mesh);
             Assert.IsTrue(simplified.ok, simplified.error);
             Assert.IsFalse(mesh.isReadable, "generation must not alter source readability");
@@ -720,8 +724,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 var selectedMode = typeof(CollisionMeshTool).GetField("mode", Private);
                 selectedMode.SetValue(tool, Enum.ToObject(selectedMode.FieldType, convex ? 1 : 0));
                 typeof(CollisionMeshTool).GetField("convexResolution", Private).SetValue(tool, 10000);
-                typeof(CollisionMeshTool).GetField("simplifyTargetRatio", Private).SetValue(tool, 1f);
-                Call(tool, "ExecuteGenerate");
+                typeof(CollisionMeshTool).GetField("simplifyMaxError", Private).SetValue(tool, 0f);
+                CollisionGenerateJobTests.RunToEnd(tool.GenerateJob());
                 Assert.IsNotEmpty(Field<List<Mesh>>(tool, "generatedMeshes"));
             }
             // The rebuilt FBX starts from the imported hierarchy, whose mesh names
@@ -780,7 +784,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(result.ok);
             StringAssert.Contains("non-finite", result.error);
             Assert.IsEmpty(result.hulls);
-            Assert.IsFalse(CollisionMeshBuilder.BuildSimplified(mesh, .1f, .5f).ok);
+            Assert.IsFalse(CollisionMeshBuilder.BuildSimplified(mesh, CollisionSimplifier.Settings.Default).ok);
         }
     }
 }

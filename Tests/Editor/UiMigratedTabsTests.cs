@@ -15,6 +15,7 @@ namespace SashaRX.UnityMeshLab.Tests
         static readonly string[] Migrated =
         {
             "Editor/Tools/VisibilityTool.cs",
+            "Editor/Tools/CollisionMeshTool.cs",
             // Light Probes, every file of the tab.
             "Editor/Tools/LightProbesTool.cs",
             "Editor/Tools/LightProbesLayout.cs",
@@ -29,6 +30,7 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/LightProbesDebug.cs",
             "Editor/Tools/LightProbesInspect.cs",
             "Editor/Tools/LightProbesOverlay.cs",
+            "Editor/Tools/PrepareTool.cs",
         };
 
         static readonly (string pattern, string instead)[] Banned =

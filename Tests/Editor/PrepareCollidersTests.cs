@@ -27,13 +27,12 @@ namespace SashaRX.UnityMeshLab.Tests
         sealed class RecordingBinding : ISurfaceBinding
         {
             internal readonly Dictionary<string, string> bound = new Dictionary<string, string>();
-            /// <summary>Every surface the step resolved, on a plan too: a run that changes nothing is never applied.</summary>
-            internal readonly Dictionary<string, string> resolved = new Dictionary<string, string>();
             public string Unavailable => null;
 
             public void Bind(PrepareContext context, GameObject host, string surface, string origin, string subject, PrepareReport report, bool apply)
             {
-                resolved[host.name] = surface;
+                // As a real binding does: a host without its surface is a change, so a run that only binds still applies.
+                if (!bound.ContainsKey(host.name)) report.Add(PrepareLevel.Changed, subject, "Surface", surface ?? "none");
                 if (apply) bound[host.name] = surface;
             }
         }
@@ -188,9 +187,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Apply(root, new ColliderStep(binding));
 
-            // The binding here reports nothing, so the second run has no change to apply: its plan resolved the surface.
-            Assert.IsTrue(binding.resolved.TryGetValue("Sill_Wood_COL_Hull1", out string surface), "the hull is given a surface");
-            Assert.AreEqual("Wood", surface, "a hull that collides as a box, its mesh gone, is still a collider of the model's");
+            Assert.AreEqual("Wood", binding.bound["Sill_Wood_COL_Hull1"], "a hull that collides as a box, its mesh gone, is still a collider of the model's");
             Assert.AreEqual(1, sill.GetComponents<BoxCollider>().Length);
         }
 
