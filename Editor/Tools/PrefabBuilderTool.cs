@@ -720,6 +720,8 @@ namespace SashaRX.UnityMeshLab
             {
                 mesh = Object.Instantiate(mesh);
                 mesh.name = mf.sharedMesh.name;
+                // The copy exists only in the scene: Undo takes it away again with the assignment.
+                Undo.RegisterCreatedObjectUndo(mesh, "Bake Transform");
                 Undo.RecordObject(mf, "Bake Transform");
                 mf.sharedMesh = mesh;
             }
