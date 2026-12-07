@@ -108,10 +108,9 @@ namespace SashaRX.UnityMeshLab
                     rootToPart.Add(root, group);
                     merged.Add(new Part());
                 }
-                merged[group].elements.Add(parts[i]);
-                merged[group].indices.AddRange(parts[i].indices);
-                merged[group].points.AddRange(parts[i].points);
+                Absorb(merged[group], parts[i]);
             }
+            foreach (var part in merged) MeshGeometry.PrincipalExtents(part.points, out part.normal);
             return merged;
         }
 
@@ -167,8 +166,16 @@ namespace SashaRX.UnityMeshLab
             for (int a = 0; a < parts.Count; a++)
                 for (int b = a + 1; b < parts.Count; b++)
                     pairs.Add(new Pair { gap = MeshGeometry.BoundsDistance(parts[a].bounds, parts[b].bounds), a = a, b = b });
-            pairs.Sort((x, y) => x.gap != y.gap ? x.gap.CompareTo(y.gap) : x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
+            pairs.Sort(ByGap);
             return pairs;
+        }
+
+        static int ByGap(Pair x, Pair y)
+        {
+            int order = x.gap.CompareTo(y.gap);
+            if (order == 0) order = x.a.CompareTo(y.a);
+            if (order == 0) order = x.b.CompareTo(y.b);
+            return order;
         }
 
         // Too many groups for pairwise gaps: neighbours along the longest axis of the whole
@@ -178,7 +185,9 @@ namespace SashaRX.UnityMeshLab
             var all = groups[0].bounds;
             foreach (var part in groups) all.Encapsulate(part.bounds);
             var size = all.size;
-            int axis = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
+            int axis = 2;
+            if (size.x >= size.y && size.x >= size.z) axis = 0;
+            else if (size.y >= size.z) axis = 1;
             var order = new List<int>(groups.Count);
             for (int i = 0; i < groups.Count; i++) order.Add(i);
             order.Sort((x, y) => {

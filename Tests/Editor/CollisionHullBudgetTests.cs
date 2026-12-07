@@ -78,6 +78,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void GroupsJoinedByProximityKeepTheirBoundsForTheBudget()
+        {
+            FiveBoxes(out var positions, out var indices);
+            // A gap that joins nothing still returns new groups; each must carry its bounds.
+            var parts = CollisionPartGrouper.Group(positions, indices, .001f, 50);
+            Assert.AreEqual(5, parts.Count);
+            for (int i = 0; i < parts.Count; i++)
+                Assert.AreEqual(BoxX[i], parts[i].bounds.center.x, 1e-4f);
+            var joined = CollisionPartGrouper.MergeToBudget(parts, 2, out _);
+            Assert.AreEqual(3, joined[0].Elements.Count());
+            Assert.Less(joined[0].bounds.max.x, 4f);
+            Assert.Greater(joined[1].bounds.min.x, 19f);
+        }
+
+        [Test]
         public void BudgetAtOrAboveTheGroupCountChangesNothing()
         {
             FiveBoxes(out var positions, out var indices);
