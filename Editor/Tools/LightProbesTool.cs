@@ -629,7 +629,7 @@ namespace SashaRX.UnityMeshLab
             if (selected >= 0 && selected < candidates.Count)
             {
                 var probe = candidates[selected];
-                Handles.color = Color.white;
+                Handles.color = ProbePalette.Marked;
                 Handles.DrawWireDisc(probe.position, Vector3.up, .15f, 2f);
                 Handles.Label(probe.position + Vector3.up * .2f, $"{RoleNames[(int)ProbeResultSummary.RoleOf(probe.purpose)]}\n{probe.reason}", EditorStyles.helpBox);
             }
@@ -645,7 +645,7 @@ namespace SashaRX.UnityMeshLab
             if (repaint && ProbeMarked(candidate.zone, candidate.position))
             {
                 var view = SceneView.currentDrawingSceneView;
-                Handles.color = Color.white;
+                Handles.color = ProbePalette.Marked;
                 Handles.DrawWireDisc(candidate.position, view != null ? view.camera.transform.forward : Vector3.up, size * 1.5f, 2f);
             }
             Handles.color = color;
@@ -674,7 +674,7 @@ namespace SashaRX.UnityMeshLab
             Handles.color = ProbePalette.Reference;
             foreach (var point in result.ReferencePoints)
                 Handles.DrawWireDisc(point, Vector3.up, .08f);
-            Handles.color = Color.white;
+            Handles.color = ProbePalette.Marked;
             foreach (var point in result.Reference.Unmatched)
             {
                 Handles.DrawLine(point + new Vector3(-.1f, 0f, -.1f), point + new Vector3(.1f, 0f, .1f), 2f);
@@ -1222,7 +1222,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var finding in ShownDark())
             {
                 float size = HandleUtility.GetHandleSize(finding.position) * .14f;
-                Handles.color = Color.black;
+                Handles.color = ProbePalette.DarkCore;
                 Handles.SphereHandleCap(0, finding.position, Quaternion.identity, size, EventType.Repaint);
                 Handles.color = ProbePalette.Dark(finding.kind);
                 Handles.DrawWireDisc(finding.position, forward, size * .9f, 3f);
@@ -1321,17 +1321,17 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 if (probe.pinned)
                 {
-                    Handles.color = Color.white;
+                    Handles.color = ProbePalette.Marked;
                     Handles.DrawWireCube(probe.position, Vector3.one * size * 1.3f);
                 }
                 if (draftIssues.ContainsKey(i))
                 {
-                    Handles.color = Color.red;
+                    Handles.color = ProbePalette.Issue;
                     Handles.DrawWireDisc(probe.position, forward, size * 1.2f, 3f);
                 }
                 if (draftSelection.Contains(i))
                 {
-                    Handles.color = Color.white;
+                    Handles.color = ProbePalette.Marked;
                     Handles.DrawWireDisc(probe.position, forward, size * 1.5f, 2f);
                 }
             }

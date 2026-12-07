@@ -49,6 +49,21 @@ namespace SashaRX.UnityMeshLab
         internal static readonly Color Lighting = new Color(.3f, 1f, .4f);
         internal static readonly Color Blocked = new Color(1f, .25f, .2f);
 
+        /// <summary>
+        /// What is singled out in the Scene view: the chosen probe, a pinned one, the inspected point, a hand-placed
+        /// probe the result has no match for.
+        /// </summary>
+        internal static readonly Color Marked = Color.white;
+
+        /// <summary>The ring round a draft probe with a problem, and the dark centre under a dark probe's colour.</summary>
+        internal static readonly Color Issue = Color.red;
+        internal static readonly Color DarkCore = Color.black;
+
+        /// <summary>The run as its author looks at it: a place not enclosed, an opening between rooms, a candidate two rooms claim.</summary>
+        internal static readonly Color Unenclosed = Color.red;
+        internal static readonly Color Opening = Color.yellow;
+        internal static readonly Color Ambiguous = Color.magenta;
+
         /// <summary>A colour of the voxel layer as its key shows it: without the layer's transparency.</summary>
         internal static Color Solid(Color32 color) => new Color32(color.r, color.g, color.b, 255);
 
