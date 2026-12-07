@@ -418,7 +418,9 @@ namespace SashaRX.UnityMeshLab
             hierarchyRefreshQueued = false;
             // While the preview is on, the MeshFilters hold its clones: the list waits for the model's own meshes.
             if (!shown || !hierarchyMode || previewActive) return;
+            bool layerPreview = HideLayerPreviewForRefresh();
             RefreshHierarchyEntriesIfNeeded();
+            ShowLayerPreviewAfterRefresh(layerPreview);
             Repaint();
         }
 

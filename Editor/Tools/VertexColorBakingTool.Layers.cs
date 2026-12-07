@@ -351,11 +351,19 @@ namespace SashaRX.UnityMeshLab
 
         Mesh LayerSourceMesh(MeshEntry e) => ctx?.Assets?.GetResultMesh(e) ?? e.originalMesh ?? e.fbxMesh;
 
-        string LayerTargetsKey(List<MeshEntry> targets) => string.Join(";", targets.Select(e =>
+        // A mesh, its revision, its renderer and where it stands in the model: a move, turn or scale within
+        // the model changes the positions the fields read, so the model is read again.
+        string LayerTargetsKey(List<MeshEntry> targets)
         {
-            var mesh = LayerSourceMesh(e);
-            return mesh.GetInstanceID() + ":" + EditorUtility.GetDirtyCount(mesh) + ":" + e.renderer.GetInstanceID();
-        }));
+            var root = LayerModelRoot(targets);
+            var worldToModel = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
+            return (root != null ? root.GetInstanceID() : 0) + "|" + string.Join(";", targets.Select(e =>
+            {
+                var mesh = LayerSourceMesh(e);
+                return mesh.GetInstanceID() + ":" + EditorUtility.GetDirtyCount(mesh) + ":" + e.renderer.GetInstanceID() + ":" +
+                       (worldToModel * e.renderer.transform.localToWorldMatrix).GetHashCode();
+            }));
+        }
 
         // The selection or a mesh changed: the model is read again and the stack worked out for it.
         void SyncLayerTargets()
@@ -371,11 +379,13 @@ namespace SashaRX.UnityMeshLab
             RequestLayers();
         }
 
-        Transform LayerModelRoot()
+        Transform LayerModelRoot() => LayerModelRoot(layerTargets);
+
+        Transform LayerModelRoot(List<MeshEntry> targets)
         {
             if (hierarchyMode && hierarchyRoot != null) return hierarchyRoot.transform;
             if (ctx?.LodGroup != null) return ctx.LodGroup.transform;
-            var first = layerTargets.FirstOrDefault()?.renderer;
+            var first = targets.FirstOrDefault()?.renderer;
             return first != null ? first.transform.root : null;
         }
 
@@ -537,6 +547,10 @@ namespace SashaRX.UnityMeshLab
             RestoreLayerPreview();
             appliedLayerMeshes.Clear();
             int painted = 0;
+            // A mesh several objects share holds one set of colours: the first object's is written, and a
+            // later object whose result differs (a palette by mesh, a ramp across instances) is named.
+            var writtenBy = new Dictionary<Mesh, int>();
+            var conflicts = new List<string>();
             for (int i = 0; i < layerTargets.Count; i++)
             {
                 var e = layerTargets[i];
@@ -545,6 +559,13 @@ namespace SashaRX.UnityMeshLab
                 foreach (var mesh in new[] { LayerSourceMesh(e), e.originalMesh, e.repackedMesh, e.transferredMesh, e.fbxMesh }.Distinct())
                 {
                     if (mesh == null || colors == null || mesh.vertexCount != colors.Length) continue;
+                    if (writtenBy.TryGetValue(mesh, out int first))
+                    {
+                        if (first != i && !SameColors(layerColors[first], colors))
+                            conflicts.Add($"'{mesh.name}' ({layerTargets[first].renderer.name} kept, {e.renderer.name} differs)");
+                        continue;
+                    }
+                    writtenBy[mesh] = i;
                     Undo.RecordObject(mesh, "Apply Vertex Colour Layers");
                     VertexChannels.SetColors(mesh, colors);
                     EditorUtility.SetDirty(mesh);
@@ -553,8 +574,35 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             UvtLog.Info($"[Vertex Colors] Layers applied to {painted} mesh(es).");
+            if (conflicts.Count > 0)
+                UvtLog.Warn("[Vertex Colors] Shared meshes take one set of colours, the first object's: " + string.Join(", ", conflicts) +
+                            ". Give those objects their own meshes to paint them apart.");
             // The meshes changed: their key too, so the stack is read from them again on the next draw.
             Repaint();
+        }
+
+        static bool SameColors(Color[] a, Color[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++)
+                if (a[i] != b[i]) return false;
+            return true;
+        }
+
+        // The hierarchy list is about to be read from the MeshFilters: they get the model's own meshes back
+        // from the preview first, and the preview comes back over the list as rebuilt.
+        bool HideLayerPreviewForRefresh()
+        {
+            bool was = layerPreviewClones.Count > 0;
+            RestoreLayerPreview();
+            return was;
+        }
+
+        void ShowLayerPreviewAfterRefresh(bool was)
+        {
+            if (!was) return;
+            SyncLayerTargets();
+            if (layerPreviewOn) ShowLayerPreview();
         }
 
         bool IsLayerSaveEntry(MeshEntry entry)
