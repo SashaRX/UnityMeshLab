@@ -46,7 +46,7 @@ namespace SashaRX.UnityMeshLab
             {
                 shapeAngle = LodFeatures.Settings.Default.shapeAngle,
                 pixelError = 1, screenHeight = 1080, allowance = 2, uv2Seams = LodUv2Seams.Keep,
-                freeShapeEdgesFrom = 2
+                freeShapeEdgesFrom = 1
             };
 
             internal bool IsValid => shapeAngle > 0 && shapeAngle < 180 && allowance >= 1 && freeShapeEdgesFrom >= 0 &&
@@ -438,15 +438,6 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 CheckGenerationCancellation(cancelled);
-                if (PrefabUtility.IsPartOfPrefabInstance(lgGo))
-                {
-                    var outer = PrefabUtility.GetOutermostPrefabInstanceRoot(lgGo);
-                    if (outer != null)
-                    {
-                        UvtLog.Info($"[LodPipelineOps] Unpacking prefab instance '{outer.name}' before LOD regeneration.");
-                        PrefabUtility.UnpackPrefabInstance(outer, PrefabUnpackMode.Completely, InteractionMode.UserAction);
-                    }
-                }
                 if (replaceGenerated) LodGroupUtility.ClearGeneratedLods(ctx, refreshContext: false);
                 UvToolContext.CompactLodArray(ctx.LodGroup, removeEmptySlots: true);
                 var newLods = new List<LOD>(ctx.LodGroup.GetLODs());
@@ -551,7 +542,7 @@ namespace SashaRX.UnityMeshLab
                             if (oldRenderers != null)
                                 foreach (var oldR in oldRenderers)
                                     if (oldR != null && oldR.gameObject != null)
-                                        Undo.DestroyObjectImmediate(oldR.gameObject);
+                                        LodGroupUtility.RemoveLevelObject(oldR.gameObject);
                             newLods[lodLevel] = new LOD(newLods[lodLevel].screenRelativeTransitionHeight, lodRenderers.ToArray());
                         }
                         else
