@@ -50,7 +50,9 @@ namespace SashaRX.UnityMeshLab
             public bool shapeOnly;
             /// <summary>
             /// A point of this piece where an earlier piece has one becomes that point: faces written
-            /// beside the file's polygons share their corners instead of opening a seam.
+            /// beside the file's polygons share their corners instead of opening a seam. Where the
+            /// file keeps several points apart at one place, a corner takes the one whose edge its
+            /// face fills, never one only its distance names (see <c>Welding</c>).
             /// </summary>
             public bool weld;
         }
@@ -233,7 +235,7 @@ namespace SashaRX.UnityMeshLab
         // Points in first use, polygons in order; each corner remembers where it came from.
         static Layout Gather(List<Read> reads)
         {
-            var pointOf = new Dictionary<(int piece, int point), int>();
+            var pointOf = new Dictionary<(int piece, int point, int target), int>();
             var points = new List<double[]>();
             var weld = reads.Exists(r => r.piece.weld) ? new Welding(reads) : null;
             var sizes = new List<int>();
@@ -243,50 +245,83 @@ namespace SashaRX.UnityMeshLab
             for (int r = 0; r < reads.Count; r++)
             {
                 var read = reads[r];
-                foreach (var (polygon, face) in Faces(read))
+                // A mirroring map reverses the winding: the first corner stays, the others run back.
+                var faces = Faces(read)
+                    .Select(f => (f.polygon, corners: Enumerable.Range(0, f.corners.Length)
+                        .Select(k => f.corners[read.mirrored && k > 0 ? f.corners.Length - k : k]).ToArray()))
+                    .ToList();
+                List<int[]> targets = null;
+                if (read.piece.weld && weld != null)
                 {
-                    int size = face.Length;
-                    sizes.Add(size);
+                    weld.Seal(reads, sizes, cornerPoint, cornerSource);
+                    targets = weld.Plan(read, r, faces.Select(f => f.corners.Select(c => read.topology.cornerControlPoint[c]).ToArray()).ToList());
+                }
+                for (int f = 0; f < faces.Count; f++)
+                {
+                    var (polygon, face) = faces[f];
+                    sizes.Add(face.Length);
                     polygonSource.Add((r, polygon));
-                    for (int k = 0; k < size; k++)
+                    for (int k = 0; k < face.Length; k++)
                     {
-                        // A mirroring map reverses the winding: the first corner stays, the others run back.
-                        int corner = face[read.mirrored && k > 0 ? size - k : k];
-                        cornerPoint.Add(PointOf(read, r, read.topology.cornerControlPoint[corner], pointOf, points, weld));
-                        cornerSource.Add((r, corner));
+                        int target = targets != null ? targets[f][k] : -1;
+                        cornerPoint.Add(PointOf(read, r, read.topology.cornerControlPoint[face[k]], target, pointOf, points, weld));
+                        cornerSource.Add((r, face[k]));
                     }
                 }
             }
             return new Layout(sizes, cornerPoint, cornerSource, polygonSource, points);
         }
 
-        // The new mesh's point for a piece's control point, added at its first use (or, for a
-        // welding piece, an earlier piece's point at its place).
-        static int PointOf(Read read, int piece, int sourcePoint, Dictionary<(int piece, int point), int> pointOf, List<double[]> points, Welding weld)
+        // Where a piece's control point lies in the new mesh's space (x, y, z, w).
+        static double[] Placed(Read read, int sourcePoint)
         {
-            if (pointOf.TryGetValue((piece, sourcePoint), out int point)) return point;
             var v = read.piece.mesh.GetControlPointAt(sourcePoint);
             var xyzw = new[] { v.X, v.Y, v.Z, v.W };
             read.place?.Point(xyzw);
-            point = read.piece.weld && weld != null ? weld.Find(xyzw, points, piece) : -1;
+            return xyzw;
+        }
+
+        // The new mesh's point for a corner on a piece's control point: the earlier piece's point
+        // the welding planned for it (target), or the control point's own, added at its first use.
+        static int PointOf(Read read, int piece, int sourcePoint, int target, Dictionary<(int piece, int point, int target), int> pointOf,
+            List<double[]> points, Welding weld)
+        {
+            if (pointOf.TryGetValue((piece, sourcePoint, target), out int point)) return point;
             // Two points of a welding piece never become one: a thin face keeps its corners apart.
-            if (point >= 0 && !weld.Claim(piece, point)) point = -1;
-            if (point < 0)
+            if (target >= 0 && weld.Claim(piece, target, sourcePoint)) point = target;
+            else if (!pointOf.TryGetValue((piece, sourcePoint, -1), out point))
             {
+                var xyzw = Placed(read, sourcePoint);
                 point = points.Count;
                 points.Add(xyzw);
                 weld?.Hold(xyzw, point, piece);
+                pointOf[(piece, sourcePoint, -1)] = point;
             }
-            pointOf[(piece, sourcePoint)] = point;
+            pointOf[(piece, sourcePoint, target)] = point;
             return point;
         }
 
-        // The points laid out so far in cells of the reach a millionth of the pieces' extent: a
-        // welding piece's point finds an earlier piece's point within reach.
+        // Which earlier point each corner of a welding piece becomes. Where the file has one point
+        // at a place, the corner takes that point. Where it keeps several points apart at one
+        // place (a seam, a split edge, a second surface lying on the first), the distance cannot
+        // tell them apart: a corner takes one of them only when its face runs along an edge that
+        // the change opened, an edge of a kept polygon that a polygon left out also had, the hole
+        // the face fills. A face along the file's own open border (where the split is) or across
+        // another surface's inner edges takes nothing from it. The faces of the piece pass a choice
+        // on to each other across their shared edges, never along an edge whose both ends lie at
+        // such places. A corner with no choice, or two, keeps its own point.
         sealed class Welding
         {
             readonly double reach;
             readonly Dictionary<(long, long, long), List<(int point, int piece)>> cells = new Dictionary<(long, long, long), List<(int point, int piece)>>();
+            // The file's control points (used by a polygon) of every piece, at their places.
+            readonly Dictionary<(long, long, long), List<(double[] at, int piece, int point)>> fileCells
+                = new Dictionary<(long, long, long), List<(double[] at, int piece, int point)>>();
+            // Per piece, the edges (source control points) of the polygons it leaves out.
+            readonly HashSet<(int, int)>[] leftOut;
+            // Edges of the points laid out so far that a left-out polygon also had: opened by the change.
+            HashSet<(int, int)> opened = new HashSet<(int, int)>();
+            readonly Dictionary<(int piece, int point), int> claimed = new Dictionary<(int piece, int point), int>();
 
             internal Welding(List<Read> reads)
             {
@@ -298,33 +333,204 @@ namespace SashaRX.UnityMeshLab
                         extent = Math.Max(extent, Math.Max(Math.Abs(v.X), Math.Max(Math.Abs(v.Y), Math.Abs(v.Z))));
                     }
                 reach = Math.Max(extent * 1e-6, 1e-9);
+
+                leftOut = new HashSet<(int, int)>[reads.Count];
+                for (int r = 0; r < reads.Count; r++)
+                {
+                    var read = reads[r];
+                    var cornerPoint = read.topology.cornerControlPoint;
+                    foreach (int point in cornerPoint.Distinct())
+                    {
+                        var at = Placed(read, point);
+                        var cell = Cell(at);
+                        if (!fileCells.TryGetValue(cell, out var list)) fileCells[cell] = list = new List<(double[], int, int)>();
+                        list.Add((at, r, point));
+                    }
+                    leftOut[r] = new HashSet<(int, int)>();
+                    var taken = new HashSet<int>(read.polygons);
+                    for (int p = 0; p < read.topology.polygonSizes.Length; p++)
+                    {
+                        if (taken.Contains(p)) continue;
+                        int start = read.polygonStart[p], size = read.topology.polygonSizes[p];
+                        for (int k = 0; k < size; k++)
+                            leftOut[r].Add(Edge(cornerPoint[start + k], cornerPoint[start + (k + 1) % size]));
+                    }
+                }
             }
+
+            static (int, int) Edge(int a, int b) => a < b ? (a, b) : (b, a);
 
             (long, long, long) Cell(double[] p) => ((long)Math.Floor(p[0] / reach), (long)Math.Floor(p[1] / reach), (long)Math.Floor(p[2] / reach));
 
-            readonly HashSet<(int piece, int point)> claimed = new HashSet<(int piece, int point)>();
-
             // Whether piece may take the earlier point: false when another of its own points took it already.
-            internal bool Claim(int piece, int point) => claimed.Add((piece, point));
+            internal bool Claim(int piece, int point, int sourcePoint)
+            {
+                if (claimed.TryGetValue((piece, point), out int owner)) return owner == sourcePoint;
+                claimed[(piece, point)] = sourcePoint;
+                return true;
+            }
 
             internal void Hold(double[] p, int point, int piece)
             {
                 var cell = Cell(p);
                 if (!cells.TryGetValue(cell, out var list)) cells[cell] = list = new List<(int, int)>();
                 list.Add((point, piece));
+                held[point] = p;
             }
 
-            // An earlier piece's point within reach of p, or -1.
-            internal int Find(double[] p, List<double[]> points, int piece)
+            // The edges of the polygons laid out so far that the change opened.
+            internal void Seal(List<Read> reads, List<int> sizes, List<int> cornerPoint, List<(int piece, int corner)> cornerSource)
             {
+                opened = new HashSet<(int, int)>();
+                for (int p = 0, start = 0; p < sizes.Count; start += sizes[p], p++)
+                {
+                    int piece = cornerSource[start].piece;
+                    var sourcePoint = reads[piece].topology.cornerControlPoint;
+                    for (int k = 0; k < sizes[p]; k++)
+                    {
+                        int a = start + k, b = start + (k + 1) % sizes[p];
+                        if (leftOut[piece].Contains(Edge(sourcePoint[cornerSource[a].corner], sourcePoint[cornerSource[b].corner])))
+                            opened.Add(Edge(cornerPoint[a], cornerPoint[b]));
+                    }
+                }
+            }
+
+            // Each corner's earlier point, or -1, for the faces (control points in winding order) of a welding piece.
+            internal List<int[]> Plan(Read read, int piece, List<int[]> faces)
+            {
+                var near = new Dictionary<int, List<int>>();
+                var split = new Dictionary<int, bool>();
+                foreach (int s in faces.SelectMany(f => f).Distinct())
+                {
+                    var at = Placed(read, s);
+                    near[s] = Near(at, piece);
+                    split[s] = FilePoints(at, piece) > 1 || near[s].Count > 1;
+                }
+
+                var targets = faces.Select(f => Enumerable.Repeat(-1, f.Length).ToArray()).ToList();
+                var open = new List<(int face, int k)>();
+                var conflicts = new Dictionary<(int face, int k), HashSet<int>>();
+                for (int f = 0; f < faces.Count; f++)
+                    for (int k = 0; k < faces[f].Length; k++)
+                    {
+                        targets[f][k] = Choose(faces[f], k, near, split, out var along);
+                        if (along == null) continue;
+                        open.Add((f, k));
+                        if (along.Count > 1) conflicts[(f, k)] = along;
+                    }
+                PassOn(faces, targets, open, conflicts, split);
+                return targets;
+            }
+
+            // A corner's earlier point: the one point at a place the file does not split, else the
+            // one candidate joined along an opened edge to a candidate of the corner before or
+            // after it. Undecided (-1, with the candidates it was joined to in along: none, or
+            // several in conflict) when the place is split and that is not one point.
+            int Choose(int[] face, int k, Dictionary<int, List<int>> near, Dictionary<int, bool> split, out HashSet<int> along)
+            {
+                along = null;
+                var candidates = near[face[k]];
+                if (candidates.Count == 0) return -1;
+                if (!split[face[k]]) return candidates[0];
+                var joined = new HashSet<int>();
+                foreach (int other in Beside(face, k))
+                    joined.UnionWith(candidates.Where(a => near[other].Exists(b => b != a && opened.Contains(Edge(a, b)))));
+                if (joined.Count == 1) return joined.First();
+                along = joined;
+                return -1;
+            }
+
+            // The control points of the corners before and after corner k.
+            static int[] Beside(int[] face, int k) => new[] { face[(k + face.Length - 1) % face.Length], face[(k + 1) % face.Length] };
+
+            // A corner left open takes the choice the piece's other faces made at its point when
+            // they agree on one: the corners at one point joined across the piece's shared edges
+            // whose other end is not at such a place form a group, and the group's open corners
+            // take its one choice. A corner joined to two points counts both. A group with two
+            // choices, or none, leaves them all open, so the outcome does not hang on the order
+            // of the faces and no conflict is lost.
+            static void PassOn(List<int[]> faces, List<int[]> targets, List<(int face, int k)> open,
+                Dictionary<(int face, int k), HashSet<int>> conflicts, Dictionary<int, bool> split)
+            {
+                if (open.Count == 0) return;
+                var byEdge = FacesByEdge(faces);
+                var first = new int[faces.Count + 1];
+                for (int f = 0; f < faces.Count; f++) first[f + 1] = first[f] + faces[f].Length;
+                var groups = Groups(faces, first, byEdge, split);
+                var choices = new Dictionary<int, HashSet<int>>();
+                void Offer(int f, int k, IEnumerable<int> points)
+                {
+                    int group = groups.Find(first[f] + k);
+                    if (!choices.TryGetValue(group, out var set)) choices[group] = set = new HashSet<int>();
+                    set.UnionWith(points);
+                }
+                for (int f = 0; f < faces.Count; f++)
+                    for (int k = 0; k < faces[f].Length; k++)
+                        if (targets[f][k] >= 0 && split[faces[f][k]]) Offer(f, k, new[] { targets[f][k] });
+                foreach (var conflict in conflicts) Offer(conflict.Key.face, conflict.Key.k, conflict.Value);
+                foreach (var (f, k) in open)
+                    if (choices.TryGetValue(groups.Find(first[f] + k), out var set) && set.Count == 1)
+                        targets[f][k] = set.First();
+            }
+
+            // The corners (numbered from first[face]) at one split point joined across a shared
+            // edge whose other end is not split.
+            static DisjointSet Groups(List<int[]> faces, int[] first, Dictionary<(int, int), List<int>> byEdge, Dictionary<int, bool> split)
+            {
+                var groups = new DisjointSet(first[faces.Count]);
+                for (int f = 0; f < faces.Count; f++)
+                    for (int k = 0; k < faces[f].Length; k++)
+                    {
+                        int s = faces[f][k];
+                        if (!split[s]) continue;
+                        foreach (int other in Beside(faces[f], k).Where(o => !split[o]))
+                            foreach (int g in byEdge[Edge(s, other)].Where(g => g != f))
+                                groups.Union(first[f] + k, first[g] + Array.IndexOf(faces[g], s));
+                    }
+                return groups;
+            }
+
+            // The faces on each edge of the piece.
+            static Dictionary<(int, int), List<int>> FacesByEdge(List<int[]> faces)
+            {
+                var byEdge = new Dictionary<(int, int), List<int>>();
+                for (int f = 0; f < faces.Count; f++)
+                    for (int k = 0; k < faces[f].Length; k++)
+                    {
+                        var edge = Edge(faces[f][k], faces[f][(k + 1) % faces[f].Length]);
+                        if (!byEdge.TryGetValue(edge, out var list)) byEdge[edge] = list = new List<int>();
+                        list.Add(f);
+                    }
+                return byEdge;
+            }
+
+            // The earlier pieces' points within reach of p.
+            List<int> Near(double[] p, int piece)
+            {
+                var result = new List<int>();
                 foreach (var cell in Around(Cell(p)))
                 {
                     if (!cells.TryGetValue(cell, out var list)) continue;
                     foreach (var (point, owner) in list)
-                        if (owner < piece && Near(points[point], p)) return point;
+                        if (owner < piece && Within(p, Point(point)) && !result.Contains(point)) result.Add(point);
                 }
-                return -1;
+                result.Sort();
+                return result;
             }
+
+            // How many control points the earlier pieces' files have within reach of p, used or left out.
+            int FilePoints(double[] p, int piece)
+            {
+                int count = 0;
+                foreach (var cell in Around(Cell(p)))
+                    if (fileCells.TryGetValue(cell, out var list))
+                        foreach (var (at, owner, _) in list)
+                            if (owner < piece && Within(p, at)) count++;
+                return count;
+            }
+
+            readonly Dictionary<int, double[]> held = new Dictionary<int, double[]>();
+            double[] Point(int point) => held[point];
 
             static IEnumerable<(long, long, long)> Around((long x, long y, long z) c)
             {
@@ -334,7 +540,7 @@ namespace SashaRX.UnityMeshLab
                             yield return (c.x + dx, c.y + dy, c.z + dz);
             }
 
-            bool Near(double[] a, double[] b)
+            bool Within(double[] a, double[] b)
             {
                 double ex = a[0] - b[0], ey = a[1] - b[1], ez = a[2] - b[2];
                 return ex * ex + ey * ey + ez * ez <= reach * reach;
