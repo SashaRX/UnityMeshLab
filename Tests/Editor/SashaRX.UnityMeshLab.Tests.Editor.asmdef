@@ -3,6 +3,9 @@
   "rootNamespace": "SashaRX.UnityMeshLab.Tests",
   "references": [
     "SashaRX.UnityMeshLab.Editor",
+    "SashaRX.UnityMeshLab.Core",
+    "SashaRX.UnityMeshLab.Probes",
+    "SashaRX.UnityMeshLab.Visibility",
     "SashaRX.UnityMeshLab.Tests.Fixtures",
     "Autodesk.Fbx",
     "UnityEngine.TestRunner",

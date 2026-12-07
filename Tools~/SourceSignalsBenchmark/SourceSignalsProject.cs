@@ -22,7 +22,7 @@ public static class SourceSignalsProject {
    using(var r=new BinaryReader(File.OpenRead(Path.Combine(root,"source-aligned.bin")))){int nv=r.ReadInt32(),ni=r.ReadInt32();p=new Vector3[nv];n=new Vector3[nv];ix=new int[ni];for(int i=0;i<nv;i++)p[i]=ReadV(r);for(int i=0;i<nv;i++)n[i]=ReadV(r);for(int i=0;i<ni;i++)ix[i]=r.ReadInt32();}
    float[,] fields;int fieldCount;
    using(var r=new BinaryReader(File.OpenRead(Path.Combine(root,"source-features.bin")))){int nv=r.ReadInt32();fieldCount=r.ReadInt32();fields=new float[nv,fieldCount];for(int i=0;i<nv;i++)for(int k=0;k<fieldCount;k++)fields[i,k]=r.ReadSingle();}
-   var bvh=new TriangleBvh(p,ix);var geometry=A.GetType("SashaRX.UnityMeshLab.MeshGeometry");
+   var bvh=new TriangleBvh(p,ix);var geometry=typeof(TriangleBvh).Assembly.GetType("SashaRX.UnityMeshLab.MeshGeometry");
    var faceN=(Vector3[])geometry.GetMethod("FaceNormals",F).Invoke(null,new object[]{p,ix});
    int winding=(int)A.GetType("SashaRX.UnityMeshLab.RemeshBaker").GetMethod("ProbeWinding",F).Invoke(null,new object[]{bvh,p,faceN,null});
    if(winding<0)for(int i=0;i<faceN.Length;i++)faceN[i]=-faceN[i];

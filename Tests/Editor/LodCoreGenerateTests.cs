@@ -1,8 +1,10 @@
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -127,7 +129,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var tool = new LodGenerationTool();
             tool.OnActivate(context, null);
             var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
-            typeof(LodGenerationTool).GetMethod("ExecGenerateLods", flags).Invoke(tool, new object[] { 1 });
+            Assert.That(RunToEnd(tool.GenerateJob(1)), Is.EqualTo(UiJobOutcome.Done));
             foreach (var go in context.GeneratedLodObjects) owned.Add(go.GetComponent<MeshFilter>().sharedMesh);
 
             Assert.That(typeof(LodGenerationTool).GetField("lastGenerationError", flags).GetValue(tool), Is.Null);
@@ -150,6 +152,67 @@ namespace SashaRX.UnityMeshLab.Tests
             var result = LodPipelineOps.Generate(context, 1, options);
             Assert.That(result.ok, Is.False);
             Assert.That(result.error, Does.Contain("core"));
+        }
+
+        /// <summary>Runs a job here, frame by frame, to its end (no editor update pumps it in a test).</summary>
+        internal static UiJobOutcome RunToEnd(UiJob job, System.Func<bool> cancelWhen = null)
+        {
+            var outcome = (UiJobOutcome)(-1);
+            job.Then((ended, error) => outcome = ended);
+            Assert.That(job.Start(pump: false), Is.True, UiJob.BusyReason);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (job.IsRunning)
+            {
+                if (cancelWhen?.Invoke() == true) job.Cancel();
+                job.Advance();
+                System.Threading.Thread.Sleep(1);
+                Assert.That(clock.Elapsed.TotalSeconds, Is.LessThan(120), "the job ends");
+            }
+            return outcome;
+        }
+
+        [Test]
+        public void ACancelledJobLeavesTheGroupAsItWasAndNoMesh()
+        {
+            var context = CreateBarrier();
+            var before = context.LodGroup.GetLODs();
+            var meshesBefore = Resources.FindObjectsOfTypeAll<Mesh>().Length;
+            LodPipelineOps.Result result = null;
+            var job = LodPipelineOps.Job(context, 1, CoreOptions(2), true, (outcome, made, error) => result = made, out string reason);
+            Assert.That(job, Is.Not.Null, reason);
+            // Cancelled while the levels are made on the worker: nothing is written.
+            var outcomeSeen = RunToEnd(job, () => UvProgress.Current.phase == "Reducing");
+            Assert.That(outcomeSeen, Is.EqualTo(UiJobOutcome.Cancelled));
+            Assert.That(result, Is.Null);
+            Assert.That(context.GeneratedLodObjects, Is.Empty);
+            Assert.That(context.GeneratedLodMeshes, Is.Empty);
+            Assert.That(context.LodGroup.GetLODs(), Has.Length.EqualTo(before.Length));
+            Assert.That(root.transform.childCount, Is.EqualTo(1));
+            Assert.That(Resources.FindObjectsOfTypeAll<Mesh>().Length, Is.EqualTo(meshesBefore), "no mesh made before the last stage");
+        }
+
+        [Test]
+        public void AJobRefusesAGroupThatChangedWhileItsLevelsWereMade()
+        {
+            var context = CreateBarrier();
+            var job = LodPipelineOps.Job(context, 1, CoreOptions(2), true, null, out string reason);
+            Assert.That(job, Is.Not.Null, reason);
+            var lods = context.LodGroup.GetLODs();
+            bool changed = false;
+            // A failed job reports its error in the log.
+            LogAssert.Expect(LogType.Error, new Regex("The LODGroup changed while its levels were made"));
+            var outcome = RunToEnd(job, () =>
+            {
+                if (changed || UvProgress.Current.phase != "Reducing") return false;
+                // Another transition height: the levels' errors were set for the old one.
+                lods[0].screenRelativeTransitionHeight = .2f;
+                context.LodGroup.SetLODs(lods);
+                changed = true;
+                return false;
+            });
+            Assert.That(outcome, Is.EqualTo(UiJobOutcome.Failed));
+            Assert.That(context.GeneratedLodObjects, Is.Empty);
+            Assert.That(root.transform.childCount, Is.EqualTo(1));
         }
 
         internal static Mesh ToMesh(LodSurface surface)

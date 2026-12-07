@@ -73,7 +73,7 @@ public static class UvCapturedInputReplay
             Directory.CreateDirectory(output);
             var input = ReadInput(source, out var settings);
             File.WriteAllText(Path.Combine(output, tag + "-settings.json"), JsonUtility.ToJson(settings, true));
-            Assembly.GetType("SashaRX.UnityMeshLab.UvtLog").GetField("_cachedLevel", Flags).SetValue(null, UvtLog.Level.Info);
+            typeof(UvtLog).GetField("_cachedLevel", Flags).SetValue(null, UvtLog.Level.Info);
             _ = UvtLog.EnabledCategories;
             await Task.Run(() =>
             {

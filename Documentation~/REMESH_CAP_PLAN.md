@@ -47,7 +47,7 @@ separate outputs. A fitted plane is evidence, not an accepted face.
 | `branch.py::reconnect` | Bounded two-fan Cap-only reconnection with exact changed-patch checks. | A specialized candidate operation; it is not boundary extraction or an arbitrary source repair. |
 | `intersections.py`, `analyze.py::scan` | AABB broad phase and exact triangle classification, including improper adjacent overlaps. | Reuse offline narrow-phase acceptance and distinction between existing and introduced defects. |
 | `Editor/Geometry/RemeshTopology.cs` | Managed geometric topology inspection and strict native-output guards. | Keep guards. Offline exact-zero area and managed area policy must be compared explicitly, rather than assumed equivalent for slivers. |
-| `Editor/TriangleBvh.cs` | Ray and nearest-point queries, including normal/facing filtering. | Current public API does not expose triangle-AABB candidate enumeration or an exact triangle-triangle classifier. Cap intersection certification cannot be replaced by raycasts. |
+| `Editor/Core/TriangleBvh.cs` | Ray and nearest-point queries, including normal/facing filtering. | Current public API does not expose triangle-AABB candidate enumeration or an exact triangle-triangle classifier. Cap intersection certification cannot be replaced by raycasts. |
 | `Editor/RemeshPipeline.cs` | Four stages; captured `node.source` feeds voxelization, Trim, surface fitting and baking. | Add preparation inside Remesh initially, with distinct geometric support and original bake references. No new public stage/asmdef is needed for the prototype. |
 
 No native ABI change is required to experiment on position/index arrays before

@@ -1,7 +1,7 @@
 {
   "name": "SashaRX.UnityMeshLab.Burst.Editor",
   "rootNamespace": "SashaRX.UnityMeshLab",
-  "references": ["SashaRX.UnityMeshLab.Editor", "Unity.Burst", "Unity.Collections"],
+  "references": ["SashaRX.UnityMeshLab.Editor", "SashaRX.UnityMeshLab.Core", "SashaRX.UnityMeshLab.Probes", "SashaRX.UnityMeshLab.Visibility", "Unity.Burst", "Unity.Collections"],
   "includePlatforms": ["Editor"],
   "excludePlatforms": [],
   "allowUnsafeCode": true,

@@ -67,6 +67,14 @@ namespace SashaRX.UnityMeshLab
         internal const float CheckNameWidth = 118f;
         /// <summary>The side of a colour square in a key to the Scene view's colours (UiStatus.Swatch).</summary>
         internal const float SwatchSize = 12f;
+        /// <summary>A source image's thumbnail in a slot: also what a file is dropped on.</summary>
+        internal const float ThumbnailSize = 48f;
+        /// <summary>The least side of a preview of what a tab would write.</summary>
+        internal const float PreviewSize = 160f;
+        /// <summary>A slot a file is dropped on, empty: darker than the panel, so it is seen before a drag.</summary>
+        internal static Color DropZone => new Color(0f, 0f, 0f, .28f);
+        /// <summary>A slot while a file is dragged over it.</summary>
+        internal static Color DropZoneHover => new Color(PrimaryColor.r, PrimaryColor.g, PrimaryColor.b, .45f);
         // A list in a pane that stands under the settings in one scrolling column has no window height to fill.
         internal const float StackedListHeight = 320f;
         // The least height of either of two panes one above the other (UiSplit.Stack).

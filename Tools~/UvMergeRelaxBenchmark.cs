@@ -121,7 +121,7 @@ public static class UvMergeRelaxBenchmark
                 benchmark.GetMethod("Cylinder", Flags).Invoke(null, null), benchmark.GetMethod("Torus", Flags).Invoke(null, null), benchmark.GetMethod("Cube", Flags).Invoke(null, null) };
             string filter = Environment.GetEnvironmentVariable("MESHLAB_XATLAS_CASES");
             if (!string.IsNullOrEmpty(filter)) fixtures = Array.FindAll(fixtures, f => Array.IndexOf(filter.Split(','), (string)Get(f, "name")) >= 0);
-            var level = Assembly.GetType("SashaRX.UnityMeshLab.UvtLog").GetField("_cachedLevel", Flags);
+            var level = typeof(UvtLog).GetField("_cachedLevel", Flags);
             level.SetValue(null, Enum.ToObject(level.FieldType.GetGenericArguments()[0], 0));
             string solver = Environment.GetEnvironmentVariable("MESHLAB_UV_RELAX_SOLVER") == "arap" ? "arap" : "conformal";
             string stage = Environment.GetEnvironmentVariable("MESHLAB_UV_RELAX_STAGE") ?? "merged";
@@ -153,7 +153,7 @@ public static class UvMergeRelaxBenchmark
                     chartNormalSeam = 251, chartIterations = 16, packBruteForce = true, packBlockAlign = true }
             };
             // Cache logger settings on the main thread; never write EditorPrefs.
-            Assembly.GetType("SashaRX.UnityMeshLab.UvtLog").GetField("_cachedLevel", Flags).SetValue(null, UvtLog.Level.Info);
+            typeof(UvtLog).GetField("_cachedLevel", Flags).SetValue(null, UvtLog.Level.Info);
             _ = UvtLog.EnabledCategories;
             string directory = Path.Combine(root, "merge-relax-production-" + resolution); Directory.CreateDirectory(directory);
             await Task.Run(() => {
