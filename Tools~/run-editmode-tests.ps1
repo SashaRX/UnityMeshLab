@@ -27,8 +27,9 @@ param(
     [string]$WorkRoot = $(if (Test-Path -LiteralPath 'D:/Temp') { 'D:/Temp/UnityMeshLab-EditMode' } else { Join-Path ([IO.Path]::GetTempPath()) 'UnityMeshLab-EditMode' })
 )
 $ErrorActionPreference = 'Stop'
-$Root = (Resolve-Path -LiteralPath $Root).Path
-$TemplateProject = (Resolve-Path -LiteralPath $TemplateProject).Path
+# ProviderPath: a UNC path (the WSL checkout) stays a plain path, never "Microsoft.PowerShell.Core\FileSystem::\\...".
+$Root = (Resolve-Path -LiteralPath $Root).ProviderPath
+$TemplateProject = (Resolve-Path -LiteralPath $TemplateProject).ProviderPath
 if (!(Test-Path -LiteralPath $UnityPath -PathType Leaf)) { throw "Unity executable missing: $UnityPath" }
 # Output is cleared and written: never inside (or around) the template or the source, which stay untouched.
 function Test-Overlap([string]$a, [string]$b) {

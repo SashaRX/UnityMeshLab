@@ -15,7 +15,8 @@ pwsh -NoProfile -File Tools~/run-editmode-tests.test.ps1
 #>
 param([string]$Runner = (Join-Path $PSScriptRoot 'run-editmode-tests.ps1'))
 $ErrorActionPreference = 'Stop'
-$Runner = (Resolve-Path -LiteralPath $Runner).Path
+# ProviderPath: from the WSL checkout this is a UNC path, which pwsh -File refuses in its provider-qualified form.
+$Runner = (Resolve-Path -LiteralPath $Runner).ProviderPath
 $pwsh = (Get-Process -Id $PID).Path
 $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('run-editmode-tests.test-' + [Guid]::NewGuid().ToString('N'))
 $source = Join-Path $sandbox 'source'
