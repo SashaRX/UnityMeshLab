@@ -3127,9 +3127,8 @@ public:
 			Worker &worker = m_workers[i];
 			XA_DEBUG_ASSERT(worker.thread);
 			{
-				// Mesh Lab: set the flag under the worker's mutex. Without it a worker that has
-				// just found the flag clear and is about to sleep misses this notify, sleeps on,
-				// and the join below never returns (see MESHLAB_PATCHES.md).
+				// Under the worker's mutex: set between its check and its wait, the wake would be lost and join
+				// would hang. No task runs now, so the worker holds the mutex only on its way back to waiting.
 				std::lock_guard<std::mutex> lock(worker.mutex);
 				worker.wakeup = true;
 			}
