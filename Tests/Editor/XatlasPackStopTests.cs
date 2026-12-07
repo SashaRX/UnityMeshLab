@@ -74,6 +74,24 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        [UnityTest]
+        public IEnumerator CancelWhileThePackEndsDropsItsResult()
+        {
+            using var stop = new ManualResetEventSlim();
+            using var ended = new ManualResetEventSlim();
+            using (XatlasNative.UseForTests(Stoppable(stop)))
+            {
+                UvProgress.Begin("Cancel while the pack ends", cancelable: true);
+                var pack = XatlasRepack.RunNativePackAsync(1, 64, ended.Set);
+                // The pack ends before the editor looks at it again, and Cancel comes in between.
+                Assert.IsTrue(ended.Wait(TimeSpan.FromSeconds(10)));
+                UvProgress.RequestCancel();
+                yield return Until(() => pack.IsCompleted, 10);
+                Assert.IsTrue(pack.IsCompleted);
+                Assert.IsFalse(pack.Result, "a pack cancelled before its result was taken has none");
+            }
+        }
+
         [Test]
         public void CancelBeforeThePackStartsNoNativeWork()
         {

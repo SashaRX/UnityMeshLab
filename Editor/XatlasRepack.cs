@@ -1220,11 +1220,11 @@ namespace SashaRX.UnityMeshLab
 
         // No pack the cost budgets let through takes this long: one that does is stuck, as one
         // with a chart far longer than its atlas once was, and is stopped like a cancelled one.
-        internal static double PackTimeLimitSeconds = 180;
+        internal static double PackTimeLimitSeconds { get; set; } = 180;
         // A stopped pack ends within one chart, row or face. One that has not ended this long
         // after the request (a library without the stop, or work the stop does not reach) is left
         // to finish on its own thread, so that Cancel frees the editor in any case.
-        internal static double StopGraceSeconds = 5;
+        internal static double StopGraceSeconds { get; set; } = 5;
 
         // The native pack the editor stopped waiting for. It still uses the atlas: the session it
         // holds ends when it does (EndNativeSession).
@@ -1245,6 +1245,8 @@ namespace SashaRX.UnityMeshLab
             }
             EndNativeSessionNow();
         }
+
+        static void Abandon(Task pack) => s_abandonedPack = pack;
 
         static void EndNativeSessionNow()
         {
@@ -1274,9 +1276,10 @@ namespace SashaRX.UnityMeshLab
             internal bool Tick()
             {
                 UvProgress.Report(-1f, detail);
+                // Read before completion: a Cancel that came while the pack ended drops its result.
+                cancelled |= UvProgress.CancelRequested;
                 if (pack.IsCompleted) return true;
                 double now = clock.Elapsed.TotalSeconds;
-                cancelled |= UvProgress.CancelRequested;
                 timedOut |= !cancelled && now > PackTimeLimitSeconds;
                 if (!cancelled && !timedOut) return false;
                 if (!stopRequested)
@@ -1291,11 +1294,12 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Whether the pack completed with output; logs why not.</summary>
             internal bool Finish()
             {
-                string reason = cancelled ? "cancelled by user"
-                    : timedOut ? $"stopped after the {PackTimeLimitSeconds:F0} s limit" : null;
+                string reason = null;
+                if (timedOut) reason = $"stopped after the {PackTimeLimitSeconds:F0} s limit";
+                if (cancelled) reason = "cancelled by user";
                 if (!pack.IsCompleted)
                 {
-                    s_abandonedPack = pack;
+                    Abandon(pack);
                     UvtLog.Warn(UvtLog.Category.Repack, $"[xatlas] Pack {reason}; it did not stop within {StopGraceSeconds:F0} s" +
                         (stopUnavailable ? " (the loaded native library cannot stop a pack: restart the editor after updating Mesh Lab)" : "") +
                         ", so it is left to finish on its own and its result discarded. Repacks wait for it until then.");
