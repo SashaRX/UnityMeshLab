@@ -22,6 +22,15 @@ namespace SashaRX.UnityMeshLab
         internal static readonly Color Redundant = new Color(.6f, .6f, .6f, .8f);
         internal static readonly Color Gap = new Color(.2f, 1f, .3f);
 
+        /// <summary>A LightProbeGroup of the scene, by its place in the list: neighbours in the list are far apart in hue.</summary>
+        internal static Color Group(int index) => Color.HSVToRGB(index * .61803398875f % 1f, .65f, 1f);
+
+        /// <summary>A group that is off.</summary>
+        internal static readonly Color GroupOff = Color.gray;
+
+        /// <summary>What stands behind the thing looked at: the other groups while one is marked.</summary>
+        internal static Color Dimmed(Color color) => new Color(color.r, color.g, color.b, .25f);
+
         /// <summary>The ring round a dark baked probe, by how dark it is.</summary>
         internal static Color Dark(BakedProbeCheck.Darkness kind)
         {
