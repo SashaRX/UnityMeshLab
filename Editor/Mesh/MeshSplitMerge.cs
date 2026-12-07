@@ -225,7 +225,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (go == null) continue;
                     UvtLog.Info($"Merged: {go.name}");
-                    Undo.DestroyObjectImmediate(go);
+                    // A node with children or other components stays as their container.
+                    RemoveSource(go);
                 }
                 // The scene edits the merge absorbed go through Undo with it: the merged state keeps
                 // no copy of them, and the Undo of the merge brings them back onto their renderers.
@@ -459,7 +460,7 @@ namespace SashaRX.UnityMeshLab
             return merged;
         }
 
-        // The split source goes away with its mesh — unless the node carries children or
+        // The split source, or an object a merge took in, goes away with its mesh — unless the node carries children or
         // components beyond its mesh pair (a collider, a script), in which case the node
         // stays as their container and only its MeshFilter and MeshRenderer are removed.
         static void RemoveSource(GameObject source)
@@ -476,7 +477,7 @@ namespace SashaRX.UnityMeshLab
             var mf = source.GetComponent<MeshFilter>();
             if (mr != null) Undo.DestroyObjectImmediate(mr);
             if (mf != null) Undo.DestroyObjectImmediate(mf);
-            UvtLog.Info($"Split '{source.name}': the node stays as a container for its children / other components.");
+            UvtLog.Info($"'{source.name}': the node stays as a container for its children / other components.");
         }
 
         // The node that holds a split's parts in a model without a LODGroup: the source itself when it

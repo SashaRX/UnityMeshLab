@@ -81,6 +81,33 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(8, ctx.MeshEntries[0].meshFilter.sharedMesh.vertexCount);
         }
 
+        [Test]
+        public void MergeKeepsWhatHangsUnderAMergedAwayObject()
+        {
+            var root = Node("Shelf", mesh: false);
+            var board = Node("Board", root.transform);
+            var leg = Node("Leg", root.transform, x: 2f);
+            var knob = Node("Knob", leg.transform, x: 1f);
+            var other = new Material(shared) { name = "Brass" };
+            owned.Add(other);
+            knob.GetComponent<MeshRenderer>().sharedMaterial = other;
+            var ctx = new UvToolContext();
+            ctx.RefreshStandaloneHierarchy(root);
+            Assert.AreEqual(3, ctx.MeshEntries.Count);
+
+            var report = MeshSplitMerge.Scan(ctx);
+            Assert.AreEqual(1, report.merge.Count, "The board and the leg share a material; the knob does not.");
+            report.merge[0].entries.Sort((a, b) => a.renderer.name == "Board" ? -1 : b.renderer.name == "Board" ? 1 : 0);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "merge"));
+
+            Assert.IsTrue(knob, "The knob under the merged-away leg stays.");
+            Assert.IsTrue(leg, "The leg stays as the knob's container.");
+            Assert.IsNull(leg.GetComponent<MeshRenderer>(), "The leg no longer draws its mesh: the board has it.");
+            Assert.AreEqual(new Vector3(3, 0, 0), knob.transform.position, "The knob stays where it was.");
+            CollectionAssert.AreEquivalent(new[] { "Board", "Knob" }, ctx.MeshEntries.Select(e => e.renderer.name).ToArray());
+            Assert.IsTrue(board);
+        }
+
         // A quad of two submeshes, one triangle each, with two materials.
         GameObject TwoMaterials(string name, Transform parent = null)
         {
