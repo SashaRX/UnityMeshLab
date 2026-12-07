@@ -39,6 +39,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheAreasStepCountsTheAreasThatAreOn()
+        {
+            var areas = new List<ProbeArea>();
+            Assert.AreEqual("none: the whole scene", LightProbesTool.AreasSummary(areas));
+
+            areas.Add(new ProbeArea());
+            Assert.AreEqual("1 area", LightProbesTool.AreasSummary(areas));
+
+            areas.Add(new ProbeArea { enabled = false });
+            Assert.AreEqual("1 of 2 areas", LightProbesTool.AreasSummary(areas));
+
+            areas[0].enabled = false;
+            Assert.AreEqual("none of 2 on: the whole scene", LightProbesTool.AreasSummary(areas));
+        }
+
+        [Test]
         public void AreasAreKeptPerSceneAndReadBack()
         {
             var set = new ProbeAreaSet { scenePath = "Assets/Scenes/Level.unity" };

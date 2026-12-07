@@ -103,8 +103,7 @@ namespace SashaRX.UnityMeshLab
             switch (step)
             {
                 case Step.Areas:
-                    int areaCount = Areas().areas.Count(area => area.enabled);
-                    return areaCount > 0 ? MeshValidation.Plural(areaCount, "area", "areas") : "none: the whole scene";
+                    return AreasSummary(Areas().areas);
                 case Step.Calculate:
                     string rooms = $"{TickedRooms()} ticked";
                     return result != null && result.Outdoor == null ? $"{rooms}, result {result.Accepted.Count()}" : rooms;
@@ -118,6 +117,15 @@ namespace SashaRX.UnityMeshLab
                 default:
                     return groupInfos != null && groupsScene == SceneManager.GetActiveScene() ? MeshValidation.Plural(groupInfos.Count, "group", "groups") : "the scene's groups";
             }
+        }
+
+        // The areas a calculation reads: "3 areas", "3 of 4 areas" when some are off.
+        internal static string AreasSummary(List<ProbeArea> areas)
+        {
+            int on = areas.Count(area => area.enabled);
+            if (on == 0)
+                return areas.Count > 0 ? $"none of {areas.Count} on: the whole scene" : "none: the whole scene";
+            return on == areas.Count ? MeshValidation.Plural(on, "area", "areas") : $"{on} of {areas.Count} areas";
         }
 
         static string StepTitle(Step step)
