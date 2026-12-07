@@ -87,6 +87,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARemeshThatWouldCloseTheKeptOpeningsIsRefused()
+        {
+            Assert.AreEqual(10000, CollisionOpenRepair.Needed(1000, .3f), "Unclamped: what the kept openings need.");
+            Wall(false, out var positions, out var indices);
+            // A fin on the top front edge: that edge has three faces, so no flat cap closes the part.
+            var top = new[] { new Vector3(4, 3, 0), new Vector3(0, 3, 0), new Vector3(2, 4, 0) };
+            positions = positions.Concat(top).ToArray();
+            indices = indices.Concat(new[] { indices.Length, indices.Length + 1, indices.Length + 2 }).ToArray();
+            var repaired = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.Remesh, .001f);
+            Assert.AreEqual(CollisionOpenRepair.Outcome.Open, repaired.outcome, "Left to V-HACD rather than remeshed over its openings.");
+            StringAssert.StartsWith("remesh refused", repaired.reason);
+        }
+
+        [Test]
         public void CornersAHairApartAreOneVertexAndCornersApartAreNot()
         {
             var points = new[] { Vector3.zero, new Vector3(1e-7f, 0, 0), Vector3.one, new Vector3(1, 1, 1.01f) };

@@ -77,16 +77,33 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static int Resolution(float diagonal, float maxClosedGap)
         {
+            return Mathf.Clamp(Needed(diagonal, maxClosedGap), MinResolution, MaxResolution);
+        }
+
+        /// <summary>
+        /// Cells across the diagonal the kept openings need, unclamped; over
+        /// <see cref="MaxResolution"/> the remesh would close them, so it is refused.
+        /// </summary>
+        internal static int Needed(float diagonal, float maxClosedGap)
+        {
             if (!(maxClosedGap > 0) || !(diagonal > 0)) return 128;
-            return Mathf.Clamp(Mathf.CeilToInt(diagonal / (maxClosedGap / 3f)), MinResolution, MaxResolution);
+            double cells = Math.Ceiling(diagonal / (maxClosedGap / 3.0));
+            return cells > int.MaxValue ? int.MaxValue : (int)cells;
         }
 
         static void TryRemesh(Vector3[] welded, int[] faces, float maxClosedGap, ref Repaired result)
         {
             try
             {
+                float diagonal = CollisionSimplifier.Diagonal(welded);
+                int needed = Needed(diagonal, maxClosedGap);
+                if (needed > MaxResolution)
+                {
+                    result.reason = $"remesh refused: keeping openings of {maxClosedGap.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} needs {needed} cells across, over {MaxResolution}";
+                    return;
+                }
                 RemeshNative.CheckAvailable(() => { });
-                var settings = new RemeshSettings { voxelResolution = Resolution(CollisionSimplifier.Diagonal(welded), maxClosedGap) };
+                var settings = new RemeshSettings { voxelResolution = Resolution(diagonal, maxClosedGap) };
                 var voxels = RemeshNative.Voxelize(welded, faces, settings, CancellationToken.None);
                 var simple = RemeshNative.Simplify(voxels, settings, CancellationToken.None, out _);
                 CollisionCoacd.Weld(simple.positions, simple.indices, out var remeshed, out var remeshedFaces);
