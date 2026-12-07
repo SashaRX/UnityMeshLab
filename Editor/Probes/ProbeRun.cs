@@ -346,7 +346,7 @@ namespace SashaRX.UnityMeshLab
         // The seconds since Cancel was asked (0 before it), and whether the run waits for its worker part: one that has not
         // stopped long after a cancel is not waited for any more (Leave).
         public double SinceCancel => _sinceCancel.Elapsed.TotalSeconds;
-        public bool Waiting => !Finished && InFlight() != null;
+        public bool Waiting => !Finished && InFlight(out _);
 
         // The run is over without its worker part, which did not stop: cancelled. The worker still running is handed out with
         // the source of the token it reads, for whoever keeps them until it has ended (script reloads have to wait for it);
@@ -358,13 +358,14 @@ namespace SashaRX.UnityMeshLab
             if (_disposed)
                 return false;
             // The workers in flight, taken before the cancel lets them end: the task handed out is never null.
-            var running = Finished ? null : InFlight();
+            Task running = null;
+            bool inFlight = !Finished && InFlight(out running);
             _disposed = true;
             _cancel.Cancel();
             if (!Finished)
                 Cancelled = true;
             Finish();
-            if (running == null)
+            if (!inFlight)
             {
                 _cancel.Dispose();
                 return false;
@@ -985,19 +986,21 @@ namespace SashaRX.UnityMeshLab
         // and Drain see each until it has ended, whatever the run was doing when Cancel or a closed window came.
         private readonly List<Task> _started = new List<Task>();
 
-        // The worker parts not ended yet (null when none): _work and the registered ones, as one task. Their failures are
+        // Whether worker parts have not ended yet: _work and the registered ones, handed out as one task. Their failures are
         // read where each room's turn comes; the combined task's own is observed here.
-        private Task InFlight()
+        private bool InFlight(out Task inFlight)
         {
             var running = _started.Where(task => !task.IsCompleted).ToList();
             if (_work != null && !_work.IsCompleted && !running.Contains(_work))
                 running.Add(_work);
             if (running.Count == 0)
-                return null;
-            if (running.Count == 1)
-                return running[0];
-            return Task.WhenAll(running).ContinueWith(all => _ = all.Exception, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
+                inFlight = Task.CompletedTask;
+            else if (running.Count == 1)
+                inFlight = running[0];
+            else
+                inFlight = Task.WhenAll(running).ContinueWith(all => _ = all.Exception, CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return running.Count > 0;
         }
 
         // Off: each room is read when its turn comes, nothing ahead (tests compare the two; the answers are the same).
@@ -1016,7 +1019,7 @@ namespace SashaRX.UnityMeshLab
         // run ends once every one has, as it did when only the room in hand had a worker.
         private IEnumerable<string> Drain()
         {
-            while (InFlight() != null)
+            while (InFlight(out _))
                 yield return null;
             _started.Clear();
         }
