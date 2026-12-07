@@ -362,6 +362,31 @@ namespace SashaRX.UnityMeshLab
             Updates(Tick, true);
         }
 
+        // Rooms given by their boxes, not by the scene's objects (the rooms found in the geometry), all of them.
+        void StartBoxRoomsRun(Dictionary<string, Bounds> boxes)
+        {
+            if (!IsActive || run != null || boxes.Count == 0)
+                return;
+            string blocked = ProbeRun.Blocked();
+            if (blocked != null)
+            {
+                SetStatus(blocked, true);
+                return;
+            }
+            RefreshBeforeRun();
+            var scene = SceneManager.GetActiveScene();
+            var names = boxes.Keys.ToList();
+            SetResult(null);
+            SetStatus("", false);
+            runScene = scene;
+            sceneChanged = false;
+            runSettings = state.RunSettings();
+            runRoomBoxes = names.Select(name => (name, boxes[name])).ToList();
+            runIsOutdoor = false;
+            run = new ProbeRun(scene, Rules, runSettings, names, Lightmapping.Tetrahedralize, boxes);
+            Updates(Tick, true);
+        }
+
         // The open space of the scene: the selected objects' colliders make the region, or every collider outside the rooms.
         void StartOutdoorRun() => StartOutdoorRun(-1);
 

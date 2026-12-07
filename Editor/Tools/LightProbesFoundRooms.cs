@@ -14,6 +14,8 @@ namespace SashaRX.UnityMeshLab
         const string FoundRoomsHelp = "Rooms read from the geometry alone, with no zone prefix and no areas: the places with a ceiling, walls on most "
             + "sides and little sky, joined where the player steps and split at doorways. Only the open space's places are looked at: rooms the "
             + "scene already names are left to their own calculation";
+        const string CalculateFoundHelp = "Calculate the rooms found here as the Rooms step calculates the scene's rooms: each room is its box, and the "
+            + "geometry under no room inside a box is the room's. The result replaces the open space's; take it into the draft as a room's.";
         // Rooms listed under the result; the rest are counted.
         const int FoundRoomsListed = 12;
 
@@ -31,6 +33,9 @@ namespace SashaRX.UnityMeshLab
             {
                 if (UiActions.Button(rooms == null ? "Find Rooms" : "Find Again", FoundRoomsHelp, UiRole.Check, JobBlockedBy, GUILayout.ExpandWidth(false)))
                     Later(FindRooms);
+                if (rooms != null && rooms.Count > 0
+                    && UiActions.Button("Calculate These Rooms", CalculateFoundHelp, UiRole.Neutral, JobBlockedBy, GUILayout.ExpandWidth(false)))
+                    Later(StartFoundRoomsRun);
                 GUILayout.FlexibleSpace();
                 if (rooms != null && UiActions.Chip(ref showFoundRooms, "Show", "Draw the rooms' boxes in the Scene view"))
                     SceneView.RepaintAll();
@@ -67,7 +72,7 @@ namespace SashaRX.UnityMeshLab
             foundRoomsOf = null;
         }
 
-        static string FoundRoomName(int index) => $"Room {index + 1}";
+        static string FoundRoomName(int index) => $"Found room {index + 1}";
 
         // The finder over the result's places, on a worker: the places are copied out of the surface first.
         void FindRooms()
@@ -102,6 +107,18 @@ namespace SashaRX.UnityMeshLab
                 });
             if (!Run(job))
                 SetStatus(JobBlockedBy ?? "The rooms could not be looked for now.", true);
+        }
+
+        // The found rooms calculated as rooms, each by its box (ProbeRun's boxRooms): the open space's result gives way to theirs.
+        void StartFoundRoomsRun()
+        {
+            var rooms = FoundRooms;
+            if (rooms == null || rooms.Count == 0)
+                return;
+            var boxes = new Dictionary<string, Bounds>();
+            for (int i = 0; i < rooms.Count; i++)
+                boxes[FoundRoomName(i)] = rooms[i].Box;
+            StartBoxRoomsRun(boxes);
         }
 
         void DrawFoundRoomsScene()

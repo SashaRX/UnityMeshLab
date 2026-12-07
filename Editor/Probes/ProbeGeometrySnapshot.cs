@@ -41,6 +41,14 @@ namespace SashaRX.UnityMeshLab
         public bool castsShadows = true;
         // The material the submesh renders with; null for a submesh past the renderer's materials.
         public Material material;
+
+        // The same submesh filed under another room: the part of it inside a room given by a box (AssignAreas).
+        public ProbeGeometrySource WithArea(string room)
+        {
+            var copy = (ProbeGeometrySource)MemberwiseClone();
+            copy.area = room;
+            return copy;
+        }
     }
 
     // Copy of scene geometry taken on the main thread. Building triangles from it is safe on a worker.
@@ -64,6 +72,12 @@ namespace SashaRX.UnityMeshLab
         private readonly List<ProbeGeometrySource> _sources = new List<ProbeGeometrySource>();
         private readonly List<(Bounds bounds, int source)> _boxes = new List<(Bounds bounds, int source)>();
         private long _triangleCount;
+        // Rooms given by a box, not by the hierarchy (ProbeRoomFinder's): a triangle under no room whose middle is in one is filed
+        // under it, through a copy of its source made by AssignAreas.
+        private (string room, Bounds box)[] _areaBoxes;
+        private readonly Dictionary<(int source, int box), int> _areaSources = new Dictionary<(int source, int box), int>();
+        // How far a triangle's middle may stand outside a room's box and still be the room's: a floor or a ceiling on its face.
+        public const float AreaBoxMargin = .05f;
 
         public IReadOnlyList<ProbeGeometrySource> Sources => _sources;
         public int InstanceCount => _instances.Count;
@@ -97,6 +111,67 @@ namespace SashaRX.UnityMeshLab
 
         public int BoxCount => _boxes.Count;
 
+        // Rooms given by a box: the geometry under no room that reaches into one is filed under it, triangle by triangle, when
+        // the triangles are built. On the main thread, after the geometry is added: the sources' copies are made here, so
+        // building triangles on a worker changes nothing.
+        public void AssignAreas(IReadOnlyList<(string room, Bounds box)> rooms)
+        {
+            _areaSources.Clear();
+            _areaBoxes = null;
+            if (rooms == null || rooms.Count == 0)
+                return;
+            _areaBoxes = new (string room, Bounds box)[rooms.Count];
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                var box = rooms[i].box;
+                box.Expand(AreaBoxMargin * 2f);
+                _areaBoxes[i] = (rooms[i].room, box);
+            }
+            foreach (var instance in _instances)
+            {
+                var mesh = _meshes[instance.Mesh];
+                var bounds = WorldBounds(mesh.Vertices, instance.Matrix);
+                for (int submesh = 0; submesh < mesh.Submeshes.Length; submesh++)
+                    CopyForRooms(instance.FirstSource + submesh, bounds);
+            }
+            foreach (var (bounds, source) in _boxes)
+                CopyForRooms(source, bounds);
+        }
+
+        private void CopyForRooms(int source, Bounds bounds)
+        {
+            if (_sources[source].area != null)
+                return;
+            for (int box = 0; box < _areaBoxes.Length; box++)
+            {
+                if (!_areaBoxes[box].box.Intersects(bounds) || _areaSources.ContainsKey((source, box)))
+                    continue;
+                _sources.Add(_sources[source].WithArea(_areaBoxes[box].room));
+                _areaSources[(source, box)] = _sources.Count - 1;
+            }
+        }
+
+        private static Bounds WorldBounds(Vector3[] vertices, Matrix4x4 matrix)
+        {
+            if (vertices.Length == 0)
+                return new Bounds(matrix.MultiplyPoint3x4(Vector3.zero), Vector3.zero);
+            var bounds = new Bounds(matrix.MultiplyPoint3x4(vertices[0]), Vector3.zero);
+            foreach (var vertex in vertices)
+                bounds.Encapsulate(matrix.MultiplyPoint3x4(vertex));
+            return bounds;
+        }
+
+        // The source a triangle under no room is filed under: its room's copy when its middle is in a room's box.
+        private int AreaSource(int source, Vector3 middle)
+        {
+            if (_areaBoxes == null)
+                return source;
+            for (int box = 0; box < _areaBoxes.Length; box++)
+                if (_areaBoxes[box].box.Contains(middle) && _areaSources.TryGetValue((source, box), out int copy))
+                    return copy;
+            return source;
+        }
+
         // Front-face normals follow Unity's rendering: a mirrored transform flips the winding, so the sign of the determinant flips the normal back.
         public ProbeTriangle[] BuildTriangles(CancellationToken cancel)
         {
@@ -124,12 +199,12 @@ namespace SashaRX.UnityMeshLab
                         float length = cross.magnitude;
                         if (length < 1e-10f)
                             continue;
-                        result.Add(new ProbeTriangle(a, b, c, cross * (side / length), source, architecture));
+                        result.Add(new ProbeTriangle(a, b, c, cross * (side / length), AreaSource(source, (a + b + c) / 3f), architecture));
                     }
                 }
             }
             foreach (var (bounds, source) in _boxes)
-                AddBoxTriangles(result, bounds, source, _sources[source].architecture);
+                AddBoxTriangles(result, bounds, AreaSource(source, bounds.center), _sources[source].architecture);
             return result.ToArray();
         }
 
