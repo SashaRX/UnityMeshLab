@@ -3126,7 +3126,12 @@ public:
 		for (uint32_t i = 0; i < m_workers.size(); i++) {
 			Worker &worker = m_workers[i];
 			XA_DEBUG_ASSERT(worker.thread);
-			worker.wakeup = true;
+			{
+				// Under the worker's mutex: set between its check and its wait, the wake would be lost and join
+				// would hang. No task runs now, so the worker holds the mutex only on its way back to waiting.
+				std::lock_guard<std::mutex> lock(worker.mutex);
+				worker.wakeup = true;
+			}
 			worker.cv.notify_one();
 			if (worker.thread->joinable())
 				worker.thread->join();
