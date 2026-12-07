@@ -1,0 +1,143 @@
+using System.Linq;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // The levels of a selected object, read from Unity's prefab links: the scene object, each
+    // variant nearest first, the base prefab. (A model level needs an FBX, which these tests do
+    // not import; the walk stops at a Regular prefab the same way it stops at a model.)
+    public sealed class EditTargetChainTests
+    {
+        const string Folder = "Assets/__MeshLabEditTargetTests";
+        GameObject basePrefab, variant, variantOfVariant;
+        readonly System.Collections.Generic.List<GameObject> sceneObjects = new System.Collections.Generic.List<GameObject>();
+
+        [SetUp]
+        public void CreatePrefabs()
+        {
+            if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", Folder.Substring("Assets/".Length));
+            var go = new GameObject("Barrier");
+            new GameObject("Part").transform.SetParent(go.transform, false);
+            basePrefab = PrefabUtility.SaveAsPrefabAsset(go, Folder + "/Barrier.prefab");
+            Object.DestroyImmediate(go);
+
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(basePrefab);
+            variant = PrefabUtility.SaveAsPrefabAsset(instance, Folder + "/Barrier_Red.prefab");
+            Object.DestroyImmediate(instance);
+
+            instance = (GameObject)PrefabUtility.InstantiatePrefab(variant);
+            variantOfVariant = PrefabUtility.SaveAsPrefabAsset(instance, Folder + "/Barrier_Red_Dirty.prefab");
+            Object.DestroyImmediate(instance);
+        }
+
+        [TearDown]
+        public void Cleanup()
+        {
+            foreach (var go in sceneObjects) if (go) Object.DestroyImmediate(go);
+            sceneObjects.Clear();
+            AssetDatabase.DeleteAsset(Folder);
+        }
+
+        GameObject Instantiate(GameObject prefab)
+        {
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            sceneObjects.Add(go);
+            return go;
+        }
+
+        static string[] Kinds(EditTargetChain chain) => chain.Links.Select(l => l.Kind).ToArray();
+        static string[] Paths(EditTargetChain chain) => chain.Links.Select(l => l.AssetPath).ToArray();
+
+        [Test]
+        public void NothingSelectedIsEmpty()
+        {
+            Assert.IsTrue(EditTargetChain.Resolve(null).IsEmpty);
+        }
+
+        [Test]
+        public void PlainSceneObjectIsItsOnlyLevel()
+        {
+            var go = new GameObject("Loose");
+            sceneObjects.Add(go);
+
+            var chain = EditTargetChain.Resolve(go);
+
+            CollectionAssert.AreEqual(new[] { "Scene object" }, Kinds(chain));
+            Assert.AreSame(go, chain.Instance.Root);
+            Assert.IsNull(chain.NearestPrefab);
+        }
+
+        [Test]
+        public void InstanceOfBasePrefabEndsAtThePrefab()
+        {
+            var instance = Instantiate(basePrefab);
+
+            var chain = EditTargetChain.Resolve(instance);
+
+            CollectionAssert.AreEqual(new[] { "Prefab instance", "Prefab" }, Kinds(chain));
+            CollectionAssert.AreEqual(new[] { null, Folder + "/Barrier.prefab" }, Paths(chain));
+            Assert.AreSame(chain.BasePrefab, chain.NearestPrefab);
+        }
+
+        [Test]
+        public void InstanceOfVariantOfVariantListsEachVariantNearestFirst()
+        {
+            var instance = Instantiate(variantOfVariant);
+
+            var chain = EditTargetChain.Resolve(instance);
+
+            CollectionAssert.AreEqual(new[] { "Prefab instance", "Variant", "Variant", "Prefab" }, Kinds(chain));
+            CollectionAssert.AreEqual(new[] { null, Folder + "/Barrier_Red_Dirty.prefab", Folder + "/Barrier_Red.prefab", Folder + "/Barrier.prefab" }, Paths(chain));
+            Assert.AreEqual(Folder + "/Barrier_Red_Dirty.prefab", chain.NearestPrefab.AssetPath, "The nearest prefab is the one the instance is made from.");
+            Assert.AreEqual(Folder + "/Barrier.prefab", chain.BasePrefab.AssetPath);
+        }
+
+        [Test]
+        public void ChildOfAnInstanceStandsForItsInstanceRoot()
+        {
+            var instance = Instantiate(variant);
+
+            var chain = EditTargetChain.Resolve(instance.transform.GetChild(0).gameObject);
+
+            Assert.AreSame(instance, chain.Instance.Root);
+            CollectionAssert.AreEqual(new[] { "Prefab instance", "Variant", "Prefab" }, Kinds(chain));
+        }
+
+        [Test]
+        public void PrefabAssetSelectedInTheProjectHasNoInstanceLevel()
+        {
+            var chain = EditTargetChain.Resolve(variant.transform.GetChild(0).gameObject);
+
+            Assert.IsNull(chain.Instance);
+            CollectionAssert.AreEqual(new[] { Folder + "/Barrier_Red.prefab", Folder + "/Barrier.prefab" }, Paths(chain));
+        }
+
+        [Test]
+        public void InstanceCountsItsOverrides()
+        {
+            var instance = Instantiate(basePrefab);
+            Assert.AreEqual(0, EditTargetChain.Resolve(instance).Instance.Overrides);
+
+            var part = instance.transform.GetChild(0);
+            Undo.RecordObject(part, "Move");
+            part.localPosition = Vector3.one;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(part);
+            Undo.AddComponent<BoxCollider>(instance);
+
+            var chain = EditTargetChain.Resolve(instance);
+            Assert.AreEqual(2, chain.Instance.Overrides, "A changed object and an added component.");
+            StringAssert.Contains("2 overrides", chain.Summary);
+        }
+
+        [Test]
+        public void SummaryReadsFromTheInstanceToTheBase()
+        {
+            var instance = Instantiate(variant);
+
+            Assert.AreEqual("Barrier_Red (Prefab instance) → Barrier_Red.prefab → Barrier.prefab", EditTargetChain.Resolve(instance).Summary);
+        }
+    }
+}

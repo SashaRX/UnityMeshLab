@@ -1,0 +1,103 @@
+// UiEditTarget.cs — the levels of the selected object (EditTargetChain) as every tab shows them:
+// a fold above the tab whose closed header is the chain on one line, and open, a row per level
+// (the scene object, each variant, the base prefab, the model) with its icon, its kind, its name
+// (a click pings it) and, on the level an operation will change, that operation's name.
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal static class UiEditTarget
+    {
+        internal const string FoldKey = "Hub.EditTarget";
+        internal const string Title = "Target";
+
+        static GUIStyle nameStyle, changedStyle;
+
+        static GUIStyle NameStyle => nameStyle ?? (nameStyle = new GUIStyle(EditorStyles.label) { clipping = TextClipping.Clip });
+
+        static GUIStyle ChangedStyle => changedStyle ?? (changedStyle = new GUIStyle(EditorStyles.boldLabel) { clipping = TextClipping.Clip });
+
+        /// <summary>
+        /// The chain under its fold. <paramref name="changed"/>, when given, is the level the tab's
+        /// operation <paramref name="operation"/> writes to: its row is bold and names the operation.
+        /// Nothing is drawn for an empty chain.
+        /// </summary>
+        internal static void Draw(EditTargetChain chain, EditTargetLink changed = null, string operation = null)
+        {
+            if (chain == null || chain.IsEmpty) return;
+            if (!UiSection.Fold(FoldKey, Title, false, chain.Summary)) return;
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                foreach (var link in chain.Links) Row(link, link == changed, operation);
+            }
+        }
+
+        static void Row(EditTargetLink link, bool changed, string operation)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label(Icon(link), GUILayout.Width(UiTheme.StateIconWidth), GUILayout.Height(EditorGUIUtility.singleLineHeight));
+                GUILayout.Label(new GUIContent(link.Kind, KindTooltip(link)), EditorStyles.miniLabel, GUILayout.ExpandWidth(false));
+                var name = new GUIContent(Name(link), (link.AssetPath ?? ScenePath(link.Root)) + "\nClick to ping it.");
+                if (GUILayout.Button(name, changed ? ChangedStyle : NameStyle) && link.Root != null)
+                    EditorGUIUtility.PingObject(link.Root);
+            }
+            if (changed && !string.IsNullOrEmpty(operation))
+                UiStatus.Line(UiState.Warning, $"{operation} changes this level.");
+        }
+
+        /// <summary>The row's name: the instance's name with its overrides, an asset's file name.</summary>
+        internal static string Name(EditTargetLink link)
+        {
+            if (link.Level != EditLevel.Instance || !link.PrefabInstance) return link.Name;
+            return link.Overrides switch
+            {
+                0 => link.Name,
+                1 => link.Name + "  (1 override)",
+                _ => $"{link.Name}  ({link.Overrides} overrides)",
+            };
+        }
+
+        static string KindTooltip(EditTargetLink link)
+        {
+            switch (link.Level)
+            {
+                case EditLevel.Instance:
+                    return link.PrefabInstance
+                        ? "The object in its scene. A change here is an override of this instance only: other instances and the prefab keep their values."
+                        : "The object in its scene. It is no prefab instance: a change here is saved with the scene.";
+                case EditLevel.Prefab:
+                    string open = link.OpenInPrefabMode ? " It is open in Prefab Mode: the stage saves it." : "";
+                    return (link.Variant
+                        ? "A prefab variant: a change here reaches every instance of this variant and the variants made from it."
+                        : "The base prefab: a change here reaches every instance and every variant that does not override it.") + open;
+                default:
+                    return link.FromMeshes
+                        ? "The model file the meshes come from (the prefab is no instance of it). A change here rewrites the FBX: every prefab and scene using its meshes takes it."
+                        : "The model file (FBX). A change here rewrites the file: every prefab and scene using it takes it.";
+            }
+        }
+
+        static GUIContent Icon(EditTargetLink link)
+        {
+            string icon;
+            switch (link.Level)
+            {
+                case EditLevel.Instance: icon = link.PrefabInstance ? "Prefab Icon" : "GameObject Icon"; break;
+                case EditLevel.Prefab: icon = link.Variant ? "PrefabVariant Icon" : "Prefab Icon"; break;
+                default: icon = "PrefabModel Icon"; break;
+            }
+            var content = EditorGUIUtility.IconContent(icon);
+            return content != null ? new GUIContent(content.image, link.Kind) : new GUIContent("", link.Kind);
+        }
+
+        static string ScenePath(GameObject go)
+        {
+            if (go == null) return "";
+            string path = go.name;
+            for (var t = go.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+            return go.scene.IsValid() ? go.scene.name + ": " + path : path;
+        }
+    }
+}

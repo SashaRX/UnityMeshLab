@@ -288,6 +288,31 @@ namespace SashaRX.UnityMeshLab
         /// line itself: listeners take the entries as they are, without a Refresh rebuilding them.
         /// </summary>
         internal void NotifyMeshEntriesChanged() => OnMeshEntriesChanged?.Invoke();
+
+        EditTargetChain editTarget;
+
+        /// <summary>
+        /// The levels of the shown model (its scene object, prefab variants, base prefab, model file):
+        /// read once, again after <see cref="ForgetEditTarget"/>; empty while nothing is shown.
+        /// </summary>
+        internal EditTargetChain EditTarget => editTarget ?? (editTarget = EditTargetChain.Resolve(ShownRoot));
+
+        /// <summary>The chain is read again when next asked: the selection, its overrides or its prefabs changed.</summary>
+        internal void ForgetEditTarget() => editTarget = null;
+
+        /// <summary>The object the context shows: the LODGroup's, the standalone root, or the one standalone renderer's.</summary>
+        internal GameObject ShownRoot
+        {
+            get
+            {
+                if (LodGroup != null) return LodGroup.gameObject;
+                if (!StandaloneMesh) return null;
+                if (StandaloneRoot) return StandaloneRoot;
+                foreach (var entry in MeshEntries)
+                    if (entry?.renderer) return entry.renderer.gameObject;
+                return null;
+            }
+        }
         public event Action OnSelectionChanged;
 
         // ── Helpers ──
