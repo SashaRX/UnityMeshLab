@@ -215,6 +215,32 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnUnpackedCopyLosesTheMergedAwayObjectButNotTheNodeSharingItsMesh()
+        {
+            var (path, ctx, _) = Scene(false, otherSharesBolt: true);
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+            string copy = folder + "/Copy.prefab";
+            PrefabUtility.SaveAsPrefabAsset(go, copy);
+            UnityEngine.Object.DestroyImmediate(go);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            var root = PrefabUtility.LoadPrefabContents(copy);
+            try
+            {
+                var shown = root.GetComponentsInChildren<MeshRenderer>(true).Select(r => r.name).ToList();
+                CollectionAssert.DoesNotContain(shown, "Bolt", "the kept object shows Bolt's faces now: no second copy of them");
+                CollectionAssert.Contains(shown, "Other", "Other's node keeps the shared mesh in the file");
+                Assert.IsNotNull(root.transform.Find("Other").GetComponent<MeshFilter>().sharedMesh);
+            }
+            finally { PrefabUtility.UnloadPrefabContents(root); }
+        }
+
+        [Test]
         public void AnObjectAwayFromWhereTheKeptNodePutsItRefusesTheSave()
         {
             var (path, _, _) = Scene(false);

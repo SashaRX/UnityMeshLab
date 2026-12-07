@@ -356,6 +356,40 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnotherInstancesMaterialForTheSplitNodeGoesToItsPart()
+        {
+            var (path, instance) = Model();
+            string variant = PrefabOf(path, false, "Variant");
+            var contents = PrefabUtility.LoadPrefabContents(variant);
+            var steel = new Material(Shader.Find("Standard")) { name = "Steel" };
+            AssetDatabase.CreateAsset(steel, folder + "/Steel.mat");
+            var crate = Renderer(contents, "Crate");
+            var materials = crate.sharedMaterials;
+            int metal = Array.FindIndex(materials, m => m != null && m.name == "Metal");
+            materials[metal] = steel;
+            crate.sharedMaterials = materials;
+            crate.receiveShadows = false;
+            PrefabUtility.SaveAsPrefabAsset(contents, variant);
+            PrefabUtility.UnloadPrefabContents(contents);
+            var group = instance.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.1f, instance.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(group);
+            ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
+            SplitCrate(ctx);
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            InPrefab(variant, root =>
+            {
+                var part = Renderer(root, "Crate_Metal");
+                Assert.AreEqual("Steel", part.sharedMaterial.name, "the variant's material for the metal submesh goes to that part");
+                Assert.IsFalse(part.receiveShadows, "with its renderer settings");
+                Assert.AreEqual("Wood", Renderer(root, "Crate_Wood").sharedMaterial.name);
+            });
+        }
+
+        [Test]
         public void ASaveWithoutEveryPartOfASplitIsRefused()
         {
             var (path, instance) = Model();
