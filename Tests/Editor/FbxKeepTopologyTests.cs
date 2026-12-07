@@ -87,6 +87,15 @@ namespace SashaRX.UnityMeshLab.Tests
             return data;
         }
 
+        // A triangle's centre along the plate in the file's units (0 to 45): the import mirrors x and scales the file.
+        static float Along(Mesh mesh, int[] triangles, int t)
+        {
+            var vertices = mesh.vertices;
+            float length = vertices.Max(v => Mathf.Abs(v.x));
+            float x = Mathf.Abs((vertices[triangles[t * 3]].x + vertices[triangles[t * 3 + 1]].x + vertices[triangles[t * 3 + 2]].x) / 3);
+            return x / length * 45;
+        }
+
         [Test]
         public void AFaceEditKeepsTheFilesOtherPolygonsAsTheyAre()
         {
@@ -95,13 +104,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var edited = UnityEngine.Object.Instantiate(imported);
             edited.name = "Plate";
             created.Add(edited);
-            // The third quad's faces removed (Unity's import mirrors x).
-            var vertices = edited.vertices;
+            // The third quad's faces removed.
             var triangles = edited.triangles;
             var left = new List<int>();
             for (int t = 0; t < triangles.Length; t += 3)
             {
-                float x = Mathf.Abs((vertices[triangles[t]].x + vertices[triangles[t + 1]].x + vertices[triangles[t + 2]].x) / 3);
+                float x = Along(edited, triangles, t / 3);
                 if (x > 20 && x < 30) continue;
                 left.AddRange(new[] { triangles[t], triangles[t + 1], triangles[t + 2] });
             }
@@ -126,8 +134,7 @@ namespace SashaRX.UnityMeshLab.Tests
             created.Add(edited);
             // One face of the first quad turned around: that quad is changed, the rest is not.
             var triangles = edited.triangles;
-            int first = Enumerable.Range(0, triangles.Length / 3).First(t =>
-                Mathf.Abs((edited.vertices[triangles[t * 3]].x + edited.vertices[triangles[t * 3 + 1]].x + edited.vertices[triangles[t * 3 + 2]].x) / 3) < 10);
+            int first = Enumerable.Range(0, triangles.Length / 3).First(t => Along(edited, triangles, t) < 10);
             (triangles[first * 3 + 1], triangles[first * 3 + 2]) = (triangles[first * 3 + 2], triangles[first * 3 + 1]);
             edited.SetTriangles(triangles, 0);
 
