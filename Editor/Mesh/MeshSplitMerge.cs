@@ -532,6 +532,7 @@ namespace SashaRX.UnityMeshLab
                 [part.gameObject] = imported.gameObject, [part.transform] = imported.transform, [part] = imported,
             };
             if (part.TryGetComponent<MeshFilter>(out var filter) && imported.TryGetComponent<MeshFilter>(out var nodeFilter)) map[filter] = nodeFilter;
+            KeepPlace(part.transform, imported.transform, undoLabel);
             var added = CopyComponents(part, imported, map);
             for (int i = part.transform.childCount - 1; i >= 0; i--)
             {
@@ -541,6 +542,21 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (var component in added) Remap(component, map, undoLabel);
             KeepHidden(part, imported, undoLabel);
+        }
+
+        // A part the user moved keeps its place: the node takes it (as the instance's override).
+        static void KeepPlace(Transform part, Transform node, string undoLabel)
+        {
+            if (part.localToWorldMatrix == node.localToWorldMatrix) return;
+            Undo.RecordObject(node, undoLabel);
+            if (part.parent == node.parent)
+            {
+                node.localPosition = part.localPosition;
+                node.localRotation = part.localRotation;
+                node.localScale = part.localScale;
+            }
+            else node.SetPositionAndRotation(part.position, part.rotation);
+            if (PrefabUtility.IsPartOfPrefabInstance(node)) PrefabUtility.RecordPrefabInstancePropertyModifications(node);
         }
 
         static List<Component> CopyComponents(MeshRenderer part, MeshRenderer imported, Dictionary<Object, Object> map)
