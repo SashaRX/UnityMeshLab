@@ -172,6 +172,9 @@ namespace SashaRX.UnityMeshLab
         // The calculation is the tab's own work (the read before it is its job): both show on the tab while another is shown.
         protected override bool OwnWork => task != null;
         protected override float OwnWorkProgress => progress != null ? progress.Fraction : -1f;
+        protected override string OwnWorkWords => task != null ? RunWords : null;
+        protected override bool OwnWorkCancelling => task != null && cancel != null && cancel.IsCancellationRequested;
+        protected override void CancelOwnWork() => Cancel();
 
         public void SaveWindowPreferences() => SavePreferences(state);
 
@@ -624,8 +627,8 @@ namespace SashaRX.UnityMeshLab
             {
                 if (UiActions.Primary("Calculate", CalculateTooltip, JobBlockedBy)) Later(Start);
             }
-            else if (UiStatus.Progress(RunFraction, RunWords, "Stops the run. A result shown before it stays."))
-                Cancel();
+            else
+                UiStatus.Line(UiState.Running, "Calculating: the progress and Cancel are in the strip at the bottom of the window.");
             UiStatus.Message(statusIsError ? UiState.Error : UiState.Ok, status);
             if (Running) return;
             if (resultScene != null)
@@ -636,8 +639,6 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The run's bar: the read's phase from the job's progress, then the calculation's own counts.
-        float RunFraction => task != null ? progress.Fraction : UvProgress.Current.fraction;
-
         string RunWords => task != null
             ? $"{progress.stage}  {progress.done}/{progress.total}  {progress.rays:N0} rays"
             : UvProgress.Current.phase;

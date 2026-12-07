@@ -71,6 +71,29 @@ namespace SashaRX.UnityMeshLab
     /// draws its progress on the tool's tab and tells it when the window closes, the one moment the
     /// work is stopped for it.
     /// </summary>
+    /// <summary>
+    /// A tab's own run that is no <see cref="UiJob"/> (it is advanced by the tab and runs beside other tabs' jobs),
+    /// as the hub's progress strip shows it: in the same place as a job, with the same Cancel. A tab never draws
+    /// a progress bar or a Cancel of its own.
+    /// </summary>
+    internal interface IUvToolOwnWork
+    {
+        /// <summary>The run is in flight, on this tab or behind another.</summary>
+        bool OwnWorkInFlight { get; }
+
+        /// <summary>Its progress, 0..1; below 0 while it is not known.</summary>
+        float OwnWorkFraction { get; }
+
+        /// <summary>Where it is, in a few words, after the tab's name.</summary>
+        string OwnWorkPhase { get; }
+
+        /// <summary>Cancel was asked and the run has not ended yet.</summary>
+        bool OwnWorkStopping { get; }
+
+        /// <summary>The strip's Cancel: asks the run to stop.</summary>
+        void StopOwnWork();
+    }
+
     internal interface IUvToolBackground
     {
         /// <summary>Work is in flight, on this tab or behind another.</summary>
