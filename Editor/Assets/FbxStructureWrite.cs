@@ -1047,12 +1047,18 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (var (target, mesh) in placements)
             {
+                var before = FbxPolygonCopy.Affine.Placement(target.node);
                 FbxStructureEdit.ResetTransform(target.node);
                 if (!FbxStructureEdit.SamePlacement(target.node.GetParent(), target.node, false))
                     throw new FbxStructureRefusalException($"'{target.node.GetName()}' does not sit at the model root's placement after its transform was reset");
-                var placed = CollisionData(mesh, target);
-                NoteTriangulation(options, target.node.GetName(), target.mesh, placed);
-                var replacement = FbxStructureEdit.CreateMesh(scene, target.mesh.GetName(), placed);
+                // The file's polygons moved by the offset the node no longer has: nothing is rebuilt.
+                var replacement = MovedCollision(scene, target, mesh, before, options);
+                if (replacement == null)
+                {
+                    var placed = CollisionData(mesh, target);
+                    NoteTriangulation(options, target.node.GetName(), target.mesh, placed);
+                    replacement = FbxStructureEdit.CreateMesh(scene, target.mesh.GetName(), placed);
+                }
                 FbxStructureEdit.ReplaceMesh(target.mesh, replacement);
                 log.Add($"'{target.node.GetName()}': its offset from the model root baked into its mesh; the node sits at the root's placement");
                 changes++;
@@ -1064,6 +1070,13 @@ namespace SashaRX.UnityMeshLab
                 var merge = plan.merges.Find(m => m.exact && m.kept.meshName == name);
                 var replacement = merge != null ? ExactMerge(scene, r, merge, mergeRemovals, mesh, options) : null;
                 string how = "copied from the merged nodes as they are";
+                // Any other change of faces keeps the file's polygons Unity still shows as they were.
+                if (replacement == null)
+                {
+                    replacement = KeptPolygons(scene, r, tagged.TryGetValue(name, out var tag) ? tag : null, mesh, options, out int changedFaces);
+                    if (replacement != null)
+                        how = changedFaces == 0 ? "the file's polygons kept" : $"the file's polygons kept, {changedFaces} changed face(s) from Unity's mesh";
+                }
                 if (replacement == null)
                 {
                     var data = FbxMeshData.FromTriangles(SourceOf(mesh, r, options), r.fit, r.reverse, r.submeshMaterials);
@@ -1335,6 +1348,241 @@ namespace SashaRX.UnityMeshLab
                 return null;
             }
             return made;
+        }
+
+        // A collision mesh taken to the root's placement: its own polygons and values, each point
+        // where the node's old placement put it, now in the space of its reset node.
+        static FbxMesh MovedCollision(FbxScene scene, Reference target, Mesh placed, FbxPolygonCopy.Affine before, Options options)
+        {
+            FbxPolygonCopy.Affine move;
+            try { move = FbxPolygonCopy.Affine.Then(before, FbxPolygonCopy.Affine.Placement(target.node).Inverse()); }
+            catch (System.IO.InvalidDataException error)
+            {
+                options.warnings.Add($"'{target.node.GetName()}': {error.Message} Its collision is written from Unity's mesh.");
+                return null;
+            }
+            var piece = new FbxPolygonCopy.Piece
+            {
+                mesh = target.mesh, place = move, uvNames = options.uvSetNamesOf?.Invoke(target.mesh.GetName()), ngon = options.ngonCut?.Invoke(target.mesh),
+            };
+            FbxMesh made;
+            try { made = FbxPolygonCopy.Build(scene, target.mesh.GetName(), new List<FbxPolygonCopy.Piece> { piece }, FbxPolygonCopy.KeepMaterials, options.warnings); }
+            catch (System.IO.InvalidDataException error)
+            {
+                options.warnings.Add($"{error.Message}; '{target.node.GetName()}' is written from Unity's mesh");
+                return null;
+            }
+            if (SamePoints(FbxStructureEdit.ControlPoints(made), CollisionData(placed, target).controlPoints)) return made;
+            made.Destroy();
+            options.warnings.Add($"'{target.node.GetName()}': its collision in the root's space is not where the file's points move to; it is written from Unity's mesh");
+            return null;
+        }
+
+        // A mesh whose faces changed (a Cleanup fix, Edit Faces, a Prepare repair): every polygon of
+        // the file whose faces Unity still shows with the same values (positions, normals, UVs,
+        // colours, submesh) stays as the file has it; the faces left over (new, moved or edited
+        // ones) are written from Unity's mesh, as triangles (quads under Keep Quads). Null when
+        // the import's corners cannot be told or the channels differ (a set added or removed):
+        // the save then writes the mesh whole from Unity's.
+        static FbxMesh KeptPolygons(FbxScene scene, Reference r, FbxChannelWrite.Tagged tag, Mesh result, Options options, out int changedFaces)
+        {
+            changedFaces = 0;
+            if (tag?.submeshCorners == null || tag.cornerPositions == null) return null;
+            var readable = MeshAccess.Readable(result, out bool copy);
+            FbxMesh temporary = null;
+            try
+            {
+                var keys = new FaceKeys(tag, readable);
+                if (!keys.SameChannels) return null;
+                var topology = new FbxLayerChannels.Topology(r.mesh);
+                // The result's faces, by their key.
+                var pool = new Dictionary<(int, long, long, long, long), List<int>>();
+                var resultFaces = new List<(int submesh, int[] vertices)>();
+                for (int s = 0; s < readable.subMeshCount; s++)
+                {
+                    var t = readable.GetTopology(s);
+                    if (t != MeshTopology.Triangles && t != MeshTopology.Quads) continue;
+                    int size = t == MeshTopology.Quads ? 4 : 3;
+                    var indices = readable.GetIndices(s);
+                    for (int f = 0; f + size <= indices.Length; f += size)
+                    {
+                        var face = new int[size];
+                        Array.Copy(indices, f, face, 0, size);
+                        var key = keys.ResultFace(s, face);
+                        if (!pool.TryGetValue(key, out var list)) pool[key] = list = new List<int>();
+                        list.Add(resultFaces.Count);
+                        resultFaces.Add((s, face));
+                    }
+                }
+                // The import's faces of each polygon of the file.
+                var polygonFaces = new Dictionary<int, List<(int, long, long, long, long)>>();
+                var split = new HashSet<int>();
+                for (int s = 0; s < tag.submeshCorners.Length && s < tag.submeshFaceSizes.Length; s++)
+                {
+                    int size = tag.submeshFaceSizes[s];
+                    var corners = tag.submeshCorners[s];
+                    for (int f = 0; f + size <= corners.Length; f += size)
+                    {
+                        var face = new int[size];
+                        Array.Copy(corners, f, face, 0, size);
+                        if (face.Any(c => c < 0 || c >= topology.CornerCount)) return null;
+                        int p = topology.cornerPolygon[face[0]];
+                        if (face.Any(c => topology.cornerPolygon[c] != p)) { split.Add(p); continue; }
+                        if (!polygonFaces.TryGetValue(p, out var list)) polygonFaces[p] = list = new List<(int, long, long, long, long)>();
+                        list.Add(keys.FileFace(s, face));
+                    }
+                }
+                var used = new bool[resultFaces.Count];
+                var kept = new List<int>();
+                for (int p = 0; p < topology.polygonSizes.Length; p++)
+                {
+                    // A polygon Unity shows no face of (one without area) stays as the file has it.
+                    if (!polygonFaces.TryGetValue(p, out var faces)) { if (!split.Contains(p)) kept.Add(p); continue; }
+                    if (split.Contains(p)) continue;
+                    var taken = new List<int>();
+                    foreach (var key in faces)
+                    {
+                        int at = pool.TryGetValue(key, out var list) ? list.FindIndex(i => !used[i]) : -1;
+                        if (at < 0) break;
+                        used[list[at]] = true;
+                        taken.Add(list[at]);
+                    }
+                    if (taken.Count == faces.Count) { kept.Add(p); continue; }
+                    foreach (int i in taken) used[i] = false;
+                }
+                var pieces = new List<FbxPolygonCopy.Piece>
+                {
+                    new FbxPolygonCopy.Piece { mesh = r.mesh, polygons = kept, uvNames = options.uvSetNamesOf?.Invoke(r.mesh.GetName()), ngon = options.ngonCut?.Invoke(r.mesh) },
+                };
+                changedFaces = used.Count(u => !u);
+                if (changedFaces > 0)
+                {
+                    var source = SourceOf(result, r, options);
+                    for (int s = 0; s < source.submeshTriangles.Length; s++)
+                    {
+                        if (source.submeshTriangles[s] == null) continue;
+                        var left = new List<int>();
+                        for (int i = 0; i < resultFaces.Count; i++)
+                            if (!used[i] && resultFaces[i].submesh == s) left.AddRange(resultFaces[i].vertices);
+                        source.submeshTriangles[s] = left.ToArray();
+                    }
+                    var changed = FbxMeshData.FromTriangles(source, r.fit, r.reverse, r.submeshMaterials);
+                    if (changed.polygonSizes.Length > 0)
+                    {
+                        temporary = FbxStructureEdit.CreateMesh(scene, r.mesh.GetName() + "__changed", changed);
+                        pieces.Add(new FbxPolygonCopy.Piece { mesh = temporary, uvNames = changed.uvNames });
+                    }
+                }
+                FbxMesh made;
+                try { made = FbxPolygonCopy.Build(scene, r.mesh.GetName(), pieces, FbxPolygonCopy.KeepMaterials, options.warnings); }
+                catch (System.IO.InvalidDataException error)
+                {
+                    options.warnings.Add($"{error.Message}; '{r.name}' is written from Unity's mesh");
+                    return null;
+                }
+                var expected = FbxMeshData.FromTriangles(SourceOf(result, r, options), r.fit, r.reverse, null);
+                if (SamePoints(FbxStructureEdit.ControlPoints(made), expected.controlPoints)) return made;
+                made.Destroy();
+                return null;
+            }
+            finally
+            {
+                temporary?.Destroy();
+                if (copy) Object.DestroyImmediate(readable);
+            }
+        }
+
+        // A face's key: its submesh and, from the corner with the smallest, each corner's values
+        // in winding order (position, normal, every UV set, colour), quantized finely enough that
+        // only equal values meet. The import's faces read their corners' values from the tags,
+        // the result's from its vertices.
+        sealed class FaceKeys
+        {
+            readonly FbxChannelWrite.Tagged tag;
+            readonly Vector3[] positions, normals;
+            readonly Color[] colors;
+            readonly List<Vector2>[] uvs = new List<Vector2>[8];
+            readonly bool[] channels = new bool[8];
+            readonly double positionQuantum;
+            internal readonly bool SameChannels;
+
+            internal FaceKeys(FbxChannelWrite.Tagged tag, Mesh result)
+            {
+                this.tag = tag;
+                positions = result.vertices;
+                var n = result.normals;
+                normals = n != null && n.Length == positions.Length && tag.normals != null ? n : null;
+                var c = result.colors;
+                colors = c != null && c.Length == positions.Length && tag.colors != null ? c : null;
+                bool same = (n != null && n.Length == positions.Length) == (tag.normals != null)
+                    && (c != null && c.Length == positions.Length) == (tag.colors != null);
+                for (int ch = 0; ch < 8; ch++)
+                {
+                    var list = new List<Vector2>();
+                    result.GetUVs(ch, list);
+                    bool has = list.Count == positions.Length && list.Count > 0;
+                    if (has != (tag.uvs[ch] != null)) same = false;
+                    if (has && tag.uvs[ch] != null) { uvs[ch] = list; channels[ch] = true; }
+                }
+                SameChannels = same;
+                float extent = 0;
+                foreach (var p in positions) extent = Mathf.Max(extent, Mathf.Abs(p.x), Mathf.Abs(p.y), Mathf.Abs(p.z));
+                positionQuantum = Math.Max(extent * 1e-6, 1e-9);
+            }
+
+            internal (int, long, long, long, long) ResultFace(int submesh, int[] vertices)
+            {
+                var hashes = new long[vertices.Length];
+                for (int k = 0; k < vertices.Length; k++)
+                {
+                    int v = vertices[k];
+                    var h = new Hash();
+                    h.Position(positions[v], positionQuantum);
+                    if (normals != null) h.Values(normals[v].x, normals[v].y, normals[v].z);
+                    for (int ch = 0; ch < 8; ch++) if (channels[ch]) h.Values(uvs[ch][v].x, uvs[ch][v].y);
+                    if (colors != null) h.Values(colors[v].r, colors[v].g, colors[v].b, colors[v].a);
+                    hashes[k] = h.value;
+                }
+                return Key(submesh, hashes);
+            }
+
+            internal (int, long, long, long, long) FileFace(int submesh, int[] corners)
+            {
+                var hashes = new long[corners.Length];
+                for (int k = 0; k < corners.Length; k++)
+                {
+                    int c = corners[k];
+                    var h = new Hash();
+                    h.Position(new Vector3(tag.cornerPositions[c * 3], tag.cornerPositions[c * 3 + 1], tag.cornerPositions[c * 3 + 2]), positionQuantum);
+                    if (normals != null) h.Values(tag.normals[c].x, tag.normals[c].y, tag.normals[c].z);
+                    for (int ch = 0; ch < 8; ch++) if (channels[ch]) h.Values(tag.uvs[ch][c].x, tag.uvs[ch][c].y);
+                    if (colors != null) h.Values(tag.colors[c].r, tag.colors[c].g, tag.colors[c].b, tag.colors[c].a);
+                    hashes[k] = h.value;
+                }
+                return Key(submesh, hashes);
+            }
+
+            static (int, long, long, long, long) Key(int submesh, long[] hashes)
+            {
+                int first = 0;
+                for (int k = 1; k < hashes.Length; k++) if (hashes[k] < hashes[first]) first = k;
+                long At(int k) => k < hashes.Length ? hashes[(first + k) % hashes.Length] : 0;
+                return (submesh * 8 + hashes.Length, At(0), At(1), At(2), At(3));
+            }
+
+            struct Hash
+            {
+                internal long value;
+                void Add(long v) { unchecked { value = (value ^ v) * 1099511628211L + 14695981039346656037UL.GetHashCode(); } }
+                internal void Position(Vector3 p, double quantum)
+                {
+                    Add((long)Math.Round(p.x / quantum)); Add((long)Math.Round(p.y / quantum)); Add((long)Math.Round(p.z / quantum));
+                }
+                internal void Values(params float[] values)
+                {
+                    foreach (float v in values) Add((long)Math.Round(v * 1e6));
+                }
+            }
         }
 
         static int UnityTriangles(Mesh mesh)

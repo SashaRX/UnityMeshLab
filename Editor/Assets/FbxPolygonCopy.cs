@@ -29,6 +29,9 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class FbxPolygonCopy
     {
+        /// <summary>As the material of <see cref="Build"/>: each polygon keeps its source polygon's node material.</summary>
+        internal const int KeepMaterials = -2;
+
         internal sealed class Piece
         {
             public FbxMesh mesh;
@@ -208,7 +211,16 @@ namespace SashaRX.UnityMeshLab
             }
             WriteElements(mesh, name, reads, layout, notes);
             if (material >= 0) FbxStructureEdit.WriteMaterials(mesh, Enumerable.Repeat(material, layout.sizes.Count).ToArray());
+            else if (material == KeepMaterials) WriteSourceMaterials(mesh, reads, layout);
             return mesh;
+        }
+
+        // Each polygon on the node material slot its source polygon was on.
+        static void WriteSourceMaterials(FbxMesh mesh, List<Read> reads, Layout layout)
+        {
+            var sourceMaterials = reads.Select(r => FbxStructureEdit.PolygonMaterials(r.piece.mesh)).ToList();
+            var kept = layout.polygonSource.Select(ps => sourceMaterials[ps.piece][ps.polygon]).ToArray();
+            if (Array.Exists(kept, m => m >= 0)) FbxStructureEdit.WriteMaterials(mesh, kept.Select(m => Math.Max(m, 0)).ToArray());
         }
 
         // Points in first use, polygons in order; each corner remembers where it came from.
@@ -219,13 +231,15 @@ namespace SashaRX.UnityMeshLab
             var sizes = new List<int>();
             var cornerPoint = new List<int>();
             var cornerSource = new List<(int piece, int corner)>();
+            var polygonSource = new List<(int piece, int polygon)>();
             for (int r = 0; r < reads.Count; r++)
             {
                 var read = reads[r];
-                foreach (var (_, face) in Faces(read))
+                foreach (var (polygon, face) in Faces(read))
                 {
                     int size = face.Length;
                     sizes.Add(size);
+                    polygonSource.Add((r, polygon));
                     for (int k = 0; k < size; k++)
                     {
                         // A mirroring map reverses the winding: the first corner stays, the others run back.
@@ -235,7 +249,7 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
             }
-            return new Layout(sizes, cornerPoint, cornerSource, points);
+            return new Layout(sizes, cornerPoint, cornerSource, polygonSource, points);
         }
 
         // The new mesh's point for a piece's control point, added at its first use.
@@ -407,14 +421,15 @@ namespace SashaRX.UnityMeshLab
         {
             public readonly List<int> sizes, cornerPoint;
             public readonly List<(int piece, int corner)> cornerSource;
+            public readonly List<(int piece, int polygon)> polygonSource;
             public readonly List<double[]> points;
             public readonly int[] polygonStart, cornerPolygon, pointCorner;
 
             public int PointCount => points.Count;
 
-            public Layout(List<int> sizes, List<int> cornerPoint, List<(int, int)> cornerSource, List<double[]> points)
+            public Layout(List<int> sizes, List<int> cornerPoint, List<(int, int)> cornerSource, List<(int, int)> polygonSource, List<double[]> points)
             {
-                this.sizes = sizes; this.cornerPoint = cornerPoint; this.cornerSource = cornerSource; this.points = points;
+                this.sizes = sizes; this.cornerPoint = cornerPoint; this.cornerSource = cornerSource; this.polygonSource = polygonSource; this.points = points;
                 polygonStart = new int[sizes.Count];
                 cornerPolygon = new int[cornerPoint.Count];
                 for (int p = 0, c = 0; p < sizes.Count; p++)

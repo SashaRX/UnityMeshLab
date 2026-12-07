@@ -1,0 +1,190 @@
+// FbxKeepTopologyTests.cs — saves that change a mesh's faces or move a collision node keep the
+// file's polygons: quads stay quads, a polygon of more than four corners is cut as Unity's
+// import cut it, and only faces that changed are written from Unity's triangles.
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Autodesk.Fbx;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    public class FbxKeepTopologyTests
+    {
+        string folder;
+        readonly List<UnityEngine.Object> created = new List<UnityEngine.Object>();
+
+        [SetUp]
+        public void SetUp()
+        {
+            folder = "Assets/MeshLabKeepTopology_" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            foreach (var o in created) if (o) UnityEngine.Object.DestroyImmediate(o);
+            created.Clear();
+            AssetDatabase.DeleteAsset(folder);
+        }
+
+        static void Write(string path, Action<FbxScene> build)
+        {
+            using var manager = FbxManager.Create();
+            var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
+            manager.SetIOSettings(io);
+            var scene = FbxScene.Create(manager, "Topology");
+            build(scene);
+            using var exporter = FbxExporter.Create(manager, "Write");
+            int format = manager.GetIOPluginRegistry().FindWriterIDByDescription("FBX binary (*.fbx)");
+            Assert.IsTrue(exporter.Initialize(Path.GetFullPath(path), format, io) && exporter.Export(scene));
+        }
+
+        static FbxNode Node(FbxScene scene, FbxNode parent, string name, FbxMeshData data)
+        {
+            var node = FbxNode.Create(scene, name);
+            if (data != null) node.SetNodeAttribute(FbxStructureEdit.CreateMesh(scene, name, data));
+            parent.AddChild(node);
+            return node;
+        }
+
+        string Import(string name, Action<FbxScene> build)
+        {
+            string path = folder + "/" + name + ".fbx";
+            Write(path, build);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+            importer.isReadable = true;
+            importer.SaveAndReimport();
+            return path;
+        }
+
+        static int[] Sizes(FbxMesh mesh) => Enumerable.Range(0, mesh.GetPolygonCount()).Select(mesh.GetPolygonSize).OrderBy(s => s).ToArray();
+
+        // Three quads in a strip and a pentagon after them, with a UV set.
+        static FbxMeshData Plate()
+        {
+            var points = new List<double>();
+            for (int row = 0; row < 2; row++)
+                for (int x = 0; x < 4; x++) points.AddRange(new double[] { x * 10, row * 10, 0 });
+            points.AddRange(new double[] { 40, 0, 0, 45, 5, 0, 40, 10, 0 });
+            var corners = new List<int>();
+            for (int q = 0; q < 3; q++) corners.AddRange(new[] { q, q + 1, 5 + q, 4 + q });
+            corners.AddRange(new[] { 3, 8, 9, 10, 7 });
+            var data = new FbxMeshData
+            {
+                controlPoints = points.ToArray(),
+                polygonSizes = new[] { 4, 4, 4, 5 },
+                polygonVertices = corners.ToArray(),
+            };
+            data.uvNames.Add("map1");
+            data.uvs.Add(corners.SelectMany(c => new[] { points[c * 3] / 45, points[c * 3 + 1] / 10 }).ToArray());
+            return data;
+        }
+
+        [Test]
+        public void AFaceEditKeepsTheFilesOtherPolygonsAsTheyAre()
+        {
+            string path = Import("plate", scene => Node(scene, scene.GetRootNode(), "Plate", Plate()));
+            var imported = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single(m => m.name == "Plate");
+            var edited = UnityEngine.Object.Instantiate(imported);
+            edited.name = "Plate";
+            created.Add(edited);
+            // The third quad's faces removed (Unity's import mirrors x).
+            var vertices = edited.vertices;
+            var triangles = edited.triangles;
+            var left = new List<int>();
+            for (int t = 0; t < triangles.Length; t += 3)
+            {
+                float x = Mathf.Abs((vertices[triangles[t]].x + vertices[triangles[t + 1]].x + vertices[triangles[t + 2]].x) / 3);
+                if (x > 20 && x < 30) continue;
+                left.AddRange(new[] { triangles[t], triangles[t + 1], triangles[t + 2] });
+            }
+            Assert.AreEqual(triangles.Length - 6, left.Count, "the fixture's third quad is two triangles");
+            edited.SetTriangles(left, 0);
+
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxExport.WriteRepairs(path, null, new[] { edited }));
+
+            using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
+            var plate = FbxStructureEdit.FindNodes(saved.Scene, "Plate").Single().GetMesh();
+            CollectionAssert.AreEqual(new[] { 3, 3, 3, 4, 4 }, Sizes(plate), "two quads as quads, the pentagon cut as Unity cut it, the removed quad gone");
+            Assert.AreEqual(new List<string> { "map1" }, saved.UvSetNames("Plate"), "the UV set keeps its name");
+        }
+
+        [Test]
+        public void AFaceAddedByAnEditIsWrittenBesideTheKeptPolygons()
+        {
+            string path = Import("plate", scene => Node(scene, scene.GetRootNode(), "Plate", Plate()));
+            var imported = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single(m => m.name == "Plate");
+            var edited = UnityEngine.Object.Instantiate(imported);
+            edited.name = "Plate";
+            created.Add(edited);
+            // One face of the first quad turned around: that quad is changed, the rest is not.
+            var triangles = edited.triangles;
+            int first = Enumerable.Range(0, triangles.Length / 3).First(t =>
+                Mathf.Abs((edited.vertices[triangles[t * 3]].x + edited.vertices[triangles[t * 3 + 1]].x + edited.vertices[triangles[t * 3 + 2]].x) / 3) < 10);
+            (triangles[first * 3 + 1], triangles[first * 3 + 2]) = (triangles[first * 3 + 2], triangles[first * 3 + 1]);
+            edited.SetTriangles(triangles, 0);
+
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxExport.WriteRepairs(path, null, new[] { edited }));
+
+            using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
+            var plate = FbxStructureEdit.FindNodes(saved.Scene, "Plate").Single().GetMesh();
+            CollectionAssert.AreEqual(new[] { 3, 3, 3, 3, 3, 4, 4 }, Sizes(plate), "the untouched quads stay, the changed quad's two faces are triangles");
+        }
+
+        // A cube of six quads, side 50.
+        static FbxMeshData Cube()
+        {
+            var points = new List<double>();
+            for (int i = 0; i < 8; i++) points.AddRange(new double[] { (i & 1) * 50, ((i >> 1) & 1) * 50, ((i >> 2) & 1) * 50 });
+            return new FbxMeshData
+            {
+                controlPoints = points.ToArray(),
+                polygonSizes = Enumerable.Repeat(4, 6).ToArray(),
+                polygonVertices = new[] { 0, 2, 3, 1, 4, 5, 7, 6, 0, 1, 5, 4, 2, 6, 7, 3, 0, 4, 6, 2, 1, 3, 7, 5 },
+            };
+        }
+
+        [Test]
+        public void ACollisionNodeTakenToTheRootKeepsItsQuads()
+        {
+            string path = Import("bench", scene =>
+            {
+                var bench = Node(scene, scene.GetRootNode(), "Bench", null);
+                Node(scene, bench, "Seat", Cube());
+                var col = Node(scene, bench, "Seat_COL", Cube());
+                col.LclTranslation.Set(new FbxDouble3(39.2, 0, 0.2));
+                col.LclRotation.Set(new FbxDouble3(0, 30, 0));
+            });
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            var importedCol = model.GetComponentsInChildren<MeshFilter>(true).Single(f => f.name == "Seat_COL");
+            Assert.IsNotNull(LodHierarchy.OffsetFromRoot(model.transform, importedCol.transform), "the fixture's collision node is offset");
+            var toRoot = model.transform.worldToLocalMatrix * importedCol.transform.localToWorldMatrix;
+            var expected = MeshAccess.ReadableCopy(importedCol.sharedMesh);
+            created.Add(expected);
+            expected.vertices = expected.vertices.Select(v => toRoot.MultiplyPoint3x4(v)).ToArray();
+
+            Assert.IsTrue(FbxCollisionPlacement.BakeOffsets(path));
+
+            using (var saved = FbxSourceDocument.Load(Path.GetFullPath(path)))
+            {
+                var col = FbxStructureEdit.FindNodes(saved.Scene, "Seat_COL").Single().GetMesh();
+                CollectionAssert.AreEqual(Enumerable.Repeat(4, 6).ToArray(), Sizes(col), "six quads, moved, not rebuilt from triangles");
+                Assert.AreEqual(8, col.GetControlPointsCount());
+            }
+            var after = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            var baked = after.GetComponentsInChildren<MeshFilter>(true).Single(f => f.name == "Seat_COL");
+            Assert.IsNull(LodHierarchy.OffsetFromRoot(after.transform, baked.transform), "the node sits at the root's placement");
+            var bakedMesh = MeshAccess.ReadableCopy(baked.sharedMesh);
+            created.Add(bakedMesh);
+            Assert.IsNull(FbxCollisionPlacement.SurfaceDifference(bakedMesh, expected), "its surface stays where it was");
+        }
+    }
+}
+#endif
