@@ -20,6 +20,8 @@ namespace SashaRX.UnityMeshLab
             internal float featureAngle;
             /// <summary>Upper bound on the triangles kept, as a fraction of the source's; 0 = as few as the error allows.</summary>
             internal float targetRatio;
+            /// <summary>A piece that is not closed: caps, caps and remesh, or left open (<see cref="CollisionOpenRepair"/>); a sheet stays a sheet.</summary>
+            internal CollisionMeshBuilder.OpenMeshes openMeshes;
 
             internal static Settings Default => new Settings { maxError = DefaultMaxError, featureAngle = DefaultFeatureAngle };
         }
@@ -42,6 +44,11 @@ namespace SashaRX.UnityMeshLab
             internal int shapeEdges, regions;
             /// <summary>Flat regions rebuilt, vertices taken out of them, edges flipped.</summary>
             internal CollisionPlanarRegions.Stats flat;
+            /// <summary>The branch each piece took before the simplification.</summary>
+            internal CollisionOpenRepair.Counts repair;
+            /// <summary>The surface simplified: the source welded and repaired. The fit is measured against it.</summary>
+            internal Vector3[] repairedPositions;
+            internal int[] repairedIndices;
         }
 
         internal static bool ValidSettings(Settings settings) =>
@@ -53,12 +60,16 @@ namespace SashaRX.UnityMeshLab
         {
             var result = new Result { sourceTriangles = indices.Length / 3 };
             if (!ValidSettings(settings)) { result.error = "Max error must be 0-100% of the size, the shape edge angle 0-180°, the triangle ratio 0-1"; return result; }
-            // A collider has no use for UVs or normals: corners are joined by position alone.
-            var slots = CollisionWeld.Slots(positions, CollisionWeld.Tolerance(positions), out _, out var welded);
-            var mapped = new int[indices.Length - indices.Length % 3];
-            for (int i = 0; i < mapped.Length; i++) mapped[i] = slots[indices[i]];
-            // A degenerate or repeated face would only weigh on the regions and the simplification.
-            var faces = CollisionFaceFilter.Filter(welded, mapped);
+            // A collider has no use for UVs or normals: corners are joined by position alone, degenerate and
+            // repeated faces dropped, and a piece that is not closed closed first, so the simplification
+            // works on a solid (a cap joins its flat neighbours; a border no longer pins its vertices).
+            float diagonal = Diagonal(positions);
+            var repair = CollisionOpenRepair.Repair(positions, indices, settings.openMeshes, 0, settings.maxError * diagonal);
+            var welded = repair.positions;
+            var faces = repair.indices;
+            result.repair = repair.pieces;
+            result.repairedPositions = welded;
+            result.repairedIndices = faces;
             var regions = CollisionSurfaceRegions.Build(welded, faces, settings.featureAngle);
             result.shapeEdges = regions.shapeEdgeCount;
             result.regions = regions.regionCount;

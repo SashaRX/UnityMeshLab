@@ -127,9 +127,70 @@ namespace SashaRX.UnityMeshLab.Tests
         public void TheReportSaysWhichPartsWereClosed()
         {
             var node = new CollisionReport.Node { built = CollisionReport.Built.Hulls, mesh = "Barrier", cappedParts = 1, remeshedParts = 2 };
-            Assert.AreEqual("Holes closed by flat caps in 1 part; 2 parts remeshed into a closed solid", CollisionReport.Repaired(node));
+            Assert.AreEqual("Holes closed by flat caps in 1 piece; 2 pieces remeshed into a closed solid", CollisionReport.Repaired(node));
+            var open = new CollisionReport.Node { built = CollisionReport.Built.Simplified, sheetParts = 1, openParts = 2, openReason = "edges shared by more than two faces" };
+            Assert.AreEqual("1 piece without thickness kept as a sheet; 2 pieces left open (edges shared by more than two faces)", CollisionReport.Repaired(open));
             CollectionAssert.Contains(CollisionReport.Remarks(node), CollisionReport.Repaired(node));
             Assert.IsNull(CollisionReport.Repaired(new CollisionReport.Node()));
+        }
+
+        [Test]
+        public void ASheetStaysASheet()
+        {
+            // A 2 × 2 plane of eight triangles: a cap would only lay a second plane on it.
+            var positions = new List<Vector3>();
+            var indices = new List<int>();
+            for (int x = 0; x < 2; x++)
+                for (int z = 0; z < 2; z++)
+                {
+                    int b = positions.Count;
+                    positions.AddRange(new[] { new Vector3(x, 0, z), new Vector3(x, 0, z + 1), new Vector3(x + 1, 0, z + 1), new Vector3(x + 1, 0, z) });
+                    indices.AddRange(new[] { b, b + 1, b + 2, b, b + 2, b + 3 });
+                }
+            var repaired = CollisionOpenRepair.Repair(positions.ToArray(), indices.ToArray(), CollisionMeshBuilder.OpenMeshes.CloseHoles, .5f);
+            Assert.AreEqual(CollisionOpenRepair.Outcome.Open, repaired.outcome);
+            Assert.AreEqual(1, repaired.pieces.sheets);
+            Assert.AreEqual(0, repaired.pieces.capped);
+            Assert.AreEqual(24, repaired.indices.Length, "The plane as it was.");
+            Assert.AreEqual(0, CollisionOpenRepair.Thickness(repaired.positions, repaired.indices), 1e-6f);
+        }
+
+        [Test]
+        public void EachPieceTakesItsOwnBranch()
+        {
+            Wall(true, out var closedPositions, out var closedIndices);
+            Wall(false, out var openPositions, out var openIndices);
+            var shifted = openPositions.Select(p => p + new Vector3(0, 0, 5)).ToArray();
+            var positions = closedPositions.Concat(shifted).ToArray();
+            var indices = closedIndices.Concat(openIndices.Select(i => i + closedPositions.Length)).ToArray();
+            var repaired = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, .5f);
+            Assert.AreEqual(1, repaired.pieces.closed);
+            Assert.AreEqual(1, repaired.pieces.capped);
+            Assert.AreEqual(CollisionOpenRepair.Outcome.Capped, repaired.outcome, repaired.reason);
+            Assert.IsTrue(CollisionCoacd.Closed(repaired.indices), "Both pieces closed: CoACD takes the whole.");
+        }
+
+        [Test]
+        public void ARemeshForASimplifiedColliderStaysWithinItsError()
+        {
+            Assert.AreEqual(100, CollisionOpenRepair.Needed(10, 0, .05f), "Half a cell off at most: cells of 0.1 for an error of 0.05.");
+            Assert.AreEqual(100, CollisionOpenRepair.Needed(10, .5f, .05f), "The finer of the two needs.");
+            Assert.AreEqual(128, CollisionOpenRepair.Needed(10, 0, 0));
+        }
+
+        [Test]
+        public void TheSimplifiedColliderIsMadeFromTheClosedPiece()
+        {
+            Wall(false, out var positions, out var indices);
+            var result = CollisionSimplifier.Simplify(positions, indices, CollisionSimplifier.Settings.Default);
+            Assert.IsTrue(result.ok, result.error);
+            Assert.AreEqual(1, result.repair.capped);
+            Assert.IsTrue(CollisionCoacd.Closed(result.repairedIndices), "The fit is measured against the capped wall.");
+            var left = CollisionSimplifier.Simplify(positions, indices,
+                new CollisionSimplifier.Settings { maxError = CollisionSimplifier.DefaultMaxError, featureAngle = CollisionSimplifier.DefaultFeatureAngle,
+                    openMeshes = CollisionMeshBuilder.OpenMeshes.Leave });
+            Assert.AreEqual(1, left.repair.open);
+            Assert.IsFalse(CollisionCoacd.Closed(left.repairedIndices));
         }
 
         static int[] Welded(Vector3[] positions, int[] indices)
