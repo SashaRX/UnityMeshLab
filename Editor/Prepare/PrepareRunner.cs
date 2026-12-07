@@ -17,6 +17,7 @@
 // Tools ▸ Mesh Lab ▸ Prepare ▸ Preview / Apply run each selected target's chain (its recipe's,
 // PrepareRecipe) and log each result; the Prepare tab (PrepareTool) runs it with its result shown.
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -189,17 +190,7 @@ namespace SashaRX.UnityMeshLab
                     return result;
                 }
                 case PrepareTargetKind.PrefabAsset:
-                {
-                    var root = PrefabUtility.LoadPrefabContents(target.AssetPath);
-                    try
-                    {
-                        var result = RunSteps(new PrepareContext(target, root, false), steps, apply);
-                        if (!result.Applied || !result.Changes) return result;
-                        PrefabUtility.SaveAsPrefabAsset(root, target.AssetPath, out bool saved);
-                        return saved ? result : NotSaved(result, "Unity refused to save the prefab");
-                    }
-                    finally { PrefabUtility.UnloadPrefabContents(root); }
-                }
+                    return RunPrefab(target, steps, apply);
                 default:
                     return RunModel(target, steps, apply);
             }
@@ -238,6 +229,46 @@ namespace SashaRX.UnityMeshLab
                 string imported = HasChanges(done.Except(hierarchy)) ? "the model's importer was changed, but " : "";
                 return NotSaved(result, $"{imported}the prefab variant could not be saved: {error}; apply again to finish");
             }
+        }
+
+        // A prefab: planned on its contents; the steps that change the model it is made from (its file, its importer)
+        // apply while the contents are closed, since the model is reimported; then the contents are opened again on
+        // the result for the checks that waited and the steps that change the hierarchy, and saved when those did.
+        static PrepareResult RunPrefab(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, bool apply)
+        {
+            var plans = InContents(target, context => Defer(Pass(context, steps, false)));
+            string refused = apply ? Refusal(plans) : null;
+            if (!apply || refused != null || !HasChanges(plans)) return new PrepareResult(target, plans, apply && refused == null, refused);
+
+            var done = Pass(new PrepareContext(target, null, false, "the prefab's contents are closed while its model is changed"),
+                steps.Where(s => s is IImporterStep).ToList(), true);
+            return InContents(target, context =>
+            {
+                var rest = steps.Where(s => !(s is IImporterStep)).ToList();
+                var waited = rest.Where(s => plans.Any(p => p.Step == s && p.Deferred != null)).ToList();
+                var rechecked = Pass(context, waited, false);
+                done.AddRange(rechecked);
+                string blocked = Refusal(rechecked);
+                if (blocked != null)
+                {
+                    done.AddRange(rest.Except(waited).Select(s => new PrepareStepResult(s, "not applied: " + blocked, new PrepareReport(target.Display))));
+                    string changed = HasChanges(done) ? "the model was changed, but " : "";
+                    return NotSaved(new PrepareResult(target, Ordered(steps, done), true), changed + blocked);
+                }
+                var hierarchy = Pass(context, rest.Except(waited).ToList(), true);
+                done.AddRange(hierarchy);
+                var result = new PrepareResult(target, Ordered(steps, done), true);
+                if (!HasChanges(hierarchy)) return result;
+                PrefabUtility.SaveAsPrefabAsset(context.Root, target.AssetPath, out bool saved);
+                return saved ? result : NotSaved(result, "Unity refused to save the prefab");
+            });
+        }
+
+        static T InContents<T>(PrepareTarget target, Func<PrepareContext, T> body)
+        {
+            var root = PrefabUtility.LoadPrefabContents(target.AssetPath);
+            try { return body(new PrepareContext(target, root, false)); }
+            finally { PrefabUtility.UnloadPrefabContents(root); }
         }
 
         static List<PrepareStepResult> Ordered(IReadOnlyList<IPrepareStep> steps, List<PrepareStepResult> results)
