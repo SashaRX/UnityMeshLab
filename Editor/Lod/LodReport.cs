@@ -14,14 +14,34 @@ namespace SashaRX.UnityMeshLab
                 ? $"error {level.error * 1000:0.##} mm ({level.ErrorPixels:0.##} px, allowed {level.tolerance / level.pixel:0.##} px)"
                 : $"error {level.error * 1000:0.##} mm (allowed {level.tolerance * 1000:0.##} mm)";
             string note = $"{level.triangles:N0} of {level.ceiling:N0} tris, {error}.";
-            if (level.triangles > level.ceiling || level.noLighter) note += $" Held by {LimitName(level.limit)}.";
+            if (level.triangles > level.ceiling || level.noLighter)
+            {
+                note += $" Held by {HeldBy(level)}";
+                note += level.trianglesWithoutHold > 0 ? $": without them about {level.trianglesWithoutHold:N0} tris." : ".";
+            }
             if (level.unreduced) note += " No reduction stayed within the error as measured: the level keeps the source's surface.";
             else if (level.overTolerance) note += " Went past its error to reach the ceiling.";
             if (level.shapeEdgesFreed) note += " Shape edges let go at this distance: kept, they held the level above its ceiling; the error still bounds its shape.";
             if (level.noLighter) note += " No lighter than the level before: that one stands at the shape's minimum for this error.";
-            if (level.triangles > level.ceiling && !level.unreduced) note += " " + Advice(level.limit);
+            if (level.triangles > level.ceiling && !level.unreduced)
+            {
+                note += " " + Advice(level.limit);
+                if (level.alsoHeldBy != null)
+                    foreach (var also in level.alsoHeldBy) note += " " + Advice(also);
+            }
             if (level.shapeEdges > 0) note += $" Shape edges kept: {level.shapeEdgesKept}/{level.shapeEdges}.";
             return note;
+        }
+
+        /// <summary>What holds a level, in words: one kind, or the kinds that hold it only together (where their seams meet).</summary>
+        internal static string HeldBy(LodLevel level)
+        {
+            if (level.alsoHeldBy == null || level.alsoHeldBy.Length == 0) return LimitName(level.limit);
+            var names = new System.Collections.Generic.List<string> { LimitName(level.limit) };
+            foreach (var also in level.alsoHeldBy) names.Add(LimitName(also));
+            string last = names[names.Count - 1];
+            names.RemoveAt(names.Count - 1);
+            return string.Join(", ", names) + " and " + last + " together, where they meet";
         }
 
         /// <summary>What would let a level held by <paramref name="limit"/> go lighter.</summary>

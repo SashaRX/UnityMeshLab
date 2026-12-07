@@ -34,6 +34,13 @@ namespace SashaRX.UnityMeshLab
             // Preserve user-facing LODGroup settings so the rebuild is
             // transparent.
             var old = root.GetComponent<LODGroup>();
+            // A LODGroup that belongs to a prefab cannot be removed from its instance: it takes the
+            // levels in place, as an override, and the instance stays a prefab instance.
+            if (old != null && OwnedByPrefab(old))
+            {
+                ApplyLods(old, newLods);
+                return old;
+            }
             var size = 1f;
             var fadeMode = LODFadeMode.None;
             var animateCrossFading = false;
@@ -72,6 +79,28 @@ namespace SashaRX.UnityMeshLab
         /// normalising transitions. Use when the LODGroup component doesn't
         /// need to be recreated (e.g. transition-only edits).
         /// </summary>
+        /// <summary>An object or component of a prefab instance that comes from the prefab (not added to the instance): it cannot be destroyed there.</summary>
+        internal static bool OwnedByPrefab(Object target)
+        {
+            if (target == null || !PrefabUtility.IsPartOfPrefabInstance(target)) return false;
+            if (target is GameObject go) return !PrefabUtility.IsAddedGameObjectOverride(go);
+            return target is Component component && !PrefabUtility.IsAddedComponentOverride(component);
+        }
+
+        /// <summary>
+        /// Takes a level's object out of the scene: destroyed with Undo, or, where it comes from a
+        /// prefab and cannot be destroyed in the instance, switched off with Undo and named in the log.
+        /// </summary>
+        internal static void RemoveLevelObject(GameObject go)
+        {
+            if (go == null) return;
+            if (!OwnedByPrefab(go)) { Undo.DestroyObjectImmediate(go); return; }
+            Undo.RecordObject(go, "Turn Off LOD Object");
+            go.SetActive(false);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(go);
+            UvtLog.Warn($"[LOD] '{go.name}' comes from the prefab and stays in it, switched off: remove it in the prefab if it is no longer needed.");
+        }
+
         internal static void ApplyLods(LODGroup lg, LOD[] newLods)
         {
             if (lg == null || newLods == null) return;
@@ -376,7 +405,7 @@ namespace SashaRX.UnityMeshLab
                     if (mesh && !EditorUtility.IsPersistent(mesh)) ownedMeshes.Add(mesh);
                     ctx.GeneratedLodMeshes.Remove(go);
                 }
-                if (go != null) Undo.DestroyObjectImmediate(go);
+                RemoveLevelObject(go);
             }
             foreach (var mesh in ownedMeshes)
                 if (!IsMeshReferenced(mesh)) Undo.DestroyObjectImmediate(mesh);
