@@ -225,9 +225,11 @@ namespace SashaRX.UnityMeshLab
                 readable = MeshAccess.Readable(sourceMesh, out isCopy);
                 // The grouped path keeps openings per part group; the whole mesh is one V-HACD run.
                 bool grouped = settings.groupNearbyParts || settings.prepareElements || settings.preferSimpleShapes;
-                return grouped || readable == null
+                var result = grouped || readable == null
                     ? BuildConvexDecompositionReadable(readable, settings)
                     : DecomposeKeepingOpenings(readable, readable, settings);
+                if (result.ok) RebuildFlatHullFaces(result.hulls);
+                return result;
             }
             catch (Exception e) when (IsNativeLoadFailure(e))
             {
@@ -235,6 +237,35 @@ namespace SashaRX.UnityMeshLab
             }
             finally { if (isCopy && readable != null) UnityEngine.Object.DestroyImmediate(readable); }
         }
+
+        /// <summary>
+        /// A hull's coplanar faces are one flat area: its inner points go and its triangles are
+        /// flipped to the Delaunay ones, so a hull face has no needles (CollisionPlanarRegions).
+        /// </summary>
+        internal static void RebuildFlatHullFaces(List<Mesh> hulls)
+        {
+            foreach (var hull in hulls)
+            {
+                ExtractMeshData(hull, out var positions, out var triangles);
+                var slots = MeshGeometry.WeldPositions(positions, out int count);
+                var welded = new Vector3[count];
+                for (int v = 0; v < positions.Length; v++) welded[slots[v]] = positions[v];
+                for (int i = 0; i < triangles.Length; i++) triangles[i] = slots[triangles[i]];
+                var flat = new CollisionPlanarRegions.Settings { angle = CollisionPlanarRegions.DefaultAngle,
+                    planeTolerance = CollisionSimplifier.Diagonal(welded) * HullPlaneTolerance };
+                CollisionPlanarRegions.Rebuild(welded, triangles, flat, out var rebuilt, out var indices, out _);
+                if (indices.Length < 12) continue;
+                hull.Clear();
+                hull.indexFormat = rebuilt.Length > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+                hull.SetVertices(rebuilt);
+                hull.SetTriangles(indices, 0);
+                hull.RecalculateBounds();
+            }
+        }
+
+        // A hull's points are a convex hull's corners in floats: a face's are coplanar to
+        // about a ten-thousandth of the hull's size.
+        const float HullPlaneTolerance = 1e-4f;
 
         static bool IsNativeLoadFailure(Exception e) => e is DllNotFoundException ||
             e is EntryPointNotFoundException || e is BadImageFormatException;
