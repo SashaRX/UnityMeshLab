@@ -437,6 +437,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AHiddenKeptObjectTakesNothingInFromAShownOne()
+        {
+            var (path, _, _) = Scene(false);
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+            go.transform.Find("Crate").GetComponent<MeshRenderer>().enabled = false;
+            PrefabUtility.SaveAsPrefabAsset(go, folder + "/HiddenCrate.prefab");
+            UnityEngine.Object.DestroyImmediate(go);
+
+            var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[] { (Node("Bolt"), Node("Crate")) });
+
+            Assert.That(consumers.Refusals, Has.Some.Contains("'Bolt' in '" + folder + "/HiddenCrate.prefab'"), "Bolt's faces would be hidden with the kept object");
+        }
+
+        [Test]
         public void ASkinnedRendererOfAMergedAwayMeshRefusesTheSave()
         {
             var (path, _, _) = Scene(false);

@@ -252,7 +252,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 }
                 if (role == Role.Absorbed && !TakenIn(filter, shownKept))
-                    refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows {KeptNames(filter)}, the node that takes its faces in, where the model has it and with its materials");
+                    refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows {KeptNames(filter)}, the node that takes its faces in, where the model has it, shown and with its materials");
                 root.uses.Add(new Use { path = PathOf(transform, filter), role = role, split = SplitOf(filter, filter.sharedMesh, role), mesh = filter.sharedMesh.name });
             }
             foreach (var collider in gameObject.GetComponentsInChildren<MeshCollider>(true))
@@ -379,13 +379,25 @@ namespace SashaRX.UnityMeshLab
                 && (by.place == null || Close(kept.transform.worldToLocalMatrix * absorbed.transform.localToWorldMatrix, by.place.Value))
                 && SameLook(absorbed, kept)));
 
-        // The kept object renders the faces it takes in with a material the absorbed object gave
-        // them: every material of the absorbed object's renderer is among the kept one's.
+        // The kept object renders the faces it takes in as the absorbed object did: with a material
+        // the absorbed object gave them (every one of its renderer's is among the kept one's), and
+        // shown wherever the absorbed object was shown.
         static bool SameLook(MeshFilter absorbed, MeshFilter kept)
         {
             if (!absorbed.TryGetComponent<MeshRenderer>(out var from) || !kept.TryGetComponent<MeshRenderer>(out var to)) return true;
+            if (Shown(from) && !Shown(to)) return false;
             var keptMaterials = to.sharedMaterials;
             return from.sharedMaterials.All(m => Array.IndexOf(keptMaterials, m) >= 0);
+        }
+
+        // Enabled, on an object switched on up to its root (a prefab asset's objects are in no scene,
+        // so activeInHierarchy does not tell).
+        static bool Shown(Renderer renderer)
+        {
+            if (!renderer.enabled) return false;
+            for (var t = renderer.transform; t != null; t = t.parent)
+                if (!t.gameObject.activeSelf) return false;
+            return true;
         }
 
         List<TakenBy> MergesOf(MeshFilter absorbed)
