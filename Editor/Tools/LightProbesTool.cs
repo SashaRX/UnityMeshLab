@@ -213,28 +213,38 @@ namespace SashaRX.UnityMeshLab
             ActivateDraft();
         }
 
-        // A run does not outlive the tab: it holds script reloads off and nothing would show its progress.
+        // A run and a check of the baked probes go on behind the next tab: the tab's button in the row shows them. What goes is
+        // what showing the tab needs: the room list's watch over the hierarchy, the draft's editing, the debug view.
         protected override void OnDeactivating()
         {
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             MeshLabProjectSettings.Changed -= ForgetZones;
+            DeactivateDraft();
+            ReleaseDebug();
+            // A run in flight and a result outlive the tab's absence, and so does the watch over their scene. The watch over
+            // bakes stays too (a check's start set it): what a check found is dropped by the next bake, here or away.
+            if ((run == null && result == null) || sceneChanged)
+                SceneChanges(OnSceneChanged, false);
+            SaveWindowPreferences();
+            SceneView.RepaintAll();
+        }
+
+        // The window closes: the run and a check of the baked probes stop with it, and nothing is watched any more.
+        protected override void OnClosing()
+        {
             if (run != null)
             {
                 run.Cancel();
                 EndRun();
             }
-            DeactivateDraft();
-            ReleaseDebug();
-            // The dark probes found are not kept over the tab's absence: a bake meanwhile would go unnoticed.
             Bakes(OnBaked, false);
-            dark = null;
-            measured = null;
-            // A result outlives the tab's absence, and so does the watch over its scene.
-            if (result == null || sceneChanged)
-                SceneChanges(OnSceneChanged, false);
-            SaveWindowPreferences();
-            SceneView.RepaintAll();
+            StopBakeCheck();
+            SceneChanges(OnSceneChanged, false);
         }
+
+        // The run is the tab's own work (a check of the baked probes is its job): both show on the tab while another is shown.
+        protected override bool OwnWork => run != null;
+        protected override float OwnWorkProgress => run != null ? run.Progress : -1f;
 
         public void SaveWindowPreferences() => SavePreferences(state);
 
@@ -1194,6 +1204,10 @@ namespace SashaRX.UnityMeshLab
             OnSceneSaved(scene); // A draw can also observe a changed path before the save callback.
             if (draft != null && draftScene == scene && draft.scenePath == scene.path)
                 return draft;
+            // What the checks of the baked probes found is of the scene that was open. The same scene again, as on a return
+            // to the tab, keeps it: a check that ended behind another tab has its findings to show.
+            if (draftScene != scene)
+                ForgetBakedFindings();
             var old = draft;
             draft = null;
             draftScene = scene;
@@ -1206,9 +1220,6 @@ namespace SashaRX.UnityMeshLab
             issuesVersion = -1;
             draftReport = null;
             overlapVersion = -1;
-            // The findings are of the scene that was open.
-            dark = null;
-            measured = null;
             return draft;
         }
 
@@ -1463,117 +1474,13 @@ namespace SashaRX.UnityMeshLab
                 Bakes(ForgetWrites, false);
         }
 
-        void OnBaked()
+        internal void OnBaked()
         {
             Bakes(OnBaked, false);
             // The findings were of the bake before this one.
-            dark = null;
-            measured = null;
-            prediction = null;
-            gaps = null;
+            ForgetBakedFindings();
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
-        }
-
-        void DrawBakedPanel()
-        {
-            EditorGUILayout.Space(6f);
-            EditorGUILayout.LabelField("After a Bake", EditorStyles.boldLabel);
-            var probes = LightmapSettings.lightProbes;
-            bool baked = probes != null && probes.count > 0;
-            if (baked && WrittenSinceBake.Keys.Any(IsOpen))
-                EditorGUILayout.HelpBox("Probes were written to a group after the last bake: the baked probes are the ones from before. A dark probe found now "
-                    + "may have been moved or deleted since; bake again to check the probes as they are.", MessageType.Warning);
-            using (new EditorGUI.DisabledScope(!baked))
-            {
-                if (GUILayout.Button(new GUIContent(baked ? $"Find Dark Probes among {probes.count} baked" : "Find Dark Probes (the open scenes have no baked probes)",
-                        "A probe that is black (no light from any side) or many times darker than every probe Unity blends it with usually sits inside a model, "
-                        + "under the floor or behind a wall, and darkens characters near it. Reads the baked data; the scene is not changed.")))
-                {
-                    measured = BakedProbeCheck.Measure(probes.positions, probes.bakedProbes, Lightmapping.Tetrahedralize);
-                    BakedProbeCheck.MapToGroups(measured);
-                    BakedProbeCheck.MapToZones(measured, DarkZoneBoxes());
-                    dark = null;
-                    darkRoom = null;
-                    darkKind = null;
-                    state.showDark = true;
-                    // The findings are this bake's: the next one drops them.
-                    Bakes(OnBaked, true);
-                }
-            }
-            if (measured == null)
-                return;
-
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                state.darkTimes = EditorGUILayout.Slider(new GUIContent("Darker than neighbours, times",
-                    "A probe this many times darker than the median of the probes Unity blends it with is dark. A black probe (no light from any side) is dark whatever this is."),
-                    state.darkTimes, 2f, 50f);
-                if (GUILayout.Button(new GUIContent("Clear", "Forget the dark probes found and take their marks off the Scene view"), EditorStyles.miniButton, GUILayout.Width(50)))
-                {
-                    measured = null;
-                    dark = null;
-                    SceneView.RepaintAll();
-                    return;
-                }
-            }
-            if (dark == null || !Mathf.Approximately(darkJudgedAt, state.darkTimes))
-            {
-                dark = BakedProbeCheck.Judge(measured, 1f / Mathf.Max(state.darkTimes, 1.01f));
-                darkJudgedAt = state.darkTimes;
-                SceneView.RepaintAll();
-            }
-            if (dark.Count == 0)
-            {
-                EditorGUILayout.HelpBox($"No dark probes among {measured.Count}: none is 0 0 0 or black, none is more than {state.darkTimes:0.#} times darker than its neighbours.", MessageType.Info);
-                return;
-            }
-
-            var rooms = BakedProbeCheck.ByZone(dark);
-            int picked = rooms.FindIndex(row => row.room.id == darkRoom?.id) + 1;
-            if (picked == 0)
-                darkRoom = null;
-            var labels = new[] { $"Every room ({dark.Count})" }.Concat(rooms.Select(row => $"{row.room.label} ({row.count})")).ToArray();
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                int chosen = EditorGUILayout.Popup(new GUIContent("Room", "Narrow the list and the Scene view's marks to the dark probes in one room's box"), picked, labels);
-                if (chosen != picked)
-                {
-                    darkRoom = chosen == 0 ? null : rooms[chosen - 1].room;
-                    SceneView.RepaintAll();
-                }
-                bool show = GUILayout.Toggle(state.showDark, new GUIContent("Mark", "Mark the dark probes in the Scene view"), EditorStyles.miniButton, GUILayout.Width(50));
-                if (show != state.showDark)
-                {
-                    state.showDark = show;
-                    SceneView.RepaintAll();
-                }
-            }
-            DrawDarkKind();
-            var shown = ShownDark().ToList();
-            EditorGUILayout.HelpBox($"{MeshValidation.Plural(shown.Count, "dark probe", "dark probes")}{(darkRoom != null ? " in " + darkRoom.Value.label : "")} of {measured.Count} baked"
-                + (state.showDark ? " (black spheres in the Scene view: a magenta ring is exactly 0 0 0, red black, orange darker than its neighbours). " : ". ") + "After moving or deleting one, bake the probes again.", MessageType.Warning);
-            foreach (var finding in shown.Take(DarkShown).ToList())
-            {
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    string owner = finding.group == null ? "no group of the scene has this probe (removed after the bake?)"
-                        : $"{finding.group.name} #{finding.groupIndex}" + (finding.shift > .001f ? $", moved {finding.shift * 1000f:0} mm since the bake" : "");
-                    string room = darkRoom == null ? finding.room.label + ", " : "";
-                    EditorGUILayout.LabelField(new GUIContent($"{room}{finding.reason}: {owner}", $"Luminance {finding.luminance:0.0000}, median of the neighbours {finding.neighbours:0.0000}"),
-                        EditorStyles.miniLabel);
-                    if (GUILayout.Button("Show", EditorStyles.miniButton, GUILayout.Width(50)))
-                        Frame(finding.position);
-                    using (new EditorGUI.DisabledScope(!CanTakeFinding(finding)))
-                    {
-                        if (GUILayout.Button(new GUIContent("To Draft", "Replace the draft with this probe's group and select the probe, to move or delete it and write the group back."),
-                                EditorStyles.miniButton, GUILayout.Width(64)))
-                            TakeFinding(finding);
-                    }
-                }
-            }
-            if (shown.Count > DarkShown)
-                EditorGUILayout.LabelField($"and {shown.Count - DarkShown} more{(state.showDark ? ", all marked in the Scene view" : "")}", EditorStyles.miniLabel);
         }
 
         IEnumerable<BakedProbeCheck.Finding> ShownDark() => BakedProbeCheck.ShownDark(dark, darkRoom?.id, darkKind);
@@ -1638,32 +1545,8 @@ namespace SashaRX.UnityMeshLab
                 float size = HandleUtility.GetHandleSize(finding.position) * .14f;
                 Handles.color = Color.black;
                 Handles.SphereHandleCap(0, finding.position, Quaternion.identity, size, EventType.Repaint);
-                Handles.color = DarkRing(finding.kind);
+                Handles.color = ProbePalette.Dark(finding.kind);
                 Handles.DrawWireDisc(finding.position, forward, size * .9f, 3f);
-            }
-        }
-
-        void DrawDarkKind()
-        {
-            int zero = dark.Count(finding => finding.kind == BakedProbeCheck.Darkness.Zero), black = dark.Count(finding => finding.kind == BakedProbeCheck.Darkness.Black);
-            var kinds = new BakedProbeCheck.Darkness?[] { null, BakedProbeCheck.Darkness.Zero, BakedProbeCheck.Darkness.Black, BakedProbeCheck.Darkness.Darker };
-            var kindLabels = new[] { "Every kind", $"Exactly 0 0 0 ({zero}, magenta ring)", $"Black ({black}, red ring)", $"Darker than neighbours ({dark.Count - zero - black}, orange ring)" };
-            int kindPicked = Array.IndexOf(kinds, darkKind);
-            int kindChosen = EditorGUILayout.Popup(new GUIContent("Kind", "Exactly 0 0 0: every coefficient is zero, nothing reached the probe or it was never baked. "
-                + "Black: almost no light. Darker: lit, but many times darker than the probes around it."), kindPicked, kindLabels);
-            if (kindChosen == kindPicked)
-                return;
-            darkKind = kinds[kindChosen];
-            SceneView.RepaintAll();
-        }
-
-        static Color DarkRing(BakedProbeCheck.Darkness kind)
-        {
-            switch (kind)
-            {
-                case BakedProbeCheck.Darkness.Zero: return Color.magenta;
-                case BakedProbeCheck.Darkness.Black: return Color.red;
-                default: return new Color(1f, .55f, 0f);
             }
         }
 

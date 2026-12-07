@@ -30,6 +30,12 @@ namespace SashaRX.UnityMeshLab.Tests
 
             protected override void OnActivated() => Calls.Add(Context != null && IsActive ? "activated" : "activated without a context");
             protected override void OnDeactivating() => Calls.Add("deactivating");
+            protected override void OnClosing() => Calls.Add("closing");
+
+            // A run the tab advances itself, as some tabs do beside their job.
+            public bool Going, GoingProgressKnown;
+            protected override bool OwnWork => Going;
+            protected override float OwnWorkProgress => GoingProgressKnown ? .25f : base.OwnWorkProgress;
 
             public bool Active => IsActive;
             public bool HasContext => Context != null;
@@ -216,6 +222,60 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsFalse(busy.Busy);
                 CollectionAssert.AreEqual(new[] { "first Done", "second Cancelled", "idle" }, order, "CancelJob reached the second job");
             }
+        }
+
+        [Test]
+        public void AJobGoesOnWhenItsTabIsLeftAndStopsWithTheWindow()
+        {
+            UiJobOutcome? outcome = null;
+            var tab = new Tab();
+            IUvToolBackground shown = tab;
+            tab.OnActivate(new UvToolContext(), null);
+            Assert.IsFalse(shown.Working);
+            using (var reported = new ManualResetEventSlim())
+            {
+                var job = new UiJob("Work behind another tab")
+                    .OnWorker("Work", worker =>
+                    {
+                        worker.Report(.5f);
+                        reported.Set();
+                        worker.Token.WaitHandle.WaitOne();
+                    })
+                    .Then((result, error) => outcome = result);
+                Assert.IsTrue(tab.Start(job));
+                Assert.IsTrue(reported.Wait(TimeoutMs), "The worker started");
+
+                tab.OnDeactivate();
+                job.Advance();
+
+                Assert.IsTrue(job.IsRunning, "Leaving the tab stopped its job");
+                Assert.IsTrue(shown.Working, "The tab's button shows the job that goes on behind another tab");
+                Assert.AreEqual(.5f, shown.WorkProgress, 1e-4f, "with the job's progress");
+                Assert.IsNull(outcome);
+
+                shown.OnWindowClosing();
+                Pump(job);
+            }
+
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome, "The window's end is the job's");
+            Assert.IsFalse(shown.Working);
+            CollectionAssert.AreEqual(new[] { "activated", "deactivating", "closing" }, tab.Calls);
+        }
+
+        [Test]
+        public void ATabsOwnRunShowsOnItsButtonLikeAJob()
+        {
+            var tab = new Tab();
+            IUvToolBackground shown = tab;
+
+            tab.Going = true;
+            Assert.IsTrue(shown.Working);
+            Assert.Less(shown.WorkProgress, 0f, "Not known until the tab says");
+            tab.GoingProgressKnown = true;
+            Assert.AreEqual(.25f, shown.WorkProgress, 1e-4f);
+
+            tab.Going = false;
+            Assert.IsFalse(shown.Working);
         }
 
         [Test]

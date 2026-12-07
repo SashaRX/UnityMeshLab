@@ -16,6 +16,66 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Points a notch of the mouse wheel moves the row.</summary>
         internal const float WheelStep = 40f;
 
+        /// <summary>The height of the bar a tab shows along its lower edge while its work is in flight.</summary>
+        internal const float ProgressHeight = 3f;
+
+        /// <summary>Where a tab's progress bar lies: along its lower edge, inside the button's sides.</summary>
+        internal static Rect ProgressTrack(Rect tab) => new Rect(tab.x + 1f, tab.yMax - ProgressHeight, Mathf.Max(0f, tab.width - 2f), ProgressHeight);
+
+        /// <summary>The part of the track that is filled at <paramref name="fraction"/>: all of it while the progress is not known (below 0).</summary>
+        internal static Rect ProgressFill(Rect track, float fraction) =>
+            fraction < 0f ? track : new Rect(track.x, track.y, track.width * Mathf.Clamp01(fraction), track.height);
+
+        /// <summary>
+        /// The part of a tab's button that is tinted as done, from its left side, like a taskbar button of a
+        /// program at work: seen at a glance where the bar alone is thin. The whole button while the progress is not known.
+        /// </summary>
+        internal static Rect ProgressWash(Rect tab, float fraction)
+        {
+            var track = ProgressTrack(tab);
+            var fill = ProgressFill(track, fraction);
+            return new Rect(fill.x, tab.y, fill.width, Mathf.Max(0f, tab.height - ProgressHeight));
+        }
+
+        /// <summary>Seconds one pulse of a tab at work takes, from dim to bright and back.</summary>
+        internal const double PulseSeconds = 1.6;
+
+        /// <summary>Seconds the glint takes to run the length of a tab's bar.</summary>
+        internal const double GlintSeconds = 1.6;
+
+        /// <summary>The glint's length as a part of the bar's.</summary>
+        internal const float GlintPart = .3f;
+
+        /// <summary>
+        /// How bright the tint of a tab at work is at <paramref name="time"/>, from 0 (dim) to 1 (bright) and
+        /// back in <see cref="PulseSeconds"/>: the work is alive even while its percentage stands still.
+        /// </summary>
+        internal static float Pulse(double time)
+        {
+            double phase = time % PulseSeconds / PulseSeconds;
+            if (phase < 0d) phase += 1d;
+            return .5f - .5f * Mathf.Cos((float)phase * 2f * Mathf.PI);
+        }
+
+        /// <summary>
+        /// The glint on a tab's bar at <paramref name="time"/>: a short piece that enters at the bar's left end,
+        /// runs to its right end and starts again, never outside the bar.
+        /// </summary>
+        internal static Rect ProgressGlint(Rect track, double time)
+        {
+            double phase = time % GlintSeconds / GlintSeconds;
+            if (phase < 0d) phase += 1d;
+            float length = track.width * GlintPart;
+            float start = track.x - length + (track.width + length) * (float)phase;
+            float left = Mathf.Max(track.x, start), right = Mathf.Min(track.xMax, start + length);
+            return new Rect(left, track.y, Mathf.Max(0f, right - left), track.height);
+        }
+
+        /// <summary>What a tab's tooltip says while its work is in flight.</summary>
+        internal static string ProgressTooltip(string tab, float fraction) =>
+            fraction < 0f ? tab + ": working. It goes on while another tab is shown."
+                : tab + ": " + Mathf.RoundToInt(Mathf.Clamp01(fraction) * 100f) + " %. It goes on while another tab is shown.";
+
         /// <summary>The tabs need more room than the row has.</summary>
         internal static bool Overflows(float contentWidth, float rowWidth) => contentWidth > rowWidth + .5f;
 

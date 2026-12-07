@@ -13,7 +13,7 @@ stays as it is; new interface code is written through the layer from the start.
 |------|---------------------|
 | `UiTheme` | Every colour and size: button roles (`UiRole`), states (`UiState`), heights, widths, spacing, the tab colours of the hub's tab bar |
 | `UiActions` | Buttons: `Primary` (30 px, bold, one per screen), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off. `Chip` (a small toggle over a list: a state it shows, a layer of the Scene view), `Segments` (one of several, as joined buttons) |
-| `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Range` (from–to), `Choice`, `Popup`, `Text`, `Object`, `Layers`, `Words`, `NumberRow` + `Number`; `Search` (a list's search box) |
+| `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Range` (from–to), `Choice`, `Popup`, `Text`, `Object`, `Layers`, `OptionalTag` / `OptionalLayer` (a tag or a layer behind a box: unticked is any), `Words`, `NumberRow` + `Number`; `Search` (a list's search box) |
 | `UiColumns` | A full-window tab's layout: the settings column and the result pane with a divider the user drags, stacked in a narrow window |
 | `UiSteps` | A tab that works in steps: the steps in a list on the left (each with its state, what it holds now and its action), a divider the user drags, the chosen step beside it; a row of tabs over the step in a narrow window |
 | `UiFlow` | What stands in a pane wider than a column: `Fields` (rows of fields in as many columns as fit), `Toolbars` (two rows of buttons on one line where both fit) |
@@ -183,6 +183,34 @@ The window never freezes the editor.
   (`UiJob.BusyReason`).
 - A script reload waits for the job; a cancelled or failed job writes nothing after
   the stage it stopped in.
+- Cancel stops any job, and soon. A sliced stage stops between two steps, so a step
+  stays short. A worker stage looks at its cancel token between pieces of work
+  (`UiJobWorker.ThrowIfCancelled`, or the token handed on to what it calls), at least
+  about once a second; a native call takes the cancel as a callback or runs in
+  pieces. A worker still running `UiJob.CancelSeconds` (5 s) after the cancel is left
+  behind: the job ends as Cancelled, the window is free for the next job, the stage
+  runs to its end on its own and nothing of it is used; a script reload waits for
+  it, and the log names the stage, which is a bug to fix in that stage. A thread is
+  never stopped by force: that leaves locks taken and a file half written. A stage
+  over a library that cannot run twice at once guards it itself.
+- A file is written whole or not at all: `WholeFile` writes a temporary file beside
+  the target and swaps it in when it is complete (an FBX through `FbxExport`, which
+  does the same). Never `File.WriteAll…` on the file itself. Files, assets and the
+  scene are written in the job's last stages, on the main thread, after every
+  calculation: a cancel before them leaves everything as it was, and a worker never
+  writes a file the user keeps.
+- Work belongs to its tab, not to the tab being shown: switching to another tab
+  never stops it. It goes on behind the tab shown, and the tab's button in the row
+  shows its progress, the done part tinted over a bar along its lower edge, the tint pulsing and a glint
+  running along the bar so the work is seen to be alive while its percentage stands still (`IUvToolBackground`, which
+  `MeshLabTab` implements: a job, or a run the tab advances itself and names as
+  `OwnWork`); the strip at the bottom keeps a job's phase and Cancel in view from
+  any tab. `OnDeactivating` gives back only what showing the tab needs (paint in the
+  Scene view, previews, handles, the watch over the selection) and keeps what the
+  work needs to end well: its data and its watch over what makes the result stale.
+  A result that arrives while the tab is away is there when the user comes back, as
+  fresh as one seen through. Only the window's end stops work (`OnClosing`), and
+  Cancel.
 - A call Unity only allows on the main thread and that cannot be sliced (an asset
   import, an FBX write) is an `AtOnce` stage and says so before it starts: its
   button's tooltip, and the strip while it runs.
