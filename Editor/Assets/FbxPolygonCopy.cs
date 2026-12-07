@@ -409,30 +409,34 @@ namespace SashaRX.UnityMeshLab
 
                 var targets = faces.Select(f => Enumerable.Repeat(-1, f.Length).ToArray()).ToList();
                 var open = new List<(int face, int k)>();
+                var conflicts = new Dictionary<(int face, int k), HashSet<int>>();
                 for (int f = 0; f < faces.Count; f++)
                     for (int k = 0; k < faces[f].Length; k++)
                     {
-                        targets[f][k] = Choose(faces[f], k, near, split, out bool undecided);
-                        if (undecided) open.Add((f, k));
+                        targets[f][k] = Choose(faces[f], k, near, split, out var along);
+                        if (along == null) continue;
+                        open.Add((f, k));
+                        if (along.Count > 1) conflicts[(f, k)] = along;
                     }
-                PassOn(faces, targets, open, split);
+                PassOn(faces, targets, open, conflicts, split);
                 return targets;
             }
 
             // A corner's earlier point: the one point at a place the file does not split, else the
             // one candidate joined along an opened edge to a candidate of the corner before or
-            // after it; undecided when the place is split and that is not one point.
-            int Choose(int[] face, int k, Dictionary<int, List<int>> near, Dictionary<int, bool> split, out bool undecided)
+            // after it. Undecided (-1, with the candidates it was joined to in along: none, or
+            // several in conflict) when the place is split and that is not one point.
+            int Choose(int[] face, int k, Dictionary<int, List<int>> near, Dictionary<int, bool> split, out HashSet<int> along)
             {
-                undecided = false;
+                along = null;
                 var candidates = near[face[k]];
                 if (candidates.Count == 0) return -1;
                 if (!split[face[k]]) return candidates[0];
-                var along = new HashSet<int>();
+                var joined = new HashSet<int>();
                 foreach (int other in Beside(face, k))
-                    along.UnionWith(candidates.Where(a => near[other].Exists(b => b != a && opened.Contains(Edge(a, b)))));
-                if (along.Count == 1) return along.First();
-                undecided = true;
+                    joined.UnionWith(candidates.Where(a => near[other].Exists(b => b != a && opened.Contains(Edge(a, b)))));
+                if (joined.Count == 1) return joined.First();
+                along = joined;
                 return -1;
             }
 
@@ -442,14 +446,37 @@ namespace SashaRX.UnityMeshLab
             // A corner left open takes the choice the piece's other faces made at its point when
             // they agree on one: the corners at one point joined across the piece's shared edges
             // whose other end is not at such a place form a group, and the group's open corners
-            // take its one choice. A group with two choices, or none, leaves them all open, so
-            // the outcome does not hang on the order of the faces.
-            static void PassOn(List<int[]> faces, List<int[]> targets, List<(int face, int k)> open, Dictionary<int, bool> split)
+            // take its one choice. A corner joined to two points counts both. A group with two
+            // choices, or none, leaves them all open, so the outcome does not hang on the order
+            // of the faces and no conflict is lost.
+            static void PassOn(List<int[]> faces, List<int[]> targets, List<(int face, int k)> open,
+                Dictionary<(int face, int k), HashSet<int>> conflicts, Dictionary<int, bool> split)
             {
                 if (open.Count == 0) return;
                 var byEdge = FacesByEdge(faces);
                 var first = new int[faces.Count + 1];
                 for (int f = 0; f < faces.Count; f++) first[f + 1] = first[f] + faces[f].Length;
+                var groups = Groups(faces, first, byEdge, split);
+                var choices = new Dictionary<int, HashSet<int>>();
+                void Offer(int f, int k, IEnumerable<int> points)
+                {
+                    int group = groups.Find(first[f] + k);
+                    if (!choices.TryGetValue(group, out var set)) choices[group] = set = new HashSet<int>();
+                    set.UnionWith(points);
+                }
+                for (int f = 0; f < faces.Count; f++)
+                    for (int k = 0; k < faces[f].Length; k++)
+                        if (targets[f][k] >= 0 && split[faces[f][k]]) Offer(f, k, new[] { targets[f][k] });
+                foreach (var conflict in conflicts) Offer(conflict.Key.face, conflict.Key.k, conflict.Value);
+                foreach (var (f, k) in open)
+                    if (choices.TryGetValue(groups.Find(first[f] + k), out var set) && set.Count == 1)
+                        targets[f][k] = set.First();
+            }
+
+            // The corners (numbered from first[face]) at one split point joined across a shared
+            // edge whose other end is not split.
+            static DisjointSet Groups(List<int[]> faces, int[] first, Dictionary<(int, int), List<int>> byEdge, Dictionary<int, bool> split)
+            {
                 var groups = new DisjointSet(first[faces.Count]);
                 for (int f = 0; f < faces.Count; f++)
                     for (int k = 0; k < faces[f].Length; k++)
@@ -460,18 +487,7 @@ namespace SashaRX.UnityMeshLab
                             foreach (int g in byEdge[Edge(s, other)].Where(g => g != f))
                                 groups.Union(first[f] + k, first[g] + Array.IndexOf(faces[g], s));
                     }
-                var choices = new Dictionary<int, HashSet<int>>();
-                for (int f = 0; f < faces.Count; f++)
-                    for (int k = 0; k < faces[f].Length; k++)
-                    {
-                        if (targets[f][k] < 0 || !split[faces[f][k]]) continue;
-                        int group = groups.Find(first[f] + k);
-                        if (!choices.TryGetValue(group, out var set)) choices[group] = set = new HashSet<int>();
-                        set.Add(targets[f][k]);
-                    }
-                foreach (var (f, k) in open)
-                    if (choices.TryGetValue(groups.Find(first[f] + k), out var set) && set.Count == 1)
-                        targets[f][k] = set.First();
+                return groups;
             }
 
             // The faces on each edge of the piece.

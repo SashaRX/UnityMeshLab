@@ -448,6 +448,35 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // A corner joined to A along one opened edge and to B along the other is in conflict: its
+        // neighbour across an edge, which reaches only B, does not settle it to B.
+        [Test]
+        public void ACornerJoinedToTwoPointsStaysApartThoughItsNeighbourTakesOne()
+        {
+            var file = new FbxMeshData
+            {
+                controlPoints = new double[]
+                {
+                    0, 0, 0, -10, 0, 0, -10, -10, 0, 0, -10, 0,   // 0-3: quad A, its point A at 0
+                    0, 0, 0, 10, 0, 0, 10, 10, 0, 5, 10, 0,       // 4-7: quad B, its point B at 4
+                    -20, 20, 0, 20, 20, 0,                        // 8-9: left out with them
+                },
+                polygonSizes = new[] { 4, 4, 3, 3 },
+                polygonVertices = new[] { 1, 2, 3, 0, 4, 5, 6, 7, 1, 0, 8, 4, 7, 9 },
+            };
+            var places = new[] { new double[] { 0, 0, 0 }, new double[] { -10, 0, 0 }, new double[] { 5, 10, 0 }, new double[] { -5, 20, 0 } };
+            using var manager = FbxManager.Create();
+            var scene = FbxScene.Create(manager, "Weld");
+            var made = BuildWelded(scene, file, new[] { 0, 1 }, Triangles(places, 0, 1, 2, 0, 2, 3));
+
+            Assert.AreEqual(4, made.GetPolygonCount());
+            int a = Corners(made, 0).Single(c => Near(At(made, c), places[0]));
+            int b = Corners(made, 1).Single(c => Near(At(made, c), places[0]));
+            Assert.AreEqual(b, made.GetPolygonVertex(3, 0), "the face reaching only B's opened edge takes B");
+            CollectionAssert.DoesNotContain(new[] { a, b }, made.GetPolygonVertex(2, 0), "the face joined to both A and B takes neither");
+            Assert.AreEqual(10, made.GetControlPointsCount());
+        }
+
         // Where the file has one point at each place, a face filling a hole shares both edges around it.
         [Test]
         public void AWeldedFaceFillingAHoleSharesTheEdgesOnBothSides()
