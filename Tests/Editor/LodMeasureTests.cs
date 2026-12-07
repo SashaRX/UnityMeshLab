@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
@@ -137,6 +138,40 @@ namespace SashaRX.UnityMeshLab.Tests
             var larger = LodTestShapes.Box(4, 2);
             float deviation = LodMeasure.SilhouetteDeviation(source.positions, source.AllTriangles(), larger.positions, larger.AllTriangles());
             Assert.That(deviation, Is.GreaterThan(.45f), "the part of the larger box outside the source's outline is measured");
+        }
+
+        [Test]
+        public void HausdorffSeesASmallTriangleThatIsGone()
+        {
+            // A sliver standing 1 cm off a flat sheet, every vertex of it kept by the sheet:
+            // only its inside tells it is gone, and it is too small for an area sample.
+            var positions = new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(.5f, 0, .01f) };
+            var level = new[] { 0, 1, 2, 1, 3, 2 };
+            var source = new[] { 0, 1, 2, 1, 3, 2, 0, 3, 1 };
+            Assert.That(LodMeasure.Hausdorff(positions, source, positions, level, samples: 4), Is.GreaterThan(.002f));
+        }
+
+        [Test]
+        public void ColourChainBelowTheThresholdDoesNotJoinItsEnds()
+        {
+            // Three copies of a fan's centre, each a step of 0.015 apart in red: neighbours are alike
+            // (threshold 0.02), the two ends are not and stay two vertices.
+            var positions = new List<Vector3>();
+            var colors = new List<Color>();
+            var triangles = new List<int>();
+            for (int k = 0; k < 3; k++)
+            {
+                float a0 = k * 2 * Mathf.PI / 3, a1 = (k + 1) * 2 * Mathf.PI / 3;
+                int c = positions.Count;
+                positions.Add(Vector3.zero); colors.Add(new Color(k * .015f, 0, 0));
+                positions.Add(new Vector3(Mathf.Cos(a0), 0, Mathf.Sin(a0))); colors.Add(Color.black);
+                positions.Add(new Vector3(Mathf.Cos(a1), 0, Mathf.Sin(a1))); colors.Add(Color.black);
+                triangles.AddRange(new[] { c, c + 2, c + 1 });
+            }
+            var surface = new LodSurface(positions.ToArray(), new[] { triangles.ToArray() }, colors: colors.ToArray());
+            var features = new LodFeatures(surface, Defaults);
+            int atCentre = features.workSource.Count(v => positions[v] == Vector3.zero);
+            Assert.That(atCentre, Is.EqualTo(2), "red 0 and 0.03 are not one vertex");
         }
 
         [Test]

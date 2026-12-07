@@ -167,6 +167,7 @@ namespace SashaRX.UnityMeshLab
             var local = new int[s.positions.Length];
             var counted = new bool[s.positions.Length];
             var atSlot = new Dictionary<int, List<int>>();
+            var clusters = new List<List<int>>();
             float normalCos = Mathf.Cos(Mathf.Clamp(settings.shapeAngle, 0, 180) * Mathf.Deg2Rad);
             int at = 0;
             for (int sub = 0; sub < s.submeshes.Length; sub++)
@@ -182,10 +183,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     if (!group.Contains(vertex)) group.Add(vertex);
                 }
-                foreach (var group in atSlot.Values)
-                    for (int x = 0; x < group.Count; x++)
-                        for (int y = x + 1; y < group.Count; y++)
-                            if (Compatible(group[x], group[y], normalCos)) merged.Union(group[x], group[y]);
+                foreach (var group in atSlot.Values) MergeCompatible(group, merged, clusters, normalCos);
                 foreach (int vertex in s.submeshes[sub])
                 {
                     int root = merged.Find(vertex);
@@ -216,6 +214,29 @@ namespace SashaRX.UnityMeshLab
             {
                 var n = normalSums[w];
                 normals[w] = n.sqrMagnitude > 1e-20f ? n.normalized : s.normals[source[w]];
+            }
+        }
+
+        /// <summary>
+        /// The vertices of one point in one submesh made one where they are alike: a vertex joins
+        /// the first set it is alike with every member of, so a chain of small differences never
+        /// joins two vertices that differ past the thresholds.
+        /// </summary>
+        void MergeCompatible(List<int> group, DisjointSet merged, List<List<int>> clusters, float normalCos)
+        {
+            clusters.Clear();
+            foreach (int vertex in group)
+            {
+                List<int> home = null;
+                foreach (var cluster in clusters)
+                {
+                    bool alike = true;
+                    foreach (int member in cluster)
+                        if (!Compatible(member, vertex, normalCos)) { alike = false; break; }
+                    if (alike) { home = cluster; break; }
+                }
+                if (home == null) clusters.Add(new List<int>(2) { vertex });
+                else { merged.Union(home[0], vertex); home.Add(vertex); }
             }
         }
 
