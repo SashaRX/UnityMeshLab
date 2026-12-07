@@ -1003,6 +1003,11 @@ namespace SashaRX.UnityMeshLab
                 var r = resolve(shift.name);
                 if (r.mesh.GetNodeCount() > 1)
                     throw new FbxStructureRefusalException($"'{shift.name}': its FBX mesh is shown by {r.mesh.GetNodeCount()} nodes; moving its points would move it under each of them");
+                // The shift is made for the pose the file stands in: under an animated node it would turn or
+                // scale with the animation, and the root's move would not cancel it in other poses.
+                for (var node = r.mesh.GetNode(0); node != null; node = node.GetParent())
+                    if (FbxStructureEdit.HasTransformAnimation(node))
+                        throw new FbxStructureRefusalException($"'{shift.name}': '{node.GetName()}' is animated; the pivot of an animated model cannot be moved through its points");
                 if (!taken.Add(r.mesh))
                     throw new FbxStructureRefusalException($"'{shift.name}': its FBX mesh is edited twice in one save");
                 targets.Add((shift, r));

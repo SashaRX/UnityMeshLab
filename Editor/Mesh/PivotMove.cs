@@ -272,7 +272,7 @@ namespace SashaRX.UnityMeshLab
             using var plan = new FbxStructurePlan();
             string refused = PlanShifts(target, pivot, plan);
             if (refused != null) return refused;
-            var consumers = PivotConsumers.Scan(target.model, target.fbxPath);
+            var consumers = PivotConsumers.Scan(target.model, target.fbxPath, pivot);
             if (consumers.Refusals.Count > 0)
             {
                 string why = $"'{file}' was not written: {string.Join("; ", consumers.Refusals)}";
@@ -302,7 +302,7 @@ namespace SashaRX.UnityMeshLab
                 state = UiState.NotRun;
                 return $"'{file}' did not change";
             }
-            var (scene, prefabs, added) = consumers.Apply(pivot);
+            var (scene, prefabs, added) = consumers.Apply();
             string line = $"'{file}': pivot moved by {Format(pivot)} in {plan.pointShifts.Count} mesh(es)"
                 + (scene > 0 ? $"; {scene} scene object(s) moved to stay in place" : "")
                 + (prefabs > 0 ? $"; {prefabs} prefab asset(s) saved with their instances in place" : "")
