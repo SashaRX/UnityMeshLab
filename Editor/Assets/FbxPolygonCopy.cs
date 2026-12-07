@@ -273,7 +273,7 @@ namespace SashaRX.UnityMeshLab
             {
                 point = points.Count;
                 points.Add(xyzw);
-                weld?.Add(xyzw, point, piece);
+                weld?.Hold(xyzw, point, piece);
             }
             pointOf[(piece, sourcePoint)] = point;
             return point;
@@ -289,10 +289,10 @@ namespace SashaRX.UnityMeshLab
             internal Welding(List<Read> reads)
             {
                 double extent = 0;
-                foreach (var read in reads)
-                    for (int i = 0; i < read.piece.mesh.GetControlPointsCount(); i++)
+                foreach (var mesh in reads.Select(read => read.piece.mesh))
+                    for (int i = 0; i < mesh.GetControlPointsCount(); i++)
                     {
-                        var v = read.piece.mesh.GetControlPointAt(i);
+                        var v = mesh.GetControlPointAt(i);
                         extent = Math.Max(extent, Math.Max(Math.Abs(v.X), Math.Max(Math.Abs(v.Y), Math.Abs(v.Z))));
                     }
                 reach = Math.Max(extent * 1e-6, 1e-9);
@@ -300,7 +300,7 @@ namespace SashaRX.UnityMeshLab
 
             (long, long, long) Cell(double[] p) => ((long)Math.Floor(p[0] / reach), (long)Math.Floor(p[1] / reach), (long)Math.Floor(p[2] / reach));
 
-            internal void Add(double[] p, int point, int piece)
+            internal void Hold(double[] p, int point, int piece)
             {
                 var cell = Cell(p);
                 if (!cells.TryGetValue(cell, out var list)) cells[cell] = list = new List<(int, int)>();
