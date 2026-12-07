@@ -371,27 +371,38 @@ namespace SashaRX.UnityMeshLab
             }
             else if (FewerVertices(entry.fbxMesh, result) && !plan.joins.Contains(name))
                 plan.joins.Add(name);
-            var edit = MaterialChange(entry, merge?.refusal == null ? merge?.kept : null);
+            var edit = MaterialChange(entry, merge != null && !merge.Refused ? merge.kept : null);
             if (edit != null) plan.materials.Add(edit);
         }
 
         // A merge writes its geometry into the kept node's mesh, as any edit of its faces, and
         // drops the nodes it took in. Two renderers of one node (scene instances of the model)
-        // are one merge, which drops the nodes either took in.
+        // are one merge only when they took in the same nodes: the file keeps one mesh for the
+        // node, so a node that only one of them took in would lose its faces, even where the
+        // two results look alike.
         static void PlanMerge(FbxStructurePlan plan, MeshMergeRecords.Record merge, string name, Mesh result, bool uv1Work)
         {
-            if (merge.refusal != null) { plan.refusals.Add(merge.refusal); return; }
+            if (merge.Refused) { plan.refusals.Add(merge.refusal); return; }
+            var planned = plan.merges.Find(m => SamePart(m.kept, merge.kept));
+            if (planned != null && !SameParts(planned.absorbed, merge.absorbed))
+            {
+                plan.refusals.Add($"Two objects of the FBX node '{merge.kept.nodeName}' merged different nodes into it; the file has one mesh for that node");
+                return;
+            }
             AddReshaped(plan, name, result);
             plan.wholeMeshUv1Edited |= uv1Work;
-            var planned = plan.merges.Find(m => m.kept.meshName == merge.kept.meshName && m.kept.nodeName == merge.kept.nodeName);
-            if (planned == null)
-            {
-                planned = new FbxStructurePlan.Merge { kept = merge.kept };
-                plan.merges.Add(planned);
-            }
+            if (planned != null) return;
+            planned = new FbxStructurePlan.Merge { kept = merge.kept };
             foreach (var part in merge.absorbed)
-                if (!planned.absorbed.Exists(p => p.meshName == part.meshName && p.nodeName == part.nodeName)) planned.absorbed.Add(part);
+                if (!planned.absorbed.Exists(p => SamePart(p, part))) planned.absorbed.Add(part);
+            plan.merges.Add(planned);
         }
+
+        static bool SamePart(MeshMergeRecords.Part a, MeshMergeRecords.Part b)
+            => a.meshName == b.meshName && a.nodeName == b.nodeName;
+
+        static bool SameParts(List<MeshMergeRecords.Part> a, List<MeshMergeRecords.Part> b)
+            => a.TrueForAll(p => b.Exists(q => SamePart(p, q))) && b.TrueForAll(p => a.Exists(q => SamePart(p, q)));
 
         /// <summary>
         /// The file's faces on fewer vertices: a Weld joined vertices the import keeps apart,

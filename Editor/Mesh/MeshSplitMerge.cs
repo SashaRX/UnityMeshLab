@@ -284,9 +284,9 @@ namespace SashaRX.UnityMeshLab
             var earlier = MeshMergeRecords.Find(e.sceneEditMesh, record.fbxPath);
             if (earlier != null)
             {
-                record.refusal ??= earlier.refusal;
+                record.Refuse(earlier.refusal);
                 if (earlier.absorbed.Exists(p => SameNode(p, record.kept)))
-                    record.refusal ??= $"'{record.kept.nodeName}' was taken in by an earlier merge and is now the node kept; the file cannot hold both";
+                    record.Refuse($"'{record.kept.nodeName}' was taken in by an earlier merge and is now the node kept; the file cannot hold both");
                 foreach (var p in earlier.absorbed) AddAbsorbed(record, p);
             }
             if (e == first) return;
@@ -294,11 +294,11 @@ namespace SashaRX.UnityMeshLab
             var kept = record.kept;
             string file = System.IO.Path.GetFileName(record.fbxPath);
             if (part == null)
-                record.refusal ??= $"'{e.renderer.name}' was merged into '{first.renderer.name}' but which node of '{file}' it is cannot be told (made in the scene, another model's, or an unpacked object of a mesh several nodes show), so the file cannot drop it";
+                record.Refuse($"'{e.renderer.name}' was merged into '{first.renderer.name}' but which node of '{file}' it is cannot be told (made in the scene, another model's, or an unpacked object of a mesh several nodes show), so the file cannot drop it");
             else if (SameNode(part, kept))
-                record.refusal ??= $"'{e.renderer.name}' and '{first.renderer.name}' are both the FBX node '{kept.nodeName}', so the file cannot drop one of them";
+                record.Refuse($"'{e.renderer.name}' and '{first.renderer.name}' are both the FBX node '{kept.nodeName}', so the file cannot drop one of them");
             else if (taken.Exists(p => SameNode(p, part)))
-                record.refusal ??= $"'{e.renderer.name}' is the FBX node '{part.nodeName}' a second time in this merge; the file holds its faces once";
+                record.Refuse($"'{e.renderer.name}' is the FBX node '{part.nodeName}' a second time in this merge; the file holds its faces once");
             else
             {
                 taken.Add(part);

@@ -37,8 +37,17 @@ namespace SashaRX.UnityMeshLab
             public string fbxPath;
             public Part kept;
             public List<Part> absorbed = new List<Part>();
-            /// <summary>Why the file cannot take this merge as an edit; null when it can.</summary>
+            /// <summary>Why the file cannot take this merge as an edit; null or empty when it can (a domain reload brings null back as empty).</summary>
             public string refusal;
+
+            /// <summary>Whether the file cannot take this merge: <see cref="refusal"/> holds a reason.</summary>
+            internal bool Refused => !string.IsNullOrEmpty(refusal);
+
+            /// <summary>Refuses the merge for <paramref name="why"/>, unless it is refused already or <paramref name="why"/> is empty.</summary>
+            internal void Refuse(string why)
+            {
+                if (!Refused && !string.IsNullOrEmpty(why)) refusal = why;
+            }
         }
 
         [SerializeField] List<Record> records = new List<Record>();

@@ -334,21 +334,7 @@ namespace SashaRX.UnityMeshLab.Tests
             KeepCrateFirst(report);
             Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "first merge"));
 
-            var second = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
-            created.Add(second);
-            var renderers = second.GetComponentsInChildren<MeshRenderer>();
-            var material = instance.GetComponentsInChildren<MeshRenderer>().First().sharedMaterial;
-            foreach (var r in renderers)
-            {
-                r.sharedMaterial = material;
-                PrefabUtility.RecordPrefabInstancePropertyModifications(r);
-            }
-            var lods = second.AddComponent<LODGroup>();
-            lods.SetLODs(new[] { new LOD(.1f, renderers.Cast<Renderer>().ToArray()) });
-            var ctx2 = new UvToolContext();
-            ctx2.Refresh(lods);
-            var report2 = MeshSplitMerge.Scan(ctx2);
-            Assert.AreEqual(1, report2.merge.Count);
+            var (ctx2, report2) = SecondInstance(path, instance);
             var entries = report2.merge[0].entries;
             entries.RemoveAll(e => e.renderer.name == "Crate");
             entries.Sort((a, b) => a.renderer.name == "Bolt" ? -1 : b.renderer.name == "Bolt" ? 1 : 0);
@@ -363,6 +349,62 @@ namespace SashaRX.UnityMeshLab.Tests
                 group.Select(p => p.e.PreviewCopy(p.Item2)).ToList(), FbxChannelWrite.Supported, output, null, plan));
             StringAssert.Contains("'Bolt'", error.Message);
             Assert.IsFalse(File.Exists(output));
+        }
+
+        // Another instance of the model, its three objects of one material: one merge of all three.
+        (UvToolContext ctx, MeshSplitMerge.Report report) SecondInstance(string path, GameObject first)
+        {
+            var second = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            created.Add(second);
+            var renderers = second.GetComponentsInChildren<MeshRenderer>();
+            var material = first.GetComponentsInChildren<MeshRenderer>().First().sharedMaterial;
+            foreach (var r in renderers)
+            {
+                r.sharedMaterial = material;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(r);
+            }
+            var lods = second.AddComponent<LODGroup>();
+            lods.SetLODs(new[] { new LOD(.1f, renderers.Cast<Renderer>().ToArray()) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(lods);
+            var report = MeshSplitMerge.Scan(ctx);
+            Assert.AreEqual(1, report.merge.Count);
+            return (ctx, report);
+        }
+
+        [Test]
+        public void MergesOfTwoInstancesIntoOneNodeThatTookInDifferentNodesAreRefused()
+        {
+            // One instance merges Bolt into Crate, another Other into Crate: the file has one Crate mesh.
+            var (path, ctx, instance) = Scene(false);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "first merge"));
+
+            var (ctx2, report2) = SecondInstance(path, instance);
+            report2.merge[0].entries.RemoveAll(e => e.renderer.name == "Bolt");
+            KeepCrateFirst(report2);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx2, report2.merge, "second merge"));
+
+            var group = ctx.MeshEntries.Concat(ctx2.MeshEntries)
+                .Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
+            using var plan = FbxStructureWrite.Plan(path, group, 0);
+            Assert.IsTrue(plan.refusals.Exists(r => r.Contains("merged different nodes into it")), string.Join("; ", plan.refusals));
+            Assert.AreEqual(1, plan.merges.Count);
+        }
+
+        [Test]
+        public void ARefusalEmptiedByADomainReloadIsNoRefusal()
+        {
+            // A domain reload brings a record's null refusal back as an empty string.
+            var record = new MeshMergeRecords.Record { refusal = "" };
+            Assert.IsFalse(record.Refused);
+            record.Refuse("the reason");
+            Assert.AreEqual("the reason", record.refusal);
+            record.Refuse("another");
+            Assert.AreEqual("the reason", record.refusal);
+            record.Refuse(null);
+            Assert.IsTrue(record.Refused);
         }
 
         [Test]
