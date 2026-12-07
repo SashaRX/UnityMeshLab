@@ -821,6 +821,8 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Info($"[Pipeline] '{copied.fbxMesh.name}': {group.Count() + 1} renderers show one FBX mesh; it is processed once, " +
                     $"on '{(copied.renderer ? copied.renderer.name : copied.fbxMesh.name)}' (LOD{copied.lodIndex}), and the others take its result.");
             }
+            // The stage fingerprints count a copy as the user included it, not as the run sets it aside.
+            setAsideCopies = new HashSet<MeshEntry>(copies.Keys);
             foreach (var copy in copies.Keys) copy.include = false;
             // A target of a copy's mesh group transfers from the copy's processed entry.
             copySources = copies.Where(kv => kv.Key.lodIndex == ctx.SourceLodIndex && !string.IsNullOrEmpty(kv.Key.meshGroupKey))
@@ -835,6 +837,7 @@ namespace SashaRX.UnityMeshLab
             {
                 copySources = null;
                 foreach (var copy in copies.Keys) copy.include = true;
+                setAsideCopies = null;
             }
         }
 

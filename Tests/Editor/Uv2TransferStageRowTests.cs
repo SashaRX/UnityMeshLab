@@ -113,6 +113,36 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AMeshIncludedAfterTheRunDatesItsStageButACopySetAsideDoesNot()
+        {
+            var context = new UvToolContext { AtlasResolution = 1024 };
+            var source = new MeshEntry { lodIndex = 0, include = true };
+            var target = new MeshEntry { lodIndex = 1, include = true };
+            var later = new MeshEntry { lodIndex = 1, include = false };
+            var copy = new MeshEntry { lodIndex = 0, include = true };
+            context.MeshEntries.AddRange(new[] { source, target, later, copy });
+            var workflow = Workflow(context);
+            var setAside = typeof(UvTransferWorkflow).GetField("setAsideCopies", Private);
+
+            // A full run sets the copy aside while it takes the settings, then includes it again.
+            copy.include = false;
+            setAside.SetValue(workflow, new System.Collections.Generic.HashSet<MeshEntry> { copy });
+            foreach (int n in new[] { 4, 5 })
+            {
+                SetOutcome(workflow, n, "Success");
+                NoteSettings(workflow, n);
+            }
+            copy.include = true;
+            setAside.SetValue(workflow, null);
+            Assert.AreEqual(UiState.Ok, Stage(workflow, 4).State, "the copy the run set aside is no change");
+            Assert.AreEqual(UiState.Ok, Stage(workflow, 5).State);
+
+            later.include = true;
+            Assert.AreEqual(UiState.Ok, Stage(workflow, 4).State, "a target LOD's mesh leaves Repack as it is");
+            Assert.AreEqual(UiState.Stale, Stage(workflow, 5).State, "a target mesh included after the Transfer has no UV2 from it");
+        }
+
+        [Test]
         public void ResettingTheWorkingCopiesForgetsEveryStage()
         {
             var workflow = Workflow(new UvToolContext());

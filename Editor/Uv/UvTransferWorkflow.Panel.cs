@@ -73,9 +73,11 @@ namespace SashaRX.UnityMeshLab
 
             if (ctx.LodGroup != null)
             {
-                ctx.SourceLodIndex = UiFields.IntSlider("Source LOD",
-                    "The LOD whose UV0 is repacked into the new UV2 and transferred to the others.",
-                    ctx.SourceLodIndex, 0, ctx.LodCount - 1);
+                // A run reads the source LOD target by target: it holds still while one is in flight.
+                using (new EditorGUI.DisabledScope(_pipelineInFlight))
+                    ctx.SourceLodIndex = UiFields.IntSlider("Source LOD",
+                        "The LOD whose UV0 is repacked into the new UV2 and transferred to the others.",
+                        ctx.SourceLodIndex, 0, ctx.LodCount - 1);
                 DrawSetupLods();
             }
             else if (ctx.StandaloneMesh) DrawWithoutLodGroupSetup();
@@ -485,16 +487,24 @@ namespace SashaRX.UnityMeshLab
                         ctx.XatlasBilinear, ctx.XatlasBlockAlign, ctx.XatlasBlockSize, ctx.PostPackDensityCorrection,
                         ctx.XatlasTexelsPerUnit.ToString(c));
                 case 5:
-                    return string.Join("|", ctx.LodsShareLod0Lightmap, ctx.SourceLodIndex,
+                    return string.Join("|", ctx.LodsShareLod0Lightmap, ctx.SourceLodIndex, TargetMeshesKey(),
                         TransferBoundaryToleranceTexels.ToString(c), StageSettings(4));
             }
             return null;
         }
 
         // The source LOD's meshes in the pack: a mesh included after the Repack has no atlas yet.
-        string SourceMeshesKey() => string.Join(",", ctx.MeshEntries
-            .Where(e => e.include && e.lodIndex == ctx.SourceLodIndex)
+        string SourceMeshesKey() => IncludedMeshesKey(e => e.lodIndex == ctx.SourceLodIndex);
+
+        // The target LODs' meshes: one included after the Transfer has no UV2 from it yet.
+        string TargetMeshesKey() => IncludedMeshesKey(e => e.lodIndex != ctx.SourceLodIndex);
+
+        // The meshes the user included, a copy of one FBX mesh that a full run sets aside counted as included.
+        string IncludedMeshesKey(Func<MeshEntry, bool> where) => string.Join(",", ctx.MeshEntries
+            .Where(e => (e.include || setAsideCopies != null && setAsideCopies.Contains(e)) && where(e))
             .Select(e => e.renderer ? e.renderer.GetInstanceID() : 0));
+
+        HashSet<MeshEntry> setAsideCopies;
 
         void DrawSymmetryStageSettings()
         {
