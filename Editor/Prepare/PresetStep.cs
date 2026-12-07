@@ -49,7 +49,6 @@ namespace SashaRX.UnityMeshLab
 
         public string SkipReason(PrepareContext context)
         {
-            if (context.Target.Kind == PrepareTargetKind.PrefabAsset) return "an importer preset is applied to the model: prepare the FBX, or a scene object made from it";
             string model = context.Target.ModelPath;
             if (model == null) return "it is not made from a model: there is no importer to set";
             if (preset == null) return "the recipe sets no importer preset (Project Settings ▸ Mesh Lab ▸ Prepare: Recipes)";

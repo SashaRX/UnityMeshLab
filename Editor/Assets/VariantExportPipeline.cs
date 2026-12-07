@@ -72,23 +72,31 @@ namespace SashaRX.UnityMeshLab
             return meshes.Count;
         }
 
-        // Capture the current vertex colors of every mesh BakeSolidColorOnEntries
-        // would paint, so the batch can be rolled back. A null value means the
-        // mesh had no colors32 and should be cleared on restore.
-        static Dictionary<Mesh, Color32[]> SnapshotEntryColors(IEnumerable<MeshEntry> entries)
+        // A variant's entries: every entry PaintableMeshes would paint, once more, its mesh a
+        // copy of the entry's working mesh in the variant's colour, marked as a written
+        // channel. The save takes the colour as an edit from the copy alone: the scene and
+        // asset meshes are never painted, and a Read/Write-disabled import (which the save
+        // otherwise counts as unedited) is no exception. The copies go into owned.
+        internal static List<MeshEntry> PaintedCopies(IEnumerable<MeshEntry> entries, Color color, List<Mesh> owned)
         {
-            var backup = new Dictionary<Mesh, Color32[]>();
-            foreach (var mesh in PaintableMeshes(entries))
-                backup[mesh] = VertexChannels.SnapshotColors(mesh);
-            return backup;
-        }
-
-        // Restore vertex colors captured by SnapshotEntryColors.
-        static void RestoreEntryColors(Dictionary<Mesh, Color32[]> backup)
-        {
-            if (backup == null) return;
-            foreach (var kv in backup)
-                if (kv.Key != null) VertexChannels.RestoreColors(kv.Key, kv.Value, "Restore Vertex Colors");
+            var copies = new List<MeshEntry>();
+            if (entries == null) return copies;
+            foreach (var entry in entries)
+            {
+                if (entry == null || entry.renderer == null || !entry.include) continue;
+                if (MeshNaming.IsCollision(entry.renderer.name)) continue;
+                var seed = entry.repackedMesh ?? entry.transferredMesh ?? entry.originalMesh ?? entry.fbxMesh;
+                if (seed == null || seed.vertexCount == 0) continue;
+                var mesh = UnityEngine.Object.Instantiate(seed);
+                mesh.name = seed.name;
+                mesh.hideFlags = HideFlags.HideAndDontSave;
+                owned.Add(mesh);
+                VertexChannels.FillColors(mesh, color, null);
+                var copy = entry.PreviewCopy(mesh);
+                copy.writtenChannels |= FbxExportIntent.VertexColors;
+                copies.Add(copy);
+            }
+            return copies;
         }
 
         // Run a batch of variants against the same source FBX/prefab. Each
@@ -158,12 +166,8 @@ namespace SashaRX.UnityMeshLab
                 return results;
             }
 
-            // BakeSolidColorOnEntries paints the shared source meshes in place
-            // for each variant. Snapshot their original vertex colors up front
-            // and restore afterwards so the scene / working meshes aren't left
-            // wearing the last variant's solid color (and later exports don't
-            // start from that contaminated state).
-            var colorBackup = SnapshotEntryColors(entries);
+            // Each variant paints copies of the meshes (PaintedCopies), never the
+            // scene or asset meshes, so nothing is left to restore afterwards.
             try
             {
                 foreach (var v in variants)
@@ -171,7 +175,6 @@ namespace SashaRX.UnityMeshLab
             }
             finally
             {
-                RestoreEntryColors(colorBackup);
                 AssetDatabase.Refresh();
             }
             return results;
@@ -189,13 +192,19 @@ namespace SashaRX.UnityMeshLab
                                     out string outFbxPath, out string outPrefabPath, out string err))
                 return Fail(variant.suffix, variant.color, err);
 
-            int painted = BakeSolidColorOnEntries(entries, variant.color);
-            if (painted == 0)
-                return Fail(variant.suffix, variant.color, "No paintable meshes (all collision, excluded, or empty).");
-
-            bool fbxOk = fbxExporter.ExportVertexColorsToFbxAs(sourceFbxPath, outFbxPath, entries);
-            if (!fbxOk)
-                return Fail(variant.suffix, variant.color, "FBX export failed (see Console).");
+            var owned = new List<Mesh>();
+            try
+            {
+                var painted = PaintedCopies(entries, variant.color, owned);
+                if (painted.Count == 0)
+                    return Fail(variant.suffix, variant.color, "No paintable meshes (all collision, excluded, or empty).");
+                if (!fbxExporter.ExportVertexColorsToFbxAs(sourceFbxPath, outFbxPath, painted))
+                    return Fail(variant.suffix, variant.color, "FBX export failed (see Console).");
+            }
+            finally
+            {
+                foreach (var mesh in owned) UnityEngine.Object.DestroyImmediate(mesh);
+            }
 
             // Force-reimport so AssetDatabase exposes the new sub-meshes BEFORE
             // we try to bind them into the prefab clone below.
