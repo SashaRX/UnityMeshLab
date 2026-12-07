@@ -41,6 +41,8 @@ namespace SashaRX.UnityMeshLab
             internal Vector3[] regionNormal;
             internal List<int>[] vertexFaces;
             internal int liveFaces;
+            // Outline points taken out so far, by the outline edge (smaller vertex first) that now spans them.
+            internal readonly Dictionary<(int, int), List<Vector3>> dropped = new Dictionary<(int, int), List<Vector3>>();
         }
 
         /// <summary>Rebuilds the flat regions of the mesh; the positions are never moved.</summary>
@@ -171,8 +173,36 @@ namespace SashaRX.UnityMeshLab
             }
             if (outline.Count != 2) return false;
             int a = outline[0], b = outline[1];
-            if (!Straight(work.positions[a], work.positions[v], work.positions[b], tolerance)) return false;
-            return Collapse(work, v, a) || Collapse(work, v, b);
+            Vector3 pa = work.positions[a], pb = work.positions[b];
+            if (!Straight(pa, work.positions[v], pb, tolerance)) return false;
+            // The new edge stands for every outline point taken out along it so far, not only for v:
+            // checked against all of them, the outline never drifts further than the tolerance.
+            var spanned = Spanned(work, a, v, b);
+            foreach (var point in spanned)
+                if (SegmentDistance(pa, pb, point) > tolerance) return false;
+            if (!Collapse(work, v, a) && !Collapse(work, v, b)) return false;
+            work.dropped.Remove(Edge(a, v));
+            work.dropped.Remove(Edge(v, b));
+            work.dropped[Edge(a, b)] = spanned;
+            return true;
+        }
+
+        static (int, int) Edge(int a, int b) => a < b ? (a, b) : (b, a);
+
+        static List<Vector3> Spanned(Work work, int a, int v, int b)
+        {
+            var points = new List<Vector3> { work.positions[v] };
+            if (work.dropped.TryGetValue(Edge(a, v), out var before)) points.AddRange(before);
+            if (work.dropped.TryGetValue(Edge(v, b), out var after)) points.AddRange(after);
+            return points;
+        }
+
+        static float SegmentDistance(Vector3 a, Vector3 b, Vector3 p)
+        {
+            var ab = b - a;
+            float lengthSq = ab.sqrMagnitude;
+            float t = lengthSq > 0 ? Mathf.Clamp01(Vector3.Dot(p - a, ab) / lengthSq) : 0;
+            return (p - (a + ab * t)).magnitude;
         }
 
         /// <summary>
