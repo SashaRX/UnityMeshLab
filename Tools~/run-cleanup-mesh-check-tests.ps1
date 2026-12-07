@@ -39,7 +39,7 @@ $cleanupExpectedCases = @{
     'SashaRX.UnityMeshLab.Tests.CleanupMeshCheckHighlightTests' = 16
     'SashaRX.UnityMeshLab.Tests.CleanupMeshCheckUndoTests' = 4
     'SashaRX.UnityMeshLab.Tests.CleanupMeshDefectRowTests' = 14
-    'SashaRX.UnityMeshLab.Tests.MeshDefectsTests' = 13
+    'SashaRX.UnityMeshLab.Tests.MeshDefectsTests' = 14
 }
 foreach ($cleanupName in $cleanupFixtureNames) {
     if (!(Test-Path -LiteralPath (Join-Path $cleanupPackage "Tests/Editor/$cleanupName.cs"))) {

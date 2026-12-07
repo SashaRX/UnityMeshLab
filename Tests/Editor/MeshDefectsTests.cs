@@ -82,6 +82,18 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ZeroNormalsOfASmallFaceGetAUnitNormal()
+        {
+            // 2 mm sides: the face normal is 4e-6 long, under Unity's normalized cutoff.
+            var positions = new[] { Vector3.zero, new Vector3(.002f, 0, 0), new Vector3(0, .002f, 0) };
+            var normals = new Vector3[3];
+            Assert.AreEqual(3, MeshDefects.NormalFindings(positions, new[] { 0, 1, 2 }, normals, null).fixable);
+            Assert.AreEqual(3, MeshDefects.FixNormals(positions, new[] { 0, 1, 2 }, normals, null));
+            foreach (var n in normals) Assert.That(Vector3.Distance(n, Vector3.forward), Is.LessThan(1e-5f));
+            Assert.AreEqual(0, MeshDefects.NormalFindings(positions, new[] { 0, 1, 2 }, normals, null).Count);
+        }
+
+        [Test]
         public void StripHasOpenEdgesAndNoOtherDefect()
         {
             var edges = MeshDefects.Edges(Strip, StripFaces);

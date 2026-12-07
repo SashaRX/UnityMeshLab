@@ -142,9 +142,9 @@ namespace SashaRX.UnityMeshLab
                     if (NoDirection(v))
                     {
                         faceNormals ??= AccumulatedFaceNormals(positions, triangles);
-                        if (!NoDirection(faceNormals[i])) { normals[i] = faceNormals[i].normalized; touched = true; }
+                        if (!NoDirection(faceNormals[i])) { normals[i] = Unit(faceNormals[i]); touched = true; }
                     }
-                    else if (NotUnit(v)) { normals[i] = v.normalized; touched = true; }
+                    else if (NotUnit(v)) { normals[i] = Unit(v); touched = true; }
                 }
                 if (hasTangents)
                 {
@@ -152,7 +152,7 @@ namespace SashaRX.UnityMeshLab
                     var d = new Vector3(t.x, t.y, t.z);
                     if (!NoDirection(d) && (NotUnit(d) || BadSign(t.w)))
                     {
-                        d.Normalize();
+                        d = Unit(d);
                         float w = Finite(t.w) && t.w < 0f ? -1f : 1f;
                         tangents[i] = new Vector4(d.x, d.y, d.z, w);
                         touched = true;
@@ -161,6 +161,14 @@ namespace SashaRX.UnityMeshLab
                 if (touched) changed++;
             }
             return changed;
+        }
+
+        // A direction scaled to unit length in double: Unity's normalized returns zero under a
+        // length of 1e-5, which a small face's normal (2 mm sides: 4e-6) is.
+        internal static Vector3 Unit(Vector3 v)
+        {
+            double length = System.Math.Sqrt((double)v.x * v.x + (double)v.y * v.y + (double)v.z * v.z);
+            return new Vector3((float)(v.x / length), (float)(v.y / length), (float)(v.z / length));
         }
 
         // Each vertex's sum of the (area-weighted) normals of the faces that use it.
