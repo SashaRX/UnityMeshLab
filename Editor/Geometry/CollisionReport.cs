@@ -27,8 +27,13 @@ namespace SashaRX.UnityMeshLab
             internal int coacdParts, vhacdParts, notClosedParts;
             /// <summary>Convex: parts CoACD split into more hulls than Max Hulls allows (pieces apart from each other it cannot join).</summary>
             internal int overBudgetParts;
-            /// <summary>Convex: parts that were not closed, closed by caps on their holes or by a remesh.</summary>
+            /// <summary>Pieces that were not closed, closed by caps on their holes or by a remesh.</summary>
             internal int cappedParts, remeshedParts;
+            /// <summary>Open pieces kept as they are: sheets without thickness, and pieces no repair closed (with why).</summary>
+            internal int sheetParts, openParts;
+            internal string openReason;
+            /// <summary>Simplified: how far a remesh may have moved the surface the fit is measured against, model units.</summary>
+            internal float remeshMoved;
             internal bool coacdUnavailable;
             /// <summary>Simplified: the error asked for, model units.</summary>
             internal float requestedError;
@@ -83,18 +88,25 @@ namespace SashaRX.UnityMeshLab
             return line;
         }
 
-        /// <summary>The parts that were not closed and were made closed before the decomposition.</summary>
+        /// <summary>The branch the pieces that were not closed took before the simplification or the decomposition.</summary>
         internal static string Repaired(Node node)
         {
             var said = new List<string>();
-            if (node.cappedParts > 0) said.Add($"holes closed by flat caps in {Parts(node.cappedParts)}");
-            if (node.remeshedParts > 0) said.Add($"{Parts(node.remeshedParts)} remeshed into a closed solid");
+            if (node.cappedParts > 0) said.Add($"holes closed by flat caps in {Pieces(node.cappedParts)}");
+            if (node.remeshedParts > 0)
+                said.Add($"{Pieces(node.remeshedParts)} remeshed into a closed solid" +
+                         (node.remeshMoved > 0 ? Invariant($" (moved up to {node.remeshMoved:0.####} units, on top of the fit)") : ""));
+            if (node.sheetParts > 0) said.Add($"{Pieces(node.sheetParts)} without thickness kept as {(node.sheetParts == 1 ? "a sheet" : "sheets")}");
+            if (node.openParts > 0)
+                said.Add($"{Pieces(node.openParts)} left open" + (string.IsNullOrEmpty(node.openReason) ? "" : $" ({node.openReason})"));
             if (said.Count == 0) return null;
             string line = string.Join("; ", said);
             return char.ToUpperInvariant(line[0]) + line.Substring(1);
         }
 
         static string Parts(int count) => count == 1 ? "1 part" : $"{count} parts";
+
+        static string Pieces(int count) => count == 1 ? "1 piece" : $"{count} pieces";
 
         static string Hulls(Node node)
         {
