@@ -1,0 +1,29 @@
+// VisibilityMark.compute — which objects a view from an eye shows (VisibilityRaster): Mark reads the view drawn by
+// VisibilityId.shader and sets the object's bit in the eye's row of _Seen (one row of _Words words per eye of a batch);
+// Clear zeroes the rows for the next batch.
+#pragma kernel Mark
+#pragma kernel Clear
+
+Texture2D<float4> _Ids;
+RWStructuredBuffer<uint> _Seen;
+uint _Width, _Height, _Words, _Slot, _Count;
+
+[numthreads(8, 8, 1)]
+void Mark(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _Width || id.y >= _Height) return;
+    float4 c = _Ids[id.xy];
+    uint t = (uint)(c.r * 255.0 + 0.5) | ((uint)(c.g * 255.0 + 0.5) << 8) | ((uint)(c.b * 255.0 + 0.5) << 16);
+    if (t == 0u) return;
+    t -= 1u;
+    uint word = _Slot * _Words + (t >> 5);
+    uint bit = 1u << (t & 31u);
+    // Most pixels of an object find its bit already set: a plain read spares the atomic.
+    if ((_Seen[word] & bit) == 0u) InterlockedOr(_Seen[word], bit);
+}
+
+[numthreads(64, 1, 1)]
+void Clear(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x < _Count) _Seen[id.x] = 0u;
+}

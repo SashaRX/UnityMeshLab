@@ -1,0 +1,1225 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab
+{
+    // What one calculation takes besides the scene and its rules. Copied when the run starts: the controls can change meanwhile.
+    internal sealed class ProbeRunSettings
+    {
+        // The pose the player can get anywhere in (reachability) and the voxel size.
+        public ProbeSpaceSettings Space = ProbeSpaceSettings.Prone();
+        // How far around the selected zones the scene is read, metres.
+        public float Margin = 1.5f;
+        // Furniture up to this size on every axis is taken as its box in the space analysis; 0: never.
+        public float ProxyMaxSize = .5f;
+        public float MinSpacing = new ProbeCandidateSettings().MinSpacing;
+        public float RedundancyError = new ProbeLayoutSettings().RedundancyError;
+        public bool GlassIsolates = new ProbeLayoutSettings().GlassIsolates;
+
+        public ProbeLayoutSettings Layout() => new ProbeLayoutSettings { RedundancyError = RedundancyError, GlassIsolates = GlassIsolates };
+
+        public ProbeRunSettings Copy() => new ProbeRunSettings
+        {
+            Space = new ProbeSpaceSettings
+            {
+                CellSize = Space.CellSize, PoseRadius = Space.PoseRadius, PoseHeight = Space.PoseHeight, StepHeight = Space.StepHeight,
+                SeedHeight = Space.SeedHeight, SealGap = Space.SealGap, MaxCells = Space.MaxCells, LeakSamples = Space.LeakSamples,
+            },
+            Margin = Margin, ProxyMaxSize = ProxyMaxSize, MinSpacing = MinSpacing, RedundancyError = RedundancyError,
+            GlassIsolates = GlassIsolates,
+        };
+    }
+
+    // The probes placed by hand (ProbeSceneRules.referenceRoot) against a result, one to one, nearest pairs first (spec §11).
+    internal sealed class ProbeReferenceMatch
+    {
+        public const float Near = .25f, Far = .35f;
+
+        public int InScope, WithinNear, WithinFar;
+        public List<Vector3> Unmatched = new List<Vector3>();
+
+        // Reference points standing in the selected zones of the analysis, matched with the accepted candidates.
+        public static ProbeReferenceMatch Match(ProbeSpaceAnalysis analysis, IReadOnlyList<Vector3> reference, IEnumerable<ProbeCandidate> candidates)
+        {
+            var grid = analysis.Grid;
+            var selected = new HashSet<int>(Enumerable.Range(0, analysis.Zones.Count).Where(i => analysis.Zones[i].selected));
+            var inScope = reference.Where(point => grid.TryCell(point, out int index)
+                && (selected.Contains(analysis.ZoneBelow[index]) || selected.Contains(analysis.ReachZone[index]))).ToList();
+            var accepted = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList();
+            var pairs = new List<(float distance, int reference, int candidate)>();
+            for (int r = 0; r < inScope.Count; r++)
+            {
+                for (int c = 0; c < accepted.Count; c++)
+                {
+                    float distance = (inScope[r] - accepted[c]).magnitude;
+                    if (distance <= Far)
+                        pairs.Add((distance, r, c));
+                }
+            }
+
+            var match = new ProbeReferenceMatch { InScope = inScope.Count };
+            var usedReference = new HashSet<int>();
+            var usedCandidate = new HashSet<int>();
+            foreach (var (distance, r, c) in pairs.OrderBy(pair => pair.distance).ThenBy(pair => pair.reference).ThenBy(pair => pair.candidate))
+            {
+                if (usedReference.Contains(r) || !usedCandidate.Add(c))
+                    continue;
+                usedReference.Add(r);
+                match.WithinFar++;
+                if (distance <= Near)
+                    match.WithinNear++;
+            }
+            match.Unmatched = inScope.Where((_, i) => !usedReference.Contains(i)).ToList();
+            return match;
+        }
+
+        // Rooms calculated one at a time: each against its own reference points.
+        public static ProbeReferenceMatch Sum(IEnumerable<ProbeReferenceMatch> matches)
+        {
+            var sum = new ProbeReferenceMatch();
+            foreach (var match in matches)
+            {
+                sum.InScope += match.InScope;
+                sum.WithinNear += match.WithinNear;
+                sum.WithinFar += match.WithinFar;
+                sum.Unmatched.AddRange(match.Unmatched);
+            }
+            return sum;
+        }
+    }
+
+    // One room of a room-by-room run.
+    internal sealed class ProbeRoomRun
+    {
+        public string Zone;
+        // Why the room was not calculated (no architecture, nowhere to stand); the other rooms go on.
+        public string Error;
+        // Pass 1, the room alone: its accepted probes, its layout and its reference match.
+        public List<ProbeCandidate> Result;
+        public ProbeLayoutReport Layout;
+        public ProbeReferenceMatch Reference;
+        // Pass 2: the room laid out again against the assembled set. Pass 3: measured on the final set.
+        public ProbeLayoutReport Refined;
+        public ProbeLayoutReport Final;
+        public int Foreign => Refined != null ? Refined.Foreign : 0;
+    }
+
+    // The open-space half of a result: the region and rooms taken from the hierarchy, the ground found, what was asked for.
+    internal sealed class ProbeOutdoorRun
+    {
+        public ProbeOutdoorScope Scope;
+        public ProbeOutdoorSurface Surface;
+        public ProbeOutdoorSettings Settings;
+        public int NavMeshTriangles;
+        // The NavMesh was built for the run, the scene had none baked in the region.
+        public bool NavMeshBuilt;
+        // The probes placed, by why.
+        public ProbeOutdoorPlacement.Counts Placed;
+    }
+
+    internal sealed class ProbeRunResult
+    {
+        // A draft can outlive the editor session that created its calculation.
+        public string Id { get; } = Guid.NewGuid().ToString("N");
+        public string ScenePath;
+        public IReadOnlyList<string> Zones;
+        // The rooms a rooms run took, each in the box it was read in when the run started (a run finds a room by its name, the
+        // first of that name): what Take Result replaces. Null for an open space, or when the tab did not record them.
+        public List<(string room, Bounds box)> RoomBoxes;
+        // The space, geometry and colliders of the run; of the last room calculated when the rooms went one at a time.
+        public ProbeSpaceAnalysis Analysis;
+        public ProbeGeometryIndex Geometry;
+        public IReadOnlyList<ProbeGeometrySource> Sources;
+        public ProbeColliderCapture.Result Colliders;
+        // One run: every candidate with its status. Room by room: the assembled probes, all accepted.
+        public List<ProbeCandidate> Candidates = new List<ProbeCandidate>();
+        public ProbeLayoutReport Layout = new ProbeLayoutReport();
+        // Links between two result probes (not to the neighbours' context).
+        public List<(Vector3 a, Vector3 b)> Edges = new List<(Vector3 a, Vector3 b)>();
+        public List<Vector3> ReferencePoints = new List<Vector3>();
+        public ProbeReferenceMatch Reference = new ProbeReferenceMatch();
+        // Null when the zones fitted one voxel grid and were calculated together.
+        public List<ProbeRoomRun> Rooms;
+        public int RoomDuplicates;
+        // Room by room only: stopped before every room was calculated and checked on the final set.
+        public bool Interrupted;
+        public double Seconds;
+        // Set by a run of an open space, which has no zones, no voxel space and no layout: what it read and found instead.
+        public ProbeOutdoorRun Outdoor;
+        // Whether glass separated light in this run's checks; a draft measured against it goes by the same.
+        public bool GlassIsolates = true;
+
+        public List<(string room, Bounds box)> CompletedRoomBoxes(List<(string room, Bounds box)> requested)
+        {
+            if (Rooms == null)
+                return requested;
+            var completed = new HashSet<string>(Rooms.Where(room => room.Error == null).Select(room => room.Zone));
+            return requested?.Where(room => completed.Contains(room.room)).ToList() ?? new List<(string, Bounds)>();
+        }
+
+        public IEnumerable<ProbeCandidate> Accepted => Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted);
+    }
+
+    // One calculation of probes for some zones of a scene, from the scene read by its rules to the laid-out result. The owner
+    // calls Advance on the main thread (from EditorApplication.update) until it returns false: the scene is read and Unity's
+    // tetrahedra are asked for there, the space and candidates are worked out on a worker meanwhile. Zones that do not fit one
+    // voxel grid together are calculated one at a time, each with its neighbours' probes as context, and put together; the
+    // neighbours a room saw were their candidates, not their final probes, so the assembled set is laid out once more room by
+    // room (pass 2) and measured on the final set (pass 3). Script reloads are held off while it runs.
+    // A run made by Outdoor calculates the open space instead: the ground the player can stand on outside the rooms and the probes
+    // over it where the light changes, read and reported the same way.
+    internal sealed class ProbeRun : IDisposable
+    {
+        private readonly Scene _scene;
+        private readonly ProbeSceneRules _rules;
+        private readonly ProbeRunSettings _settings;
+        private readonly string[] _zones;
+        private readonly ProbeLayout.Tetrahedralizer _tetrahedralize;
+        private readonly CancellationTokenSource _cancel = new CancellationTokenSource();
+        private readonly System.Diagnostics.Stopwatch _watch = new System.Diagnostics.Stopwatch();
+        // An open-space run: its settings and the objects whose colliders make the region (none: the scene outside the rooms).
+        private ProbeOutdoorSettings _outdoor;
+        private Vector3[] _roomProbes = Array.Empty<Vector3>();
+        private Vector3[] _openingProbes = Array.Empty<Vector3>();
+        private bool _oneStreet;
+        private Transform[] _within;
+        private IEnumerator<string> _steps;
+        private bool _locked;
+        private bool _disposed;
+        // Written by the worker too (stage names), read by the GUI.
+        private volatile string _stage;
+
+        public ProbeRun(Scene scene, ProbeSceneRules rules, ProbeRunSettings settings, IEnumerable<string> zones, ProbeLayout.Tetrahedralizer tetrahedralize)
+        {
+            _scene = scene;
+            // Rooms by their keys: two buildings may each hold a room of one name.
+            _rules = rules.ForScene(scene);
+            _settings = settings.Copy();
+            _zones = zones.ToArray();
+            _tetrahedralize = tetrahedralize;
+        }
+
+        // The open space of a scene instead of its rooms. within: the objects whose colliders make the region; none or null:
+        // every collider outside the rooms. rooms: the probes of the rooms around (the draft's), measured with the open space's
+        // as Unity will join them; null: none.
+        // oneStreet: the run is of one street area the user picked (the rules hold it): its region, not the level's NavMesh.
+        // openings: of the rooms' probes, those at an opening (OpeningPurpose); points in the rooms by them are checked too.
+        public static ProbeRun Outdoor(Scene scene, ProbeSceneRules rules, ProbeOutdoorSettings settings, IEnumerable<Transform> within,
+            ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms = null, bool oneStreet = false, IEnumerable<Vector3> openings = null) =>
+            new ProbeRun(scene, rules, new ProbeRunSettings(), Array.Empty<string>(), tetrahedralize)
+            {
+                _oneStreet = oneStreet,
+                _outdoor = settings.Copy(),
+                _within = within != null ? within.ToArray() : Array.Empty<Transform>(),
+                _roomProbes = rooms != null ? rooms.Distinct().ToArray() : Array.Empty<Vector3>(),
+                _openingProbes = openings != null ? openings.Distinct().ToArray() : Array.Empty<Vector3>(),
+            };
+
+        // A room's probe at an opening: a window's or a door's jambs, on the room's side or the outer face.
+        internal static bool OpeningPurpose(ProbeCandidatePurpose purpose) =>
+            purpose == ProbeCandidatePurpose.PortalLow || purpose == ProbeCandidatePurpose.PortalHigh
+            || purpose == ProbeCandidatePurpose.WindowLow || purpose == ProbeCandidatePurpose.WindowHigh
+            || purpose == ProbeCandidatePurpose.WindowOutsideLow || purpose == ProbeCandidatePurpose.WindowOutsideHigh;
+
+        // Null once the run is over, whatever the worker wrote last.
+        public string Stage => Finished ? null : _stage;
+        // Which room of how many, while the rooms go one at a time.
+        public string Room { get; private set; }
+        // How far the whole run has got, 0 to 1: the share of the rooms done (a room-by-room run: each room alone, then each again
+        // against the assembled set, then a quick final check) plus the share of the stage the current room is at. Never goes back.
+        public float Progress
+        {
+            get
+            {
+                float now = Mathf.Clamp01(_passBase + _passSpan * StageShare(_stage, _outdoor != null));
+                if (now > _shown)
+                    _shown = now;
+                return _shown;
+            }
+        }
+        private float _passBase, _passSpan = 1f, _shown;
+
+        // A room-by-room run starts room `room` of `rooms` in pass `pass`.
+        private void SetPass(int pass, int room, int rooms)
+        {
+            _passBase = PassProgress(pass, room, rooms);
+            _passSpan = PassProgress(pass, room + 1, rooms) - _passBase;
+        }
+
+        // How far into one calculation a stage is: the stages run in this order, the space analysis and the layout's passes
+        // taking most of the time. Each table: the stage's first words and its share.
+        private const string TrianglesStage = "triangles", ReadingStage = "reading";
+        private static readonly (string stage, float share)[] RoomStages =
+        {
+            (ReadingStage, .02f), (TrianglesStage, .05f), ("the room's triangles", .05f), ("space", .15f), ("the room's space", .15f),
+            ("candidates", .45f), ("Use points", .5f), ("coverage and leaks", .6f), ("Final check", .95f),
+        };
+        private static readonly (string stage, float share)[] OpenSpaceStages =
+        {
+            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("the kinds", .65f), ("probes where", .7f), ("measuring the light", .75f), ("laying the shell", .76f), ("checking", .78f), ("adding probes", .82f), ("taking out", .88f), ("links", .9f),
+        };
+
+        internal static float StageShare(string stage, bool openSpace)
+        {
+            if (string.IsNullOrEmpty(stage))
+                return 0f;
+            foreach (var (start, share) in openSpace ? OpenSpaceStages : RoomStages)
+                if (stage.StartsWith(start, StringComparison.Ordinal))
+                    return share;
+            if (openSpace)
+                return 0f;
+            // "Coverage and isolation, pass N: …": the layout's passes, a few at most.
+            if (stage.StartsWith("Coverage", StringComparison.Ordinal))
+                return .55f + .05f * Mathf.Min(PassNumber(stage), 6);
+            return .88f;
+        }
+
+        private static int PassNumber(string stage)
+        {
+            int at = stage.IndexOf("pass ", StringComparison.Ordinal);
+            int number = 0;
+            for (int i = at < 0 ? stage.Length : at + 5; i < stage.Length && char.IsDigit(stage[i]); i++)
+                number = number * 10 + (stage[i] - '0');
+            return number;
+        }
+
+        internal const float FirstPassShare = .7f, AssemblyShare = .2f;
+        internal static float PassProgress(int pass, int room, int rooms)
+        {
+            float within = rooms > 0 ? Mathf.Clamp01((float)room / rooms) : 0f;
+            switch (pass)
+            {
+                case 0: return within * FirstPassShare;
+                case 1: return FirstPassShare + within * AssemblyShare;
+                default: return FirstPassShare + AssemblyShare + within * (1f - FirstPassShare - AssemblyShare);
+            }
+        }
+        public double Seconds => _watch.Elapsed.TotalSeconds;
+        public bool Finished { get; private set; }
+        public bool Cancelled { get; private set; }
+        public string Error { get; private set; }
+        // Set when the run finished; a room-by-room run that was stopped still gives what it had put together (Interrupted).
+        public ProbeRunResult Result { get; private set; }
+
+        // Why a calculation cannot start now, or null.
+        public static string Blocked()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode) return "Not available in Play Mode.";
+            if (EditorApplication.isCompiling) return "Scripts are compiling.";
+            return Lightmapping.isRunning ? "A bake is running." : null;
+        }
+
+        // Whether one voxel grid over the zones stays within the cell limit: the grid turns to the walls, so its box can be up
+        // to twice the region's.
+        public static bool FitTogether(IReadOnlyDictionary<string, Bounds> zones, IEnumerable<string> names, ProbeRunSettings settings)
+        {
+            var known = names.Where(zones.ContainsKey).Select(name => zones[name]).ToList();
+            if (known.Count == 0)
+                return true;
+            var region = known[0];
+            foreach (var bounds in known)
+                region.Encapsulate(bounds);
+            region.Expand(settings.Margin * 2f);
+            float cell = settings.Space.CellSize;
+            double cells = 2.0 * (region.size.x / cell) * (region.size.y / cell) * (region.size.z / cell);
+            return cells <= settings.Space.MaxCells;
+        }
+
+        public void Cancel() => _cancel.Cancel();
+
+        // One short step on the main thread. False once the run is over: Result, Cancelled or Error say how.
+        public bool Advance()
+        {
+            if (Finished)
+                return false;
+            try
+            {
+                if (_steps == null)
+                {
+                    EditorApplication.LockReloadAssemblies();
+                    _locked = true;
+                    _watch.Start();
+                    ProbeTimings.Reset();
+                    _steps = Steps().GetEnumerator();
+                }
+                if (_steps.MoveNext())
+                {
+                    if (_steps.Current != null)
+                        _stage = _steps.Current;
+                    return true;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                Cancelled = true;
+            }
+            catch (Exception exception)
+            {
+                Error = exception.Message;
+                UvtLog.Error("Light probes: " + exception);
+            }
+            Finish();
+            return false;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            _cancel.Cancel();
+            Finish();
+            _cancel.Dispose();
+        }
+
+        private void Finish()
+        {
+            if (Finished)
+                return;
+            Finished = true;
+            _watch.Stop();
+            _stage = null;
+            Room = null;
+            if (_steps != null)
+                _steps.Dispose();
+            if (_locked)
+                EditorApplication.UnlockReloadAssemblies();
+            _locked = false;
+            if (Result != null)
+            {
+                Result.Seconds = _watch.Elapsed.TotalSeconds;
+                Result.GlassIsolates = _settings.GlassIsolates;
+                string timings = ProbeTimings.Note();
+                if (timings != null && Result.Layout != null)
+                    Result.Layout.Notes.Add(timings);
+            }
+        }
+
+        private IEnumerable<string> Steps()
+        {
+            if (_outdoor != null)
+            {
+                foreach (string step in OutdoorSteps())
+                    yield return step;
+                yield break;
+            }
+            var zones = ProbeSceneCapture.Zones(_scene, _rules);
+            if (_zones.Length > 1 && !FitTogether(zones, _zones, _settings))
+            {
+                foreach (string step in RoomByRoom())
+                    yield return step;
+                yield break;
+            }
+
+            // The size check above is an estimate; the grid itself has the last word. Several zones it refuses go one at a time.
+            var run = new ZoneRun();
+            Exception failure = null;
+            foreach (string step in Guarded(Calculate(_zones, run), exception => failure = exception))
+                yield return step;
+            if (failure is ProbeGridTooLargeException && _zones.Length > 1)
+            {
+                foreach (string step in RoomByRoom())
+                    yield return step;
+                yield break;
+            }
+            if (failure != null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            Result = run.ToResult(_scene.path, _zones);
+            AddRoomCentres(Result.Candidates, Result.Layout);
+        }
+
+        // The moving objects' probes of the rooms calculated (ProbeMovingCentres), each filed under the first of the rooms whose
+        // box holds it. Added to the result as it is: no check moves or removes them.
+        private void AddRoomCentres(List<ProbeCandidate> candidates, ProbeLayoutReport layout)
+        {
+            if (candidates == null || layout == null)
+                return;
+            var centres = ProbeMovingCentres.Find(_scene, _rules, _settings.MinSpacing);
+            if (centres.Count == 0)
+                return;
+            var zones = ProbeSceneCapture.Zones(_scene, _rules);
+            int added = 0;
+            foreach (var centre in centres)
+            {
+                string zone = _zones.FirstOrDefault(name => zones.TryGetValue(name, out var box) && box.Contains(centre.position));
+                if (zone == null)
+                    continue;
+                candidates.Add(ProbeMovingCentres.Candidate(centre, zone));
+                added++;
+            }
+            if (added > 0)
+                layout.Notes.Add(MovingNote(centres.Where(centre => _zones.Any(name => zones.TryGetValue(name, out var box) && box.Contains(centre.position))).ToList(), "kept whatever the checks say."));
+        }
+
+        // What the moving objects' probes are: at the centres of their renderers that are not baked, or at the sides of their
+        // leaves that take part in the bake.
+        private static string MovingNote(List<ProbeMovingCentre> centres, string kept)
+        {
+            int sides = centres.Count(centre => centre.side);
+            string note = $"Moving objects: {centres.Count - sides} probes at the centres of their renderers that are not baked (network doors, breakable panes)";
+            if (sides > 0)
+                note += $", {sides} at the sides of their leaves that take part in the bake (Contribute GI: a probe at the centre would be in the leaf's shade)";
+            return note + ", " + kept;
+        }
+
+        // The open space: the scene is read here, the ground and the probes are worked out on a worker, the links between the
+        // probes come from Unity's tetrahedra. The lighting check needs render geometry; collider clearance always runs.
+        private IEnumerable<string> OutdoorSteps()
+        {
+            yield return "reading the open space";
+            var settings = _outdoor.Copy();
+            string sun = Sun(_scene, settings);
+            string levelSource = null;
+            var unwalkable = new List<ProbeTriangle>();
+            var level = _within.Length == 0 && !_oneStreet ? ProbeNavMeshCapture.CaptureLevel(_scene, out levelSource, unwalkable) : new List<ProbeTriangle>();
+            var scope = ProbeOutdoorScope.Read(_scene, _rules, _within, settings, level, levelSource);
+            // What stands towards the sun past the region throws its shadow in: the geometry is read that far further.
+            var snapshot = ProbeSceneCapture.Capture(_scene, CaptureRegion(scope.Region, settings), _rules);
+            var colliders = ProbeColliderCapture.Capture(_scene, scope.Region, _rules);
+            if (colliders.Triangles.Length == 0)
+                throw new InvalidOperationException("The colliders of the region are of a kind that is not read (terrain, wheel): there is no ground to stand on.");
+            var regionBox = new ProbeBox(scope.Region.min, scope.Region.max);
+            var navMesh = level.Count > 0 ? level.Where(triangle => triangle.Bounds.Intersects(regionBox)).ToList() : ProbeNavMeshCapture.Capture(scope.Region);
+            bool built = false;
+            int droppedPieces = 0;
+            if (navMesh.Count == 0 && settings.BuildNavMesh && ProbeNavMeshCapture.Available)
+            {
+                yield return "a NavMesh for the player from the colliders";
+                navMesh = ProbeNavMeshCapture.KeepGround(ProbeNavMeshCapture.Build(_scene, scope.Region, _rules, ProbeNavMeshCapture.AgentFor(settings)),
+                    settings.GroundShare, out droppedPieces, settings.MaxRaisedFloor);
+                built = navMesh.Count > 0;
+            }
+            int walkableTriangles = navMesh.Count;
+            // The level NavMesh's unwalkable part goes along: the walk over the colliders is not let into it.
+            navMesh.AddRange(unwalkable.Where(triangle => triangle.Bounds.Intersects(regionBox)));
+            var region = new ProbeBox(scope.Region.min, scope.Region.max);
+            // The moving objects over the region and in no room's box: theirs is the open space's; fixed, as the rooms' probes.
+            var centres = ProbeMovingCentres.Find(_scene, _rules, new ProbeCandidateSettings().MinSpacing)
+                .Where(centre => region.ContainsXZ(centre.position) && !scope.Interiors.Any(box => box.ContainsXZ(centre.position)
+                    && centre.position.y >= box.min.y && centre.position.y <= box.max.y)).ToList();
+            var fixedProbes = _roomProbes.Concat(centres.Select(centre => centre.position)).Distinct().ToArray();
+            var token = _cancel.Token;
+            var work = Task.Run(() =>
+            {
+                _stage = TrianglesStage;
+                var triangles = snapshot.BuildTriangles(token);
+                // Only render geometry participates in the lighting check. Collider clearance runs in either case.
+                var geometry = triangles.Length > 0 ? new ProbeGeometryIndex(triangles, token) : null;
+                _stage = "the ground the player can stand on";
+                var surface = ProbeOutdoorSurface.Build(new ProbeGeometryIndex(colliders.Triangles, token), region, navMesh, scope.Interiors, settings, token, scope.Excluded);
+                _stage = "what is overhead";
+                surface.MarkCover(geometry, settings, token);
+                _stage = "the sun's shadow";
+                surface.MarkSun(geometry, snapshot.Sources, settings, token);
+                _stage = "the kinds of places";
+                surface.Classify(geometry, snapshot.Sources, settings, token);
+                _stage = "probes where the light changes";
+                // Optimized: a sparse start (the rim and the open ground), the light's changes are found by the error.
+                // Without geometry nothing is measured: the probes where the light changes stay.
+                bool optimize = settings.Optimize && geometry != null;
+                var start = optimize ? settings.Copy() : settings;
+                if (optimize)
+                    start.EdgeSpacing = 0f;
+                var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
+                var sources = snapshot.Sources;
+                var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, token, out var placed,
+                    source => source >= 0 && source < sources.Count && ProbeLayout.Separates(sources[source], layout));
+                return (geometry: geometry, surface: surface, candidates: candidates, placed: placed);
+            }, token);
+            while (!work.IsCompleted)
+                yield return null;
+            var found = work.GetAwaiter().GetResult();
+            var measured = new ProbeLayoutReport();
+            foreach (string step in MeasureOutdoor(found.surface, found.geometry, snapshot.Sources, settings, found.candidates, measured, fixedProbes))
+                yield return step;
+            found.candidates.AddRange(centres.Select(centre => ProbeMovingCentres.Candidate(centre, null)));
+            if (centres.Count > 0)
+                measured.Notes.Add(MovingNote(centres, "kept whatever the checks say and outside the probe budget."));
+            found.placed.Repaired = found.candidates.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted
+                && candidate.reason.StartsWith(ProbeOutdoorPlacement.RepairPrefix, StringComparison.Ordinal));
+
+            yield return "links between the probes";
+            token.ThrowIfCancellationRequested();
+            var layout = new ProbeLayoutReport();
+            layout.Notes.Add($"Open space: the region is the box around {scope.From}, {scope.Region.size.x:0} × {scope.Region.size.z:0} m. "
+                + "No lattice: probes where the light changes, along the rim of the ground and sparse between, then where the check finds a place outside them or lit from behind a wall.");
+            if (scope.InteriorNames.Count > 0)
+                layout.Notes.Add($"Rooms left to the interior calculation, no probes in their boxes: {scope.InteriorNames.Count}.");
+            if (built)
+                layout.Notes.Add($"No baked NavMesh in the region: one was built from the colliders that stop the player ({walkableTriangles} triangles, the player "
+                    + $"{settings.AgentRadius:0.##} m wide by radius, {settings.PoseHeight:0.##} m tall, steps up to {settings.StepHeight:0.##} m) and dropped again"
+                    + (droppedPieces > 0 ? $"; {droppedPieces} pieces of it left out: smaller than {settings.GroundShare:P0} of the largest or more than {settings.MaxRaisedFloor:0.#} m over the ground around them (roofs, ledges, wall tops, invisible bounds)." : "."));
+            layout.Notes.AddRange(found.surface.Notes);
+            layout.Notes.Add(sun);
+            layout.Notes.Add(PlacedNote(found.placed, settings));
+            layout.Notes.AddRange(measured.Notes);
+            layout.Points = measured.Points;
+            layout.Outside = measured.Outside;
+            layout.Leaking = measured.Leaking;
+            layout.MaxLeak = measured.MaxLeak;
+            layout.MeanLeak = measured.MeanLeak;
+            if (colliders.Skipped > 0)
+                layout.Notes.Add($"Colliders of a kind that is not read (terrain, wheel): {colliders.Skipped}. Ground made of them is missing here.");
+            var accepted = found.candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToArray();
+            if (accepted.Length == 0)
+                layout.Notes.Add(found.surface.Spans.Length == 0 ? "No ground with room to stand was found under the region."
+                    : scope.Interiors.Count > 0 ? "Every place found lies in a room's box or cannot be reached. A room selected in the Hierarchy is taken as open space."
+                    : "No place of the region can be reached from the NavMesh.");
+            if (accepted.Length > 0 && accepted.Length < 4)
+                layout.Notes.Add($"Only {accepted.Length} probes: the open ground is smaller than {settings.MaxSpacing:0.#} m across, and fewer than four "
+                    + "probes make no tetrahedra, so no links are drawn. The probes of the rooms around join them in the scene.");
+            var edges = new List<(Vector3 a, Vector3 b)>();
+            if (accepted.Length >= 4)
+            {
+                _tetrahedralize(accepted, out var indices, out var positions);
+                var seen = new HashSet<(int, int)>();
+                for (int t = 0; t + 3 < indices.Length; t += 4)
+                    for (int i = 0; i < 4; i++)
+                        for (int j = i + 1; j < 4; j++)
+                        {
+                            int a = Math.Min(indices[t + i], indices[t + j]), b = Math.Max(indices[t + i], indices[t + j]);
+                            if (seen.Add((a, b)))
+                                edges.Add((positions[a], positions[b]));
+                        }
+                layout.Tetrahedra = indices.Length / 4;
+            }
+
+            Result = new ProbeRunResult
+            {
+                ScenePath = _scene.path, Zones = _zones, Geometry = found.geometry, Sources = snapshot.Sources, Colliders = colliders,
+                Candidates = found.candidates, Layout = layout, Edges = edges,
+                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = walkableTriangles, NavMeshBuilt = built, Placed = found.placed },
+            };
+        }
+
+        // The scene's sun: RenderSettings.sun, else its brightest directional light that is on. Its shadow is looked at only
+        // when its light goes into the probes (baked or mixed); settings get its direction and size. A line for the notes.
+        internal static string Sun(Scene scene, ProbeOutdoorSettings settings)
+        {
+            settings.SunDirection = Vector3.zero;
+            if (settings.EdgeSpacing <= 0f)
+                return "The sun's shadow is not looked at: the light's changes are off.";
+            var light = RenderSettings.sun;
+            if (light == null || light.type != LightType.Directional || !light.isActiveAndEnabled || light.gameObject.scene != scene)
+                light = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None)
+                    .Where(candidate => candidate.type == LightType.Directional && candidate.isActiveAndEnabled && candidate.gameObject.scene == scene)
+                    .OrderByDescending(candidate => candidate.intensity).ThenBy(candidate => candidate.name, StringComparer.Ordinal).FirstOrDefault();
+            if (light == null)
+                return "No directional light that is on: the sun's shadow is not looked at.";
+            if (light.lightmapBakeType == LightmapBakeType.Realtime)
+                return $"The sun ({light.name}) is realtime: its direct light is not in the probes, its shadow is not looked at.";
+            if (light.shadows == LightShadows.None)
+                return $"The sun ({light.name}) casts no shadows: its shadow is not looked at.";
+            settings.SunDirection = -light.transform.forward;
+            // Hard shadows keep the angle the light had for soft ones, but bake none of it.
+            settings.SunAngle = light.shadows == LightShadows.Soft ? light.shadowAngle : 0f;
+            return $"The sun's shadow from {light.name} ({light.lightmapBakeType}, {settings.SunAngle:0.##}° wide): probes on both sides of its edge, "
+                + (settings.SunAngle > .01f ? "through the middle of the penumbra." : "a hard edge (hard shadows or Baked Shadow Angle 0).");
+        }
+
+        // The region the scene's geometry is read in: the open space's, and with a sun, as far towards it as its rays look (up to
+        // SunFetch), so what stands past the region's rim on the sun's side throws its shadow in.
+        // Where the scene's geometry is read: the probes' region, up as far as cover and an open sky are looked for, around as
+        // far as the sky's rays reach (up to SkyFetch), and towards the sun (SunRegion).
+        internal static Bounds CaptureRegion(Bounds region, ProbeOutdoorSettings settings)
+        {
+            var wider = SunRegion(region, settings);
+            wider.Encapsulate(region.max + Vector3.up * Mathf.Max(settings.OpenSkyHeight, Mathf.Max(settings.CoverHeight, settings.SkyReach)));
+            float around = Mathf.Min(settings.SkyReach, settings.SkyFetch);
+            wider.Expand(new Vector3(around * 2f, 0f, around * 2f));
+            return wider;
+        }
+
+        internal static Bounds SunRegion(Bounds region, ProbeOutdoorSettings settings)
+        {
+            if (settings.SunDirection.sqrMagnitude < 1e-6f)
+                return region;
+            var reach = settings.SunDirection.normalized * Mathf.Min(settings.SunReach, settings.SunFetch);
+            var wider = region;
+            wider.Encapsulate(region.min + reach);
+            wider.Encapsulate(region.max + reach);
+            return wider;
+        }
+
+        internal static string PlacedNote(ProbeOutdoorPlacement.Counts placed, ProbeOutdoorSettings settings) =>
+            (settings.EdgeSpacing > 0f
+                ? $"Probes where the light changes, about {settings.EdgeSpacing:0.#} m apart on each side: {placed.CoverEdges} at the edge of what is overhead, "
+                    + $"{placed.SunEdges} at the edge of the sun's shadow, {placed.Entrances} by the ways into rooms. "
+                : "The light's changes not looked for. ")
+            + $"At most {settings.MaxSpacing:0.#} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between."
+            + (placed.Repaired > 0 ? $" Added by the check: {placed.Repaired}." : "");
+
+        // The check of the open space: its places against the open space's probes and the rooms' around them, tetrahedralized
+        // together as Unity will. With Optimize, the probes are chosen by the error the player would see (ProbeOutdoorOptimizer):
+        // added where it is worst, taken out where no place needs them, duplicates merged. The last measure goes into `report`.
+        private IEnumerable<string> MeasureOutdoor(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
+            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, ProbeLayoutReport report, Vector3[] fixedProbes)
+        {
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, fixedProbes, _cancel.Token,
+                geometry != null && settings.CheckProbeUsers ? ProbeUsers(_scene, surface.Region, _rules) : null, _openingProbes)
+            {
+                Solid = ColliderTest(_scene),
+            };
+            if (geometry == null)
+            {
+                foreach (string step in optimizer.Clear(candidates))
+                    yield return step;
+                report.Notes.Add("Nothing seen in the region but colliders: lighting is not checked." + ClearanceNote(optimizer));
+                yield break;
+            }
+            foreach (string step in optimizer.Run(candidates))
+                yield return step;
+            var last = optimizer.Curve[optimizer.Curve.Count - 1];
+            report.Points = optimizer.Places.Select(place => new ProbeUsePoint { position = place.position, zone = OutdoorZone, inside = place.inside, leak = place.leak }).ToList();
+            report.Outside = last.Outside;
+            report.Leaking = last.Leaking;
+            report.MaxLeak = optimizer.Places.Count > 0 ? optimizer.Places.Max(place => place.leak) : 0f;
+            report.MeanLeak = optimizer.Places.Count > 0 ? optimizer.Places.Average(place => place.leak) : 0f;
+            report.Notes.Add(OptimizerNote(optimizer, settings, _roomProbes.Length));
+            if (optimizer.SunGapsAdded > 0)
+                report.Notes.Add($"Across the sun's shadow: {optimizer.SunGapsAdded} probes in {settings.SunGapRounds} passes, a pair where the shadow crosses an edge of the "
+                    + $"tetrahedra at least {settings.SunGapLength:0.#} m long over the ground the player reaches.");
+            string kinds = KindsNote(optimizer);
+            if (kinds != null)
+                report.Notes.Add(kinds);
+        }
+
+        // Whether a probe touches a collider: the clearance's test and the final check of a written group are this one query,
+        // Physics.CheckSphere(point, ClearanceRadius) in the scene's own physics world: the default raycast layers (an effect's
+        // or a zone's volume on Ignore Raycast is no wall) and triggers as the project's Physics settings have them.
+        internal const float ClearanceRadius = .05f;
+        internal const int ClearanceLayers = Physics.DefaultRaycastLayers;
+
+        // A single hit is sufficient. Reuse the slot for every query in this calculation.
+        internal static Func<Vector3, bool> ColliderTest(Scene scene)
+        {
+            Physics.SyncTransforms();
+            var physics = scene.GetPhysicsScene();
+            var hit = new Collider[1];
+            return point => physics.OverlapSphere(point, ClearanceRadius, hit, ClearanceLayers, QueryTriggerInteraction.UseGlobal) > 0;
+        }
+
+        // Whether a renderer is baked into the lightmaps (Contribute GI, Receive GI from the lightmaps). Only a mesh renderer is
+        // lightmapped: a skinned or particle one takes the probes whatever its static flags.
+        internal static bool Baked(Renderer renderer) => renderer is MeshRenderer mesh && mesh.receiveGI != ReceiveGI.LightProbes
+            && GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
+
+        // Off and CustomProvided (its own SH) take nothing from the scene's probes.
+        internal static bool UsesSpatialProbes(LightProbeUsage usage) =>
+            usage == LightProbeUsage.BlendProbes || usage == LightProbeUsage.UseProxyVolume;
+
+        // The objects of a scene lit by spatial probes inside a box: on and not baked into the lightmaps
+        // (no Contribute GI, or Receive GI from the probes). Each by its anchor or its bounds' middle; an object
+        // lit through a Light Probe Proxy Volume by the volume's corners and middle. Over the box's footprint at any height (a
+        // sign high on a pole). Left out as the scene's capture leaves them: probe tooling, the hand-placed probes' root, an
+        // Exclude area's objects and points in its boxes.
+        internal static List<(Vector3 point, string what)> ProbeUsers(Scene scene, ProbeBox box, ProbeSceneRules rules)
+        {
+            var users = new List<(Vector3, string)>();
+            var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
+            var areas = rules.Areas;
+            bool Over(Bounds bounds) => bounds.max.x >= box.min.x - 2f && bounds.min.x <= box.max.x + 2f && bounds.max.z >= box.min.z - 2f && bounds.min.z <= box.max.z + 2f;
+            // The point itself over the footprint too: a big model across the region's edge has its middle far outside it.
+            bool Within(Vector3 point) => point.x >= box.min.x - 2f && point.x <= box.max.x + 2f && point.z >= box.min.z - 2f && point.z <= box.max.z + 2f;
+            foreach (var renderer in scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Renderer>(false)))
+            {
+                var usage = renderer.lightProbeUsage;
+                if (!renderer.enabled || !UsesSpatialProbes(usage) || !Over(renderer.bounds))
+                    continue;
+                var transform = renderer.transform;
+                if (reference != null && transform.IsChildOf(reference) || rules.IsIgnored(transform) || areas != null && areas.IsExcluded(transform))
+                    continue;
+                if (Baked(renderer))
+                    continue;
+                if (usage == LightProbeUsage.UseProxyVolume)
+                {
+                    var volume = ProxyVolumeOf(renderer);
+                    if (volume != null)
+                    {
+                        foreach (var corner in ProxyCorners(volume, renderer))
+                            if (Within(corner))
+                                users.Add((corner, $"the proxy volume of {renderer.name}"));
+                        continue;
+                    }
+                }
+                var anchor = renderer.probeAnchor != null ? renderer.probeAnchor.position : renderer.bounds.center;
+                if (Within(anchor))
+                    users.Add((anchor, renderer.name));
+            }
+            // Objects of one place are one point; none in an Exclude area's box.
+            var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), .5f);
+            return users.Where(user =>
+            {
+                if (areas != null && areas.InExcludedBox(user.Item1) || kept.Near(user.Item1))
+                    return false;
+                kept.Add(user.Item1);
+                return true;
+            }).ToList();
+        }
+
+        // The proxy volume a renderer takes its light from: the one it is pointed at, or its own.
+        private static LightProbeProxyVolume ProxyVolumeOf(Renderer renderer) => renderer.lightProbeProxyVolumeOverride != null
+            ? renderer.lightProbeProxyVolumeOverride.GetComponent<LightProbeProxyVolume>()
+            : renderer.GetComponent<LightProbeProxyVolume>();
+
+        // A Light Probe Proxy Volume's eight corners and its center in the world, worked out from its settings: boundsGlobal is
+        // filled only once the volume has been rendered. Custom: its origin and size in the volume's own space; automatic: the
+        // box of the renderer and of every renderer under it set to Use Proxy Volume (Unity's rule, whatever volume they point
+        // at), in the volume's own space for Automatic Local and in the world for Automatic World. A turned volume keeps its
+        // turned corners.
+        internal static Vector3[] ProxyCorners(LightProbeProxyVolume volume, Renderer renderer)
+        {
+            var space = volume.transform;
+            bool world = volume.boundingBoxMode == LightProbeProxyVolume.BoundingBoxMode.AutomaticWorld;
+            Bounds box;
+            if (volume.boundingBoxMode == LightProbeProxyVolume.BoundingBoxMode.Custom)
+                box = new Bounds(volume.originCustom, volume.sizeCustom);
+            else
+            {
+                box = new Bounds();
+                bool first = true;
+                foreach (var part in renderer.GetComponentsInChildren<Renderer>(false))
+                {
+                    if (part != renderer && (!part.enabled || part.lightProbeUsage != LightProbeUsage.UseProxyVolume))
+                        continue;
+                    // A mesh's own box turns with it; any other renderer gives its box in the world.
+                    var filter = part is MeshRenderer ? part.GetComponent<MeshFilter>() : null;
+                    var mesh = filter != null ? filter.sharedMesh : null;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        var corner = mesh != null ? part.transform.TransformPoint(Corner(mesh.bounds, i)) : Corner(part.bounds, i);
+                        if (!world)
+                            corner = space.InverseTransformPoint(corner);
+                        if (first)
+                            box = new Bounds(corner, Vector3.zero);
+                        else
+                            box.Encapsulate(corner);
+                        first = false;
+                    }
+                }
+            }
+            var corners = new Vector3[9];
+            for (int i = 0; i < 8; i++)
+                corners[i] = world ? Corner(box, i) : space.TransformPoint(Corner(box, i));
+            corners[8] = world ? box.center : space.TransformPoint(box.center);
+            return corners;
+        }
+
+        private static Vector3 Corner(Bounds box, int i) =>
+            new Vector3((i & 1) == 0 ? box.min.x : box.max.x, (i & 2) == 0 ? box.min.y : box.max.y, (i & 4) == 0 ? box.min.z : box.max.z);
+
+        // The places by kind (ProbePlaceKind): how many, and how many of them fail.
+        internal static string KindsNote(ProbeOutdoorOptimizer optimizer)
+        {
+            var places = optimizer.Places.Where(place => place.span >= 0 && place.user == null).ToList();
+            if (places.Count == 0)
+                return null;
+            var parts = places.GroupBy(place => optimizer.Surface.Spans[place.span].kind).OrderBy(group => group.Key)
+                .Select(group => $"{KindName(group.Key)} {group.Count()} ({group.Count(place => place.Fails)} failing)");
+            return "The places by kind: " + string.Join(", ", parts) + ".";
+        }
+
+        internal static string KindName(ProbePlaceKind kind)
+        {
+            switch (kind)
+            {
+                case ProbePlaceKind.CoveredStreet: return "covered street";
+                case ProbePlaceKind.Room: return "room by its walls";
+                case ProbePlaceKind.RaisedStreet: return "raised street";
+                case ProbePlaceKind.Roof: return "roof";
+                default: return "street";
+            }
+        }
+
+        internal static string OptimizerNote(ProbeOutdoorOptimizer optimizer, ProbeOutdoorSettings settings, int rooms)
+        {
+            var first = optimizer.Curve[0];
+            var last = optimizer.Curve[optimizer.Curve.Count - 1];
+            string curve = string.Join(", ", optimizer.Curve.Select(point => $"{point.Probes} → {point.BadShare:P0}"));
+            return $"Checked at {last.Places} places {settings.MeasureHeight:0.#} m over the ground every {settings.MeasureStep:0.#} m, with {rooms} probes of the "
+                + $"rooms around. A place fails when its probes' blend is off by more than {settings.SunTolerance:0.##} in the sun it sees or {settings.SkyTolerance:0.##} "
+                + $"in the sky, when probes behind a wall weigh over {settings.LeakTolerance:0.##}, or when it is outside the probes. "
+                + (settings.Optimize ? $"Probes against failing places: {curve}. " : "")
+                + $"Now {last.Probes} probes, {last.Tetrahedra} tetrahedra: failing {last.Bad} of {last.Places} ({last.BadShare:P1}); the sun off {last.SunBad}, the sky off "
+                + $"{last.SkyBad}, light from behind a wall {last.Leaking}, outside the probes {last.Outside} (at the start {first.Outside}); mean error of the sun "
+                + $"{last.SunMean:0.000}, of the sky {last.SkyMean:0.000}."
+                + (last.RoomPlaces > 0 ? $" Points in the rooms by their openings checked with them: {last.RoomPlaces}, failing {last.RoomBad}; pairs taken back for making one fail: {optimizer.TakenBackForRooms}." : "")
+                + (optimizer.RoomPointsBadFirst >= 0 ? $" The whole set at the end: {optimizer.RoomPoints.Count} points round the rooms' probes, {optimizer.RoomPointsBadFirst} failing, {last.RoomPointsBad} after {optimizer.Supports} supports in the rooms against light through their walls ({optimizer.SupportsTakenBack} taken back)." : "")
+                + (optimizer.Removed > 0 ? $" Taken out as no place needed them: {optimizer.Removed}." : "")
+                + (optimizer.Merged > 0 ? $" Merged with a probe closer than {settings.MergeDistance:0.##} m into one between them: {optimizer.Merged}." : "")
+                + (optimizer.EnvelopeProbes > 0 ? $" A shell over the level's outer bounds, {settings.EnvelopeSpacing:0} m apart over the player's places and up to {settings.EnvelopeFarSpacing:0} m away from them, low at its sides and {settings.EnvelopeMargin:0.#} m over the highest place: {optimizer.EnvelopeProbes} probes." : "")
+                + (optimizer.Users > 0 ? $" Objects lit by the probes checked: {optimizer.Users} points, outside the probes {Math.Max(0, optimizer.UsersOutsideFirst)} → {optimizer.UsersOutside}, probes added by them {optimizer.UsersAdded}; their light is not checked, and probes behind a wall weigh over {settings.LeakTolerance:0.##} at {optimizer.UsersLeaking} of them." : "")
+                + (optimizer.UsersLeftOut.Count > 0 ? $" Left out as far under or over the level's places: {optimizer.UsersLeftOut.Count} ({string.Join(", ", optimizer.UsersLeftOut.Take(5))}{(optimizer.UsersLeftOut.Count > 5 ? ", …" : "")})." : "")
+                + (optimizer.Duplicates > 0 ? $" Duplicates taken out: {optimizer.Duplicates}." : "")
+                + (optimizer.KeptOverBudget > 0 ? $" Over the budget of {settings.MaxProbes} by {optimizer.KeptOverBudget}: what is left to take out stands at a corner, by a way into a room, supports a repair or is the shell; kept rather than taken out unchecked." : "")
+                + (optimizer.OverBudget > 0 ? $" The start had {optimizer.OverBudget} probes over the budget of {settings.MaxProbes}: taken out, the open ground's first." : "")
+                + ClearanceNote(optimizer);
+        }
+
+        private static string ClearanceNote(ProbeOutdoorOptimizer optimizer)
+        {
+            return optimizer.Cleared + optimizer.ClearedOut > 0
+                ? $" In a collider (a 5 cm sphere on the default raycast layers, as the check of a written group): {optimizer.Cleared} moved out, {optimizer.ClearedOut} with no free place near taken out."
+                : "";
+        }
+
+        private const string OutdoorZone = "Open space";
+
+        // What a run reads from the scene: the zones' region, the geometry and the colliders in it.
+        private sealed class Captured
+        {
+            public ProbeGeometrySnapshot Snapshot;
+            public ProbeColliderCapture.Result Colliders;
+            public Bounds Region;
+            public HashSet<string> Selected;
+        }
+
+        private Captured Capture(IReadOnlyList<string> names)
+        {
+            var zones = ProbeSceneCapture.Zones(_scene, _rules);
+            var region = new Bounds();
+            bool started = false;
+            foreach (string name in names)
+            {
+                if (!zones.TryGetValue(name, out var bounds))
+                    throw new InvalidOperationException($"The zone {name} is not in the scene {_scene.path}.");
+                if (started) region.Encapsulate(bounds);
+                else region = bounds;
+                started = true;
+            }
+            if (!started)
+                throw new InvalidOperationException("No zone is selected.");
+            region.Expand(_settings.Margin * 2f);
+            return new Captured
+            {
+                Snapshot = ProbeSceneCapture.Capture(_scene, region, _rules, _settings.ProxyMaxSize),
+                Colliders = ProbeColliderCapture.Capture(_scene, region, _rules),
+                Region = region,
+                Selected = new HashSet<string>(names),
+            };
+        }
+
+        // The zones on one voxel grid: stages 1 to 4 on a worker, stage 5 here in short steps.
+        private sealed class ZoneRun
+        {
+            public Captured Scene;
+            public ProbeSpaceAnalysis Analysis;
+            public ProbeGeometryIndex Geometry;
+            public List<ProbeCandidate> Candidates;
+            public ProbeLayoutReport Layout;
+            public List<Vector3> ReferencePoints;
+            public ProbeReferenceMatch Reference;
+
+            public List<(Vector3 a, Vector3 b)> Edges()
+            {
+                var result = new HashSet<Vector3>(Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position));
+                return Layout.Edges.Where(edge => result.Contains(edge.a) && result.Contains(edge.b)).ToList();
+            }
+
+            public ProbeRunResult ToResult(string scenePath, IReadOnlyList<string> zones) => new ProbeRunResult
+            {
+                ScenePath = scenePath, Zones = zones, Analysis = Analysis, Geometry = Geometry, Sources = Scene.Snapshot.Sources, Colliders = Scene.Colliders,
+                Candidates = Candidates, Layout = Layout, Edges = Edges(), ReferencePoints = ReferencePoints, Reference = Reference,
+            };
+        }
+
+        private IEnumerable<string> Calculate(IReadOnlyList<string> names, ZoneRun run)
+        {
+            yield return "reading the scene's geometry";
+            var scene = Capture(names);
+            var sources = scene.Snapshot.Sources;
+            var token = _cancel.Token;
+            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing, GlassIsolates = _settings.GlassIsolates };
+            var space = _settings.Space;
+            var work = Task.Run(() =>
+            {
+                _stage = TrianglesStage;
+                var triangles = scene.Snapshot.BuildTriangles(token);
+                var analysis = ProbeSpaceAnalysis.Run(triangles, sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token,
+                    done => _stage = $"space: {done} done");
+                _stage = "candidates: corners, openings, furniture";
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var found = ProbeCandidateGenerator.Run(analysis, triangles, sources, candidateSettings, token, out var index);
+                analysis.Timings["Candidates"] = watch.Elapsed.TotalSeconds;
+                return (analysis, found, index);
+            }, token);
+            while (!work.IsCompleted)
+                yield return null;
+            var (spaceAnalysis, candidates, geometry) = work.GetAwaiter().GetResult();
+
+            // Stage 5 on the main thread (the tetrahedra are an editor call), the editor getting control back between its steps.
+            var watchLayout = System.Diagnostics.Stopwatch.StartNew();
+            var layout = new ProbeLayoutReport();
+            foreach (string step in ProbeLayout.Steps(spaceAnalysis, geometry, sources, candidates, candidateSettings,
+                         _settings.Layout(), _tetrahedralize, layout))
+            {
+                token.ThrowIfCancellationRequested();
+                yield return step;
+            }
+            token.ThrowIfCancellationRequested();
+            spaceAnalysis.Timings["Thinning and tetrahedra"] = watchLayout.Elapsed.TotalSeconds;
+            // A room the floods could not start in has no probes; say why instead of leaving it empty.
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && !(zone.hasFreeSeed && zone.hasReachSeed)))
+            {
+                var missing = new List<string>();
+                if (!zone.hasFreeSeed)
+                    missing.Add("no floor with free air over it");
+                if (!zone.hasReachSeed)
+                    missing.Add("nowhere to stand");
+                layout.Notes.Add($"{zone.name}: no place to start from inside its box ({string.Join(", ", missing)}): no probes. Its floor may be filed "
+                    + "under another room, or the player may have no collider to stand on there.");
+            }
+
+            // A room that could start but still has no probes says why: its air opens to the outside, the player stands
+            // nowhere under it, or what its candidates were turned down for.
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && zone.hasFreeSeed && zone.hasReachSeed))
+            {
+                var own = candidates.Where(candidate => candidate.zone == zone.name).ToList();
+                if (own.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted))
+                    continue;
+                var why = new List<string>();
+                if (zone.leakCells * 4 >= zone.freeCells)
+                    why.Add($"{zone.leakCells} of its {zone.freeCells} free cells open to the outside, a landing or a terrace is open space for a "
+                        + "Street area and Open Space");
+                if (zone.reachableCells == 0)
+                    why.Add($"the player stands nowhere under its free air ({zone.standingCells} standing cells elsewhere)");
+                var reason = own.Where(candidate => !string.IsNullOrEmpty(candidate.reason)).GroupBy(candidate => candidate.reason)
+                    .OrderByDescending(group => group.Count()).FirstOrDefault();
+                if (reason != null)
+                    why.Add($"{reason.Count()} of {own.Count} candidates turned down: {reason.Key}");
+                layout.Notes.Add($"{zone.name}: no probes" + (why.Count > 0 ? ": " + string.Join("; ", why) + "." : ", no candidates."));
+            }
+
+            run.Scene = scene;
+            run.Analysis = spaceAnalysis;
+            run.Geometry = geometry;
+            run.Candidates = candidates;
+            run.Layout = layout;
+            run.ReferencePoints = ProbeSceneCapture.ReferencePoints(_scene, _rules);
+            run.Reference = ProbeReferenceMatch.Match(spaceAnalysis, run.ReferencePoints, candidates);
+        }
+
+        private IEnumerable<string> RoomByRoom()
+        {
+            // All three passes read each mesh once: passes 2 and 3 must not fail on a mesh the editor stopped letting us read.
+            using (ProbeMeshReader.Session())
+            {
+                var rooms = new List<ProbeRoomRun>();
+                ZoneRun last = null;
+                bool stopped = false;
+                for (int i = 0; i < _zones.Length && !stopped; i++)
+                {
+                    Room = $"room {i + 1} of {_zones.Length} ({_zones[i]})";
+                    SetPass(0, i, _zones.Length);
+                    var run = new ZoneRun();
+                    Exception failure = null;
+                    foreach (string step in Guarded(Calculate(new[] { _zones[i] }, run), exception => failure = exception))
+                        yield return step;
+                    if (failure is OperationCanceledException)
+                        stopped = true;
+                    else if (failure != null)
+                    {
+                        // One broken room (no architecture, nowhere to stand) must not stop the other twenty.
+                        UvtLog.Warn($"Light probes: {_zones[i]}: {failure.Message}");
+                        rooms.Add(new ProbeRoomRun { Zone = _zones[i], Error = failure.Message });
+                    }
+                    else
+                    {
+                        last = run;
+                        rooms.Add(new ProbeRoomRun
+                        {
+                            Zone = _zones[i],
+                            Result = run.Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList(),
+                            Layout = run.Layout,
+                            Reference = run.Reference,
+                        });
+                    }
+                }
+
+                // Pass 1 put together: probes merged, reference matches summed (each room against its own points).
+                var done = rooms.Where(room => room.Error == null).ToList();
+                var result = last != null ? last.ToResult(_scene.path, _zones) : new ProbeRunResult { ScenePath = _scene.path, Zones = _zones };
+                result.Rooms = rooms;
+                result.Candidates = ProbeAssembly.Merge(done.Select(room => (room.Zone, (IReadOnlyList<ProbeCandidate>)room.Result)).ToList(),
+                    out result.RoomDuplicates, _settings.MinSpacing);
+                result.Reference = ProbeReferenceMatch.Sum(done.Select(room => room.Reference));
+                result.Edges = new List<(Vector3 a, Vector3 b)>();
+                result.Interrupted = stopped;
+
+                if (!stopped && done.Count > 0)
+                {
+                    var refined = new Refinement { Candidates = new List<ProbeCandidate>(result.Candidates) };
+                    Exception failure = null;
+                    foreach (string step in Guarded(RefineAndMeasure(done, refined), exception => failure = exception))
+                        yield return step;
+                    if (failure == null)
+                        refined.Commit(done, result);
+                    else
+                    {
+                        result.Interrupted = true;
+                        stopped = failure is OperationCanceledException;
+                        if (!stopped)
+                            UvtLog.Error("Light probes, second pass: " + failure);
+                    }
+                }
+                result.Layout = Combined(rooms, result.RoomDuplicates);
+                if (!stopped)
+                    AddRoomCentres(result.Candidates, result.Layout);
+                Result = result;
+                if (stopped)
+                    throw new OperationCanceledException();
+            }
+        }
+
+        // Passes 2 and 3 work on their own copies; the rooms get them only when every room is through.
+        private sealed class Refinement
+        {
+            public List<ProbeCandidate> Candidates;
+            public readonly List<ProbeLayoutReport> Refined = new List<ProbeLayoutReport>();
+            public readonly List<ProbeLayoutReport> Final = new List<ProbeLayoutReport>();
+
+            public void Commit(List<ProbeRoomRun> rooms, ProbeRunResult result)
+            {
+                for (int i = 0; i < rooms.Count; i++)
+                {
+                    rooms[i].Refined = Refined[i];
+                    rooms[i].Final = Final[i];
+                }
+                result.Candidates = Candidates;
+                var positions = new HashSet<Vector3>(Candidates.Select(candidate => candidate.position));
+                result.Edges = Final.SelectMany(report => report.Edges).Where(edge => positions.Contains(edge.a) && positions.Contains(edge.b)).Distinct().ToList();
+            }
+        }
+
+        private IEnumerable<string> RefineAndMeasure(List<ProbeRoomRun> rooms, Refinement refined)
+        {
+            var token = _cancel.Token;
+            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing, GlassIsolates = _settings.GlassIsolates };
+            var layoutSettings = _settings.Layout();
+            var space = _settings.Space;
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                string zone = rooms[i].Zone;
+                Room = $"assembly: room {i + 1} of {rooms.Count} ({zone})";
+                SetPass(1, i, rooms.Count);
+                yield return "reading the room's geometry";
+                token.ThrowIfCancellationRequested();
+                var scene = Capture(new[] { zone });
+                var spaceWatch = ProbeTimings.Measure(ProbeTimings.Space);
+                var work = Task.Run(() =>
+                {
+                    _stage = "the room's space";
+                    var triangles = scene.Snapshot.BuildTriangles(token);
+                    var analysis = ProbeSpaceAnalysis.Run(triangles, scene.Snapshot.Sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token);
+                    return (analysis, new ProbeGeometryIndex(triangles, token));
+                }, token);
+                while (!work.IsCompleted)
+                    yield return null;
+                var (roomSpace, geometry) = work.GetAwaiter().GetResult();
+                spaceWatch.Dispose();
+                var layout = new ProbeLayoutReport();
+                foreach (string step in ProbeAssembly.RefineRoom(zone, roomSpace, geometry, scene.Snapshot.Sources, refined.Candidates, candidateSettings, layoutSettings,
+                             _tetrahedralize, layout))
+                {
+                    token.ThrowIfCancellationRequested();
+                    yield return step;
+                }
+                refined.Refined.Add(layout);
+            }
+
+            // The set is the same for every room now: its tetrahedra, their lookup and edges are made once.
+            ProbeLayout.Prepared prepared = null;
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                string zone = rooms[i].Zone;
+                Room = $"final check: room {i + 1} of {rooms.Count} ({zone})";
+                SetPass(2, i, rooms.Count);
+                yield return "the room's triangles";
+                token.ThrowIfCancellationRequested();
+                var scene = Capture(new[] { zone });
+                var work = Task.Run(() => new ProbeGeometryIndex(scene.Snapshot.BuildTriangles(token), token), token);
+                while (!work.IsCompleted)
+                    yield return null;
+                var geometry = work.GetAwaiter().GetResult();
+                yield return "coverage and leaks on the final set";
+                token.ThrowIfCancellationRequested();
+                var own = refined.Refined[i];
+                prepared ??= ProbeLayout.Prepare(refined.Candidates, layoutSettings, _tetrahedralize);
+                refined.Final.Add(ProbeLayout.MeasureAt(own.Points, geometry, scene.Snapshot.Sources, own.DoorLeaves, prepared, layoutSettings));
+            }
+            token.ThrowIfCancellationRequested();
+            _passBase = 1f;
+            _passSpan = 0f;
+        }
+
+        // The report of a room-by-room run: the final measurement of each room where pass 3 ran, else the room's own (marked).
+        private static ProbeLayoutReport Combined(List<ProbeRoomRun> rooms, int duplicates)
+        {
+            var layout = new ProbeLayoutReport();
+            var done = rooms.Where(room => room.Error == null).ToList();
+            foreach (var room in done)
+            {
+                var part = room.Final ?? room.Refined ?? room.Layout;
+                var own = room.Refined ?? room.Layout;
+                layout.Merged += own.Merged;
+                layout.Thinned += own.Thinned;
+                layout.Optimized += own.Optimized;
+                layout.Context += own.Context;
+                layout.AddedCoverage += own.AddedCoverage;
+                layout.AddedIsolation += own.AddedIsolation;
+                layout.Iterations = Mathf.Max(layout.Iterations, own.Iterations);
+                layout.Tetrahedra = Mathf.Max(layout.Tetrahedra, part.Tetrahedra);
+                // Pass 3 measures every room on the tetrahedra of the one final set: the same count each time, not a sum.
+                layout.Stretched = room.Final != null ? Mathf.Max(layout.Stretched, part.Stretched) : layout.Stretched + part.Stretched;
+                layout.EdgesThroughWalls += part.EdgesThroughWalls;
+                layout.Outside += part.Outside;
+                layout.Leaking += part.Leaking;
+                layout.MaxLeak = Mathf.Max(layout.MaxLeak, part.MaxLeak);
+                layout.MeanLeak += part.MeanLeak * part.Points.Count;
+                // `worst` indexes the room's own candidate list, so it is left out.
+                layout.Points.AddRange(part.Points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone, inside = point.inside, leak = point.leak }));
+                layout.DoorLeaves.AddRange(own.DoorLeaves.Except(layout.DoorLeaves).ToList());
+                layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Prediction error", StringComparison.Ordinal)).Select(note => $"{room.Zone}: {note}"));
+                if (room.Final == null)
+                    layout.Notes.Add($"{room.Zone}: the final check on the assembled set was not made (stopped); the numbers are of the room's own calculation.");
+            }
+            layout.MeanLeak /= Mathf.Max(1, layout.Points.Count);
+            layout.Notes.AddRange(rooms.Where(room => room.Error != null).Select(room => $"{room.Zone}: not calculated, {room.Error}"));
+            int foreign = done.Sum(room => room.Foreign);
+            layout.Notes.Insert(0, $"Put together from {done.Count} rooms calculated one at a time; copies and too close probes of neighbouring runs removed: {duplicates}"
+                + (foreign > 0 ? $", probes outside the reachable volume of their own room: {foreign}" : "") + "; the second pass ran with the neighbours' real probes.");
+            return layout;
+        }
+
+        // The steps of another sequence, an exception of theirs handed to failed instead of thrown: the caller goes on.
+        private static IEnumerable<string> Guarded(IEnumerable<string> steps, Action<Exception> failed)
+        {
+            using (var enumerator = steps.GetEnumerator())
+            {
+                while (true)
+                {
+                    bool more;
+                    try
+                    {
+                        more = enumerator.MoveNext();
+                    }
+                    catch (Exception exception)
+                    {
+                        failed(exception);
+                        more = false;
+                    }
+                    if (!more)
+                        yield break;
+                    yield return enumerator.Current;
+                }
+            }
+        }
+    }
+}

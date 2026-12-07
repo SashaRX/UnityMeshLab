@@ -1,0 +1,463 @@
+// ColliderStep.cs — the Colliders step. Every collision node (MeshNaming.IsCollision: _COL,
+// _COL_Hull{N}, _Collider, _Collision; found by MeshHygieneUtility.FindCollisionObjects) that
+// carries a mesh gets a collider over it. A hull of a convex decomposition (_COL_Hull{N}) is a
+// convex MeshCollider, and a BoxCollider when its mesh is a box along its node's axes
+// (CollisionHullShape) and the node sits at the root's placement: off it the node's offset may
+// yet be baked into the mesh, which a mesh collider follows and a box would not. A hull without
+// volume cannot be cooked convex and is reported. Any other collision mesh is a non-convex
+// MeshCollider; all with Unity's default cooking options.
+// The main collider, the one of greatest volume in the root's space (a closed mesh's own, else
+// its bounds'), goes on the model root when its node sits at the root's placement
+// (LodHierarchy.OffsetFromRoot), else stays on its node, where its mesh lies; the others stay
+// on their nodes. Collision nodes lose their MeshRenderer and MeshFilter, and the main one,
+// its collider on the root, is removed whole when nothing else is on it or under it. A model without
+// collision nodes collides with one LOD level (the coarsest by default), whose renderers stay.
+// A model whose root already has a MeshCollider or a solid BoxCollider (a second run, or one set
+// up by hand) keeps it as its main collider, with its surface read from its mesh's name as a
+// part's; no node is moved onto the root. The collision nodes it does not stand for (a node added to the model since)
+// get their colliders and surfaces on their nodes, as the ones that are not the main do.
+//
+// Each collider's object is given its surface through the surface binding (SurfaceBinding):
+// from the part's name, else its materials (a collision node's own, read before its renderer
+// goes, then those of its part's render nodes), else the model's name. A collider that already
+// has its mesh keeps it (a hull's made convex when it is not), a hull that already collides as a
+// box, its mesh gone, is read as one, and a binding that already has a surface keeps it, so a
+// second run changes nothing.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed class ColliderStep : IPrepareStep
+    {
+        internal const string StepName = "Colliders";
+        const string Check = "Collider";
+
+        /// <summary>Unity's default for a new MeshCollider (cooking options 30).</summary>
+        internal const MeshColliderCookingOptions DefaultCooking = MeshColliderCookingOptions.CookForFasterSimulation
+            | MeshColliderCookingOptions.EnableMeshCleaning | MeshColliderCookingOptions.WeldColocatedVertices
+            | MeshColliderCookingOptions.UseFastMidphase;
+
+        readonly ISurfaceBinding binding;
+        readonly MeshNaming.Vocabulary vocabulary;
+
+        /// <param name="binding">Gives each collider its surface; none when null.</param>
+        /// <param name="vocabulary">The surface rules names are read against; MeshNaming's default when null.</param>
+        internal ColliderStep(ISurfaceBinding binding = null, MeshNaming.Vocabulary vocabulary = null)
+        {
+            this.binding = binding;
+            this.vocabulary = vocabulary ?? MeshNaming.Vocabulary.Default;
+        }
+
+        /// <summary>The LOD level a model without collision nodes collides with; -1, or a level it lacks, for its coarsest.</summary>
+        internal int FallbackLod { get; set; } = -1;
+
+        public string Name => StepName;
+
+        public string Purpose => "Every _COL node gets a collider (a hull a convex one, a box-shaped hull a BoxCollider), the largest on the root, and loses its renderer; each collider gets its surface.";
+
+        public string SkipReason(PrepareContext context) => context.Root == null ? context.NoRoot ?? "there is no hierarchy to change" : null;
+
+        public void Plan(PrepareContext context, PrepareReport report) => Run(context, report, false);
+
+        public void Apply(PrepareContext context, PrepareReport report) => Run(context, report, true);
+
+        // One collider to give: the node whose mesh it collides with, and whether that node is a
+        // collision node (its renderers go) or a render node of the fallback LOD level (they stay).
+        sealed class Source
+        {
+            internal Transform node;
+            internal Mesh mesh;
+            internal bool collisionNode;
+            internal double volume;
+            /// <summary>A hull of a convex decomposition (<c>_COL_Hull{N}</c>): it collides as a convex shape.</summary>
+            internal bool hull;
+            /// <summary>A hull that already collides as this box, its mesh gone; <see cref="mesh"/> is null then.</summary>
+            internal BoxCollider box;
+        }
+
+        // What a source collides as.
+        enum ColliderKind { Mesh, Convex, Box, Flat }
+
+        readonly struct Shape
+        {
+            internal readonly ColliderKind kind;
+            internal readonly Vector3 center, size;
+
+            internal Shape(ColliderKind kind, Vector3 center = default, Vector3 size = default)
+            {
+                this.kind = kind; this.center = center; this.size = size;
+            }
+        }
+
+        void Run(PrepareContext context, PrepareReport report, bool apply)
+        {
+            var root = context.Root.transform;
+            if (HasMainCollider(root))
+            {
+                KeepRootCollider(context, report, apply);
+                return;
+            }
+            var sources = Sources(root, report);
+            if (sources.Count == 0) return;
+            var main = sources.OrderByDescending(s => s.volume).First();
+            if (binding?.Unavailable != null)
+                report.Add(PrepareLevel.Unchanged, Subject(root, root), ComponentSurfaceBinding.Check, $"surfaces are not bound: {binding.Unavailable}");
+            foreach (var source in sources) Prepare(context, report, apply, source, source == main);
+        }
+
+        // A MeshCollider, or a BoxCollider that stops things (a trigger is no collider of the model's).
+        static bool HasMainCollider(Transform root)
+            => root.TryGetComponent(out MeshCollider _) || root.GetComponents<BoxCollider>().Any(b => !b.isTrigger);
+
+        // A root with a collider: it is the main collider, whoever set it up, and gets its
+        // surface, its mesh's name read as the part's. The collision nodes it does not stand for
+        // (not its mesh, nor one of its mesh's name) collide on their own nodes.
+        void KeepRootCollider(PrepareContext context, PrepareReport report, bool apply)
+        {
+            var root = context.Root.transform;
+            var colliders = root.GetComponents<MeshCollider>();
+            var owned = colliders.Select(c => c.sharedMesh).Where(m => m != null).ToList();
+            string mesh = owned.Count > 0 ? $" ('{owned[0].name}')" : "";
+            string kind = colliders.Length > 0 ? "MeshCollider" : "BoxCollider";
+            report.Add(PrepareLevel.Unchanged, Subject(root, root), Check, $"the root already has a {kind}{mesh}: it stays the main collider");
+            // A hull that went onto the root before hulls were made convex.
+            foreach (var collider in colliders)
+                if (collider.sharedMesh != null && !collider.convex && IsHull(collider.sharedMesh.name) && !IsFlat(collider.sharedMesh))
+                    MakeConvex(context, report, apply, collider, Subject(root, root));
+            bool bind = binding != null && binding.Unavailable == null;
+            if (binding?.Unavailable != null)
+                report.Add(PrepareLevel.Unchanged, Subject(root, root), ComponentSurfaceBinding.Check, $"surfaces are not bound: {binding.Unavailable}");
+            if (bind)
+            {
+                string part = owned.Count > 0 && !string.IsNullOrEmpty(owned[0].name) ? owned[0].name : root.name;
+                var (surface, origin) = SurfaceBinding.Resolve(part, PartMaterials(root, part), context.Target.Name, vocabulary);
+                binding.Bind(context, root.gameObject, surface, origin, Subject(root, root), report, apply);
+            }
+            var others = CollisionSources(root.gameObject)
+                .Where(s => !owned.Any(m => m == s.mesh || m.name == s.mesh?.name || m.name == s.node.name)).ToList();
+            foreach (var source in others) Prepare(context, report, apply, source, false);
+        }
+
+        // The collision nodes with a mesh, else one LOD level's render nodes; each with its volume.
+        List<Source> Sources(Transform root, PrepareReport report)
+        {
+            var sources = CollisionSources(root.gameObject);
+            if (sources.Count == 0)
+            {
+                sources = LodSources(root.gameObject, FallbackLod, out string level);
+                if (sources.Count == 0)
+                {
+                    report.Add(PrepareLevel.Warning, Subject(root, root), Check, "no collision node and no LOD level with a mesh: nothing to collide with");
+                    return sources;
+                }
+                report.Add(PrepareLevel.Unchanged, Subject(root, root), Check, $"no collision node: it collides with {level}");
+            }
+            foreach (var source in sources)
+                source.volume = source.box != null ? BoxVolume(root, source.node, source.box) : Volume(root, source.node, source.mesh);
+            return sources;
+        }
+
+        void Prepare(PrepareContext context, PrepareReport report, bool apply, Source source, bool main)
+        {
+            var root = context.Root.transform;
+            string offset = main ? LodHierarchy.OffsetFromRoot(root, source.node) : null;
+            // A hull that already collides as a box stays where it is: its mesh is gone.
+            var host = main && offset == null && source.box == null ? root : source.node;
+            string subject = Subject(root, source.node);
+            // Read before the node or its renderer goes: the surface is its name's, its own materials' or its part's.
+            bool bind = binding != null && binding.Unavailable == null;
+            var (surface, origin) = bind
+                ? SurfaceBinding.Resolve(source.node.name, MaterialNames(root, source).ToList(), context.Target.Name, vocabulary)
+                : (null, null);
+            string where = source.box != null ? "on its node" : Placement(main, offset, host == root);
+            GiveCollider(context, report, apply, source, host, subject, where);
+            if (host != source.node && source.collisionNode && OnlyCollides(source))
+                RemoveNode(context, report, apply, source.node, subject);
+            else
+            {
+                if (host != source.node) DropNodeCollider(context, report, apply, source, subject);
+                else if (host != root) Activate(context, report, apply, source, subject);
+                if (source.collisionNode) RemoveRenderers(context, report, apply, source.node, subject);
+            }
+            if (bind) binding.Bind(context, host.gameObject, surface, origin, Subject(root, host), report, apply);
+        }
+
+        static string Placement(bool main, string offset, bool onRoot)
+        {
+            if (onRoot) return "main, on the root";
+            return main ? $"main, on its node: it sits off the root's placement ({offset})" : "on its node";
+        }
+
+        static void GiveCollider(PrepareContext context, PrepareReport report, bool apply, Source source, Transform host, string subject, string where)
+        {
+            if (source.box != null)
+            {
+                ReportKept(report, subject, source.box.enabled, $"BoxCollider ({where})");
+                return;
+            }
+            var shape = ShapeOf(context.Root.transform, source);
+            string mesh = source.mesh.name;
+            if (shape.kind == ColliderKind.Flat)
+                report.Add(PrepareLevel.Warning, subject, Check, $"'{mesh}' is named a hull and has no volume: no convex collider can be made of it, so it collides as a non-convex MeshCollider");
+            bool convex = shape.kind == ColliderKind.Convex || shape.kind == ColliderKind.Box;
+            var existing = host.GetComponents<MeshCollider>().FirstOrDefault(c => c.sharedMesh == source.mesh);
+            if (existing != null)
+            {
+                ReportKept(report, subject, existing.enabled, $"MeshCollider ('{mesh}', {where})");
+                if (convex && !existing.convex) MakeConvex(context, report, apply, existing, subject);
+                return;
+            }
+            if (shape.kind == ColliderKind.Box)
+            {
+                GiveBox(context, report, apply, shape, host, subject, $"for '{mesh}' ({where})");
+                return;
+            }
+            report.Add(PrepareLevel.Changed, subject, Check, $"{(convex ? "convex " : "")}MeshCollider with '{mesh}' ({where})");
+            if (!apply) return;
+            var collider = context.AddComponent<MeshCollider>(host.gameObject);
+            collider.sharedMesh = source.mesh;
+            collider.convex = convex;
+            collider.cookingOptions = DefaultCooking;
+        }
+
+        static void ReportKept(PrepareReport report, string subject, bool enabled, string collider)
+        {
+            if (enabled) report.Add(PrepareLevel.Unchanged, subject, Check, $"has its {collider}");
+            else report.Add(PrepareLevel.Warning, subject, Check, $"has its {collider}, disabled: it does not collide");
+        }
+
+        static void GiveBox(PrepareContext context, PrepareReport report, bool apply, Shape shape, Transform host, string subject, string what)
+        {
+            var same = host.GetComponents<BoxCollider>().FirstOrDefault(b => !b.isTrigger && SameBox(b, shape));
+            if (same != null)
+            {
+                ReportKept(report, subject, same.enabled, $"BoxCollider {what}");
+                return;
+            }
+            report.Add(PrepareLevel.Changed, subject, Check, $"BoxCollider {shape.size.x:0.###} × {shape.size.y:0.###} × {shape.size.z:0.###} {what}");
+            if (!apply) return;
+            var box = context.AddComponent<BoxCollider>(host.gameObject);
+            box.center = shape.center;
+            box.size = shape.size;
+        }
+
+        static bool SameBox(BoxCollider box, Shape shape)
+        {
+            float tolerance = Mathf.Max(shape.size.magnitude * 1e-4f, 1e-6f);
+            return (box.center - shape.center).magnitude <= tolerance && (box.size - shape.size).magnitude <= tolerance;
+        }
+
+        static void MakeConvex(PrepareContext context, PrepareReport report, bool apply, MeshCollider collider, string subject)
+        {
+            report.Add(PrepareLevel.Changed, subject, Check, $"its MeshCollider ('{collider.sharedMesh.name}') made convex: a hull collides as a convex shape");
+            if (!apply) return;
+            context.Record(collider, "Convex Collider");
+            collider.convex = true;
+            PrepareContext.Changed(collider);
+        }
+
+        // ── Shape ──
+
+        static bool IsHull(string name) => MeshNaming.ParseTags(name).Hull >= 0;
+
+        // A hull is a convex shape: a box where its mesh is one along its node's axes and the
+        // node sits at the root's placement (off it the offset may yet be baked into the mesh,
+        // which a mesh collider follows and a box would not), a convex mesh otherwise, and
+        // neither when its points enclose nothing. A mesh that cannot be read is taken as a hull.
+        static Shape ShapeOf(Transform root, Source source)
+        {
+            if (!source.hull) return new Shape(ColliderKind.Mesh);
+            if (!TryPoints(source.mesh, out var points)) return new Shape(ColliderKind.Convex);
+            if (!CollisionHullShape.HasVolume(points)) return new Shape(ColliderKind.Flat);
+            if (LodHierarchy.OffsetFromRoot(root, source.node) == null && CollisionHullShape.TryAxisBox(points, out var center, out var size))
+                return new Shape(ColliderKind.Box, center, size);
+            return new Shape(ColliderKind.Convex);
+        }
+
+        static bool IsFlat(Mesh mesh) => TryPoints(mesh, out var points) && !CollisionHullShape.HasVolume(points);
+
+        /// <summary>The mesh's vertices; false when it cannot be read.</summary>
+        static bool TryPoints(Mesh mesh, out Vector3[] points)
+        {
+            points = Array.Empty<Vector3>();
+            Mesh readable;
+            bool copy;
+            try { readable = MeshAccess.Readable(mesh, out copy); }
+            catch (Exception) { return false; }
+            try
+            {
+                points = readable.vertices;
+                return true;
+            }
+            finally { if (copy) Object.DestroyImmediate(readable); }
+        }
+
+        // The main collider on the root: the node's own collider over the same mesh would collide a second time.
+        static void DropNodeCollider(PrepareContext context, PrepareReport report, bool apply, Source source, string subject)
+        {
+            var own = source.node.GetComponents<MeshCollider>().Where(c => c.sharedMesh == source.mesh).ToList();
+            if (own.Count == 0) return;
+            report.Add(PrepareLevel.Changed, subject, Check, "its own MeshCollider removed: the root's collides in its place");
+            if (!apply) return;
+            foreach (var collider in own) context.Destroy(collider);
+        }
+
+        // A collider on an inactive object does not collide. An inactive collision node is
+        // switched on (it draws nothing once its renderers go); anything else is reported.
+        static void Activate(PrepareContext context, PrepareReport report, bool apply, Source source, string subject)
+        {
+            var node = source.node.gameObject;
+            if (node.activeInHierarchy) return;
+            var parent = source.node.parent;
+            if (!source.collisionNode || (parent != null && !parent.gameObject.activeInHierarchy))
+            {
+                report.Add(PrepareLevel.Warning, subject, Check, "its object is inactive (or under an inactive one), so the collider does not collide");
+                return;
+            }
+            report.Add(PrepareLevel.Changed, subject, Check, "activated: an inactive object does not collide");
+            if (!apply) return;
+            context.Record(node, "Activate Collision");
+            node.SetActive(true);
+            PrepareContext.Changed(node);
+        }
+
+        // A collision node with nothing under it and nothing on it but its mesh, renderer and
+        // colliders over that mesh: once the root collides in its place, nothing of it is left.
+        static bool OnlyCollides(Source source)
+        {
+            if (source.node.childCount > 0) return false;
+            return source.node.GetComponents<Component>().All(c => c is Transform || c is MeshRenderer || c is MeshFilter
+                || (c is MeshCollider collider && collider.sharedMesh == source.mesh));
+        }
+
+        static void RemoveNode(PrepareContext context, PrepareReport report, bool apply, Transform node, string subject)
+        {
+            report.Add(PrepareLevel.Changed, subject, "Node", "removed: the root collides in its place, and nothing else is on it");
+            if (apply) context.Destroy(node.gameObject);
+        }
+
+        static void RemoveRenderers(PrepareContext context, PrepareReport report, bool apply, Transform node, string subject)
+        {
+            var parts = new List<Component>();
+            if (node.TryGetComponent(out MeshRenderer renderer)) parts.Add(renderer);
+            if (node.TryGetComponent(out MeshFilter filter)) parts.Add(filter);
+            if (parts.Count == 0) return;
+            report.Add(PrepareLevel.Changed, subject, "Renderer", $"{string.Join(" and ", parts.Select(p => p.GetType().Name))} removed: a collision node is not drawn");
+            if (!apply) return;
+            foreach (var part in parts) context.Destroy(part);
+        }
+
+        // ── Sources ──
+
+        /// <summary>
+        /// Each collision node with a mesh: its own MeshCollider's, else its MeshFilter's (a
+        /// container of hulls has none); and each hull without one that collides as a box, as
+        /// an earlier run left it.
+        /// </summary>
+        static List<Source> CollisionSources(GameObject root)
+        {
+            var sources = new List<Source>();
+            foreach (var node in MeshHygieneUtility.FindCollisionObjects(root.transform))
+            {
+                bool hull = IsHull(node.name);
+                var mesh = node.GetComponents<MeshCollider>().Select(c => c.sharedMesh).FirstOrDefault(m => m != null);
+                if (mesh == null && node.TryGetComponent(out MeshFilter filter)) mesh = filter.sharedMesh;
+                var box = mesh == null && hull ? node.GetComponents<BoxCollider>().FirstOrDefault(b => !b.isTrigger) : null;
+                if (mesh != null || box != null)
+                    sources.Add(new Source { node = node.transform, mesh = mesh, box = box, collisionNode = true, hull = hull });
+            }
+            return sources;
+        }
+
+        /// <summary>
+        /// The render nodes of one LOD level: the LODGroup's level <paramref name="lod"/>
+        /// (its coarsest with a mesh when -1 or missing), or without a LODGroup the nodes
+        /// named for that level (every render node when none is named for a level).
+        /// </summary>
+        static List<Source> LodSources(GameObject root, int lod, out string level)
+        {
+            var group = root.GetComponentInChildren<LODGroup>(true);
+            var levels = new List<(int index, List<Transform> nodes)>();
+            if (group != null)
+            {
+                var lods = group.GetLODs();
+                for (int i = 0; i < lods.Length; ++i)
+                    levels.Add((i, lods[i].renderers.Where(r => r is MeshRenderer).Select(r => r.transform).ToList()));
+            }
+            else
+            {
+                var nodes = root.GetComponentsInChildren<MeshRenderer>(true).Select(r => r.transform)
+                    .Where(t => !MeshNaming.IsCollision(t.name)).ToList();
+                levels.AddRange(nodes.GroupBy(t => MeshNaming.LodIndex(t.name)).OrderBy(g => g.Key).Select(g => (g.Key, g.ToList())));
+            }
+            var usable = levels.Select(l => (l.index, sources: l.nodes.Where(n => n != null && !MeshNaming.IsCollision(n.name))
+                    .Select(n => (node: n, mesh: n.TryGetComponent(out MeshFilter f) ? f.sharedMesh : null))
+                    .Where(s => s.mesh != null)
+                    .Select(s => new Source { node = s.node, mesh = s.mesh }).ToList()))
+                .Where(l => l.sources.Count > 0).ToList();
+            if (usable.Count == 0) { level = null; return new List<Source>(); }
+            var chosen = lod >= 0 && usable.Any(l => l.index == lod) ? usable.First(l => l.index == lod) : usable[usable.Count - 1];
+            level = chosen.index < 0 ? "its render nodes" : $"LOD{chosen.index}";
+            return chosen.sources;
+        }
+
+        // The part's materials: the node's own first; then, for a collision node, those of the
+        // render nodes of its part (the same name once LOD and collision suffixes are off).
+        static IEnumerable<string> MaterialNames(Transform root, Source source)
+        {
+            var own = Names(source.node.GetComponents<Renderer>());
+            return source.collisionNode ? own.Concat(PartMaterials(root, source.node.name)).Distinct() : own;
+        }
+
+        // The materials of the render nodes of the part a name belongs to.
+        static IEnumerable<string> PartMaterials(Transform root, string name)
+        {
+            string key = MeshNaming.GroupKey(name);
+            return Names(root.GetComponentsInChildren<Renderer>(true).Where(r => !MeshNaming.IsCollision(r.name)
+                && string.Equals(MeshNaming.GroupKey(r.name), key, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        static IEnumerable<string> Names(IEnumerable<Renderer> renderers)
+            => renderers.SelectMany(r => r.sharedMaterials).Where(m => m != null).Select(m => m.name).Distinct();
+
+        // ── Volume ──
+
+        /// <summary>The mesh's volume in the root's space: a closed mesh's own, else its bounds'.</summary>
+        internal static double Volume(Transform root, Transform node, Mesh mesh)
+        {
+            double scale = Math.Abs((root.worldToLocalMatrix * node.localToWorldMatrix).determinant);
+            Mesh readable;
+            bool copy;
+            try { readable = MeshAccess.Readable(mesh, out copy); }
+            catch (Exception) { return BoundsVolume(mesh.bounds) * scale; }
+            try { return Volume(readable.vertices, MeshValidation.Triangles(readable), readable.bounds) * scale; }
+            finally { if (copy) Object.DestroyImmediate(readable); }
+        }
+
+        /// <summary>
+        /// A closed mesh's enclosed volume, else its bounds' volume. A closed shell that encloses
+        /// next to nothing (a sheet doubled back on itself, its two sides facing apart) counts by its bounds.
+        /// </summary>
+        internal static double Volume(Vector3[] positions, int[] triangles, Bounds bounds)
+        {
+            double box = BoundsVolume(bounds);
+            if (!MeshGeometry.IsClosed(positions, triangles)) return box;
+            double enclosed = Math.Abs(FoliageProxyBuilder.SignedVolume(positions, triangles));
+            return enclosed > 1e-6 * box ? enclosed : box;
+        }
+
+        static double BoundsVolume(Bounds bounds) => (double)bounds.size.x * bounds.size.y * bounds.size.z;
+
+        static double BoxVolume(Transform root, Transform node, BoxCollider box)
+            => Math.Abs((double)box.size.x * box.size.y * box.size.z * (root.worldToLocalMatrix * node.localToWorldMatrix).determinant);
+
+        static string Subject(Transform root, Transform node)
+            => node == root ? $"'{root.name}'" : $"'{AnimationUtility.CalculateTransformPath(node, root)}'";
+    }
+}

@@ -1,0 +1,419 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace SashaRX.UnityMeshLab
+{
+    // After a bake: how well each baked probe is told by the probes around it. A probe is taken out and the light at its place
+    // interpolated the way Unity does it, over the tetrahedron of the others that holds the place; the difference against its own
+    // baked light (over the whole sphere, relative to how bright the place is) and its own probe occlusion is its error. A small
+    // error: the others already give that light, the probe is redundant. A large one: the light changes there faster than the probes
+    // follow, and an edge from it to a neighbour whose light differs as much, not through a wall, is a gap where a probe is missing.
+    // Reads the baked data only; pure data in and out.
+    //
+    // Taking a probe out of a Delaunay tetrahedralization leaves a hole filled by the Delaunay tetrahedralization of its neighbours,
+    // so only the neighbours are tetrahedralized again for each probe, not the whole set.
+    internal static class ProbeBakedPrediction
+    {
+        internal enum Verdict
+        {
+            // On the hull of the others: nothing predicts it, it is never redundant.
+            Edge,
+            // Black or far darker than its neighbours (BakedProbeCheck): a probe in the wrong place, not a light change.
+            Dark,
+            Redundant,
+            Kept,
+            // The light changes around it more than the probes follow.
+            Undersampled,
+        }
+
+        internal sealed class Probe
+        {
+            public int index;
+            public Vector3 position;
+            // Luminance averaged over the sphere.
+            public float light;
+            // Root mean square over the sphere of the predicted luminance against its own, divided by `light` (at least Floor).
+            // Infinity on the hull.
+            public float error = float.PositiveInfinity;
+            // The largest difference of a probe occlusion channel against the predicted one: 0 when the bake has no probe occlusion.
+            public float occlusionError;
+            // A probe that predicts it with a weight over a quarter is dark: its error says nothing of the light.
+            public bool besideDark;
+            public Verdict verdict;
+            public BakedProbeCheck.Room room = BakedProbeCheck.Room.Outside;
+        }
+
+        // An edge of the tetrahedralization whose ends differ more than the probes follow: a probe is missing at `at`.
+        internal sealed class Gap
+        {
+            public int from, to;
+            public Vector3 at;
+            public float length;
+            // Relative light or probe occlusion (scaled to the light's threshold) between the ends, whichever is larger.
+            public float difference;
+            // A probe occlusion channel differs: Shadowmask may belong to a local Mixed light, not just the sun.
+            public bool shadowmask;
+            // The known sun channel itself differs. False when the bake does not identify that channel reliably.
+            public bool sun;
+            // How far the change is smeared for a moving object: the difference times the edge's length. The list's order.
+            public float smear;
+            public BakedProbeCheck.Room room = BakedProbeCheck.Room.Outside;
+
+            public string Source => sun ? "sun's shadow" : shadowmask ? "Shadowmask" : "light";
+            public string AdditionReason => $"Added at a gap after a bake: {Source} smeared over {length:0.0} m";
+        }
+
+        internal sealed class Measurement
+        {
+            // Which measurement a draft was changed from (ProbeDraft.predictionId): a new one starts with nothing done.
+            public readonly string id = Guid.NewGuid().ToString("N");
+            public readonly List<Probe> probes = new List<Probe>();
+            public List<int>[] neighbours;
+            // Each probe's luminance in Directions.
+            public float[][] radiance;
+            public Vector4[] occlusion;
+            public bool hasOcclusion;
+            // Trusted source metadata only: -1 is unknown. All channels still contribute to the errors and gap scores.
+            public int sunOcclusionChannel = -1;
+        }
+
+        // Below this luminance a place is dark: its errors are taken against the floor, not against almost nothing.
+        public const float Floor = .02f;
+        public const int DirectionCount = 32;
+        // Measured on a baked level of 6800 probes: the error's median was 0.25 and its 90th percentile 0.8, so a probe the others
+        // predict worse than 1 is in the worst tenth. Probe occlusion is 0 (shadow) to 1 (unoccluded): an error of a half is a shadow edge
+        // between the probes. Across an edge shorter than GapLength a change is smeared over less than a step: nothing to add there.
+        public const float RedundantError = .05f;
+        public const float UndersampledError = 1f;
+        public const float UndersampledOcclusion = .5f;
+        public const float RedundantOcclusion = .05f;
+        public const float GapLength = 3f;
+
+        private static readonly Vector3[] Directions = MeshGeometry.SphereDirections(DirectionCount);
+
+        // Every probe's light and prediction error, no verdict yet: measured once, judged again at other thresholds.
+        // `occlusion` may be null (a bake without probe occlusion); `progress` is told every batch (index, count).
+        // `sunOcclusionChannel` is supplied only for an unambiguously identified sun, or explicitly constructed sun samples.
+        //
+        // The probes are coloured so that no two of a colour are neighbours, and each colour is taken out at once: their holes
+        // do not touch, so the tetrahedralization of the rest fills each the way it would be filled alone. One tetrahedralization
+        // of the whole set per colour (a few dozen), never one per probe: Unity's tetrahedralization of a probe's handful of
+        // neighbours can hang on points nearly on one sphere, the whole set's is the one it bakes with.
+        public static Measurement Measure(Vector3[] positions, SphericalHarmonicsL2[] baked, Vector4[] occlusion, ISet<int> dark,
+            ProbeLayout.Tetrahedralizer tetrahedralize, Action<int, int> progress = null, int sunOcclusionChannel = -1)
+        {
+            var measurement = new Measurement
+            {
+                occlusion = occlusion,
+                hasOcclusion = occlusion != null && occlusion.Length == positions.Length && occlusion.Any(value => value != occlusion[0]),
+                sunOcclusionChannel = sunOcclusionChannel >= 0 && sunOcclusionChannel < 4 ? sunOcclusionChannel : -1,
+            };
+            int count = positions.Length;
+            measurement.radiance = new float[count][];
+            var colors = new Color[DirectionCount];
+            for (int i = 0; i < count; i++)
+            {
+                baked[i].Evaluate(Directions, colors);
+                measurement.radiance[i] = colors.Select(Luminance).ToArray();
+            }
+            measurement.neighbours = BakedProbeCheck.Neighbours(positions, tetrahedralize);
+            for (int i = 0; i < count; i++)
+                measurement.probes.Add(new Probe { index = i, position = positions[i], light = Mean(measurement.radiance[i]) });
+            var batches = Colours(measurement.neighbours);
+            for (int b = 0; b < batches.Count; b++)
+            {
+                progress?.Invoke(b, batches.Count);
+                var located = Locate(positions, batches[b], measurement.neighbours, tetrahedralize);
+                foreach (var (i, vertices, weights) in located)
+                    Score(measurement, measurement.probes[i], vertices, weights, dark);
+            }
+            return measurement;
+        }
+
+        // A probe's error against the four probes and weights that predict it.
+        private static void Score(Measurement measurement, Probe probe, int[] vertices, Vector4 weights, ISet<int> dark)
+        {
+            int i = probe.index;
+            var occlusion = measurement.occlusion;
+            {
+                float squares = 0f;
+                for (int d = 0; d < DirectionCount; d++)
+                {
+                    float predicted = 0f;
+                    for (int k = 0; k < 4; k++)
+                        predicted += weights[k] * measurement.radiance[vertices[k]][d];
+                    float difference = predicted - measurement.radiance[i][d];
+                    squares += difference * difference;
+                }
+                probe.error = Mathf.Sqrt(squares / DirectionCount) / Mathf.Max(probe.light, Floor);
+                if (measurement.hasOcclusion)
+                {
+                    var predicted = Vector4.zero;
+                    for (int k = 0; k < 4; k++)
+                        predicted += weights[k] * occlusion[vertices[k]];
+                    var difference = predicted - occlusion[i];
+                    probe.occlusionError = Mathf.Max(Mathf.Max(Mathf.Abs(difference.x), Mathf.Abs(difference.y)), Mathf.Max(Mathf.Abs(difference.z), Mathf.Abs(difference.w)));
+                }
+                for (int k = 0; k < 4; k++)
+                    probe.besideDark |= weights[k] > .25f && dark != null && dark.Contains(vertices[k]);
+            }
+        }
+
+        // Greedy colouring: each probe the smallest colour none of its neighbours has. The colours as lists of probes.
+        internal static List<List<int>> Colours(List<int>[] neighbours)
+        {
+            var colour = new int[neighbours.Length];
+            var batches = new List<List<int>>();
+            var taken = new HashSet<int>();
+            for (int i = 0; i < neighbours.Length; i++)
+            {
+                taken.Clear();
+                foreach (int n in neighbours[i])
+                    if (n < i)
+                        taken.Add(colour[n]);
+                int c = 0;
+                while (taken.Contains(c))
+                    c++;
+                colour[i] = c;
+                if (c == batches.Count)
+                    batches.Add(new List<int>());
+                batches[c].Add(i);
+            }
+            return batches;
+        }
+
+        // The probes of one colour taken out: the rest tetrahedralized once, and each taken probe's place found among the
+        // tetrahedra on its neighbours (its hole is filled by them alone). A probe outside the rest's hull is not listed.
+        internal static List<(int probe, int[] vertices, Vector4 weights)> Locate(Vector3[] positions, List<int> removed, List<int>[] neighbours,
+            ProbeLayout.Tetrahedralizer tetrahedralize)
+        {
+            var found = new List<(int, int[], Vector4)>();
+            var gone = new HashSet<int>(removed);
+            var rest = Enumerable.Range(0, positions.Length).Where(i => !gone.Contains(i)).ToArray();
+            if (rest.Length < 4)
+                return found;
+            tetrahedralize(rest.Select(i => positions[i]).ToArray(), out var indices, out var output);
+            if (indices == null || output == null)
+                return found;
+            var byPosition = new Dictionary<Vector3, int>();
+            foreach (int i in rest)
+                byPosition.TryAdd(positions[i], i);
+            // The tetrahedra on each probe of the rest, in probe indices.
+            var tetrahedra = new List<int[]>();
+            var onProbe = new Dictionary<int, List<int>>();
+            for (int t = 0; t + 3 < indices.Length; t += 4)
+            {
+                var corners = new int[4];
+                bool known = true;
+                for (int k = 0; k < 4; k++)
+                    known &= byPosition.TryGetValue(output[indices[t + k]], out corners[k]);
+                if (!known)
+                    continue;
+                int id = tetrahedra.Count;
+                tetrahedra.Add(corners);
+                foreach (int corner in corners)
+                {
+                    if (!onProbe.TryGetValue(corner, out var list))
+                        onProbe[corner] = list = new List<int>();
+                    list.Add(id);
+                }
+            }
+            const float Tolerance = -1e-4f;
+            var tried = new HashSet<int>();
+            foreach (int probe in removed)
+            {
+                tried.Clear();
+                foreach (int neighbour in neighbours[probe])
+                {
+                    if (!onProbe.TryGetValue(neighbour, out var list))
+                        continue;
+                    foreach (int id in list)
+                    {
+                        if (!tried.Add(id))
+                            continue;
+                        var c = tetrahedra[id];
+                        if (!Barycentric(positions[probe], positions[c[0]], positions[c[1]], positions[c[2]], positions[c[3]], out var weights)
+                            || weights.x < Tolerance || weights.y < Tolerance || weights.z < Tolerance || weights.w < Tolerance)
+                            continue;
+                        found.Add((probe, c, weights));
+                        goto next;
+                    }
+                }
+                next:;
+            }
+            return found;
+        }
+
+        // The verdict of every measured probe at these thresholds. `dark` are the probes BakedProbeCheck found.
+        public static void Judge(Measurement measurement, ISet<int> dark, float redundant = RedundantError, float undersampled = UndersampledError,
+            float redundantOcclusion = RedundantOcclusion, float undersampledOcclusion = UndersampledOcclusion)
+        {
+            foreach (var probe in measurement.probes)
+            {
+                if (dark != null && dark.Contains(probe.index))
+                    probe.verdict = Verdict.Dark;
+                else if (float.IsPositiveInfinity(probe.error))
+                    probe.verdict = Verdict.Edge;
+                else if (!probe.besideDark && (probe.error >= undersampled || probe.occlusionError >= undersampledOcclusion))
+                    probe.verdict = Verdict.Undersampled;
+                else if (probe.error <= redundant && probe.occlusionError <= redundantOcclusion)
+                    probe.verdict = Verdict.Redundant;
+                else
+                    probe.verdict = Verdict.Kept;
+            }
+        }
+
+        // The edges from an undersampled probe to a neighbour whose light differs by `undersampled` or more (or whose probe
+        // occlusion by `undersampledOcclusion`), at least `minLength` long, that `blocked` does not stop (a wall between them: a
+        // probe in the middle would not mend a leak). Each edge once; `at` is its middle. The most smeared first, and a gap whose
+        // middle is nearer than half `minLength` to one kept before it is the same place: left out. `reached`, when given, says
+        // whether a moving object can be at a middle (over a floor, at a player's height): an edge between probes over the roofs
+        // smears light nobody walks through.
+        public static List<Gap> Gaps(Measurement measurement, float minLength, Func<Vector3, Vector3, bool> blocked,
+            float undersampled = UndersampledError, float undersampledOcclusion = UndersampledOcclusion, Func<Vector3, bool> reached = null)
+        {
+            var gaps = new List<Gap>();
+            var seen = new HashSet<(int, int)>();
+            foreach (var probe in measurement.probes.Where(probe => probe.verdict == Verdict.Undersampled))
+            {
+                foreach (int other in measurement.neighbours[probe.index])
+                {
+                    var neighbour = measurement.probes[other];
+                    if (neighbour.verdict == Verdict.Dark || !seen.Add((Mathf.Min(probe.index, other), Mathf.Max(probe.index, other))))
+                        continue;
+                    float length = (neighbour.position - probe.position).magnitude;
+                    if (length < minLength)
+                        continue;
+                    float difference = Difference(measurement, probe.index, other);
+                    float occlusion = measurement.hasOcclusion ? (measurement.occlusion[probe.index] - measurement.occlusion[other]).Abs().MaxComponent() : 0f;
+                    if (difference < undersampled && occlusion < undersampledOcclusion)
+                        continue;
+                    if (reached != null && !reached((probe.position + neighbour.position) * .5f))
+                        continue;
+                    if (blocked != null && blocked(probe.position, neighbour.position))
+                        continue;
+                    float scaled = Mathf.Max(difference, occlusion / undersampledOcclusion * undersampled);
+                    bool shadowmask = measurement.hasOcclusion && occlusion >= undersampledOcclusion;
+                    int sunChannel = measurement.sunOcclusionChannel;
+                    bool sun = shadowmask && sunChannel >= 0 && sunChannel < 4
+                        && Mathf.Abs(measurement.occlusion[probe.index][sunChannel] - measurement.occlusion[other][sunChannel]) >= undersampledOcclusion;
+                    gaps.Add(new Gap
+                    {
+                        from = probe.index, to = other, at = (probe.position + neighbour.position) * .5f, length = length,
+                        difference = scaled, shadowmask = shadowmask, sun = sun, smear = scaled * length,
+                    });
+                }
+            }
+            var kept = new List<Gap>();
+            float merge = minLength * .5f;
+            foreach (var gap in gaps.OrderByDescending(gap => gap.smear).ThenBy(gap => gap.from).ThenBy(gap => gap.to))
+                if (kept.All(other => (other.at - gap.at).sqrMagnitude >= merge * merge))
+                    kept.Add(gap);
+            return kept;
+        }
+
+        // The redundant probes that may go at once: no two of them share a tetrahedron, so each was measured with every probe around
+        // it in place, and the others taken out with it leave its neighbours as they were. The least error first. keep: a probe
+        // that stays whatever its error (pinned by the user, not in the draft). takenOut: probes this measurement took out before
+        // (another room's): they and their neighbours stay, so every probe taken out of it shares no tetrahedron with another.
+        // The rest go after the next bake's measurement.
+        public static List<int> TakeOut(Measurement measurement, Func<int, bool> keep = null, IEnumerable<int> takenOut = null)
+        {
+            var near = new HashSet<int>();
+            foreach (int index in takenOut ?? Enumerable.Empty<int>())
+            {
+                near.Add(index);
+                near.UnionWith(measurement.neighbours[index]);
+            }
+            var chosen = new List<int>();
+            foreach (var probe in measurement.probes.Where(probe => probe.verdict == Verdict.Redundant).OrderBy(probe => probe.error).ThenBy(probe => probe.index))
+            {
+                if (near.Contains(probe.index) || (keep != null && keep(probe.index)))
+                    continue;
+                chosen.Add(probe.index);
+                near.Add(probe.index);
+                near.UnionWith(measurement.neighbours[probe.index]);
+            }
+            return chosen;
+        }
+
+        // How far apart two probes' light is: root mean square over the sphere, relative to their mean (at least Floor): 0 to 2,
+        // and 1 where one is about three times the other. Against the brighter alone it would never pass 1.
+        public static float Difference(Measurement measurement, int a, int b)
+        {
+            float squares = 0f;
+            for (int d = 0; d < DirectionCount; d++)
+            {
+                float difference = measurement.radiance[a][d] - measurement.radiance[b][d];
+                squares += difference * difference;
+            }
+            float light = Mathf.Max((measurement.probes[a].light + measurement.probes[b].light) * .5f, Floor);
+            return Mathf.Sqrt(squares / DirectionCount) / light;
+        }
+
+        // The error at which a share of the predicted probes is told: the percentiles a tab shows before thresholds are set.
+        public static float Percentile(Measurement measurement, float share)
+        {
+            var errors = measurement.probes.Select(probe => probe.error).Where(error => !float.IsPositiveInfinity(error)).OrderBy(error => error).ToList();
+            if (errors.Count == 0)
+                return 0f;
+            return errors[Mathf.Clamp(Mathf.FloorToInt(share * (errors.Count - 1)), 0, errors.Count - 1)];
+        }
+
+        // The tetrahedron of `neighbours` (any probes) that holds `point` and its barycentric weights, in indices of `positions`.
+        // One tetrahedralization per call: for one point (a test's reference), never for every probe (see Measure).
+        internal static bool Predict(Vector3[] positions, List<int> neighbours, Vector3 point, ProbeLayout.Tetrahedralizer tetrahedralize,
+            out int[] vertices, out Vector4 weights)
+        {
+            vertices = null;
+            weights = default;
+            if (neighbours.Count < 4)
+                return false;
+            var local = neighbours.Select(n => positions[n]).ToArray();
+            tetrahedralize(local, out var indices, out var output);
+            if (indices == null || output == null)
+                return false;
+            var byPosition = new Dictionary<Vector3, int>();
+            for (int k = 0; k < local.Length; k++)
+                byPosition.TryAdd(local[k], neighbours[k]);
+            const float Tolerance = -1e-4f;
+            for (int t = 0; t + 3 < indices.Length; t += 4)
+            {
+                Vector3 a = output[indices[t]], b = output[indices[t + 1]], c = output[indices[t + 2]], d = output[indices[t + 3]];
+                if (!Barycentric(point, a, b, c, d, out var found) || found.x < Tolerance || found.y < Tolerance || found.z < Tolerance || found.w < Tolerance)
+                    continue;
+                if (!byPosition.TryGetValue(a, out int ia) || !byPosition.TryGetValue(b, out int ib) || !byPosition.TryGetValue(c, out int ic) || !byPosition.TryGetValue(d, out int id))
+                    continue;
+                vertices = new[] { ia, ib, ic, id };
+                weights = found;
+                return true;
+            }
+            return false;
+        }
+
+        private static bool Barycentric(Vector3 p, Vector3 a, Vector3 b, Vector3 c, Vector3 d, out Vector4 weights)
+        {
+            weights = default;
+            Vector3 ab = b - a, ac = c - a, ad = d - a, ap = p - a;
+            float volume = Vector3.Dot(ab, Vector3.Cross(ac, ad));
+            if (Mathf.Abs(volume) < 1e-9f)
+                return false;
+            float wb = Vector3.Dot(ap, Vector3.Cross(ac, ad)) / volume;
+            float wc = Vector3.Dot(ab, Vector3.Cross(ap, ad)) / volume;
+            float wd = Vector3.Dot(ab, Vector3.Cross(ac, ap)) / volume;
+            weights = new Vector4(1f - wb - wc - wd, wb, wc, wd);
+            return true;
+        }
+
+        private static float Luminance(Color color) => .2126f * color.r + .7152f * color.g + .0722f * color.b;
+
+        private static float Mean(float[] values) => Mathf.Max(values.Average(), 0f);
+
+        private static Vector4 Abs(this Vector4 value) => new Vector4(Mathf.Abs(value.x), Mathf.Abs(value.y), Mathf.Abs(value.z), Mathf.Abs(value.w));
+
+        private static float MaxComponent(this Vector4 value) => Mathf.Max(Mathf.Max(value.x, value.y), Mathf.Max(value.z, value.w));
+    }
+}

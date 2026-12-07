@@ -1,0 +1,198 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab
+{
+    // A finished run as a text file: what was asked, what the scene gave, every place that is not enclosed with what stands
+    // around it, the wall openings the player cannot pass, the places the layout left with a problem and every candidate with
+    // its check. For reading a run without the editor, and for sending it. Lines is pure but for the renderers around an
+    // unenclosed place, which are read from the scene on the main thread when one is given.
+    internal static class ProbeRunReport
+    {
+        // How far around an unenclosed place and a wall opening things are listed, metres, and how many of them.
+        public const float LeakReach = .3f, OpeningReach = .2f;
+        public const int LeaksListed = 30, CollidersListed = 6;
+
+        // Reports are editor data, not assets: under Library/, one file per scene path, the last one saved (scenes not yet saved
+        // share one file; the first line of a report names its scene).
+        public static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/ProbeReports"));
+
+        public static string PathFor(string folder, string scenePath) => Path.ChangeExtension(ProbeDraft.PathFor(folder, scenePath), ".txt");
+
+        public static string Write(ProbeRunResult result, IEnumerable<string> lines) => Write(Folder, string.IsNullOrEmpty(result.ScenePath) ? "unsaved scene" : result.ScenePath, lines);
+
+        internal static string Write(string folder, string scenePath, IEnumerable<string> lines)
+        {
+            string path = PathFor(folder, scenePath);
+            Directory.CreateDirectory(folder);
+            File.WriteAllLines(path, lines);
+            return path;
+        }
+
+        // `settings` is what the run was asked for (null: not known); `scene` the run's scene when it is still open, for the
+        // renderers around an unenclosed place (default: left out); `stale` when the scene was changed since the run.
+        public static List<string> Lines(ProbeRunResult result, ProbeRunSettings settings, Scene scene = default, bool stale = false)
+        {
+            var lines = new List<string>
+            {
+                $"{DateTime.Now:O} {(string.IsNullOrEmpty(result.ScenePath) ? "(unsaved scene)" : result.ScenePath)}",
+                result.Outdoor != null ? "open space (no lattice; coverage and light from behind a wall are not checked)"
+                    : $"rooms: {(result.Zones != null ? string.Join(", ", result.Zones) : "")}",
+            };
+            if (stale)
+                lines.Add("the scene was changed during or after this run: the report is of the geometry as it was");
+            if (result.Interrupted)
+                lines.Add("the run was stopped part-way: what was put together so far");
+            if (settings != null)
+                lines.Add($"asked for: player radius {settings.Space.PoseRadius} m, height {settings.Space.PoseHeight} m; cell {settings.Space.CellSize} m; margin {settings.Margin} m; "
+                    + $"small objects up to {settings.ProxyMaxSize} m as boxes; min spacing {settings.MinSpacing} m; redundancy {settings.RedundancyError}; "
+                    + (settings.GlassIsolates ? "glass separates light" : "glass is clear: it does not separate light"));
+            lines.Add($"time: {result.Seconds:0.0} s");
+            lines.AddRange(ProbeDebugView.Stats(result));
+
+            // Rooms calculated one at a time leave the last room's space behind: nothing of it describes the run.
+            var space = result.Rooms == null ? result.Analysis : null;
+            if (space != null)
+            {
+                var grid = space.Grid;
+                lines.Add($"grid origin {grid.Origin} in its axes, turned {grid.Rotation.eulerAngles.y:0.00}° about the vertical");
+                if (result.Sources != null)
+                {
+                    var kinds = result.Sources.GroupBy(source => source.kind).OrderBy(sources => sources.Key);
+                    lines.Add($"geometry: {result.Sources.Count} sources ({string.Join(", ", kinds.Select(sources => sources.Key + " " + sources.Count()))})");
+                }
+                var colliders = result.Colliders;
+                if (colliders != null)
+                    lines.Add($"colliders that stop the player: {colliders.Meshes} mesh, {colliders.Boxes} box, {colliders.Spheres} sphere, {colliders.Capsules} capsule, "
+                        + $"{colliders.Skipped} skipped, {colliders.Triangles.Length} triangles");
+                if (space.TruncatedCells > 0)
+                    lines.Add($"free space cut at the edge of the region: {space.TruncatedCells} cells");
+                foreach (var leak in space.Leaks.Take(LeaksListed))
+                {
+                    lines.Add($"not enclosed: {leak.zone}, {leak.cells} cells, centre {leak.bounds.center:F2}, size {leak.bounds.size:F2}; " + (leak.opening
+                        ? $"an opening to the outside ({(leak.window ? "window" : "door")}), room {ZoneName(space, leak.roomZone)}, floor at {leak.floor:0.00}"
+                        : "a hole"));
+                    // The renderers are the scene's of this moment, told from the run's by path alone: after a change, said so.
+                    if (scene.IsValid() && scene.isLoaded)
+                        lines.AddRange(RenderersNear(scene, leak.bounds, result.Sources).Select(line => (stale ? "  near, as the scene is now: " : "  near: ") + line));
+                    lines.AddRange(CollidersNear(colliders, leak.bounds, LeakReach, int.MaxValue).Select(name => "  near: collider " + name));
+                }
+                if (space.Leaks.Count > LeaksListed)
+                    lines.Add($"and {space.Leaks.Count - LeaksListed} more places not enclosed");
+                lines.AddRange(space.Glazed.Select(window => $"glazed {(window.window ? "window" : "door")} {window.width:0.00}×{window.top - window.bottom:0.00} m at {window.center:F2}, "
+                    + $"room {ZoneName(space, window.roomZone)}"));
+                lines.AddRange(BlockedOpenings(space, colliders).Select(line => "opening closed to the player: " + line));
+                lines.AddRange(space.Exits.Select(exit => $"opening from {ZoneName(space, exit.zoneA)} into floor filed under no room at {exit.bounds.center:F2}, "
+                    + $"size {exit.bounds.size:F2}: probes on the room's side only; give the part behind it a zone to calculate it"));
+            }
+
+            if (result.Outdoor != null)
+            {
+                var region = result.Outdoor.Scope.Region;
+                lines.Add($"region {region.min:F2} .. {region.max:F2}");
+                if (result.Sources != null)
+                    lines.Add($"geometry: {result.Sources.Count} sources");
+                var colliders = result.Colliders;
+                if (colliders != null)
+                    lines.Add($"colliders that stop the player: {colliders.Meshes} mesh, {colliders.Boxes} box, {colliders.Spheres} sphere, {colliders.Capsules} capsule, "
+                        + $"{colliders.Skipped} skipped, {colliders.Triangles.Length} triangles");
+            }
+
+            var layout = result.Layout;
+            if (layout != null)
+            {
+                if (layout.DoorLeaves.Count > 0)
+                    lines.Add("door leaves taken as walls: " + string.Join(", ", layout.DoorLeaves));
+                lines.AddRange(layout.Notes.Distinct().Select(note => "layout note: " + note));
+                float threshold = new ProbeLayoutSettings().LeakThreshold;
+                foreach (var point in layout.Points.Where(point => !point.inside || point.leak > threshold))
+                    lines.Add($"problem place {point.position:F2}, room {point.zone ?? ProbeResultSummary.NoZone}: " + (point.inside
+                        ? $"light from behind a wall {point.leak:0.00}" + (point.worst >= 0 && point.worst < result.Candidates.Count ? $", most of it from #{point.worst}" : "")
+                        : "outside the probes"));
+            }
+
+            var reference = result.Reference;
+            if (reference != null && reference.InScope > 0)
+            {
+                lines.Add($"hand-placed probes in these rooms: {reference.InScope}; a calculated probe within {ProbeReferenceMatch.Near} m of {reference.WithinNear}, "
+                    + $"within {ProbeReferenceMatch.Far} m of {reference.WithinFar}");
+                lines.AddRange(reference.Unmatched.Select(point => $"hand-placed probe without a match {point:F2}: {Nearest(result.Candidates, point)}"));
+            }
+
+            for (int i = 0; i < result.Candidates.Count; i++)
+            {
+                var candidate = result.Candidates[i];
+                lines.Add($"#{i} {candidate.purpose} {candidate.status} {candidate.zone ?? ProbeResultSummary.NoZone} at {candidate.position:F2}, found at {candidate.found:F2}, "
+                    + $"clearance {candidate.clearance:0.000}, pair {candidate.pair} | {candidate.reason} | {candidate.check}");
+            }
+            return lines;
+        }
+
+        // Openings in the walls between two rooms that the player has no way through, each with the colliders standing in it:
+        // none means the opening is closed by what is seen there, by a step too high or by its height.
+        public static List<string> BlockedOpenings(ProbeSpaceAnalysis space, ProbeColliderCapture.Result colliders)
+        {
+            var lines = new List<string>();
+            foreach (var visual in space.ShellPortals)
+            {
+                if (space.Portals.Any(portal => portal.MatchesOpening(visual, space.Grid.CellSize)))
+                    continue;
+                var blockers = CollidersNear(colliders, visual.bounds, OpeningReach, CollidersListed);
+                lines.Add($"{ZoneName(space, visual.zoneA)} ↔ {ZoneName(space, visual.zoneB)} at {visual.bounds.center:F2}, colliders in it: "
+                    + (blockers.Count > 0 ? string.Join("; ", blockers) : "none (closed by what is seen there, a step too high, or its height)"));
+            }
+            return lines;
+        }
+
+        // The names of the colliders with a triangle in the box grown by `reach` in all (half of it on each side, as Bounds.Expand
+        // grows the renderers' box), each once.
+        public static List<string> CollidersNear(ProbeColliderCapture.Result colliders, Bounds bounds, float reach, int most)
+        {
+            if (colliders?.Triangles == null)
+                return new List<string>();
+            var area = new ProbeBox(bounds.min, bounds.max);
+            return colliders.Triangles.Where(triangle => area.Intersects(triangle.Bounds, reach * .5f))
+                .Select(triangle => triangle.source >= 0 && triangle.source < colliders.Names.Count ? colliders.Names[triangle.source] : "?")
+                .Distinct().Take(most).ToList();
+        }
+
+        // What fills, or should fill, an unenclosed place: every renderer of the scene around it, whatever its state, with its
+        // materials and whether the run took it. Main thread.
+        public static List<string> RenderersNear(Scene scene, Bounds bounds, IReadOnlyList<ProbeGeometrySource> sources)
+        {
+            var area = bounds;
+            area.Expand(LeakReach);
+            var taken = new HashSet<string>(sources != null ? sources.Select(source => source.path) : Enumerable.Empty<string>(), StringComparer.Ordinal);
+            var lines = new List<string>();
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (!area.Intersects(renderer.bounds))
+                        continue;
+                    string path = ProbeSceneCapture.PathOf(renderer.transform);
+                    string materials = string.Join(", ", renderer.sharedMaterials.Select(material => material == null ? "no material"
+                        : $"{material.name} ({(material.shader != null ? material.shader.name : "no shader")}, queue {material.renderQueue})"));
+                    lines.Add($"{renderer.GetType().Name} {path}: {(renderer.gameObject.activeInHierarchy ? "active" : "inactive")}, {(renderer.enabled ? "enabled" : "disabled")}, "
+                        + $"{(taken.Contains(path) ? "its path read by the run" : "its path not read by the run")}, size {renderer.bounds.size:F2} [{materials}]");
+                }
+            }
+            return lines;
+        }
+
+        static string ZoneName(ProbeSpaceAnalysis space, int zone) => zone >= 0 && zone < space.Zones.Count ? space.Zones[zone].name : ProbeResultSummary.NoZone;
+
+        static string Nearest(List<ProbeCandidate> candidates, Vector3 point)
+        {
+            if (candidates.Count == 0)
+                return "no candidates";
+            int nearest = Enumerable.Range(0, candidates.Count).OrderBy(i => (candidates[i].position - point).sqrMagnitude).First();
+            var candidate = candidates[nearest];
+            return $"nearest candidate #{nearest} {candidate.purpose} {candidate.status}, {(candidate.position - point).magnitude:0.00} m away | {candidate.check}";
+        }
+    }
+}

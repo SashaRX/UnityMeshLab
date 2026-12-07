@@ -1,0 +1,602 @@
+// CleanupTool.MeshChecks.cs — the Mesh section's check table: one row per check (weld,
+// empty channels, degenerate faces, duplicate faces, unused vertices), each with its status
+// and its own button. A row is checked, fixed and checked again on its own: a fix reads only
+// the meshes of its row and re-runs only its row's check, so no full Scan is needed between
+// fixes. The rows a fix may have changed keep their numbers, marked out of date. Check only
+// reads a row; an explicit Fix rechecks a stale row before editing. Show draws its problems in
+// the 3D and UV previews.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using UnityEditor;
+
+namespace SashaRX.UnityMeshLab
+{
+    public partial class CleanupTool : IUvTool3D
+    {
+        enum MeshCheck { Weld, EmptyChannels, Degenerate, Duplicates, Unused }
+        enum CheckState { NotChecked, Checked, Stale }
+
+        const int MeshCheckCount = 5;
+        static readonly MeshCheck[] AllMeshChecks = (MeshCheck[])Enum.GetValues(typeof(MeshCheck));
+
+        static readonly Color StatusOk = new Color(.45f, .85f, .45f);
+        static readonly Color StatusIssue = new Color(1f, .72f, .3f);
+        static readonly Color StatusMuted = new Color(.6f, .6f, .6f);
+        static readonly Color HighlightLine = new Color(1f, .25f, .2f, 1f);
+        static readonly Color HighlightPoint = new Color(1f, .85f, .1f, 1f);
+
+        GUIStyle checkStatusStyle;
+
+        // A GUI action run after the current event, so data changes between two events.
+        static void Later(EditorApplication.CallbackFunction call) => EditorApplication.delayCall += call;
+
+        // ── Table ──
+
+        void DrawMeshCheckTable()
+        {
+            checkStatusStyle ??= new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip };
+
+            EditorGUILayout.Space(4);
+            int indent = EditorGUI.indentLevel;
+            EditorGUI.indentLevel = 0;
+            foreach (var check in AllMeshChecks)
+                DrawMeshCheckRow(check, indent);
+            EditorGUI.indentLevel = indent;
+            DrawMeshCheckNotes();
+        }
+
+        void DrawMeshCheckRow(MeshCheck check, int indent)
+        {
+            var state = StateOf(check);
+            bool checkedOnce = state != CheckState.NotChecked;
+            bool issues = checkedOnce && HasIssues(check);
+
+            EditorGUILayout.BeginHorizontal();
+            GUILayout.Space(indent * 15f);
+            EditorGUILayout.LabelField(new GUIContent(RowName(check), RowTooltip(check)), GUILayout.Width(118));
+
+            string status = !checkedOnce ? "not checked" : issues ? StatusText(check) : "OK";
+            if (state == CheckState.Stale) status += " (out of date)";
+            checkStatusStyle.normal.textColor = !checkedOnce || state == CheckState.Stale ? StatusMuted
+                : issues ? StatusIssue : StatusOk;
+            GUILayout.Label(new GUIContent(status, state == CheckState.Stale
+                ? "Another fix changed these meshes after this check. The row's button checks it again first."
+                : RowTooltip(check)), checkStatusStyle, GUILayout.MinWidth(40), GUILayout.ExpandWidth(true));
+
+            // Show: the row's problems drawn on the model, in the 3D and UV previews.
+            bool drawable = issues && check != MeshCheck.EmptyChannels;
+            using (new EditorGUI.DisabledScope(!drawable))
+            {
+                bool shown = drawable && shownCheck == check;
+                bool show = GUILayout.Toggle(shown, new GUIContent("Show", "Highlight these problems in the 3D and UV previews."),
+                    EditorStyles.miniButton, GUILayout.Width(42));
+                if (show != shown)
+                {
+                    var report = meshReport;
+                    Later(() =>
+                    {
+                        if (meshReport != report) return;
+                        SetShownCheck(show ? check : (MeshCheck?)null);
+                    });
+                }
+            }
+
+            // Fix when the row's last check found something this tool can fix; Check otherwise.
+            bool fix = OffersFix(check);
+            var bgc = GUI.backgroundColor;
+            GUI.backgroundColor = fix ? new Color(.4f, .8f, .4f) : new Color(.6f, .75f, .9f);
+            if (GUILayout.Button(new GUIContent(fix ? "Fix" : "Check", fix ? FixTooltip(check) : "Check this row only."),
+                    EditorStyles.miniButton, GUILayout.Width(46)))
+            {
+                // After this event: the row's data changes between two GUI events, never
+                // between the layout and the drawing of one.
+                var report = meshReport;
+                Later(() =>
+                {
+                    if (meshReport != report) return;
+                    RunMeshRow(check, fix);
+                });
+            }
+            GUI.backgroundColor = bgc;
+            EditorGUILayout.EndHorizontal();
+        }
+
+        void DrawMeshCheckNotes()
+        {
+            if (meshReport == null) return;
+            if (StateOf(MeshCheck.Degenerate) != CheckState.NotChecked)
+            {
+                string note = KeptFacesNote(meshReport.degenerateEntries, "degenerate triangle(s)");
+                if (note.Length > 0) EditorGUILayout.HelpBox(note.TrimStart('\n'), MessageType.Warning);
+            }
+            if (StateOf(MeshCheck.Duplicates) != CheckState.NotChecked)
+            {
+                string note = KeptFacesNote(meshReport.duplicateEntries, "duplicate face(s)");
+                if (note.Length > 0) EditorGUILayout.HelpBox(note.TrimStart('\n'), MessageType.Warning);
+            }
+            if (StateOf(MeshCheck.Unused) != CheckState.NotChecked)
+            {
+                var blocked = meshReport.unusedVertEntries.Where(u => u.hasBlendShapes).ToList();
+                if (blocked.Count > 0)
+                    EditorGUILayout.HelpBox($"{blocked.Sum(u => u.count)} unused vertex(es) on {MeshNames(blocked.Select(u => u.entry))} stay: "
+                        + "the mesh has blend shapes, whose deltas a removal would break. Remove them in the DCC and reimport.",
+                        MessageType.Warning);
+            }
+            if (meshReport.unreadMeshes.Count > 0)
+                EditorGUILayout.HelpBox(
+                    $"{meshReport.unreadMeshes.Count} mesh(es) could not be read and were not checked: " +
+                    string.Join(", ", meshReport.unreadMeshes) + ".",
+                    MessageType.Warning);
+        }
+
+        static string RowName(MeshCheck check) => check switch
+        {
+            MeshCheck.Weld => WeldSettings.Mode == WeldMode.Strict ? "False seams" : "Weld by position",
+            MeshCheck.EmptyChannels => "Empty channels",
+            MeshCheck.Degenerate => "Degenerate tris",
+            MeshCheck.Duplicates => "Duplicate faces",
+            _ => "Unused vertices",
+        };
+
+        static string RowTooltip(MeshCheck check) => check switch
+        {
+            MeshCheck.Weld => WeldSettings.Mode == WeldMode.Strict
+                ? "Meshes with false seams: vertices split where every UV, tangent, colour and normal agrees."
+                : "Meshes with vertices to weld by position; their UVs follow the kept vertex.",
+            MeshCheck.EmptyChannels => "UV channels that are set but all zero, and vertex colours that are all zero (kept: they may be full occlusion).",
+            MeshCheck.Degenerate => "Faces without area: a repeated vertex, or three corners on a line.",
+            MeshCheck.Duplicates => "A triangle on the same three points as another, facing the same way. The copies overlap in every UV layout, the lightmap included.",
+            _ => "Vertices no face uses.",
+        };
+
+        static string FixTooltip(MeshCheck check) => check switch
+        {
+            MeshCheck.Weld => "Weld these meshes, then check this row again.",
+            MeshCheck.EmptyChannels => "Strip the empty UV channels, then check this row again.",
+            MeshCheck.Degenerate => "Remove the degenerate triangles, then check this row again.",
+            MeshCheck.Duplicates => "Remove the duplicate faces, then check this row again.",
+            _ => "Remove the unused vertices, then check this row again.",
+        };
+
+        string StatusText(MeshCheck check)
+        {
+            switch (check)
+            {
+                case MeshCheck.Weld:
+                    return Meshes(meshReport.weldCandidates.Count);
+                case MeshCheck.EmptyChannels:
+                {
+                    int uvs = meshReport.emptyUvEntries.Sum(e => e.channels.Count);
+                    int colours = meshReport.emptyUvEntries.Count(e => e.hasZeroColors);
+                    var parts = new List<string>();
+                    if (uvs > 0) parts.Add($"{uvs} UV ch");
+                    if (colours > 0) parts.Add($"{colours} zero colours");
+                    return string.Join(", ", parts) + " in " + Meshes(meshReport.emptyUvEntries.Count);
+                }
+                case MeshCheck.Degenerate:
+                    return $"{meshReport.degenerateEntries.Sum(d => d.count):N0} in {Meshes(meshReport.degenerateEntries.Count)}";
+                case MeshCheck.Duplicates:
+                    return $"{meshReport.duplicateEntries.Sum(d => d.count):N0} in {Meshes(meshReport.duplicateEntries.Count)}";
+                default:
+                    return $"{meshReport.unusedVertEntries.Sum(u => u.count):N0} in {Meshes(meshReport.unusedVertEntries.Count)}";
+            }
+        }
+
+        static string Meshes(int n) => n == 1 ? "1 mesh" : $"{n} meshes";
+
+        static string MeshNames(IEnumerable<MeshEntry> entries) => string.Join(", ", entries
+            .Select(e => e.fbxMesh != null ? e.fbxMesh.name : e.renderer != null ? e.renderer.name : "?").Distinct());
+
+        // ── Row state ──
+
+        CheckState StateOf(MeshCheck check) => meshReport?.states[(int)check] ?? CheckState.NotChecked;
+
+        // Capture this when drawing the button. A later check may find new issues, but that
+        // must not turn a click labelled Check into permission to edit the mesh.
+        bool OffersFix(MeshCheck check) => StateOf(check) != CheckState.NotChecked && CanFix(check);
+
+        bool HasIssues(MeshCheck check)
+        {
+            if (meshReport == null) return false;
+            return check switch
+            {
+                MeshCheck.Weld => meshReport.weldCandidates.Count > 0,
+                MeshCheck.EmptyChannels => meshReport.emptyUvEntries.Count > 0,
+                MeshCheck.Degenerate => meshReport.degenerateEntries.Count > 0,
+                MeshCheck.Duplicates => meshReport.duplicateEntries.Count > 0,
+                _ => meshReport.unusedVertEntries.Count > 0,
+            };
+        }
+
+        // Whether the row holds something this tool fixes: zero colours stay (they may be full
+        // occlusion), and faces of a skinned or blend-shape mesh are the DCC's to remove.
+        bool CanFix(MeshCheck check)
+        {
+            if (meshReport == null) return false;
+            return check switch
+            {
+                MeshCheck.Weld => meshReport.weldCandidates.Count > 0,
+                MeshCheck.EmptyChannels => meshReport.emptyUvEntries.Any(e => e.channels.Count > 0),
+                MeshCheck.Degenerate => meshReport.degenerateEntries.Any(d => !d.keepsFaces),
+                MeshCheck.Duplicates => meshReport.duplicateEntries.Any(d => !d.keepsFaces),
+                _ => meshReport.unusedVertEntries.Any(u => !u.hasBlendShapes),
+            };
+        }
+
+        // The other rows a fix may change: a weld or a vertex removal renumbers vertices, a face
+        // removal leaves vertices unused, and the strict weld compares every UV.
+        static MeshCheck[] Touches(MeshCheck fix) => fix switch
+        {
+            MeshCheck.Weld => AllMeshChecks,
+            MeshCheck.EmptyChannels => new[] { MeshCheck.Weld },
+            MeshCheck.Degenerate => FaceFixTouches,
+            MeshCheck.Duplicates => FaceFixTouches,
+            MeshCheck.Unused => new[] { MeshCheck.Weld, MeshCheck.EmptyChannels },
+            _ => Array.Empty<MeshCheck>(),
+        };
+
+        static readonly MeshCheck[] FaceFixTouches = new[] { MeshCheck.Weld, MeshCheck.Degenerate, MeshCheck.Duplicates, MeshCheck.Unused };
+
+        // After an edit of the meshes outside the table: the rows it may change are out of date,
+        // and the summary and attribute list are read again (no mesh is read for them).
+        void AfterMeshEdit(params MeshCheck[] touched)
+        {
+            if (meshReport == null) return;
+            MarkStale(touched, null);
+            if (meshReport.lods.Count > 0) CollectMeshStats();
+            RebuildShownShapes();
+        }
+
+        void MarkStale(IEnumerable<MeshCheck> checks, MeshCheck? except)
+        {
+            foreach (var c in checks)
+                if (c != except && meshReport.states[(int)c] == CheckState.Checked)
+                    meshReport.states[(int)c] = CheckState.Stale;
+        }
+
+        // ── Running a row ──
+
+        // Check (the button's label then): the row is read again and nothing changes. Fix: an
+        // out-of-date row is read again first, then what this tool can fix is fixed, and the
+        // row alone is read once more.
+        void RunMeshRow(MeshCheck check, bool fix)
+        {
+            if (ctx == null) return;
+            bool stale = StateOf(check) != CheckState.Checked;
+            if (!fix || stale) CheckRow(check);
+            if (fix && CanFix(check))
+            {
+                FixRow(check);
+                MarkStale(Touches(check), check);
+                CheckRow(check);
+                if (meshReport.lods.Count > 0) CollectMeshStats();
+            }
+
+            UvtLog.Info($"[Cleanup] {RowName(check)}: {(HasIssues(check) ? StatusText(check) : "OK")}.");
+            // The shown row is read again whichever row was fixed: a fix may change its meshes.
+            if (shownCheck != null) RebuildShownShapes();
+            requestRepaint?.Invoke();
+        }
+
+        void CheckRow(MeshCheck check)
+        {
+            meshReport ??= new MeshReport();
+            switch (check)
+            {
+                case MeshCheck.Weld: meshReport.weldCandidates.Clear(); break;
+                case MeshCheck.EmptyChannels: meshReport.emptyUvEntries.Clear(); break;
+                case MeshCheck.Degenerate: meshReport.degenerateEntries.Clear(); break;
+                case MeshCheck.Duplicates: meshReport.duplicateEntries.Clear(); break;
+                default: meshReport.unusedVertEntries.Clear(); break;
+            }
+            ReadMeshes(check);
+            meshReport.states[(int)check] = CheckState.Checked;
+        }
+
+        void FixRow(MeshCheck check)
+        {
+            switch (check)
+            {
+                case MeshCheck.Weld: FixMeshWeld(); break;
+                case MeshCheck.EmptyChannels: FixMeshStripUvs(); break;
+                case MeshCheck.Degenerate: FixMeshRemoveDegenerate(); break;
+                case MeshCheck.Duplicates: FixMeshRemoveDuplicateFaces(); break;
+                default: FixMeshRemoveUnusedVertices(); break;
+            }
+        }
+
+        // ── Reading the meshes ──
+
+        IEnumerable<MeshEntry> CheckedEntries()
+        {
+            for (int li = 0; li < ctx.LodCount; li++)
+                foreach (var e in ctx.ForLod(li))
+                    yield return e;
+        }
+
+        // The checks (one, or all for null) on every mesh of the context, through a readable
+        // copy where the mesh is not readable.
+        void ReadMeshes(MeshCheck? only)
+        {
+            meshReport.unreadMeshes.Clear();
+            var tmpUv = new List<Vector2>();
+            foreach (var e in CheckedEntries())
+            {
+                var mesh = e.originalMesh ?? e.fbxMesh;
+                if (mesh == null) continue;
+                // An unreadable mesh is checked through a readable copy: skipped, it was
+                // reported as "No mesh issues found" without any check having read it.
+                Mesh readable;
+                bool isCopy;
+                try { readable = MeshAccess.Readable(mesh, out isCopy); }
+                catch (Exception error)
+                {
+                    meshReport.unreadMeshes.Add(mesh.name);
+                    UvtLog.Warn($"[Cleanup] '{mesh.name}' could not be read and is not checked: {error.Message}");
+                    continue;
+                }
+                try { CheckMeshData(e, readable, mesh.blendShapeCount > 0, tmpUv, only); }
+                finally { if (isCopy) UnityEngine.Object.DestroyImmediate(readable); }
+            }
+        }
+
+        // The per-LOD vertex / triangle summary and the attribute list: counts and attribute
+        // flags only, which need no readable mesh.
+        void CollectMeshStats()
+        {
+            meshReport.lods.Clear();
+            meshReport.attributes.Clear();
+            for (int li = 0; li < ctx.LodCount; li++)
+            {
+                var lodInfo = new LodInfo { lodIndex = li, meshes = new List<MeshStats>() };
+                foreach (var e in ctx.ForLod(li))
+                {
+                    var mesh = e.originalMesh ?? e.fbxMesh;
+                    if (mesh == null) continue;
+
+                    int verts = mesh.vertexCount;
+                    int tris = MeshHygieneUtility.GetTriangleCount(mesh);
+                    lodInfo.totalVerts += verts;
+                    lodInfo.totalTris += tris;
+                    lodInfo.meshes.Add(new MeshStats { name = mesh.name, verts = verts, tris = tris });
+
+                    // HasVertexAttribute works even without isReadable.
+                    var attrInfo = new MeshAttributeInfo
+                    {
+                        entry = e,
+                        meshName = mesh.name,
+                        vertexCount = verts,
+                        hasNormals = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Normal),
+                        hasTangents = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Tangent),
+                        hasColors = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color),
+                        hasUv = new bool[8]
+                    };
+                    for (int ch = 0; ch < 8; ch++)
+                        attrInfo.hasUv[ch] = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord0 + ch);
+                    meshReport.attributes.Add(attrInfo);
+                }
+                meshReport.lods.Add(lodInfo);
+            }
+
+            if (meshReport.lods.Count > 1)
+            {
+                var lod0 = meshReport.lods[0];
+                for (int i = 1; i < meshReport.lods.Count; i++)
+                {
+                    var l = meshReport.lods[i];
+                    l.deltaVerts = l.totalVerts - lod0.totalVerts;
+                    l.deltaTris = l.totalTris - lod0.totalTris;
+                    meshReport.lods[i] = l;
+                }
+            }
+        }
+
+        // ── Highlight in the 3D and UV previews ──
+
+        struct ShownShape
+        {
+            public MeshEntry entry;
+            public Mesh mesh;          // the mesh the shape was read from
+            public FindingShape shape;
+        }
+
+        MeshCheck? shownCheck;
+        readonly List<ShownShape> shownShapes = new List<ShownShape>();
+
+        void SetShownCheck(MeshCheck? check)
+        {
+            shownCheck = check;
+            RebuildShownShapes();
+            requestRepaint?.Invoke();
+        }
+
+        void ClearShownCheck()
+        {
+            shownCheck = null;
+            shownShapes.Clear();
+        }
+
+        // The shown row's problems, read again from the meshes as they are now.
+        void RebuildShownShapes()
+        {
+            shownShapes.Clear();
+            if (shownCheck == null) return;
+            if (meshReport == null || StateOf(shownCheck.Value) == CheckState.NotChecked || !HasIssues(shownCheck.Value))
+            {
+                shownCheck = null;
+                return;
+            }
+
+            var check = shownCheck.Value;
+            IEnumerable<MeshEntry> entries = check switch
+            {
+                MeshCheck.Weld => meshReport.weldCandidates,
+                MeshCheck.Degenerate => meshReport.degenerateEntries.Select(d => d.entry),
+                MeshCheck.Duplicates => meshReport.duplicateEntries.Select(d => d.entry),
+                MeshCheck.Unused => meshReport.unusedVertEntries.Select(u => u.entry),
+                _ => Enumerable.Empty<MeshEntry>(),
+            };
+            foreach (var e in entries.Distinct())
+            {
+                var mesh = e.originalMesh ?? e.fbxMesh;
+                if (mesh == null) continue;
+                Mesh readable;
+                bool isCopy;
+                try { readable = MeshAccess.Readable(mesh, out isCopy); }
+                catch (Exception) { continue; }
+                try
+                {
+                    var shape = BuildShape(check, readable);
+                    if (shape != null && !shape.IsEmpty)
+                        shownShapes.Add(new ShownShape { entry = e, mesh = mesh, shape = shape });
+                }
+                finally { if (isCopy) UnityEngine.Object.DestroyImmediate(readable); }
+            }
+        }
+
+        static FindingShape BuildShape(MeshCheck check, Mesh mesh)
+        {
+            switch (check)
+            {
+                case MeshCheck.Degenerate:
+                    return FindingGeometry.Build("Degenerate faces", mesh, null);
+                case MeshCheck.Unused:
+                    return FindingGeometry.Build("Unused vertices", mesh, null);
+                case MeshCheck.Duplicates:
+                {
+                    var positions = mesh.vertices;
+                    var shape = new FindingShape { positions = positions };
+                    for (int s = 0; s < mesh.subMeshCount; s++)
+                    {
+                        if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
+                        var tris = mesh.GetTriangles(s);
+                        var copies = MeshValidation.DuplicateFaceMask(positions, tris);
+                        for (int f = 0; f < copies.Length; f++)
+                        {
+                            if (!copies[f]) continue;
+                            int a = tris[f * 3], b = tris[f * 3 + 1], c = tris[f * 3 + 2];
+                            shape.triangles.Add(a); shape.triangles.Add(b); shape.triangles.Add(c);
+                        }
+                    }
+                    return shape;
+                }
+                case MeshCheck.Weld:
+                {
+                    var shape = new FindingShape { positions = mesh.vertices };
+                    shape.points.AddRange(Uv0Analyzer.WeldVertices(mesh, WeldSettings.Mode));
+                    return shape;
+                }
+                default:
+                    return null;
+            }
+        }
+
+        // The mesh group the previews isolate, as they filter their meshes (UvToolHub,
+        // UvCanvasView); null when they show every mesh of the preview LOD.
+        string IsolatedGroupKey()
+        {
+            if (canvas == null || canvas.EntriesOverride != null || !ctx.RepackPerMesh || ctx.IsolatedMeshGroup < 0) return null;
+            var keys = ctx.BuildGroupKeys(ctx.PreviewLod);
+            return ctx.IsolatedMeshGroup < keys.Count ? keys[ctx.IsolatedMeshGroup] : null;
+        }
+
+        bool Previewed(MeshEntry e, string isolated)
+        {
+            if (e == null || !e.include || e.lodIndex != ctx.PreviewLod) return false;
+            return isolated == null || (e.meshGroupKey ?? (e.renderer != null ? e.renderer.name : null)) == isolated;
+        }
+
+        public bool Get3DContent(List<MeshViewport3D.Item> items) => false;
+
+        public void OnDraw3D(MeshViewport3D view)
+        {
+            if (shownShapes.Count == 0 || ctx == null || meshReport == null) return;
+            var isolated = IsolatedGroupKey();
+            var lines = new List<Vector3>();
+            var points = new List<Vector3>();
+            foreach (var shown in shownShapes)
+            {
+                var e = shown.entry;
+                if (!Previewed(e, isolated)) continue;
+                var p = shown.shape.positions;
+                lines.Clear(); points.Clear();
+                for (int t = 0; t + 2 < shown.shape.triangles.Count; t += 3)
+                {
+                    Vector3 a = p[shown.shape.triangles[t]], b = p[shown.shape.triangles[t + 1]], c = p[shown.shape.triangles[t + 2]];
+                    lines.Add(a); lines.Add(b); lines.Add(b); lines.Add(c); lines.Add(c); lines.Add(a);
+                }
+                for (int i = 0; i + 1 < shown.shape.edges.Count; i += 2)
+                {
+                    lines.Add(p[shown.shape.edges[i]]); lines.Add(p[shown.shape.edges[i + 1]]);
+                }
+                foreach (int i in shown.shape.points) points.Add(p[i]);
+
+                var matrix = ctx.PreviewMatrix(e.renderer ? e.renderer.transform : null);
+                if (lines.Count > 0) view.DrawLines(lines, matrix, HighlightLine, 2f);
+                if (points.Count > 0) view.DrawPoints(points, matrix, HighlightPoint, 7f);
+            }
+        }
+
+        // Keep UV selection separate from drawing so mesh correspondence can be verified
+        // without a graphics context. Matching vertex counts alone do not imply matching indices.
+        bool TryGetShownUvs(UvCanvasView view, ShownShape shown, out Vector2[] uv)
+        {
+            uv = null;
+            var mesh = view.DisplayMesh(ctx, shown.entry);
+            if (mesh == null || mesh != shown.mesh || mesh.vertexCount != shown.shape.positions.Length) return false;
+            var raw = view.RdUvCached(mesh, ctx.PreviewUvChannel);
+            if (raw == null) return false;
+            var displayed = view.DisplayUvs(ctx, shown.entry, raw);
+            if (displayed == null || displayed.Length != shown.shape.positions.Length) return false;
+            uv = displayed;
+            return true;
+        }
+
+        // The same problems on the UV canvas, at their UVs in the channel shown, where the
+        // canvas draws the mesh they were read from (another mesh shown, such as a transfer
+        // result, has other vertices and is left alone).
+        void DrawShownShapesUv(UvCanvasView view, float cx, float cy, float sz)
+        {
+            if (shownShapes.Count == 0 || ctx == null || meshReport == null) return;
+            var isolated = IsolatedGroupKey();
+            foreach (var shown in shownShapes)
+            {
+                var e = shown.entry;
+                if (!Previewed(e, isolated)) continue;
+                // Only the very mesh the shape was read from: another one (a repack or transfer
+                // result) can have as many vertices in another order.
+                if (!TryGetShownUvs(view, shown, out var uv)) continue;
+
+                Vector3 P(int i) => new Vector3(cx + uv[i].x * sz, cy + (1f - uv[i].y) * sz, 0f);
+
+                GL.Begin(GL.LINES);
+                GL.Color(HighlightLine);
+                var tris = shown.shape.triangles;
+                for (int t = 0; t + 2 < tris.Count; t += 3)
+                {
+                    GL.Vertex(P(tris[t])); GL.Vertex(P(tris[t + 1]));
+                    GL.Vertex(P(tris[t + 1])); GL.Vertex(P(tris[t + 2]));
+                    GL.Vertex(P(tris[t + 2])); GL.Vertex(P(tris[t]));
+                }
+                var edges = shown.shape.edges;
+                for (int i = 0; i + 1 < edges.Count; i += 2) { GL.Vertex(P(edges[i])); GL.Vertex(P(edges[i + 1])); }
+                GL.End();
+
+                if (shown.shape.points.Count == 0) continue;
+                float r = Mathf.Max(2.5f, sz * 0.003f);
+                GL.Begin(GL.QUADS);
+                GL.Color(HighlightPoint);
+                foreach (int i in shown.shape.points)
+                {
+                    var c = P(i);
+                    GL.Vertex3(c.x - r, c.y - r, 0); GL.Vertex3(c.x + r, c.y - r, 0);
+                    GL.Vertex3(c.x + r, c.y + r, 0); GL.Vertex3(c.x - r, c.y + r, 0);
+                }
+                GL.End();
+            }
+        }
+    }
+}

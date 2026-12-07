@@ -1,0 +1,28 @@
+{
+  "name": "SashaRX.UnityMeshLab.Editor",
+  "rootNamespace": "SashaRX.UnityMeshLab",
+  "references": [
+    "Unity.Formats.Fbx.Editor",
+    "Autodesk.Fbx"
+  ],
+  "includePlatforms": ["Editor"],
+  "excludePlatforms": [],
+  "allowUnsafeCode": true,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [
+    {
+      "name": "com.unity.formats.fbx",
+      "expression": "",
+      "define": "LIGHTMAP_UV_TOOL_FBX_EXPORTER"
+    },
+    {
+      "name": "com.unity.modules.ai",
+      "expression": "",
+      "define": "MESHLAB_AI_MODULE"
+    }
+  ],
+  "noEngineReferences": false
+}

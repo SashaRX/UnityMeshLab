@@ -1,0 +1,159 @@
+// VertexAORayTrace.compute — GPU vertex AO via BVH ray tracing.
+// Identical algorithm to CPU path: per-vertex hemisphere sampling with BVH raycast.
+// Two kernels: BakeAO (main ray tracing) and FinalizeAO (compute final values).
+// The tree and its traversal are BvhTraversal.hlsl, bound through GpuBvh.Bind.
+
+#pragma kernel BakeAO
+#pragma kernel FinalizeAO
+
+#define FP_SCALE 100000u
+
+// The BVH buffers, ray–triangle test and traversal come from the shared include
+// (the same tree GpuBvh uploads for every GPU query in the package).
+#include "Packages/com.sasharx.unitymeshlab/Shaders/BvhTraversal.hlsl"
+
+// ── Per-vertex Data ──
+StructuredBuffer<float3>   _Positions;
+StructuredBuffer<float3>   _Normals;
+RWStructuredBuffer<uint2>  _AOCounters;  // (occludedWeight, totalWeight) fixed-point
+RWStructuredBuffer<float>  _AOResult;
+
+// ── Sample Directions ──
+StructuredBuffer<float3>   _Directions;
+
+// ── Uniforms ──
+uint _VertexCount;
+uint _DirectionCount;
+uint _DirStart;     // first direction index for this batch (inclusive)
+uint _DirEnd;       // last direction index for this batch (exclusive)
+float _MaxDist;
+float _NormalOffset;
+float _MinHitDist;
+float _Intensity;
+float _CosineWeighted;
+float _BinaryHit;
+float _FlipNormals;
+float _BackfaceCulling;
+float _GroundPlane;
+float _GroundY;
+
+// Closest hit distance (maxDist when nothing is hit) and the hit face's unit normal.
+float BVHRaycast(float3 origin, float3 dir, float maxDist, out float3 hitFaceNorm)
+{
+    hitFaceNorm = float3(0, 0, 0);
+    BvhRayHit hit = BvhRaycast(origin, dir, maxDist, false);
+    float distance = maxDist;
+    if (hit.tri >= 0)
+    {
+        hitFaceNorm = _FaceNormals[hit.tri];
+        distance = hit.t;
+    }
+    return distance;
+}
+
+// ══════════════════════════════════════════════════════════
+// Kernel 0: BakeAO — one thread per vertex, loops over all directions
+// ══════════════════════════════════════════════════════════
+
+[numthreads(64, 1, 1)]
+void BakeAO(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _VertexCount) return;
+
+    float3 pos = _Positions[id.x];
+    float3 normal = _Normals[id.x];
+
+    // Thickness mode: flip hemisphere
+    float3 hemisphereNorm = (_FlipNormals > 0.5) ? -normal : normal;
+    float3 origin = pos + hemisphereNorm * _NormalOffset;
+
+    // Per-vertex jitter
+    uint hash = id.x * 2654435761u;
+    float jitterAngle = (float)(hash % 360u) * 0.01745329;
+    float jCos = cos(jitterAngle);
+    float jSin = sin(jitterAngle);
+
+    uint wOccluded = 0;
+    uint wTotal = 0;
+
+    for (uint d = _DirStart; d < _DirEnd; d++)
+    {
+        float3 dir = _Directions[d];
+        // Apply Y-axis jitter
+        float3 jitteredDir = float3(
+            dir.x * jCos - dir.z * jSin,
+            dir.y,
+            dir.x * jSin + dir.z * jCos
+        );
+
+        float ndot = dot(jitteredDir, hemisphereNorm);
+        if (ndot <= 0.0) continue;
+
+        float weight = (_CosineWeighted > 0.5) ? ndot : 1.0;
+        uint wWeight = (uint)(weight * FP_SCALE);
+        wTotal += wWeight;
+
+        // BVH raycast
+        float3 hitNorm;
+        float hitT = BVHRaycast(origin, jitteredDir, _MaxDist, hitNorm);
+
+        bool didOcclude = false;
+
+        if (hitT < _MaxDist && hitT > _MinHitDist)
+        {
+            // Backface culling: if enabled and the hit face points with the
+            // ray, treat it as a miss for occlusion purposes so the ground
+            // plane check below still runs (matches original goto semantics).
+            bool isBackface = (_BackfaceCulling > 0.5) && (_FlipNormals < 0.5)
+                && (dot(jitteredDir, hitNorm) > 0.0);
+
+            if (!isBackface)
+            {
+                float falloff = (_BinaryHit > 0.5) ? 1.0 : (1.0 - hitT / _MaxDist);
+                uint wOcc = (uint)(weight * falloff * FP_SCALE);
+                wOccluded += wOcc;
+                didOcclude = true;
+            }
+        }
+
+        // Ground plane — runs when we didn't already count occlusion,
+        // i.e. the ray missed OR hit a culled backface.
+        if (!didOcclude && _GroundPlane > 0.5 && _FlipNormals < 0.5 && jitteredDir.y < -0.001)
+        {
+            float t = (_GroundY - origin.y) / jitteredDir.y;
+            if (t > 0.0 && t < _MaxDist)
+            {
+                float falloff = (_BinaryHit > 0.5) ? 1.0 : (1.0 - t / _MaxDist);
+                uint wOcc = (uint)(weight * falloff * FP_SCALE);
+                wOccluded += wOcc;
+            }
+        }
+    }
+
+    InterlockedAdd(_AOCounters[id.x].x, wOccluded);
+    InterlockedAdd(_AOCounters[id.x].y, wTotal);
+}
+
+// ══════════════════════════════════════════════════════════
+// Kernel 1: FinalizeAO — compute final AO values
+// ══════════════════════════════════════════════════════════
+
+[numthreads(64, 1, 1)]
+void FinalizeAO(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _VertexCount) return;
+
+    uint occluded = _AOCounters[id.x].x;
+    uint sampled  = _AOCounters[id.x].y;
+
+    float ao = 1.0;
+    if (sampled > 0)
+        ao = 1.0 - (float)occluded / (float)sampled;
+
+    // Thickness: invert
+    if (_FlipNormals > 0.5)
+        ao = 1.0 - ao;
+
+    ao = pow(saturate(ao), _Intensity);
+    _AOResult[id.x] = ao;
+}

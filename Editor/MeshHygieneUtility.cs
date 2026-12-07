@@ -1,0 +1,702 @@
+// MeshHygieneUtility.cs — Shared helpers for mesh, name, and collision hygiene.
+// Extracted from CleanupTool and LightmapTransferTool so cross-tool logic lives in
+// one place and is consistent across tools.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using UnityEditor;
+
+namespace SashaRX.UnityMeshLab
+{
+    /// <summary>
+    /// RAII-style Undo group scope. Opens an undo group on construction, collapses
+    /// on dispose. Usage:
+    /// <code>using var _scope = MeshHygieneUtility.BeginUndoGroup("Cleanup: Weld");</code>
+    /// </summary>
+    internal struct UndoGroupScope : IDisposable
+    {
+        readonly int group;
+
+        public UndoGroupScope(string label)
+        {
+            group = Undo.GetCurrentGroup();
+            if (!string.IsNullOrEmpty(label))
+                Undo.SetCurrentGroupName(label);
+        }
+
+        public void Dispose()
+        {
+            Undo.CollapseUndoOperations(group);
+        }
+    }
+
+    internal static class MeshHygieneUtility
+    {
+        // ── Compiled regexes (shared, thread-safe) ──
+
+        // The collision convention is the _COL token: Name_COL, Name_COL_Hull2, and the
+        // suffixed variants assets carry (Name_COL_M, Name_COL_S…). The token rule keeps
+        // ordinary words (_COLOR, _COLLECTION) out of the match.
+        static readonly System.Text.RegularExpressions.Regex invalidCharsRegex =
+            new System.Text.RegularExpressions.Regex(
+                @"[^A-Za-z0-9_]",
+                System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        static readonly System.Text.RegularExpressions.Regex collapseUnderscoreRegex =
+            new System.Text.RegularExpressions.Regex(
+                @"_+",
+                System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        // ── LOD naming ──
+
+        /// <summary>
+        /// Highest number of LOD levels a Unity LODGroup supports. Name-derived
+        /// indices at or above this are rejected rather than silently clamped.
+        /// </summary>
+        internal const int MaxLodLevels = MeshNaming.MaxLodLevels;
+
+        /// <summary>Parses the trailing <c>_LOD{N}</c> suffix (see <see cref="MeshNaming.TryParseLod"/>).</summary>
+        internal static bool TryParseLodIndex(string name, out int lodIndex) => MeshNaming.TryParseLod(name, out _, out lodIndex);
+
+        // ── Name helpers ──
+
+        /// <summary>
+        /// True for strict collision node naming: ends with <c>_COL</c>, <c>_COL_Hull{N}</c>,
+        /// or <c>_Collider</c> (case-insensitive). Used for pipeline hierarchy normalization.
+        /// </summary>
+        public static bool IsCollisionNodeName(string nodeName) => MeshNaming.IsCollision(nodeName);
+
+        /// <summary>True if the name has a trailing LOD/COL/Collider/Collision suffix (see <see cref="MeshNaming.HasLodOrCollisionSuffix"/>).</summary>
+        public static bool HasLodOrColSuffix(string name) => MeshNaming.HasLodOrCollisionSuffix(name);
+
+        /// <summary>
+        /// True if the name contains any characters outside the FBX-safe ASCII
+        /// alphanumeric + underscore set.
+        /// </summary>
+        public static bool HasInvalidChars(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            return invalidCharsRegex.IsMatch(name);
+        }
+
+        /// <summary>
+        /// Replaces non-ASCII-alnum-underscore characters with underscore, collapses
+        /// consecutive underscores, trims edges. Returns "Unnamed" for empty results.
+        /// </summary>
+        public static string SanitizeName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "Unnamed";
+            string clean = invalidCharsRegex.Replace(name, "_");
+            clean = collapseUnderscoreRegex.Replace(clean, "_");
+            clean = clean.Trim('_');
+            return string.IsNullOrEmpty(clean) ? "Unnamed" : clean;
+        }
+
+        // ── Collision enumeration ──
+
+        /// <summary>
+        /// Finds the direct children and grandchildren of <paramref name="root"/> named as
+        /// collision (MeshNaming.IsCollision: a <c>_COL</c>, <c>_COL_*</c>, <c>_Collider</c> or
+        /// <c>_Collision</c> suffix), each node judged by its own name: a hull under its
+        /// <c>_COL</c> container, and a <c>_COL</c> node under a group of any name. A name that
+        /// only contains "_Col" elsewhere ("Inside_Column_LOD0", "Chair_COLOR") is no collision node.
+        /// </summary>
+        public static List<GameObject> FindCollisionObjects(Transform root)
+        {
+            var result = new List<GameObject>();
+            if (root == null) return result;
+            foreach (Transform child in root)
+            {
+                if (MeshNaming.IsCollision(child.name)) result.Add(child.gameObject);
+                foreach (Transform grandchild in child)
+                    if (MeshNaming.IsCollision(grandchild.name)) result.Add(grandchild.gameObject);
+            }
+            return result;
+        }
+
+        // ── Mesh stats ──
+
+        /// <summary>
+        /// Returns the total triangle count across all submeshes. Safe to call on
+        /// non-readable meshes.
+        /// </summary>
+        public static int GetTriangleCount(Mesh mesh)
+        {
+            if (mesh == null) return 0;
+            long count = 0;
+            int subCount = mesh.subMeshCount;
+            for (int i = 0; i < subCount; i++)
+                count += mesh.GetIndexCount(i);
+            return (int)(count / 3L);
+        }
+
+        /// <summary>The triangles as a mesh of their own, every attribute copied (see <see cref="MeshSplitMerge.ExtractSubmesh"/>).</summary>
+        internal static Mesh ExtractSubmesh(Mesh source, int[] tris) => MeshSplitMerge.ExtractSubmesh(source, tris);
+
+        /// <summary>
+        /// Extract a single submesh from a mesh, returning a new mesh with only
+        /// the referenced vertices and a single submesh. Returns null on failure.
+        /// </summary>
+        /// <summary>
+        /// Best-effort equality check using vertex/submesh counts, bounds, and (when
+        /// both are readable) endpoint vertices. Used to detect duplicate collider
+        /// meshes under the same LODGroup.
+        /// </summary>
+        public static bool AreMeshesDuplicate(Mesh a, Mesh b)
+        {
+            if (a == b) return true;
+            if (a == null || b == null) return false;
+            if (a.vertexCount != b.vertexCount) return false;
+            if (a.subMeshCount != b.subMeshCount) return false;
+            for (int s = 0; s < a.subMeshCount; s++)
+            {
+                if (a.GetIndexCount(s) != b.GetIndexCount(s)) return false;
+            }
+
+            float eps = 0.01f;
+            if ((a.bounds.center - b.bounds.center).sqrMagnitude > eps) return false;
+            if ((a.bounds.size - b.bounds.size).sqrMagnitude > eps) return false;
+
+            if (a.isReadable && b.isReadable)
+            {
+                var va = a.vertices;
+                var vb = b.vertices;
+                if (va.Length == 0) return true;
+                float vEps = 1e-5f;
+                if ((va[0] - vb[0]).sqrMagnitude > vEps) return false;
+                if ((va[va.Length - 1] - vb[vb.Length - 1]).sqrMagnitude > vEps) return false;
+            }
+
+            return true;
+        }
+
+        // ── Undo group scope factory ──
+
+        public static UndoGroupScope BeginUndoGroup(string label) => new UndoGroupScope(label);
+
+        // ── Mesh mutation helpers ──
+
+        /// <summary>
+        /// Prepares a MeshEntry for in-place mutation:
+        /// <list type="bullet">
+        /// <item>Resolves writable mesh (<c>originalMesh ?? fbxMesh</c>).</item>
+        /// <item>Bails out with a warning if missing, or non-readable where it would be edited in place or
+        /// is skinned or has blend shapes; else a non-readable mesh is cloned through <see cref="MeshAccess"/>.</item>
+        /// <item>Clones asset-backed meshes, pipeline working copies and a scene edit another renderer
+        /// shows too (a duplicated object), and re-wires <c>MeshFilter</c> + <c>entry.originalMesh</c>: the
+        /// clone is <c>entry.sceneEditMesh</c>, which no reset destroys.</item>
+        /// <item>Records the resulting mesh and its filter for Undo under <paramref name="undoLabel"/>, the
+        /// mesh by a complete snapshot (a clone made here also as created), never a property record.</item>
+        /// </list>
+        /// Returns <c>false</c> when the entry cannot be safely mutated.
+        /// </summary>
+        public static bool PrepareWritable(MeshEntry entry, string undoLabel, out Mesh mesh)
+        {
+            mesh = null;
+            if (entry == null) return false;
+            var source = entry.originalMesh ?? entry.fbxMesh;
+            if (source == null) return false;
+
+            // A scene edit another renderer shows too (the object was duplicated with it on) is
+            // copied before it is edited: the edit on this renderer must leave the other as it is.
+            bool shared = source == entry.sceneEditMesh && source != entry.fbxMesh
+                && LodGroupUtility.IsMeshReferenced(source, entry.meshFilter);
+            bool assetOrShared = AssetDatabase.Contains(source) || shared;
+            bool workingCopy = !assetOrShared && source != entry.fbxMesh && source != entry.sceneEditMesh;
+            // An unreadable mesh is edited in a readable copy (MeshAccess), which carries no
+            // skinning or blend shapes; one that would be edited in place cannot be.
+            if (!source.isReadable && MeshAccess.IsDeformed(source))
+            {
+                UvtLog.Warn($"[Cleanup] Skipped '{source.name}': it is skinned or has blend shapes and Read/Write is off, so its readable copy would lose them. Enable Read/Write on its importer to edit it.");
+                return false;
+            }
+            if (!source.isReadable && !(assetOrShared || workingCopy))
+            {
+                UvtLog.Warn($"[Cleanup] Skipped '{source.name}': mesh not readable (enable Read/Write in import settings).");
+                return false;
+            }
+
+            if (assetOrShared)
+            {
+                var clone = EditableCopy(source);
+                if (clone == null) return false;
+                clone.name = source.name;
+                // The clone is the renderer's new mesh, not a pipeline working copy: Undo
+                // destroys it together with the swap, and a context refresh keeps it
+                // (MeshEntry.sceneEditMesh) instead of restoring the imported mesh over it.
+                // The registry tells every later context which imported mesh it stands for.
+                Undo.RegisterCreatedObjectUndo(clone, undoLabel);
+                if (entry.meshFilter != null)
+                {
+                    Undo.RecordObject(entry.meshFilter, undoLabel);
+                    entry.meshFilter.sharedMesh = clone;
+                    if (PrefabUtility.IsPartOfPrefabInstance(entry.meshFilter))
+                        PrefabUtility.RecordPrefabInstancePropertyModifications(entry.meshFilter);
+                }
+                entry.originalMesh = clone;
+                entry.sceneEditMesh = clone;
+                SceneEditRegistry.Register(entry.meshFilter, shared ? entry.fbxMesh : source, clone);
+                mesh = clone;
+            }
+            else if (workingCopy)
+            {
+                // A pipeline working copy (the transfer workflow's weld or symmetry split) is not
+                // Undo's to keep, so the edit goes into a clone that is: the clone is the renderer's
+                // scene edit, which no reset destroys, and the copy goes through Undo, registered as
+                // the working copy it was, of the scene edit it was taken from when there was one,
+                // so an Undo of the edit brings the pipeline state back as it stood instead of
+                // leaving a stray mesh on the renderer. That earlier edit, now part of the clone,
+                // goes through Undo with the copy.
+                var prior = entry.sceneEditMesh;
+                var clone = EditableCopy(source);
+                if (clone == null) return false;
+                clone.name = entry.fbxMesh != null ? entry.fbxMesh.name : source.name;
+                Undo.RegisterCreatedObjectUndo(clone, undoLabel);
+                if (entry.meshFilter != null)
+                {
+                    Undo.RecordObject(entry.meshFilter, undoLabel);
+                    entry.meshFilter.sharedMesh = clone;
+                    if (PrefabUtility.IsPartOfPrefabInstance(entry.meshFilter))
+                        PrefabUtility.RecordPrefabInstancePropertyModifications(entry.meshFilter);
+                }
+                SceneEditRegistry.Register(entry.meshFilter, entry.fbxMesh, source, workingCopy: true, baseline: prior);
+                SceneEditRegistry.Register(entry.meshFilter, entry.fbxMesh, clone);
+                // The copy and the earlier edit go through Undo unless another renderer still shows
+                // them (the object was duplicated while they were on it).
+                if (!LodGroupUtility.IsMeshReferenced(source)) Undo.DestroyObjectImmediate(source);
+                if (prior != null && prior != entry.fbxMesh && !AssetDatabase.Contains(prior) && !LodGroupUtility.IsMeshReferenced(prior))
+                    Undo.DestroyObjectImmediate(prior);
+                entry.originalMesh = clone;
+                entry.sceneEditMesh = clone;
+                mesh = clone;
+            }
+            else
+            {
+                mesh = source;
+            }
+
+            // A complete snapshot, not RecordObject: the callers rewrite the whole mesh, and the
+            // property diff of a recorded mesh against its rewrite, which Undo makes at its next
+            // operation, grows with every such mesh in the group (minutes from the third mesh of an
+            // Optimize Mesh run). For a clone it also gives Redo the rewritten geometry.
+            Undo.RegisterCompleteObjectUndo(mesh, undoLabel);
+            return true;
+        }
+
+        // The mesh to edit in place of source; null (with a warning) when an unreadable one cannot
+        // be copied, so a batch fix skips that mesh instead of stopping halfway.
+        static Mesh EditableCopy(Mesh source)
+        {
+            if (source.isReadable) return UnityEngine.Object.Instantiate(source);
+            try { return MeshAccess.ReadableCopy(source); }
+            catch (Exception error)
+            {
+                UvtLog.Warn($"[Cleanup] Skipped '{source.name}': its readable copy failed: {error.Message}");
+                return null;
+            }
+        }
+
+        // ── Degenerate triangle detection / removal ──
+
+        /// <summary>
+        /// Counts the faces without area: a repeated or missing vertex, or a height that is
+        /// nothing next to the longest edge (<see cref="MeshValidation.DegenerateFaceMask"/>, the
+        /// faces Prepare's Validate reports), however large the face. Requires a readable mesh;
+        /// returns 0 when unreadable.
+        /// </summary>
+        public static int CountDegenerateTriangles(Mesh mesh)
+        {
+            if (mesh == null || !mesh.isReadable) return 0;
+            var verts = mesh.vertices;
+            int count = 0;
+            for (int s = 0; s < mesh.subMeshCount; s++)
+            {
+                // A quad counts by its two triangles, as in Validate (MeshValidation.Triangles).
+                var topology = mesh.GetTopology(s);
+                if (topology != MeshTopology.Triangles && topology != MeshTopology.Quads) continue;
+                count += MeshValidation.DegenerateFaceMask(verts, mesh.GetTriangles(s)).Count(flat => flat);
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// Removes the faces <see cref="CountDegenerateTriangles"/> counts and returns how many
+        /// of them are gone. A triangle is dropped. A quad stays a quad: one with no area on
+        /// either half is dropped, and one flat on one half only (three corners on a line) is
+        /// split along its other diagonal, which gives both halves area. Caller is responsible
+        /// for cloning asset-backed meshes and wrapping in an Undo group.
+        /// </summary>
+        public static int RemoveDegenerateTriangles(Mesh mesh)
+        {
+            if (mesh == null || !mesh.isReadable) return 0;
+            int removed = RemoveDegenerateFaces(mesh, out int stuck);
+            if (stuck > 0)
+                UvtLog.Warn($"[Cleanup] {mesh.name}: {stuck} quad(s) with a doubled corner stay degenerate: a quad submesh cannot hold the triangle each is.");
+            if (removed > 0)
+            {
+                mesh.RecalculateBounds();
+                VertexChannels.RaiseChanged(mesh);
+            }
+            return removed;
+        }
+
+        /// <summary>
+        /// <see cref="RemoveDegenerateTriangles"/> without its notifications, for a mesh nothing
+        /// shows yet: the degenerate faces gone, and in <paramref name="stuck"/> the quads left
+        /// flat on one half whichever diagonal splits them (two corners at one point).
+        /// </summary>
+        internal static int RemoveDegenerateFaces(Mesh mesh, out int stuck)
+        {
+            stuck = 0;
+            var verts = mesh.vertices;
+            int removed = 0;
+            for (int s = 0; s < mesh.subMeshCount; s++)
+            {
+                var topology = mesh.GetTopology(s);
+                if (topology == MeshTopology.Triangles) removed += RemoveFlatTriangles(mesh, s, verts);
+                else if (topology == MeshTopology.Quads) removed += RemoveFlatQuads(mesh, s, verts, ref stuck);
+            }
+            return removed;
+        }
+
+        // ── Duplicate face detection / removal ──
+
+        /// <summary>
+        /// Counts the triangles that repeat another one of the same submesh: the same three
+        /// positions in the same winding (<see cref="MeshValidation.DuplicateFaceMask"/>).
+        /// Requires a readable mesh; returns 0 when unreadable.
+        /// </summary>
+        public static int CountDuplicateFaces(Mesh mesh)
+        {
+            if (mesh == null || !mesh.isReadable) return 0;
+            var verts = mesh.vertices;
+            int count = 0;
+            for (int s = 0; s < mesh.subMeshCount; s++)
+                if (mesh.GetTopology(s) == MeshTopology.Triangles)
+                    count += MeshValidation.DuplicateFaceMask(verts, mesh.GetTriangles(s)).Count(copy => copy);
+            return count;
+        }
+
+        /// <summary>
+        /// Removes the triangles <see cref="CountDuplicateFaces"/> counts (the first of each
+        /// set stays) and returns how many are gone. Caller is responsible for cloning
+        /// asset-backed meshes and wrapping in an Undo group.
+        /// </summary>
+        public static int RemoveDuplicateFaces(Mesh mesh)
+        {
+            if (mesh == null || !mesh.isReadable) return 0;
+            var verts = mesh.vertices;
+            int removed = 0;
+            for (int s = 0; s < mesh.subMeshCount; s++)
+            {
+                if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
+                var tris = mesh.GetTriangles(s);
+                var kept = WithoutFaces(tris, MeshValidation.DuplicateFaceMask(verts, tris));
+                if (kept.Count == tris.Length) continue;
+                mesh.SetTriangles(kept, s);
+                removed += (tris.Length - kept.Count) / 3;
+            }
+            if (removed > 0) VertexChannels.RaiseChanged(mesh);
+            return removed;
+        }
+
+        static List<int> WithoutFaces(int[] tris, bool[] drop)
+        {
+            var kept = new List<int>(tris.Length);
+            for (int f = 0; f < drop.Length; f++)
+            {
+                if (drop[f]) continue;
+                kept.Add(tris[f * 3]); kept.Add(tris[f * 3 + 1]); kept.Add(tris[f * 3 + 2]);
+            }
+            return kept;
+        }
+
+        static int RemoveFlatTriangles(Mesh mesh, int submesh, Vector3[] verts)
+        {
+            var tris = mesh.GetTriangles(submesh);
+            var flat = MeshValidation.DegenerateFaceMask(verts, tris);
+            var kept = new List<int>(tris.Length);
+            for (int f = 0; f < flat.Length; f++)
+            {
+                if (flat[f]) continue;
+                kept.Add(tris[f * 3]); kept.Add(tris[f * 3 + 1]); kept.Add(tris[f * 3 + 2]);
+            }
+            if (kept.Count != tris.Length) mesh.SetTriangles(kept, submesh);
+            return (tris.Length - kept.Count) / 3;
+        }
+
+        // A quad a b c d is two triangles along its first diagonal: a b c and a c d (Unity's
+        // split, and Validate's). Started from b it is the same face split along b d.
+        static int RemoveFlatQuads(Mesh mesh, int submesh, Vector3[] verts, ref int stuck)
+        {
+            var quads = mesh.GetIndices(submesh);
+            var halves = new int[quads.Length * 3];   // per quad: a b c, a c d, b c d, b d a
+            for (int q = 0; q + 3 < quads.Length; q += 4)
+            {
+                int a = quads[q], b = quads[q + 1], c = quads[q + 2], d = quads[q + 3];
+                new[] { a, b, c, a, c, d, b, c, d, b, d, a }.CopyTo(halves, q * 3);
+            }
+            var flat = MeshValidation.DegenerateFaceMask(verts, halves);
+            var kept = new List<int>(quads.Length);
+            int removed = 0;
+            bool changed = false;
+            for (int q = 0; q + 3 < quads.Length; q += 4)
+            {
+                bool first = flat[q], second = flat[q + 1];
+                if (first && second) { removed += 2; changed = true; continue; }
+                bool turn = (first || second) && !flat[q + 2] && !flat[q + 3];
+                if (turn) { removed++; changed = true; }
+                else if (first || second) stuck++;
+                for (int k = 0; k < 4; k++) kept.Add(quads[q + (k + (turn ? 1 : 0)) % 4]);
+            }
+            if (changed) mesh.SetIndices(kept.ToArray(), MeshTopology.Quads, submesh);
+            return removed;
+        }
+
+        // ── Unused vertex detection / compaction ──
+
+        /// <summary>
+        /// Returns a per-vertex boolean mask where true = vertex not referenced by any triangle.
+        /// Returns null for unreadable meshes.
+        /// </summary>
+        internal static bool[] GetUnusedVertexMask(Mesh mesh)
+        {
+            if (mesh == null || !mesh.isReadable) return null;
+            var used = new bool[mesh.vertexCount];
+            int subCount = mesh.subMeshCount;
+            for (int s = 0; s < subCount; s++)
+            {
+                var tris = mesh.GetTriangles(s);
+                for (int t = 0; t < tris.Length; t++)
+                    if (tris[t] >= 0 && tris[t] < used.Length) used[tris[t]] = true;
+            }
+            // Invert: true = unused
+            var mask = new bool[mesh.vertexCount];
+            for (int i = 0; i < mask.Length; i++)
+                mask[i] = !used[i];
+            return mask;
+        }
+
+        /// <summary>
+        /// Returns the number of vertices not referenced by any submesh triangle.
+        /// Requires a readable mesh.
+        /// </summary>
+        public static int CountUnusedVertices(Mesh mesh)
+        {
+            if (mesh == null || !mesh.isReadable) return 0;
+            var used = new HashSet<int>();
+            int subCount = mesh.subMeshCount;
+            for (int s = 0; s < subCount; s++)
+            {
+                var tris = mesh.GetTriangles(s);
+                for (int t = 0; t < tris.Length; t++) used.Add(tris[t]);
+            }
+            return Mathf.Max(0, mesh.vertexCount - used.Count);
+        }
+
+        /// <summary>
+        /// Removes unreferenced vertices and remaps submesh indices. Skips meshes
+        /// with blend shapes (remap can corrupt deltas) and returns 0. Caller owns
+        /// cloning and Undo. Returns the number of vertices removed.
+        /// </summary>
+        public static int CompactVertices(Mesh mesh)
+        {
+            if (mesh == null || !mesh.isReadable) return 0;
+            if (mesh.blendShapeCount > 0)
+            {
+                UvtLog.Warn($"[Cleanup] Skipped CompactVertices on '{mesh.name}' — blend shapes present.");
+                return 0;
+            }
+
+            int subCount = mesh.subMeshCount;
+            var subTris = new int[subCount][];
+            for (int s = 0; s < subCount; s++)
+                subTris[s] = mesh.GetTriangles(s);
+
+            var oldToNew = new Dictionary<int, int>();
+            var order = new List<int>(mesh.vertexCount);
+            for (int s = 0; s < subCount; s++)
+            {
+                var tris = subTris[s];
+                for (int t = 0; t < tris.Length; t++)
+                {
+                    int oi = tris[t];
+                    if (!oldToNew.ContainsKey(oi))
+                    {
+                        oldToNew[oi] = order.Count;
+                        order.Add(oi);
+                    }
+                }
+            }
+
+            int srcVertCount = mesh.vertexCount;
+            int newCount = order.Count;
+            int removed = srcVertCount - newCount;
+            if (removed <= 0) return 0;
+
+            var srcPos = mesh.vertices;
+            var srcNorm = mesh.normals;
+            var srcTan = mesh.tangents;
+            var srcColors = mesh.colors;
+            var srcBw = mesh.boneWeights;
+
+            bool hasNorm = srcNorm != null && srcNorm.Length == srcVertCount;
+            bool hasTan = srcTan != null && srcTan.Length == srcVertCount;
+            bool hasCol = srcColors != null && srcColors.Length == srcVertCount;
+            bool hasBw = srcBw != null && srcBw.Length == srcVertCount;
+
+            var newPos = new Vector3[newCount];
+            var newNorm = hasNorm ? new Vector3[newCount] : null;
+            var newTan = hasTan ? new Vector4[newCount] : null;
+            var newColors = hasCol ? new Color[newCount] : null;
+            var newBw = hasBw ? new BoneWeight[newCount] : null;
+
+            var srcUvs = new List<Vector4>[8];
+            var newUvs = new List<Vector4>[8];
+            for (int ch = 0; ch < 8; ch++)
+            {
+                var tmp = new List<Vector4>();
+                mesh.GetUVs(ch, tmp);
+                if (tmp.Count == srcVertCount)
+                {
+                    srcUvs[ch] = tmp;
+                    var dst = new List<Vector4>(newCount);
+                    for (int i = 0; i < newCount; i++) dst.Add(default);
+                    newUvs[ch] = dst;
+                }
+            }
+
+            for (int ni = 0; ni < newCount; ni++)
+            {
+                int oi = order[ni];
+                newPos[ni] = srcPos[oi];
+                if (newNorm != null) newNorm[ni] = srcNorm[oi];
+                if (newTan != null) newTan[ni] = srcTan[oi];
+                if (newColors != null) newColors[ni] = srcColors[oi];
+                if (newBw != null) newBw[ni] = srcBw[oi];
+                for (int ch = 0; ch < 8; ch++)
+                    if (newUvs[ch] != null)
+                        newUvs[ch][ni] = srcUvs[ch][oi];
+            }
+
+            mesh.Clear();
+            if (newCount > 65535)
+                mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+
+            mesh.SetVertices(newPos);
+            if (newNorm != null) mesh.SetNormals(newNorm);
+            if (newTan != null) mesh.SetTangents(newTan);
+            if (newColors != null) mesh.SetColors(newColors);
+            if (newBw != null) mesh.boneWeights = newBw;
+            for (int ch = 0; ch < 8; ch++)
+                if (newUvs[ch] != null)
+                    mesh.SetUVs(ch, newUvs[ch]);
+
+            mesh.subMeshCount = subCount;
+            for (int s = 0; s < subCount; s++)
+            {
+                var old = subTris[s];
+                var remapped = new int[old.Length];
+                for (int t = 0; t < old.Length; t++)
+                    remapped[t] = oldToNew[old[t]];
+                mesh.SetTriangles(remapped, s);
+            }
+            mesh.RecalculateBounds();
+            // The compacted mesh keeps its instance ID — cached views (inspection
+            // reports) must drop their pre-compaction copies.
+            VertexChannels.RaiseChanged(mesh);
+            return removed;
+        }
+
+        // ── Import Settings scan ──
+
+        /// <summary>
+        /// Describes a destructive Unity import flag on a model asset that conflicts
+        /// with the tool's mesh/UV2 workflow.
+        /// </summary>
+        public struct ImportSettingsIssue
+        {
+            public enum Kind
+            {
+                GenerateSecondaryUV,
+                WeldVertices,
+                MeshCompression,
+                MeshOptimization,
+                NotReadable,
+            }
+            public string assetPath;
+            public Kind kind;
+            public string description;
+            public bool isHardIssue; // false = informational
+        }
+
+        /// <summary>
+        /// Scans a ModelImporter for flags that conflict with the tool's UV2/mesh
+        /// workflow. See <see cref="Uv2AssetPostprocessor.PrepareImportSettings"/>
+        /// for the canonical enforcement logic — this scan only reports state.
+        /// </summary>
+        public static void ScanImportSettings(string assetPath, List<ImportSettingsIssue> sink)
+        {
+            if (string.IsNullOrEmpty(assetPath) || sink == null) return;
+            var importer = AssetImporter.GetAtPath(assetPath) as ModelImporter;
+            if (importer == null) return;
+
+            string fbxName = System.IO.Path.GetFileName(assetPath);
+
+            if (importer.generateSecondaryUV)
+            {
+                sink.Add(new ImportSettingsIssue
+                {
+                    assetPath = assetPath,
+                    kind = ImportSettingsIssue.Kind.GenerateSecondaryUV,
+                    isHardIssue = true,
+                    description = $"{fbxName}: generateSecondaryUV is ON — Unity will overwrite authored UV2 on reimport.",
+                });
+            }
+            if (importer.weldVertices)
+            {
+                sink.Add(new ImportSettingsIssue
+                {
+                    assetPath = assetPath,
+                    kind = ImportSettingsIssue.Kind.WeldVertices,
+                    isHardIssue = true,
+                    description = $"{fbxName}: weldVertices is ON — Unity will merge vertices by position and break UV shells.",
+                });
+            }
+            if (importer.meshCompression != ModelImporterMeshCompression.Off)
+            {
+                sink.Add(new ImportSettingsIssue
+                {
+                    assetPath = assetPath,
+                    kind = ImportSettingsIssue.Kind.MeshCompression,
+                    isHardIssue = true,
+                    description = $"{fbxName}: meshCompression is {importer.meshCompression} — quantization breaks UV2 precision.",
+                });
+            }
+            // Unity 2022.1+ unified the two booleans into this bitmask.
+            var optFlags = importer.meshOptimizationFlags;
+            if (optFlags != 0)
+            {
+                sink.Add(new ImportSettingsIssue
+                {
+                    assetPath = assetPath,
+                    kind = ImportSettingsIssue.Kind.MeshOptimization,
+                    isHardIssue = true,
+                    description = $"{fbxName}: meshOptimizationFlags is {optFlags} — Unity reorders mesh data and invalidates sidecar fingerprints.",
+                });
+            }
+            if (!importer.isReadable)
+            {
+                sink.Add(new ImportSettingsIssue
+                {
+                    assetPath = assetPath,
+                    kind = ImportSettingsIssue.Kind.NotReadable,
+                    isHardIssue = false,
+                    description = $"{fbxName}: Read/Write is OFF — mesh fixers must clone before mutating.",
+                });
+            }
+        }
+    }
+}

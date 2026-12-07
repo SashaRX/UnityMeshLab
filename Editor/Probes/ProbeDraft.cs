@@ -1,0 +1,633 @@
+// ProbeDraft.cs — the probes between a calculation and a LightProbeGroup: edited by hand (Undo works on this object) and
+// kept per scene under Library/. A recalculation replaces only the generated probes nobody touched: added, moved, imported
+// and pinned probes stay, and a place a probe was deleted from stays empty.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal enum ProbeDraftOrigin
+    {
+        Generated,
+        Added,
+        Moved,
+        Imported,
+    }
+
+    [Serializable]
+    internal sealed class ProbeDraftEntry
+    {
+        public Vector3 position;
+        // Where the generator put it: a generated probe the user deleted or moved is not brought back by a recalculation.
+        public Vector3 generatedAt;
+        public ProbeCandidatePurpose purpose;
+        public ProbeDraftOrigin origin;
+        public bool pinned;
+        public string zone;
+        public string sourceRoom;
+        public Vector3 sourceRoomPoint;
+        public string reason;
+    }
+
+    internal sealed class ProbeDraft : ScriptableObject
+    {
+        // A recalculated probe this close to a kept one, to the original place of a moved one or to a deleted one is not added.
+        public const float SameSpot = .1f;
+        // A probe at a room's opening stands a little past the room's box (the far side of a door is the neighbour's).
+        public const float RoomBoxMargin = .5f;
+        // A neighbour's own probe this close to the far side of an opening means the neighbour was calculated there.
+        public const float NeighbourReach = 4f;
+
+        public string scenePath;
+        public List<ProbeDraftEntry> probes = new List<ProbeDraftEntry>();
+        public List<Vector3> deleted = new List<Vector3>();
+        // Serialized with the probes so Undo, Redo and a saved draft restore their calculation together.
+        public string takenResultId;
+        // The measurement after a bake the draft was last changed from (ProbeBakedPrediction.Measurement.id), the baked probes it
+        // took out and the gaps it added a probe at (from × the bake's count + to). Serialized with the probes, so Undo and Redo
+        // restore them together; not saved to the file: a measurement lives as long as the editor.
+        public string predictionId;
+        public List<int> predictionTakenOut = new List<int>();
+        public List<long> predictionAddedGaps = new List<long>();
+        // Unity records this reference in the same Undo snapshot as the probes, including in untitled scenes.
+        public LightProbeGroup writeTarget;
+        // Bumped on every change, so cached checks know when to run again.
+        [NonSerialized] public int version;
+        // The scene's file was there and could not be read (held by another program): the first save keeps it aside.
+        [NonSerialized] private bool _keepOldFile;
+
+        public static ProbeDraft Create(string scenePath)
+        {
+            var draft = CreateInstance<ProbeDraft>();
+            draft.hideFlags = HideFlags.DontSave;
+            draft.scenePath = scenePath;
+            return draft;
+        }
+
+        public int Count(ProbeDraftOrigin origin) => probes.Count(probe => probe.origin == origin);
+
+        // Returns how many generated probes came in.
+        // Whether a probe is the open space's calculation's: its places, and the centre of a moving object outside the rooms
+        // (filed under no room; one in a room is the room's).
+        internal static bool OfOpenSpace(ProbeCandidatePurpose purpose, string zone) => ProbeResultSummary.RoleOf(purpose) == ProbeRole.Outdoor
+            || purpose == ProbeCandidatePurpose.MovingCentre && string.IsNullOrEmpty(zone);
+
+        // The rooms' result and the open space's are two calculations over one draft: each replaces its own probes only.
+        // rooms: the rooms the calculation took, each with the box it was calculated in. Only their generated probes are replaced: a
+        // room calculated alone leaves the others, and so does another room of the same name elsewhere (outside the box). Null:
+        // every room's generated probes are replaced. resolveZone: the key of a room an earlier draft filed a probe under by
+        // name (or by an old key), resolved against every room in the scene before deciding ownership: two neighbours may share
+        // both an old key and the space at a door. An outside probe of an opening belongs to the room it was made for.
+        public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false, string resultId = null,
+            IEnumerable<(string room, Bounds box)> rooms = null, Func<string, Vector3, string> resolveZone = null)
+        {
+            var taken = rooms != null && !openSpace
+                ? rooms.Select(room => { var box = room.box; box.Expand(RoomBoxMargin * 2f); return (room.room, box); }).ToList()
+                : null;
+            var takenNames = taken != null ? new HashSet<string>(taken.Select(room => room.room)) : null;
+            string RoomOf(ProbeDraftEntry probe) => resolveZone == null ? probe.zone : resolveZone(probe.zone, probe.position);
+            string OwnerOf(ProbeDraftEntry probe) => resolveZone == null ? probe.sourceRoom : resolveZone(probe.sourceRoom, probe.sourceRoomPoint);
+            bool InCalculatedRoom(string room, Vector3 point) => room != null && taken.Any(calculated => calculated.room == room && calculated.box.Contains(point));
+            var kept = probes.Where(probe => probe.origin != ProbeDraftOrigin.Generated || probe.pinned
+                || OfOpenSpace(probe.purpose, probe.zone) != openSpace
+                || taken != null && !(ProbeCandidateGenerator.IsOutside(probe.purpose)
+                    ? InCalculatedRoom(OwnerOf(probe), probe.sourceRoomPoint)
+                    : InCalculatedRoom(RoomOf(probe), probe.position))).ToList();
+            // A room calculated alone also gives the far side of its openings, in the neighbours: taken only where the neighbour has no
+            // calculated probes of its own nearby, else they would crowd its probes (near, not by name: another room of the
+            // neighbour's name elsewhere does not count).
+            var keptCalculated = taken != null ? kept.Where(probe => probe.origin != ProbeDraftOrigin.Added).ToLookup(RoomOf) : null;
+            var fresh = new List<ProbeDraftEntry>();
+            foreach (var candidate in result)
+            {
+                var at = candidate.position;
+                if (taken != null && (ProbeCandidateGenerator.IsOutside(candidate.purpose)
+                    ? !InCalculatedRoom(candidate.sourceRoom, candidate.sourceRoomPoint)
+                    : candidate.zone != null && !takenNames.Contains(candidate.zone)
+                        && keptCalculated[candidate.zone].Any(probe => (probe.position - at).sqrMagnitude < NeighbourReach * NeighbourReach)))
+                    continue;
+                if (kept.Any(probe => Near(probe.position, at) || probe.origin == ProbeDraftOrigin.Moved && Near(probe.generatedAt, at)) || deleted.Any(spot => Near(spot, at)))
+                    continue;
+                fresh.Add(new ProbeDraftEntry
+                {
+                    position = at, generatedAt = at, purpose = candidate.purpose, origin = ProbeDraftOrigin.Generated,
+                    zone = candidate.zone, sourceRoom = candidate.sourceRoom, sourceRoomPoint = candidate.sourceRoomPoint, reason = candidate.reason,
+                });
+            }
+            probes = kept.Concat(fresh).ToList();
+            takenResultId = resultId;
+            version++;
+            return fresh.Count;
+        }
+
+        // Every place a deleted probe stood stays empty on recalculation: where the generator put it and where the user had
+        // moved it, and the place of a deleted added or imported probe too.
+        public void Delete(IEnumerable<int> indices)
+        {
+            foreach (int index in indices.Distinct().OrderByDescending(index => index))
+            {
+                var probe = probes[index];
+                if (probe.origin == ProbeDraftOrigin.Generated || probe.origin == ProbeDraftOrigin.Moved)
+                    deleted.Add(probe.generatedAt);
+                if (probe.origin != ProbeDraftOrigin.Generated)
+                    deleted.Add(probe.position);
+                probes.RemoveAt(index);
+            }
+            version++;
+        }
+
+        public void Move(IEnumerable<int> indices, Vector3 delta)
+        {
+            foreach (int index in indices)
+            {
+                var probe = probes[index];
+                probe.position += delta;
+                if (probe.origin == ProbeDraftOrigin.Generated)
+                    probe.origin = ProbeDraftOrigin.Moved;
+            }
+            version++;
+        }
+
+        // Pins the chosen probes, or unpins them when every one is pinned already.
+        public void TogglePin(IEnumerable<int> indices)
+        {
+            var chosen = indices.Select(index => probes[index]).ToList();
+            bool pin = chosen.Any(probe => !probe.pinned);
+            foreach (var probe in chosen)
+                probe.pinned = pin;
+            version++;
+        }
+
+        // Whether a probe stands under a room that is not one of these keys (RebindZones would look at it).
+        public static bool NeedsRebind(IEnumerable<ProbeDraftEntry> entries, ProbeZoneKeys keys) =>
+            entries.Any(probe => !string.IsNullOrEmpty(probe.zone) && !keys.IsKey(probe.zone)
+                || !string.IsNullOrEmpty(probe.sourceRoom) && !keys.IsKey(probe.sourceRoom));
+
+        // Files each probe under a room of the scene by its key (ProbeZoneKeys): a probe of an earlier draft carries the room's
+        // name only, and a building renamed changes the keys of its rooms. A probe the scene's rooms do not decide (no room of
+        // its name, or between two of them) keeps what it had and is counted in undecided. Probes already under a key stay.
+        // The room an outside probe of an opening belongs to is filed the same way, by the point it was made for.
+        // Returns how many probes changed room.
+        public int RebindZones(ProbeZoneKeys keys, IReadOnlyDictionary<string, Bounds> rooms, out int undecided)
+        {
+            undecided = 0;
+            int changed = 0;
+            foreach (var probe in probes)
+            {
+                if (!string.IsNullOrEmpty(probe.sourceRoom) && !keys.IsKey(probe.sourceRoom))
+                {
+                    string owner = keys.Resolve(probe.sourceRoom, probe.sourceRoomPoint, rooms);
+                    if (owner != null)
+                    {
+                        probe.sourceRoom = owner;
+                        changed++;
+                    }
+                }
+                if (string.IsNullOrEmpty(probe.zone) || keys.IsKey(probe.zone))
+                    continue;
+                string key = keys.Resolve(probe.zone, probe.position, rooms);
+                if (key == null)
+                {
+                    undecided++;
+                    continue;
+                }
+                probe.zone = key;
+                changed++;
+            }
+            if (changed > 0)
+                version++;
+            return changed;
+        }
+
+        public int Add(Vector3 position, string zone)
+        {
+            probes.Add(new ProbeDraftEntry
+            {
+                position = position, generatedAt = position, purpose = ProbeCandidatePurpose.Manual, origin = ProbeDraftOrigin.Added, pinned = true, zone = zone,
+                reason = "Added by hand",
+            });
+            version++;
+            return probes.Count - 1;
+        }
+
+        // Takes probes out without keeping their places empty (unlike Delete): a recalculation of their room fills it again.
+        public int Remove(IEnumerable<int> indices)
+        {
+            var gone = new HashSet<int>(indices.Where(index => index >= 0 && index < probes.Count));
+            probes = probes.Where((_, index) => !gone.Contains(index)).ToList();
+            version++;
+            return gone.Count;
+        }
+
+        public void Clear()
+        {
+            takenResultId = null;
+            writeTarget = null;
+            probes.Clear();
+            deleted.Clear();
+            version++;
+        }
+
+        // Replaces the draft with the probes of an existing group (another tool's, or one written before), to edit and write back.
+        public void Import(LightProbeGroup group)
+        {
+            writeTarget = group;
+            probes = group.probePositions.Select(local => group.transform.TransformPoint(local)).Select((position, i) => new ProbeDraftEntry
+            {
+                position = position,
+                generatedAt = position,
+                purpose = ProbeCandidatePurpose.Manual,
+                origin = ProbeDraftOrigin.Imported,
+                reason = $"From the group {group.name}, probe {i}",
+            }).ToList();
+            takenResultId = null;
+            deleted.Clear();
+            version++;
+        }
+
+        // One Undo operation, only the chosen group changes, the written coordinates are read back and compared. A missing
+        // target creates a new group at the root of the draft's scene. Returns the result line for the tab.
+        public string Write(string newName, out LightProbeGroup written)
+        {
+            var target = writeTarget;
+            string error = WriteTargetError(target);
+            if (error != null)
+                throw new InvalidOperationException(error);
+            if (probes.Count == 0)
+                throw new InvalidOperationException("The draft has no probes: nothing to write.");
+            Undo.IncrementCurrentGroup();
+            int undo = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName("Write probes to a LightProbeGroup");
+            if (target == null)
+            {
+                var gameObject = new GameObject(newName);
+                Undo.RegisterCreatedObjectUndo(gameObject, "Create a LightProbeGroup");
+                target = Undo.AddComponent<LightProbeGroup>(gameObject);
+            }
+            Undo.RecordObject(target, "Write probes to a LightProbeGroup");
+            target.probePositions = probes.Select(probe => target.transform.InverseTransformPoint(probe.position)).ToArray();
+            // A group inside a prefab instance keeps the probes as an override only when told so.
+            if (PrefabUtility.IsPartOfPrefabInstance(target))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(target);
+            EditorSceneManager.MarkSceneDirty(target.gameObject.scene);
+
+            var back = target.probePositions.Select(local => target.transform.TransformPoint(local)).ToArray();
+            if (back.Length != probes.Count)
+                throw new InvalidOperationException($"The group {target.name} holds {back.Length} probes after the write instead of {probes.Count}.");
+            float worst = probes.Select((probe, i) => (probe.position - back[i]).magnitude).Max();
+            if (writeTarget != target)
+            {
+                Undo.RecordObject(this, "Set the draft's write target");
+                writeTarget = target;
+            }
+            Undo.FlushUndoRecordObjects();
+            Undo.CollapseUndoOperations(undo);
+            written = target;
+            return $"{MeshValidation.Plural(probes.Count, "probe", "probes")} written to {target.name} (one Undo step). "
+                + $"Largest difference of a coordinate read back: {(worst * 1000f).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} mm. "
+                + "The probes are not baked yet.";
+        }
+
+        // Why the draft cannot be written to this group (null: a new group in the active scene), or null.
+        public string WriteTargetError(LightProbeGroup target)
+        {
+            if (target != null && EditorUtility.IsPersistent(target))
+                return "Probes cannot be written to an asset: choose a group in the scene.";
+            var scene = SceneManager.GetActiveScene();
+            return scene.path != scenePath || (target != null && target.gameObject.scene != scene)
+                ? "The group and the draft belong to different scenes." : null;
+        }
+
+        // Other active groups of the scene with probes inside the area: an old set left on top of the new one. Never removed
+        // silently; the tab names them.
+        public static List<LightProbeGroup> Overlapping(Scene scene, Bounds area, LightProbeGroup except) =>
+            scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<LightProbeGroup>(true))
+                .Where(group => group != except && group.enabled && group.gameObject.activeInHierarchy
+                    && group.probePositions.Any(local => area.Contains(group.transform.TransformPoint(local))))
+                .ToList();
+
+        // The box around the probes, a little larger. Only for a draft with probes.
+        public Bounds Area()
+        {
+            var bounds = new Bounds(probes[0].position, Vector3.zero);
+            foreach (var probe in probes)
+                bounds.Encapsulate(probe.position);
+            bounds.Expand(.5f);
+            return bounds;
+        }
+
+        // Where Save writes this draft.
+        public string FilePath => PathFor(Folder, scenePath);
+
+        // Drafts are editor data, not assets: under Library/, one file per scene.
+        public static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/ProbeDrafts"));
+
+        internal static string PathFor(string folder, string scenePath)
+        {
+            // Readable, and with the path's hash: A/B.unity and A_B.unity are two scenes.
+            var invalid = Path.GetInvalidFileNameChars();
+            string name = new string(scenePath.Select(c => c == ':' || Array.IndexOf(invalid, c) >= 0 ? '_' : c).ToArray());
+            uint hash = 2166136261;
+            foreach (char c in scenePath)
+                hash = unchecked((hash ^ (uint)c) * 16777619u);
+            return Path.Combine(folder, $"{name}-{hash:x8}.json");
+        }
+
+        // Disk files can outlive the editor session. Store a scene object ID here and keep the live reference for Undo.
+        [Serializable]
+        private sealed class SavedDraft
+        {
+            public string scenePath;
+            public List<ProbeDraftEntry> probes;
+            public List<Vector3> deleted;
+            public string takenResultId;
+            public string writeTargetId;
+        }
+
+        string ToFileJson() => JsonUtility.ToJson(new SavedDraft
+        {
+            scenePath = scenePath, probes = probes, deleted = deleted, takenResultId = takenResultId,
+            writeTargetId = writeTarget != null && writeTarget.gameObject.scene.path == scenePath
+                ? GlobalObjectId.GetGlobalObjectIdSlow(writeTarget).ToString() : "",
+        }, true);
+
+        public void Save() => Save(Folder);
+
+        // A copy of the draft's file as it is on disk, beside it with the suffix, before a change the user did not ask for
+        // (RebindZones). The first copy is kept: a later one would hold what the change already wrote. Null: no file to copy.
+        public string KeepCopy(string suffix) => KeepCopy(Folder, suffix);
+
+        internal string KeepCopy(string folder, string suffix)
+        {
+            string path = PathFor(folder, scenePath);
+            string copy = path + suffix;
+            if (!File.Exists(path))
+                return null;
+            if (!File.Exists(copy))
+                File.Copy(path, copy);
+            return copy;
+        }
+
+        internal bool TrySaveNew()
+        {
+            _keepOldFile = false; // Any unreadable file belonged to the previous path.
+            return ProbeJsonFile.Write(FilePath, ToFileJson(), overwrite: false);
+        }
+
+        internal void SaveIncoming()
+        {
+            if (probes.Count == 0 && deleted.Count == 0)
+                return;
+            string recovery = FilePath + "." + Guid.NewGuid().ToString("N") + ".incoming.json";
+            ProbeJsonFile.Write(recovery, ToFileJson());
+            UvtLog.Warn($"Light probes: {FilePath} already has a draft. The incoming probes were saved to {recovery}.");
+        }
+
+        public static ProbeDraft Load(string scenePath) => Load(Folder, scenePath);
+
+        // An unsaved scene's draft lives in memory only: the next unsaved scene is another scene with the same empty path.
+        internal void Save(string folder)
+        {
+            if (string.IsNullOrEmpty(scenePath))
+                return;
+            string path = PathFor(folder, scenePath);
+            if (_keepOldFile)
+            {
+                ProbeJsonFile.KeepAside(path);
+                _keepOldFile = false;
+            }
+            ProbeJsonFile.Write(path, ToFileJson());
+        }
+
+        // The scene's saved draft, or an empty one when there is none, the file is damaged (it is set aside, not deleted) or
+        // it could not be read (it is set aside by the first save instead of being overwritten).
+        internal static ProbeDraft Load(string folder, string scenePath)
+        {
+            var draft = Create(scenePath);
+            if (string.IsNullOrEmpty(scenePath))
+                return draft;
+            var read = ProbeJsonFile.Read(PathFor(folder, scenePath), json =>
+            {
+                ProbeJsonFile.RequireArray(json, "probes");
+                ProbeJsonFile.RequireArray(json, "deleted");
+                var saved = JsonUtility.FromJson<SavedDraft>(json);
+                if (saved == null || saved.probes == null || saved.deleted == null || saved.probes.Contains(null))
+                    throw new InvalidDataException("Invalid draft probes.");
+                RestoreLegacyOpeningOwners(saved.probes);
+                draft.probes = saved.probes;
+                draft.deleted = saved.deleted;
+                draft.takenResultId = string.IsNullOrEmpty(saved.takenResultId) ? null : saved.takenResultId;
+                // Older files tracked only the import source, which can differ from the chosen write target.
+                if (!string.IsNullOrEmpty(saved.writeTargetId) && GlobalObjectId.TryParse(saved.writeTargetId, out var id))
+                {
+                    var group = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id) as LightProbeGroup;
+                    if (group != null && group.gameObject.scene.path == scenePath)
+                        draft.writeTarget = group;
+                }
+            });
+            draft._keepOldFile = read == ProbeJsonRead.Unreadable;
+            if (read != ProbeJsonRead.Read)
+            {
+                draft.takenResultId = null;
+                draft.probes = new List<ProbeDraftEntry>();
+                draft.deleted = new List<Vector3>();
+            }
+            draft.scenePath = scenePath;
+            return draft;
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex LegacyOuterFace = new System.Text.RegularExpressions.Regex(
+            @"\A(?<jamb>(?:Glazed (?:window|door)|(?:Window|Opening) to the outside or into a part of the scene that is switched off) "
+            + @"\((?<room>.+)\), \S+×\S+ m: jamb, (?:sill|bottom|lintel)), the outer face\z",
+            System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
+
+        // Earlier drafts recorded the room and the paired jamb in the description only. Use the jamb's original
+        // position when available. Without it, the old outside position identifies the room only within its box margin.
+        private static void RestoreLegacyOpeningOwners(List<ProbeDraftEntry> entries)
+        {
+            var legacy = entries.Where(probe => ProbeCandidateGenerator.IsOutside(probe.purpose) && string.IsNullOrEmpty(probe.sourceRoom)).ToList();
+            if (legacy.Count == 0)
+                return;
+            var jambs = entries.Where(probe => probe.purpose == ProbeCandidatePurpose.WindowLow || probe.purpose == ProbeCandidatePurpose.WindowHigh)
+                .ToLookup(probe => probe.reason);
+            foreach (var probe in legacy)
+            {
+                var match = LegacyOuterFace.Match(probe.reason ?? "");
+                if (!match.Success)
+                    continue;
+                probe.sourceRoom = match.Groups["room"].Value;
+                var outside = probe.origin == ProbeDraftOrigin.Moved ? probe.generatedAt : probe.position;
+                var jamb = jambs[match.Groups["jamb"].Value].Where(p => (p.zone == probe.sourceRoom || p.zone != null && p.zone.EndsWith("/" + probe.sourceRoom, StringComparison.Ordinal)) && (p.generatedAt - outside).sqrMagnitude < NeighbourReach * NeighbourReach)
+                    .OrderBy(p => (p.generatedAt - outside).sqrMagnitude).FirstOrDefault();
+                probe.sourceRoomPoint = jamb != null ? jamb.generatedAt : outside;
+            }
+        }
+
+        private static bool Near(Vector3 a, Vector3 b) => (a - b).sqrMagnitude < SameSpot * SameSpot;
+
+        // For each point (a baked probe's place) the draft's probe within SameSpot of it, the nearest; -1 where none is.
+        public int[] IndicesAt(IReadOnlyList<Vector3> points)
+        {
+            var cells = new Dictionary<Vector3Int, List<int>>();
+            for (int i = 0; i < probes.Count; i++)
+            {
+                var key = Vector3Int.FloorToInt(probes[i].position / SameSpot);
+                if (!cells.TryGetValue(key, out var list))
+                    cells[key] = list = new List<int>();
+                list.Add(i);
+            }
+            var found = new int[points.Count];
+            for (int p = 0; p < points.Count; p++)
+            {
+                found[p] = -1;
+                float best = SameSpot * SameSpot;
+                var key = Vector3Int.FloorToInt(points[p] / SameSpot);
+                for (int x = -1; x <= 1; x++)
+                    for (int y = -1; y <= 1; y++)
+                        for (int z = -1; z <= 1; z++)
+                        {
+                            if (!cells.TryGetValue(key + new Vector3Int(x, y, z), out var list))
+                                continue;
+                            foreach (int i in list)
+                            {
+                                float distance = (probes[i].position - points[p]).sqrMagnitude;
+                                if (distance < best)
+                                {
+                                    best = distance;
+                                    found[p] = i;
+                                }
+                            }
+                        }
+            }
+            return found;
+        }
+    }
+
+    // The probes' editor data on disk: written through a temporary file, a damaged file set aside for a look instead of lost.
+    internal enum ProbeJsonRead
+    {
+        Missing,
+        Read,
+        // Not what was expected: set aside as .corrupt.
+        Damaged,
+        // There, and not readable now (in use, no access): left where it is.
+        Unreadable,
+    }
+
+    internal static class ProbeJsonFile
+    {
+        // JsonUtility leaves a missing or mistyped field at its default without a word: "field": [ has to be there.
+        public static void RequireArray(string json, string field)
+        {
+            string key = "\"" + field + "\"";
+            for (int at = json.IndexOf(key, StringComparison.Ordinal); at >= 0; at = json.IndexOf(key, at + key.Length, StringComparison.Ordinal))
+            {
+                int colon = SkipSpace(json, at + key.Length);
+                if (colon >= json.Length || json[colon] != ':')
+                    continue;
+                int value = SkipSpace(json, colon + 1);
+                if (value < json.Length && json[value] == '[')
+                    return;
+            }
+            throw new InvalidDataException("Missing array: " + field);
+        }
+
+        private static int SkipSpace(string text, int at)
+        {
+            while (at < text.Length && char.IsWhiteSpace(text[at]))
+                at++;
+            return at;
+        }
+
+        public static ProbeJsonRead Read(string path, Action<string> deserialize)
+        {
+            // Read, not asked about first: File.Exists answers false for a file there is no access to.
+            try
+            {
+                deserialize(File.ReadAllText(path));
+                return ProbeJsonRead.Read;
+            }
+            catch (Exception error) when (error is FileNotFoundException || error is DirectoryNotFoundException)
+            {
+                return ProbeJsonRead.Missing;
+            }
+            catch (Exception error) when (error is ArgumentException || error is InvalidDataException || error is FormatException)
+            {
+                // Not moved (held by another program): still in the way, so the first save keeps it.
+                return SetAside(path, error) ? ProbeJsonRead.Damaged : ProbeJsonRead.Unreadable;
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                UvtLog.Error($"Light probes: could not read {path}: {error.Message}");
+                return ProbeJsonRead.Unreadable;
+            }
+        }
+
+        // Moves a file that could not be read out of the way of a write, as .unread. Throws when it still cannot be moved.
+        public static void KeepAside(string path)
+        {
+            string kept = path + ".unread";
+            if (File.Exists(kept))
+                kept += "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.Move(path, kept);
+            }
+            catch (Exception error) when (error is FileNotFoundException || error is DirectoryNotFoundException)
+            {
+                return;
+            }
+            UvtLog.Warn($"Light probes: {path} could not be read earlier and was kept as {kept}.");
+        }
+
+        private static bool SetAside(string path, Exception error)
+        {
+            string corrupt = path + ".corrupt";
+            if (File.Exists(corrupt))
+                corrupt += "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.Move(path, corrupt);
+                UvtLog.Warn($"Light probes: damaged JSON moved to {corrupt}: {error.Message}");
+                return true;
+            }
+            catch (Exception moveError) when (moveError is IOException || moveError is UnauthorizedAccessException)
+            {
+                UvtLog.Error($"Light probes: could not move the damaged JSON {path}: {moveError.Message}");
+                return false;
+            }
+        }
+
+        public static void Write(string path, string json) => Write(path, json, overwrite: true);
+
+        internal static bool Write(string path, string json, bool overwrite)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
+            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temporary, json);
+                if (overwrite && File.Exists(path))
+                    File.Replace(temporary, path, null);
+                else
+                {
+                    try { File.Move(temporary, path); }
+                    catch (IOException) when (!overwrite && File.Exists(path)) { return false; }
+                }
+                return true;
+            }
+            finally
+            {
+                if (File.Exists(temporary))
+                    File.Delete(temporary);
+            }
+        }
+    }
+}

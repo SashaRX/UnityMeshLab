@@ -1,0 +1,1570 @@
+// FbxStructureWrite.cs — the geometry a save adds to or replaces in an FBX beyond
+// per-vertex channels: generated LODs, collision from the sidecar, and meshes whose faces
+// MeshLab changed. It is written into the same FBX document as the channel edits
+// (FbxChannelWrite), through the FBX SDK, without re-exporting the file:
+//
+//   • a generated LOD becomes a node next to the node it was generated from, with that
+//     node's transform and materials, named so Unity groups it with its siblings;
+//   • collision becomes `{key}_COL` (or a `{key}_COL` container of `_COL_Hull{i}` nodes)
+//     next to its source node; one already in the file with the same geometry is left alone;
+//   • a mesh with changed faces gets a new FBX mesh on the same node(s);
+//   • a renderer whose materials changed gets them in its node's slots (an FBX material
+//     named after each Unity material, mapped to it on the importer).
+//
+// A node is removed only when a new one takes its name; nothing is renamed, moved or
+// normalised (that stays the explicit Prefab Builder action). Unity-space geometry goes
+// back into control-point space through the map fitted to the source mesh's tagged import
+// (FbxSpaceFit), so it lands exactly where Unity shows it, whatever the import settings.
+// What cannot be placed that way is refused with the reason, and the file is not written.
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+using FbxMesh = Autodesk.Fbx.FbxMesh;
+using FbxNode = Autodesk.Fbx.FbxNode;
+using FbxScene = Autodesk.Fbx.FbxScene;
+using Object = UnityEngine.Object;
+
+namespace SashaRX.UnityMeshLab
+{
+    /// <summary>What a save adds to or replaces in one FBX beyond per-vertex channels.</summary>
+    internal sealed class FbxStructurePlan : IDisposable
+    {
+        internal sealed class NewLod
+        {
+            public string name, sourceName;
+            public Mesh mesh;
+            /// <summary>The generated renderer's materials where they differ from its source renderer's; null when they do not.</summary>
+            public Material[] materials, replaced;
+        }
+
+        /// <summary>A renderer whose materials differ from the ones its mesh's node gives it.</summary>
+        internal sealed class MaterialEdit
+        {
+            /// <summary>The FBX mesh, and the node the renderer is (its GameObject's name).</summary>
+            public string meshName, nodeName;
+            /// <summary>
+            /// The renderer is no prefab instance of the model: its node is known only by its
+            /// current name, which tells nothing among several nodes of one mesh.
+            /// </summary>
+            public bool nameOnly;
+            /// <summary>The renderer's materials, and the model's it replaces, per submesh.</summary>
+            public Material[] materials, replaced;
+        }
+
+        internal readonly List<NewLod> lods = new List<NewLod>();
+        internal readonly List<(string name, Mesh mesh)> reshaped = new List<(string, Mesh)>();
+        /// <summary>
+        /// FBX meshes whose result has the file's faces on fewer vertices (a Weld): their
+        /// coincident control points are joined in the file, polygons and channels kept.
+        /// </summary>
+        internal readonly List<string> joins = new List<string>();
+        /// <summary>From the sidecar; the meshes are owned by the plan.</summary>
+        internal readonly List<(string key, List<Mesh> meshes, bool convex)> collisions = new List<(string, List<Mesh>, bool)>();
+        internal readonly Dictionary<string, CollisionMeshEntry> collisionSources = new Dictionary<string, CollisionMeshEntry>(StringComparer.Ordinal);
+        internal readonly List<MaterialEdit> materials = new List<MaterialEdit>();
+        /// <summary>
+        /// Collision nodes to put at the model root's placement: each node's path below the
+        /// imported root (CollisionHierarchyAnalyzer.RelativePath) and its mesh in the root's
+        /// space, owned by the plan.
+        /// </summary>
+        internal readonly List<(string path, Mesh mesh)> rootPlacements = new List<(string, Mesh)>();
+        internal readonly List<string> refusals = new List<string>();
+        /// <summary>A mesh written whole carries UV1 work (repack, transfer) of its own.</summary>
+        internal bool wholeMeshUv1Edited;
+
+        public bool IsEmpty => lods.Count == 0 && reshaped.Count == 0 && joins.Count == 0 && collisions.Count == 0 && materials.Count == 0 && refusals.Count == 0
+            && rootPlacements.Count == 0;
+
+        /// <summary>Meshes written whole by the structure step; the channel step leaves them out.</summary>
+        internal ICollection<string> WholeMeshNames() => new HashSet<string>(lods.Select(l => l.name).Concat(reshaped.Select(r => r.name)), StringComparer.Ordinal);
+
+        public void Dispose()
+        {
+            foreach (var (_, meshes, _) in collisions)
+                foreach (var mesh in meshes)
+                    if (mesh != null) Object.DestroyImmediate(mesh);
+            collisions.Clear();
+            foreach (var (_, mesh) in rootPlacements)
+                if (mesh != null) Object.DestroyImmediate(mesh);
+            rootPlacements.Clear();
+        }
+    }
+
+    internal static class FbxStructureWrite
+    {
+        internal static FbxStructurePlan CollisionPlan(Uv2DataAsset data)
+        {
+            var plan = new FbxStructurePlan();
+            plan.collisions.AddRange(SidecarStore.CollisionMeshes(data.collisionEntries));
+            foreach (var entry in data.collisionEntries)
+                if (entry != null && !string.IsNullOrEmpty(entry.meshGroupKey))
+                    plan.collisionSources[entry.meshGroupKey] = entry;
+            return plan;
+        }
+
+        // ── Plan (Unity side, before anything is imported) ──
+
+        /// <summary>
+        /// The structure changes of one FBX group: entries whose mesh the file does not have
+        /// (generated LODs, paired with the source-LOD mesh they were generated from), FBX
+        /// meshes whose faces or points changed, renderers whose materials changed, and the
+        /// sidecar's collision. Changed normals and tangents are channel work (FbxChannelWrite).
+        /// </summary>
+        internal static FbxStructurePlan Plan(string fbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, int sourceLodIndex)
+        {
+            var plan = new FbxStructurePlan();
+            bool InFile(MeshEntry e) => e.fbxMesh != null
+                && string.Equals(AssetDatabase.GetAssetPath(e.fbxMesh), fbxPath, StringComparison.OrdinalIgnoreCase);
+            var sources = group.Where(p => InFile(p.entry) && p.entry.lodIndex == sourceLodIndex).Select(p => p.entry.fbxMesh.name).ToList();
+            string file = System.IO.Path.GetFileName(fbxPath);
+            foreach (var (entry, result) in group)
+            {
+                bool uv1Work = entry.repackedMesh != null || entry.transferredMesh != null;
+                if (InFile(entry))
+                {
+                    PlanFileMesh(plan, entry, result, uv1Work);
+                    continue;
+                }
+                plan.wholeMeshUv1Edited |= uv1Work;
+                string name = FbxExport.ResolveExportMeshName(entry, result);
+                // Generated LODs are named after their source: base (pipeline suffixes and LOD stripped) + _LOD{n}.
+                string stem = MeshNaming.StripPipelineSuffixes(name);
+                var from = sources.Where(n => MeshNaming.StripPipelineSuffixes(n) == stem).Distinct().ToList();
+                // Two branches generating one name would write one node: the file keeps names unique per LOD.
+                if (plan.lods.Any(l => l.name == name))
+                    plan.refusals.Add($"'{name}' is generated more than once (by same-named meshes in different branches); the file can take one node of that name");
+                else if (from.Count == 1)
+                {
+                    var lod = new FbxStructurePlan.NewLod { name = name, sourceName = from[0], mesh = result };
+                    // The node starts with its source node's materials; a generated renderer
+                    // given others since takes them into its own slots.
+                    var source = group.Select(p => p.entry).FirstOrDefault(e => InFile(e) && e.lodIndex == sourceLodIndex && e.fbxMesh.name == from[0]);
+                    CaptureGeneratedLodMaterials(lod, entry, source, fbxPath);
+                    plan.lods.Add(lod);
+                }
+                else plan.refusals.Add($"'{name}' cannot be paired with the LOD{sourceLodIndex} mesh of '{System.IO.Path.GetFileName(fbxPath)}' it was generated from");
+            }
+            plan.collisions.AddRange(SidecarStore.CollisionMeshes(fbxPath));
+            foreach (var source in SidecarStore.CollisionSources(fbxPath))
+                plan.collisionSources[source.Key] = source.Value;
+            // Existing collision nodes outside the requested edits stay in the document,
+            // including their surface channels. Only an explicit collision replacement
+            // or rebuild strips those channels; their presence must not block a UV save.
+            return plan;
+        }
+
+        static void CaptureGeneratedLodMaterials(FbxStructurePlan.NewLod lod, MeshEntry entry, MeshEntry source, string fbxPath)
+        {
+            if (entry.renderer == null || source?.renderer == null || !ImportsMaterials(fbxPath)) return;
+            var sourceMaterials = UvToolHub.OriginalPreviewMaterials(source.renderer, forAssetWrite: true);
+            var materials = WithoutStrayPreviews(UvToolHub.OriginalPreviewMaterials(entry.renderer, forAssetWrite: true),
+                sourceMaterials, entry.renderer.name);
+            if (materials.SequenceEqual(sourceMaterials)) return;
+            lod.materials = (Material[])materials.Clone();
+            lod.replaced = (Material[])sourceMaterials.Clone();
+        }
+
+        // Instances of one FBX mesh share it: the same new geometry twice is one replacement,
+        // different geometry cannot both be written.
+        static void AddReshaped(FbxStructurePlan plan, string name, Mesh mesh)
+        {
+            int at = plan.reshaped.FindIndex(r => r.name == name);
+            if (at < 0) { plan.reshaped.Add((name, mesh)); return; }
+            if (!SameMeshData(plan.reshaped[at].mesh, mesh))
+                plan.refusals.Add($"'{name}' is instanced and its instances were edited differently; they share one FBX mesh");
+        }
+
+        // Everything a whole-mesh write takes from the mesh: positions, faces, normals,
+        // tangents, colours and every UV channel.
+        static bool SameMeshData(Mesh a, Mesh b)
+        {
+            if (a == b) return true;
+            if (a.subMeshCount != b.subMeshCount || !a.vertices.SequenceEqual(b.vertices) || !a.normals.SequenceEqual(b.normals)
+                || !a.tangents.SequenceEqual(b.tangents) || !a.colors.SequenceEqual(b.colors)) return false;
+            for (int s = 0; s < a.subMeshCount; s++)
+                if (a.GetTopology(s) != b.GetTopology(s) || !a.GetIndices(s).SequenceEqual(b.GetIndices(s))) return false;
+            var uvA = new List<Vector4>();
+            var uvB = new List<Vector4>();
+            for (int ch = 0; ch < 8; ch++)
+            {
+                a.GetUVs(ch, uvA);
+                b.GetUVs(ch, uvB);
+                if (!uvA.SequenceEqual(uvB)) return false;
+            }
+            return true;
+        }
+
+        // The renderer's materials against the ones its mesh's node gives it in the model: the
+        // prefab source renderer's, or, for a renderer that is no prefab instance (unpacked,
+        // assembled by hand, standalone), the model's renderers that show the same mesh. With
+        // material import off the model has no assignments of its own, so there is nothing to write.
+        internal static FbxStructurePlan.MaterialEdit MaterialChange(MeshEntry entry)
+        {
+            if (entry?.renderer == null || entry.fbxMesh == null) return null;
+            string path = AssetDatabase.GetAssetPath(entry.fbxMesh);
+            if (!ImportsMaterials(path)) return null;
+            // A save can run without a hub callback, or while a preview is
+            // active. Read its captured authored slots without touching the scene.
+            var materials = UvToolHub.OriginalPreviewMaterials(entry.renderer, forAssetWrite: true);
+            Material[] model;
+            var source = PrefabUtility.GetCorrespondingObjectFromSource(entry.renderer);
+            if (source != null) model = source.sharedMaterials;
+            else
+            {
+                var root = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                if (root == null) return null;
+                var counterparts = root.GetComponentsInChildren<Renderer>(true).Where(r => RendererMesh(r) == entry.fbxMesh).ToList();
+                // The node of the renderer's name is its counterpart; only without one is a
+                // match with any instance of the mesh taken as no change.
+                var named = counterparts.FirstOrDefault(r => r.name == entry.renderer.name);
+                if (named != null) model = named.sharedMaterials;
+                else if (counterparts.Count == 0 || counterparts.Any(r => materials.SequenceEqual(r.sharedMaterials))) return null;
+                else model = counterparts[0].sharedMaterials;
+            }
+            materials = WithoutStrayPreviews(materials, model, entry.renderer.name);
+            if (materials.SequenceEqual(model)) return null;
+            return new FbxStructurePlan.MaterialEdit
+                // A prefab instance's child may be renamed, at any level of nested prefabs: its
+                // model node is its original source's name.
+                { meshName = entry.fbxMesh.name, nodeName = source != null ? PrefabUtility.GetCorrespondingObjectFromOriginalSource(entry.renderer).name : entry.renderer.name,
+                  nameOnly = source == null, materials = (Material[])materials.Clone(), replaced = (Material[])model.Clone() };
+        }
+
+        /// <summary>
+        /// The slots still holding a Mesh Lab preview material that no active preview accounts for
+        /// (copied onto another renderer or brought back by Undo) keep the model's material: a
+        /// preview is never an authored assignment, and the FBX cannot map it to an asset.
+        /// </summary>
+        internal static Material[] WithoutStrayPreviews(Material[] materials, Material[] model, string what)
+        {
+            Material[] kept = null;
+            for (int s = 0; s < materials.Length; s++)
+            {
+                var material = materials[s];
+                if (material == null || material.shader == null || !CheckerTexturePreview.IsPreviewShader(material.shader.name)) continue;
+                kept ??= (Material[])materials.Clone();
+                kept[s] = s < model.Length ? model[s] : null;
+                UvtLog.Warn($"[FBX Export] '{what}': submesh {s} still shows the preview material '{material.name}' without its preview; " +
+                    $"the save keeps the model's '{(kept[s] != null ? kept[s].name : "None")}'. Reassign the renderer's material to clear it from the scene.");
+            }
+            return kept ?? materials;
+        }
+
+        /// <summary>
+        /// The plan changes a slot to a material the source FBX does not itself import, which
+        /// reaches Unity only through the written file's importer remap.
+        /// </summary>
+        internal static bool NeedsImporterRemap(FbxStructurePlan plan, string sourceFbxPath)
+        {
+            bool Foreign(Material[] materials, Material[] replaced)
+            {
+                if (materials == null) return false;
+                for (int s = 0; s < materials.Length; s++)
+                {
+                    if (materials[s] == (replaced != null && s < replaced.Length ? replaced[s] : null)) continue;
+                    if (materials[s] == null || !string.Equals(AssetDatabase.GetAssetPath(materials[s]), sourceFbxPath, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                return false;
+            }
+            return plan.materials.Any(e => Foreign(e.materials, e.replaced)) || plan.lods.Any(l => Foreign(l.materials, l.replaced));
+        }
+
+        static bool ImportsMaterials(string fbxPath)
+            => AssetImporter.GetAtPath(fbxPath) is ModelImporter importer && importer.materialImportMode != ModelImporterMaterialImportMode.None;
+
+        static Mesh RendererMesh(Renderer renderer)
+            => renderer is SkinnedMeshRenderer skinned ? skinned.sharedMesh
+             : renderer.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+
+        // Per file and write time: the names of its deformed meshes and of their nodes.
+        static readonly Dictionary<string, (DateTime stamp, HashSet<string> names)> deformedNames
+            = new Dictionary<string, (DateTime, HashSet<string>)>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Whether the FBX that <paramref name="mesh"/> was imported from skins it or gives it
+        /// blend shapes (a mesh or node of its name has a deformer), which the save refuses to
+        /// give new faces. The import can leave them out (Import BlendShapes off), so the file
+        /// is asked. False for a mesh not imported from an FBX, or a file the SDK cannot read.
+        /// </summary>
+        internal static bool FileDeforms(Mesh mesh)
+        {
+            string path = mesh ? AssetDatabase.GetAssetPath(mesh) : null;
+            if (string.IsNullOrEmpty(path) || !path.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) return false;
+            string full = PhysicalPath(path);
+            var stamp = System.IO.File.GetLastWriteTimeUtc(full);
+            if (!deformedNames.TryGetValue(full, out var cached) || cached.stamp != stamp)
+            {
+                var names = new HashSet<string>(StringComparer.Ordinal);
+                try
+                {
+                    using var document = FbxSourceDocument.Load(full);
+                    foreach (var fileMesh in document.Meshes)
+                    {
+                        if (!FbxStructureEdit.HasDeformers(fileMesh)) continue;
+                        names.Add(fileMesh.GetName());
+                        for (int i = 0; i < fileMesh.GetNodeCount(); i++)
+                            if (fileMesh.GetNode(i) is FbxNode node) names.Add(node.GetName());
+                    }
+                }
+                catch (Exception error) when (error is InvalidOperationException || error is System.IO.IOException) { return false; }
+                deformedNames[full] = cached = (stamp, names);
+            }
+            return cached.names.Contains(mesh.name);
+        }
+
+        // Faces differ from the import: per submesh, the same faces (as position loops, any
+        // starting corner, same winding) in any order and any vertex numbering. Vertex dedup,
+        // UV welds and symmetry splits keep that and are channel work, not geometry; a
+        // re-triangulated quad, a flipped or moved face, or a submesh change is geometry.
+        internal static bool GeometryDiffers(Mesh imported, Mesh result)
+        {
+            if (result == null || result == imported) return false;
+            Mesh source = null, target = null;
+            bool ownsSource = false, ownsTarget = false;
+            try {
+                // Transfer seam recovery may change faces even when the source FBX
+                // has Read/Write disabled. Compare its Editor snapshot rather than
+                // treating inaccessible runtime buffers as unchanged geometry.
+                source = MeshAccess.Readable(imported, out ownsSource);
+                target = MeshAccess.Readable(result, out ownsTarget);
+                return ReadableGeometryDiffers(source, target);
+            }
+            finally {
+                if (ownsTarget) UnityEngine.Object.DestroyImmediate(target);
+                if (ownsSource) UnityEngine.Object.DestroyImmediate(source);
+            }
+        }
+
+        // A mesh the file has: written whole when its faces changed, its points joined when a
+        // Weld left the faces on fewer vertices, and its renderer's material changes.
+        static void PlanFileMesh(FbxStructurePlan plan, MeshEntry entry, Mesh result, bool uv1Work)
+        {
+            string name = entry.fbxMesh.name;
+            if (GeometryDiffers(entry.fbxMesh, result))
+            {
+                AddReshaped(plan, name, result);
+                plan.wholeMeshUv1Edited |= uv1Work;
+            }
+            else if (FewerVertices(entry.fbxMesh, result) && !plan.joins.Contains(name))
+                plan.joins.Add(name);
+            var edit = MaterialChange(entry);
+            if (edit != null) plan.materials.Add(edit);
+        }
+
+        /// <summary>
+        /// The file's faces on fewer vertices: a Weld joined vertices the import keeps apart,
+        /// which it does (welding off) only for separate points of the file at one position.
+        /// Channels are written corner by corner and cannot join points, so the save joins
+        /// those points in the file (<see cref="FbxSourceDocument.JoinWeldedPoints"/>).
+        /// </summary>
+        internal static bool JoinsFileVertices(Mesh imported, Mesh result)
+            => FewerVertices(imported, result) && !GeometryDiffers(imported, result);
+
+        static bool FewerVertices(Mesh imported, Mesh result)
+            => imported != null && result != null && result != imported && result.vertexCount < imported.vertexCount;
+
+        // A positive FBX point count can still be a partial join, and a save that joins none can
+        // hold the Weld. The import decides, corner by corner of each face, whatever order the
+        // importer gives faces and vertices: each corner has the result's UVs and colours, and
+        // no vertex of the result is held by vertices of the import alike in every channel
+        // (separate points of the file). The import derives normals and tangents itself and
+        // shares or splits vertices by them, which changes nothing a save writes.
+        internal static bool ImportKeepsWeld(Mesh imported, Mesh result) => ImportKeepsWeld(imported, result, out _);
+
+        /// <summary>As above; <paramref name="why"/> says what in the import does not match.</summary>
+        internal static bool ImportKeepsWeld(Mesh imported, Mesh result, out string why)
+        {
+            why = WeldMismatch(imported, result);
+            return why == null;
+        }
+
+        static string WeldMismatch(Mesh imported, Mesh result)
+        {
+            if (imported == null || result == null) return "the file's mesh was not found after the import";
+            if (imported.subMeshCount != result.subMeshCount)
+                return $"the import has {imported.subMeshCount} submesh(es), the result {result.subMeshCount}";
+            Mesh copy = null;
+            try
+            {
+                if (!imported.isReadable) copy = MeshAccess.ReadableCopy(imported);
+                var file = copy != null ? copy : imported;
+                int[][] Triangles(Mesh mesh) => Enumerable.Range(0, mesh.subMeshCount).Select(mesh.GetTriangles).ToArray();
+                for (int sub = 0; sub < result.subMeshCount; ++sub)
+                    if (!Polygonal(result.GetTopology(sub)) || !Polygonal(file.GetTopology(sub))) return $"submesh {sub} is not made of faces";
+                var wanted = new CornerChannels(result);
+                var found = new CornerChannels(file);
+                var pairing = new WeldPairing { cornerDifference = (r, i) => wanted.WrittenDifference(r, found, i), samePoint = found.Alike };
+                return pairing.Mismatch(result.vertices, Triangles(result), file.vertices, Triangles(file));
+            }
+            catch (Exception ex)
+            {
+                return $"the import could not be read ({ex.Message})";
+            }
+            finally { if (copy != null) Object.DestroyImmediate(copy); }
+        }
+
+        // Unity's import merges UV values closer than about 1e-3 on one point (see
+        // FbxSourceDocument.PreserveSmallUvSeams), so a result that came from an import holds
+        // one of them where the file, on points of their own, holds each: twice that is one value.
+        const float CornerValueTolerance = 2e-3f;
+
+        // A mesh's vertex channels: those a save writes (UVs, colours) and those the import derives.
+        sealed class CornerChannels
+        {
+            readonly List<(string name, Vector4[] values)> written = new List<(string, Vector4[])>();
+            readonly List<Vector4[]> derived = new List<Vector4[]>();
+
+            internal CornerChannels(Mesh mesh)
+            {
+                int count = mesh.vertexCount;
+                var colors = mesh.colors;
+                if (colors.Length == count) written.Add(("colour", Array.ConvertAll(colors, c => (Vector4)c)));
+                for (int channel = 0; channel < 8; ++channel)
+                {
+                    var uvs = new List<Vector4>();
+                    mesh.GetUVs(channel, uvs);
+                    if (uvs.Count == count) written.Add(("UV" + channel, uvs.ToArray()));
+                }
+                var normals = mesh.normals;
+                if (normals.Length == count) derived.Add(Array.ConvertAll(normals, n => (Vector4)n));
+                var tangents = mesh.tangents;
+                if (tangents.Length == count) derived.Add(tangents);
+            }
+
+            // The first written channel of this mesh's vertex the other mesh's vertex does not have, or null.
+            internal string WrittenDifference(int vertex, CornerChannels other, int otherVertex)
+            {
+                foreach (var (name, values) in written)
+                {
+                    var theirs = other.written.FirstOrDefault(c => c.name == name).values;
+                    if (theirs == null) return $"the import has no {name}";
+                    if (!Close(values[vertex], theirs[otherVertex])) return $"{name} is {theirs[otherVertex]:F6} for {values[vertex]:F6}";
+                }
+                return null;
+            }
+
+            // Two vertices with the same values in every channel, the derived ones included.
+            // Exactly the same: nearby values on separate points are a seam the file keeps.
+            internal bool Alike(int a, int b)
+                => written.All(c => c.values[a].Equals(c.values[b])) && derived.All(values => values[a].Equals(values[b]));
+
+            static bool Close(Vector4 a, Vector4 b)
+                => Mathf.Abs(a.x - b.x) <= CornerValueTolerance && Mathf.Abs(a.y - b.y) <= CornerValueTolerance
+                && Mathf.Abs(a.z - b.z) <= CornerValueTolerance && Mathf.Abs(a.w - b.w) <= CornerValueTolerance;
+        }
+
+        /// <summary>
+        /// Whether the found faces are the wanted ones corner by corner: the same triangles by
+        /// position, each found corner accepted by its wanted vertex
+        /// (<paramref name="cornerDifference"/> null), and no wanted vertex held by two found
+        /// vertices that are one point twice (<paramref name="samePoint"/>; without it any two
+        /// are). Positions are one within the Weld's reach, as a join keeps one of the points it
+        /// joins; a triangle without area has no corner values to compare, and its
+        /// corners at one place are two points of one polygon, which stay apart in any file.
+        /// Coincident faces are paired by the corners that accept each other.
+        /// </summary>
+        internal static bool SameWeldConnectivity(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found,
+            Func<int, int, string> cornerDifference = null, Func<int, int, bool> samePoint = null)
+            => new WeldPairing { cornerDifference = cornerDifference, samePoint = samePoint }.Mismatch(expected, wanted, actual, found) == null;
+
+        // The found vertices that hold each wanted vertex's corners.
+        sealed class WeldPairing
+        {
+            internal Func<int, int, string> cornerDifference;
+            internal Func<int, int, bool> samePoint;
+            readonly Dictionary<int, List<int>> holders = new Dictionary<int, List<int>>();
+            // Found vertices at one place in one triangle: two points of one polygon, which no file joins.
+            readonly HashSet<(int, int)> onePolygon = new HashSet<(int, int)>();
+
+            // What keeps the found faces from being the wanted ones, or null.
+            internal string Mismatch(Vector3[] expected, int[][] wanted, Vector3[] actual, int[][] found)
+            {
+                if (wanted.Length != found.Length) return $"{found.Length} submesh(es) for {wanted.Length}";
+                var places = new PositionIds();
+                int[] expectedPlace = Array.ConvertAll(expected, places.Of);
+                int[] actualPlace = Array.ConvertAll(actual, places.Of);
+                for (int sub = 0; sub < wanted.Length; ++sub)
+                {
+                    string why = TakeFaces(expectedPlace, wanted[sub], actualPlace, found[sub]);
+                    if (why != null) return $"submesh {sub}: {why}";
+                }
+                return SeparatePoints();
+            }
+
+            // Pairs one submesh's found corners with its wanted ones, corner by corner of a face.
+            string TakeFaces(int[] expected, int[] source, int[] actual, int[] target)
+            {
+                if (source.Length != target.Length) return $"the import has {target.Length / 3} triangle(s), the result {source.Length / 3}";
+                var corners = new Dictionary<(int, int, int), List<int>>();
+                for (int i = 0; i < source.Length; ++i)
+                {
+                    var key = Corner(expected, source, i);
+                    if (!corners.TryGetValue(key, out var held))
+                    {
+                        held = new List<int>();
+                        corners.Add(key, held);
+                    }
+                    held.Add(source[i]);
+                }
+                for (int i = 0; i < target.Length; ++i)
+                {
+                    var key = Corner(actual, target, i);
+                    if (!corners.TryGetValue(key, out var open) || open.Count == 0)
+                        return $"triangle {i / 3} of the import is not a triangle of the result";
+                    bool hasArea = key.Item1 != key.Item2 && key.Item2 != key.Item3 && key.Item3 != key.Item1;
+                    int following = target[i - i % 3 + (i + 1) % 3];
+                    if (key.Item1 == key.Item2 && following != target[i])
+                    {
+                        onePolygon.Add((target[i], following));
+                        onePolygon.Add((following, target[i]));
+                    }
+                    string why = Take(open, target[i], hasArea);
+                    if (why != null) return $"triangle {i / 3} of the import, vertex {target[i]}: {why}";
+                }
+                return null;
+            }
+
+            static (int, int, int) Corner(int[] places, int[] indices, int i)
+            {
+                int start = i - i % 3;
+                return (places[indices[i]], places[indices[start + (i + 1) % 3]], places[indices[start + (i + 2) % 3]]);
+            }
+
+            // Takes, of the wanted vertices still open at a corner, the first that accepts the found vertex.
+            string Take(List<int> open, int actual, bool compare)
+            {
+                int at = cornerDifference == null || !compare ? 0 : open.FindIndex(e => cornerDifference(e, actual) == null);
+                if (at < 0) return cornerDifference(open[0], actual);
+                int expected = open[at];
+                open.RemoveAt(at);
+                if (!holders.TryGetValue(expected, out var held))
+                {
+                    held = new List<int>();
+                    holders.Add(expected, held);
+                }
+                if (!held.Contains(actual)) held.Add(actual);
+                return null;
+            }
+
+            // A wanted vertex held by two found vertices that are one point twice: the points are
+            // apart. Not so where one of them stands in a triangle with another holder of that
+            // vertex: a polygon cannot hold one point twice, so the file keeps that point its own.
+            string SeparatePoints()
+            {
+                foreach (var held in holders.Values)
+                {
+                    var free = held.Where(v => !held.Any(other => onePolygon.Contains((v, other)))).ToList();
+                    for (int a = 0; a < free.Count; ++a)
+                        for (int b = a + 1; b < free.Count; ++b)
+                            if (samePoint == null || samePoint(free[a], free[b]))
+                                return $"vertices {free[a]} and {free[b]} of the import are one vertex of the result and alike in every channel: the file keeps their points apart";
+                }
+                return null;
+            }
+        }
+
+        // One id for the positions within the Weld's reach of each other (the first seen stands for its place).
+        sealed class PositionIds
+        {
+            const float Reach = 1e-5f;
+            const float Cell = 1e-3f;
+            readonly Dictionary<(long, long, long), List<(Vector3 position, int id)>> cells = new Dictionary<(long, long, long), List<(Vector3, int)>>();
+            int count;
+
+            internal int Of(Vector3 p)
+            {
+                long x = (long)Mathf.Floor(p.x / Cell), y = (long)Mathf.Floor(p.y / Cell), z = (long)Mathf.Floor(p.z / Cell);
+                for (long dx = -1; dx <= 1; ++dx)
+                    for (long dy = -1; dy <= 1; ++dy)
+                        for (long dz = -1; dz <= 1; ++dz)
+                            if (cells.TryGetValue((x + dx, y + dy, z + dz), out var near) && Find(near, p, out int id)) return id;
+                if (!cells.TryGetValue((x, y, z), out var own))
+                {
+                    own = new List<(Vector3, int)>();
+                    cells.Add((x, y, z), own);
+                }
+                own.Add((p, count));
+                return count++;
+            }
+
+            static bool Find(List<(Vector3 position, int id)> near, Vector3 p, out int id)
+            {
+                foreach (var (position, held) in near)
+                {
+                    if (Mathf.Abs(position.x - p.x) > Reach || Mathf.Abs(position.y - p.y) > Reach || Mathf.Abs(position.z - p.z) > Reach) continue;
+                    id = held;
+                    return true;
+                }
+                id = -1;
+                return false;
+            }
+        }
+
+        static bool ReadableGeometryDiffers(Mesh imported, Mesh result)
+        {
+            if (imported.subMeshCount != result.subMeshCount) return true;
+            // A Weld's join keeps one of the points it joins, so the file's vertex may stand
+            // within the Weld's reach of the result's: that is the same place, not a moved face.
+            var places = new PositionIds();
+            int[] importedPlaces = Array.ConvertAll(imported.vertices, places.Of);
+            int[] resultPlaces = Array.ConvertAll(result.vertices, places.Of);
+            for (int s = 0; s < imported.subMeshCount; s++)
+            {
+                var topology = imported.GetTopology(s);
+                if (topology == result.GetTopology(s))
+                {
+                    int size = topology == MeshTopology.Quads ? 4 : 3;
+                    if (!SameFaces(importedPlaces, imported.GetIndices(s), resultPlaces, result.GetIndices(s), size)) return true;
+                }
+                // A Keep Quads import whose result stores each quad as Unity's two triangles has the
+                // same faces; channels are written onto the quad polygons corner by corner.
+                else if (!Polygonal(topology) || !Polygonal(result.GetTopology(s))
+                    || !SameFaces(importedPlaces, imported.GetTriangles(s), resultPlaces, result.GetTriangles(s), 3)) return true;
+            }
+            return false;
+        }
+
+        static bool Polygonal(MeshTopology topology) => topology == MeshTopology.Triangles || topology == MeshTopology.Quads;
+
+        static bool SameFaces(int[] aPlaces, int[] aIndices, int[] bPlaces, int[] bIndices, int size)
+        {
+            if (aIndices.Length != bIndices.Length) return false;
+            var counts = new Dictionary<(int, int, int, int), int>();
+            for (int f = 0; f + size <= aIndices.Length; f += size)
+            {
+                var key = FaceLoop(aPlaces, aIndices, f, size);
+                counts.TryGetValue(key, out int n);
+                counts[key] = n + 1;
+            }
+            for (int f = 0; f + size <= bIndices.Length; f += size)
+            {
+                var key = FaceLoop(bPlaces, bIndices, f, size);
+                if (!counts.TryGetValue(key, out int n) || n == 0) return false;
+                counts[key] = n - 1;
+            }
+            return true;
+        }
+
+        // The face's places in winding order, started at the rotation that is smallest.
+        static (int, int, int, int) FaceLoop(int[] places, int[] indices, int start, int size)
+        {
+            int best = 0;
+            for (int r = 1; r < size; r++)
+                if (CompareRotations(places, indices, start, size, r, best) < 0) best = r;
+            int At(int k) => k < size ? places[indices[start + (best + k) % size]] : -1;
+            return (At(0), At(1), At(2), At(3));
+        }
+
+        static int CompareRotations(int[] places, int[] indices, int start, int size, int r1, int r2)
+        {
+            for (int k = 0; k < size; k++)
+            {
+                int c = places[indices[start + (r1 + k) % size]].CompareTo(places[indices[start + (r2 + k) % size]]);
+                if (c != 0) return c;
+            }
+            return 0;
+        }
+
+        // ── Apply (FBX document, after the channel edits) ──
+
+        /// <summary>What a mesh written whole carries besides positions, faces and normals.</summary>
+        internal sealed class Options
+        {
+            public bool swapUv, preserveHierarchy, writeTangents;
+            /// <summary>UV sets every mesh gets, warned about when missing (the baked UV1).</summary>
+            public int requiredUvSets;
+            /// <summary>UV sets the save may write: a mesh carries them from MeshLab's work when the file lacks them.</summary>
+            public int editableUvSets;
+            /// <summary>The save writes vertex colours: a mesh carries them even when its source had none.</summary>
+            public bool writeColors;
+            /// <summary>
+            /// 'Generate Lightmap UVs' stays on: the import replaces UV1 whatever the file holds, so
+            /// a source's set there is still written (its set count is kept) but is no UV1 write.
+            /// </summary>
+            public bool uv1Regenerated;
+            /// <summary>Set by <see cref="Apply"/>: some mesh got the UV set Unity imports as UV1.</summary>
+            public bool uv1Written;
+            /// <summary>Filled by <see cref="Apply"/>: the FBX meshes it wrote whole (generated LODs, replaced geometry).</summary>
+            public readonly List<FbxMesh> wholeMeshes = new List<FbxMesh>();
+            /// <summary>Filled by <see cref="Apply"/>: what the save loses of the file, to warn of once it is written (quads and n-gons that become triangles).</summary>
+            public readonly List<string> warnings = new List<string>();
+            /// <summary>The FBX file being written; new materials' texture paths are made relative to it.</summary>
+            public string fbxPath;
+            /// <summary>The FBX the document was loaded from; its own materials are reused as they are.</summary>
+            public string sourceFbxPath;
+            /// <summary>The importer's material remaps already in place, by FBX material name.</summary>
+            public Dictionary<string, Material> existingRemaps = new Dictionary<string, Material>(StringComparer.Ordinal);
+            /// <summary>Filled by <see cref="Apply"/>: FBX material name → the Unity material the importer must map it to.</summary>
+            public readonly Dictionary<string, Material> materialRemaps = new Dictionary<string, Material>(StringComparer.Ordinal);
+            /// <summary>Set by <see cref="Apply"/>: a mesh's UV set names as the file stores them.</summary>
+            internal Func<string, List<string>> uvSetNamesOf;
+            /// <summary>Set by <see cref="Apply"/>: the names of the materials the file had before the save.</summary>
+            internal HashSet<string> sceneMaterials = new HashSet<string>(StringComparer.Ordinal);
+
+            // The FBX material name for a Unity material: its own name made FBX-safe (ASCII
+            // letters, digits and underscores, as the pipeline's naming rules require), unless
+            // that name already maps (in this save or in the importer) to another material, or
+            // names a material of the file that is not mapped to this one (its other nodes
+            // would follow the remap).
+            internal string MaterialName(Material material)
+            {
+                string stem = MeshHygieneUtility.SanitizeName(material.name);
+                string name = stem;
+                int n = 0;
+                while (MapsElsewhere(name, material))
+                    name = $"{stem}_{++n}";
+                materialRemaps[name] = material;
+                return name;
+            }
+
+            bool MapsElsewhere(string name, Material material)
+            {
+                if (materialRemaps.TryGetValue(name, out var mapped)) return mapped != material;
+                bool remapped = existingRemaps.TryGetValue(name, out var existing) && existing != null;
+                if (remapped) return existing != material;
+                return sceneMaterials.Contains(name);
+            }
+        }
+
+        // A source mesh as the document and its tagged import know it.
+        sealed class Reference
+        {
+            public string name;
+            public FbxMesh mesh;
+            public FbxNode node;
+            public FbxSpaceFit fit;
+            public bool reverse;
+            public bool instanceResolved;
+            /// <summary>Node material index per Unity submesh; null when the node has no materials.</summary>
+            public int[] submeshMaterials;
+            public int uvSets;
+            /// <summary>The file's names of those sets; null when they could not be read.</summary>
+            public List<string> uvNames;
+            public bool colors;
+        }
+
+        /// <summary>
+        /// Writes <paramref name="plan"/> into <paramref name="document"/>; returns the number of
+        /// nodes added or meshes replaced, with one line per change in <paramref name="log"/>.
+        /// Throws <see cref="FbxStructureRefusalException"/> for what cannot be placed.
+        /// </summary>
+        internal static int Apply(FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged,
+            FbxStructurePlan plan, Options options, List<string> log)
+        {
+            bool preserveHierarchy = options.preserveHierarchy;
+            if (plan.refusals.Count > 0) throw new FbxStructureRefusalException(plan.refusals[0]);
+            var scene = document.Scene;
+            options.uvSetNamesOf = document.UvSetNames;
+            options.sceneMaterials = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < scene.GetMaterialCount(); i++)
+            {
+                var material = scene.GetMaterial(i);
+                if (material != null) options.sceneMaterials.Add(material.GetName());
+            }
+            var references = new Dictionary<string, Reference>(StringComparer.Ordinal);
+            Reference Ref(string name)
+            {
+                if (!references.TryGetValue(name, out var r)) references[name] = r = Resolve(document, tagged, name);
+                return r;
+            }
+            var collisionReferences = new Dictionary<string, Reference>(StringComparer.Ordinal);
+            Reference CollisionRef(string key)
+            {
+                if (collisionReferences.TryGetValue(key, out var existing)) return existing;
+                plan.collisionSources.TryGetValue(key, out var metadata);
+                string sourceName = string.IsNullOrEmpty(metadata?.sourceMeshName) ? key : metadata.sourceMeshName;
+                string path = string.IsNullOrEmpty(metadata?.sourceMeshName) ? null :
+                    !string.IsNullOrEmpty(metadata.sourceDocumentHierarchyPath) ? metadata.sourceDocumentHierarchyPath : metadata.sourceHierarchyPath;
+                var resolved = Resolve(document, tagged, CollisionSource(tagged, sourceName), path);
+                collisionReferences[key] = resolved;
+                return resolved;
+            }
+
+            // Every source is resolved and checked before the document changes: a mesh being
+            // replaced may also be the source of a LOD or a collider.
+            foreach (var lod in plan.lods)
+            {
+                RequireLodSibling(scene, Ref(lod.sourceName), lod.name, preserveHierarchy);
+                RequirePlaceable(Ref(lod.sourceName), lod.mesh, lod.name);
+            }
+            // Identical geometry does not make a persisted source path valid: a
+            // renamed or moved renderer must be regenerated before a document save.
+            foreach (var collision in plan.collisions)
+                if (plan.collisionSources.TryGetValue(collision.key, out var metadata) &&
+                    !string.IsNullOrEmpty(metadata?.sourceMeshName) && !string.IsNullOrEmpty(metadata.sourceHierarchyPath))
+                    CollisionRef(collision.key);
+            var collisions = plan.collisions.Where(c => !CollisionUnchanged(c, tagged)).ToList();
+            foreach (var (key, meshes, _) in collisions)
+            {
+                var source = CollisionRef(key);
+                RequireSiblingRoom(scene, source, preserveHierarchy);
+                foreach (var mesh in meshes) RequirePlaceable(source, mesh, key + "_COL");
+                // The `{key}_COL` subtree the write replaces must be this tool's, as for a superseded one.
+                foreach (var old in FbxStructureEdit.ChildrenNamed(source.node.GetParent(), key + "_COL"))
+                    RequireOwnedCollisionSubtree(old, key);
+            }
+            foreach (var (name, mesh) in plan.reshaped) RequirePlaceable(Ref(name), mesh, name);
+            var placements = plan.rootPlacements.Select(p => (target: RootPlacementTarget(document, tagged, p.path, preserveHierarchy), p.mesh)).ToList();
+            foreach (var (target, mesh) in placements) RequirePlaceable(target, mesh, target.name);
+            foreach (var lod in plan.lods.Where(l => l.materials != null))
+                RequireMaterials(Ref(lod.sourceName).submeshMaterials, lod.materials, lod.replaced, lod.name);
+            var materialTargets = new List<(FbxStructurePlan.MaterialEdit edit, FbxNode node, int[] slots)>();
+            var editedNodes = new Dictionary<(int mesh, int node), FbxStructurePlan.MaterialEdit>();
+            foreach (var edit in plan.materials)
+            {
+                var (target, key) = MaterialTarget(document, tagged, edit);
+                // Several renderers of one node (scene instances of the model) can take one set.
+                if (editedNodes.TryGetValue(key, out var earlier))
+                {
+                    if (earlier.materials.SequenceEqual(edit.materials)) continue;
+                    throw new FbxStructureRefusalException($"'{edit.nodeName}': renderers of the same FBX node were given different materials; the node can hold one set");
+                }
+                editedNodes[key] = edit;
+                materialTargets.Add(target);
+            }
+
+            var obsoleteNodes = ObsoleteCollisionNodes(scene, plan);
+            int changes = obsoleteNodes.Count;
+            foreach (var obsolete in obsoleteNodes)
+            {
+                log.Add($"'{obsolete.GetName()}': removed superseded managed collision node");
+                FbxStructureEdit.RemoveSubtree(obsolete);
+            }
+            // Material edits first: a generated LOD starts with its source node's materials,
+            // which must already be the ones the source renderer was given.
+            foreach (var (edit, node, slots) in materialTargets)
+            {
+                int changed = ReplaceSlots(scene, node, node.GetMesh()?.GetName(), slots, edit.materials, edit.replaced, options);
+                if (changed == 0) continue;
+                log.Add($"'{edit.nodeName}': {changed} material slot(s) take the renderer's materials");
+                changes++;
+            }
+            foreach (var lod in plan.lods)
+            {
+                var r = Ref(lod.sourceName);
+                int removed = RemoveNamed(r.node.GetParent(), lod.name);
+                var data = FbxMeshData.FromTriangles(SourceOf(lod.mesh, r, options), r.fit, r.reverse, r.submeshMaterials);
+                var node = FbxStructureEdit.AddSibling(r.node, lod.name, true);
+                FbxStructureEdit.AddMaterials(node, r.node, Enumerable.Range(0, r.node.GetMaterialCount()));
+                // The LOD's mesh is made from its source's and carries its UV set names.
+                int slots = lod.materials != null ? ReplaceSlots(scene, node, r.mesh.GetName(), r.submeshMaterials, lod.materials, lod.replaced, options) : 0;
+                var lodMesh = FbxStructureEdit.CreateMesh(scene, lod.name, data);
+                node.SetNodeAttribute(lodMesh);
+                options.wholeMeshes.Add(lodMesh);
+                log.Add($"'{lod.name}': {data.polygonSizes.Length} polygon(s) next to '{r.node.GetName()}'{(removed > 0 ? " (replacing the node of that name)" : "")}" +
+                    (slots > 0 ? $", {slots} material slot(s) of its own" : ""));
+                changes++;
+            }
+            foreach (var collision in collisions)
+            {
+                changes += WriteCollision(scene, CollisionRef(collision.key), collision, log);
+            }
+            foreach (var (target, mesh) in placements)
+            {
+                FbxStructureEdit.ResetTransform(target.node);
+                if (!FbxStructureEdit.SamePlacement(target.node.GetParent(), target.node, false))
+                    throw new FbxStructureRefusalException($"'{target.node.GetName()}' does not sit at the model root's placement after its transform was reset");
+                var placed = CollisionData(mesh, target);
+                NoteTriangulation(options, target.node.GetName(), target.mesh, placed);
+                var replacement = FbxStructureEdit.CreateMesh(scene, target.mesh.GetName(), placed);
+                FbxStructureEdit.ReplaceMesh(target.mesh, replacement);
+                log.Add($"'{target.node.GetName()}': its offset from the model root baked into its mesh; the node sits at the root's placement");
+                changes++;
+            }
+            foreach (var (name, mesh) in plan.reshaped)
+            {
+                var r = Ref(name);
+                var data = FbxMeshData.FromTriangles(SourceOf(mesh, r, options), r.fit, r.reverse, r.submeshMaterials);
+                NoteTriangulation(options, name, r.mesh, data);
+                var replacement = FbxStructureEdit.CreateMesh(scene, r.mesh.GetName(), data);
+                int nodes = FbxStructureEdit.ReplaceMesh(r.mesh, replacement);
+                options.wholeMeshes.Add(replacement);
+                log.Add($"'{name}': geometry replaced ({data.polygonSizes.Length} polygon(s), {nodes} node(s); node, transform and materials kept)");
+                changes++;
+            }
+            return changes;
+        }
+
+        // A mesh written whole is built from Unity's mesh, which the import triangulated: the quads
+        // and n-gons its FBX mesh had and the new one lacks are triangles from this save on.
+        // Fewer of them with no more triangles than before is faces removed, not triangulated; and
+        // the triangles gained bound how many can have been: a quad makes two, an n-gon three or more.
+        static void NoteTriangulation(Options options, string name, FbxMesh old, FbxMeshData replacement)
+        {
+            var (quads, ngons) = FbxPolygonChecks.LargePolygons(old);
+            int gained = replacement.polygonSizes.Count(size => size == 3) - (old.GetPolygonCount() - quads - ngons);
+            if (gained <= 0) return;
+            // One budget for both: the n-gons take three triangles each, the quads two of what is left.
+            // The faces are not matched one to one, so the count is an upper bound and is worded as one.
+            int lostNgons = Math.Max(0, Math.Min(ngons - replacement.polygonSizes.Count(size => size > 4), gained / 3));
+            int lostQuads = Math.Max(0, Math.Min(quads - replacement.polygonSizes.Count(size => size == 4), (gained - lostNgons * 3) / 2));
+            string lost = FbxPolygonChecks.Triangulated(lostQuads, lostNgons, 0, 0);
+            if (lost != null)
+                options.warnings.Add($"'{name}': its geometry is written whole from Unity's mesh, so up to {lost} of the file became triangles " +
+                    "(Unity's import triangulates them; quads stay with Keep Quads on the importer, n-gons never do)");
+        }
+
+        // ── Materials ──
+
+        // The node a material edit is about, and the node material slot of each submesh.
+        // Keyed by the mesh's ordinal and the node's index among the mesh's nodes.
+        static ((FbxStructurePlan.MaterialEdit edit, FbxNode node, int[] slots) target, (int mesh, int node) key) MaterialTarget(
+            FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged, FbxStructurePlan.MaterialEdit edit)
+        {
+            if (!tagged.TryGetValue(edit.meshName, out var tag))
+                throw new FbxStructureRefusalException($"'{edit.meshName}' is not a mesh of the FBX (or its corner tags did not survive the import)");
+            if (tag.ambiguous)
+                throw new FbxStructureRefusalException($"'{edit.nodeName}': several meshes of the FBX import as '{edit.meshName}'; which one it shows cannot be told");
+            var mesh = document.Meshes[tag.ordinal];
+            // A renamed unpacked copy may carry another node's name.
+            if (edit.nameOnly && mesh.GetNodeCount() > 1)
+                throw new FbxStructureRefusalException($"'{edit.nodeName}' is no prefab instance of the model and '{edit.meshName}' is instanced by several nodes; which node it is cannot be told from its name");
+            int index = -1, matches = 0;
+            for (int i = 0; i < mesh.GetNodeCount(); i++)
+                if (mesh.GetNode(i).GetName() == edit.nodeName) { index = i; matches++; }
+            if (matches == 0 && mesh.GetNodeCount() == 1) index = 0;
+            if (matches > 1)
+                throw new FbxStructureRefusalException($"'{edit.nodeName}': several nodes of that name show the instanced mesh '{edit.meshName}'; which one it is cannot be told");
+            if (index < 0)
+                throw new FbxStructureRefusalException($"'{edit.nodeName}': which node of the instanced mesh '{edit.meshName}' it is cannot be told");
+            var node = mesh.GetNode(index);
+            var slots = SubmeshSlots(mesh, node, tag);
+            RequireMaterials(slots, edit.materials, edit.replaced, edit.nodeName);
+            return ((edit, node, slots), (tag.ordinal, index));
+        }
+
+        // What a slot write needs: a slot for each changed submesh and an asset to map it to.
+        static void RequireMaterials(int[] slots, Material[] materials, Material[] replaced, string what)
+        {
+            if (materials.Length < replaced.Length)
+                throw new FbxStructureRefusalException(
+                    $"'{what}': the renderer has {materials.Length} material(s) where the import gives it {replaced.Length}; the FBX node's slots are not dropped by a document save");
+            for (int s = 0; s < materials.Length; s++)
+            {
+                if (materials[s] == (s < replaced.Length ? replaced[s] : null)) continue;
+                if (slots == null || s >= slots.Length || slots[s] < 0)
+                    throw new FbxStructureRefusalException($"'{what}': submesh {s} has no material slot in the FBX to take '{(materials[s] != null ? materials[s].name : "None")}'");
+                if (materials[s] == null)
+                    throw new FbxStructureRefusalException($"'{what}': submesh {s} has no material; the FBX cannot hold an empty slot");
+                if (!EditorUtility.IsPersistent(materials[s]))
+                    throw new FbxStructureRefusalException($"'{what}': material '{materials[s].name}' is not an asset, so the import cannot be mapped to it");
+            }
+        }
+
+        // The slots of the submeshes whose material changed take an FBX material named after
+        // the Unity material (the scene's own of that name, or a new one), and the importer
+        // maps that name to the asset. Other slots and other nodes are left as they are.
+        static int ReplaceSlots(FbxScene scene, FbxNode node, string uvSetMesh, int[] slots, Material[] materials, Material[] replaced, Options options)
+        {
+            // Submeshes sharing a slot must all ask for one material, changed or not: the slot
+            // can hold only one. A submesh no polygon tells about (-1) holds no slot.
+            var wanted = new Dictionary<int, Material>();
+            for (int s = 0; s < materials.Length && s < slots.Length; s++)
+            {
+                if (slots[s] < 0) continue;
+                if (wanted.TryGetValue(slots[s], out var earlier) && earlier != materials[s])
+                    throw new FbxStructureRefusalException($"'{node.GetName()}': submeshes sharing material slot {slots[s]} were given different materials");
+                wanted[slots[s]] = materials[s];
+            }
+            // All slots change in one step: two submeshes exchanging materials are no duplicate.
+            var bySlot = new Dictionary<int, Autodesk.Fbx.FbxSurfaceMaterial>();
+            for (int s = 0; s < materials.Length && s < slots.Length; s++)
+            {
+                if (slots[s] < 0 || materials[s] == (s < replaced.Length ? replaced[s] : null) || bySlot.ContainsKey(slots[s])) continue;
+                bySlot[slots[s]] = FbxMaterial(scene, uvSetMesh, materials[s], options);
+            }
+            if (bySlot.Count > 0) FbxStructureEdit.SetMaterials(node, bySlot);
+            return bySlot.Count;
+        }
+
+        // The FBX material for a Unity material: the file's own of its name, or a new one
+        // carrying the material's colour and main texture (the file renders textured outside
+        // Unity; inside Unity the importer remap maps it to the asset).
+        static Autodesk.Fbx.FbxSurfaceMaterial FbxMaterial(FbxScene scene, string uvSetMesh, Material material, Options options)
+        {
+            // A material the file itself imports (another of its slots' materials) is that FBX
+            // material: no copy. While the importer remaps its name to another asset, every slot
+            // of that name shows that asset; dropping the remap would change the slots this save
+            // does not touch, so the file's own material cannot come back for one slot.
+            if (!string.IsNullOrEmpty(options.sourceFbxPath)
+                && string.Equals(AssetDatabase.GetAssetPath(material), options.sourceFbxPath, StringComparison.OrdinalIgnoreCase)
+                && scene.GetMaterial(material.name) is Autodesk.Fbx.FbxSurfaceMaterial own)
+            {
+                if (options.existingRemaps.TryGetValue(material.name, out var mapped) && mapped != null && mapped != material)
+                    throw new FbxStructureRefusalException(
+                        $"'{material.name}' is remapped on the importer to '{mapped.name}', which every slot of that name shows; " +
+                        "the file's own material cannot come back for one slot (change the remap in the importer's Materials tab)");
+                return own;
+            }
+            string name = options.MaterialName(material);
+            var existing = scene.GetMaterial(name);
+            if (existing != null) return existing;
+            var color = material.HasProperty("_BaseColor") ? material.GetColor("_BaseColor")
+                : material.HasProperty("_Color") ? material.GetColor("_Color") : Color.white;
+            var texture = MainTexture(material);
+            string assetPath = texture != null ? AssetDatabase.GetAssetPath(texture) : null;
+            // Only an image file can be the FBX texture's file: a texture embedded in another
+            // model (a sub-asset of an .fbx) or generated in memory leaves the colour alone.
+            if (string.IsNullOrEmpty(assetPath) || !(AssetImporter.GetAtPath(assetPath) is TextureImporter)) { texture = null; assetPath = null; }
+            // A package's assets live elsewhere on disk (Library/PackageCache, a local package's folder).
+            string file = assetPath == null ? null : PhysicalPath(assetPath);
+            if (file != null && !System.IO.File.Exists(file)) { texture = null; file = null; }
+            string relative = null;
+            if (file != null && !string.IsNullOrEmpty(options.fbxPath))
+            {
+                string folder = System.IO.Path.GetDirectoryName(PhysicalPath(options.fbxPath));
+                relative = System.IO.Path.GetRelativePath(folder, file).Replace('\\', '/');
+            }
+            // The wrapper does not expose a layer element's name; the file's own names are read from it.
+            var uvSets = uvSetMesh != null ? options.uvSetNamesOf?.Invoke(uvSetMesh) : null;
+            string uvSet = uvSets != null && uvSets.Count > 0 ? uvSets[0] : null;
+            return FbxStructureEdit.NewMaterial(scene, name, color.r, color.g, color.b, texture != null ? MeshHygieneUtility.SanitizeName(texture.name) : null,
+                file, relative, uvSet);
+        }
+
+        static string PhysicalPath(string path) => AssetFilePath.Physical(path);
+
+        // The texture the shader declares as its main one ([MainTexture]), else the first of the
+        // common base-colour names. material.mainTexture would log an error on a shader with neither.
+        static Texture MainTexture(Material material)
+        {
+            var shader = material.shader;
+            if (shader != null)
+                for (int i = 0; i < shader.GetPropertyCount(); i++)
+                    if (shader.GetPropertyType(i) == UnityEngine.Rendering.ShaderPropertyType.Texture
+                        && (shader.GetPropertyFlags(i) & UnityEngine.Rendering.ShaderPropertyFlags.MainTexture) != 0)
+                        return material.GetTexture(shader.GetPropertyNameId(i));
+            foreach (string name in MainTextureNames)
+                if (material.HasProperty(name)) return material.GetTexture(name);
+            return null;
+        }
+
+        static readonly string[] MainTextureNames = { "_BaseMap", "_MainTex", "_BaseColorMap", "_AlbedoMap", "_Albedo" };
+
+        static Reference Resolve(FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged, string name, string sourcePath = null)
+        {
+            if (!tagged.TryGetValue(name, out var tag))
+                throw new FbxStructureRefusalException($"'{name}' is not a mesh of the FBX (or its corner tags did not survive the import)");
+            var mesh = document.Meshes[tag.ordinal];
+            if (FbxStructureEdit.HasDeformers(mesh))
+                throw new FbxStructureRefusalException($"'{name}' is skinned or has blend shapes; geometry made from it cannot be placed through its import");
+            var node = string.IsNullOrEmpty(sourcePath) ? FbxStructureEdit.NodeOf(mesh, name) : CollisionNode(mesh, sourcePath);
+            node = node
+                ?? throw new FbxStructureRefusalException($"'{name}' is instanced by several nodes and none is named after it");
+
+            var (fit, reverse) = FitOf(mesh, tag, name);
+            // A submesh no polygon tells about takes the first slot.
+            var submeshMaterials = SubmeshSlots(mesh, node, tag)?.Select(slot => Math.Max(slot, 0)).ToArray();
+            int uvSets = FbxLayerChannels.UvElements(mesh).Count;
+            // A material's texture finds its UV set by name: a rebuilt mesh keeps the source's.
+            var uvNames = document.UvSetNames(mesh.GetName());
+            return new Reference
+            {
+                name = name, mesh = mesh, node = node, fit = fit, reverse = reverse, submeshMaterials = submeshMaterials,
+                instanceResolved = !string.IsNullOrEmpty(sourcePath),
+                uvSets = uvSets, uvNames = uvNames != null && uvNames.Count == uvSets ? uvNames : null,
+                colors = FbxLayerChannels.ColorElement(mesh) != null,
+            };
+        }
+
+        static FbxNode CollisionNode(FbxMesh mesh, string path)
+        {
+            FbxNode found = null;
+            for (int i = 0; i < mesh.GetNodeCount(); i++)
+            {
+                var node = mesh.GetNode(i);
+                string candidate = CollisionNodePath(node);
+                bool matches = candidate == path;
+                if (!matches) continue;
+                if (found != null) throw new FbxStructureRefusalException($"collision path '{path}' matches multiple FBX nodes");
+                found = node;
+            }
+            return found ?? throw new FbxStructureRefusalException($"collision path '{path}' has no source node in the FBX");
+        }
+
+        // Resolve the import's omitted outer wrapper once, while saving metadata.
+        // Later document writes use the exact saved path; new ancestors cannot
+        // masquerade as an arbitrary wrapper through a suffix match.
+        internal static string ImportedCollisionDocumentPath(FbxSourceDocument document, string importedPath)
+        {
+            if (string.IsNullOrEmpty(importedPath)) return null;
+            var root = document.Scene.GetRootNode();
+            var wrapper = root.GetChildCount() == 1 ? root.GetChild(0) : null;
+            string wrappedPath = wrapper != null ? CollisionHierarchyAnalyzer.PathPart(wrapper.GetName(), 0) : null;
+            if (importedPath != "." && wrappedPath != null) wrappedPath += "/" + importedPath;
+            string found = null;
+            foreach (var mesh in document.Meshes)
+                for (int i = 0; i < mesh.GetNodeCount(); i++)
+                {
+                    string candidate = CollisionNodePath(mesh.GetNode(i));
+                    if (candidate != importedPath && candidate != wrappedPath) continue;
+                    if (found != null && found != candidate)
+                        throw new FbxStructureRefusalException($"collision import path '{importedPath}' matches multiple FBX nodes");
+                    found = candidate;
+                }
+            return found ?? throw new FbxStructureRefusalException($"collision import path '{importedPath}' has no source node in the FBX");
+        }
+
+        static string CollisionNodePath(FbxNode node)
+        {
+            var parts = new List<string>();
+            while (node.GetParent() != null)
+            {
+                var parent = node.GetParent();
+                int ordinal = 0;
+                for (int i = 0; i < parent.GetChildCount(); i++)
+                {
+                    var sibling = parent.GetChild(i);
+                    if (sibling == node) break;
+                    if (sibling.GetName() == node.GetName()) ordinal++;
+                }
+                parts.Add(CollisionHierarchyAnalyzer.PathPart(node.GetName(), ordinal));
+                node = parent;
+            }
+            parts.Reverse();
+            return parts.Count == 0 ? "." : string.Join("/", parts);
+        }
+
+        /// <summary>
+        /// The map from <paramref name="mesh"/>'s control points to its Unity import (the tagged
+        /// one), and whether the import reversed the winding. Refused when the import is not an
+        /// affine image of the control points.
+        /// </summary>
+        internal static (FbxSpaceFit fit, bool reverse) FitOf(FbxMesh mesh, FbxChannelWrite.Tagged tag, string name)
+        {
+            var topology = new FbxLayerChannels.Topology(mesh);
+            int relation = FbxSpaceFit.WindingRelation(topology.polygonSizes, tag.TriangleCorners());
+            // No triangle tells (all degenerate): Unity mirrors X on import and reverses the winding.
+            if (relation == 0) relation = -1;
+            var fit = FbxSpaceFit.FitCorners(FbxStructureEdit.ControlPoints(mesh), topology.cornerControlPoint, tag.cornerPositions, relation, out string error)
+                ?? throw new FbxStructureRefusalException($"'{name}': {error}");
+            return (fit, relation < 0);
+        }
+
+        // The node material slot of each Unity submesh (read from the polygons the submesh was
+        // imported from); -1 where no polygon tells. Null when the node has no materials.
+        static int[] SubmeshSlots(FbxMesh mesh, FbxNode node, FbxChannelWrite.Tagged tag)
+        {
+            if (node.GetMaterialCount() == 0) return null;
+            var topology = new FbxLayerChannels.Topology(mesh);
+            var polygonMaterials = FbxStructureEdit.PolygonMaterials(mesh);
+            var slots = new int[Math.Max(1, tag.submeshCorners.Length)];
+            for (int s = 0; s < slots.Length; s++)
+            {
+                var corners = s < tag.submeshCorners.Length ? tag.submeshCorners[s] : Array.Empty<int>();
+                int at = Array.FindIndex(corners, c => c >= 0 && c < topology.CornerCount);
+                int material = at >= 0 ? polygonMaterials[topology.cornerPolygon[corners[at]]] : -1;
+                slots[s] = material >= 0 && material < node.GetMaterialCount() ? material : -1;
+            }
+            return slots;
+        }
+
+        // The mesh a sidecar collision entry was made from: the mesh of that name, else the one
+        // LOD0 (or unsuffixed) mesh whose group key it is.
+        static string CollisionSource(Dictionary<string, FbxChannelWrite.Tagged> tagged, string key)
+        {
+            if (tagged.ContainsKey(key)) return key;
+            var matches = tagged.Keys.Where(n => !MeshNaming.IsCollision(n) && MeshNaming.GroupKey(n) == key && MeshNaming.LodIndex(n) <= 0).ToList();
+            if (matches.Count == 1) return matches[0];
+            throw new FbxStructureRefusalException(matches.Count == 0
+                ? $"collision '{key}': no mesh of the FBX is named '{key}' or has it as its group key"
+                : $"collision '{key}': {string.Join(", ", matches.Select(m => $"'{m}'"))} all have that group key");
+        }
+
+        static void RequireLodSibling(FbxScene scene, Reference source, string name, bool preserveHierarchy)
+        {
+            string sourceNode = source.node.GetName();
+            if (!MeshNaming.TryParseLod(sourceNode, out string sourceBase, out _) || !MeshNaming.TryParseLod(name, out string newBase, out _)
+                || !string.Equals(sourceBase, newBase, StringComparison.OrdinalIgnoreCase))
+                throw new FbxStructureRefusalException(
+                    $"'{name}' would not be grouped with '{sourceNode}': Unity groups LODs by one base name with _LOD<N> suffixes, " +
+                    "and renaming the source node is the explicit hierarchy normalisation (Prefab Builder)");
+            RequireSiblingRoom(scene, source, preserveHierarchy);
+        }
+
+        // A flat source's import tells the map only within its plane. Off it the fit assumes a
+        // similarity, which holds when the plane maps without stretch and the geometric
+        // scaling Unity bakes in is uniform; otherwise geometry leaving the plane has no
+        // known place in the file.
+        static void RequirePlaceable(Reference source, Mesh mesh, string name)
+        {
+            if (!source.fit.Flat || (source.fit.Conformal && FbxStructureEdit.UniformGeometricScaling(source.node))) return;
+            foreach (var v in mesh.vertices)
+                if (!source.fit.OnPlane(v.x, v.y, v.z))
+                    throw new FbxStructureRefusalException(
+                        $"'{name}' leaves the plane of the flat mesh '{source.name}', and its import does not tell how the file's space scales off that plane");
+        }
+
+        static void RequireSiblingRoom(FbxScene scene, Reference source, bool preserveHierarchy)
+        {
+            if (source.mesh.GetNodeCount() > 1 && !source.instanceResolved)
+                throw new FbxStructureRefusalException(
+                    $"'{source.name}' is instanced by {source.mesh.GetNodeCount()} nodes; which instance a node next to it belongs with cannot be told from the mesh");
+            if (FbxStructureEdit.HasTransformAnimation(source.node))
+                throw new FbxStructureRefusalException(
+                    $"'{source.node.GetName()}' has an animated transform; a node next to it would not follow the animation");
+            if (!preserveHierarchy && FbxStructureEdit.IsSoleTopNode(scene, source.node))
+                throw new FbxStructureRefusalException(
+                    $"'{source.node.GetName()}' is the FBX's only top-level node, which Unity imports as the model root; a node next to it " +
+                    "would change the imported hierarchy (normalise it in Prefab Builder first)");
+        }
+
+        /// <summary>
+        /// The collision node at <paramref name="importedPath"/> (below the imported root) as a
+        /// reference to its own mesh, refused unless its transform can simply be reset: a
+        /// child of the node Unity imports as the root (the FBX's only top-level node, unless
+        /// Preserve Hierarchy is on; else the scene root), with no child nodes, no animated
+        /// transform, and a mesh of its own that nothing deforms.
+        /// </summary>
+        static Reference RootPlacementTarget(FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged,
+            string importedPath, bool preserveHierarchy)
+        {
+            var node = MeshNodeAt(document, ImportedCollisionDocumentPath(document, importedPath))
+                ?? throw new FbxStructureRefusalException($"collision path '{importedPath}' has no mesh node in the FBX");
+            string name = node.GetName();
+            var mesh = node.GetMesh();
+            int ordinal = document.Meshes.IndexOf(mesh);
+            var tag = tagged.Values.FirstOrDefault(t => t.ordinal == ordinal);
+            if (tag == null || tag.ambiguous)
+                throw new FbxStructureRefusalException($"'{name}': its mesh cannot be told apart in the import (its corner tags did not survive, or another mesh imports under its name)");
+            string refusal = ResetRefusal(document.Scene, node, mesh, preserveHierarchy);
+            if (refusal != null) throw new FbxStructureRefusalException($"'{name}' {refusal}");
+            var (fit, reverse) = FitOf(mesh, tag, name);
+            return new Reference { name = name, mesh = mesh, node = node, fit = fit, reverse = reverse, instanceResolved = true };
+        }
+
+        // The mesh node at a document path (CollisionNodePath), or null.
+        static FbxNode MeshNodeAt(FbxSourceDocument document, string path)
+        {
+            foreach (var mesh in document.Meshes)
+                for (int i = 0; i < mesh.GetNodeCount(); i++)
+                    if (CollisionNodePath(mesh.GetNode(i)) == path) return mesh.GetNode(i);
+            return null;
+        }
+
+        // Why resetting the node's transform would not put its mesh at the imported root's
+        // placement and nothing else, or null when it would.
+        static string ResetRefusal(FbxScene scene, FbxNode node, FbxMesh mesh, bool preserveHierarchy)
+        {
+            if (mesh.GetNodeCount() > 1)
+                return $"shares its mesh with {mesh.GetNodeCount() - 1} other node(s), which baking this node's offset into it would move";
+            if (FbxStructureEdit.HasDeformers(mesh)) return "is skinned or has blend shapes";
+            if (node.GetChildCount() > 0) return "has child nodes, which would move with it";
+            if (FbxStructureEdit.HasTransformCurves(node)) return "has transform curves, which would put the offset back when they play";
+            var root = scene.GetRootNode();
+            var importedRoot = !preserveHierarchy && root.GetChildCount() == 1 ? root.GetChild(0) : root;
+            return node.GetParent() == importedRoot ? null
+                : $"sits under '{node.GetParent()?.GetName()}', not directly under the model root; only a direct child takes the root's placement by resetting its transform";
+        }
+
+        // Removes the siblings a new node replaces (same name, same parent); a node with children
+        // is not ours to drop, and a same-named node elsewhere in the file is another branch's.
+        static int RemoveNamed(FbxNode parent, string name)
+        {
+            var nodes = FbxStructureEdit.ChildrenNamed(parent, name);
+            foreach (var node in nodes)
+            {
+                if (node.GetChildCount() > 0)
+                    throw new FbxStructureRefusalException($"'{name}' already exists with child nodes; replacing it would drop them");
+                FbxStructureEdit.RemoveSubtree(node);
+            }
+            return nodes.Count;
+        }
+
+        static FbxMeshData.Source SourceOf(Mesh mesh, Reference reference, Options options)
+        {
+            var source = new FbxMeshData.Source
+            {
+                positions = Flatten(mesh.vertices),
+                submeshTriangles = new int[mesh.subMeshCount][],
+                submeshFaceSizes = new int[mesh.subMeshCount],
+            };
+            // Triangles and quads (Keep Quads imports) both go in as polygons of their own size.
+            for (int s = 0; s < mesh.subMeshCount; s++)
+            {
+                var topology = mesh.GetTopology(s);
+                bool faces = topology == MeshTopology.Triangles || topology == MeshTopology.Quads;
+                source.submeshTriangles[s] = faces ? mesh.GetIndices(s) : null;
+                source.submeshFaceSizes[s] = topology == MeshTopology.Quads ? 4 : 3;
+            }
+            var normals = mesh.normals;
+            if (normals.Length == mesh.vertexCount) source.normals = Flatten(normals);
+            // Unity reads a tangent frame from the file only when the importer imports tangents.
+            var tangents = options.writeTangents ? mesh.tangents : null;
+            if (tangents != null && tangents.Length == mesh.vertexCount)
+            {
+                source.tangents = new float[tangents.Length * 4];
+                for (int v = 0; v < tangents.Length; v++)
+                {
+                    source.tangents[v * 4] = tangents[v].x; source.tangents[v * 4 + 1] = tangents[v].y;
+                    source.tangents[v * 4 + 2] = tangents[v].z; source.tangents[v * 4 + 3] = tangents[v].w;
+                }
+            }
+
+            // The UV sets the source FBX mesh has, and the ones MeshLab's work added (a repacked
+            // UV1 the file never had). A channel Unity generates on import (lightmap UVs) is
+            // not editable and stays out of the file, unless UV1 is being baked.
+            if (reference.uvNames != null) source.uvNames.AddRange(reference.uvNames);
+            var list = new List<Vector2>();
+            int required = Math.Max(reference.uvSets, options.requiredUvSets);
+            int sets = Math.Max(required, options.editableUvSets);
+            for (int set = 0; set < sets; set++)
+            {
+                int channel = FbxChannelWrite.FbxUvSet(set, options.swapUv);
+                mesh.GetUVs(channel, list);
+                if (list.Count != mesh.vertexCount)
+                {
+                    // Sets go in order: a later one past this gap would be renumbered.
+                    for (int later = set + 1; later < sets; later++)
+                    {
+                        mesh.GetUVs(FbxChannelWrite.FbxUvSet(later, options.swapUv), list);
+                        if (list.Count == mesh.vertexCount)
+                            throw new FbxStructureRefusalException(
+                                $"'{mesh.name}' has no UV{channel} but has UV{FbxChannelWrite.FbxUvSet(later, options.swapUv)}; written whole it would renumber its UV sets");
+                    }
+                    // A baked UV1 switches 'Generate Lightmap UVs' off for the whole model: a mesh
+                    // written without one would lose its lightmap UVs on reimport.
+                    if (set < options.requiredUvSets)
+                        throw new FbxStructureRefusalException(
+                            $"'{mesh.name}' has no UV{channel}, and writing UV1 switches 'Generate Lightmap UVs' off for the whole model");
+                    if (set < required)
+                        UvtLog.Warn($"[FBX Export] '{mesh.name}' has no UV{channel}; it gets {set} of the {required} UV set(s) of '{reference.name}'.");
+                    break;
+                }
+                var uv = new float[list.Count * 2];
+                for (int v = 0; v < list.Count; v++) { uv[v * 2] = list[v].x; uv[v * 2 + 1] = list[v].y; }
+                source.uvs.Add(uv);
+                options.uv1Written |= channel == 1 && !options.uv1Regenerated;
+            }
+            var colors = mesh.colors;
+            if ((reference.colors || options.writeColors) && colors.Length == mesh.vertexCount)
+            {
+                source.colors = new float[colors.Length * 4];
+                for (int v = 0; v < colors.Length; v++)
+                {
+                    source.colors[v * 4] = colors[v].r; source.colors[v * 4 + 1] = colors[v].g;
+                    source.colors[v * 4 + 2] = colors[v].b; source.colors[v * 4 + 3] = colors[v].a;
+                }
+            }
+            return source;
+        }
+
+        static float[] Flatten(Vector3[] vectors)
+        {
+            var result = new float[vectors.Length * 3];
+            for (int i = 0; i < vectors.Length; i++) { result[i * 3] = vectors[i].x; result[i * 3 + 1] = vectors[i].y; result[i * 3 + 2] = vectors[i].z; }
+            return result;
+        }
+
+        // ── Collision ──
+
+        // The node layout FbxExport.InjectCollisionMeshes has always written: one `{key}_COL`
+        // mesh node for a single simplified collider, else a `{key}_COL` container of hulls.
+        static bool IsSingle((string key, List<Mesh> meshes, bool convex) collision) => !collision.convex && collision.meshes.Count == 1;
+
+        static string HullName(string key, int hull) => $"{key}_COL_Hull{hull}";
+
+        static List<FbxNode> ObsoleteCollisionNodes(FbxScene scene, FbxStructurePlan plan)
+        {
+            var keys = ReplacedCollisionKeys(plan);
+            var nodes = new List<FbxNode>();
+            CollectObsoleteCollisionNodes(scene.GetRootNode(), keys, nodes);
+            return nodes;
+        }
+
+        static HashSet<string> ReplacedCollisionKeys(FbxStructurePlan plan)
+        {
+            var active = new HashSet<string>(plan.collisions.Select(c => c.key), StringComparer.Ordinal);
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string key in active)
+                if (plan.collisionSources.TryGetValue(key, out var entry) && entry.replacedMeshGroupKeys != null)
+                    foreach (string oldKey in entry.replacedMeshGroupKeys)
+                        if (!string.IsNullOrEmpty(oldKey) && !active.Contains(oldKey)) keys.Add(oldKey);
+            return keys;
+        }
+
+        static void CollectObsoleteCollisionNodes(FbxNode node, HashSet<string> keys, List<FbxNode> output)
+        {
+            foreach (string key in keys)
+            {
+                if (!MeshNaming.IsCollisionOf(node.GetName(), key)) continue;
+                RequireOwnedCollisionSubtree(node, key);
+                output.Add(node);
+                return;
+            }
+            for (int i = 0; i < node.GetChildCount(); i++)
+                CollectObsoleteCollisionNodes(node.GetChild(i), keys, output);
+        }
+
+        static void RequireOwnedCollisionSubtree(FbxNode node, string key)
+        {
+            for (int i = 0; i < node.GetChildCount(); i++)
+            {
+                var child = node.GetChild(i);
+                if (!MeshNaming.IsCollisionOf(child.GetName(), key))
+                    throw new FbxStructureRefusalException($"'{node.GetName()}' contains unrelated child '{child.GetName()}'; superseded collision cannot be removed safely");
+                RequireOwnedCollisionSubtree(child, key);
+            }
+        }
+
+        static int WriteCollision(FbxScene scene, Reference r, (string key, List<Mesh> meshes, bool convex) collision, List<string> log)
+        {
+            string name = collision.key + "_COL";
+            var replaced = FbxStructureEdit.ChildrenNamed(r.node.GetParent(), name);
+            int removed = replaced.Count;
+            foreach (var old in replaced) FbxStructureEdit.RemoveSubtree(old);
+            // Colliders never render: positions, triangles and normals only, no material
+            // (TS_UnityExport_SDK PIPELINE_RULES: no UV, no vertex colour, no material on _COL).
+
+            if (IsSingle(collision))
+            {
+                var node = FbxStructureEdit.AddSibling(r.node, name, true);
+                node.SetNodeAttribute(FbxStructureEdit.CreateMesh(scene, name, CollisionData(collision.meshes[0], r)));
+            }
+            else
+            {
+                var container = FbxStructureEdit.AddSibling(r.node, name, false);
+                for (int i = 0; i < collision.meshes.Count; i++)
+                {
+                    var hull = FbxStructureEdit.AddChild(container, HullName(collision.key, i), r.node);
+                    if (!FbxStructureEdit.SamePlacement(r.node, hull, true))
+                        throw new FbxStructureRefusalException($"'{HullName(collision.key, i)}' does not land where '{r.node.GetName()}' is");
+                    hull.SetNodeAttribute(FbxStructureEdit.CreateMesh(scene, HullName(collision.key, i), CollisionData(collision.meshes[i], r)));
+                }
+            }
+            log.Add($"'{name}': {collision.meshes.Count} collision mesh(es) next to '{r.node.GetName()}'{(removed > 0 ? " (replacing the node of that name)" : "")}");
+            return 1;
+        }
+
+        // Positions, triangles and normals only.
+        static FbxMeshData CollisionData(Mesh mesh, Reference r)
+        {
+            var source = new FbxMeshData.Source { positions = Flatten(mesh.vertices), submeshTriangles = new[] { mesh.triangles } };
+            var normals = mesh.normals;
+            if (normals.Length == mesh.vertexCount) source.normals = Flatten(normals);
+            return FbxMeshData.FromTriangles(source, r.fit, r.reverse, null);
+        }
+
+        // The file already holds this collision: same node layout, same triangles on the same
+        // points (within the precision an import round trip leaves).
+        static bool CollisionUnchanged((string key, List<Mesh> meshes, bool convex) collision, Dictionary<string, FbxChannelWrite.Tagged> tagged)
+        {
+            bool single = IsSingle(collision);
+            if (single == tagged.ContainsKey(HullName(collision.key, 0))) return false;
+            if (!single && (tagged.ContainsKey(collision.key + "_COL") || tagged.ContainsKey(HullName(collision.key, collision.meshes.Count)))) return false;
+            for (int i = 0; i < collision.meshes.Count; i++)
+            {
+                string name = single ? collision.key + "_COL" : HullName(collision.key, i);
+                if (!tagged.TryGetValue(name, out var tag) || !SameGeometry(tag, collision.meshes[i])) return false;
+                // UVs or colours on the stored collider: rewritten without them.
+                if (tag.uvs.Any(uv => uv != null) || tag.colors != null) return false;
+            }
+            return true;
+        }
+
+        // Same triangles on the same points, same winding (within the precision an import
+        // round trip leaves): the imported corners snap to the stored vertices, then both
+        // triangle lists compare as multisets of point loops.
+        static bool SameGeometry(FbxChannelWrite.Tagged tag, Mesh mesh)
+        {
+            var triangles = mesh.triangles;
+            var importedCorners = tag.TriangleCorners();
+            if (importedCorners.Length != triangles.Length) return false;
+
+            var stored = mesh.vertices;
+            var pointOf = new int[stored.Length];
+            var firstAt = new Dictionary<Vector3, int>();
+            for (int v = 0; v < stored.Length; v++)
+            {
+                if (!firstAt.TryGetValue(stored[v], out int point)) firstAt[stored[v]] = point = v;
+                pointOf[v] = point;
+            }
+            float scale = 0;
+            foreach (var p in stored) scale = Mathf.Max(scale, Mathf.Abs(p.x), Mathf.Abs(p.y), Mathf.Abs(p.z));
+            var grid = new PointGrid(stored, 1e-5f * Mathf.Max(scale, 1e-3f));
+
+            var counts = new Dictionary<(int, int, int), int>();
+            for (int t = 0; t + 2 < triangles.Length; t += 3)
+            {
+                var key = Loop(pointOf[triangles[t]], pointOf[triangles[t + 1]], pointOf[triangles[t + 2]]);
+                counts.TryGetValue(key, out int n);
+                counts[key] = n + 1;
+            }
+            var snapped = new int[3];
+            for (int t = 0; t + 2 < importedCorners.Length; t += 3)
+            {
+                for (int k = 0; k < 3; k++)
+                {
+                    int c = importedCorners[t + k];
+                    if (c < 0 || c * 3 + 2 >= tag.cornerPositions.Length) return false;
+                    int v = grid.Nearest(new Vector3(tag.cornerPositions[c * 3], tag.cornerPositions[c * 3 + 1], tag.cornerPositions[c * 3 + 2]));
+                    if (v < 0) return false;
+                    snapped[k] = pointOf[v];
+                }
+                var key = Loop(snapped[0], snapped[1], snapped[2]);
+                if (!counts.TryGetValue(key, out int n) || n == 0) return false;
+                counts[key] = n - 1;
+            }
+            return true;
+        }
+
+        // A triangle as a loop of points, started at its smallest: any starting corner, same winding.
+        static (int, int, int) Loop(int a, int b, int c)
+        {
+            if (a <= b && a <= c) return (a, b, c);
+            return b <= c ? (b, c, a) : (c, a, b);
+        }
+
+        // Vertices bucketed in tolerance-sized cells, for nearest-within-tolerance lookups.
+        sealed class PointGrid
+        {
+            readonly Vector3[] points;
+            readonly float tolerance;
+            readonly Dictionary<(long, long, long), List<int>> cells = new Dictionary<(long, long, long), List<int>>();
+
+            public PointGrid(Vector3[] points, float tolerance)
+            {
+                this.points = points;
+                this.tolerance = tolerance;
+                for (int i = 0; i < points.Length; i++)
+                {
+                    var cell = Cell(points[i]);
+                    if (!cells.TryGetValue(cell, out var list)) cells[cell] = list = new List<int>(1);
+                    list.Add(i);
+                }
+            }
+
+            (long, long, long) Cell(Vector3 p) => ((long)Math.Floor(p.x / tolerance), (long)Math.Floor(p.y / tolerance), (long)Math.Floor(p.z / tolerance));
+
+            /// <summary>The closest point within tolerance of <paramref name="p"/>, or -1.</summary>
+            public int Nearest(Vector3 p)
+            {
+                var (cx, cy, cz) = Cell(p);
+                int best = -1;
+                float bestDistance = tolerance * tolerance;
+                for (long dx = -1; dx <= 1; dx++)
+                    for (long dy = -1; dy <= 1; dy++)
+                        for (long dz = -1; dz <= 1; dz++)
+                            if (cells.TryGetValue((cx + dx, cy + dy, cz + dz), out var list))
+                                best = Closest(list, p, best, ref bestDistance);
+                return best;
+            }
+
+            int Closest(List<int> candidates, Vector3 p, int best, ref float bestDistance)
+            {
+                foreach (int i in candidates)
+                {
+                    float d = (points[i] - p).sqrMagnitude;
+                    if (d <= bestDistance) { bestDistance = d; best = i; }
+                }
+                return best;
+            }
+        }
+    }
+}
+#endif

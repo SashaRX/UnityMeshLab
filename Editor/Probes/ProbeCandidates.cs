@@ -1,0 +1,1229 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal enum ProbeCandidatePurpose
+    {
+        CornerLow,
+        CornerHigh,
+        Corner,
+        PortalLow,
+        PortalHigh,
+        ProtrusionLow,
+        ProtrusionHigh,
+        FurnitureTop,
+        FurnitureLow,
+        // Middle of a long top edge: not a support of its own, merged and thinned like the probes added by the checks.
+        FurnitureEdge,
+        Coverage,
+        Isolation,
+        // Room side of an opening to the outside (a window without glass, a balcony door): by the jambs, at the sill or the floor
+        // and at the lintel (spec §6, "Window").
+        WindowLow,
+        WindowHigh,
+        // Put by hand in the draft (ProbeDraft).
+        Manual,
+        // A place of an open space (ProbeOutdoorPlacement): low over the ground and above it.
+        OutdoorLow,
+        OutdoorHigh,
+        // The outer face of a window or an opening to the outside: the light the room gets through it, which is not the
+        // room's. Pairs with the room's jamb probe; in free air, not where the player is.
+        WindowOutsideLow,
+        WindowOutsideHigh,
+        // The centre of a moving object (ProbeMovingCentres): a network door, a breakable pane. Inside the object on purpose,
+        // never moved or removed.
+        MovingCentre,
+    }
+
+    internal enum ProbeCandidateStatus
+    {
+        Accepted,
+        Ambiguous,
+        Rejected,
+        // Valid probe of a neighbouring, unselected zone: stands in for that zone's own probes in the tetrahedra checks (§9),
+        // not part of the result.
+        Context,
+    }
+
+    [Serializable]
+    internal sealed class ProbeCandidate
+    {
+        public Vector3 position;
+        public Vector3 found;
+        public string zone;
+        // The opening's room for an outer-face probe. Its spatial zone stays empty.
+        public string sourceRoom;
+        public Vector3 sourceRoomPoint; // The paired jamb inside the room, even for a deep reveal.
+        public ProbeCandidatePurpose purpose;
+        public ProbeCandidateStatus status;
+        public float clearance = -1;
+        public string reason;
+        public string check;
+        public int portal = -1;
+        public int pair = -1;
+    }
+
+    // Stage 3 parameters (spec §10). Angles separate surfaces meeting at a corner from the stair-stepping of a voxelized wall.
+    internal sealed class ProbeCandidateSettings
+    {
+        public float Offset = .15f;
+        public float MinClearance = .05f;
+        public float ClearanceTolerance = .02f;
+        public float MaxCorrection = .3f;
+        public float ClusterAngle = 35f;
+        public float FeatureAngle = 60f;
+        public float DuplicateDistance = .01f;
+        public float PortalSearch = .8f;
+        public float PortalLift = .3f;
+        // Where the side wall runs on past the opening (two corridor modules joined, a door frame's trim) the jamb line is against
+        // it: the probe moves into the opening by up to this, never past its middle.
+        public float PortalInset = .4f;
+        // As ProbeLayoutSettings.GlassIsolates: a glazed window's outer face gets probes only when the glass lets the light
+        // through; behind an isolating pane they would be light from behind a wall.
+        public bool GlassIsolates = true;
+        // Compatible candidates (same zone, seeing each other) closer than this are redundant (spec §10, local radius).
+        public float MinSpacing = .35f;
+        // Stage 4. Furniture smaller than this gets no probes of its own (it is still an obstacle); long top edges get a middle probe.
+        public float FurnitureMinSize = .4f;
+        public float FurnitureMinThickness = .05f;
+        public float FurnitureEdgeLength = 1.2f;
+        // A corner of one piece within this much (beyond the offset) of another large solid piece, and not above it, is where the two
+        // meet (a bench at the foot of a bed), not an outer corner: the pair gets the corners of its joint outline.
+        public float FurnitureJoinGap = .1f;
+        // A top corner meets a neighbour that is at least as high, within this: a bench as high as the bed at its foot.
+        public float FurnitureJoinHeight = .05f;
+        // Only large furniture gets probes of its own: by the volume of its body, not its box (a sofa, a bed, a dresser, a closed
+        // wardrobe; not a chair, a stool, a TV or a table on legs, whose box is mostly air). The rest is only an obstacle.
+        public float LargeFurnitureVolume = .3f;
+        // And a body that fills its box, so its box stands for it: a dresser, a sofa or a bed ~0.6–1; a chair or a frame armchair
+        // ~0.35–0.5. A tall object (an open rack) shades the room whatever its fill.
+        public float LargeFurnitureFill = .55f;
+        public float TallFurnitureHeight = 1.5f;
+        public float TallFurnitureLength = .6f;
+        public float FurnitureVolumeCell = .05f;
+        // An armchair on a frame (the user's decision: armchairs get probes, chairs do not): at least this deep on its long side and
+        // this wide on the short one, a seat across most of its plan, armchair height and a body of an armchair, not of a brick pile.
+        public float ArmchairDepth = .8f;
+        public float ArmchairWidth = .6f;
+        public float ArmchairSeatCover = .5f;
+        public float ArmchairMinHeight = .75f;
+        public float ArmchairMaxHeight = 1.3f;
+        public float ArmchairMinBody = .15f;
+        public float ArmchairMaxBody = 1f;
+        public float SeatBandLow = .25f;
+        public float SeatBandHigh = .55f;
+        // Silhouettes need no fine cells: a large object gets a coarser grid (speed; the threshold is far from the cell size).
+        public int FurnitureVolumeMaxCells = 250_000;
+        // Lower than this (a rug, a cable on the floor) covers a surface rather than stands in the room.
+        public float FurnitureMinHeight = .15f;
+        // Furniture whose top is this close to the local ceiling and whose bottom is this high above the floor hangs there.
+        public float CeilingFixtureGap = .15f;
+        public float CeilingFixtureHeight = 1.5f;
+        // Convex corners: share of wall in a disk around a boundary cell of a horizontal slice; ~0.5 on a straight wall,
+        // ~0.25 at a 90° convex corner, ~0.75 at an inner corner. The disk averages out the voxel stair-steps of rotated walls.
+        public float ProtrusionRadius = .35f;
+        // A low (high) inner corner is a room corner within the offset plus this of the local floor (ceiling) of the shell.
+        public float CornerShellTolerance = .2f;
+        // A floor corner with furniture this close overhead is the gap under a sofa or a sideboard, not a corner of the room
+        // (its legs and base pass for walls). A table top 0.75 m up leaves the room corner under it.
+        public float UnderFurnitureCover = .5f;
+        public float ConvexShare = .36f;
+        public float SliceHeight = 1.2f;
+    }
+
+    // Stage 3: candidates at the inner corners of the eroded reachable volume (§5.1) and paired probes at portals (§6.1),
+    // each checked against the real triangles (§7). Pure data in and out; runs on a worker.
+    internal static class ProbeCandidateGenerator
+    {
+        public static List<ProbeCandidate> Run(ProbeSpaceAnalysis space, ProbeTriangle[] triangles, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
+            CancellationToken cancel) => Run(space, triangles, sources, settings, cancel, out _);
+
+        // geometry: the triangle index the candidates were checked against, for later stages that check added probes the same way.
+        public static List<ProbeCandidate> Run(ProbeSpaceAnalysis space, ProbeTriangle[] triangles, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
+            CancellationToken cancel, out ProbeGeometryIndex geometry)
+        {
+            var grid = space.Grid;
+            var nearest = new int[grid.Count];
+            var distance = space.Distance(space.Blocked, true, cancel, nearest);
+            float offsetCells = settings.Offset / grid.CellSize;
+            // Cell centres sit half a cell further from the surface than the distance between centres suggests.
+            float threshold = (offsetCells + .5f) * (offsetCells + .5f);
+
+            geometry = new ProbeGeometryIndex(triangles, cancel);
+            var candidates = new List<ProbeCandidate>();
+            AddPortalPairs(space, geometry, sources, settings, candidates, cancel);
+            AddOutsideOpenings(space, geometry, sources, settings, candidates);
+            // Before the corners: a corner of the floor at a large piece of furniture is a support, at a chair it is not.
+            MeasureFurniture(triangles, sources, settings, cancel);
+            AddCorners(space, geometry, sources, distance, nearest, threshold, settings, candidates, cancel);
+            AddProtrusions(space, settings, candidates, cancel);
+            AddFurniture(space, sources, settings, candidates);
+
+            foreach (var candidate in candidates)
+            {
+                cancel.ThrowIfCancellationRequested();
+                Check(space, geometry, candidate, settings);
+            }
+            MarkDuplicates(candidates, settings);
+            KeepSpacing(geometry, candidates, settings);
+            return candidates;
+        }
+
+        private static bool Eroded(ProbeSpaceAnalysis space, float[] distance, float threshold, int index) =>
+            space.Has(index, ProbeCellStates.Reachable) && distance[index] >= threshold;
+
+        // Cells of the eroded volume that border space excluded because it is too close to geometry; each looks at the surfaces
+        // nearest to its 3×3×3 neighbourhood. Three or more clearly different directions mean an inner corner.
+        private static void AddCorners(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, float[] distance, int[] nearest, float threshold,
+            ProbeCandidateSettings settings, List<ProbeCandidate> candidates, CancellationToken cancel)
+        {
+            var grid = space.Grid;
+            var directions = new Dictionary<int, Vector3>();
+            for (int index = 0; index < grid.Count; index++)
+            {
+                if (!Eroded(space, distance, threshold, index) || nearest[index] < 0)
+                    continue;
+                grid.Coordinates(index, out int x, out int y, out int z);
+                if (!Bordered(x + 1, y, z) && !Bordered(x - 1, y, z) && !Bordered(x, y + 1, z) && !Bordered(x, y - 1, z) && !Bordered(x, y, z + 1) && !Bordered(x, y, z - 1))
+                    continue;
+                grid.Coordinates(nearest[index], out int sx, out int sy, out int sz);
+                directions[index] = grid.ToWorldDirection(new Vector3(x - sx, y - sy, z - sz)).normalized;
+
+                bool Bordered(int nx, int ny, int nz)
+                {
+                    if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
+                        return false;
+                    int next = grid.Index(nx, ny, nz);
+                    return !Eroded(space, distance, threshold, next) && (space.Blocked(next) || distance[next] < threshold);
+                }
+            }
+            cancel.ThrowIfCancellationRequested();
+
+            var corners = new Dictionary<int, List<Vector3>>();
+            foreach (var pair in directions)
+            {
+                grid.Coordinates(pair.Key, out int x, out int y, out int z);
+                var clusters = new List<Vector3>();
+                for (int dz = -1; dz <= 1; dz++)
+                    for (int dy = -1; dy <= 1; dy++)
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            int nx = x + dx, ny = y + dy, nz = z + dz;
+                            if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
+                                continue;
+                            if (directions.TryGetValue(grid.Index(nx, ny, nz), out var direction) && clusters.All(cluster => Vector3.Angle(cluster, direction) >= settings.ClusterAngle))
+                                clusters.Add(direction);
+                        }
+                var distinct = Spread(clusters, settings.FeatureAngle);
+                if (distinct.Count >= 3)
+                    corners[pair.Key] = distinct;
+            }
+            cancel.ThrowIfCancellationRequested();
+
+            var visited = new HashSet<int>();
+            var queue = new Queue<int>();
+            var otherEnds = new List<ProbeCandidate>();
+            foreach (int start in corners.Keys.OrderBy(index => index))
+            {
+                if (!visited.Add(start))
+                    continue;
+                var members = new List<int>();
+                queue.Enqueue(start);
+                while (queue.Count > 0)
+                {
+                    int index = queue.Dequeue();
+                    members.Add(index);
+                    grid.Coordinates(index, out int x, out int y, out int z);
+                    for (int dz = -1; dz <= 1; dz++)
+                        for (int dy = -1; dy <= 1; dy++)
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                int nx = x + dx, ny = y + dy, nz = z + dz;
+                                if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
+                                    continue;
+                                int next = grid.Index(nx, ny, nz);
+                                if (corners.ContainsKey(next) && visited.Add(next))
+                                    queue.Enqueue(next);
+                            }
+                }
+
+                // spec §6: an inner corner has a low and a high support. A cluster that runs the whole vertical edge gives both
+                // (its cells by the floor and by the ceiling); one without floor or ceiling (mid-height) gives none.
+                var low = members.Where(index => corners[index].Any(direction => direction.y > .7f)).ToList();
+                var high = members.Where(index => corners[index].Any(direction => direction.y < -.7f)).ToList();
+                if (low.Count > 0)
+                    Emit(low.Except(high).Any() ? low.Except(high).ToList() : low, ProbeCandidatePurpose.CornerLow);
+                if (high.Count > 0)
+                    Emit(high.Except(low).Any() ? high.Except(low).ToList() : high, ProbeCandidatePurpose.CornerHigh);
+
+                // A corner of the room: by the local floor (or ceiling) of the shell, within the offset and a tolerance for skirting
+                // and cornices. A corner on furniture (a shelf top by the wall) is the furniture rule's; it still gives the ceiling
+                // end of its vertical edge.
+                void Emit(List<int> part, ProbeCandidatePurpose purpose)
+                {
+                    var centroid = part.Aggregate(Vector3.zero, (sum, index) => sum + grid.Center(index)) / part.Count;
+                    int representative = part.OrderBy(index => (grid.Center(index) - centroid).sqrMagnitude).ThenBy(index => index).First();
+                    var surfaces = part.SelectMany(index => corners[index]).ToList();
+                    var found = grid.Center(representative);
+                    var end = OtherEnd(space, geometry, sources, found, purpose, surfaces, settings);
+                    if (end != null)
+                        otherEnds.Add(end);
+                    bool known = LocalFloorAndCeiling(space, found, out float floor, out float ceiling);
+                    float fromShell = purpose == ProbeCandidatePurpose.CornerLow ? found.y - floor : ceiling - found.y;
+                    if (!known || fromShell > settings.Offset + settings.CornerShellTolerance)
+                        return;
+                    // And two walls around it within the offset and the tolerance, of the shell or of large furniture (the floor by
+                    // a bed or a dresser): a skirting board in front of a wall does not hide it, the legs and seat of a chair are no walls.
+                    var shellWalls = ShellWalls(geometry, sources, grid.Rotation, found, settings.Offset + settings.CornerShellTolerance + grid.CellSize, settings,
+                        purpose == ProbeCandidatePurpose.CornerLow ? 1f : 0f);
+                    var corner = new ProbeCandidate
+                    {
+                        position = PinToSurfaces(space, geometry, found, surfaces, settings),
+                        found = found,
+                        zone = ZoneName(space, representative),
+                        purpose = purpose,
+                        reason = $"Inner corner: {DescribeSurfaces(surfaces)}, {part.Count} cells",
+                    };
+                    if (shellWalls.Count < 2)
+                        Reject(corner, $"Not a corner: walls of the shell or of large furniture nearby {shellWalls.Count} ({string.Join(", ", shellWalls.Select(wall => wall.ToString("F2")))})");
+                    else if (purpose == ProbeCandidatePurpose.CornerLow && UnderFurniture(geometry, sources, found, settings) is string cover)
+                        Reject(corner, $"A gap under the object {cover}, not a corner of the room");
+                    candidates.Add(corner);
+                }
+            }
+            // After all voxel corners: where both ends were found, the voxel one wins at the minimum distance.
+            candidates.AddRange(otherEnds);
+        }
+
+        // Distinct walls around a point within the reach, by horizontal rays, as their normals towards the point: the shell
+        // (architecture, glass) and large furniture. Small furniture is looked through: a skirting board in front of a wall
+        // does not hide it, chair legs are not walls. Voxel directions cannot tell this: by a skirting board the nearest surface
+        // is its top edge, slanted. From a low corner (`up` = 1) also 0.3 and 0.6 m higher: a modular wall mesh often starts
+        // above the skirting. Never down from a high corner: furniture below the ceiling would pass for a wall.
+        private static List<Vector3> ShellWalls(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Quaternion axes, Vector3 point, float reach, ProbeCandidateSettings settings,
+            float up = 0f)
+        {
+            var normals = new List<Vector3>();
+            for (int i = 0; i < (up > 0f ? 48 : 16); i++)
+            {
+                var origin = point + Vector3.up * (up * (i / 16) * .3f);
+                // Half a step off the axes: no ray runs along a wall or a furniture face, grazing its edge by float noise.
+                float angle = (i % 16 + .5f) * Mathf.PI / 8f;
+                // In the grid's axes (the walls'), so a turned room is probed the same way.
+                var direction = axes * new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+                if (!geometry.Ray(origin, direction, reach, out var hit, source => sources[source].kind != ProbeGeometryClass.Furniture || IsLarge(sources[source], settings)))
+                    continue;
+                var normal = new Vector3(hit.normal.x, 0f, hit.normal.z);
+                if (normal.sqrMagnitude < .25f)
+                    continue;
+                normal = (Vector3.Dot(normal, direction) > 0f ? -normal : normal).normalized;
+                if (normals.All(known => Vector3.Angle(known, normal) >= settings.ClusterAngle))
+                    normals.Add(normal);
+            }
+            return Spread(normals, settings.FeatureAngle);
+        }
+
+        // The furniture group right above a floor point, within `UnderFurnitureCover`; null when nothing covers it.
+        private static string UnderFurniture(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Vector3 point, ProbeCandidateSettings settings) =>
+            geometry.Ray(point, Vector3.up, settings.UnderFurnitureCover, out var hit, source => sources[source].kind == ProbeGeometryClass.Furniture)
+                ? sources[hit.source].group
+                : null;
+
+        // spec §6: an inner corner has a low and a high support. When only one end shows up in the voxels (the ceiling corner
+        // over a sideboard is a corner of air, the floor one hides under it), the other is put at the local ceiling or floor
+        // in the same plan position, if at least two walls of the shell are still there (rays within a few offsets).
+        private static ProbeCandidate OtherEnd(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Vector3 found, ProbeCandidatePurpose purpose, List<Vector3> surfaces,
+            ProbeCandidateSettings settings)
+        {
+            if (purpose != ProbeCandidatePurpose.CornerLow && purpose != ProbeCandidatePurpose.CornerHigh)
+                return null;
+            var walls = Spread(surfaces.Where(direction => Mathf.Abs(direction.y) < .3f).ToList(), settings.FeatureAngle);
+            if (walls.Count < 2 || !LocalFloorAndCeiling(space, found, out float floor, out float ceiling))
+                return null;
+            bool up = purpose == ProbeCandidatePurpose.CornerLow;
+            var start = new Vector3(found.x, up ? ceiling - settings.Offset : floor + settings.Offset, found.z);
+            if (!up && UnderFurniture(geometry, sources, start, settings) != null)
+                return null;
+            // Walls of the shell, not furniture: under a chair seat the legs would pass for walls.
+            var standing = ShellWalls(geometry, sources, space.Grid.Rotation, start, settings.Offset * 3f, settings, up ? 0f : 1f);
+            if (standing.Count < 2)
+                return null;
+            var bounds = standing.Append(new Vector3(0f, up ? -1f : 1f, 0f)).ToList();
+            return new ProbeCandidate
+            {
+                position = PinToSurfaces(space, geometry, start, bounds, settings),
+                found = start,
+                purpose = up ? ProbeCandidatePurpose.CornerHigh : ProbeCandidatePurpose.CornerLow,
+                reason = $"Inner corner: the {(up ? "top" : "bottom")} of the same vertical corner ({DescribeSurfaces(surfaces)} found {(up ? "below" : "above")})",
+            };
+        }
+
+        // The voxel corner is only approximate. Against each bounding surface of the corner (found by a ray along the voxel direction,
+        // measured with the exact triangle normal) the point is set to the offset; a few rounds settle all surfaces at once.
+        // If the result leaves the zone or crosses geometry, the voxel position stays.
+        private static Vector3 PinToSurfaces(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, Vector3 start, List<Vector3> surfaces, ProbeCandidateSettings settings)
+        {
+            var distinct = Spread(surfaces, settings.FeatureAngle);
+            var point = start;
+            for (int round = 0; round < 3; round++)
+            {
+                foreach (var direction in distinct)
+                {
+                    if (!geometry.Ray(point, -direction, settings.Offset * 4f, out var hit))
+                        continue;
+                    var normal = Vector3.Dot(hit.normal, direction) < 0f ? -hit.normal : hit.normal;
+                    float perpendicular = Vector3.Dot(point - hit.point, normal);
+                    point += normal * (settings.Offset - perpendicular);
+                }
+            }
+
+            bool sameZone = space.Grid.TryCell(start, out int from) && space.Grid.TryCell(point, out int to)
+                && space.Has(to, ProbeCellStates.Reachable) && space.ReachZone[to] == space.ReachZone[from];
+            return sameZone && (point - start).magnitude <= settings.MaxCorrection && geometry.Visible(start, point) ? point : start;
+        }
+
+        // Convex corners of the walls (pillars, protrusions, wall ends) on a horizontal slice of the space enclosed by the architecture,
+        // one slice per selected zone; each gets a low and a high probe at the local floor and ceiling.
+        private static void AddProtrusions(ProbeSpaceAnalysis space, ProbeCandidateSettings settings, List<ProbeCandidate> candidates, CancellationToken cancel)
+        {
+            var grid = space.Grid;
+            int radius = Mathf.Max(1, Mathf.RoundToInt(settings.ProtrusionRadius / grid.CellSize));
+            for (int zone = 0; zone < space.Zones.Count; zone++)
+            {
+                if (!space.Zones[zone].selected)
+                    continue;
+                cancel.ThrowIfCancellationRequested();
+                int layer = Mathf.Clamp(Mathf.RoundToInt((space.Zones[zone].bounds.min.y + settings.SliceHeight - grid.Origin.y) / grid.CellSize), 0, grid.SizeY - 1);
+                int offset = layer * grid.LayerStride;
+                bool Open(int x, int z) => x >= 0 && z >= 0 && x < grid.SizeX && z < grid.SizeZ && space.Shell[offset + grid.Index(x, 0, z)];
+
+                var convex = new Dictionary<int, (float share, Vector2 away)>();
+                for (int z = 0; z < grid.SizeZ; z++)
+                    for (int x = 0; x < grid.SizeX; x++)
+                    {
+                        int index = offset + grid.Index(x, 0, z);
+                        if (!Open(x, z) || space.ZoneBelow[index] != zone || (Open(x + 1, z) && Open(x - 1, z) && Open(x, z + 1) && Open(x, z - 1)))
+                            continue;
+                        int solid = 0, total = 0;
+                        var solidSum = Vector2.zero;
+                        for (int dz = -radius; dz <= radius; dz++)
+                            for (int dx = -radius; dx <= radius; dx++)
+                            {
+                                if (dx * dx + dz * dz > radius * radius)
+                                    continue;
+                                total++;
+                                if (!Open(x + dx, z + dz))
+                                {
+                                    solid++;
+                                    solidSum += new Vector2(dx, dz);
+                                }
+                            }
+                        float share = (float)solid / total;
+                        if (solid > 0 && share <= settings.ConvexShare)
+                            convex[x + grid.SizeX * z] = (share, (-solidSum / solid).normalized);
+                    }
+
+                var visited = new HashSet<int>();
+                var queue = new Queue<int>();
+                foreach (int start in convex.Keys.OrderBy(key => key))
+                {
+                    if (!visited.Add(start))
+                        continue;
+                    // The cluster wraps the corner symmetrically, so its centre lies on the bisector even where the voxel
+                    // stair-steps of a rotated wall shift the single lowest-share cell along the wall.
+                    var members = new List<int>();
+                    queue.Enqueue(start);
+                    while (queue.Count > 0)
+                    {
+                        int key = queue.Dequeue();
+                        members.Add(key);
+                        int kx = key % grid.SizeX, kz = key / grid.SizeX;
+                        for (int dz = -1; dz <= 1; dz++)
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                int nx = kx + dx, nz = kz + dz;
+                                if (nx < 0 || nx >= grid.SizeX || nz < 0 || nz >= grid.SizeZ)
+                                    continue;
+                                int next = nx + grid.SizeX * nz;
+                                if (convex.ContainsKey(next) && visited.Add(next))
+                                    queue.Enqueue(next);
+                            }
+                    }
+
+                    var centre = members.Aggregate(Vector3.zero, (sum, key) => sum + grid.Center(key % grid.SizeX, layer, key / grid.SizeX)) / members.Count;
+                    var away = members.Aggregate(Vector2.zero, (sum, key) => sum + convex[key].away).normalized;
+                    float share = members.Min(key => convex[key].share);
+                    var tip = centre + grid.ToWorldDirection(new Vector3(away.x, 0f, away.y)) * settings.Offset;
+                    if (!LocalFloorAndCeiling(space, tip, out float floor, out float ceiling))
+                        continue;
+                    string reason = $"Convex wall corner: wall share {share:0.00} in a circle of {settings.ProtrusionRadius:0.00} m, {members.Count} cells";
+                    candidates.Add(Make(new Vector3(tip.x, floor + settings.Offset, tip.z), ProbeCandidatePurpose.ProtrusionLow, reason + ", bottom"));
+                    candidates.Add(Make(new Vector3(tip.x, ceiling - settings.Offset, tip.z), ProbeCandidatePurpose.ProtrusionHigh, reason + ", top"));
+                }
+            }
+        }
+
+        // Outer corners of each piece of furniture from its oriented box: above the top corners, at the floor (or under a raised object)
+        // by the outer corners, and the middle of long top edges. A cheap source of candidates; spec §7 checks each against the real
+        // triangles and drops those outside the reachable volume (e.g. behind a wardrobe against a wall). A top point pushed into a
+        // wall the object stands against comes back over the object, at the offset inside its outline: the back of a sofa.
+        private static void AddFurniture(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings, List<ProbeCandidate> candidates)
+        {
+            var tops = new List<ProbeCandidate>();
+            var lows = new List<ProbeCandidate>();
+            float o = settings.Offset;
+            // Flat things (a rug, a poster) cover a surface rather than stand in the room. A thing not baked into the lighting (a door
+            // that opens, a prop that moves) shapes no baked light: it gets no probes of its own.
+            var pieces = sources.Where(source => source.kind == ProbeGeometryClass.Furniture && !source.moves && source.groupSize >= settings.FurnitureMinSize
+                    && source.groupThickness >= settings.FurnitureMinThickness && IsLarge(source, settings))
+                .GroupBy(source => (source.group, source.groupCenter)).Select(group => group.First()).ToList();
+            // A corner meets only a body that fills its box: beside a door frame or an open rack (tall, mostly air) light still goes round.
+            var solid = pieces.Where(piece => piece.groupVolume >= settings.LargeFurnitureFill * 8f * piece.groupExtents.x * piece.groupExtents.y * piece.groupExtents.z).ToList();
+            foreach (var source in pieces)
+            {
+                int topsFrom = tops.Count, lowsFrom = lows.Count;
+                var e = source.groupExtents;
+                var center = source.groupCenter;
+                var rotation = source.groupRotation;
+                float bottom = center.y - e.y;
+                bool known = LocalFloorAndCeiling(space, new Vector3(center.x, bottom + space.Grid.CellSize * 2f, center.z), out float floor, out float roof);
+                bool standsOnFloor = known && bottom - floor < .3f;
+                // A fixture hanging at the ceiling (a lamp box) is part of it for the probes: the ceiling corners serve it.
+                if (known && roof - (center.y + e.y) < settings.CeilingFixtureGap && bottom - floor > settings.CeilingFixtureHeight)
+                    continue;
+                float lowY = standsOnFloor ? floor + o : bottom - o;
+                string name = source.group;
+
+                float topY = center.y + e.y + o;
+                for (int sx = -1; sx <= 1; sx += 2)
+                    for (int sz = -1; sz <= 1; sz += 2)
+                    {
+                        var corner = rotation * new Vector3(sx * (e.x + o), 0f, sz * (e.z + o));
+                        tops.Add(Make(Top(sx, sz), ProbeCandidatePurpose.FurnitureTop, $"Over a corner of the object {name}"));
+                        lows.Add(Make(new Vector3(center.x + corner.x, lowY, center.z + corner.z), ProbeCandidatePurpose.FurnitureLow,
+                            standsOnFloor ? $"At the floor by an outer corner of the object {name}" : $"Under a corner of the raised object {name}"));
+                    }
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    if (2f * e.x > settings.FurnitureEdgeLength)
+                        tops.Add(Make(Top(0, side), ProbeCandidatePurpose.FurnitureEdge, $"Over the middle of a long edge of {name}"));
+                    if (2f * e.z > settings.FurnitureEdgeLength)
+                        tops.Add(Make(Top(side, 0), ProbeCandidatePurpose.FurnitureEdge, $"Over the middle of a long edge of {name}"));
+                }
+                foreach (var candidate in tops.Skip(topsFrom).Concat(lows.Skip(lowsFrom)))
+                {
+                    if (candidate.status == ProbeCandidateStatus.Rejected || candidate.purpose == ProbeCandidatePurpose.FurnitureLow && !standsOnFloor)
+                        continue;
+                    // A top probe is judged at the top it stands over: the offset above it would clear any neighbour of equal height.
+                    bool top = candidate.purpose != ProbeCandidatePurpose.FurnitureLow;
+                    var at = top ? candidate.position - Vector3.up * o : candidate.position;
+                    var other = solid.FirstOrDefault(piece => piece != source && AtJoint(piece, at, o + settings.FurnitureJoinGap, top ? settings.FurnitureJoinHeight : 0f));
+                    if (other == null)
+                        continue;
+                    candidate.status = ProbeCandidateStatus.Rejected;
+                    candidate.check = $"Joint with {other.group}: the corner meets a large object next to it, it is not an outer corner";
+                }
+
+                // Outside the outline on each axis with a sign, or inside it where outside is not reachable (a wall behind).
+                Vector3 Top(int sx, int sz)
+                {
+                    Vector3 At(float ox, float oz)
+                    {
+                        var local = rotation * new Vector3(sx * (e.x + ox), 0f, sz * (e.z + oz));
+                        return new Vector3(center.x + local.x, topY, center.z + local.z);
+                    }
+                    foreach (var (ox, oz) in new[] { (o, o), (-o, o), (o, -o), (-o, -o) })
+                    {
+                        var point = At(ox, oz);
+                        if (space.Grid.TryCell(point, out int cell) && space.Has(cell, ProbeCellStates.Reachable))
+                            return point;
+                    }
+                    return At(o, o);
+                }
+            }
+            candidates.AddRange(tops);
+            candidates.AddRange(lows);
+        }
+
+        // Inside the piece's oriented box widened by `gap` on each side, from its bottom up to its top (plus `above`): against its
+        // side, not above it.
+        private static bool AtJoint(ProbeGeometrySource piece, Vector3 point, float gap, float above)
+        {
+            var e = piece.groupExtents;
+            var local = Quaternion.Inverse(piece.groupRotation) * (point - piece.groupCenter);
+            return Mathf.Abs(local.x) <= e.x + gap && Mathf.Abs(local.z) <= e.z + gap && local.y >= -e.y - gap && local.y <= e.y + above;
+        }
+
+        internal static bool IsLarge(ProbeGeometrySource source, ProbeCandidateSettings settings, bool armchairs = true)
+        {
+            if (source.groupVolume < 0f)
+                throw new InvalidOperationException($"Volume of {source.group} is not measured: call MeasureFurniture first.");
+            var e = source.groupExtents;
+            float box = 8f * e.x * e.y * e.z;
+            bool tall = e.y * 2f >= settings.TallFurnitureHeight && 2f * Mathf.Max(e.x, e.z) >= settings.TallFurnitureLength;
+            return e.y * 2f >= settings.FurnitureMinHeight
+                && (tall || armchairs && IsArmchair(source, settings) || source.groupVolume >= settings.LargeFurnitureVolume && source.groupVolume >= settings.LargeFurnitureFill * box);
+        }
+
+        internal static bool IsArmchair(ProbeGeometrySource source, ProbeCandidateSettings settings)
+        {
+            var e = source.groupExtents;
+            return 2f * Mathf.Max(e.x, e.z) >= settings.ArmchairDepth && 2f * Mathf.Min(e.x, e.z) >= settings.ArmchairWidth
+                && 2f * e.y >= settings.ArmchairMinHeight && 2f * e.y <= settings.ArmchairMaxHeight
+                && source.groupVolume >= settings.ArmchairMinBody && source.groupVolume <= settings.ArmchairMaxBody
+                && source.groupSeatCover >= settings.ArmchairSeatCover;
+        }
+
+        // Volume of each furniture object's body, from its silhouettes in its own axes: (front area × side area) / height, exact
+        // for a solid box. A chair or a table on legs leaves most of its box empty in at least one view; a sofa, a dresser, a bed
+        // or a closed wardrobe does not. Projections do not care whether the mesh is closed (game meshes often have no bottom).
+        internal static void MeasureFurniture(ProbeTriangle[] triangles, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings, CancellationToken cancel)
+        {
+            var groups = new Dictionary<(string, Vector3), List<int>>();
+            for (int s = 0; s < sources.Count; s++)
+            {
+                if (sources[s].kind != ProbeGeometryClass.Furniture)
+                    continue;
+                var key = (sources[s].group, sources[s].groupCenter);
+                if (!groups.TryGetValue(key, out var members))
+                    groups[key] = members = new List<int>();
+                members.Add(s);
+            }
+            var bySource = triangles.ToLookup(triangle => triangle.source);
+            foreach (var members in groups.Values)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var first = sources[members[0]];
+                var own = members.SelectMany(s => bySource[s]).ToArray();
+                float seat = 0f;
+                float volume = own.Length == 0 ? 0f : BodyVolume(own, first.groupCenter, first.groupRotation, first.groupExtents, settings, cancel, out seat);
+                foreach (int s in members)
+                {
+                    sources[s].groupVolume = volume;
+                    sources[s].groupSeatCover = seat;
+                }
+            }
+        }
+
+        private static float BodyVolume(ProbeTriangle[] triangles, Vector3 center, Quaternion rotation, Vector3 extents, ProbeCandidateSettings settings, CancellationToken cancel,
+            out float seatCover)
+        {
+            var inverse = Quaternion.Inverse(rotation);
+            Vector3 Local(Vector3 point) => inverse * (point - center);
+            var local = triangles.Select(triangle => new ProbeTriangle(Local(triangle.a), Local(triangle.b), Local(triangle.c), inverse * triangle.normal,
+                triangle.source, triangle.architecture)).ToArray();
+            var size = extents * 2f;
+            float cell = Mathf.Max(settings.FurnitureVolumeCell, Mathf.Pow(size.x * size.y * size.z / settings.FurnitureVolumeMaxCells, 1f / 3f));
+            var grid = new ProbeVoxelGrid(new Bounds(Vector3.zero, size + Vector3.one * cell), cell, long.MaxValue);
+            var mask = new byte[grid.Count];
+            ProbeVoxelizer.RasterizeMask(grid, local, mask, cancel);
+
+            var front = new bool[grid.SizeX * grid.SizeY];
+            var side = new bool[grid.SizeZ * grid.SizeY];
+            var seat = new bool[grid.SizeX * grid.SizeZ];
+            for (int index = 0; index < grid.Count; index++)
+            {
+                if (mask[index] == 0)
+                    continue;
+                grid.Coordinates(index, out int x, out int y, out int z);
+                front[x + y * grid.SizeX] = true;
+                side[z + y * grid.SizeZ] = true;
+                float above = grid.Origin.y + (y + .5f) * cell + extents.y;
+                if (above >= settings.SeatBandLow && above <= settings.SeatBandHigh)
+                    seat[x + z * grid.SizeX] = true;
+            }
+            int plan = 0, covered = 0;
+            for (int z = 0; z < grid.SizeZ; z++)
+                for (int x = 0; x < grid.SizeX; x++)
+                {
+                    if (Mathf.Abs(grid.Origin.x + (x + .5f) * cell) > extents.x || Mathf.Abs(grid.Origin.z + (z + .5f) * cell) > extents.z)
+                        continue;
+                    plan++;
+                    if (seat[x + z * grid.SizeX])
+                        covered++;
+                }
+            seatCover = plan > 0 ? (float)covered / plan : 0f;
+            float frontArea = front.Count(filled => filled) * cell * cell;
+            float sideArea = side.Count(filled => filled) * cell * cell;
+            return frontArea * sideArea / (grid.SizeY * cell);
+        }
+
+        private static ProbeCandidate Make(Vector3 position, ProbeCandidatePurpose purpose, string reason) =>
+            new ProbeCandidate { position = position, found = position, purpose = purpose, reason = reason };
+
+        // Top of the nearest Architecture below the point and bottom of the nearest above it, by the column of the grid.
+        internal static bool LocalFloorAndCeiling(ProbeSpaceAnalysis space, Vector3 point, out float floor, out float ceiling)
+        {
+            var grid = space.Grid;
+            floor = ceiling = float.NaN;
+            if (!grid.TryCell(point, out int start) || (grid.Solid[start] & (byte)ProbeGeometryClass.Architecture) != 0)
+                return false;
+            int stride = grid.LayerStride;
+            for (int index = start; index >= 0; index -= stride)
+            {
+                if ((grid.Solid[index] & (byte)ProbeGeometryClass.Architecture) != 0)
+                {
+                    floor = grid.Center(index).y + grid.CellSize * .5f;
+                    break;
+                }
+            }
+            for (int index = start; index < grid.Count; index += stride)
+            {
+                if ((grid.Solid[index] & (byte)ProbeGeometryClass.Architecture) != 0)
+                {
+                    ceiling = grid.Center(index).y - grid.CellSize * .5f;
+                    break;
+                }
+            }
+            return !float.IsNaN(floor) && !float.IsNaN(ceiling);
+        }
+
+        // Largest subset of directions that differ pairwise by at least the angle. A greedy pass depends on the visiting order:
+        // the diagonal towards an edge can hide both faces of that edge. Few directions, so subsets are enumerated;
+        // among equally large subsets the widest spread wins (the faces rather than the diagonals between them).
+        private static List<Vector3> Spread(List<Vector3> directions, float angle)
+        {
+            var unique = new List<Vector3>();
+            foreach (var direction in directions)
+            {
+                if (unique.All(other => Vector3.Angle(other, direction) >= 1f))
+                    unique.Add(direction);
+            }
+            if (unique.Count > 12)
+                unique = unique.Take(12).ToList();
+
+            List<Vector3> best = new List<Vector3>();
+            float bestSpread = -1f;
+            for (int mask = 1; mask < 1 << unique.Count; mask++)
+            {
+                var subset = new List<Vector3>();
+                for (int i = 0; i < unique.Count; i++)
+                {
+                    if ((mask & (1 << i)) != 0)
+                        subset.Add(unique[i]);
+                }
+                bool separated = true;
+                float spread = 0f;
+                for (int i = 0; i < subset.Count && separated; i++)
+                    for (int j = i + 1; j < subset.Count && separated; j++)
+                    {
+                        float between = Vector3.Angle(subset[i], subset[j]);
+                        separated = between >= angle;
+                        spread += between;
+                    }
+                if (!separated)
+                    continue;
+                if (subset.Count > best.Count || (subset.Count == best.Count && spread > bestSpread))
+                {
+                    best = subset;
+                    bestSpread = spread;
+                }
+            }
+            return best;
+        }
+
+        private static string DescribeSurfaces(List<Vector3> directions)
+        {
+            int walls = 0;
+            var horizontal = new List<Vector3>();
+            foreach (var direction in directions.Where(direction => Mathf.Abs(direction.y) <= .7f))
+            {
+                var flat = new Vector3(direction.x, 0f, direction.z).normalized;
+                if (horizontal.All(other => Vector3.Angle(other, flat) >= 60f))
+                {
+                    horizontal.Add(flat);
+                    walls++;
+                }
+            }
+            var parts = new List<string>();
+            if (directions.Any(direction => direction.y > .7f)) parts.Add("floor");
+            if (directions.Any(direction => direction.y < -.7f)) parts.Add("ceiling");
+            parts.Add($"walls {walls}");
+            return string.Join(" + ", parts);
+        }
+
+        // For each portal: its plane from the portal cells, then on each jamb line a probe on either side, low and high,
+        // each in the reachable volume of its own zone and at the offset from geometry.
+        private static void AddPortalPairs(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
+            List<ProbeCandidate> candidates, CancellationToken cancel)
+        {
+            var grid = space.Grid;
+            // Walkable portals, then openings in the walls closed for the player by a collider only (spec §6.1): seen open, light
+            // goes through. One filled by a leaf (a static door, which never opens; furniture in its bounds, as in the layout's
+            // barrier) is a wall for the light and gets no pairs (the user's decision); a leaf that moves (not baked: a door
+            // that opens in play) leaves the opening open.
+            // Last, the exits into floor of no zone: the room's side only, nothing behind them is calculated.
+            var openings = space.Portals.Select(portal => (portal, closed: false))
+                .Concat(space.ShellPortals.Where(shell => !space.Portals.Any(portal => portal.MatchesOpening(shell, space.Grid.CellSize)))
+                    .Select(portal => (portal, closed: true)))
+                .Concat(space.Exits.Select(portal => (portal, closed: true)))
+                .ToList();
+            for (int portalIndex = 0; portalIndex < openings.Count; portalIndex++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var (portal, closed) = openings[portalIndex];
+                bool exit = portal.zoneB < 0;
+                string names = $"{space.Zones[portal.zoneA].name} ↔ {(exit ? "floor of no room" : space.Zones[portal.zoneB].name)}";
+                var zoneOf = closed ? space.ZoneBelow : space.ReachZone;
+                var cells = PortalCells(space, portal, closed);
+                if (cells.Count == 0)
+                    continue;
+
+                var points = cells.Select(grid.Center).ToList();
+                var center = points.Aggregate(Vector3.zero, (sum, point) => sum + point) / points.Count;
+                var width = PrincipalHorizontalAxis(points, center);
+                var normal = Vector3.Cross(width, Vector3.up);
+                float wMin = points.Min(point => Vector3.Dot(point - center, width));
+                float wMax = points.Max(point => Vector3.Dot(point - center, width));
+                float yMin = points.Min(point => point.y), yMax = points.Max(point => point.y);
+                if (closed && Leaf(center, normal, yMin, yMax) is string leaf)
+                {
+                    candidates.Add(new ProbeCandidate
+                    {
+                        position = center, found = center, purpose = ProbeCandidatePurpose.PortalLow, status = ProbeCandidateStatus.Rejected, portal = portalIndex,
+                        reason = $"Opening {names} closed by the leaf {leaf}",
+                        check = "A static door does not open: for light it is a wall, no paired probes are needed",
+                    });
+                    continue;
+                }
+                if (ZoneAt(space, zoneOf, center + normal * settings.PortalSearch * .5f) == portal.zoneA)
+                    normal = -normal;
+
+                // On the jamb lines themselves: the probe stands in the room in front of the wall, at the offset from the wall face,
+                // where the opening edge is (not inside the reveal).
+                float half = grid.CellSize * .5f;
+                var jambs = new[] { (wMin - half, width), (wMax + half, -width) };
+                var heights = new[] { (ProbeCandidatePurpose.PortalLow, yMin + settings.Offset), (ProbeCandidatePurpose.PortalHigh, yMax - settings.Offset) };
+                float inset = Mathf.Min(settings.PortalInset, (wMax - wMin) * .5f);
+                foreach (var (jamb, inward) in jambs)
+                {
+                    foreach (var (purpose, height) in heights)
+                    {
+                        var basePoint = center + width * jamb;
+                        basePoint.y = height;
+                        var sideA = PlaceOnSide(space, geometry, settings, basePoint, -normal, portal.zoneA, purpose, inward, inset);
+                        var sideB = exit ? null : PlaceOnSide(space, geometry, settings, basePoint, normal, portal.zoneB, purpose, inward, inset);
+                        foreach (var candidate in new[] { sideA, sideB }.Where(candidate => candidate != null))
+                        {
+                            candidate.portal = portalIndex;
+                            candidate.reason = $"Opening {names}{(exit ? " (into a part of the scene filed under no room: give it a zone to calculate it)" : closed ? " (closed to the player: a leaf or a collider)" : "")}: jamb, {(purpose == ProbeCandidatePurpose.PortalLow ? "bottom" : "top")}" +
+                                (candidate.status == ProbeCandidateStatus.Rejected ? "" : $", the side of {candidate.zone}");
+                        }
+                        if (sideB != null)
+                        {
+                            sideA.pair = candidates.Count + 1;
+                            sideB.pair = candidates.Count;
+                        }
+                        candidates.Add(sideA);
+                        if (sideB != null)
+                            candidates.Add(sideB);
+                    }
+                }
+            }
+
+            // A door in the closed opening: an object whose box takes in the opening's middle (the frame and leaf of a static door,
+            // as in the layout's barrier), or furniture across the opening at two of three heights (a leaf without a frame).
+            string Leaf(Vector3 center, Vector3 normal, float bottom, float top)
+            {
+                var middle = new Vector3(center.x, (bottom + top) * .5f, center.z);
+                var framed = sources.FirstOrDefault(source => source.kind == ProbeGeometryClass.Furniture && !source.moves && source.groupBounds.Contains(middle));
+                if (framed != null)
+                    return framed.group;
+                var leaves = new List<string>();
+                foreach (float t in new[] { .25f, .5f, .75f })
+                {
+                    var from = new Vector3(center.x, Mathf.Lerp(bottom, top, t), center.z) - normal * settings.PortalSearch * .5f;
+                    if (geometry.Ray(from, normal, settings.PortalSearch, out var hit, source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].moves))
+                        leaves.Add(sources[hit.source].group);
+                }
+                return leaves.Count >= 2 ? leaves[0] : null;
+            }
+        }
+
+        // Openings to the outside (ProbeSpaceLeak.opening) and glazed windows: on each jamb line, low (sill or floor) and high
+        // (lintel), in the room in front of the wall at the offset, like the room side of a portal pair; and the same on the
+        // outer face, through the wall, so the room's probes blend with the light outside the window and not with whatever
+        // probe stands far off in the street.
+        private static void AddOutsideOpenings(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
+            List<ProbeCandidate> candidates)
+        {
+            foreach (var leak in space.Leaks.Where(leak => leak.opening).Concat(space.Glazed))
+            {
+                var heights = new[]
+                {
+                    (ProbeCandidatePurpose.WindowLow, leak.bottom + settings.Offset),
+                    (ProbeCandidatePurpose.WindowHigh, leak.top - settings.Offset),
+                };
+                foreach (float jamb in new[] { -leak.width * .5f, leak.width * .5f })
+                {
+                    foreach (var (purpose, height) in heights)
+                    {
+                        var basePoint = leak.center + leak.along * jamb;
+                        basePoint.y = height;
+                        var candidate = PlaceOnSide(space, geometry, settings, basePoint, leak.inward, leak.roomZone, purpose);
+                        string what = (leak.glazed ? $"Glazed {(leak.window ? "window" : "door")} ({space.Zones[leak.roomZone].name}), "
+                            : $"{(leak.window ? "Window" : "Opening")} to the outside or into a part of the scene that is switched off ({space.Zones[leak.roomZone].name}), ") +
+                            $"{leak.width:0.00}×{leak.top - leak.bottom:0.00} m: jamb, {(purpose == ProbeCandidatePurpose.WindowLow ? leak.window ? "sill" : "bottom" : "lintel")}";
+                        candidate.reason = what;
+                        candidates.Add(candidate);
+                        if (candidate.status == ProbeCandidateStatus.Rejected || leak.glazed && settings.GlassIsolates)
+                            continue;
+                        // Off the jamb line by the offset, so the line from the room's probe passes the jamb and does not graze it.
+                        var outer = basePoint - leak.along * (Mathf.Sign(jamb) * Mathf.Min(settings.Offset, leak.width * .25f));
+                        var outside = PlaceOutside(space, geometry, sources, settings, candidate.position, outer, -leak.inward,
+                            purpose == ProbeCandidatePurpose.WindowLow ? ProbeCandidatePurpose.WindowOutsideLow : ProbeCandidatePurpose.WindowOutsideHigh);
+                        if (outside == null)
+                            continue;
+                        outside.sourceRoom = candidate.zone;
+                        outside.sourceRoomPoint = candidate.position;
+                        outside.reason = what + ", the outer face";
+                        outside.pair = candidates.Count - 1;
+                        candidate.pair = candidates.Count;
+                        candidates.Add(outside);
+                    }
+                }
+            }
+        }
+
+        // The outer face of an opening: from its plane outwards (through a reveal as deep as OutsideReach) to the first point
+        // past the room's enclosed space that is free of geometry by the offset and seen from the room's probe through the
+        // opening. Null when there is none: the outside is a wall of the next building, a balcony's rail.
+        private static ProbeCandidate PlaceOutside(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
+            Vector3 room, Vector3 start, Vector3 outward, ProbeCandidatePurpose purpose)
+        {
+            var grid = space.Grid;
+            float clearance = settings.Offset - settings.ClearanceTolerance;
+            for (float along = settings.Offset; along <= OutsideReach + 1e-4f; along += grid.CellSize)
+            {
+                var point = start + outward * along;
+                if (!grid.TryCell(point, out int cell))
+                    return null;
+                // The room's own enclosed air, or something solid: not yet out.
+                if (space.Blocked(cell) || space.Has(cell, ProbeCellStates.Free) && !space.Has(cell, ProbeCellStates.Leak))
+                    continue;
+                // Seen through the pane of a glazed window; a pane that separates light hides it.
+                var towards = point - room;
+                if (geometry.Nearest(point, clearance, out _)
+                    || geometry.Ray(room, towards.normalized, towards.magnitude - .002f, out _, source => sources[source].kind != ProbeGeometryClass.Glass || settings.GlassIsolates))
+                    continue;
+                return new ProbeCandidate { position = point, found = point, purpose = purpose };
+            }
+            return null;
+        }
+
+        // How deep a wall an opening's outer face is looked for through: a thick masonry wall with its reveal and sill.
+        private const float OutsideReach = 1.2f;
+
+        internal static bool IsOutside(ProbeCandidatePurpose purpose) =>
+            purpose == ProbeCandidatePurpose.WindowOutsideLow || purpose == ProbeCandidatePurpose.WindowOutsideHigh;
+
+        // Walks away from the portal plane, and up by at most the lift for a raised floor, to a point of the zone's reachable volume
+        // at the offset from the real triangles; then the same a little further into the opening (along `inward`, at most `inset`)
+        // where the jamb line is against a wall. Of all such points the one nearest to the ideal (on the jamb line, the offset in
+        // front of the wall) wins; moving into the opening or off the floor counts double moving off the wall. Clearance by the
+        // triangles, not the voxel distance: a turned grid moves the voxels' edge by a cell, and the choice must not jump with it.
+        private static ProbeCandidate PlaceOnSide(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeCandidateSettings settings,
+            Vector3 start, Vector3 direction, int zone, ProbeCandidatePurpose purpose, Vector3 inward = default, float inset = 0f)
+        {
+            var grid = space.Grid;
+            float step = grid.CellSize;
+            bool low = purpose == ProbeCandidatePurpose.PortalLow || purpose == ProbeCandidatePurpose.WindowLow;
+            var tries = new List<(float cost, Vector3 point)>();
+            for (float shift = 0f; shift <= inset + 1e-4f; shift += step)
+                for (float lift = 0f; lift <= settings.PortalLift + 1e-4f; lift += step)
+                    for (float along = settings.Offset; along <= settings.PortalSearch + 1e-4f; along += step)
+                    {
+                        var point = start + inward * shift + direction * along + Vector3.up * (low ? lift : -lift);
+                        tries.Add(((along - settings.Offset) * (along - settings.Offset) + 2f * (shift * shift + lift * lift), point));
+                    }
+            // Rigid rotations round an exact 0.13 m boundary to 0.12999983 m in the DoorTrim fixture.
+            // Ten micrometres absorb float arithmetic noise; Check still enforces MinClearance afterwards.
+            const float clearanceRoundoff = .00001f;
+            float clearance = settings.Offset - settings.ClearanceTolerance - clearanceRoundoff;
+            foreach (var (_, point) in tries.OrderBy(entry => entry.cost))
+            {
+                if (!ReachableNear(space, geometry, point, out int index) || space.ReachZone[index] != zone || geometry.Nearest(point, clearance, out _))
+                    continue;
+                return new ProbeCandidate { position = point, found = point, zone = space.Zones[zone].name, purpose = purpose };
+            }
+            return new ProbeCandidate
+            {
+                position = start + direction * settings.Offset,
+                found = start + direction * settings.Offset,
+                zone = space.Zones[zone].name,
+                purpose = purpose,
+                status = ProbeCandidateStatus.Rejected,
+                check = $"No place on this side of the opening at {settings.Offset:0.00} m from the surfaces within {settings.PortalSearch:0.00} m",
+            };
+        }
+
+        // A walkable portal is its Portal cells; a closed one is the architecture-enclosed space of its two zones inside its bounds.
+        private static List<int> PortalCells(ProbeSpaceAnalysis space, ProbeSpacePortal portal, bool closed)
+        {
+            var grid = space.Grid;
+            var bounds = portal.localBounds;
+            bounds.Expand(grid.CellSize * 2f);
+            var cells = new List<int>();
+            if (!grid.TryCell(grid.Aligned ? bounds.min : grid.Rotation * bounds.min, out int from))
+                from = 0;
+            for (int index = from; index < grid.Count; index++)
+            {
+                if (closed ? !space.Shell[index] : !space.Has(index, ProbeCellStates.Portal))
+                    continue;
+                if (!bounds.Contains(grid.ToLocal(grid.Center(index))))
+                    continue;
+                int zone = closed ? space.ZoneBelow[index] : space.ReachZone[index];
+                if (zone == portal.zoneA || zone == portal.zoneB)
+                    cells.Add(index);
+            }
+            return cells;
+        }
+
+        // Largest-variance direction of the points in plan (2×2 covariance, closed form).
+        private static Vector3 PrincipalHorizontalAxis(List<Vector3> points, Vector3 center)
+        {
+            float xx = 0f, xz = 0f, zz = 0f;
+            foreach (var point in points)
+            {
+                float dx = point.x - center.x, dz = point.z - center.z;
+                xx += dx * dx; xz += dx * dz; zz += dz * dz;
+            }
+            float angle = .5f * Mathf.Atan2(2f * xz, xx - zz);
+            return new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+        }
+
+        private static int ZoneAt(ProbeSpaceAnalysis space, short[] zoneOf, Vector3 point) =>
+            space.Grid.TryCell(point, out int index) ? zoneOf[index] : ProbeSpaceAnalysis.NoFloor;
+
+        private static string ZoneName(ProbeSpaceAnalysis space, int index)
+        {
+            int zone = space.ReachZone[index];
+            return zone >= 0 ? space.Zones[zone].name : null;
+        }
+
+        // spec §7 against the real triangles: in the reachable volume, outside solids, with clearance. A small correction away from the
+        // nearest surface is allowed if the segment does not cross geometry and stays in the same zone.
+        internal static void Check(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeCandidate candidate, ProbeCandidateSettings settings)
+        {
+            Place(space, geometry, candidate, settings);
+            if (candidate.status == ProbeCandidateStatus.Accepted)
+                candidate.position += Jitter(space.Grid, candidate.position);
+        }
+
+        // The probes of a rectangular room lie on one sphere (its corners), where the Delaunay tetrahedralization is not unique and
+        // Unity picks a split that depends on the orientation in the world. A smooth shift under a millimetre in the grid's axes
+        // (the walls') makes the split unique and the same for the room turned in the world. It is part of the probe position,
+        // so the baked set is tetrahedralized the way it was checked.
+        private static Vector3 Jitter(ProbeVoxelGrid grid, Vector3 position)
+        {
+            var l = grid.ToLocal(position);
+            var shift = new Vector3(Mathf.Sin(1.31f * l.x + 2.17f * l.z + .71f * l.y), Mathf.Sin(1.73f * l.y + .91f * l.x + 2.93f * l.z),
+                Mathf.Sin(2.37f * l.z + 1.13f * l.y + 1.97f * l.x));
+            return grid.ToWorldDirection(shift * .0005f);
+        }
+
+        // In the reachable volume: the point's cell, or a face neighbour seen from the point without crossing a triangle (not the
+        // other side of a zero-thickness partition). The volume's edge is a voxel edge; one cell of slack keeps a point on it from
+        // being in or out depending on how the grid is turned. `cell` is the reachable one.
+        internal static bool ReachableNear(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, Vector3 point, out int cell)
+        {
+            var grid = space.Grid;
+            if (!grid.TryCell(point, out cell))
+                return false;
+            if (space.Has(cell, ProbeCellStates.Reachable))
+                return true;
+            grid.Coordinates(cell, out int x, out int y, out int z);
+            foreach (var (dx, dy, dz) in new[] { (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1) })
+            {
+                int nx = x + dx, ny = y + dy, nz = z + dz;
+                if (nx < 0 || ny < 0 || nz < 0 || nx >= grid.SizeX || ny >= grid.SizeY || nz >= grid.SizeZ)
+                    continue;
+                int next = grid.Index(nx, ny, nz);
+                if (space.Has(next, ProbeCellStates.Reachable) && geometry.Visible(point, grid.Center(next)))
+                {
+                    cell = next;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static void Place(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeCandidate candidate, ProbeCandidateSettings settings)
+        {
+            if (candidate.status == ProbeCandidateStatus.Rejected)
+                return;
+            var grid = space.Grid;
+            if (IsOutside(candidate.purpose))
+            {
+                PlaceInAir(geometry, candidate, settings, grid.Rotation);
+                return;
+            }
+            if (!ReachableNear(space, geometry, candidate.position, out int cell))
+            {
+                Reject(candidate, "Outside the reachable volume");
+                return;
+            }
+            int zone = space.ReachZone[cell];
+            candidate.zone ??= zone >= 0 ? space.Zones[zone].name : null;
+            if (OutsideRoomBox(space, candidate, settings) is string box)
+            {
+                Reject(candidate, $"Outside the box of its room {candidate.zone} ({box}): the space above a stairwell or past an opening is another room's");
+                return;
+            }
+            if (InsideSolid(geometry, candidate.position, grid.Rotation))
+            {
+                Reject(candidate, "Inside a closed body: most rays from the point end on the back of surfaces");
+                return;
+            }
+
+            if (!geometry.Nearest(candidate.position, 2f, out var hit))
+            {
+                candidate.status = ProbeCandidateStatus.Accepted;
+                candidate.check = "No surface within 2 m";
+                return;
+            }
+            candidate.clearance = hit.distance;
+            if (Vector3.Dot(candidate.position - hit.point, hit.normal) < -.001f)
+            {
+                candidate.status = ProbeCandidateStatus.Ambiguous;
+                candidate.check = "The nearest surface faces away: possibly inside an object";
+                return;
+            }
+            if (hit.distance >= settings.Offset - settings.ClearanceTolerance)
+            {
+                candidate.status = ProbeCandidateStatus.Accepted;
+                candidate.check = $"Clearance {hit.distance:0.000} m";
+                return;
+            }
+
+            var away = (candidate.position - hit.point).normalized;
+            float shift = Mathf.Min(settings.MaxCorrection, settings.Offset - hit.distance);
+            var moved = candidate.position + away * shift;
+            bool movable = shift > 0f && geometry.Visible(candidate.position, moved)
+                && grid.TryCell(moved, out int movedCell) && space.Has(movedCell, ProbeCellStates.Reachable) && space.ReachZone[movedCell] == zone
+                && geometry.Nearest(moved, 2f, out var movedHit) && movedHit.distance > hit.distance;
+            if (movable)
+            {
+                geometry.Nearest(moved, 2f, out var after);
+                candidate.position = moved;
+                candidate.clearance = after.distance;
+                candidate.status = after.distance >= settings.MinClearance ? ProbeCandidateStatus.Accepted : ProbeCandidateStatus.Rejected;
+                candidate.check = $"Moved {shift:0.000} m off the surface, clearance {after.distance:0.000} m";
+                return;
+            }
+            if (hit.distance >= settings.MinClearance)
+            {
+                candidate.status = ProbeCandidateStatus.Accepted;
+                candidate.check = $"Clearance {hit.distance:0.000} m is less than wanted, cannot be moved";
+                return;
+            }
+            Reject(candidate, $"Clearance {hit.distance:0.000} m is less than {settings.MinClearance:0.00} m, cannot be moved");
+        }
+
+        // A probe in free air outside the rooms (the outer face of a window): out of every body and off the surfaces by the
+        // minimum clearance; it is not moved, PlaceOutside chose the place.
+        private static void PlaceInAir(ProbeGeometryIndex geometry, ProbeCandidate candidate, ProbeCandidateSettings settings, Quaternion axes)
+        {
+            if (InsideSolid(geometry, candidate.position, axes))
+            {
+                Reject(candidate, "Inside a closed body: most rays from the point end on the back of surfaces");
+                return;
+            }
+            bool near = geometry.Nearest(candidate.position, 2f, out var hit);
+            candidate.clearance = near ? hit.distance : -1f;
+            if (near && hit.distance < settings.MinClearance)
+            {
+                Reject(candidate, $"Clearance {hit.distance:0.000} m is less than {settings.MinClearance:0.00} m");
+                return;
+            }
+            candidate.status = ProbeCandidateStatus.Accepted;
+            candidate.check = near ? $"In the air outside, clearance {hit.distance:0.000} m" : "In the air outside, no surface within 2 m";
+        }
+
+        // A probe belongs inside the box of its room's walls (by a cell and the offset): the reachable volume of a stairwell
+        // runs on up under the next flight, and a corner's other end found there is the room above's. Null when inside.
+        internal static string OutsideRoomBox(ProbeSpaceAnalysis space, ProbeCandidate candidate, ProbeCandidateSettings settings)
+        {
+            var room = space.Zones.Find(zone => zone.name == candidate.zone);
+            if (room == null || room.bounds.size == Vector3.zero)
+                return null;
+            var box = room.bounds;
+            box.Expand(2f * (settings.Offset + space.Grid.CellSize));
+            return box.Contains(candidate.position) ? null : $"{room.bounds.min:F2} – {room.bounds.max:F2}";
+        }
+
+        private static readonly Vector3[] InsideRays = Enumerable.Range(0, 14).Select(i => i < 6
+            ? new[] { Vector3.right, Vector3.left, Vector3.up, Vector3.down, Vector3.forward, Vector3.back }[i]
+            : new Vector3((i & 1) == 0 ? 1f : -1f, (i & 2) == 0 ? 1f : -1f, (i & 4) == 0 ? 1f : -1f).normalized).ToArray();
+
+        // Inside a closed body most rays first meet a surface from behind (meshes are one-sided, normals outward). One nearest
+        // surface is not enough: inside a column standing on the floor the floor can be the nearest one.
+        internal static bool InsideSolid(ProbeGeometryIndex geometry, Vector3 point, Quaternion axes)
+        {
+            int hits = 0, back = 0;
+            foreach (var axial in InsideRays)
+            {
+                var direction = axes * axial;
+                if (!geometry.Ray(point, direction, 100f, out var hit))
+                    continue;
+                hits++;
+                if (Vector3.Dot(direction, hit.normal) > 0f)
+                    back++;
+            }
+            return back * 2 > hits;
+        }
+
+        internal static void Reject(ProbeCandidate candidate, string why)
+        {
+            candidate.status = ProbeCandidateStatus.Rejected;
+            candidate.check = why;
+        }
+
+        // Minimum distance between compatible candidates: same zone and in sight of each other (no geometry between), which includes
+        // probes along one axis, e.g. a corner and a jamb probe on the same wall line. Earlier candidates win, so portal pairs
+        // outrank corners; a pair is removed only together with its partner.
+        private static void KeepSpacing(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidateSettings settings)
+        {
+            float limit = settings.MinSpacing * settings.MinSpacing;
+            for (int j = 0; j < candidates.Count; j++)
+            {
+                if (candidates[j].status != ProbeCandidateStatus.Accepted)
+                    continue;
+                for (int i = 0; i < j; i++)
+                {
+                    var kept = candidates[i];
+                    if (kept.status != ProbeCandidateStatus.Accepted || kept.zone != candidates[j].zone)
+                        continue;
+                    float squared = (kept.position - candidates[j].position).sqrMagnitude;
+                    if (squared >= limit || !geometry.Visible(kept.position, candidates[j].position))
+                        continue;
+                    Reject(candidates[j], $"Closer than {settings.MinSpacing:0.00} m to #{i} ({Mathf.Sqrt(squared):0.00} m), in line of sight");
+                    int partner = candidates[j].pair;
+                    if (partner >= 0 && candidates[partner].status != ProbeCandidateStatus.Rejected)
+                        Reject(candidates[partner], $"Its pair #{j} was removed by the minimum distance");
+                    break;
+                }
+            }
+        }
+
+        // Earlier candidates win: portal pairs are generated first.
+        private static void MarkDuplicates(List<ProbeCandidate> candidates, ProbeCandidateSettings settings)
+        {
+            float limit = settings.DuplicateDistance * settings.DuplicateDistance;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                if (candidates[i].status != ProbeCandidateStatus.Accepted)
+                    continue;
+                for (int j = i + 1; j < candidates.Count; j++)
+                {
+                    if (candidates[j].status == ProbeCandidateStatus.Accepted && (candidates[i].position - candidates[j].position).sqrMagnitude <= limit)
+                        Reject(candidates[j], $"A duplicate of candidate {i}");
+                }
+            }
+        }
+    }
+}
