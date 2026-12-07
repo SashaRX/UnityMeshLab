@@ -682,6 +682,7 @@ namespace SashaRX.UnityMeshLab
             node.coacdParts = result.coacdParts;
             node.vhacdParts = result.vhacdParts;
             node.notClosedParts = result.notClosedParts;
+            node.overBudgetParts = result.overBudgetParts;
             node.coacdUnavailable = result.coacdUnavailable;
             node.closedAtHullLimit = result.closedAtHullLimit;
             if (result.shapeReports != null)
