@@ -2162,6 +2162,29 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(ctx.MeshEntries.All(e => e.repackedMesh == null && e.transferredMesh == null));
         }
 
+        [Test]
+        public void CancelledPerMeshRepackLeavesNoEarlierAtlasOnTheMeshesItDidNotReach()
+        {
+            var root = new GameObject("Yard"); owned.Add(root);
+            var door = Lod(root.transform, "Door_LOD0", Quad("Door_LOD0", true));
+            var seat = Lod(root.transform, "Seat_LOD0", Quad("Seat_LOD0", true));
+            var group = root.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.5f, new Renderer[] { door, seat }) });
+            var ctx = Open(group); ctx.SourceLodIndex = 0; ctx.RepackPerMesh = true;
+            var sources = ctx.ForLod(0);
+            foreach (var e in sources) e.repackedMesh = Object.Instantiate(e.originalMesh);
+            ctx.HasRepack = true;
+            UvProgress.Begin("Cancelled per-mesh repack", cancelable: true);
+            try
+            {
+                UvProgress.RequestCancel();
+                ((System.Threading.Tasks.Task)CallWorkflow("ExecRepackPerMeshImpl", sources, false)).GetAwaiter().GetResult();
+            }
+            finally { while (UvProgress.IsActive) UvProgress.Cancel(); }
+            Assert.IsTrue(sources.All(e => e.repackedMesh == null), "No mesh the cancelled run skipped keeps the earlier run's atlas.");
+            Assert.IsFalse(ctx.HasRepack, "Apply UV2 has no repack to write after the cancelled run.");
+        }
+
         [TestCase(".001")]
         [TestCase(".002")]
         public void NumericInstanceLodTransfersFromItsOwnSourceInsteadOfTheFirstRenderer(string instance)
