@@ -185,7 +185,7 @@ namespace SashaRX.UnityMeshLab
             ramp.stops = VertexColorRamp.FromGradient(gradient).stops;
         }
 
-        void DrawPalette(VertexColorLayer layer)
+        static void DrawPalette(VertexColorLayer layer)
         {
             layer.paletteBy = UiFields.Choice("By", "Element: a random colour of the palette per connected piece, the same on every LOD. Submesh and Mesh: the palette in order.", layer.paletteBy);
             if (layer.paletteBy == VertexColorPaletteBy.Element)
@@ -286,7 +286,7 @@ namespace SashaRX.UnityMeshLab
         static string ShapeSummary(VertexColorField f)
         {
             var parts = new List<string>();
-            if (f.repeat != 1f) parts.Add($"×{f.repeat:0.##} {f.wrap}");
+            if (!Mathf.Approximately(f.repeat, 1f)) parts.Add($"×{f.repeat:0.##} {f.wrap}");
             if (f.cut != VertexColorCut.Smooth) parts.Add(f.cut.ToString());
             if (f.invert) parts.Add("inverted");
             return parts.Count == 0 ? null : string.Join(", ", parts);
@@ -408,15 +408,21 @@ namespace SashaRX.UnityMeshLab
             layerDirty = true;
             layerCancel?.Cancel();
             if (layerUpdateHooked) return;
-            EditorApplication.update += LayerUpdate;
+            EditorUpdates(LayerUpdate, true);
             layerUpdateHooked = true;
         }
 
         void UnhookLayerUpdate()
         {
             if (!layerUpdateHooked) return;
-            EditorApplication.update -= LayerUpdate;
+            EditorUpdates(LayerUpdate, false);
             layerUpdateHooked = false;
+        }
+
+        static void EditorUpdates(EditorApplication.CallbackFunction handler, bool on)
+        {
+            EditorApplication.update -= handler;
+            if (on) EditorApplication.update += handler;
         }
 
         // From the editor update: takes a finished run's colours, starts the next run for the stack as edited.
