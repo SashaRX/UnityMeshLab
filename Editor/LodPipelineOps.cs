@@ -213,7 +213,12 @@ namespace SashaRX.UnityMeshLab
                             UvtLog.Info($"[LOD] {mesh.name}: {chain.levels[0].sourceTriangles:N0} → {chain.levels[0].triangles:N0} tris. {LodReport.Note(chain.levels[0])}");
                             replaced++;
                         }
-                        if (group != null) group.RecalculateBounds();
+                        if (group != null)
+                        {
+                            // The bounds go back with the meshes on Undo.
+                            Undo.RecordObject(group, "Regenerate LOD");
+                            group.RecalculateBounds();
+                        }
                         Undo.CollapseUndoOperations(undoGroup);
                     }
                     catch
