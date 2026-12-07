@@ -299,6 +299,40 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(tool.Working);
         }
 
+        // A check of the baked probes that ran through, as its job hands the findings to the tab.
+        void DarkProbesFound()
+        {
+            var found = new System.Collections.Generic.List<BakedProbeCheck.Finding> { new BakedProbeCheck.Finding { position = Vector3.up, reason = "black" } };
+            typeof(LightProbesTool).GetMethod("DarkFound", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(tool, new object[] { found, UiJobOutcome.Done, null });
+        }
+
+        [Test]
+        public void WhatACheckFoundBehindAnotherTabIsThereOnReturn()
+        {
+            tool.OnDeactivate();
+            active = false;
+            DarkProbesFound();
+
+            tool.OnActivate(null, null);
+            active = true;
+            Assert.IsTrue(tool.HasBakedFindings, "the return to the tab dropped what its check found meanwhile");
+        }
+
+        [Test]
+        public void WhatACheckFoundIsDroppedWhenAnotherSceneIsOpenOnReturn()
+        {
+            DarkProbesFound();
+            Assert.IsTrue(tool.HasBakedFindings);
+            tool.OnDeactivate();
+            active = false;
+
+            Activate(a);
+            tool.OnActivate(null, null);
+            active = true;
+            Assert.IsFalse(tool.HasBakedFindings, "the findings of one scene's bake are shown on another scene");
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void CalculationStatusOnlyOffersAvailableActions(bool showInScene)

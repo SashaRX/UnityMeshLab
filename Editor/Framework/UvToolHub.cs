@@ -1751,6 +1751,11 @@ namespace SashaRX.UnityMeshLab
             var next = registry.CreateTools(MeshLabModuleRegistry.ToolTypes(), Repaint, tools);
             bool keepActive = previous != null && next.Contains(previous) && (DebugUi.Enabled || !(previous is IUvToolDebugOnly));
             if (!keepActive) DeactivateTool();
+            // A tab the settings took out is never shown again: its work behind the others ends here, as with the window.
+            if (tools != null)
+                foreach (var tool in tools)
+                    if (!next.Contains(tool))
+                        CloseTool(tool);
             modules = registry;
             tools = next;
             activeToolIndex = keepActive ? tools.IndexOf(previous) : tools.FindIndex(t => DebugUi.Enabled || !(t is IUvToolDebugOnly));

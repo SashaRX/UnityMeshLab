@@ -1204,6 +1204,10 @@ namespace SashaRX.UnityMeshLab
             OnSceneSaved(scene); // A draw can also observe a changed path before the save callback.
             if (draft != null && draftScene == scene && draft.scenePath == scene.path)
                 return draft;
+            // What the checks of the baked probes found is of the scene that was open. The same scene again, as on a return
+            // to the tab, keeps it: a check that ended behind another tab has its findings to show.
+            if (draftScene != scene)
+                ForgetBakedFindings();
             var old = draft;
             draft = null;
             draftScene = scene;
@@ -1216,9 +1220,6 @@ namespace SashaRX.UnityMeshLab
             issuesVersion = -1;
             draftReport = null;
             overlapVersion = -1;
-            // The findings are of the scene that was open.
-            dark = null;
-            measured = null;
             return draft;
         }
 
@@ -1477,13 +1478,7 @@ namespace SashaRX.UnityMeshLab
         {
             Bakes(OnBaked, false);
             // The findings were of the bake before this one.
-            dark = null;
-            measured = null;
-            prediction = null;
-            gaps = null;
-            // A check of the bake before this one is still going: what it reads is gone. Only the check: another job of the
-            // tab is not the bake's to stop.
-            StopBakeCheck();
+            ForgetBakedFindings();
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
         }
