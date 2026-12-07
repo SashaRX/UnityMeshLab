@@ -40,6 +40,8 @@ namespace SashaRX.UnityMeshLab
             /// <summary>meshoptimizer's own estimate, model units.</summary>
             internal float resultError;
             internal int shapeEdges, regions;
+            /// <summary>Flat regions rebuilt, vertices taken out of them, edges flipped.</summary>
+            internal CollisionPlanarRegions.Stats flat;
         }
 
         internal static bool ValidSettings(Settings settings) =>
@@ -71,12 +73,20 @@ namespace SashaRX.UnityMeshLab
                 settings.targetRatio, error, MeshoptNative.SimplifyErrorAbsolute,
                 output, out uint outCount, out float outError);
             if (code != 0) { result.error = $"meshoptimizer refused the mesh (code {code})"; return result; }
-            Compact(welded, regions.weldedOf, output, (int)outCount, out result.positions, out result.indices);
+            Compact(welded, regions.weldedOf, output, (int)outCount, out var positionsOut, out var indicesOut);
+            // meshoptimizer fans a flat area from whatever vertices it kept: rebuild those areas.
+            CollisionPlanarRegions.Rebuild(positionsOut, indicesOut, FlatSettings(error, Diagonal(welded)),
+                out result.positions, out result.indices, out result.flat);
             if (result.indices.Length == 0) { result.error = "Simplification removed all triangles; lower Max Error"; return result; }
             result.resultError = outError;
             result.ok = true;
             return result;
         }
+
+        /// <summary>Faces within 1° and within a quarter of the error of one plane are one flat area.</summary>
+        internal static CollisionPlanarRegions.Settings FlatSettings(float error, float diagonal) =>
+            new CollisionPlanarRegions.Settings { angle = CollisionPlanarRegions.DefaultAngle,
+                planeTolerance = Mathf.Max(error * .25f, diagonal * 1e-6f) };
 
         internal static float Diagonal(Vector3[] points)
         {
