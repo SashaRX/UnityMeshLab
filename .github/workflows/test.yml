@@ -33,6 +33,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # The runner script's own regression tests (a fake Unity, about a minute):
+      # a broken pass/fail verdict must not reach the real run below.
+      - name: Check the EditMode runner script
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$POWERSHELL" -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$GITHUB_WORKSPACE/Tools~/run-editmode-tests.test.ps1")"
+
       - name: Run all EditMode tests on the WSL host
         shell: bash
         run: |

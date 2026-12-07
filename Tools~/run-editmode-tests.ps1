@@ -7,9 +7,12 @@ Unity Tests workflow on the self-hosted runner, or by hand).
 The package (Editor, Tests, Runtime, Plugins, Shaders, package.json) is copied
 into a generated project next to a copy of the template project, the template's
 manifest gains the package and lists it in testables, and Unity runs all
-EditMode tests. tests.xml and unity.log are copied to Output. Failed cases are
-named in the output. Only the generated project is deleted; the source and the
-template are never changed.
+EditMode tests. tests.xml and unity.log are copied to Output; a previous run's
+copies there are removed first. Failed cases and suites are named in the
+output. The run passes only when Unity exits with code 0 and tests.xml is a
+complete NUnit result with no failed case or suite and at least one passed
+case. Only the generated project is deleted; the source and the template are
+never changed. Tools~/run-editmode-tests.test.ps1 checks this with a fake Unity.
 .EXAMPLE
 pwsh -File Tools~/run-editmode-tests.ps1 -Root . -TemplateProject D:\Unity\MeshLabTemplate -UnityPath 'C:\Program Files\Unity\Hub\Editor\6000.2.6f2\Editor\Unity.exe' -Output D:\Temp\EditMode
 #>
@@ -19,18 +22,26 @@ param(
     [Parameter(Mandatory)][string]$UnityPath,
     [Parameter(Mandatory)][string]$Output,
     [string]$TestFilter,
-    [int]$TimeoutSeconds = 5400
+    [int]$TimeoutSeconds = 5400,
+    # Where generated projects are made; each run gets its own folder under it.
+    [string]$WorkRoot = $(if (Test-Path -LiteralPath 'D:/Temp') { 'D:/Temp/UnityMeshLab-EditMode' } else { Join-Path ([IO.Path]::GetTempPath()) 'UnityMeshLab-EditMode' })
 )
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath $Root).Path
 $TemplateProject = (Resolve-Path -LiteralPath $TemplateProject).Path
 if (!(Test-Path -LiteralPath $UnityPath -PathType Leaf)) { throw "Unity executable missing: $UnityPath" }
-$ownedBase = [IO.Path]::GetFullPath($(if (Test-Path -LiteralPath 'D:/Temp') { 'D:/Temp/UnityMeshLab-EditMode' } else { Join-Path ([IO.Path]::GetTempPath()) 'UnityMeshLab-EditMode' }))
+$ownedBase = [IO.Path]::GetFullPath($WorkRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
 $ownedProject = Join-Path $ownedBase ([Guid]::NewGuid().ToString('N'))
 $packageRoot = Join-Path $ownedProject 'package'
 $consumer = Join-Path $ownedProject 'consumer'
 $results = Join-Path $ownedProject 'results'
+$artifacts = @('tests.xml','unity.log')
 New-Item -ItemType Directory -Force -Path $packageRoot,$consumer,$results,$Output | Out-Null
+# A run that writes no results must not leave an earlier run's files in Output to be uploaded as its own.
+foreach ($file in $artifacts) {
+    $stale = Join-Path $Output $file
+    if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale -Force }
+}
 $process = $null
 try {
     foreach ($folder in @('Editor','Tests','Runtime','Plugins','Shaders')) {
@@ -66,18 +77,27 @@ try {
     $process = [Diagnostics.Process]::Start($start)
     if (!$process.WaitForExit($TimeoutSeconds * 1000)) { throw "Unity EditMode run timed out after $TimeoutSeconds s" }
 
+    $exitCode = $process.ExitCode
     $testsPath = Join-Path $results 'tests.xml'
     if (!(Test-Path -LiteralPath $testsPath)) {
         $log = Join-Path $results 'unity.log'
         if (Test-Path -LiteralPath $log) {
             Get-Content -LiteralPath $log | Select-String -Pattern 'error CS|Exception|Aborting' | Select-Object -First 40 | ForEach-Object { Write-Output $_.Line }
         }
-        throw "Unity exited with code $($process.ExitCode) and wrote no test results (compile error or crash; see unity.log)"
+        throw "Unity exited with code $exitCode and wrote no test results (compile error or crash; see unity.log)"
     }
-    [xml]$run = Get-Content -LiteralPath $testsPath
-    $summary = $run.'test-run'
+    $run = [xml]::new()
+    try { $run.Load($testsPath) }
+    catch { throw "Unity exited with code $exitCode and tests.xml is not valid XML (cut short?): $($_.Exception.Message)" }
+    $summary = $run.DocumentElement
+    if ($summary.LocalName -ne 'test-run') { throw "Unity exited with code $exitCode and tests.xml has no NUnit test-run root" }
+    $passed = 0
+    [void][int]::TryParse($summary.GetAttribute('passed'), [ref]$passed)
     $failed = @($run.SelectNodes("//test-case[@result='Failed']"))
-    Write-Output "Unity tests: $($summary.passed) passed, $($failed.Count) failed, $($summary.skipped) skipped, $($summary.inconclusive) inconclusive (of $($summary.total))"
+    # A suite fails by itself in OneTimeSetUp / OneTimeTearDown (site SetUp / TearDown), even when
+    # every case passed; site Child only repeats a failed case below it.
+    $failedSuites = @($run.SelectNodes("//test-suite[@result='Failed' and not(@site='Child')]"))
+    Write-Output "Unity tests: $passed passed, $($failed.Count) failed, $($summary.GetAttribute('skipped')) skipped, $($summary.GetAttribute('inconclusive')) inconclusive (of $($summary.GetAttribute('total'))); $($failedSuites.Count) suite errors; run result '$($summary.GetAttribute('result'))'; exit code $exitCode"
     foreach ($case in ($failed | Select-Object -First 100)) {
         $message = $case.SelectSingleNode('failure/message')
         $stack = $case.SelectSingleNode('failure/stack-trace')
@@ -94,13 +114,24 @@ try {
             }
         }
     }
-    if ($failed.Count -ne 0 -or [int]$summary.passed -le 0) { throw 'Unity EditMode tests failed or did not execute' }
-    # A run can fail without a failed case (a OneTimeSetUp error, a crash after the XML): trust neither alone.
-    if ("$($summary.result)".StartsWith('Failed')) { throw "Unity reported the run as '$($summary.result)'" }
-    if ($process.ExitCode -ne 0) { throw "Unity exited with code $($process.ExitCode)" }
+    foreach ($suite in ($failedSuites | Select-Object -First 50)) {
+        $message = $suite.SelectSingleNode('failure/message')
+        $text = if ($message) { $message.InnerText.Trim() } else { '' }
+        if ($text.Length -gt 800) { $text = $text.Substring(0, 800) + '...' }
+        Write-Output "SUITE ERROR $($suite.GetAttribute('fullname')) (site $($suite.GetAttribute('site'))): $text"
+    }
+    # Every signal can fail alone: a crash after the XML, a suite error with no failed case,
+    # a run Unity itself reports as failed, a filter that ran nothing.
+    $reasons = [Collections.Generic.List[string]]::new()
+    if ($exitCode -ne 0) { $reasons.Add("Unity exited with code $exitCode") }
+    if ($failed.Count -ne 0) { $reasons.Add("$($failed.Count) test case(s) failed") }
+    if ($failedSuites.Count -ne 0) { $reasons.Add("$($failedSuites.Count) test suite(s) failed in setup or teardown") }
+    if ($summary.GetAttribute('result').StartsWith('Failed')) { $reasons.Add("Unity reported the run as '$($summary.GetAttribute('result'))'") }
+    if ($passed -le 0) { $reasons.Add('no test passed (none ran?)') }
+    if ($reasons.Count -ne 0) { throw "Unity EditMode tests failed: $($reasons -join '; ')" }
 } finally {
     if ($process -and !$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
-    foreach ($file in @('tests.xml','unity.log')) {
+    foreach ($file in $artifacts) {
         $path = Join-Path $results $file
         if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination $Output }
     }
