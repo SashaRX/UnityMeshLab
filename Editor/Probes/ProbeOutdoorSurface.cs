@@ -526,6 +526,21 @@ namespace SashaRX.UnityMeshLab
         // Whether probes can go on a place: reachable and outside the rooms.
         public static bool Open(ProbeOutdoorSpan span) => span.reachable && !span.interior;
 
+        // The open places Classify read as inside a room, for ProbeRoomFinder: origin is the centre of the column (0, 0).
+        public List<ProbeRoomCell> RoomCells(out Vector3 origin)
+        {
+            origin = ColumnCenter(0);
+            var cells = new List<ProbeRoomCell>();
+            var columnOf = ColumnOfSpans();
+            for (int i = 0; i < Spans.Length; i++)
+            {
+                if (!Open(Spans[i]) || Spans[i].kind != ProbePlaceKind.Room) continue;
+                int column = columnOf[i];
+                cells.Add(new ProbeRoomCell(column % SizeX, column / SizeX, Spans[i].floor, Spans[i].ceiling));
+            }
+            return cells;
+        }
+
         // The light a place is in: under cover, in the sun's shadow, or in the open sun (or under an open sky the sun is not
         // looked at for). Two places of different sides have different light.
         public static int Side(ProbeOutdoorSpan span) => span.covered ? 1 : span.shaded ? 2 : 0;
