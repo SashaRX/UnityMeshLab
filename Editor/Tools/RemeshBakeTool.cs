@@ -120,8 +120,10 @@ namespace SashaRX.UnityMeshLab
 
         protected override bool OwnWork => pipeline.IsRunning;
         protected override float OwnWorkProgress => RunProgress;
-        protected override string OwnWorkWords => pipeline.RunningStage is RemeshPipeline.Stage stage
-            ? (stage == RemeshPipeline.Stage.Prepare ? "Prepare" : StageTitles[(int)stage]) : null;
+        protected override string OwnWorkWords => pipeline.RunningStage is RemeshPipeline.Stage stage ? StageWords(stage) : null;
+
+        static string StageWords(RemeshPipeline.Stage stage) =>
+            stage == RemeshPipeline.Stage.Prepare ? "Prepare" : StageTitles[(int)stage];
         protected override bool OwnWorkCancelling => pipeline.IsRunning && !pipeline.CanCancel;
         protected override void CancelOwnWork()
         {
@@ -559,7 +561,7 @@ namespace SashaRX.UnityMeshLab
         const string Fold = "RemeshBake.";
         const string RunningBlock = "Remesh & Bake is running: wait, or Cancel it in the strip at the bottom.";
 
-        float RunProgress => UvProgress.Current.active ? UvProgress.Current.fraction : -1f;
+        static float RunProgress => UvProgress.Current.active ? UvProgress.Current.fraction : -1f;
 
         /// <summary>A stage as its row shows it: running, not run, made with other settings, or current.</summary>
         internal UiStage StageRow(RemeshPipeline.Stage stage)
@@ -603,8 +605,7 @@ namespace SashaRX.UnityMeshLab
                 DrawBakeStage();
             }
             UiSection.Gap();
-            if (UiActions.Primary("Run all stages", "Run every stage again, from the capture to the bake.",
-                    busy ? RunningBlock : UvProgress.IsActive ? UiJob.BusyReason ?? "Another operation is running." : source ? null : "Select a model root first."))
+            if (UiActions.Primary("Run all stages", "Run every stage again, from the capture to the bake.", RunAllBlockedBy(busy)))
                 Start(RemeshPipeline.Stage.Bake, true);
             var maps = pipeline.Maps;
             if (!busy)
@@ -613,6 +614,13 @@ namespace SashaRX.UnityMeshLab
                 else UiStatus.Note(Status);
             }
             if (pipeline.Has(RemeshPipeline.Stage.Bake)) DrawSave();
+        }
+
+        string RunAllBlockedBy(bool busy)
+        {
+            if (busy) return RunningBlock;
+            if (UvProgress.IsActive) return UiJob.BusyReason ?? "Another operation is running.";
+            return source ? null : "Select a model root first.";
         }
 
         void DrawRemeshStage()
