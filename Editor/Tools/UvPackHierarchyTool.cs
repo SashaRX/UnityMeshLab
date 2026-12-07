@@ -114,9 +114,10 @@ namespace SashaRX.UnityMeshLab
         {
             shown = false;
             EditorApplication.hierarchyChanged -= OnEditorHierarchyChanged;
-            // A pack in flight goes on behind the tab shown; what it packs waits for the return.
-            if (packing) return;
+            // The scene gets its own meshes back at once; a pack in flight goes on behind
+            // the tab shown, and what it packs waits for the return.
             RestoreScene();
+            if (packing) return;
             DestroyPackedMeshes();
             hierarchyEntries.Clear();
             hierarchyRoot = null;
