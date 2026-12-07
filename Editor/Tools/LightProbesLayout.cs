@@ -3,6 +3,7 @@
 // plain ones, the action, the rest under Fine-tuning) and the pane of what they work on and give (UiColumns).
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -69,6 +70,11 @@ namespace SashaRX.UnityMeshLab
                 UiColumns.Draw(ColumnsKey, ref scroll, () => DrawOpenSpaceSettings(running), () => DrawOpenSpacePane(running), width);
                 return;
             }
+            if (step == Step.Bake)
+            {
+                UiColumns.Draw(ColumnsKey, ref scroll, DrawBakedSettings, DrawBakedPane, width);
+                return;
+            }
             if (step == Step.Draft)
             {
                 UiColumns.Draw(ColumnsKey, ref scroll, () => DrawDraftSettings(running), DrawDraftPane, width);
@@ -80,10 +86,6 @@ namespace SashaRX.UnityMeshLab
             {
                 case Step.Areas:
                     DrawAreas(running);
-                    break;
-                case Step.Bake:
-                    DrawBakedPanel();
-                    DrawPredictionPanel();
                     break;
                 default:
                     DrawGroupsPanel(running);
@@ -118,7 +120,7 @@ namespace SashaRX.UnityMeshLab
                 case Step.Draft:
                     return draft != null && draft.probes.Count > 0 ? MeshValidation.Plural(draft.probes.Count, "probe", "probes") : "empty";
                 case Step.Bake:
-                    return dark != null ? $"{dark.Count} dark" : "check a bake";
+                    return BakeSummary();
                 default:
                     return groupInfos != null && groupsScene == SceneManager.GetActiveScene() ? MeshValidation.Plural(groupInfos.Count, "group", "groups") : "the scene's groups";
             }
@@ -205,11 +207,24 @@ namespace SashaRX.UnityMeshLab
             return problems != null && problems.Count > 0 ? UiState.Warning : UiState.Ok;
         }
 
+        // After a Bake: nothing checked, or what the two checks found.
         UiState BakeState()
         {
-            if (dark == null)
+            if (dark == null && gaps == null)
                 return UiState.NotRun;
-            return dark.Count > 0 ? UiState.Warning : UiState.Ok;
+            return (dark != null && dark.Count > 0) || (gaps != null && gaps.Count > 0) ? UiState.Warning : UiState.Ok;
+        }
+
+        string BakeSummary()
+        {
+            if (dark == null && gaps == null)
+                return "check a bake";
+            var parts = new List<string>();
+            if (dark != null)
+                parts.Add($"{dark.Count} dark");
+            if (gaps != null)
+                parts.Add(MeshValidation.Plural(gaps.Count, "gap", "gaps"));
+            return string.Join(", ", parts);
         }
 
         // The action under a step in the list: the step is shown and its calculation starts.

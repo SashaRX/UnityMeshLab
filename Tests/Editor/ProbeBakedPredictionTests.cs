@@ -452,6 +452,31 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheMeasurementInStepsIsTheOneMadeAtOnce()
+        {
+            var positions = Lattice();
+            var baked = positions.Select(position => Lit(.5f + .2f * position.x)).ToArray();
+            var whole = ProbeBakedPrediction.Measure(positions, baked, null, null, Lightmapping.Tetrahedralize);
+
+            var measuring = new ProbeBakedPrediction.Measuring(positions, baked, null, null, Lightmapping.Tetrahedralize);
+            var steps = measuring.Steps();
+            int count = 0;
+            float last = 0f;
+            while (steps.MoveNext())
+            {
+                Assert.IsNull(measuring.Result, "the result is there only once the steps are over");
+                Assert.That(steps.Current, Is.InRange(last, 1f), "the share done never goes back");
+                last = steps.Current;
+                count++;
+            }
+
+            Assert.That(last, Is.EqualTo(1f));
+            // The light, the neighbours, then a step per colour of probes: a job gives the frame back between them.
+            Assert.That(count, Is.EqualTo(ProbeBakedPrediction.Colours(whole.neighbours).Count + 2));
+            CollectionAssert.AreEqual(whole.probes.Select(probe => probe.error).ToList(), measuring.Result.probes.Select(probe => probe.error).ToList());
+        }
+
+        [Test]
         public void TheRedundantProbesTakenOutAtOnceShareNoTetrahedronAndSpareTheKept()
         {
             var positions = Lattice();

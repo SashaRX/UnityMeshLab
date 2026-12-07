@@ -105,32 +105,73 @@ namespace SashaRX.UnityMeshLab
         public static Measurement Measure(Vector3[] positions, SphericalHarmonicsL2[] baked, Vector4[] occlusion, ISet<int> dark,
             ProbeLayout.Tetrahedralizer tetrahedralize, Action<int, int> progress = null, int sunOcclusionChannel = -1)
         {
-            var measurement = new Measurement
+            var measuring = new Measuring(positions, baked, occlusion, dark, tetrahedralize, sunOcclusionChannel);
+            var steps = measuring.Steps(progress);
+            while (steps.MoveNext())
             {
-                occlusion = occlusion,
-                hasOcclusion = occlusion != null && occlusion.Length == positions.Length && occlusion.Any(value => value != occlusion[0]),
-                sunOcclusionChannel = sunOcclusionChannel >= 0 && sunOcclusionChannel < 4 ? sunOcclusionChannel : -1,
-            };
-            int count = positions.Length;
-            measurement.radiance = new float[count][];
-            var colors = new Color[DirectionCount];
-            for (int i = 0; i < count; i++)
-            {
-                baked[i].Evaluate(Directions, colors);
-                measurement.radiance[i] = colors.Select(Luminance).ToArray();
+                // Every step at once: the caller waits for the whole measurement.
             }
-            measurement.neighbours = BakedProbeCheck.Neighbours(positions, tetrahedralize);
-            for (int i = 0; i < count; i++)
-                measurement.probes.Add(new Probe { index = i, position = positions[i], light = Mean(measurement.radiance[i]) });
-            var batches = Colours(measurement.neighbours);
-            for (int b = 0; b < batches.Count; b++)
+            return measuring.Result;
+        }
+
+        // The same measurement in steps, for a caller that must not hold the editor (a tab's UiJob.InSlices): the probes' light
+        // and who neighbours whom first, then a colour of probes taken out per step, each one tetrahedralization of the rest.
+        // Main thread (the tetrahedra are an editor call); Result is there once the steps are over.
+        internal sealed class Measuring
+        {
+            readonly Vector3[] positions;
+            readonly SphericalHarmonicsL2[] baked;
+            readonly Vector4[] occlusion;
+            readonly ISet<int> dark;
+            readonly ProbeLayout.Tetrahedralizer tetrahedralize;
+            readonly int sunOcclusionChannel;
+
+            internal Measuring(Vector3[] positions, SphericalHarmonicsL2[] baked, Vector4[] occlusion, ISet<int> dark,
+                ProbeLayout.Tetrahedralizer tetrahedralize, int sunOcclusionChannel = -1)
             {
-                progress?.Invoke(b, batches.Count);
-                var located = Locate(positions, batches[b], measurement.neighbours, tetrahedralize);
-                foreach (var (i, vertices, weights) in located)
-                    Score(measurement, measurement.probes[i], vertices, weights, dark);
+                this.positions = positions;
+                this.baked = baked;
+                this.occlusion = occlusion;
+                this.dark = dark;
+                this.tetrahedralize = tetrahedralize;
+                this.sunOcclusionChannel = sunOcclusionChannel;
             }
-            return measurement;
+
+            internal Measurement Result { get; private set; }
+
+            // Each step yields the share of the measurement done; `progress` is told every batch (index, count) before it.
+            internal IEnumerator<float> Steps(Action<int, int> progress = null)
+            {
+                var measurement = new Measurement
+                {
+                    occlusion = occlusion,
+                    hasOcclusion = occlusion != null && occlusion.Length == positions.Length && occlusion.Any(value => value != occlusion[0]),
+                    sunOcclusionChannel = sunOcclusionChannel >= 0 && sunOcclusionChannel < 4 ? sunOcclusionChannel : -1,
+                };
+                int count = positions.Length;
+                measurement.radiance = new float[count][];
+                var colors = new Color[DirectionCount];
+                for (int i = 0; i < count; i++)
+                {
+                    baked[i].Evaluate(Directions, colors);
+                    measurement.radiance[i] = colors.Select(Luminance).ToArray();
+                }
+                yield return 0f;
+                measurement.neighbours = BakedProbeCheck.Neighbours(positions, tetrahedralize);
+                for (int i = 0; i < count; i++)
+                    measurement.probes.Add(new Probe { index = i, position = positions[i], light = Mean(measurement.radiance[i]) });
+                var batches = Colours(measurement.neighbours);
+                yield return 0f;
+                for (int b = 0; b < batches.Count; b++)
+                {
+                    progress?.Invoke(b, batches.Count);
+                    var located = Locate(positions, batches[b], measurement.neighbours, tetrahedralize);
+                    foreach (var (i, vertices, weights) in located)
+                        Score(measurement, measurement.probes[i], vertices, weights, dark);
+                    yield return (b + 1f) / batches.Count;
+                }
+                Result = measurement;
+            }
         }
 
         // A probe's error against the four probes and weights that predict it.
