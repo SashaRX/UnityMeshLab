@@ -53,9 +53,8 @@ namespace SashaRX.UnityMeshLab
         {
             var result = new Result { sourceTriangles = indices.Length / 3 };
             if (!ValidSettings(settings)) { result.error = "Max error must be 0-100% of the size, the shape edge angle 0-180°, the triangle ratio 0-1"; return result; }
-            var slots = MeshGeometry.WeldPositions(positions, out int count);
-            var welded = new Vector3[count];
-            for (int v = 0; v < positions.Length; v++) welded[slots[v]] = positions[v];
+            // A collider has no use for UVs or normals: corners are joined by position alone.
+            var slots = CollisionWeld.Slots(positions, CollisionWeld.Tolerance(positions), out _, out var welded);
             var mapped = new int[indices.Length - indices.Length % 3];
             for (int i = 0; i < mapped.Length; i++) mapped[i] = slots[indices[i]];
             // A degenerate or repeated face would only weigh on the regions and the simplification.
