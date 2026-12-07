@@ -275,6 +275,33 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AStepsWorkIsDrawnOnItsButtonInItsStatesColour()
+        {
+            var button = new Rect(10f, 20f, 202f, 42f);
+            Assert.AreEqual(100f, UiSteps.ProgressDone(button, .5f).width, 1e-3f, "Half of the button inside its frame");
+            Assert.AreEqual(200f, UiSteps.ProgressDone(button, -1f).width, 1e-3f, "All of it while the fraction is not known");
+            Assert.AreEqual(200f, UiSteps.ProgressDone(button, 3f).width, 1e-3f);
+            Assert.AreEqual(0f, UiSteps.ProgressDone(button, 0f).width, 1e-3f);
+
+            var row = new Rect(0f, 0f, 600f, 20f);
+            Assert.AreEqual(new Rect(200f, 0f, 100f, 20f), UiSteps.TabRect(row, 2, 6), "In a narrow window the steps are equal tabs of a row");
+
+            Assert.AreEqual(UiTheme.StateColor(UiState.Warning), UiTheme.StepProgress(UiState.Warning), "A step with places to look at runs in its warning colour");
+            Assert.AreEqual(UiTheme.StepProgress(null), UiTheme.StepProgress(UiState.Running), "Running alone is the primary colour");
+            Assert.AreNotEqual(UiTheme.StateColor(UiState.Running), UiTheme.StepProgress(UiState.Running));
+        }
+
+        [Test]
+        public void EveryWorkInFlightHasItsRowInTheStrip()
+        {
+            Assert.AreEqual(1, UvToolHub.OwnWorkStripRows(0, false), "The strip's row is always kept");
+            Assert.AreEqual(1, UvToolHub.OwnWorkStripRows(0, true));
+            Assert.AreEqual(1, UvToolHub.OwnWorkStripRows(1, false), "A tab's own run alone stands in the strip's place");
+            Assert.AreEqual(2, UvToolHub.OwnWorkStripRows(1, true), "Beside a job it has a row of its own");
+            Assert.AreEqual(3, UvToolHub.OwnWorkStripRows(2, true));
+        }
+
+        [Test]
         public void AStepSaysItsNameAndWhatItHoldsNow()
         {
             var step = new UiStep { Title = "2  Rooms", Summary = "3 ticked", Tooltip = "Probes inside the buildings" };
