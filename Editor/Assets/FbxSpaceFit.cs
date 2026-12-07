@@ -215,6 +215,17 @@ namespace SashaRX.UnityMeshLab
             fz = inverse[6] * dx + inverse[7] * dy + inverse[8] * dz;
         }
 
+        /// <summary>
+        /// A Unity offset (a move of every point by the same vector) in FBX control-point space, at its
+        /// length: offsets map by M alone, so back by its inverse. A pivot move shifts the control points by it.
+        /// </summary>
+        public void OffsetToFbx(double x, double y, double z, out double fx, out double fy, out double fz)
+        {
+            fx = inverse[0] * x + inverse[1] * y + inverse[2] * z;
+            fy = inverse[3] * x + inverse[4] * y + inverse[5] * z;
+            fz = inverse[6] * x + inverse[7] * y + inverse[8] * z;
+        }
+
         /// <summary>A Unity direction (tangent, binormal) in FBX space, unit length: directions map by M, so back by its inverse.</summary>
         public void DirectionToFbx(float x, float y, float z, out double fx, out double fy, out double fz)
         {
