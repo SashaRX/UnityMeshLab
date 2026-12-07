@@ -50,7 +50,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The settings the shown lines are for.</summary>
         internal CollisionSimplifier.Settings ShownSettings { get; private set; }
         /// <summary>Reading the meshes or estimating for settings other than the shown ones.</summary>
-        internal bool Busy => nextRead < inputs.Count || running != null || (pendingKey != null && pendingKey != shownKey);
+        internal bool Busy => nextRead < inputs.Count || running != null || pendingKey != null;
 
         /// <summary>The meshes to estimate, named; a new set (another model, another source LOD) starts over.</summary>
         internal void SetSources(string key, IReadOnlyList<(Mesh mesh, string name)> meshes)
@@ -71,10 +71,18 @@ namespace SashaRX.UnityMeshLab
             if (Collect()) return true;
             if (nextRead < inputs.Count) { Read(inputs[nextRead++]); return false; }
             string key = Key(settings);
-            if (key == shownKey || key == runningKey) return false;
+            if (key == shownKey)
+            {
+                // Back to the settings shown: what was waiting or running for others is not wanted any more.
+                pendingKey = null;
+                if (running != null) Stop();
+                return false;
+            }
+            if (key == runningKey) { pendingKey = null; return false; }
             double now = EditorApplication.timeSinceStartup;
             if (pendingKey != key) { pendingKey = key; settleAt = now + Settle; return false; }
             if (now < settleAt) return false;
+            pendingKey = null;
             Start(settings, key);
             return false;
         }
