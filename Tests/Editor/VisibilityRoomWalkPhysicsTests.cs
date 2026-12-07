@@ -149,6 +149,8 @@ namespace SashaRX.UnityMeshLab.Tests
             layers = (1 << FixtureLayer) | (1 << NonPlayerLayer) | (1 << IgnoreRaycastLayer),
             // These fixtures test the walking and the rooms; parkour onto their boxes and roofs is VisibilityParkourTests'.
             parkour = false,
+            // Their passages are sized for the thin walking agent they were written for.
+            playerRadius = .2f,
         };
 
         static ProbeNavMeshCapture.Agent Agent(float height = 1f) =>
