@@ -276,7 +276,18 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn($"[FBX Export] {where(filter)} places the split node itself; its parts take the model's placement after the save, so place them again there");
             var gameObject = filter.gameObject;
             bool objectOverridden = Overridden(gameObject);
-            if (!filter.TryGetComponent<MeshRenderer>(out var renderer) || (!Overridden(renderer) && !objectOverridden && gameObject.activeSelf)) return;
+            if (!filter.TryGetComponent<MeshRenderer>(out var renderer))
+            {
+                // The instance removed the renderer: the parts the import gives it draw nothing either.
+                root.uses.Add(new Use
+                {
+                    path = PathOf(transform, filter), role = Role.SplitSource, split = SplitOf(filter, filter.sharedMesh, Role.SplitSource), mesh = filter.sharedMesh.name,
+                    inherited = true, materials = new Material[0], overriddenSlots = new bool[0], rendererSettings = _ => { }, rendererEnabled = false,
+                    active = gameObject.activeSelf,
+                });
+                return;
+            }
+            if (!Overridden(renderer) && !objectOverridden && gameObject.activeSelf) return;
             var anchor = renderer.probeAnchor;
             root.uses.Add(new Use
             {

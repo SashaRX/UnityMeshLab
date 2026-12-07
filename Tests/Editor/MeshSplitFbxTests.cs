@@ -471,6 +471,31 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AVariantWithoutTheSplitNodesRendererGetsPartsThatDrawNothing()
+        {
+            var (path, instance) = Model();
+            string variant = PrefabOf(path, false, "Variant");
+            var contents = PrefabUtility.LoadPrefabContents(variant);
+            UnityEngine.Object.DestroyImmediate(Renderer(contents, "Crate"));
+            PrefabUtility.SaveAsPrefabAsset(contents, variant);
+            PrefabUtility.UnloadPrefabContents(contents);
+            var group = instance.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.1f, instance.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(group);
+            ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
+            SplitCrate(ctx);
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            InPrefab(variant, root =>
+            {
+                foreach (var name in new[] { "Crate_Wood", "Crate_Metal" })
+                    Assert.IsFalse(Renderer(root, name).enabled, $"{name} draws nothing, as the variant's split node did not");
+            });
+        }
+
+        [Test]
         public void AVariantsSwitchedOffSplitNodeKeepsItsPartsOffAndTheirProbeAnchor()
         {
             var (path, instance) = Model();
