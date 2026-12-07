@@ -21,15 +21,12 @@ namespace SashaRX.UnityMeshLab
         // The panel's switch.
         void DrawInspectToggle()
         {
-            EditorGUI.BeginChangeCheck();
-            inspecting = GUILayout.Toggle(inspecting, new GUIContent(inspecting ? "Inspecting: click a place (Esc ends)" : "Inspect a point",
-                "Click where the player stands: the tetrahedron that lights it, its probes' weights, and which of them are behind a wall"), EditorStyles.miniButton);
-            if (EditorGUI.EndChangeCheck())
-            {
-                if (!inspecting)
-                    inspected = null;
-                SceneView.RepaintAll();
-            }
+            if (!UiActions.Chip(ref inspecting, inspecting ? "Inspecting: click a place (Esc ends)" : "Inspect a point",
+                    "Click where the player stands: the tetrahedron that lights it, its probes' weights, and which of them are behind a wall"))
+                return;
+            if (!inspecting)
+                inspected = null;
+            SceneView.RepaintAll();
         }
 
         void InspectScene(SceneView sv)
@@ -140,7 +137,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var edge in inspected.Edges)
                 {
                     Vector3 a = corners[edge.from].position, b = corners[edge.to].position;
-                    Handles.color = edge.crosses ? new Color(1f, .3f, 1f, .9f) : new Color(.8f, .8f, .8f, .6f);
+                    Handles.color = edge.crosses ? ProbePalette.EdgeCrossing : ProbePalette.Edge;
                     if (edge.crosses)
                         Handles.DrawDottedLine(a, b, 4f);
                     else
@@ -149,7 +146,7 @@ namespace SashaRX.UnityMeshLab
                 for (int k = 0; k < 4; k++)
                 {
                     var corner = corners[k];
-                    Handles.color = corner.blocked ? new Color(1f, .25f, .2f) : new Color(.3f, 1f, .4f);
+                    Handles.color = corner.blocked ? ProbePalette.Blocked : ProbePalette.Lighting;
                     Handles.DrawLine(point, corner.position, 3f);
                     Handles.SphereHandleCap(0, corner.position, Quaternion.identity, HandleUtility.GetHandleSize(corner.position) * .1f, EventType.Repaint);
                     Handles.Label(corner.position + Vector3.up * .15f, $"{k + 1}: {corner.weight:0.00}", EditorStyles.whiteBoldLabel);
