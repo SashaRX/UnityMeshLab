@@ -38,7 +38,7 @@ $cleanupExpectedCases = @{
     'SashaRX.UnityMeshLab.Tests.CleanupMeshCheckTests' = 24
     'SashaRX.UnityMeshLab.Tests.CleanupMeshCheckHighlightTests' = 16
     'SashaRX.UnityMeshLab.Tests.CleanupMeshCheckUndoTests' = 4
-    'SashaRX.UnityMeshLab.Tests.CleanupMeshDefectRowTests' = 13
+    'SashaRX.UnityMeshLab.Tests.CleanupMeshDefectRowTests' = 14
     'SashaRX.UnityMeshLab.Tests.MeshDefectsTests' = 13
 }
 foreach ($cleanupName in $cleanupFixtureNames) {

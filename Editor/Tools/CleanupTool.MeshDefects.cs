@@ -80,7 +80,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The rows that read the vertices, on a readable mesh (the mesh or its copy).
-        void CheckMeshDefects(MeshEntry e, Mesh mesh, MeshCheck? only)
+        const string NotRead = "not read";
+
+        // skinnedSource: the mesh the entry shows has bone weights (mesh may be its readable copy).
+        void CheckMeshDefects(MeshEntry e, Mesh mesh, bool skinnedSource, MeshCheck? only)
         {
             if (!DefectChecks.Any(c => !ReadsNoVertices(c) && Runs(only, c))) return;
             var positions = mesh.vertices;
@@ -143,7 +146,12 @@ namespace SashaRX.UnityMeshLab
                     Defects(MeshCheck.UvArea).Add(new DefectEntry { entry = e, count = count, detail = perChannel });
             }
 
-            if (Runs(only, MeshCheck.BoneWeights) && mesh.HasVertexAttribute(VertexAttribute.BlendWeight))
+            if (Runs(only, MeshCheck.BoneWeights) && skinnedSource && !mesh.HasVertexAttribute(VertexAttribute.BlendWeight))
+            {
+                // The readable copy of a Read/Write-off mesh carries no skinning: unchecked, never OK.
+                Defects(MeshCheck.BoneWeights).Add(new DefectEntry { entry = e, detail = NotRead });
+            }
+            else if (Runs(only, MeshCheck.BoneWeights) && mesh.HasVertexAttribute(VertexAttribute.BlendWeight))
             {
                 var (unnormalized, over) = MeshDefects.BoneWeights(mesh.GetBonesPerVertex().ToArray(), mesh.GetAllBoneWeights().ToArray());
                 int sum = MeshDefects.CountTrue(unnormalized), many = MeshDefects.CountTrue(over);
@@ -239,6 +247,8 @@ namespace SashaRX.UnityMeshLab
                     var parts = new List<string>();
                     if (count > 0) parts.Add($"{count:N0} not summing to 1");
                     if (extra > 0) parts.Add($"{extra:N0} over 4");
+                    int unread = list.Count(d => d.detail == NotRead);
+                    if (unread > 0) parts.Add($"{unread} not read (Read/Write off)");
                     return string.Join(", ", parts) + where;
                 }
                 default:
@@ -316,7 +326,8 @@ namespace SashaRX.UnityMeshLab
             int removed = mesh.subMeshCount - keep.Count;
             if (removed == 0 || keep.Count == 0) return 0;
 
-            var indices = keep.Select(s => mesh.GetIndices(s)).ToList();
+            // Without the base vertex: SetIndices below adds it again.
+            var indices = keep.Select(s => mesh.GetIndices(s, false)).ToList();
             var topology = keep.Select(s => mesh.GetTopology(s)).ToList();
             var baseVertex = keep.Select(s => mesh.GetBaseVertex(s)).ToList();
             var bounds = mesh.bounds;

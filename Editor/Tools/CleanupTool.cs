@@ -1668,7 +1668,7 @@ namespace SashaRX.UnityMeshLab
 
         // The vertex-data checks of one entry's mesh, which is readable.
         // only: the one check to run, or null for all of them.
-        void CheckMeshData(MeshEntry e, Mesh mesh, bool hasBlendShapes, List<Vector2> tmpUv, MeshCheck? only)
+        void CheckMeshData(MeshEntry e, Mesh mesh, bool hasBlendShapes, List<Vector2> tmpUv, MeshCheck? only, bool skinnedSource = false)
         {
             if (Runs(only, MeshCheck.Weld) && IsWeldCandidate(mesh))
                 meshReport.weldCandidates.Add(e);
@@ -1679,7 +1679,7 @@ namespace SashaRX.UnityMeshLab
             if (Runs(only, MeshCheck.Degenerate) || Runs(only, MeshCheck.Duplicates))
                 CheckFaces(e, mesh, only);
 
-            CheckMeshDefects(e, mesh, only);
+            CheckMeshDefects(e, mesh, skinnedSource, only);
 
             if (Runs(only, MeshCheck.Unused))
             {

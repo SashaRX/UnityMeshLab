@@ -420,7 +420,7 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn($"[Cleanup] '{mesh.name}' could not be read and is not checked: {error.Message}");
                 return;
             }
-            try { CheckMeshData(e, readable, mesh.blendShapeCount > 0, tmpUv, only); }
+            try { CheckMeshData(e, readable, mesh.blendShapeCount > 0, tmpUv, only, mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.BlendWeight)); }
             finally { if (isCopy) UnityEngine.Object.DestroyImmediate(readable); }
         }
 

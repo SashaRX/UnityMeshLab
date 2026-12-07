@@ -192,6 +192,21 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { 0, 1, 2 }, uv.triangles);
         }
 
+        [Test]
+        public void EmptySubmeshRemovalKeepsTheBaseVertexOfTheOthers()
+        {
+            var m = new Mesh { name = "BaseVertexFixture" };
+            owned.Add(m);
+            m.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.zero, Vector3.right, Vector3.up };
+            m.subMeshCount = 2;
+            m.SetIndices(new int[0], MeshTopology.Triangles, 0);
+            m.SetIndices(new[] { 0, 1, 2 }, MeshTopology.Triangles, 1, false, 3);
+            Assert.AreEqual(1, CleanupTool.RemoveEmptySubmeshes(m, null));
+            Assert.AreEqual(1, m.subMeshCount);
+            Assert.AreEqual(3u, m.GetBaseVertex(0));
+            CollectionAssert.AreEqual(new[] { 3, 4, 5 }, m.GetIndices(0));
+        }
+
         static Array ToChecks(params string[] rows)
         {
             var checks = Array.CreateInstance(CheckType, rows.Length);
