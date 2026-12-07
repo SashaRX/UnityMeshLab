@@ -175,6 +175,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void OtherUvDataKeepsVerticesApartLikeATextureSeam()
+        {
+            // The noisy top's quads have vertices of their own, made one where they are alike.
+            var box = LodTestShapes.Box(out var half, top: LodTestShapes.BoxTop.NormalNoise);
+            var same = new long[box.positions.Length];
+            var plain = new LodFeatures(new LodSurface(box.positions, box.submeshes, box.normals, box.uv0, box.uv2, extra: same), Defaults);
+            Assert.That(plain.normalOnlySeams, Is.Zero, "equal keys change nothing");
+            var perQuad = new long[box.positions.Length];
+            for (int v = 0; v < perQuad.Length; v++) perQuad[v] = half[v] >= 0 ? v / 4 : -1;
+            var keyed = new LodFeatures(new LodSurface(box.positions, box.submeshes, box.normals, box.uv0, box.uv2, extra: perQuad), Defaults);
+            Assert.That(keyed.uv0SeamEdges, Is.GreaterThan(plain.uv0SeamEdges), "vertices with other data stay apart and are held");
+        }
+
+        [Test]
         public void ShapeEdgeDeviationSeesAnEdgeThatIsGone()
         {
             var box = new LodFeatures(LodTestShapes.Box(), Defaults);

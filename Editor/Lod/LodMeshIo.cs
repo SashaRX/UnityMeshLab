@@ -43,7 +43,34 @@ namespace SashaRX.UnityMeshLab
             }
             var submeshes = new int[mesh.subMeshCount][];
             for (int s = 0; s < submeshes.Length; s++) submeshes[s] = LodMeshData.Triangles(mesh, s);
-            Surface = new LodSurface(positions, submeshes, normals, Uv(0), Uv(1), colors);
+            Surface = new LodSurface(positions, submeshes, normals, Uv(0), Uv(1), colors, Extra(count));
+        }
+
+        /// <summary>
+        /// A key per vertex of what a level copies and the generator does not compare: UV0's z and
+        /// w and the UV channels past the lightmap's. Null when there is none.
+        /// </summary>
+        long[] Extra(int count)
+        {
+            bool any = uvDimensions[0] > 2;
+            for (int channel = 2; channel < UvChannels; channel++) any |= uvs[channel] != null;
+            if (!any) return null;
+            var keys = new long[count];
+            for (int v = 0; v < count; v++)
+            {
+                ulong hash = 14695981039346656037UL;
+                if (uvs[0] != null) { Mix(uvs[0][v].z); Mix(uvs[0][v].w); }
+                for (int channel = 2; channel < UvChannels; channel++)
+                    if (uvs[channel] != null) { var uv = uvs[channel][v]; Mix(uv.x); Mix(uv.y); Mix(uv.z); Mix(uv.w); }
+                keys[v] = (long)hash;
+
+                void Mix(float value)
+                {
+                    hash ^= (uint)System.BitConverter.SingleToInt32Bits(value + 0f);
+                    hash *= 1099511628211UL;
+                }
+            }
+            return keys;
         }
 
         static T[] Channel<T>(T[] values, int count) => values != null && values.Length == count ? values : null;

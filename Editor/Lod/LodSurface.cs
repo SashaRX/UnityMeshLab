@@ -15,10 +15,16 @@ namespace SashaRX.UnityMeshLab
         internal readonly Vector2[] uv0;
         internal readonly Vector2[] uv2;
         internal readonly Color[] colors;
+        /// <summary>
+        /// Per vertex, a key of the data the generator does not read but a level copies (UV0's
+        /// z and w, UV channels 3 to 8): vertices at one point with different keys stay apart,
+        /// like a texture seam. Null when the mesh has no such data.
+        /// </summary>
+        internal readonly long[] extra;
         internal readonly int[][] submeshes;
 
         internal LodSurface(Vector3[] positions, int[][] submeshes, Vector3[] normals = null,
-            Vector2[] uv0 = null, Vector2[] uv2 = null, Color[] colors = null)
+            Vector2[] uv0 = null, Vector2[] uv2 = null, Color[] colors = null, long[] extra = null)
         {
             this.positions = positions ?? throw new ArgumentNullException(nameof(positions));
             this.submeshes = submeshes ?? throw new ArgumentNullException(nameof(submeshes));
@@ -26,6 +32,7 @@ namespace SashaRX.UnityMeshLab
             this.uv0 = Channel(uv0, positions.Length);
             this.uv2 = Channel(uv2, positions.Length);
             this.colors = Channel(colors, positions.Length);
+            this.extra = Channel(extra, positions.Length);
             foreach (var triangles in submeshes)
             {
                 if (triangles == null || triangles.Length % 3 != 0)

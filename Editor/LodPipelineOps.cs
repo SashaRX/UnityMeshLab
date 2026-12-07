@@ -332,7 +332,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     CheckGenerationCancellation(cancelled);
                     float ratio = opts.ratios[lodIdx];
-                    var levelOptions = ForLevel(opts,lodIdx);
+                    // The core reads none of the legacy per-level settings (their arrays may be stale).
+                    var levelOptions = coreChains != null ? opts : ForLevel(opts,lodIdx);
                     var settings = new MeshSimplifier.SimplifySettings
                     {
                         targetRatio  = ratio,
