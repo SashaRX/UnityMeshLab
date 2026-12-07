@@ -31,6 +31,7 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/LightProbesInspect.cs",
             "Editor/Tools/LightProbesOverlay.cs",
             "Editor/Tools/PrepareTool.cs",
+            "Editor/Tools/LodGenerationTool.cs",
             // Texture Packer: the tab and the panel it shows.
             "Editor/Tools/TextureChannelPackerTool.cs",
             "Editor/TextureChannelPackerPanel.cs",
