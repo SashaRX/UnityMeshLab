@@ -137,7 +137,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(Get("pendingLodBatches"));
         }
 
-        // The hub itself, not the tab called by hand: a model changed on another tab must reach the bake behind it.
+        // The hub itself, not the tab called by hand: a model changed on another tab must reach the bake behind it,
+        // whoever refreshed the context, the hub or the shown tab.
         [Test]
         public void TheHubTellsABakeBehindAnotherTabOfAChangedModel()
         {
@@ -162,7 +163,9 @@ namespace SashaRX.UnityMeshLab.Tests
             select.Invoke(hub, new object[] { tools.IndexOf(other) });
             Assert.IsTrue(Background.Working, "Another tab is shown and the bake goes on");
 
-            typeof(UvToolHub).GetMethod("RefreshTools", Private).Invoke(hub, null);
+            // As a tab does with a LODGroup field of its own: it refreshes the context and tells the hub nothing.
+            var context = (UvToolContext)typeof(UvToolHub).GetField("ctx", Private).GetValue(hub);
+            context.Refresh(null);
             Assert.IsFalse(Background.Working, "The model changed: the bake behind the shown tab was told");
         }
 

@@ -323,7 +323,7 @@ namespace SashaRX.UnityMeshLab
                     _cachedLodCount = ctx.LodCount;
                     _cachedRendererCount = CountValidRenderers(lg);
                     ctx.PreviewLod = Mathf.Clamp(ctx.PreviewLod, 0, Mathf.Max(0, ctx.LodCount - 1));
-                    RefreshTools(); InvalidateViewportCaches();
+                    ActiveTool?.OnRefresh(); InvalidateViewportCaches();
                 }
                 else if (lg == null)
                 {
@@ -359,7 +359,7 @@ namespace SashaRX.UnityMeshLab
                                 _cachedLodCount = 0;
                                 _cachedRendererCount = 0;
                             }
-                            RefreshTools(); InvalidateViewportCaches();
+                            ActiveTool?.OnRefresh(); InvalidateViewportCaches();
                         }
                     }
                 }
@@ -371,6 +371,8 @@ namespace SashaRX.UnityMeshLab
 
         void PrepareModelSelection()
         {
+            // Work going on behind the shown tab was started on the entries about to go: it is dropped first.
+            RefreshToolsBehind();
             // Restore the old model before refreshing entries, retaining the user's display mode.
             RestorePreviewOverrides();
             if (ctx.LodGroup != null) ctx.LodGroup.ForceLOD(-1);
@@ -410,7 +412,7 @@ namespace SashaRX.UnityMeshLab
             _cachedLodCount = ctx.LodCount;
             _cachedRendererCount = CountValidRenderers(ctx.LodGroup);
             ctx.PreviewLod = Mathf.Clamp(ctx.PreviewLod, 0, Mathf.Max(0, ctx.LodCount - 1));
-            RefreshTools(); InvalidateViewportCaches();
+            ActiveTool?.OnRefresh(); InvalidateViewportCaches();
         }
 
         void OnUndoRedo()
@@ -438,7 +440,7 @@ namespace SashaRX.UnityMeshLab
                 _cachedRendererCount = 0;
             }
 
-            RefreshTools(); InvalidateViewportCaches();
+            ActiveTool?.OnRefresh(); InvalidateViewportCaches();
             Repaint();
         }
 
@@ -1799,16 +1801,11 @@ namespace SashaRX.UnityMeshLab
             Repaint();
         }
 
-        /// <summary>The model or its meshes changed: the tab shown takes it, and so do the tabs at work behind it.</summary>
-        void RefreshTools()
-        {
-            ActiveTool?.OnRefresh();
-            RefreshToolsBehind();
-        }
-
         /// <summary>
         /// A tab whose work may go on behind the one shown is told of a change to the model as the shown one is:
         /// its work was started on meshes that are no longer there, and it is the tab that knows what to drop.
+        /// It is told as the context's refresh begins (whoever asked for it: the hub, or a tab with a LODGroup
+        /// field of its own), while the old meshes are still there, and after an asset write.
         /// </summary>
         void RefreshToolsBehind()
         {
@@ -2473,7 +2470,7 @@ namespace SashaRX.UnityMeshLab
             if (ctx?.LodGroup != null)
             {
                 ctx.Refresh(ctx.LodGroup);
-                RefreshTools(); InvalidateViewportCaches();
+                ActiveTool?.OnRefresh(); InvalidateViewportCaches();
             }
 
             ctx.PostResetColoring = true;
