@@ -165,7 +165,7 @@ namespace SashaRX.UnityMeshLab
         // ── Where the consumers are ──
 
         /// <summary>The roots of every loaded scene (inactive objects are under them too).</summary>
-        static IEnumerable<GameObject> LoadedSceneRoots()
+        internal static IEnumerable<GameObject> LoadedSceneRoots()
         {
             for (int s = 0; s < SceneManager.sceneCount; s++)
             {
@@ -181,7 +181,7 @@ namespace SashaRX.UnityMeshLab
         /// base before the prefabs built on it: a prefab that follows its base needs nothing once
         /// the base is saved.
         /// </summary>
-        static IEnumerable<string> DependentPrefabs(string fbxPath)
+        internal static IEnumerable<string> DependentPrefabs(string fbxPath)
             => AssetDatabase.FindAssets("t:Prefab", new[] { "Assets" })
                 .Select(AssetDatabase.GUIDToAssetPath)
                 .Distinct(StringComparer.Ordinal)
@@ -192,7 +192,7 @@ namespace SashaRX.UnityMeshLab
                 .ToList();
 
         // Loads the prefab's contents, runs work on them and saves them when it reports a change.
-        static bool WithContents(string prefab, Func<GameObject, bool> work)
+        internal static bool WithContents(string prefab, Func<GameObject, bool> work)
         {
             var root = PrefabUtility.LoadPrefabContents(prefab);
             try

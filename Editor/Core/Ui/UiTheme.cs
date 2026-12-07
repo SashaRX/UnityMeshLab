@@ -256,6 +256,7 @@ namespace SashaRX.UnityMeshLab
             "prepare" => new Color(.93f, .75f, .42f),
             "light_probes" => new Color(.95f, .87f, .47f),
             "visibility" => new Color(.47f, .86f, .70f),
+            "pivot" => new Color(.62f, .70f, .98f),
             "diagnostics" => new Color(.72f, .72f, .78f),
             _ => DefaultTabAccent,
         };
