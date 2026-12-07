@@ -415,6 +415,8 @@ namespace SashaRX.UnityMeshLab
             if (!absorbed.TryGetComponent<MeshRenderer>(out var from)) return !Shown(to);
             if (Shown(from) != Shown(to) || !RendererSettings.DrawAlike(from, to) || LodLevels(from) != LodLevels(to)) return false;
             var keptMaterials = to.sharedMaterials;
+            // Extra slots draw the last submesh again, the faces taken in among them.
+            if (kept.sharedMesh != null && keptMaterials.Length > kept.sharedMesh.subMeshCount) return false;
             return from.sharedMaterials.All(m => Array.IndexOf(keptMaterials, m) >= 0);
         }
 

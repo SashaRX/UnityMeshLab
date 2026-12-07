@@ -437,7 +437,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AKeptObjectDrawnOtherwiseThanTheMergedAwayOneTakesNothingIn([Values("layer", "shadows", "lod")] string change)
+        public void AKeptObjectDrawnOtherwiseThanTheMergedAwayOneTakesNothingIn([Values("layer", "shadows", "lod", "extraSlot")] string change)
         {
             var (path, _, _) = Scene(false);
             var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
@@ -445,6 +445,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var bolt = go.transform.Find("Bolt");
             if (change == "layer") bolt.gameObject.layer = 2;
             else if (change == "shadows") bolt.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            // A second material on Crate's one submesh would draw Bolt's faces over again.
+            else if (change == "extraSlot")
+            {
+                var crate = go.transform.Find("Crate").GetComponent<MeshRenderer>();
+                crate.sharedMaterials = new[] { crate.sharedMaterial, crate.sharedMaterial };
+            }
             // Bolt alone in LOD0, Crate in LOD1: the merged renderer cannot keep both ranges.
             else go.AddComponent<LODGroup>().SetLODs(new[]
             {
