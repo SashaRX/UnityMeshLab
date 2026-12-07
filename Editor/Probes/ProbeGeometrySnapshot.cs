@@ -243,8 +243,8 @@ namespace SashaRX.UnityMeshLab
             for (int box = 0; box < _areaBoxes.Length; box++)
             {
                 var own = _areaBoxes[box].box;
-                if (_areaRooms[box] == filedRoom && own.min.x <= bounds.min.x && own.min.z <= bounds.min.z
-                    && own.max.x >= bounds.max.x && own.max.z >= bounds.max.z)
+                if (_areaRooms[box] == filedRoom && own.min.x <= bounds.min.x && own.min.y <= bounds.min.y && own.min.z <= bounds.min.z
+                    && own.max.x >= bounds.max.x && own.max.y >= bounds.max.y && own.max.z >= bounds.max.z)
                     return false;
             }
             for (int box = 0; box < _areaBoxes.Length; box++)
@@ -261,7 +261,7 @@ namespace SashaRX.UnityMeshLab
                 return false;
             if (Mathf.Max(a.y, Mathf.Max(b.y, c.y)) < bounds.min.y || Mathf.Min(a.y, Mathf.Min(b.y, c.y)) > bounds.max.y)
                 return false;
-            return ClipXZ(new List<Vector3> { a, b, c }, clip).Count >= 3;
+            return ClipY(ClipXZ(new List<Vector3> { a, b, c }, clip), bounds.min.y, bounds.max.y).Count >= 3;
         }
 
         // The parts of a large piece in each room's boxes, filed under the rooms (where two boxes overlap, by a wall or where
@@ -274,7 +274,9 @@ namespace SashaRX.UnityMeshLab
                 var bounds = _areaBoxes[box].box;
                 if (maxY < bounds.min.y || minY > bounds.max.y || !_areaSources.TryGetValue((source, _areaRooms[box]), out int copy))
                     continue;
-                var piece = ClipXZ(new List<Vector3> { a, b, c }, new Vector4(bounds.min.x, bounds.max.x, bounds.min.z, bounds.max.z));
+                // Cut to the box up and down too: a piece through two storeys gives each room only its own storey's part.
+                var piece = ClipY(ClipXZ(new List<Vector3> { a, b, c }, new Vector4(bounds.min.x, bounds.max.x, bounds.min.z, bounds.max.z)),
+                    bounds.min.y, bounds.max.y);
                 for (int i = 1; i + 1 < piece.Count; i++)
                 {
                     if (Vector3.Cross(piece[i] - piece[0], piece[i + 1] - piece[0]).sqrMagnitude < 1e-12f)
@@ -285,31 +287,40 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A polygon cut to a rectangle of x and z, its heights carried along the cut edges.
+        private static List<Vector3> ClipY(List<Vector3> polygon, float y0, float y1)
+        {
+            if (polygon.Count < 3)
+                return polygon;
+            return ClipPlane(ClipPlane(polygon, p => p.y - y0), p => y1 - p.y);
+        }
+
         // rect: x from, x to, z from, z to.
         private static List<Vector3> ClipXZ(List<Vector3> polygon, Vector4 rect)
         {
             if (rect.x >= rect.y || rect.z >= rect.w)
                 return new List<Vector3>();
-            polygon = Clip(polygon, p => p.x - rect.x);
-            polygon = Clip(polygon, p => rect.y - p.x);
-            polygon = Clip(polygon, p => p.z - rect.z);
-            return Clip(polygon, p => rect.w - p.z);
+            polygon = ClipPlane(polygon, p => p.x - rect.x);
+            polygon = ClipPlane(polygon, p => rect.y - p.x);
+            polygon = ClipPlane(polygon, p => p.z - rect.z);
+            return ClipPlane(polygon, p => rect.w - p.z);
+        }
 
-            static List<Vector3> Clip(List<Vector3> input, Func<Vector3, float> inside)
+        // The part of a polygon where inside(point) >= 0, the cut edges at the line between.
+        private static List<Vector3> ClipPlane(List<Vector3> input, Func<Vector3, float> inside)
+        {
+            var output = new List<Vector3>(input.Count + 2);
+            for (int i = 0; i < input.Count; i++)
             {
-                var output = new List<Vector3>(input.Count + 2);
-                for (int i = 0; i < input.Count; i++)
-                {
-                    var from = input[i];
-                    var to = input[(i + 1) % input.Count];
-                    float d0 = inside(from), d1 = inside(to);
-                    if (d0 >= 0f)
-                        output.Add(from);
-                    if (d0 >= 0f != d1 >= 0f)
-                        output.Add(Vector3.Lerp(from, to, d0 / (d0 - d1)));
-                }
-                return output;
+                var from = input[i];
+                var to = input[(i + 1) % input.Count];
+                float d0 = inside(from), d1 = inside(to);
+                if (d0 >= 0f)
+                    output.Add(from);
+                if (d0 >= 0f != d1 >= 0f)
+                    output.Add(Vector3.Lerp(from, to, d0 / (d0 - d1)));
             }
+            return output;
+
         }
 
         // Front-face normals follow Unity's rendering: a mirrored transform flips the winding, so the sign of the determinant flips the normal back.

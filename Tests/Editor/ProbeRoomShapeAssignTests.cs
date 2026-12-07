@@ -154,6 +154,31 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void APieceThroughTwoStoreysGivesEachRoomOnlyItsStorey()
+        {
+            // Two rooms side by side downstairs, one over them upstairs; a wall at z = 3 from x = 0 to 12, from the floor to 6 m.
+            Bounds Storey(float x0, float x1, float y0)
+            {
+                var box = new Bounds();
+                box.SetMinMax(new Vector3(x0 - .3f, y0 - .3f, -.3f), new Vector3(x1 + .3f, y0 + 3.3f, 6.3f));
+                return box;
+            }
+            var rooms = new List<(string room, Bounds box)> { ("A", Storey(0f, 6f, 0f)), ("B", Storey(6f, 12f, 0f)), ("Up", Storey(0f, 12f, 3.2f)) };
+            var snapshot = Mesh(new[] { new Vector3(0f, 0f, 3f), new Vector3(0f, 6f, 3f), new Vector3(12f, 0f, 3f), new Vector3(12f, 6f, 3f) },
+                new[] { 0, 1, 2, 2, 1, 3 });
+            snapshot.AssignAreas(rooms);
+            var triangles = Build(snapshot);
+            foreach (var (room, box) in rooms)
+            {
+                var parts = triangles.Where(triangle => AreaOf(snapshot, triangle) == room).ToList();
+                Assert.IsNotEmpty(parts, room);
+                foreach (var triangle in parts)
+                    foreach (var corner in new[] { triangle.a, triangle.b, triangle.c })
+                        Assert.IsTrue(corner.y >= box.min.y - .06f && corner.y <= box.max.y + .06f, $"{room}'s part stays in its storey: {corner}.");
+            }
+        }
+
+        [Test]
         public void ASmallPieceIsNotSharedOut()
         {
             var snapshot = Pieces(new[] { new Vector3(3f, 0f, 3f), new Vector3(9f, 0f, 9f) });
