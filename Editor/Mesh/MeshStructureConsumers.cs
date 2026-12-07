@@ -249,6 +249,8 @@ namespace SashaRX.UnityMeshLab
                 if (Inherited(filter, filter.sharedMesh))
                 {
                     if (role == Role.SplitSource) ScanInheritedSplit(root, transform, filter, Where);
+                    else if (InstanceChanged(filter))
+                        refusals.Add($"{Where(filter)} changes '{filter.sharedMesh.name}', which the merge takes into {KeptNames(filter)} (its place, object or renderer); the merged faces would lose that change, so revert it first");
                     continue;
                 }
                 if (role == Role.Absorbed && !TakenIn(filter, shownKept))
@@ -321,6 +323,15 @@ namespace SashaRX.UnityMeshLab
             slot = -1;
             if (!propertyPath.StartsWith(prefix, StringComparison.Ordinal) || !propertyPath.EndsWith("]", StringComparison.Ordinal)) return false;
             return int.TryParse(propertyPath.Substring(prefix.Length, propertyPath.Length - prefix.Length - 1), out slot);
+        }
+
+        // An instance's own change to a node of the model: its place (not the instance root's own),
+        // its object or its renderer.
+        static bool InstanceChanged(MeshFilter filter)
+        {
+            bool root = PrefabUtility.GetOutermostPrefabInstanceRoot(filter) == filter.gameObject;
+            return (!root && Overridden(filter.transform)) || Overridden(filter.gameObject)
+                || (filter.TryGetComponent<MeshRenderer>(out var renderer) && Overridden(renderer));
         }
 
         static bool Overridden(UnityEngine.Object target)
@@ -575,6 +586,8 @@ namespace SashaRX.UnityMeshLab
                     // A hidden object stays hidden.
                     renderer.enabled = source.enabled;
                 }
+                // An object without a renderer drew nothing: its parts do not either.
+                else renderer.enabled = false;
                 // The object's own slot, an empty one too; the model's material only where it has none.
                 renderer.sharedMaterial = submesh < materials.Length ? materials[submesh] : ModelMaterial(model, name);
                 created.Add(renderer);
