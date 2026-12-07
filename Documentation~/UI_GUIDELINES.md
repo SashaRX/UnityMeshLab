@@ -12,7 +12,7 @@ stays as it is; new interface code is written through the layer from the start.
 | Type | What it gives a tab |
 |------|---------------------|
 | `UiTheme` | Every colour and size: button roles (`UiRole`), states (`UiState`), heights, widths, spacing, the tab colours of the hub's tab bar |
-| `UiActions` | Buttons: `Primary` (30 px, bold, one per screen), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off. `Chip` (a small toggle over a list: a state it shows, a layer of the Scene view), `Segments` (one of several, as joined buttons) |
+| `UiActions` | Buttons: `Primary` (30 px, bold, one per screen), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off. `Chip` (a small toggle over a list: a state it shows, a layer of the Scene view; as wide as its words, or at a width where chips fill a row of a Scene view panel), `Segments` (one of several, as joined buttons) |
 | `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Range` (from–to), `Choice`, `Popup`, `Text`, `Object`, `Layers`, `OptionalTag` / `OptionalLayer` (a tag or a layer behind a box: unticked is any), `Words`, `NumberRow` + `Number`; `Search` (a list's search box) |
 | `UiColumns` | A full-window tab's layout: the settings column and the result pane with a divider the user drags, stacked in a narrow window |
 | `UiSteps` | A tab that works in steps: the steps in a list on the left (each with its state, what it holds now and its action), a divider the user drags, the chosen step beside it; a row of tabs over the step in a narrow window |
@@ -20,7 +20,7 @@ stays as it is; new interface code is written through the layer from the start.
 | `UiSplit` | A divider between two panes: `Vertical` (left / right), `Horizontal` (above / below); `UiSizes` keeps a pane's size per project |
 | `UiList` | A long list: `Header` (column titles; with the tab's `UiSort`, a title that orders the list is a button marked ↕, ▲ or ▼), `Rows` (only the rows in view are drawn), `Row` (one row's scope) |
 | `UiSection` | Groups: `Draw` (a titled box), `Fold` (the header says what is inside while closed), `Tuning` ("(changed)" and Defaults), `Debug` (only with Show Debug UI on) |
-| `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), words in the state's colour (`Text`, a list's State column), a message that asks for action (`Message`), a few words that explain (`Note`), the key to a Scene view colour that is no state (`Swatch`, the colour from the tab's palette), or the bar of work in flight with Cancel beside it (`Progress`: a run of the tab's own that is no `UiJob`) |
+| `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), words in the state's colour (`Text`, a list's State column), a message that asks for action (`Message`), a few words that explain (`Note`), the key to a Scene view colour that is no state (`Swatch`, the colour from the tab's palette; `small` in a Scene view panel) |
 | `UiEmptyState` | What a tab shows with nothing to work on: what is missing, how to get it, a button when one click can |
 | `UiJob` | A long operation that never holds the editor: stages `InSlices` (main thread, a few steps a frame), `OnWorker` (a worker thread), `AtOnce` (one main-thread call), progress and Cancel in the strip |
 | `MeshLabTab` (`Editor/Framework/`) | The base of a tab: `IUvTool` with nothing to implement but the identity, the context, `Repaint`, `Later`, the window preferences, `Run(job)` and the busy gate the hub reads |
@@ -181,8 +181,17 @@ The window never freezes the editor.
   of them), the calculation runs on a
   worker over plain arrays (`OnWorker`), the result is applied on the main thread,
   in slices again when it is many objects.
-- Progress goes to the shared strip at the bottom of the window (`UvProgress`) with
-  Cancel; Esc cancels. No modal progress dialog.
+- Progress and Cancel stand in one place for every tab: the strip at the bottom of
+  the window. A job's row is there (`UvProgress`), and so is a row for a tab's own run
+  that is no job (`MeshLabTab.OwnWork`, `OwnWorkProgress`, `OwnWorkWords`,
+  `CancelOwnWork`; the hub reads them through `IUvToolOwnWork`): the same bar, the
+  tab's name and where the run is, Cancel in the same spot at the right edge, the rows
+  one over another when several run. A tab never draws a progress bar or a Cancel of
+  its own: where its run was started it says in a line that it runs. Esc cancels. No
+  modal progress dialog.
+- A tab with steps also shows the work on the step it belongs to (`UiStep.Progress`):
+  the done part of the step's button washed in the colour of the step's state, over a
+  bar along its lower edge, pulsing as a working tab's button does.
 - While a job runs only the controls that touch its data are off; the rest of the
   window, the Scene view and the other tabs keep working. One job runs at a time: a
   button that would start another is off and says which job it waits for
@@ -198,7 +207,11 @@ The window never freezes the editor.
   runs to its end on its own and nothing of it is used; a script reload waits for
   it, and the log names the stage, which is a bug to fix in that stage. A thread is
   never stopped by force: that leaves locks taken and a file half written. A stage
-  over a library that cannot run twice at once guards it itself.
+  over a library that cannot run twice at once guards it itself. A run of a tab's own
+  that is no job (`OwnWork`: the Light Probes calculation, which goes on for minutes
+  beside other tabs' jobs) keeps the same rule: its worker part still running
+  `UiJob.CancelSeconds` after the cancel is handed to `UiJob.LeaveBehind` and the run
+  is over without it.
 - A file is written whole or not at all: `WholeFile` writes a temporary file beside
   the target and swaps it in when it is complete (an FBX through `FbxExport`, which
   does the same). Never `File.WriteAll…` on the file itself. Files, assets and the

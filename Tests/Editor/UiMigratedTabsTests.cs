@@ -15,7 +15,8 @@ namespace SashaRX.UnityMeshLab.Tests
         static readonly string[] Migrated =
         {
             "Editor/Tools/VisibilityTool.cs",
-            // Light Probes moves file by file: its frame and the Rooms and Open Space steps first.
+            // Light Probes, every file of the tab.
+            "Editor/Tools/LightProbesTool.cs",
             "Editor/Tools/LightProbesLayout.cs",
             "Editor/Tools/LightProbesRooms.cs",
             "Editor/Tools/LightProbesResult.cs",
@@ -25,6 +26,9 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/LightProbesGroups.cs",
             "Editor/Tools/LightProbesAreas.cs",
             "Editor/Tools/LightProbesHeader.cs",
+            "Editor/Tools/LightProbesDebug.cs",
+            "Editor/Tools/LightProbesInspect.cs",
+            "Editor/Tools/LightProbesOverlay.cs",
         };
 
         static readonly (string pattern, string instead)[] Banned =
@@ -105,6 +109,19 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(Violations("GUILayout.Label(text, GUILayout.Width(StateColumn));"));
             Assert.IsEmpty(Violations("Handles.color = VisibilityPalette.Of(r.state);"));
             Assert.IsEmpty(Violations("var previous = GUI.contentColor;"));
+        }
+
+        // A full-window tab's branch of the hub's OnGUI left before the strips were drawn: its tabs had no progress
+        // and no Cancel.
+        [Test]
+        public void AFullWindowTabHasTheProgressStripsUnderIt()
+        {
+            string source = File.ReadAllText(Path.Combine(PackageRoot, "Editor/Framework/UvToolHub.cs"));
+            int content = source.IndexOf("fullWindow.OnDrawWindowContent();", System.StringComparison.Ordinal);
+            Assert.GreaterOrEqual(content, 0);
+            int leaves = source.IndexOf("return;", content, System.StringComparison.Ordinal);
+            int strips = source.IndexOf("DrawProgressStrips();", content, System.StringComparison.Ordinal);
+            Assert.IsTrue(strips > content && strips < leaves, "The strips are drawn before the full-window branch returns");
         }
     }
 }

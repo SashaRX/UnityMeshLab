@@ -165,29 +165,63 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.IsSubsetOf(new[] { "Edges", "Winding", "UvArea", "EmptySubmeshes", "Normals" }, names);
         }
 
-        // Unity normalizes a mesh's bone weights as they are set (boneWeights and SetBoneWeights
-        // alike), so a sum other than 1 cannot be made here; MeshDefectsTests covers that half.
         [Test]
         public void BoneWeightsWithMoreThanFourInfluencesAreReportedWithoutAFix()
         {
             OpenDefectMesh();
+            // Unity scales every vertex's weights to add up to 1 on any setter (MeshDefectsTests
+            // covers weights that do not); five influences stay, and Unity's default skin quality drops one.
             var perVertex = Enumerable.Repeat((byte)1, mesh.vertexCount).ToArray();
             perVertex[2] = 5;
             var weights = new List<BoneWeight1>();
-            for (int v = 0; v < mesh.vertexCount; v++)
+            for (int i = 0; i < mesh.vertexCount; i++)
             {
-                if (v == 2) for (int b = 0; b < 5; b++) weights.Add(new BoneWeight1 { boneIndex = b, weight = .2f });
-                else weights.Add(new BoneWeight1 { boneIndex = 0, weight = 1f });
+                if (i != 2) { weights.Add(new BoneWeight1 { boneIndex = 0, weight = 1f }); continue; }
+                for (int b = 0; b < 5; b++) weights.Add(new BoneWeight1 { boneIndex = b, weight = .2f });
             }
             using (var counts = new Unity.Collections.NativeArray<byte>(perVertex, Unity.Collections.Allocator.Temp))
             using (var all = new Unity.Collections.NativeArray<BoneWeight1>(weights.ToArray(), Unity.Collections.Allocator.Temp))
                 mesh.SetBoneWeights(counts, all);
             mesh.bindposes = Enumerable.Repeat(Matrix4x4.identity, 5).ToArray();
             Run("BoneWeights", false);
-            Assert.IsTrue(HasIssues("BoneWeights"));
+            Assert.IsTrue(HasIssues("BoneWeights"), "weights as read back: " +
+                string.Join(" ", mesh.GetAllBoneWeights().Select(w => w.boneIndex + ":" + w.weight)));
             StringAssert.StartsWith("1 over 4", Status("BoneWeights"));
             Assert.IsFalse(OffersFix("BoneWeights"));
+            Assert.AreEqual(UiState.Warning, Level("BoneWeights"), "more than four influences is an observation");
         }
+
+        UiState Level(string row) => (UiState)Call("RowLevel", Check(row));
+
+        [Test]
+        public void OpenEdgesAndFacesCollapsedInUv0AloneAreObservations()
+        {
+            OpenDefectMesh();
+            Call("ScanMesh");
+            Assert.AreEqual(UiState.Warning, Level("Edges"), Status("Edges"));
+            Assert.AreEqual(UiState.Warning, Level("UvArea"), Status("UvArea"));
+            StringAssert.Contains("UV0 alone", Status("UvArea"));
+            Assert.AreEqual(UiState.Error, Level("Winding"), "a face turned over is an error");
+            Assert.AreEqual(UiState.Error, Level("NonFinite"));
+            Assert.AreEqual(UiState.Warning, Level("EmptySubmeshes"));
+        }
+
+        [Test]
+        public void FacesWithoutAreaInTheLightmapUvAreAnError()
+        {
+            OpenDefectMesh();
+            mesh.SetUVs(1, new List<Vector2> { Vector2.zero, Vector2.right, Vector2.right * 2f, Vector2.one, Vector2.up });
+            Run("UvArea", false);
+            Assert.AreEqual(UiState.Error, Level("UvArea"), Status("UvArea"));
+            StringAssert.StartsWith("1 faces in the lightmap UV", Status("UvArea"));
+        }
+
+        [TestCase(0, 0, "OK")]
+        [TestCase(1, 0, "1 error")]
+        [TestCase(0, 2, "2 observations")]
+        [TestCase(2, 1, "2 errors, 1 observation")]
+        public void HeadersCountErrorsAndObservationsApart(int errors, int observations, string expected)
+            => Assert.AreEqual(expected, typeof(CleanupTool).GetMethod("Counted", Private).Invoke(null, new object[] { errors, observations }));
 
         [Test]
         public void ShowDrawsTheFlippedFaceAndTheOpenEdges()

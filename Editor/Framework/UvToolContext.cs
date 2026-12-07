@@ -441,6 +441,16 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// Read the shown model again after an edit of its objects: its LODGroup, or without one the
+        /// meshes it shows (<see cref="RefreshStandalone()"/>); nothing shown when they are gone.
+        /// </summary>
+        public void RefreshShown()
+        {
+            if (LodGroup != null) Refresh(LodGroup);
+            else if (StandaloneMesh && !RefreshStandalone()) Refresh(null);
+        }
+
+        /// <summary>
         /// Read a model without a LODGroup again when the meshes under its root are no longer the ones
         /// it holds (a mesh added, removed or turned off since it was read). True when it was read again;
         /// a single renderer is left as it is.

@@ -238,6 +238,8 @@ namespace SashaRX.UnityMeshLab
                 entry.originalMesh = clone;
                 entry.sceneEditMesh = clone;
                 SceneEditRegistry.Register(entry.meshFilter, shared ? entry.fbxMesh : source, clone);
+                // A copy of a shared merge is still that merge.
+                if (shared) MeshMergeRecords.Carry(source, clone);
                 mesh = clone;
             }
             else if (workingCopy)
@@ -263,6 +265,8 @@ namespace SashaRX.UnityMeshLab
                 }
                 SceneEditRegistry.Register(entry.meshFilter, entry.fbxMesh, source, workingCopy: true, baseline: prior);
                 SceneEditRegistry.Register(entry.meshFilter, entry.fbxMesh, clone);
+                // The clone carries the merge the earlier edit was (or the working copy was taken from).
+                MeshMergeRecords.Carry(prior, clone);
                 // The copy and the earlier edit go through Undo unless another renderer still shows
                 // them (the object was duplicated while they were on it).
                 if (!LodGroupUtility.IsMeshReferenced(source)) Undo.DestroyObjectImmediate(source);

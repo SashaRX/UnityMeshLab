@@ -77,7 +77,7 @@ namespace SashaRX.UnityMeshLab
         // The rooms' probes at their openings (a window's or a door's jambs, inside and on the outer face).
         private readonly Vector3[] _openings;
         private readonly CancellationToken _cancel;
-        private readonly Func<int, bool> _casts, _barrier;
+        private readonly ProbeSourceFilter _casts, _barrier;
         private readonly Vector3[] _sunRays, _skyRays;
         private readonly bool _sun;
         private readonly Dictionary<Vector3, (float sun, float sky)> _light = new Dictionary<Vector3, (float, float)>();
@@ -126,10 +126,10 @@ namespace SashaRX.UnityMeshLab
             _rooms = (rooms ?? Enumerable.Empty<Vector3>()).Distinct().ToArray();
             _cancel = cancel;
             var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
-            _casts = sources == null ? (Func<int, bool>)null
-                : source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves;
-            _barrier = sources == null ? (Func<int, bool>)null
-                : source => source >= 0 && source < sources.Count && ProbeLayout.Separates(sources[source], layout);
+            _casts = sources == null ? null
+                : new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves);
+            _barrier = sources == null ? null
+                : new ProbeSourceFilter(source => source >= 0 && source < sources.Count && ProbeLayout.Separates(sources[source], layout));
             _sun = settings.SunDirection.sqrMagnitude > 1e-6f;
             _sunRays = _sun ? ProbeOutdoorSurface.SunRays(settings.SunDirection.normalized, settings.SunAngle) : Array.Empty<Vector3>();
             _skyRays = SkyRays(Mathf.Max(4, settings.SkyRays));
@@ -142,7 +142,7 @@ namespace SashaRX.UnityMeshLab
             return new Vector3(r * Mathf.Cos(phi), Mathf.Sqrt(1f - u), r * Mathf.Sin(phi)).normalized;
         }).ToArray();
 
-        private bool Blocked(Vector3 from, Vector3 direction, float distance, Func<int, bool> filter) =>
+        private bool Blocked(Vector3 from, Vector3 direction, float distance, ProbeSourceFilter filter) =>
             _geometry != null && _geometry.Ray(from, direction, distance, out _, filter);
 
         // How much of the sun a point sees (1 with no sun to look at), and of the sky.
@@ -237,7 +237,7 @@ namespace SashaRX.UnityMeshLab
         // In a room: the floor under the point (within a storey) has no open ground of the player's at its level.
         private bool InRoom(Vector3 point)
         {
-            if (_geometry == null || !_geometry.Ray(point, Vector3.down, 4f, out var floor, null))
+            if (_geometry == null || !_geometry.Ray(point, Vector3.down, 4f, out var floor))
                 return false;
             int column = _surface.ColumnAt(point);
             return column < 0 || _surface.OpenAtLevel(column, floor.point.y, _settings.LevelGap) < 0;

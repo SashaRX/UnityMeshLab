@@ -87,14 +87,15 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// A square of a colour and what it stands for: the key to what a Scene view draws in
         /// a palette's colour (a probe's role, a kind of place). Never a state: that is an icon.
+        /// <paramref name="small"/>: in small text, for the key in a Scene view's panel.
         /// </summary>
-        internal static void Swatch(Color colour, string text, string tooltip = null)
+        internal static void Swatch(Color colour, string text, string tooltip = null, bool small = false)
         {
             float side = UiTheme.SwatchSize;
             Rect cell = GUILayoutUtility.GetRect(side, EditorGUIUtility.singleLineHeight, GUILayout.Width(side));
             if (Event.current.type == EventType.Repaint)
                 EditorGUI.DrawRect(new Rect(cell.x, cell.y + (cell.height - side) * .5f, side, side), colour);
-            GUILayout.Label(new GUIContent(text, tooltip), GUILayout.ExpandWidth(false));
+            GUILayout.Label(new GUIContent(text, tooltip), small ? EditorStyles.miniLabel : EditorStyles.label, GUILayout.ExpandWidth(false));
         }
 
         /// <summary>An icon and a line of small text: what a step or a check found.</summary>
@@ -124,22 +125,6 @@ namespace SashaRX.UnityMeshLab
         {
             if (string.IsNullOrEmpty(text)) return;
             EditorGUILayout.HelpBox(text, Box(state));
-        }
-
-        /// <summary>
-        /// Work in flight: its bar over the width there is, with a few words of where it is, and Cancel beside it.
-        /// True when Cancel was pressed. A fraction not known yet (under 0) is an empty bar.
-        /// </summary>
-        internal static bool Progress(float fraction, string text, string cancelTooltip)
-        {
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                // In a button's margins: the bar stands in line with Cancel beside it and with the rows under it.
-                Rect bar = GUILayoutUtility.GetRect(GUIContent.none, GUI.skin.button, GUILayout.MinWidth(UiTheme.NumberWidth),
-                    GUILayout.Height(UiTheme.ActionHeight), GUILayout.ExpandWidth(true));
-                EditorGUI.ProgressBar(bar, Mathf.Clamp01(fraction), text ?? "");
-                return UiActions.Button("Cancel", cancelTooltip, UiRole.Neutral, null, GUILayout.Width(UiTheme.NumberWidth));
-            }
         }
 
         internal static MessageType Box(UiState state) => state switch

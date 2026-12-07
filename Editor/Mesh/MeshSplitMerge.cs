@@ -79,13 +79,17 @@ namespace SashaRX.UnityMeshLab
         /// Replaces every included candidate by one child per submesh, named
         /// <c>{base}_{material}{lodSuffix}</c> (the LOD suffix stays last so the group
         /// key still pairs them), with the source renderer's settings and static flags,
-        /// slotted into the LODGroup where the source was. Returns how many were split.
+        /// slotted into the LODGroup where the source was. In a model without a LODGroup shown alone
+        /// or from its own object, the source object stays as the container of its parts and the
+        /// context shows it again, so the parts stay the model the tab works on.
+        /// Returns how many were split.
         /// </summary>
         public static int SplitByMaterial(UvToolContext ctx, IEnumerable<SplitCandidate> candidates, string undoLabel)
         {
             RestorePreviews();
             using var _undo = MeshHygieneUtility.BeginUndoGroup(undoLabel);
             int split = 0;
+            GameObject shownContainer = null;
             foreach (var sc in candidates)
             {
                 if (sc == null || !sc.include) continue;
@@ -105,6 +109,7 @@ namespace SashaRX.UnityMeshLab
                 string baseName = MeshNaming.SplitLodSuffix(e.renderer.name, out string lodSuffix);
                 var source = e.renderer.transform;
                 var staticFlags = GameObjectUtility.GetStaticEditorFlags(e.renderer.gameObject);
+                var container = StandaloneContainer(ctx, source);
                 var created = new List<Renderer>();
                 for (int s = 0; s < subCount; s++)
                 {
@@ -119,10 +124,7 @@ namespace SashaRX.UnityMeshLab
 
                     var go = new GameObject(childName);
                     Undo.RegisterCreatedObjectUndo(go, undoLabel);
-                    go.transform.SetParent(source.parent, false);
-                    go.transform.localPosition = source.localPosition;
-                    go.transform.localRotation = source.localRotation;
-                    go.transform.localScale = source.localScale;
+                    PlacePart(go.transform, source, container);
                     GameObjectUtility.SetStaticEditorFlags(go, staticFlags);
                     go.AddComponent<MeshFilter>().sharedMesh = mesh;
                     var mr = go.AddComponent<MeshRenderer>();
@@ -137,11 +139,13 @@ namespace SashaRX.UnityMeshLab
                 }
                 ReplaceInLodGroup(ctx.LodGroup, e.renderer, created, undoLabel);
                 UvtLog.Info($"Split {e.renderer.name}: {subCount} submeshes → {created.Count} objects");
-                RemoveSource(e.renderer.gameObject);
+                if (container != null) { RemoveRendering(source.gameObject); shownContainer = source.gameObject; }
+                else RemoveSource(e.renderer.gameObject);
                 split++;
             }
             UvtLog.Info($"Split {split} multi-material mesh(es).");
-            if (split > 0 && ctx.LodGroup != null) ctx.Refresh(ctx.LodGroup);
+            if (split > 0 && shownContainer != null) ctx.RefreshStandaloneHierarchy(shownContainer);
+            else if (split > 0) ctx.RefreshShown();
             return split;
         }
 
@@ -149,7 +153,11 @@ namespace SashaRX.UnityMeshLab
         /// Merges every included group into its first renderer: the other renderers'
         /// geometry is brought into the first one's local space with every attribute,
         /// the first object keeps its components, references and static flags and is
-        /// renamed <c>{base}_LOD{n}</c>, the others leave the LODGroup and are destroyed.
+        /// renamed <c>{base}_LOD{n}</c> (in a model without a LODGroup it keeps its name), the
+        /// others leave the LODGroup and are destroyed.
+        /// When the objects are nodes of the first one's FBX, the merge is a scene edit of the
+        /// first node's mesh with a <see cref="MeshMergeRecords"/> entry: Overwrite FBX writes
+        /// the merged geometry into that node and removes the other nodes from the file.
         /// Returns how many groups were merged.
         /// </summary>
         public static int MergeSameMaterial(UvToolContext ctx, IEnumerable<MergeGroup> groups, string undoLabel)
@@ -164,6 +172,8 @@ namespace SashaRX.UnityMeshLab
                 if (first.renderer == null || first.meshFilter == null) continue;
                 var firstMesh = first.originalMesh ?? first.fbxMesh;
                 if (firstMesh == null) continue;
+                // Read before anything is destroyed: which nodes of the first object's FBX the merge takes in.
+                var record = FileRecord(group);
                 var parts = new List<(Mesh mesh, Matrix4x4 toFirst)>();
                 var destroy = new List<GameObject>();
                 var absorbedEdits = new List<(Mesh edit, MeshFilter filter)>();
@@ -182,7 +192,8 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (parts.Count < 2) continue;
 
-                string name = MeshNaming.LodName(MeshNaming.StripLod(first.renderer.name), group.lodIndex);
+                // In a LODGroup the kept object is named for its LOD; a model without one keeps its name.
+                string name = ctx.LodGroup != null ? MeshNaming.LodName(MeshNaming.StripLod(first.renderer.name), group.lodIndex) : first.renderer.name;
                 var mergedMesh = Combine(parts, name);
                 Undo.RegisterCreatedObjectUndo(mergedMesh, undoLabel);
                 Undo.RecordObject(first.meshFilter, undoLabel);
@@ -194,14 +205,28 @@ namespace SashaRX.UnityMeshLab
                 // Refresh restores the context before rebuilding entries. The merge is
                 // the new scene baseline, so restoration must keep it alive; a scene edit it
                 // absorbed is no longer this entry's (its link stays for the Undo that brings it back).
-                first.fbxMesh = first.originalMesh = mergedMesh;
-                first.sceneEditMesh = null;
+                // From an FBX, the merged mesh is the first renderer's scene edit of its imported
+                // mesh, which the FBX save writes as that node's geometry, and the record tells the
+                // save which nodes the merge removed; otherwise it stands on its own.
+                if (record != null)
+                {
+                    first.originalMesh = first.sceneEditMesh = mergedMesh;
+                    record.merged = mergedMesh;
+                    SceneEditRegistry.Register(first.meshFilter, first.fbxMesh, mergedMesh);
+                    MeshMergeRecords.Add(record);
+                }
+                else
+                {
+                    first.fbxMesh = first.originalMesh = mergedMesh;
+                    first.sceneEditMesh = null;
+                }
                 RemoveFromLodGroup(ctx.LodGroup, destroy, undoLabel);
                 foreach (var go in destroy)
                 {
                     if (go == null) continue;
                     UvtLog.Info($"Merged: {go.name}");
-                    Undo.DestroyObjectImmediate(go);
+                    // A node with children or other components stays as their container.
+                    RemoveSource(go);
                 }
                 // The scene edits the merge absorbed go through Undo with it: the merged state keeps
                 // no copy of them, and the Undo of the merge brings them back onto their renderers.
@@ -218,7 +243,8 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Info($"Created merged object: {name} ({mergedMesh.vertexCount} verts)");
             }
             UvtLog.Info($"Merged {merged} group(s).");
-            if (merged > 0 && ctx.LodGroup != null)
+            if (merged > 0 && ctx.LodGroup == null) ctx.RefreshShown();
+            else if (merged > 0)
             {
                 ctx.Refresh(ctx.LodGroup);
                 ctx.LodGroup.RecalculateBounds();
@@ -228,6 +254,73 @@ namespace SashaRX.UnityMeshLab
                         UvtLog.Warn($"[Merge] LOD{li} has no renderers after merge.");
             }
             return merged;
+        }
+
+        /// <summary>
+        /// What the FBX save needs to write a merge into the first object's file: its node and
+        /// the nodes of the others, or why it cannot (a part from another file, or generated).
+        /// Null when the first object is not from an FBX: the merge then stays a scene object.
+        /// </summary>
+        internal static MeshMergeRecords.Record FileRecord(MergeGroup group)
+        {
+            var first = group.entries[0];
+            string fbxPath = first?.renderer != null && first.fbxMesh != null ? AssetDatabase.GetAssetPath(first.fbxMesh) : null;
+            if (!SidecarStore.IsFbxPath(fbxPath)) return null;
+            // An earlier merge keeps the node it recorded, whatever its object is called since (Merge renames it).
+            var kept = MeshMergeRecords.Find(first.sceneEditMesh, fbxPath)?.kept ?? MeshMergeRecords.PartOf(first, fbxPath);
+            // The kept object's node cannot be told: the merge is still the file's, refused with the reason.
+            if (kept == null)
+                return new MeshMergeRecords.Record
+                {
+                    fbxPath = fbxPath,
+                    kept = new MeshMergeRecords.Part { meshName = first.fbxMesh.name, nodeName = first.renderer.name },
+                    refusal = $"'{first.renderer.name}' keeps the merge but which node of '{System.IO.Path.GetFileName(fbxPath)}' it is cannot be told " +
+                        "(another model's, or an unpacked object of a mesh several nodes show), so the file cannot take the merge",
+                };
+            var record = new MeshMergeRecords.Record { fbxPath = fbxPath, kept = kept };
+            var taken = new List<MeshMergeRecords.Part>();
+            foreach (var e in group.entries)
+                if (e?.renderer != null && (e.originalMesh ?? e.fbxMesh) != null) AddPart(record, e, first, taken);
+            return record;
+        }
+
+        // A part that is an earlier merge is the node that merge kept, and brings the nodes it took in and its refusal.
+        // Two objects of this merge that are one node of the file (copies of it) would put its faces
+        // in twice: refused, as is a node an earlier merge took in that is now the one kept.
+        static void AddPart(MeshMergeRecords.Record record, MeshEntry e, MeshEntry first, List<MeshMergeRecords.Part> taken)
+        {
+            var earlier = MeshMergeRecords.Find(e.sceneEditMesh, record.fbxPath);
+            if (earlier != null)
+            {
+                record.Refuse(earlier.refusal);
+                if (earlier.absorbed.Exists(p => SameNode(p, record.kept)))
+                    record.Refuse($"'{record.kept.nodeName}' was taken in by an earlier merge and is now the node kept; the file cannot hold both");
+                foreach (var p in earlier.absorbed) AddAbsorbed(record, p);
+            }
+            if (e == first) return;
+            var part = earlier?.kept ?? MeshMergeRecords.PartOf(e, record.fbxPath);
+            var kept = record.kept;
+            string file = System.IO.Path.GetFileName(record.fbxPath);
+            if (part == null)
+                record.Refuse($"'{e.renderer.name}' was merged into '{first.renderer.name}' but which node of '{file}' it is cannot be told (made in the scene, another model's, or an unpacked object of a mesh several nodes show), so the file cannot drop it");
+            else if (SameNode(part, kept))
+                record.Refuse($"'{e.renderer.name}' and '{first.renderer.name}' are both the FBX node '{kept.nodeName}', so the file cannot drop one of them");
+            else if (taken.Exists(p => SameNode(p, part)))
+                record.Refuse($"'{e.renderer.name}' is the FBX node '{part.nodeName}' a second time in this merge; the file holds its faces once");
+            else
+            {
+                taken.Add(part);
+                AddAbsorbed(record, part);
+            }
+        }
+
+        static bool SameNode(MeshMergeRecords.Part a, MeshMergeRecords.Part b)
+            => a.meshName == b.meshName && a.nodeName == b.nodeName;
+
+        static void AddAbsorbed(MeshMergeRecords.Record record, MeshMergeRecords.Part part)
+        {
+            if (part == null || SameNode(part, record.kept)) return;
+            if (!record.absorbed.Exists(p => SameNode(p, part))) record.absorbed.Add(part);
         }
 
         /// <summary>
@@ -367,18 +460,51 @@ namespace SashaRX.UnityMeshLab
             return merged;
         }
 
-        // The split source goes away with its mesh — unless the node carries children or
+        // The split source, or an object a merge took in, goes away with its mesh — unless the node carries children or
         // components beyond its mesh pair (a collider, a script), in which case the node
         // stays as their container and only its MeshFilter and MeshRenderer are removed.
         static void RemoveSource(GameObject source)
         {
             bool keepNode = source.transform.childCount > 0 || source.GetComponents<Component>().Length > 3;
             if (!keepNode) { Undo.DestroyObjectImmediate(source); return; }
+            RemoveRendering(source);
+        }
+
+        // The source node kept as a container: only its renderer and mesh filter go.
+        static void RemoveRendering(GameObject source)
+        {
             var mr = source.GetComponent<MeshRenderer>();
             var mf = source.GetComponent<MeshFilter>();
             if (mr != null) Undo.DestroyObjectImmediate(mr);
             if (mf != null) Undo.DestroyObjectImmediate(mf);
-            UvtLog.Info($"Split '{source.name}': the node stays as a container for its children / other components.");
+            UvtLog.Info($"'{source.name}': the node stays as a container for its children / other components.");
+        }
+
+        // The node that holds a split's parts in a model without a LODGroup: the source itself when it
+        // is the mesh shown alone or the shown model's own object, so the parts stay inside what the
+        // context shows; null when they go beside the source (a LODGroup, or a mesh under the shown root).
+        internal static Transform StandaloneContainer(UvToolContext ctx, Transform source)
+        {
+            if (ctx == null || ctx.LodGroup != null || !ctx.StandaloneMesh || source == null) return null;
+            bool shownRoot = ctx.StandaloneRoot != null && ctx.StandaloneRoot.transform == source;
+            return ctx.StandaloneRoot == null || shownRoot ? source : null;
+        }
+
+        // A part beside the source, where the source was, or inside the container at its origin.
+        static void PlacePart(Transform part, Transform source, Transform container)
+        {
+            if (container != null)
+            {
+                part.SetParent(container, false);
+                part.localPosition = Vector3.zero;
+                part.localRotation = Quaternion.identity;
+                part.localScale = Vector3.one;
+                return;
+            }
+            part.SetParent(source.parent, false);
+            part.localPosition = source.localPosition;
+            part.localRotation = source.localRotation;
+            part.localScale = source.localScale;
         }
 
         static UnityEngine.Rendering.VertexAttribute UvAttribute(int channel) => UnityEngine.Rendering.VertexAttribute.TexCoord0 + channel;
@@ -419,10 +545,8 @@ namespace SashaRX.UnityMeshLab
 
         // A checker or shell-colour preview swaps the renderers' materials; read the
         // real ones, and never let a preview material survive on a new child.
-        static void RestorePreviews()
-        {
-            if (CheckerTexturePreview.IsActive) CheckerTexturePreview.Restore();
-            if (ShellColorModelPreview.IsActive) ShellColorModelPreview.Restore();
-        }
+        // Every preview off (Checker, Shell Color, Prefab Builder, each hub's Lightmap): the slots
+        // show the renderers' own materials before they are read or changed.
+        internal static void RestorePreviews() => PreviewSafetyGuard.RestoreAll();
     }
 }

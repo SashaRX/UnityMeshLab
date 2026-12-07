@@ -170,8 +170,8 @@ namespace SashaRX.UnityMeshLab
                 var sources = snapshot.Sources;
                 // What the bake sees: a moving object (no Contribute GI) and glass are not in its way; the sun's and the lamps'
                 // light also passes what casts no shadows.
-                Func<int, bool> inTheBake = source => !sources[source].moves && !sources[source].transparent;
-                Func<int, bool> shades = source => inTheBake(source) && sources[source].castsShadows;
+                var inTheBake = new ProbeSourceFilter(source => !sources[source].moves && !sources[source].transparent);
+                var shades = new ProbeSourceFilter(source => inTheBake.Accepts(source) && sources[source].castsShadows);
                 summary.AppendLine($"rays: {Rays} round each probe, {rayLength:F0} m; sun ray {sunLength:F0} m; render geometry read over "
                     + $"{region.size.x:F0} x {region.size.y:F0} x {region.size.z:F0} m, which holds every ray"
                     + (rayLength < RayLength || sunLength < SunLength ? " (shortened: the geometry for the full lengths is past the snapshot's limit)" : ""));
