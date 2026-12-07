@@ -65,7 +65,11 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(UiState.Stale, Stage(workflow, 5).State, "Transfer takes Repack's atlas");
             StringAssert.EndsWith("(settings changed)", UiStageRow.HeaderText(Stage(workflow, 4)));
 
+            NoteSettings(workflow, 5);
+            Assert.AreEqual(UiState.Stale, Stage(workflow, 5).State, "Transfer only takes the out-of-date atlas as it is");
+
             context.ShellPaddingPx -= 2;
+            NoteSettings(workflow, 5);
             context.LodsShareLod0Lightmap = !context.LodsShareLod0Lightmap;
             Assert.AreEqual(UiState.Ok, Stage(workflow, 4).State, "A Transfer setting leaves Repack as it is");
             Assert.AreEqual(UiState.Stale, Stage(workflow, 5).State);

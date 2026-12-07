@@ -415,6 +415,9 @@ namespace SashaRX.UnityMeshLab
             };
             if (row.State == UiState.Ok && stageSettingsAtRun[n] != null && stageSettingsAtRun[n] != StageSettings(n))
                 row.State = UiState.Stale;
+            // Transfer alone takes the atlas as it is: an out-of-date atlas leaves the Transfer made from it out of date.
+            if (n == 5 && row.State == UiState.Ok && Stage(4).State == UiState.Stale)
+                row.State = UiState.Stale;
             return row;
         }
 
