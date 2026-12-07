@@ -12,18 +12,16 @@ namespace SashaRX.UnityMeshLab
     /// <see cref="RemeshPipeline"/>, the export in <see cref="RemeshExporter"/>.
     /// </summary>
     [MeshLabTool("remesh_bake", MeshLabLibraries.Remesh, MeshLabLibraries.Baking, MeshLabLibraries.Assets)]
-    public sealed class RemeshBakeTool : IUvTool, IUvToolRightSidebar, IUvTool3D, IUvTool3DInput, IUvToolUvContent, IUvToolWindowPreferences, IUvToolFbxExport
+    internal sealed class RemeshBakeTool : MeshLabTab, IUvToolRightSidebar, IUvTool3D, IUvTool3DInput, IUvToolUvContent, IUvToolWindowPreferences, IUvToolFbxExport
     {
-        public string ToolName => "Remesh & Bake";
-        public string ToolId => "remesh_bake";
-        public int ToolOrder => 35;
-        public Action RequestRepaint { private get; set; }
+        public override string ToolName => "Remesh & Bake";
+        public override string ToolId => "remesh_bake";
+        public override int ToolOrder => 35;
 
         // Settings survive domain reloads and tab switches so a tuned pipeline
         // does not silently reset to defaults between runs.
         const string SettingsKey = "MeshLab.RemeshBake.Settings";
 
-        static readonly string[] StageTitles = { "1 · Voxel remesh", "2 · Simplify", "3 · Normals & UV", "4 · Bake" };
         static readonly string[] SampleNames = { "1 (off)", "4 (2×2)", "9 (3×3)", "16 (4×4)" };
         static readonly int[] SampleCounts = { 1, 4, 9, 16 };
 
@@ -34,8 +32,6 @@ namespace SashaRX.UnityMeshLab
         bool highlightCapture;
         internal bool highlightFilterPreview;
         bool highlightQueued;
-        readonly bool[] folds = { true, true, true, true };
-        bool chartFold;
         readonly RemeshPreview previews = new RemeshPreview();
         readonly RemeshPreview.Data previewData = new RemeshPreview.Data();
         string saveStatus;
@@ -58,8 +54,6 @@ namespace SashaRX.UnityMeshLab
         [Serializable]
         sealed class WindowSettings
         {
-            public bool[] folds = { true, true, true, true };
-            public bool chartFold;
             public bool highlightFilterPreview;
             public float maximumClosureArea;
         }
@@ -72,13 +66,10 @@ namespace SashaRX.UnityMeshLab
                 if (restored != null) settings = restored;
             }
             var window = MeshLabWindowPreferences.Load<WindowSettings>("RemeshBake");
-            if (window.folds != null)
-                Array.Copy(window.folds, folds, Math.Min(window.folds.Length, folds.Length));
-            chartFold = window.chartFold;
             highlightFilterPreview = window.highlightFilterPreview;
             maximumClosureArea = Mathf.Max(0,window.maximumClosureArea);
             previews.RestoreWindowSettings();
-            pipeline.Changed = () => { saveStatus = null; RequestRepaint?.Invoke(); };
+            pipeline.Changed = () => { saveStatus = null; Repaint(); };
         }
 
         void IUvToolWindowPreferences.SaveWindowPreferences() => SaveSettings();
@@ -86,29 +77,55 @@ namespace SashaRX.UnityMeshLab
         internal void SaveSettings()
         {
             EditorPrefs.SetString(SettingsKey, JsonUtility.ToJson(settings));
-            MeshLabWindowPreferences.Save("RemeshBake", new WindowSettings { folds = folds, chartFold = chartFold,
+            MeshLabWindowPreferences.Save("RemeshBake", new WindowSettings {
                 highlightFilterPreview = highlightFilterPreview, maximumClosureArea = maximumClosureArea });
             previews.SaveWindowSettings();
         }
 
-        public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
+        protected override void OnActivated()
         {
-            this.ctx = ctx;
+            ctx = Context;
             FollowSelection();
             FollowSelectionChanges(FollowSelection, true);
             EditorApplication.hierarchyChanged -= InvalidateSourcePreview;
             EditorApplication.hierarchyChanged += InvalidateSourcePreview;
-            previews.RequestRepaint = () => RequestRepaint?.Invoke();
+            previews.RequestRepaint = () => Repaint();
             // Result/preview objects carry HideAndDontSave, so they survive scene loads but
             // would leak across a domain reload once this instance is discarded.
             AssemblyReloadEvents.beforeAssemblyReload -= SaveSettingsAndClear;
             AssemblyReloadEvents.beforeAssemblyReload += SaveSettingsAndClear;
         }
-        public void OnDeactivate()
+        // Leaving the tab gives back what showing it needs: the source preview, the Scene paint, the selection
+        // watch. A run goes on behind the next tab and keeps its stages; the window closing or a script reload ends it.
+        protected override void OnDeactivating()
         {
             FollowSelectionChanges(FollowSelection, false);
+            SaveSettings();
+            syntheticPickWork.Dispose(); syntheticPickInput = null;
+            highlight.Dispose();
+            QueueHighlight(RebuildHighlight, false);
+            highlightQueued = false;
+            EditorApplication.hierarchyChanged -= InvalidateHighlight;
+            EditorApplication.hierarchyChanged -= InvalidateSourcePreview;
+            ClearSourcePreview();
+        }
+
+        protected override void OnClosing()
+        {
             AssemblyReloadEvents.beforeAssemblyReload -= SaveSettingsAndClear;
             SaveSettingsAndClear();
+        }
+
+        // ── A run behind another tab: the hub's strip shows it and cancels it ──
+
+        protected override bool OwnWork => pipeline.IsRunning;
+        protected override float OwnWorkProgress => RunProgress;
+        protected override string OwnWorkWords => pipeline.RunningStage is RemeshPipeline.Stage stage
+            ? (stage == RemeshPipeline.Stage.Prepare ? "Prepare" : StageTitles[(int)stage]) : null;
+        protected override bool OwnWorkCancelling => pipeline.IsRunning && !pipeline.CanCancel;
+        protected override void CancelOwnWork()
+        {
+            if (pipeline.CanCancel) pipeline.Cancel();
         }
 
         // Selection.selectionChanged is a static delegate field, so the one place that
@@ -148,7 +165,7 @@ namespace SashaRX.UnityMeshLab
             var root = group ? group.gameObject : selected;
             if (!root.GetComponentInChildren<MeshRenderer>() && !root.GetComponentInChildren<SkinnedMeshRenderer>()) return;
             SetSource(root);
-            RequestRepaint?.Invoke();
+            Repaint();
         }
         internal void SetSource(GameObject root)
         {
@@ -157,7 +174,7 @@ namespace SashaRX.UnityMeshLab
             InvalidateSourcePreview();
         }
 
-        void InvalidateSourcePreview() { sourcePreviewDirty = true; InvalidateHighlight(); RequestRepaint?.Invoke(); }
+        void InvalidateSourcePreview() { sourcePreviewDirty = true; InvalidateHighlight(); Repaint(); }
 
         internal void ClearSourcePreview()
         {
@@ -219,7 +236,7 @@ namespace SashaRX.UnityMeshLab
                 previewSourceRoot = root; previewLod0Only = settings.lod0Only; sourcePreviewDirty = false;
                 sourcePreviewError = ex.Message;
             }
-            finally { RequestRepaint?.Invoke(); }
+            finally { Repaint(); }
         }
 
         Mesh ReadSourcePreviewMesh(Renderer renderer)
@@ -267,18 +284,18 @@ namespace SashaRX.UnityMeshLab
         }
         // Hub context (LODGroup selection, Undo) does not feed this tool: the source
         // snapshot is captured when the remesh stage runs, so a running bake must not be cancelled here.
-        public void OnRefresh() { InvalidateSourcePreview(); }
-        public void OnDrawToolbarExtra()
+        public override void OnRefresh() { InvalidateSourcePreview(); }
+        public override void OnDrawToolbarExtra()
         {
             if (!previews.IsSource && MeshUvState.IsDraft(previews.DisplayMesh(previewData)))
                 GUILayout.Label(new GUIContent("Draft UV0", "Temporary normalized XY; unwrap before UV-dependent processing or baking."), EditorStyles.miniLabel);
         }
-        public void OnDrawStatusBar() { GUILayout.Label(Status, EditorStyles.miniLabel); }
+        public override void OnDrawStatusBar() { GUILayout.Label(Status, EditorStyles.miniLabel); }
         // The canvas's UV mode shows the selected stage, including the source before
         // any stages run, and the result's atlas once Normals & UV ran: the same
         // shells, wire, border and spot picking as any mesh, over the baked base color
         // (checker when the canvas asks for it). "Islands" tints every UV shell.
-        public IEnumerable<UvCanvasView.FillModeEntry> GetFillModes()
+        public override IEnumerable<UvCanvasView.FillModeEntry> GetFillModes()
         {
             yield return new UvCanvasView.FillModeEntry { name = "Islands", drawCallback = DrawFillIslands };
             yield return new UvCanvasView.FillModeEntry { name = "None", drawCallback = null };
@@ -308,22 +325,21 @@ namespace SashaRX.UnityMeshLab
             int selected = cv.HasSelectedShell && cv.SelectedShell.meshEntry == entry ? cv.SelectedShell.shellId : -1;
             cv.GlFillSh(ctx, cx, cy, sz, mesh, tri.Length / 3, uvs.Length, entry, hover, selected, null);
         }
-        public void OnSceneGUI(SceneView sv)
+        public override void OnSceneGUI(SceneView sv)
         {
             if (!highlightCapture || !source) return;
             EnsureHighlight();
             highlight.Draw();
         }
-        public void OnDrawCanvasOverlay(UvCanvasView canvas, float cx, float cy, float sz) { }
 
         string Status => saveStatus ?? pipeline.Status;
 
         // Scene paint of the capture: what the filters keep and drop, before any stage runs.
         void DrawHighlightToggle()
         {
-            bool on = EditorGUILayout.Toggle(new GUIContent("Highlight capture in Scene",
+            bool on = UiFields.Check("Highlight in Scene",
                 "Paint the source in the Scene view as the remesh stage will see it: green = captured, orange = dropped as a small part, " +
-                "red = dropped as a rod, grey = renderer excluded (LOD1+, collision, disabled). Follows the filter sliders live."), highlightCapture);
+                "red = dropped as a rod, grey = renderer excluded (LOD1+, collision, disabled). Follows the filter sliders live.", highlightCapture);
             if (on != highlightCapture) {
                 highlightCapture = on;
                 if (on) { EditorApplication.hierarchyChanged -= InvalidateHighlight; EditorApplication.hierarchyChanged += InvalidateHighlight; }
@@ -335,10 +351,10 @@ namespace SashaRX.UnityMeshLab
             // which rebuilds the highlight lazily in OnSceneGUI.
             if (highlight.Key != RemeshCaptureHighlight.KeyFor(source, settings)) SceneView.RepaintAll();
             using (new EditorGUI.IndentLevelScope()) {
-                if (highlight.Error != null) EditorGUILayout.HelpBox(highlight.Error, MessageType.Warning);
+                if (highlight.Error != null) UiStatus.Message(UiState.Warning, highlight.Error);
                 else if (!string.IsNullOrEmpty(highlight.Summary)) EditorGUILayout.LabelField(highlight.Summary, EditorStyles.wordWrappedMiniLabel);
                 EditorGUILayout.LabelField("green captured · orange small part · red rod · grey excluded", EditorStyles.centeredGreyMiniLabel);
-                if (GUILayout.Button("Refresh highlight", EditorStyles.miniButton)) { InvalidateHighlight(); }
+                if (UiActions.Button("Refresh highlight", "Paint the capture again.")) { InvalidateHighlight(); }
             }
         }
 
@@ -365,7 +381,7 @@ namespace SashaRX.UnityMeshLab
             highlightQueued = false;
             if (!highlightCapture && !highlightFilterPreview) return;
             highlight.Build(source ? source : pipeline.CapturedSource, settings);
-            RequestRepaint?.Invoke(); SceneView.RepaintAll();
+            Repaint(); SceneView.RepaintAll();
         }
 
         public void OnDrawRightSidebar()
@@ -373,7 +389,7 @@ namespace SashaRX.UnityMeshLab
             SyncPreviewData();
             if (sourcePreviewQueued) EditorGUILayout.LabelField("Preparing source preview…", EditorStyles.wordWrappedMiniLabel);
             if (sourcePreviewError != null) {
-                EditorGUILayout.HelpBox(sourcePreviewError, MessageType.Warning);
+                UiStatus.Message(UiState.Warning, sourcePreviewError);
                 if (GUILayout.Button("Retry source preview")) InvalidateSourcePreview();
             }
             previews.Draw(previewData);
@@ -381,12 +397,12 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUI.DisabledScope(!previews.IsSource)) {
                 bool on = EditorGUILayout.ToggleLeft(new GUIContent("Part filter highlight",
                     "Source preview: green kept, orange removed by size, red removed by thickness. Follows the Remesh filter settings, including fully removed hierarchy nodes."), highlightFilterPreview);
-                if (on != highlightFilterPreview) { highlightFilterPreview = on; RequestRepaint?.Invoke(); }
+                if (on != highlightFilterPreview) { highlightFilterPreview = on; Repaint(); }
             }
             if (highlightFilterPreview && previews.IsSource) {
                 EnsureHighlight();
                 EditorGUILayout.LabelField("green kept · orange small · red thin", EditorStyles.wordWrappedMiniLabel);
-                if (highlight.Error != null) EditorGUILayout.HelpBox(highlight.Error, MessageType.Warning);
+                if (highlight.Error != null) UiStatus.Message(UiState.Warning, highlight.Error);
                 else EditorGUILayout.LabelField(highlightQueued ? "Preparing filter preview…" : highlight.Summary, EditorStyles.wordWrappedMiniLabel);
             }
         }
@@ -509,7 +525,7 @@ namespace SashaRX.UnityMeshLab
             syntheticPickWork.Enqueue(() => token => { token.ThrowIfCancellationRequested(); return new TriangleBvh(input.positions, input.indices); },
                 bvh => {
                     if (ReferenceEquals(node.simplified, input)) node.syntheticPickBvh = bvh;
-                    RequestRepaint?.Invoke();
+                    Repaint();
                 });
         }
 
@@ -525,258 +541,330 @@ namespace SashaRX.UnityMeshLab
             int region = node.syntheticRegions.faceRegion[hit.triangleIndex];
             bool select = !node.selectedSyntheticFaces[hit.triangleIndex];
             foreach (int face in node.syntheticRegions.faces[region]) node.selectedSyntheticFaces[face] = select;
-            pipeline.RebuildSyntheticPreview(); input.Use(); RequestRepaint?.Invoke();
+            pipeline.RebuildSyntheticPreview(); input.Use(); Repaint();
         }
 
-        public void OnDrawSidebar()
-        {
-            EditorGUILayout.LabelField("High-poly → Low-poly", EditorStyles.boldLabel);
-            bool busy = pipeline.IsRunning;
-            using (new EditorGUI.DisabledScope(busy)) {
-                SetSource((GameObject)EditorGUILayout.ObjectField("Source root", source, typeof(GameObject), true));
-                using (new EditorGUI.DisabledScope(!source || UvProgress.IsActive))
-                    if (GUILayout.Button("Run all stages", GUILayout.Height(26))) Start(RemeshPipeline.Stage.Bake, true);
+        // ── Sidebar: the source and the run, the four stages one under another, the save ──
 
-                if (StageHeader(RemeshPipeline.Stage.Remesh)) {
-                    settings.sourceShape = (RemeshShape)EditorGUILayout.EnumPopup(new GUIContent("Shape",
-                        "LOD0: voxelize the captured geometry. Bounding box: one box per renderer along the renderer's own axes — a far-LOD proxy; " +
-                        "materials and lighting bake from the original geometry, projected onto the box faces. Hull: a coarse blocky voxel hull " +
-                        "simplified to a small triangle budget, keeping L/T footprints, courtyards and roof steps."), settings.sourceShape);
-                    if (settings.sourceShape == RemeshShape.Hull) {
-                        settings.hullResolution = EditorGUILayout.IntSlider(new GUIContent("Hull resolution", "Voxels along the longest axis of the coarse pass."), settings.hullResolution, 8, 64);
-                        settings.hullTriangles = Mathf.Clamp(EditorGUILayout.IntField(new GUIContent("Hull triangles", "Triangle budget the hull is simplified to."), settings.hullTriangles), 12, 100000);
-                    }
-                    settings.minPartSize = EditorGUILayout.Slider(new GUIContent("Exclude parts smaller than",
-                        "Connected pieces whose bounds diagonal is below this fraction of the model's diagonal (bolts, railings, debris) are left out before any shape is built. 0 = keep everything."),
-                        settings.minPartSize, 0, 0.2f);
-                    settings.minRodVoxels = EditorGUILayout.Slider(new GUIContent("Exclude rods thinner than (voxels)",
-                        "Connected pieces whose cross-section — the two smaller of their extents along their own axes — is under this many voxel cells " +
-                        "(pipes, cables, railings, bolts) are left out; the grid cannot carry their section anyway. Sheets of any thickness (gate leaves, " +
-                        "glass panes, decals) stay. A cell is the model's longest side divided by the voxel (or hull) resolution. 0 = keep everything."),
-                        settings.minRodVoxels, 0, 4f);
-                    settings.lod0Only = EditorGUILayout.Toggle(new GUIContent("LOD0 only",
-                        "Capture ignores meshes named Name_LOD1 and higher; LODGroups already contribute LOD0 only."), settings.lod0Only);
-                    settings.keepHierarchy = EditorGUILayout.Toggle(new GUIContent("Keep hierarchy",
-                        "Remesh every renderer SEPARATELY and save the result as a hierarchy of meshes with per-node baked materials under one root, instead of welding everything into one mesh with one material."), settings.keepHierarchy);
-                    DrawHighlightToggle();
-                    using (new EditorGUI.DisabledScope(settings.sourceShape != RemeshShape.LOD0)) {
-                        settings.voxelResolution = EditorGUILayout.IntSlider(new GUIContent("Voxel resolution",
-                            "Voxels along the model's longest axis. Higher values preserve finer geometry and increase memory use and processing time."),
-                            settings.voxelResolution, 4, RemeshSettings.MaxVoxelResolution);
-                        settings.solve = EditorGUILayout.Toggle("Fit source surface", settings.solve);
-                        settings.shell = EditorGUILayout.Toggle("Two-sided shell", settings.shell);
-                        settings.trimToSource = EditorGUILayout.Toggle(new GUIContent("Trim to source surface",
-                            "After the voxel remesh, drop the faces the source has no surface for. The voxelizer closes an open sheet (a wall, a roof " +
-                            "plane, a curtain) into a thin slab; its back side and rims have no source face nearby with an aligned normal and go. " +
-                            "Closed sources are left whole. Turn off to keep the slab, e.g. with Two-sided shell."), settings.trimToSource);
-                    }
-                    using (new EditorGUI.DisabledScope(settings.sourceShape == RemeshShape.BoundingBox ||
-                        settings.sourceShape == RemeshShape.LOD0 && settings.shell)) {
-                        settings.planarCap = EditorGUILayout.Toggle(new GUIContent("Close holes before remesh",
-                            "Weld coincident positions in geometry-only support, then close selected loops using Caps, Bridge or Automatic. " +
-                            "Original material/UV donors are preserved. " +
-                            "Synthetic surfaces project from the original donor; missing projections remain visible as magenta."), settings.planarCap);
-                        if (settings.planarCap) {
-                            settings.closureMode = (RemeshClosureMode)EditorGUILayout.EnumPopup(new GUIContent("Closure method","Caps: planar disks and local plane patches. Surface Caps: curved disks with fixed rim vertices. Bridge: exactly two rims; unequal counts supported. Automatic: joins continuing edges or opposite thin skins; other contours try planar Caps, then a curved disk. All methods check topology and intersections within the affected element."),settings.closureMode);
-                            if (settings.closureMode == RemeshClosureMode.Bridge || settings.closureMode == RemeshClosureMode.Automatic) {
-                                settings.bridgeCapFallback = EditorGUILayout.Toggle(new GUIContent("Cap on Bridge refusal",
-                                    "If a paired Bridge fails, try a separate planar Cap on each rim. Each Cap is audited independently. " +
-                                    "This can leave separate closed pieces or remove a handle; successful Bridges are kept."), settings.bridgeCapFallback);
-                                if (settings.bridgeCapFallback) EditorGUILayout.HelpBox(
-                                    "A separate Cap closes each end instead of reconnecting them. Inspect Cap / Bridge before Remesh.", MessageType.Info);
-                            }
-                            settings.planarCapLocalPlanes = EditorGUILayout.Toggle(new GUIContent("Local compound caps",
-                                "Allow a uniquely supported split into two continuous planar arcs. Close the first arc, recheck the new boundary, " +
-                                "then recheck the remaining contour. Three-plane corner closures reconstruct their common corner. Ambiguous or intersecting closures are refused; source rim vertices remain fixed."), settings.planarCapLocalPlanes);
-                            bool allLoops = string.Equals(settings.planarCapLoops?.Trim(),"all",StringComparison.OrdinalIgnoreCase);
-                            bool chooseAll = EditorGUILayout.Toggle(new GUIContent("All boundaries",
-                                "Close every detected opening with the chosen method. Bridge requires exactly two loops; use loop numbers to select a pair."),allLoops);
-                            if (chooseAll != allLoops) settings.planarCapLoops = chooseAll ? "all" : "0";
-                            if (!chooseAll) settings.planarCapLoops = EditorGUILayout.TextField(new GUIContent("Closure loop numbers",
-                                "Contour IDs, not a hole count. Comma-separated numbers starting at 0 (e.g. 0,1). Prepare first to inspect available IDs. Solid remesh requires every opening to be closed."),settings.planarCapLoops);
-                            if (pipeline.Has(RemeshPipeline.Stage.Prepare) && !string.IsNullOrEmpty(pipeline.ClosureLoopRanges))
-                                EditorGUILayout.LabelField("Last prepared loops: " + pipeline.ClosureLoopRanges, EditorStyles.wordWrappedMiniLabel);
-                            settings.capPlaneTolerance = Mathf.Max(0,EditorGUILayout.FloatField(new GUIContent("Cap plane tolerance",
-                                "Minimum plane-fit tolerance in source-local units (default 0.01). The effective tolerance also allows 0.1% of the local contour span. Boundary vertices stay fixed; topology and intersection checks still apply."),settings.capPlaneTolerance));
-                        }
-                    }
-                    settings.sourceBackfaces = (RemeshBackfaces)EditorGUILayout.EnumPopup(new GUIContent("Source backfaces",
-                        "Whether the source's back faces count as surface. From materials: two-sided when a material's cull mode is Off or its double-sided " +
-                        "switch is on (a Cull Off written into the shader itself is not detectable — use Always). The trim still keeps one sheet; the result " +
-                        "material renders both sides instead, and the bake samples two-sided faces from either side. Never: only fronts count."), settings.sourceBackfaces);
-                    StageButton(RemeshPipeline.Stage.Prepare, "Prepare / inspect Cap & Bridge");
-                    if (pipeline.Has(RemeshPipeline.Stage.Prepare))
-                        EditorGUILayout.LabelField(pipeline.ClosureSummary, EditorStyles.wordWrappedMiniLabel);
-                    if (!string.IsNullOrEmpty(pipeline.ClosureSelectionWarning))
-                        EditorGUILayout.HelpBox(pipeline.ClosureSelectionWarning, MessageType.Warning);
-                    EditorGUILayout.LabelField("Closes one contour (or one Bridge pair) at a time. Preparation stops before native Remesh; inspect the Cap / Bridge preview first.", EditorStyles.wordWrappedMiniLabel);
-                    StageButton(RemeshPipeline.Stage.Remesh, "Remesh");
-                }
-                if (StageHeader(RemeshPipeline.Stage.Simplify)) {
-                    settings.simplify = EditorGUILayout.Toggle("Simplify", settings.simplify);
-                    using (new EditorGUI.DisabledScope(!settings.simplify)) {
-                        settings.maximumError = EditorGUILayout.Slider(new GUIContent("Maximum error",
-                            "Relative to the mesh size. Flat areas collapse first; raise it for fewer triangles."), settings.maximumError, 0, 0.2f);
-                        using (new EditorGUILayout.HorizontalScope()) {
-                            settings.targetTriangles = Mathf.Clamp(EditorGUILayout.IntField(new GUIContent("Stop at triangles",
-                                "A nonzero count stops reduction even if the shape could be represented with fewer triangles. 0 = reduce until Maximum error is reached."),
-                                settings.targetTriangles), 0, 5000000);
-                            using (new EditorGUI.DisabledScope(settings.targetTriangles == 0))
-                                if (GUILayout.Button(new GUIContent("Error only", "Remove the triangle-count stop. Flat surfaces can collapse to a few faces; Maximum error still protects the shape."), GUILayout.Width(75)))
-                                    settings.targetTriangles = 0;
-                        }
-                        EditorGUILayout.LabelField(settings.targetTriangles == 0 ? "Adaptive reduction: surface error only." :
-                            $"Stops at {settings.targetTriangles:N0} triangles even if further reduction is possible.", EditorStyles.wordWrappedMiniLabel);
-                        settings.regularize = (RemeshRegularize)EditorGUILayout.EnumPopup(new GUIContent("Regularize",
-                            "None keeps density where the shape needs it; Light/Strong even out triangle sizes."), settings.regularize);
-                        settings.preserveFolds = EditorGUILayout.Toggle("Preserve folds", settings.preserveFolds);
-                        settings.pruneSmallParts = EditorGUILayout.Toggle("Remove small parts", settings.pruneSmallParts);
-                    }
-                    if (pipeline.Has(RemeshPipeline.Stage.Simplify) && settings.simplify)
-                        EditorGUILayout.LabelField($"Achieved error {pipeline.SimplifyError:0.#####}", EditorStyles.miniLabel);
-                    StageButton(RemeshPipeline.Stage.Simplify, "Simplify");
-                }
-                if (StageHeader(RemeshPipeline.Stage.Unwrap)) {
-                    settings.hardEdges = (RemeshHardEdges)EditorGUILayout.EnumPopup(new GUIContent("Hard edges",
-                        "Final normals after unwrap. Angle: crease angle. UV islands: hard along island borders, smooth inside. These modes do not change UV charting."), settings.hardEdges);
-                    bool angle = settings.hardEdges == RemeshHardEdges.Angle || settings.hardEdges == RemeshHardEdges.UvIslandsAndAngle;
-                    using (new EditorGUI.DisabledScope(!angle))
-                        settings.normalCrease = EditorGUILayout.Slider("Crease angle", settings.normalCrease, 0, 180);
-                    settings.normalWeighting = (RemeshNormalWeighting)EditorGUILayout.EnumPopup(new GUIContent("Normal weighting",
-                        "How face normals are weighted when the UV-split vertex normals are regenerated — the Blender Weighted Normal " +
-                        "analog. Face area is meshopt's own accumulation; corner angle pulls sharp corners harder; both multiply them."),
-                        settings.normalWeighting);
-                    settings.normalSmoothing = EditorGUILayout.Slider(new GUIContent("Normal smoothing",
-                        "Applied after UV generation, so it works with every hard-edge mode: smoothing flows along the surface " +
-                        "and stops at crease edges and island borders alike."),
-                        settings.normalSmoothing, 0, 10);
-                    settings.textureResolution = EditorGUILayout.IntPopup("Texture size", settings.textureResolution,
-                        new[] { "512", "1024", "2048", "4096" }, new[] { 512, 1024, 2048, 4096 });
-                    settings.padding = EditorGUILayout.IntSlider("Atlas padding", settings.padding, 1, 32);
-                    settings.reduceUvFragmentation = EditorGUILayout.Toggle(new GUIContent("Reduce UV fragmentation",
-                        "Compare the current chart settings with two alternatives; keep fewer islands and small fragments only within bounded UV stretch. " +
-                        "Crease edges, island size limits and packing stay as configured. Adds up to two unwrap passes on the worker."),
-                        settings.reduceUvFragmentation);
-                    settings.mergeCharts = EditorGUILayout.Toggle(new GUIContent("Merge charts",
-                        "Deterministically merges adjacent island pairs whose seam UVs align within bounded stretch and texel density, " +
-                        "respecting max island area/border. Relaxes the resulting UV islands to reduce distortion before packing. Adds one xatlas pack pass on the worker."),
-                        settings.mergeCharts);
-                    chartFold = EditorGUILayout.Foldout(chartFold, "Islands & packing", true);
-                    if (chartFold) {
-                        using (new EditorGUI.IndentLevelScope()) {
-                            if (GUILayout.Button(new GUIContent("Recommended xatlas settings", "Apply tested island-growth and packing defaults."))) {
-                                settings.ApplyDefaultXatlasSettings();
-                                SaveSettings();
-                            }
-                            settings.chartMaxCost = EditorGUILayout.Slider(new GUIContent("Max cost", "Lower = more, smaller islands."), settings.chartMaxCost, 0.1f, 10);
-                            settings.chartNormalDeviation = EditorGUILayout.Slider(new GUIContent("Normal deviation", "Penalty for bending inside one island."), settings.chartNormalDeviation, 0, 10);
-                            settings.chartNormalSeam = EditorGUILayout.Slider(new GUIContent("Hard edge seam", "Prefer island borders on hard edges (>1000 always)."), settings.chartNormalSeam, 0, 1000);
-                            settings.chartStraightness = EditorGUILayout.Slider(new GUIContent("Straightness", "Prefer straight island borders."), settings.chartStraightness, 0, 20);
-                            settings.chartRoundness = EditorGUILayout.Slider(new GUIContent("Roundness", "Prefer compact islands."), settings.chartRoundness, 0, 1);
-                            settings.chartIterations = EditorGUILayout.IntSlider("Iterations", settings.chartIterations, 1, 16);
-                            settings.maxChartArea = Mathf.Max(0, EditorGUILayout.FloatField(new GUIContent("Max island area", "Source units², 0 = no limit."), settings.maxChartArea));
-                            settings.maxChartBoundary = Mathf.Max(0, EditorGUILayout.FloatField(new GUIContent("Max island border", "Source units, 0 = no limit."), settings.maxChartBoundary));
-                            settings.packRotate = EditorGUILayout.Toggle("Rotate islands", settings.packRotate);
-                            settings.packBlockAlign = EditorGUILayout.Toggle("Align to 4×4 blocks", settings.packBlockAlign);
-                            settings.packBruteForce = EditorGUILayout.Toggle(new GUIContent("Best packing (slow)"), settings.packBruteForce);
-                        }
-                    }
-                    StageButton(RemeshPipeline.Stage.Unwrap, "Unwrap");
-                }
-                if (StageHeader(RemeshPipeline.Stage.Bake)) {
-                    settings.bakeFilteredParts = EditorGUILayout.Toggle(new GUIContent("Bake filtered-out parts",
-                        "Project materials, lighting, AO and vertex colors from the full captured source, including small and thin parts removed before Remesh. In Keep hierarchy, also includes fully filtered renderers. Only Bake needs to rerun; projection distance and backface rules still apply."), settings.bakeFilteredParts);
-                    settings.bakeMode = (RemeshBakeMode)EditorGUILayout.EnumPopup(new GUIContent("Bake mode",
-                        "Materials transfers the source maps. Beauty bakes the object as the player sees it — realtime/mixed light with ray shadows, " +
-                        "lightmaps, ambient and reflection probes folded into one lit BaseColor texture; the saved material becomes Unlit. " +
-                        "Specular uses the scene view camera's position at bake time."), settings.bakeMode);
-                    if (settings.sourceShape == RemeshShape.LOD0) {
-                        settings.projectionDistance = EditorGUILayout.Slider(new GUIContent("Projection / bounds",
-                            "Ray travel each way from the result surface, as a fraction of the source diagonal. The cage preview in the 3D view shows the shells the rays start and end on."),
-                            settings.projectionDistance, 0.001f, 0.2f);
-                        settings.cageSmoothing = EditorGUILayout.Slider(new GUIContent("Cage smoothing",
-                            "Smoothing passes over the cage directions (welded across UV and crease splits, kept apart on double-sided sheets). 0 casts along the raw averaged normals; more flattens the decimation's sliver noise out of the ray directions."),
-                            settings.cageSmoothing, 0f, 10f);
-                        settings.cageFit = EditorGUILayout.Toggle(new GUIContent("Fit cage to source",
-                            "Measure where the source sits along each cage ray and reach that far (1× to 8× the projection distance), instead of one global distance: fewer missed texels where the decimation drifted, no deep rays where it stayed close."),
-                            settings.cageFit);
-                    }
-                    else
-                        settings.proxyDepth = EditorGUILayout.Slider(new GUIContent("Proxy search depth",
-                            "How deep behind a proxy face a texel looks for the source, as a fraction of the model's diagonal: the ray along the face " +
-                            "normal, then the nearest surface within the same reach. Short keeps each face to what sits behind it and bakes fast; " +
-                            "long lets a face see across courtyards and costs a full traversal per empty texel."), settings.proxyDepth, 0.01f, 1f);
-                    settings.bakeSamples = EditorGUILayout.IntPopup(new GUIContent("Samples per texel", "Integrate texel coverage over the surface, including neighbouring faces across UV seams. More samples capture finer texture detail."),
-                        settings.bakeSamples, Array.ConvertAll(SampleNames, n => new GUIContent(n)), SampleCounts);
-                    settings.dilationRadius = Mathf.Clamp(EditorGUILayout.IntField(new GUIContent("Dilation radius (px)",
-                        "After atlas padding, extend each shell by this additional radius, sampling the connected 3D surface across UV seams. Open edges clamp to their surface boundary. 0 keeps padding alone."),
-                        settings.dilationRadius), 0, RemeshSettings.MaxDilationRadius);
-                    using (new EditorGUI.DisabledScope(!GpuBvh.Supported))
-                        settings.gpuProjection = EditorGUILayout.Toggle(new GUIContent("GPU projection",
-                            GpuBvh.Supported ? "Run the projection rays and nearest-point fallbacks on the GPU (BvhQueries.compute). Same results as the CPU BVH, usually several times faster on large atlases."
-                                             : "This platform has no compute shaders; the bake runs on the CPU."), settings.gpuProjection);
-                    settings.bakeSourceAO = EditorGUILayout.Toggle(new GUIContent("Bake source AO",
-                        "Calculate ambient occlusion at projected source samples instead of only transferring the material's AO map. AO rays run on CPU workers."), settings.bakeSourceAO);
-                    if (settings.bakeSourceAO) {
-                        settings.sourceAO ??= new SourceAoSettings();
-                        TextureAoBakePanel.DrawSourceSettings(settings.sourceAO);
-                        settings.multiplySourceAO = EditorGUILayout.Toggle("Multiply source AO map", settings.multiplySourceAO);
-                    }
-                    settings.transferVertexColor = EditorGUILayout.Toggle("Vertex color (RGB)", settings.transferVertexColor);
-                    settings.transferVertexAlpha = EditorGUILayout.Toggle("Vertex alpha", settings.transferVertexAlpha);
-                    settings.vertexColorTint = EditorGUILayout.Toggle(new GUIContent("Vertex color tints albedo",
-                        "Multiply the projected albedo by the source vertex color (RGB), the way vertex-tinting shaders read it. Meshes without vertex colors are unaffected; turn off for shaders that ignore the vertex color."), settings.vertexColorTint);
-                    if (pipeline.Has(RemeshPipeline.Stage.Remesh) && !pipeline.SourceHasColors && (settings.transferVertexColor || settings.transferVertexAlpha))
-                        EditorGUILayout.HelpBox("The source has no vertex colors; the transfer writes white.", MessageType.None);
-                    StageButton(RemeshPipeline.Stage.Bake, "Bake");
-                }
-                EditorGUILayout.HelpBox("Experimental voxel remesh. Thin details and small gaps may disappear.", MessageType.Info);
+        static readonly string[] StageTitles = { "Voxel remesh", "Simplify", "Normals & UV", "Bake" };
+        static readonly string[] StageTooltips =
+        {
+            "Capture the source, close its holes if asked, and rebuild it as one closed surface on a voxel grid (or a box / hull proxy).",
+            "Reduce the remeshed surface to the triangles its shape needs.",
+            "Unwrap the low-poly mesh into one atlas and set its normals.",
+            "Project the source's materials (or its lit look), AO and vertex colours onto the atlas.",
+        };
+        static readonly string[] TextureSizes = { "512", "1024", "2048", "4096" };
+        static readonly int[] TextureSizeValues = { 512, 1024, 2048, 4096 };
+        const string Fold = "RemeshBake.";
+        const string RunningBlock = "Remesh & Bake is running: wait, or Cancel it in the strip at the bottom.";
+
+        float RunProgress => UvProgress.Current.active ? UvProgress.Current.fraction : -1f;
+
+        /// <summary>A stage as its row shows it: running, not run, made with other settings, or current.</summary>
+        internal UiStage StageRow(RemeshPipeline.Stage stage)
+        {
+            int i = (int)stage;
+            var row = new UiStage { Number = i + 1, Title = StageTitles[i], Tooltip = StageTooltips[i], Summary = pipeline.Summary(stage) };
+            var running = pipeline.RunningStage;
+            if (pipeline.IsRunning && (running == stage || stage == RemeshPipeline.Stage.Remesh && running == RemeshPipeline.Stage.Prepare))
+            {
+                row.State = UiState.Running;
+                row.Progress = RunProgress;
             }
-            if (busy)
-                using (new EditorGUI.DisabledScope(!pipeline.CanCancel))
-                    if (GUILayout.Button("Cancel (after current native phase)")) pipeline.Cancel();
+            else if (!pipeline.Has(stage)) row.State = UiState.NotRun;
+            else if (pipeline.IsStale(stage, settings, source)) row.State = UiState.Stale;
+            else row.State = UiState.Ok;
+            return row;
+        }
+
+        string StageBlockedBy(RemeshPipeline.Stage stage)
+        {
+            if (pipeline.IsRunning) return RunningBlock;
+            if (UvProgress.IsActive) return UiJob.BusyReason ?? "Another operation is running.";
+            if (!source && (!pipeline.Has(RemeshPipeline.Stage.Prepare) || stage == RemeshPipeline.Stage.Prepare)) return "Select a model root first.";
+            return null;
+        }
+
+        public override void OnDrawSidebar()
+        {
+            bool busy = pipeline.IsRunning;
+            using (new EditorGUI.DisabledScope(busy))
+            {
+                UiSection.Draw("High-poly → Low-poly", () =>
+                {
+                    SetSource(UiFields.Object("Source root", "A static model root; a LODGroup contributes its LOD0 only. Follows the Hierarchy selection.", source));
+                    if (!source && pipeline.Nodes.Count == 0) UiStatus.Line(UiState.NotRun, "Select a model root in the Hierarchy.");
+                    UiStatus.Note("Experimental voxel remesh: thin details and small gaps may disappear.");
+                });
+                DrawRemeshStage();
+                DrawSimplifyStage();
+                DrawUnwrapStage();
+                DrawBakeStage();
+            }
+            UiSection.Gap();
+            if (UiActions.Primary("Run all stages", "Run every stage again, from the capture to the bake.",
+                    busy ? RunningBlock : UvProgress.IsActive ? UiJob.BusyReason ?? "Another operation is running." : source ? null : "Select a model root first."))
+                Start(RemeshPipeline.Stage.Bake, true);
             var maps = pipeline.Maps;
-            EditorGUILayout.HelpBox(Status, maps != null && maps.misses > 0 ? MessageType.Warning : MessageType.None);
+            if (!busy)
+            {
+                if (maps != null && maps.misses > 0) UiStatus.Message(UiState.Warning, Status);
+                else UiStatus.Note(Status);
+            }
             if (pipeline.Has(RemeshPipeline.Stage.Bake)) DrawSave();
+        }
+
+        void DrawRemeshStage()
+        {
+            var stage = StageRow(RemeshPipeline.Stage.Remesh);
+            if (!UiStageRow.Header(Fold + "Remesh", stage)) return;
+            settings.sourceShape = UiFields.Choice("Shape",
+                "LOD0: voxelize the captured geometry. Bounding box: one box per renderer along the renderer's own axes — a far-LOD proxy; " +
+                "materials and lighting bake from the original geometry, projected onto the box faces. Hull: a coarse blocky voxel hull " +
+                "simplified to a small triangle budget, keeping L/T footprints, courtyards and roof steps.", settings.sourceShape);
+            if (settings.sourceShape == RemeshShape.Hull)
+            {
+                settings.hullResolution = UiFields.IntSlider("Hull resolution", "Voxels along the longest axis of the coarse pass.", settings.hullResolution, 8, 64);
+                settings.hullTriangles = Mathf.Clamp(UiFields.Int("Hull triangles", "Triangle budget the hull is simplified to.", settings.hullTriangles), 12, 100000);
+            }
+            settings.minPartSize = UiFields.Slider("Skip parts under",
+                "Connected pieces whose bounds diagonal is below this fraction of the model's diagonal (bolts, railings, debris) are left out before any shape is built. 0 = keep everything.",
+                settings.minPartSize, 0, 0.2f);
+            settings.minRodVoxels = UiFields.Slider("Skip rods under (voxels)",
+                "Connected pieces whose cross-section — the two smaller of their extents along their own axes — is under this many voxel cells " +
+                "(pipes, cables, railings, bolts) are left out; the grid cannot carry their section anyway. Sheets of any thickness (gate leaves, " +
+                "glass panes, decals) stay. A cell is the model's longest side divided by the voxel (or hull) resolution. 0 = keep everything.",
+                settings.minRodVoxels, 0, 4f);
+            settings.lod0Only = UiFields.Check("LOD0 only", "Capture ignores meshes named Name_LOD1 and higher; LODGroups already contribute LOD0 only.", settings.lod0Only);
+            settings.keepHierarchy = UiFields.Check("Keep hierarchy",
+                "Remesh every renderer SEPARATELY and save the result as a hierarchy of meshes with per-node baked materials under one root, instead of welding everything into one mesh with one material.",
+                settings.keepHierarchy);
+            DrawHighlightToggle();
+            using (new EditorGUI.DisabledScope(settings.sourceShape != RemeshShape.LOD0))
+            {
+                settings.voxelResolution = UiFields.IntSlider("Voxel resolution",
+                    "Voxels along the model's longest axis. Higher values preserve finer geometry and increase memory use and processing time.",
+                    settings.voxelResolution, 4, RemeshSettings.MaxVoxelResolution);
+                settings.solve = UiFields.Check("Fit source surface", "Move the voxel surface onto the source's own surface.", settings.solve);
+                settings.shell = UiFields.Check("Two-sided shell", "Build a shell around open sheets instead of closing them.", settings.shell);
+                settings.trimToSource = UiFields.Check("Trim to source",
+                    "After the voxel remesh, drop the faces the source has no surface for. The voxelizer closes an open sheet (a wall, a roof " +
+                    "plane, a curtain) into a thin slab; its back side and rims have no source face nearby with an aligned normal and go. " +
+                    "Closed sources are left whole. Turn off to keep the slab, e.g. with Two-sided shell.", settings.trimToSource);
+            }
+            DrawClosure();
+            settings.sourceBackfaces = UiFields.Choice("Source backfaces",
+                "Whether the source's back faces count as surface. From materials: two-sided when a material's cull mode is Off or its double-sided " +
+                "switch is on (a Cull Off written into the shader itself is not detectable — use Always). The trim still keeps one sheet; the result " +
+                "material renders both sides instead, and the bake samples two-sided faces from either side. Never: only fronts count.", settings.sourceBackfaces);
+            if (pipeline.Has(RemeshPipeline.Stage.Prepare)) UiStatus.Note(pipeline.ClosureSummary);
+            if (!string.IsNullOrEmpty(pipeline.ClosureSelectionWarning)) UiStatus.Message(UiState.Warning, pipeline.ClosureSelectionWarning);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiStageRow.Action("Prepare", "Capture and close the holes, then stop before the native remesh: inspect the Cap / Bridge preview first. " +
+                        "Closes one contour (or one Bridge pair) at a time.", stage, StageBlockedBy(RemeshPipeline.Stage.Prepare), UiRole.Check))
+                    Start(RemeshPipeline.Stage.Prepare, false);
+                if (UiStageRow.Action("Remesh", "Run this stage, bringing the capture up to date first.", stage, StageBlockedBy(RemeshPipeline.Stage.Remesh)))
+                    Start(RemeshPipeline.Stage.Remesh, false);
+            }
+        }
+
+        void DrawClosure()
+        {
+            using (new EditorGUI.DisabledScope(settings.sourceShape == RemeshShape.BoundingBox ||
+                settings.sourceShape == RemeshShape.LOD0 && settings.shell))
+            {
+                settings.planarCap = UiFields.Check("Close holes",
+                    "Weld coincident positions in geometry-only support, then close selected loops using Caps, Bridge or Automatic. " +
+                    "Original material/UV donors are preserved. " +
+                    "Synthetic surfaces project from the original donor; missing projections remain visible as magenta.", settings.planarCap);
+                if (!settings.planarCap) return;
+                settings.closureMode = UiFields.Choice("Closure method",
+                    "Caps: planar disks and local plane patches. Surface Caps: curved disks with fixed rim vertices. Bridge: exactly two rims; unequal counts supported. " +
+                    "Automatic: joins continuing edges or opposite thin skins; other contours try planar Caps, then a curved disk. All methods check topology and intersections within the affected element.",
+                    settings.closureMode);
+                if (settings.closureMode == RemeshClosureMode.Bridge || settings.closureMode == RemeshClosureMode.Automatic)
+                {
+                    settings.bridgeCapFallback = UiFields.Check("Cap on Bridge refusal",
+                        "If a paired Bridge fails, try a separate planar Cap on each rim. Each Cap is audited independently. " +
+                        "This can leave separate closed pieces or remove a handle; successful Bridges are kept. Inspect Cap / Bridge before Remesh.",
+                        settings.bridgeCapFallback);
+                }
+                settings.planarCapLocalPlanes = UiFields.Check("Local compound caps",
+                    "Allow a uniquely supported split into two continuous planar arcs. Close the first arc, recheck the new boundary, " +
+                    "then recheck the remaining contour. Three-plane corner closures reconstruct their common corner. Ambiguous or intersecting closures are refused; source rim vertices remain fixed.",
+                    settings.planarCapLocalPlanes);
+                bool allLoops = string.Equals(settings.planarCapLoops?.Trim(), "all", StringComparison.OrdinalIgnoreCase);
+                bool chooseAll = UiFields.Check("All boundaries",
+                    "Close every detected opening with the chosen method. Bridge requires exactly two loops; use loop numbers to select a pair.", allLoops);
+                if (chooseAll != allLoops) settings.planarCapLoops = chooseAll ? "all" : "0";
+                if (!chooseAll)
+                    settings.planarCapLoops = UiFields.Text("Loop numbers",
+                        "Contour IDs, not a hole count. Comma-separated numbers starting at 0 (e.g. 0,1). Prepare first to inspect available IDs. Solid remesh requires every opening to be closed.",
+                        settings.planarCapLoops);
+                if (pipeline.Has(RemeshPipeline.Stage.Prepare) && !string.IsNullOrEmpty(pipeline.ClosureLoopRanges))
+                    UiStatus.Note("Last prepared loops: " + pipeline.ClosureLoopRanges);
+                settings.capPlaneTolerance = Mathf.Max(0, UiFields.Float("Cap plane tolerance",
+                    "Minimum plane-fit tolerance in source-local units (default 0.01). The effective tolerance also allows 0.1% of the local contour span. Boundary vertices stay fixed; topology and intersection checks still apply.",
+                    settings.capPlaneTolerance));
+            }
+        }
+
+        void DrawSimplifyStage()
+        {
+            var stage = StageRow(RemeshPipeline.Stage.Simplify);
+            if (!settings.simplify && stage.State != UiState.Running) stage.State = UiState.Skipped;
+            bool simplify = settings.simplify;
+            bool open = UiStageRow.Header(Fold + "Simplify", stage, ref simplify);
+            settings.simplify = simplify;
+            if (!open) return;
+            settings.maximumError = UiFields.Slider("Maximum error", "Relative to the mesh size. Flat areas collapse first; raise it for fewer triangles.", settings.maximumError, 0, 0.2f);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                settings.targetTriangles = Mathf.Clamp(UiFields.Int("Stop at triangles",
+                    "A nonzero count stops reduction even if the shape could be represented with fewer triangles. 0 = reduce until Maximum error is reached.",
+                    settings.targetTriangles), 0, 5000000);
+                if (UiActions.Row("Error only", "Remove the triangle-count stop. Flat surfaces can collapse to a few faces; Maximum error still protects the shape.",
+                        UiTheme.RowWideButtonWidth, UiRole.Neutral, settings.targetTriangles == 0 ? "There is no triangle-count stop." : null))
+                    settings.targetTriangles = 0;
+            }
+            UiStatus.Note(settings.targetTriangles == 0 ? "Adaptive reduction: surface error only." :
+                $"Stops at {settings.targetTriangles:N0} triangles even if further reduction is possible.");
+            settings.regularize = UiFields.Choice("Regularize", "None keeps density where the shape needs it; Light/Strong even out triangle sizes.", settings.regularize);
+            settings.preserveFolds = UiFields.Check("Preserve folds", "Keep fold lines between opposite-facing triangles.", settings.preserveFolds);
+            settings.pruneSmallParts = UiFields.Check("Remove small parts", "Drop pieces the reduction leaves too small to matter.", settings.pruneSmallParts);
+            if (pipeline.Has(RemeshPipeline.Stage.Simplify)) UiStatus.Note($"Achieved error {pipeline.SimplifyError:0.#####}");
+            if (UiStageRow.Action("Simplify", "Run this stage, bringing the earlier ones up to date first.", stage, StageBlockedBy(RemeshPipeline.Stage.Simplify)))
+                Start(RemeshPipeline.Stage.Simplify, false);
+        }
+
+        void DrawUnwrapStage()
+        {
+            var stage = StageRow(RemeshPipeline.Stage.Unwrap);
+            if (!UiStageRow.Header(Fold + "Unwrap", stage)) return;
+            settings.hardEdges = UiFields.Choice("Hard edges",
+                "Final normals after unwrap. Angle: crease angle. UV islands: hard along island borders, smooth inside. These modes do not change UV charting.", settings.hardEdges);
+            bool angle = settings.hardEdges == RemeshHardEdges.Angle || settings.hardEdges == RemeshHardEdges.UvIslandsAndAngle;
+            using (new EditorGUI.DisabledScope(!angle))
+                settings.normalCrease = UiFields.Slider("Crease angle", "Faces meeting at more than this angle get a hard edge.", settings.normalCrease, 0, 180);
+            settings.normalWeighting = UiFields.Choice("Normal weighting",
+                "How face normals are weighted when the UV-split vertex normals are regenerated — the Blender Weighted Normal " +
+                "analog. Face area is meshopt's own accumulation; corner angle pulls sharp corners harder; both multiply them.", settings.normalWeighting);
+            settings.normalSmoothing = UiFields.Slider("Normal smoothing",
+                "Applied after UV generation, so it works with every hard-edge mode: smoothing flows along the surface " +
+                "and stops at crease edges and island borders alike.", settings.normalSmoothing, 0, 10);
+            int size = Math.Max(0, Array.IndexOf(TextureSizeValues, settings.textureResolution));
+            settings.textureResolution = TextureSizeValues[UiFields.Popup("Texture size", "The atlas's side in pixels.", size, TextureSizes)];
+            settings.padding = UiFields.IntSlider("Atlas padding", "Pixels between islands.", settings.padding, 1, 32);
+            settings.reduceUvFragmentation = UiFields.Check("Reduce fragmentation",
+                "Compare the current chart settings with two alternatives; keep fewer islands and small fragments only within bounded UV stretch. " +
+                "Crease edges, island size limits and packing stay as configured. Adds up to two unwrap passes on the worker.", settings.reduceUvFragmentation);
+            settings.mergeCharts = UiFields.Check("Merge charts",
+                "Deterministically merges adjacent island pairs whose seam UVs align within bounded stretch and texel density, " +
+                "respecting max island area/border. Relaxes the resulting UV islands to reduce distortion before packing. Adds one xatlas pack pass on the worker.",
+                settings.mergeCharts);
+            if (UiSection.Fold(Fold + "Islands", "Islands & packing", false))
+            {
+                if (UiActions.Button("Recommended xatlas settings", "Apply tested island-growth and packing defaults."))
+                {
+                    settings.ApplyDefaultXatlasSettings();
+                    SaveSettings();
+                }
+                settings.chartMaxCost = UiFields.Slider("Max cost", "Lower = more, smaller islands.", settings.chartMaxCost, 0.1f, 10);
+                settings.chartNormalDeviation = UiFields.Slider("Normal deviation", "Penalty for bending inside one island.", settings.chartNormalDeviation, 0, 10);
+                settings.chartNormalSeam = UiFields.Slider("Hard edge seam", "Prefer island borders on hard edges (>1000 always).", settings.chartNormalSeam, 0, 1000);
+                settings.chartStraightness = UiFields.Slider("Straightness", "Prefer straight island borders.", settings.chartStraightness, 0, 20);
+                settings.chartRoundness = UiFields.Slider("Roundness", "Prefer compact islands.", settings.chartRoundness, 0, 1);
+                settings.chartIterations = UiFields.IntSlider("Iterations", "Island growth passes.", settings.chartIterations, 1, 16);
+                settings.maxChartArea = Mathf.Max(0, UiFields.Float("Max island area", "Source units², 0 = no limit.", settings.maxChartArea));
+                settings.maxChartBoundary = Mathf.Max(0, UiFields.Float("Max island border", "Source units, 0 = no limit.", settings.maxChartBoundary));
+                settings.packRotate = UiFields.Check("Rotate islands", "Let the packer turn islands.", settings.packRotate);
+                settings.packBlockAlign = UiFields.Check("Align to 4×4 blocks", "Place islands on 4×4 pixel blocks, for block compression.", settings.packBlockAlign);
+                settings.packBruteForce = UiFields.Check("Best packing (slow)", "Try every placement: tighter atlas, much longer pack.", settings.packBruteForce);
+            }
+            if (UiStageRow.Action("Unwrap", "Run this stage, bringing the earlier ones up to date first.", stage, StageBlockedBy(RemeshPipeline.Stage.Unwrap)))
+                Start(RemeshPipeline.Stage.Unwrap, false);
+        }
+
+        void DrawBakeStage()
+        {
+            var stage = StageRow(RemeshPipeline.Stage.Bake);
+            if (!UiStageRow.Header(Fold + "Bake", stage)) return;
+            settings.bakeFilteredParts = UiFields.Check("Bake filtered-out parts",
+                "Project materials, lighting, AO and vertex colors from the full captured source, including small and thin parts removed before Remesh. In Keep hierarchy, also includes fully filtered renderers. Only Bake needs to rerun; projection distance and backface rules still apply.",
+                settings.bakeFilteredParts);
+            settings.bakeMode = UiFields.Choice("Bake mode",
+                "Materials transfers the source maps. Beauty bakes the object as the player sees it — realtime/mixed light with ray shadows, " +
+                "lightmaps, ambient and reflection probes folded into one lit BaseColor texture; the saved material becomes Unlit. " +
+                "Specular uses the scene view camera's position at bake time.", settings.bakeMode);
+            if (settings.sourceShape == RemeshShape.LOD0)
+            {
+                settings.projectionDistance = UiFields.Slider("Projection / bounds",
+                    "Ray travel each way from the result surface, as a fraction of the source diagonal. The cage preview in the 3D view shows the shells the rays start and end on.",
+                    settings.projectionDistance, 0.001f, 0.2f);
+                settings.cageSmoothing = UiFields.Slider("Cage smoothing",
+                    "Smoothing passes over the cage directions (welded across UV and crease splits, kept apart on double-sided sheets). 0 casts along the raw averaged normals; more flattens the decimation's sliver noise out of the ray directions.",
+                    settings.cageSmoothing, 0f, 10f);
+                settings.cageFit = UiFields.Check("Fit cage to source",
+                    "Measure where the source sits along each cage ray and reach that far (1× to 8× the projection distance), instead of one global distance: fewer missed texels where the decimation drifted, no deep rays where it stayed close.",
+                    settings.cageFit);
+            }
+            else
+                settings.proxyDepth = UiFields.Slider("Proxy search depth",
+                    "How deep behind a proxy face a texel looks for the source, as a fraction of the model's diagonal: the ray along the face " +
+                    "normal, then the nearest surface within the same reach. Short keeps each face to what sits behind it and bakes fast; " +
+                    "long lets a face see across courtyards and costs a full traversal per empty texel.", settings.proxyDepth, 0.01f, 1f);
+            int samples = Math.Max(0, Array.IndexOf(SampleCounts, settings.bakeSamples));
+            settings.bakeSamples = SampleCounts[UiFields.Popup("Samples per texel",
+                "Integrate texel coverage over the surface, including neighbouring faces across UV seams. More samples capture finer texture detail.", samples, SampleNames)];
+            settings.dilationRadius = Mathf.Clamp(UiFields.Int("Dilation (px)",
+                "After atlas padding, extend each shell by this additional radius, sampling the connected 3D surface across UV seams. Open edges clamp to their surface boundary. 0 keeps padding alone.",
+                settings.dilationRadius), 0, RemeshSettings.MaxDilationRadius);
+            using (new EditorGUI.DisabledScope(!GpuBvh.Supported))
+                settings.gpuProjection = UiFields.Check("GPU projection",
+                    GpuBvh.Supported ? "Run the projection rays and nearest-point fallbacks on the GPU (BvhQueries.compute). Same results as the CPU BVH, usually several times faster on large atlases."
+                                     : "This platform has no compute shaders; the bake runs on the CPU.", settings.gpuProjection);
+            settings.bakeSourceAO = UiFields.Check("Bake source AO",
+                "Calculate ambient occlusion at projected source samples instead of only transferring the material's AO map. AO rays run on CPU workers.", settings.bakeSourceAO);
+            if (settings.bakeSourceAO)
+            {
+                settings.sourceAO ??= new SourceAoSettings();
+                TextureAoBakePanel.DrawSourceSettings(settings.sourceAO);
+                settings.multiplySourceAO = UiFields.Check("Multiply source AO map", "Multiply the calculated AO by the material's own AO map.", settings.multiplySourceAO);
+            }
+            settings.transferVertexColor = UiFields.Check("Vertex color (RGB)", "Bake the source's vertex colour into the result's.", settings.transferVertexColor);
+            settings.transferVertexAlpha = UiFields.Check("Vertex alpha", "Bake the source's vertex alpha into the result's.", settings.transferVertexAlpha);
+            settings.vertexColorTint = UiFields.Check("Vertex color tints albedo",
+                "Multiply the projected albedo by the source vertex color (RGB), the way vertex-tinting shaders read it. Meshes without vertex colors are unaffected; turn off for shaders that ignore the vertex color.",
+                settings.vertexColorTint);
+            if (pipeline.Has(RemeshPipeline.Stage.Remesh) && !pipeline.SourceHasColors && (settings.transferVertexColor || settings.transferVertexAlpha))
+                UiStatus.Note("The source has no vertex colors; the transfer writes white.");
+            if (UiStageRow.Action("Bake", "Run this stage, bringing the earlier ones up to date first.", stage, StageBlockedBy(RemeshPipeline.Stage.Bake)))
+                Start(RemeshPipeline.Stage.Bake, false);
         }
 
         void DrawSave()
         {
             var result = pipeline.ResultMesh;
-            EditorGUILayout.LabelField(pipeline.IsHierarchy
-                ? $"{pipeline.Nodes.Count} node(s) · largest {result.vertexCount:N0} vertices · {result.GetIndexCount(0) / 3:N0} triangles"
-                : $"{result.vertexCount:N0} vertices · {result.GetIndexCount(0) / 3:N0} triangles");
-            settings.normalizeSize = EditorGUILayout.Toggle(new GUIContent("Normalize saved transform",
-                "Bakes the captured world rotation and scale into the saved geometry, preserving its size and orientation " +
-                "with Position 0, Rotation 0, Scale 1 (100% in a meter-based 3ds Max scene). Normalized FBX uses meters and Z-up axes. Off: the saved transform carries the " +
-                "source's scale instead. Keep-hierarchy saves always carry the scale on the root."),
-                settings.normalizeSize);
+            UiSection.Draw("Result", () =>
+            {
+                UiStatus.Line(UiState.Ok, pipeline.IsHierarchy
+                    ? $"{pipeline.Nodes.Count} node(s) · largest {result.vertexCount:N0} vertices · {result.GetIndexCount(0) / 3:N0} triangles"
+                    : $"{result.vertexCount:N0} vertices · {result.GetIndexCount(0) / 3:N0} triangles");
+                settings.normalizeSize = UiFields.Check("Normalize transform",
+                    "Bakes the captured world rotation and scale into the saved geometry, preserving its size and orientation " +
+                    "with Position 0, Rotation 0, Scale 1 (100% in a meter-based 3ds Max scene). Normalized FBX uses meters and Z-up axes. Off: the saved transform carries the " +
+                    "source's scale instead. Keep-hierarchy saves always carry the scale on the root.", settings.normalizeSize);
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            var fbxSettings = FbxWriteSettings.FromProject();
-            EditorGUILayout.LabelField("FBX output", fbxSettings.FormatName +
-                (fbxSettings.EmbedTextures ? ", embedded textures" : ", external textures"));
-            if (GUILayout.Button("FBX export settings…")) SettingsService.OpenProjectSettings("Project/Mesh Lab");
+                var fbxSettings = FbxWriteSettings.FromProject();
+                UiStatus.Note("FBX output: " + fbxSettings.FormatName + (fbxSettings.EmbedTextures ? ", embedded textures" : ", external textures"));
+                if (UiActions.Button("FBX export settings…", "Open Project Settings > Mesh Lab.")) SettingsService.OpenProjectSettings("Project/Mesh Lab");
 #else
-            EditorGUILayout.HelpBox("Install com.unity.formats.fbx for FBX export.", MessageType.None);
+                UiStatus.Note("Install com.unity.formats.fbx for FBX export.");
 #endif
-            EditorGUILayout.LabelField("Save using the shared footer below (includes maps and prefab).", EditorStyles.wordWrappedMiniLabel);
-        }
-
-        bool StageHeader(RemeshPipeline.Stage stage)
-        {
-            int i = (int)stage;
-            string summary = pipeline.Summary(stage);
-            bool stale = pipeline.IsStale(stage, settings, source);
-            string label = StageTitles[i] + (summary == null ? "" : "   —   " + summary + (stale ? " (settings changed)" : ""));
-            EditorGUILayout.Space(3);
-            folds[i] = EditorGUILayout.Foldout(folds[i], label, true, EditorStyles.foldoutHeader);
-            return folds[i];
-        }
-
-        void StageButton(RemeshPipeline.Stage stage, string label)
-        {
-            using (new EditorGUI.DisabledScope(!source && (!pipeline.Has(RemeshPipeline.Stage.Prepare) || stage == RemeshPipeline.Stage.Prepare) || UvProgress.IsActive))
-                if (GUILayout.Button(label)) Start(stage, false);
+                UiStatus.Note("Save with the shared footer below (maps and prefab included).");
+            });
         }
 
         // Runs the clicked stage, first bringing every earlier stage up to date (missing
@@ -801,13 +889,13 @@ namespace SashaRX.UnityMeshLab
         {
             bool ok;
             try { ok = await run; }
-            catch (Exception e) { UvtLog.Error("[Remesh] Stage failed: " + e); saveStatus = e.Message; RequestRepaint?.Invoke(); return; }
+            catch (Exception e) { UvtLog.Error("[Remesh] Stage failed: " + e); saveStatus = e.Message; Repaint(); return; }
             if (ok)
                 previews.Show(target == RemeshPipeline.Stage.Prepare ? RemeshPreview.Stage.Closure : target == RemeshPipeline.Stage.Remesh ? RemeshPreview.Stage.Remesh :
                     target == RemeshPipeline.Stage.Simplify ? RemeshPreview.Stage.Simplified : RemeshPreview.Stage.Result);
             else if (pipeline.Has(RemeshPipeline.Stage.Prepare) && !pipeline.Has(RemeshPipeline.Stage.Remesh))
                 previews.Show(RemeshPreview.Stage.Closure);
-            RequestRepaint?.Invoke();
+            Repaint();
         }
 
         public bool CanExportFbx => !pipeline.IsRunning && !UvProgress.IsActive && pipeline.Has(RemeshPipeline.Stage.Bake);
@@ -836,7 +924,7 @@ namespace SashaRX.UnityMeshLab
             if (parent == null) return;
             try { saveStatus = RemeshExporter.Export(pipeline, settings, parent, outputFbxPath, fbxModel: true); }
             catch (Exception e) { saveStatus = e.Message; }
-            RequestRepaint?.Invoke();
+            Repaint();
         }
     }
 }
