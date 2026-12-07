@@ -759,9 +759,9 @@ namespace SashaRX.UnityMeshLab
             int current = preview == Preview.BeforeAfter ? 2 : inPlace ? (afterNormals ? 1 : 0) : -1;
             string noResult = pipeline.Has(FoliageNormalsPipeline.Stage.Transfer) ? null : "Transfer first.";
             int pressed;
+            // On a row of its own: beside a label the three would not fit the sidebar.
             using (new EditorGUILayout.HorizontalScope())
             {
-                UiFields.Label("Normals", "Which normals the model shows.");
                 pressed = UiActions.SegmentPressed(current, Comparison, new[] { null, noResult, noResult });
                 GUILayout.FlexibleSpace();
             }
