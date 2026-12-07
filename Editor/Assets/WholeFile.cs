@@ -30,7 +30,9 @@ namespace SashaRX.UnityMeshLab
         {
             string target = Path.GetFullPath(path);
             Directory.CreateDirectory(Path.GetDirectoryName(target));
-            string temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            // A short name of its own in the target's folder: on the same volume, so the swap is one step, and no
+            // longer than a name the folder already takes, however long the target's is.
+            string temporary = Path.Combine(Path.GetDirectoryName(target), Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
                 write(temporary);

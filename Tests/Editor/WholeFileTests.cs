@@ -82,6 +82,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheTemporaryFileHasAShortNameOfItsOwnBesideTheTarget()
+        {
+            // A name near the limit of a folder entry must not grow by the temporary file's suffix.
+            string path = Path.Combine(folder, new string('a', 60) + ".json");
+            string seen = null;
+
+            WholeFile.Write(path, temporary =>
+            {
+                seen = temporary;
+                File.WriteAllText(temporary, "whole");
+            });
+
+            Assert.AreEqual(Path.GetFullPath(folder), Path.GetDirectoryName(seen), "On the target's volume: the swap is one step");
+            Assert.Less(Path.GetFileName(seen).Length, Path.GetFileName(path).Length);
+            StringAssert.EndsWith(".tmp", seen, "Unity does not import it");
+            Assert.AreEqual("whole", File.ReadAllText(path));
+        }
+
+        [Test]
         public void WithoutOverwriteAFileThatIsThereIsKept()
         {
             string path = Path.Combine(folder, "kept.json");
