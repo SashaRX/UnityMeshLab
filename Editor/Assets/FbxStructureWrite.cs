@@ -8,10 +8,12 @@
 //   • collision becomes `{key}_COL` (or a `{key}_COL` container of `_COL_Hull{i}` nodes)
 //     next to its source node; one already in the file with the same geometry is left alone;
 //   • a mesh with changed faces gets a new FBX mesh on the same node(s);
+//   • a Merge Same-Material of nodes of the file (MeshMergeRecords) is the kept node's
+//     changed faces, and the nodes it merged away are removed;
 //   • a renderer whose materials changed gets them in its node's slots (an FBX material
 //     named after each Unity material, mapped to it on the importer).
 //
-// A node is removed only when a new one takes its name; nothing is renamed, moved or
+// A node is removed only when a new one takes its name or a merge took it in; nothing is renamed, moved or
 // normalised (that stays the explicit Prefab Builder action). Unity-space geometry goes
 // back into control-point space through the map fitted to the source mesh's tagged import
 // (FbxSpaceFit), so it lands exactly where Unity shows it, whatever the import settings.
@@ -53,6 +55,18 @@ namespace SashaRX.UnityMeshLab
             public bool nameOnly;
             /// <summary>The renderer's materials, and the model's it replaces, per submesh.</summary>
             public Material[] materials, replaced;
+            /// <summary>The renderer is a merge's kept object: its node is the one the merge resolves.</summary>
+            public MeshMergeRecords.Part mergeKept;
+        }
+
+        /// <summary>
+        /// A Merge Same-Material of nodes of the file: the kept node's mesh is in
+        /// <see cref="reshaped"/> with the merged geometry, and the absorbed nodes are removed.
+        /// </summary>
+        internal sealed class Merge
+        {
+            public MeshMergeRecords.Part kept;
+            public readonly List<MeshMergeRecords.Part> absorbed = new List<MeshMergeRecords.Part>();
         }
 
         internal readonly List<NewLod> lods = new List<NewLod>();
@@ -66,6 +80,7 @@ namespace SashaRX.UnityMeshLab
         internal readonly List<(string key, List<Mesh> meshes, bool convex)> collisions = new List<(string, List<Mesh>, bool)>();
         internal readonly Dictionary<string, CollisionMeshEntry> collisionSources = new Dictionary<string, CollisionMeshEntry>(StringComparer.Ordinal);
         internal readonly List<MaterialEdit> materials = new List<MaterialEdit>();
+        internal readonly List<Merge> merges = new List<Merge>();
         /// <summary>
         /// Collision nodes to put at the model root's placement: each node's path below the
         /// imported root (CollisionHierarchyAnalyzer.RelativePath) and its mesh in the root's
@@ -77,7 +92,7 @@ namespace SashaRX.UnityMeshLab
         internal bool wholeMeshUv1Edited;
 
         public bool IsEmpty => lods.Count == 0 && reshaped.Count == 0 && joins.Count == 0 && collisions.Count == 0 && materials.Count == 0 && refusals.Count == 0
-            && rootPlacements.Count == 0;
+            && rootPlacements.Count == 0 && merges.Count == 0;
 
         /// <summary>Meshes written whole by the structure step; the channel step leaves them out.</summary>
         internal ICollection<string> WholeMeshNames() => new HashSet<string>(lods.Select(l => l.name).Concat(reshaped.Select(r => r.name)), StringComparer.Ordinal);
@@ -126,7 +141,7 @@ namespace SashaRX.UnityMeshLab
                 bool uv1Work = entry.repackedMesh != null || entry.transferredMesh != null;
                 if (InFile(entry))
                 {
-                    PlanFileMesh(plan, entry, result, uv1Work);
+                    PlanFileMesh(plan, fbxPath, entry, result, uv1Work);
                     continue;
                 }
                 plan.wholeMeshUv1Edited |= uv1Work;
@@ -202,7 +217,7 @@ namespace SashaRX.UnityMeshLab
         // prefab source renderer's, or, for a renderer that is no prefab instance (unpacked,
         // assembled by hand, standalone), the model's renderers that show the same mesh. With
         // material import off the model has no assignments of its own, so there is nothing to write.
-        internal static FbxStructurePlan.MaterialEdit MaterialChange(MeshEntry entry)
+        internal static FbxStructurePlan.MaterialEdit MaterialChange(MeshEntry entry, MeshMergeRecords.Part mergeKept = null)
         {
             if (entry?.renderer == null || entry.fbxMesh == null) return null;
             string path = AssetDatabase.GetAssetPath(entry.fbxMesh);
@@ -220,7 +235,9 @@ namespace SashaRX.UnityMeshLab
                 var counterparts = root.GetComponentsInChildren<Renderer>(true).Where(r => RendererMesh(r) == entry.fbxMesh).ToList();
                 // The node of the renderer's name is its counterpart; only without one is a
                 // match with any instance of the mesh taken as no change.
-                var named = counterparts.FirstOrDefault(r => r.name == entry.renderer.name);
+                // A merge's kept object is renamed; its node is the one the merge recorded.
+                string nodeName = mergeKept?.nodeName ?? entry.renderer.name;
+                var named = counterparts.FirstOrDefault(r => r.name == nodeName);
                 if (named != null) model = named.sharedMaterials;
                 else if (counterparts.Count == 0 || counterparts.Any(r => materials.SequenceEqual(r.sharedMaterials))) return null;
                 else model = counterparts[0].sharedMaterials;
@@ -230,8 +247,8 @@ namespace SashaRX.UnityMeshLab
             return new FbxStructurePlan.MaterialEdit
                 // A prefab instance's child may be renamed, at any level of nested prefabs: its
                 // model node is its original source's name.
-                { meshName = entry.fbxMesh.name, nodeName = source != null ? PrefabUtility.GetCorrespondingObjectFromOriginalSource(entry.renderer).name : entry.renderer.name,
-                  nameOnly = source == null, materials = (Material[])materials.Clone(), replaced = (Material[])model.Clone() };
+                { meshName = entry.fbxMesh.name, nodeName = mergeKept?.nodeName ?? (source != null ? PrefabUtility.GetCorrespondingObjectFromOriginalSource(entry.renderer).name : entry.renderer.name),
+                  nameOnly = source == null, materials = (Material[])materials.Clone(), replaced = (Material[])model.Clone(), mergeKept = mergeKept };
         }
 
         /// <summary>
@@ -342,19 +359,50 @@ namespace SashaRX.UnityMeshLab
 
         // A mesh the file has: written whole when its faces changed, its points joined when a
         // Weld left the faces on fewer vertices, and its renderer's material changes.
-        static void PlanFileMesh(FbxStructurePlan plan, MeshEntry entry, Mesh result, bool uv1Work)
+        static void PlanFileMesh(FbxStructurePlan plan, string fbxPath, MeshEntry entry, Mesh result, bool uv1Work)
         {
             string name = entry.fbxMesh.name;
-            if (GeometryDiffers(entry.fbxMesh, result))
+            var merge = MeshMergeRecords.Find(entry.sceneEditMesh, fbxPath);
+            if (merge != null) PlanMerge(plan, merge, name, result, uv1Work);
+            else if (GeometryDiffers(entry.fbxMesh, result))
             {
                 AddReshaped(plan, name, result);
                 plan.wholeMeshUv1Edited |= uv1Work;
             }
             else if (FewerVertices(entry.fbxMesh, result) && !plan.joins.Contains(name))
                 plan.joins.Add(name);
-            var edit = MaterialChange(entry);
+            var edit = MaterialChange(entry, merge != null && !merge.Refused ? merge.kept : null);
             if (edit != null) plan.materials.Add(edit);
         }
+
+        // A merge writes its geometry into the kept node's mesh, as any edit of its faces, and
+        // drops the nodes it took in. Two renderers of one node (scene instances of the model)
+        // are one merge only when they took in the same nodes: the file keeps one mesh for the
+        // node, so a node that only one of them took in would lose its faces, even where the
+        // two results look alike.
+        static void PlanMerge(FbxStructurePlan plan, MeshMergeRecords.Record merge, string name, Mesh result, bool uv1Work)
+        {
+            if (merge.Refused) { plan.refusals.Add(merge.refusal); return; }
+            var planned = plan.merges.Find(m => SamePart(m.kept, merge.kept));
+            if (planned != null && !SameParts(planned.absorbed, merge.absorbed))
+            {
+                plan.refusals.Add($"Two objects of the FBX node '{merge.kept.nodeName}' merged different nodes into it; the file has one mesh for that node");
+                return;
+            }
+            AddReshaped(plan, name, result);
+            plan.wholeMeshUv1Edited |= uv1Work;
+            if (planned != null) return;
+            planned = new FbxStructurePlan.Merge { kept = merge.kept };
+            foreach (var part in merge.absorbed)
+                if (!planned.absorbed.Exists(p => SamePart(p, part))) planned.absorbed.Add(part);
+            plan.merges.Add(planned);
+        }
+
+        static bool SamePart(MeshMergeRecords.Part a, MeshMergeRecords.Part b)
+            => a.meshName == b.meshName && a.nodeName == b.nodeName;
+
+        static bool SameParts(List<MeshMergeRecords.Part> a, List<MeshMergeRecords.Part> b)
+            => a.TrueForAll(p => b.Exists(q => SamePart(p, q))) && b.TrueForAll(p => a.Exists(q => SamePart(p, q)));
 
         /// <summary>
         /// The file's faces on fewer vertices: a Weld joined vertices the import keeps apart,
@@ -691,6 +739,8 @@ namespace SashaRX.UnityMeshLab
             public bool uv1Written;
             /// <summary>Filled by <see cref="Apply"/>: the FBX meshes it wrote whole (generated LODs, replaced geometry).</summary>
             public readonly List<FbxMesh> wholeMeshes = new List<FbxMesh>();
+            /// <summary>Filled by <see cref="Apply"/>: the FBX meshes a merge destroyed with the last node showing them.</summary>
+            public readonly List<FbxMesh> removedMeshes = new List<FbxMesh>();
             /// <summary>Filled by <see cref="Apply"/>: what the save loses of the file, to warn of once it is written (quads and n-gons that become triangles).</summary>
             public readonly List<string> warnings = new List<string>();
             /// <summary>The FBX file being written; new materials' texture paths are made relative to it.</summary>
@@ -787,6 +837,19 @@ namespace SashaRX.UnityMeshLab
 
             // Every source is resolved and checked before the document changes: a mesh being
             // replaced may also be the source of a LOD or a collider.
+            // A merge's kept node is the reference of its reshaped mesh, whichever nodes share that mesh.
+            var mergeRemovals = new List<(FbxStructurePlan.Merge merge, FbxNode node)>();
+            var keptNodes = new Dictionary<(string mesh, string node), FbxNode>();
+            foreach (var merge in plan.merges)
+            {
+                var kept = MeshNodeOf(document, tagged, merge.kept, null)
+                    ?? throw new FbxStructureRefusalException($"'{merge.kept.nodeName}', which the merge kept, is not a node of the FBX");
+                keptNodes[(merge.kept.meshName, merge.kept.nodeName)] = kept;
+                references[merge.kept.meshName] = Resolve(document, tagged, merge.kept.meshName, node: kept);
+                mergeRemovals.AddRange(MergeRemovals(document, tagged, merge, kept).Select(node => (merge, node)));
+            }
+            RequireSeparateMerges(keptNodes, mergeRemovals);
+            RequireMergesApartFromLods(plan, keptNodes, mergeRemovals);
             foreach (var lod in plan.lods)
             {
                 RequireLodSibling(scene, Ref(lod.sourceName), lod.name, preserveHierarchy);
@@ -817,7 +880,9 @@ namespace SashaRX.UnityMeshLab
             var editedNodes = new Dictionary<(int mesh, int node), FbxStructurePlan.MaterialEdit>();
             foreach (var edit in plan.materials)
             {
-                var (target, key) = MaterialTarget(document, tagged, edit);
+                FbxNode keptNode = null;
+                if (edit.mergeKept != null) keptNodes.TryGetValue((edit.mergeKept.meshName, edit.mergeKept.nodeName), out keptNode);
+                var (target, key) = MaterialTarget(document, tagged, edit, keptNode);
                 // Several renderers of one node (scene instances of the model) can take one set.
                 if (editedNodes.TryGetValue(key, out var earlier))
                 {
@@ -887,6 +952,17 @@ namespace SashaRX.UnityMeshLab
                 log.Add($"'{name}': geometry replaced ({data.polygonSizes.Length} polygon(s), {nodes} node(s); node, transform and materials kept)");
                 changes++;
             }
+            // After the kept node took the merged geometry: a node it shared its mesh with keeps that mesh alive.
+            foreach (var (merge, node) in mergeRemovals)
+            {
+                string removed = node.GetName();
+                // RemoveSubtree destroys the mesh with the last node showing it.
+                var mesh = node.GetMesh();
+                if (mesh != null && mesh.GetNodeCount() == 1) options.removedMeshes.Add(mesh);
+                FbxStructureEdit.RemoveSubtree(node);
+                log.Add($"'{removed}': removed, merged into '{merge.kept.nodeName}'");
+                changes++;
+            }
             return changes;
         }
 
@@ -914,28 +990,145 @@ namespace SashaRX.UnityMeshLab
         // The node a material edit is about, and the node material slot of each submesh.
         // Keyed by the mesh's ordinal and the node's index among the mesh's nodes.
         static ((FbxStructurePlan.MaterialEdit edit, FbxNode node, int[] slots) target, (int mesh, int node) key) MaterialTarget(
-            FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged, FbxStructurePlan.MaterialEdit edit)
+            FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged, FbxStructurePlan.MaterialEdit edit, FbxNode keptNode)
         {
             if (!tagged.TryGetValue(edit.meshName, out var tag))
                 throw new FbxStructureRefusalException($"'{edit.meshName}' is not a mesh of the FBX (or its corner tags did not survive the import)");
             if (tag.ambiguous)
                 throw new FbxStructureRefusalException($"'{edit.nodeName}': several meshes of the FBX import as '{edit.meshName}'; which one it shows cannot be told");
             var mesh = document.Meshes[tag.ordinal];
-            // A renamed unpacked copy may carry another node's name.
-            if (edit.nameOnly && mesh.GetNodeCount() > 1)
-                throw new FbxStructureRefusalException($"'{edit.nodeName}' is no prefab instance of the model and '{edit.meshName}' is instanced by several nodes; which node it is cannot be told from its name");
-            int index = -1, matches = 0;
-            for (int i = 0; i < mesh.GetNodeCount(); i++)
-                if (mesh.GetNode(i).GetName() == edit.nodeName) { index = i; matches++; }
-            if (matches == 0 && mesh.GetNodeCount() == 1) index = 0;
-            if (matches > 1)
-                throw new FbxStructureRefusalException($"'{edit.nodeName}': several nodes of that name show the instanced mesh '{edit.meshName}'; which one it is cannot be told");
+            // A merge's kept object is the node the merge resolved.
+            int index = keptNode != null ? NodeIndex(mesh, keptNode) : NamedNodeIndex(mesh, edit);
             if (index < 0)
                 throw new FbxStructureRefusalException($"'{edit.nodeName}': which node of the instanced mesh '{edit.meshName}' it is cannot be told");
             var node = mesh.GetNode(index);
             var slots = SubmeshSlots(mesh, node, tag);
             RequireMaterials(slots, edit.materials, edit.replaced, edit.nodeName);
             return ((edit, node, slots), (tag.ordinal, index));
+        }
+
+        // Merges of differently merged instances of one model must not share a node: one kept by
+        // two merges, one merge's kept node taken in by another, or a node taken in by two, would
+        // lose or double geometry in the file.
+        static void RequireSeparateMerges(Dictionary<(string mesh, string node), FbxNode> keptNodes,
+            List<(FbxStructurePlan.Merge merge, FbxNode node)> removals)
+        {
+            var kept = new List<FbxNode>();
+            foreach (var pair in keptNodes)
+            {
+                if (kept.Contains(pair.Value))
+                    throw new FbxStructureRefusalException($"'{pair.Key.node}': two merges keep the same FBX node; the file can hold one of them");
+                kept.Add(pair.Value);
+            }
+            var taken = new List<(FbxStructurePlan.Merge merge, FbxNode node)>();
+            foreach (var removal in removals)
+            {
+                string name = removal.node.GetName();
+                if (kept.Contains(removal.node))
+                    throw new FbxStructureRefusalException($"'{name}' is kept by one merge and merged into '{removal.merge.kept.nodeName}' by another; the file cannot do both");
+                var other = taken.Find(t => t.node == removal.node);
+                if (other.node != null && other.merge != removal.merge)
+                    throw new FbxStructureRefusalException($"'{name}' is merged into both '{other.merge.kept.nodeName}' and '{removal.merge.kept.nodeName}'; the file can hold its faces once");
+                taken.Add(removal);
+            }
+        }
+
+        // A generated LOD replaces the node of its name: a merge's kept node of that name would lose
+        // the merged geometry, and a merged-away one would be removed twice.
+        static void RequireMergesApartFromLods(FbxStructurePlan plan, Dictionary<(string mesh, string node), FbxNode> keptNodes,
+            List<(FbxStructurePlan.Merge merge, FbxNode node)> removals)
+        {
+            var nodes = keptNodes.Values.Concat(removals.Select(r => r.node));
+            foreach (var node in nodes)
+            {
+                string name = node.GetName();
+                if (plan.lods.Exists(l => string.Equals(l.name, name, StringComparison.Ordinal)))
+                    throw new FbxStructureRefusalException($"'{name}' is in a merge and is also the name of a LOD this save generates; save the merge first, then generate the LOD");
+            }
+        }
+
+        static int NodeIndex(FbxMesh mesh, FbxNode node)
+        {
+            for (int i = 0; i < mesh.GetNodeCount(); i++)
+                if (mesh.GetNode(i) == node) return i;
+            return -1;
+        }
+
+        // The node of the edit's name among its mesh's nodes, or the mesh's only node.
+        static int NamedNodeIndex(FbxMesh mesh, FbxStructurePlan.MaterialEdit edit)
+        {
+            // A renamed unpacked copy may carry another node's name.
+            if (edit.nameOnly && mesh.GetNodeCount() > 1)
+                throw new FbxStructureRefusalException($"'{edit.nodeName}' is no prefab instance of the model and '{edit.meshName}' is instanced by several nodes; which node it is cannot be told from its name");
+            int index = -1, matches = 0;
+            for (int i = 0; i < mesh.GetNodeCount(); i++)
+            {
+                if (mesh.GetNode(i).GetName() != edit.nodeName) continue;
+                index = i;
+                matches++;
+            }
+            if (matches > 1)
+                throw new FbxStructureRefusalException($"'{edit.nodeName}': several nodes of that name show the instanced mesh '{edit.meshName}'; which one it is cannot be told");
+            return matches == 0 && mesh.GetNodeCount() == 1 ? 0 : index;
+        }
+
+        // ── Merge ──
+
+        // The node a renderer stands for: among its mesh's nodes the one of its node's name. Null for
+        // a merged-away node the file no longer has; refused when which node it is cannot be told.
+        static FbxNode MeshNodeOf(FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged,
+            MeshMergeRecords.Part part, FbxNode except)
+        {
+            if (!tagged.TryGetValue(part.meshName, out var tag))
+            {
+                // Its mesh is not in the import: a node already gone when no node has its name; a
+                // node of that name may show another mesh, so it is never taken by its name alone.
+                if (!FbxStructureEdit.FindNodes(document.Scene, part.nodeName).Exists(n => n != except)) return null;
+                throw new FbxStructureRefusalException(
+                    $"'{part.nodeName}': its mesh '{part.meshName}' is not in the FBX's import, but a node of that name is; whether it is the merged-away node cannot be told");
+            }
+            if (tag.ambiguous)
+                throw new FbxStructureRefusalException($"'{part.nodeName}': several meshes of the FBX import as '{part.meshName}'; which one it shows cannot be told");
+            var mesh = document.Meshes[tag.ordinal];
+            var named = new List<FbxNode>();
+            for (int i = 0; i < mesh.GetNodeCount(); i++)
+                if (mesh.GetNode(i).GetName() == part.nodeName) named.Add(mesh.GetNode(i));
+            if (named.Count > 1)
+                throw new FbxStructureRefusalException($"'{part.nodeName}': several nodes of that name show '{part.meshName}'; which one it is cannot be told");
+            if (named.Count == 1) return named[0];
+            // A merged-away node the file no longer has at all, while its mesh lives on in another
+            // node: never taken for that other node.
+            if (except != null && FbxStructureEdit.FindNodes(document.Scene, part.nodeName).Count == 0) return null;
+            throw new FbxStructureRefusalException($"'{part.nodeName}': no node of that name shows '{part.meshName}' in the FBX");
+        }
+
+        // The nodes a merge removes, checked before the document changes: each has no children
+        // (they would go with it), and no node beyond the merge's own shows the kept mesh (it
+        // would take the merged geometry too). A part whose mesh the file no longer has is
+        // gone already (a save wrote the merge, and an Undo brought the scene edit back).
+        static List<FbxNode> MergeRemovals(FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged,
+            FbxStructurePlan.Merge merge, FbxNode kept)
+        {
+            var removed = new List<FbxNode>();
+            foreach (var part in merge.absorbed)
+            {
+                var node = MeshNodeOf(document, tagged, part, kept);
+                if (node == null || removed.Contains(node)) continue;
+                if (node == kept)
+                    throw new FbxStructureRefusalException($"'{part.nodeName}' is the node the merge kept; the file cannot drop it");
+                if (node.GetChildCount() > 0)
+                    throw new FbxStructureRefusalException($"'{part.nodeName}', merged into '{merge.kept.nodeName}', has child nodes, which removing it from the file would drop");
+                removed.Add(node);
+            }
+            var mesh = kept.GetMesh();
+            for (int i = 0; i < mesh.GetNodeCount(); i++)
+            {
+                var node = mesh.GetNode(i);
+                if (node != kept && !removed.Contains(node))
+                    throw new FbxStructureRefusalException(
+                        $"'{merge.kept.meshName}' is also shown by '{node.GetName()}', which the merge into '{merge.kept.nodeName}' did not take in; that node would take the merged geometry too");
+            }
+            return removed;
         }
 
         // What a slot write needs: a slot for each changed submesh and an asset to map it to.
@@ -1046,14 +1239,16 @@ namespace SashaRX.UnityMeshLab
 
         static readonly string[] MainTextureNames = { "_BaseMap", "_MainTex", "_BaseColorMap", "_AlbedoMap", "_Albedo" };
 
-        static Reference Resolve(FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged, string name, string sourcePath = null)
+        static Reference Resolve(FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged, string name, string sourcePath = null,
+            FbxNode node = null)
         {
             if (!tagged.TryGetValue(name, out var tag))
                 throw new FbxStructureRefusalException($"'{name}' is not a mesh of the FBX (or its corner tags did not survive the import)");
             var mesh = document.Meshes[tag.ordinal];
             if (FbxStructureEdit.HasDeformers(mesh))
                 throw new FbxStructureRefusalException($"'{name}' is skinned or has blend shapes; geometry made from it cannot be placed through its import");
-            var node = string.IsNullOrEmpty(sourcePath) ? FbxStructureEdit.NodeOf(mesh, name) : CollisionNode(mesh, sourcePath);
+            bool given = node != null;
+            node ??= string.IsNullOrEmpty(sourcePath) ? FbxStructureEdit.NodeOf(mesh, name) : CollisionNode(mesh, sourcePath);
             node = node
                 ?? throw new FbxStructureRefusalException($"'{name}' is instanced by several nodes and none is named after it");
 
@@ -1066,7 +1261,7 @@ namespace SashaRX.UnityMeshLab
             return new Reference
             {
                 name = name, mesh = mesh, node = node, fit = fit, reverse = reverse, submeshMaterials = submeshMaterials,
-                instanceResolved = !string.IsNullOrEmpty(sourcePath),
+                instanceResolved = given || !string.IsNullOrEmpty(sourcePath),
                 uvSets = uvSets, uvNames = uvNames != null && uvNames.Count == uvSets ? uvNames : null,
                 colors = FbxLayerChannels.ColorElement(mesh) != null,
             };
