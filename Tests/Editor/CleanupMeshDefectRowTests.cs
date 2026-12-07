@@ -1,0 +1,202 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // The defect rows of Cleanup's Mesh check table (CleanupTool.MeshDefects.cs), run as the
+    // row buttons run them, on a mesh that has one defect for each row.
+    public sealed class CleanupMeshDefectRowTests
+    {
+        const BindingFlags Private = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        static readonly Type CheckType = typeof(CleanupTool).GetNestedType("MeshCheck", BindingFlags.NonPublic);
+        static readonly string[] Rows = Enum.GetNames(CheckType);
+        readonly List<Object> owned = new List<Object>();
+        CleanupTool tool;
+        MeshEntry entry;
+        Mesh mesh;
+        GameObject go;
+
+        static object Get(object target, string field) => target.GetType().GetField(field, Private).GetValue(target);
+        object Call(string method, params object[] args) => typeof(CleanupTool).GetMethod(method, Private).Invoke(tool, args);
+        static object Check(string row) => Enum.Parse(CheckType, row);
+        string State(string row) => Call("StateOf", Check(row)).ToString();
+        bool HasIssues(string row) => (bool)Call("HasIssues", Check(row));
+        bool OffersFix(string row) => (bool)Call("OffersFix", Check(row));
+        void Run(string row, bool fix) => Call("RunMeshRow", Check(row), fix);
+        string Status(string row) => (string)Call("StatusText", Check(row));
+
+        [TearDown]
+        public void TearDown()
+        {
+            tool?.OnDeactivate();
+            foreach (var item in owned)
+            {
+                if (!item) continue;
+                Undo.ClearUndo(item);
+                Object.DestroyImmediate(item);
+            }
+            owned.Clear();
+        }
+
+        // A strip of three faces, the middle one turned over (open edges, flipped winding);
+        // UV0 without area on the first face, a NaN in UV3, one normal twice too long, an
+        // empty second submesh with its material slot, and a mirrored scale.
+        void OpenDefectMesh()
+        {
+            var positions = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0),
+                new Vector3(1, 1, 0), new Vector3(2, 0, 0),
+            };
+            mesh = new Mesh { name = "CleanupDefectFixture", vertices = positions };
+            owned.Add(mesh);
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(new[] { 0, 1, 2, 1, 2, 3, 1, 4, 3 }, 0);
+            mesh.SetTriangles(new int[0], 1);
+            var normals = Enumerable.Repeat(Vector3.forward, positions.Length).ToArray();
+            normals[3] = new Vector3(0, 0, 2);
+            mesh.normals = normals;
+            mesh.SetUVs(0, new List<Vector2> { Vector2.zero, Vector2.zero, Vector2.up, Vector2.one, Vector2.right });
+            mesh.SetUVs(3, new List<Vector2> { Vector2.zero, Vector2.right, Vector2.up, Vector2.one, new Vector2(float.NaN, 0) });
+
+            go = new GameObject("CleanupDefectFixture_LOD0");
+            owned.Add(go);
+            go.transform.localScale = new Vector3(-1, 1, 1);
+            var filter = go.AddComponent<MeshFilter>();
+            filter.sharedMesh = mesh;
+            var renderer = go.AddComponent<MeshRenderer>();
+            var a = new Material(Shader.Find("Hidden/InternalErrorShader")) { name = "A" };
+            var b = new Material(Shader.Find("Hidden/InternalErrorShader")) { name = "B" };
+            owned.Add(a); owned.Add(b);
+            renderer.sharedMaterials = new[] { a, b };
+            entry = new MeshEntry { renderer = renderer, meshFilter = filter, originalMesh = mesh, fbxMesh = mesh, lodIndex = 0 };
+            var context = new UvToolContext { StandaloneMesh = true };
+            context.MeshEntries.Add(entry);
+            tool = new CleanupTool();
+            tool.OnActivate(context, null);
+        }
+
+        [TestCase("NonFinite", false)]
+        [TestCase("Normals", true)]
+        [TestCase("Edges", false)]
+        [TestCase("Winding", false)]
+        [TestCase("UvArea", false)]
+        [TestCase("EmptySubmeshes", true)]
+        [TestCase("Placement", false)]
+        public void CheckReadsOnlyItsRowAndOffersFixOnlyWhereOneIsSafe(string row, bool fixable)
+        {
+            OpenDefectMesh();
+            var vertices = mesh.vertices;
+            var normals = mesh.normals;
+            int submeshes = mesh.subMeshCount;
+
+            Run(row, false);
+
+            Assert.AreEqual("Checked", State(row));
+            Assert.IsTrue(HasIssues(row), Status(row));
+            Assert.AreEqual(fixable, OffersFix(row));
+            foreach (string other in Rows.Where(other => other != row))
+                Assert.AreEqual("NotChecked", State(other), other);
+            CollectionAssert.AreEqual(vertices, mesh.vertices, "Check changes nothing");
+            CollectionAssert.AreEqual(normals, mesh.normals);
+            Assert.AreEqual(submeshes, mesh.subMeshCount);
+            Assert.AreSame(mesh, entry.meshFilter.sharedMesh);
+        }
+
+        [Test]
+        public void StatusNamesWhatEachRowFound()
+        {
+            OpenDefectMesh();
+            Call("ScanMesh");
+            StringAssert.Contains("UV3", Status("NonFinite"));
+            StringAssert.Contains("5 open", Status("Edges"));
+            StringAssert.StartsWith("1 faces", Status("Winding"));
+            StringAssert.Contains("UV0", Status("UvArea"));
+            Assert.AreEqual("1 object", Status("Placement"));
+            Assert.IsFalse(HasIssues("BoneWeights"), "the fixture is not skinned");
+        }
+
+        [Test]
+        public void NormalsFixScalesToUnitLengthAndMarksTheWeldRowStale()
+        {
+            OpenDefectMesh();
+            Call("ScanMesh");
+            Undo.IncrementCurrentGroup();
+            Run("Normals", OffersFix("Normals"));
+            var fixedMesh = entry.meshFilter.sharedMesh;
+            Assert.That(fixedMesh.normals.All(n => Mathf.Abs(n.magnitude - 1f) < 1e-4f));
+            Assert.IsFalse(HasIssues("Normals"));
+            Assert.AreEqual("Checked", State("Normals"));
+            Assert.AreEqual("Stale", State("Weld"), "the strict weld compares normals");
+            Assert.AreEqual("Checked", State("Edges"), "a normal fix changes no edge");
+        }
+
+        [Test]
+        public void EmptySubmeshFixDropsTheSubmeshAndItsMaterialSlot()
+        {
+            OpenDefectMesh();
+            Run("EmptySubmeshes", false);
+            var materialA = entry.renderer.sharedMaterials[0];
+            Undo.IncrementCurrentGroup();
+            Run("EmptySubmeshes", true);
+            var fixedMesh = entry.meshFilter.sharedMesh;
+            Assert.AreEqual(1, fixedMesh.subMeshCount);
+            CollectionAssert.AreEqual(new[] { 0, 1, 2, 1, 2, 3, 1, 4, 3 }, fixedMesh.GetTriangles(0));
+            CollectionAssert.AreEqual(new[] { materialA }, entry.renderer.sharedMaterials);
+            Assert.IsFalse(HasIssues("EmptySubmeshes"));
+        }
+
+        [Test]
+        public void AFaceFixMarksTheEdgeRowsStale()
+        {
+            OpenDefectMesh();
+            Call("ScanMesh");
+            Call("AfterMeshEdit", (object)ToChecks("Degenerate"));
+            Assert.AreEqual("Checked", State("Edges"), "only the rows named are marked");
+            var touches = (Array)typeof(CleanupTool).GetMethod("Touches", Private).Invoke(null, new[] { Check("Degenerate") });
+            var names = touches.Cast<object>().Select(t => t.ToString()).ToList();
+            CollectionAssert.IsSubsetOf(new[] { "Edges", "Winding", "UvArea", "EmptySubmeshes", "Normals" }, names);
+        }
+
+        [Test]
+        public void BoneWeightsThatDoNotAddUpAreReportedWithoutAFix()
+        {
+            OpenDefectMesh();
+            var weights = Enumerable.Repeat(new BoneWeight { boneIndex0 = 0, weight0 = 1f }, mesh.vertexCount).ToArray();
+            weights[2] = new BoneWeight { boneIndex0 = 0, weight0 = .5f, boneIndex1 = 1, weight1 = .2f };
+            mesh.boneWeights = weights;
+            mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+            Run("BoneWeights", false);
+            Assert.IsTrue(HasIssues("BoneWeights"));
+            StringAssert.StartsWith("1 not summing to 1", Status("BoneWeights"));
+            Assert.IsFalse(OffersFix("BoneWeights"));
+        }
+
+        [Test]
+        public void ShowDrawsTheFlippedFaceAndTheOpenEdges()
+        {
+            OpenDefectMesh();
+            var build = typeof(CleanupTool).GetMethod("BuildShape", Private);
+            var flipped = (FindingShape)build.Invoke(null, new[] { Check("Winding"), mesh });
+            CollectionAssert.AreEqual(new[] { 1, 2, 3 }, flipped.triangles);
+            var edges = (FindingShape)build.Invoke(null, new[] { Check("Edges"), mesh });
+            Assert.AreEqual(10, edges.edges.Count, "five open edges, two vertices each");
+            var uv = (FindingShape)build.Invoke(null, new[] { Check("UvArea"), mesh });
+            CollectionAssert.AreEqual(new[] { 0, 1, 2 }, uv.triangles);
+        }
+
+        static Array ToChecks(params string[] rows)
+        {
+            var checks = Array.CreateInstance(CheckType, rows.Length);
+            for (int i = 0; i < rows.Length; i++) checks.SetValue(Check(rows[i]), i);
+            return checks;
+        }
+    }
+}

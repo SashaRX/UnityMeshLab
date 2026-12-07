@@ -86,6 +86,8 @@ namespace SashaRX.UnityMeshLab
             public List<DegenerateEntry> duplicateEntries = new List<DegenerateEntry>();
             public List<UnusedVertEntry> unusedVertEntries = new List<UnusedVertEntry>();
             public List<string> unreadMeshes = new List<string>();
+            // The defect rows' findings (CleanupTool.MeshDefects.cs), by row.
+            public Dictionary<MeshCheck, List<DefectEntry>> defects = new Dictionary<MeshCheck, List<DefectEntry>>();
             // Each row of the check table: not checked, checked, or checked before a fix that
             // may have changed it (CleanupTool.MeshChecks.cs).
             public CheckState[] states = new CheckState[MeshCheckCount];
@@ -252,6 +254,7 @@ namespace SashaRX.UnityMeshLab
                 meshIssues += meshReport.degenerateEntries.Count;
                 meshIssues += meshReport.duplicateEntries.Count;
                 meshIssues += meshReport.unusedVertEntries.Count;
+                meshIssues += meshReport.defects.Values.Sum(l => l.Count);
             }
             int splitIssues = splitCandidates?.Count(s => s.include) ?? 0;
             int mergeIssues = mergeCandidates?.Count(g => g.include) ?? 0;
@@ -1462,11 +1465,8 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.LabelField("Mesh", EditorStyles.boldLabel);
 
             // Scan button
-            var bgc = GUI.backgroundColor;
-            GUI.backgroundColor = new Color(.6f, .75f, .9f);
-            if (GUILayout.Button("Scan Mesh", GUILayout.Height(22)))
-                ScanMesh();
-            GUI.backgroundColor = bgc;
+            if (UiActions.Button("Scan Mesh", "Check every row of the table below on every mesh.", UiRole.Check, UiJob.BusyReason))
+                Later(StartScanMesh);
             DrawWeldMode();
 
             DrawMeshCheckTable();
@@ -1566,9 +1566,34 @@ namespace SashaRX.UnityMeshLab
 
         void ScanMesh()
         {
-            meshReport = new MeshReport();
+            var steps = ScanMeshSteps();
+            while (steps.MoveNext()) { }
+        }
+
+        // The Scan Mesh button's run: the meshes read one a frame, never a frozen editor.
+        void StartScanMesh()
+        {
+            new UiJob("Scan Mesh")
+                .InSlices("Reading meshes", ScanMeshSteps)
+                .Then((outcome, error) =>
+                {
+                    if (error != null) UvtLog.Error($"[Cleanup] Scan Mesh stopped: {error.Message}");
+                    requestRepaint?.Invoke();
+                })
+                .Start();
+        }
+
+        // Every row read, a mesh a step; the rows stay not checked until the last mesh is read.
+        IEnumerator<float> ScanMeshSteps()
+        {
+            var report = meshReport = new MeshReport();
             CollectMeshStats();
-            ReadMeshes(null);
+            var read = ReadMeshSteps(null);
+            while (read.MoveNext())
+            {
+                if (meshReport != report) yield break;
+                yield return read.Current;
+            }
             for (int i = 0; i < MeshCheckCount; i++)
                 meshReport.states[i] = CheckState.Checked;
             RebuildShownShapes();
@@ -1583,6 +1608,8 @@ namespace SashaRX.UnityMeshLab
                         (totalDegen > 0 ? $", {totalDegen} degenerate tri(s) across {meshReport.degenerateEntries.Count} mesh(es)" : "") +
                         (totalCopies > 0 ? $", {totalCopies} duplicate face(s) across {meshReport.duplicateEntries.Count} mesh(es)" : "") +
                         (totalUnused > 0 ? $", {totalUnused} unused vert(s) across {meshReport.unusedVertEntries.Count} mesh(es)" : "") +
+                        string.Concat(DefectChecks.Where(c => meshReport.defects.TryGetValue(c, out var l) && l.Count > 0)
+                            .Select(c => $", {DefectRowName(c)}: {DefectStatus(c)}")) +
                         (meshReport.unreadMeshes.Count > 0 ? $", {meshReport.unreadMeshes.Count} mesh(es) not read" : "") +
                         ".");
 
@@ -1651,6 +1678,8 @@ namespace SashaRX.UnityMeshLab
 
             if (Runs(only, MeshCheck.Degenerate) || Runs(only, MeshCheck.Duplicates))
                 CheckFaces(e, mesh, only);
+
+            CheckMeshDefects(e, mesh, only);
 
             if (Runs(only, MeshCheck.Unused))
             {
@@ -1880,8 +1909,8 @@ namespace SashaRX.UnityMeshLab
                 touched++;
             }
             UvtLog.Info($"{label}: {touched} mesh(es).");
-            // Strict weld compares normals and tangents; bounds change no check.
-            if (kind != RecalcKind.Bounds) AfterMeshEdit(MeshCheck.Weld);
+            // Strict weld compares normals and tangents, which the normals row reads; bounds change no check.
+            if (kind != RecalcKind.Bounds) AfterMeshEdit(NormalEditTouches);
             requestRepaint?.Invoke();
         }
 
@@ -2399,7 +2428,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             UvtLog.Info($"Applied attribute changes to {changed} mesh(es).");
-            AfterMeshEdit(MeshCheck.Weld, MeshCheck.EmptyChannels);
+            AfterMeshEdit(MeshCheck.Weld, MeshCheck.EmptyChannels, MeshCheck.NonFinite, MeshCheck.Normals, MeshCheck.UvArea);
             requestRepaint?.Invoke();
         }
 
