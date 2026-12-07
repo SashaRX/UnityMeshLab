@@ -25,7 +25,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [TearDown]
         public void Cleanup()
         {
-            tool?.OnDeactivate();
+            tool?.OnWindowClosing();
             tool = null;
             foreach (var obj in owned) if (obj) Object.DestroyImmediate(obj);
             owned.Clear();
@@ -725,7 +725,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 selectedMode.SetValue(tool, Enum.ToObject(selectedMode.FieldType, convex ? 1 : 0));
                 typeof(CollisionMeshTool).GetField("convexResolution", Private).SetValue(tool, 10000);
                 typeof(CollisionMeshTool).GetField("simplifyMaxError", Private).SetValue(tool, 0f);
-                Call(tool, "ExecuteGenerate");
+                CollisionGenerateJobTests.RunToEnd(tool.GenerateJob());
                 Assert.IsNotEmpty(Field<List<Mesh>>(tool, "generatedMeshes"));
             }
             // The rebuilt FBX starts from the imported hierarchy, whose mesh names

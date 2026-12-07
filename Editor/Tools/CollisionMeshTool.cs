@@ -1,37 +1,42 @@
-// CollisionMeshTool.cs — Collision mesh generation tool (IUvTool tab).
-// Two modes: Simplified (non-convex MeshCollider) and Convex Decomposition (compound convex MeshColliders).
+// CollisionMeshTool.cs — the Collision tab: collision meshes for the selected model.
+// Two modes: Simplified (one non-convex MeshCollider) and Convex Decomposition (convex hulls).
+// Generation is a UiJob: the meshes are read in slices, Simplified runs on a worker, every
+// mesh is made at the end, and the result replaces the last one only when the job is done.
 
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.IO;
 using UnityEngine;
 using UnityEditor;
 
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("collision_mesh", MeshLabLibraries.Collision, MeshLabLibraries.Assets)]
-    public class CollisionMeshTool : IUvTool, IUvTool3D, IUvToolFbxExport
+    internal sealed class CollisionMeshTool : MeshLabTab, IUvTool3D, IUvToolFbxExport
     {
+        // Set when the tab is shown; tests set it directly.
         UvToolContext ctx;
-        Action requestRepaint;
 
-        public string ToolName  => "Collision";
-        public string ToolId    => "collision_mesh";
-        public int    ToolOrder => 40;
-
-        public Action RequestRepaint { set => requestRepaint = value; }
+        public override string ToolName => "Collision";
+        public override string ToolId => "collision_mesh";
+        public override int ToolOrder => 40;
 
         // ── Mode ──
         enum CollisionMode { Simplified = 0, ConvexDecomposition = 1 }
         CollisionMode mode = CollisionMode.Simplified;
+
+        static readonly GUIContent[] ModeOptions =
+        {
+            new GUIContent("Simplified", "One non-convex MeshCollider that follows the model: for static objects, walls, terrain."),
+            new GUIContent("Convex Decomp", "Convex hulls (_COL_Hull{N}), each a convex collider: they also fit dynamic and kinematic objects."),
+        };
 
         // ── Simplified settings ──
         // Fraction of the bounds diagonal, and the turn in degrees that makes a shape edge.
         float simplifyMaxError = CollisionSimplifier.DefaultMaxError;
         float simplifyFeatureAngle = CollisionSimplifier.DefaultFeatureAngle;
 
-        // ── Convex decomposition settings ──
+        // ── Convex decomposition settings: the Structural preset to start with ──
         int   convexMaxHulls        = 8;
         int   convexResolution      = 100000;
         int   convexMaxVertsPerHull = 16;
@@ -54,16 +59,21 @@ namespace SashaRX.UnityMeshLab
         int convexElementTriangles = 64;
         bool convexSimpleShapes = true;
         float convexShapeFit = .075f, convexProjectionThickness = .25f;
-        bool showElementSettings, showElementDetails;
 
         // ── Results ──
-        CollisionMode generatedMode; // mode used during last Generate
-        List<GeneratedCollisionInfo> lastResults = new List<GeneratedCollisionInfo>();
+        CollisionMode generatedMode;
+        readonly List<GeneratedCollisionInfo> lastResults = new List<GeneratedCollisionInfo>();
+        // A node a source mesh of the last generation, the ones not built too.
+        readonly List<CollisionReport.Node> lastReport = new List<CollisionReport.Node>();
         readonly List<Mesh> generatedMeshes = new List<Mesh>(); // kept alive for the FBX save and preview
         readonly List<Mesh> previewMeshes = new List<Mesh>(); // normals for surface preview only
         readonly List<Vector3[]> previewVertices = new List<Vector3[]>();
         readonly List<int[]> previewEdges = new List<int[]>();
         bool previewSource;
+
+        // The collision objects already under the model, read on an event, never while drawing.
+        readonly List<(string name, string info)> existingObjects = new List<(string name, string info)>();
+        bool existingStale = true;
 
         struct GeneratedCollisionInfo
         {
@@ -84,32 +94,58 @@ namespace SashaRX.UnityMeshLab
 
         // ── Lifecycle ──
 
-        public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
+        protected override void OnActivated()
         {
-            this.ctx = ctx;
+            ctx = Context;
+            existingStale = true;
+            EditorApplication.hierarchyChanged += MarkExistingStale;
         }
 
-        public void OnDeactivate()
+        // Leaving the tab gives back the preview copies; the result stays for the FBX save, and a
+        // generation in flight goes on.
+        protected override void OnDeactivating()
         {
+            EditorApplication.hierarchyChanged -= MarkExistingStale;
+            DestroyPreviewMeshes();
+        }
+
+        protected override void OnClosing()
+        {
+            EditorApplication.hierarchyChanged -= MarkExistingStale;
             DestroyGeneratedMeshes();
         }
 
-        public void OnRefresh()
+        // Another model: what was made for the old one goes, a generation for it too.
+        public override void OnRefresh()
         {
+            CancelJob();
             DestroyGeneratedMeshes();
+            existingStale = true;
         }
 
-        void DestroyGeneratedMeshes()
+        void MarkExistingStale()
+        {
+            existingStale = true;
+            Repaint();
+        }
+
+        void DestroyPreviewMeshes()
         {
             foreach (var m in previewMeshes)
                 DestroyCachedMesh(m);
             previewMeshes.Clear();
             previewVertices.Clear();
             previewEdges.Clear();
+        }
+
+        void DestroyGeneratedMeshes()
+        {
+            DestroyPreviewMeshes();
             foreach (var m in generatedMeshes)
                 DestroyCachedMesh(m);
             generatedMeshes.Clear();
             lastResults.Clear();
+            lastReport.Clear();
         }
 
         static void DestroyCachedMesh(Mesh mesh)
@@ -121,221 +157,270 @@ namespace SashaRX.UnityMeshLab
             UnityEngine.Object.DestroyImmediate(mesh);
         }
 
-        // ── UI: Sidebar ──
+        // ── Drawing ──
 
-        public void OnDrawSidebar()
+        public override void OnDrawSidebar()
         {
-            EditorGUILayout.Space(8);
-            EditorGUILayout.LabelField("Collision Mesh Generation", EditorStyles.boldLabel);
-            EditorGUILayout.Space(4);
-
-            if (ctx.LodGroup == null)
+            if (ctx == null || ctx.LodGroup == null)
             {
-                EditorGUILayout.HelpBox(
-                    "Select a LODGroup in the UV2 Transfer tab to generate collision meshes.",
-                    MessageType.Info);
+                UiEmptyState.Draw("No model selected",
+                    "Select a LODGroup in the UV2 Transfer tab: the collision meshes are made for its source LOD.");
                 return;
             }
 
-            // Mode selection
-            EditorGUILayout.LabelField("Mode", EditorStyles.boldLabel);
-            mode = (CollisionMode)GUILayout.Toolbar((int)mode, new[] { "Simplified", "Convex Decomp" });
-            EditorGUILayout.Space(4);
+            UiSection.Gap();
+            DrawPresets();
+            UiSection.Gap();
+            mode = (CollisionMode)UiActions.Segments((int)mode, ModeOptions);
+            UiSection.Gap();
+            if (mode == CollisionMode.Simplified) DrawSimplifiedSettings();
+            else DrawConvexSettings();
 
-            if (mode == CollisionMode.Simplified)
-                DrawSimplifiedSettings();
-            else
-                DrawConvexSettings();
+            UiSection.Gap();
+            if (UiActions.Primary("Generate", GenerateTooltip, JobBlockedBy))
+                Later(StartGenerate);
 
-            EditorGUILayout.Space(8);
-
-            // Generate button
-            var bgc = GUI.backgroundColor;
-            GUI.backgroundColor = new Color(.4f, .8f, .4f);
-            if (GUILayout.Button("Generate Collision Mesh", GUILayout.Height(28)))
-                ExecuteGenerate();
-            GUI.backgroundColor = bgc;
-
-            // Results
-            if (lastResults.Count > 0)
+            if (lastReport.Count > 0)
             {
-                EditorGUILayout.Space(8);
-                EditorGUILayout.LabelField("Results", EditorStyles.boldLabel);
+                UiSection.Gap();
+                DrawResult();
+            }
 
-                foreach (var r in lastResults)
-                {
-                    if (generatedMode == CollisionMode.Simplified)
-                    {
-                        float pct = r.sourceTriCount > 0 ? (r.resultTriCount * 100f / r.sourceTriCount) : 0;
-                        EditorGUILayout.LabelField(
-                            $"  {r.meshName}: {r.sourceTriCount:N0} \u2192 {r.resultTriCount:N0} tris ({pct:F1}%)",
-                            EditorStyles.miniLabel);
-                    }
-                    else
-                    {
-                        EditorGUILayout.LabelField(
-                            $"  {r.meshName}: {r.partGroupCount} groups, {r.hullCount} hulls, {r.resultTriCount:N0} tris",
-                            EditorStyles.miniLabel);
-                        if (r.mergedPartGroups > 0)
-                            EditorGUILayout.LabelField($"  {r.mergedPartGroups} groups joined to their nearest to fit Max Hulls", EditorStyles.miniLabel);
-                        if (r.closedOpening > 0)
-                            EditorGUILayout.LabelField($"  An opening of {r.closedOpening:0.###} units is closed: {CollisionOpeningGuard.ClosedCause(r.closedAtHullLimit)}", EditorStyles.miniLabel);
-                        if (r.elementReports != null && r.elementReports.Count > 0)
-                            EditorGUILayout.LabelField("  " + ElementSummary(r.elementReports), EditorStyles.miniLabel);
-                        if (r.shapeReports != null)
-                        {
-                            EditorGUILayout.LabelField(new GUIContent("  " + ShapeSummary(r.shapeReports), r.hierarchyPath), EditorStyles.miniLabel);
-                        }
-                    }
-                }
-                if (lastResults.Any(r => r.elementReports != null && r.elementReports.Count > 0 || r.shapeReports != null))
-                {
-                    showElementDetails = EditorGUILayout.Foldout(showElementDetails, "Hierarchy / Shape Analysis", true);
-                    if (showElementDetails)
-                        foreach (var r in lastResults)
-                        {
-                            EditorGUILayout.LabelField(r.hierarchyPath ?? r.meshName, EditorStyles.miniLabel);
-                            if (r.shapeReports != null) foreach (var shape in r.shapeReports) {
-                                string fit = shape.sampledError >= 0 ? $"{shape.sampledError:P1}" : "n/a";
-                                EditorGUILayout.LabelField(new GUIContent($"  G{shape.groupIndex}: {shape.kind}, fit {fit}", shape.detail), EditorStyles.miniLabel);
-                            }
-                            if (r.elementReports != null)
-                                foreach (var element in r.elementReports)
-                                {
-                                    string fill = element.boxFill >= 0 ? $"{element.boxFill:P0}" : "open/invalid";
-                                    EditorGUILayout.LabelField(new GUIContent(
-                                        $"  G{element.groupIndex} E{element.elementIndex}: fill {fill}, {element.preparation}, {element.sourceTriangles} -> {element.preparedTriangles} tris",
-                                        $"Principal size: {element.principalSize}. Sampled fit error: {element.sampledError:P2}. {element.detail}"), EditorStyles.miniLabel);
-                                }
-                        }
-                }
+            UiSection.Gap();
+            DrawExisting();
 
-                EditorGUILayout.Space(4);
-                var bgcClear = GUI.backgroundColor;
-                GUI.backgroundColor = new Color(.9f, .3f, .3f);
-                if (GUILayout.Button("Clear Results", GUILayout.Height(20)))
+            if (mode == CollisionMode.ConvexDecomposition)
+            {
+                UiSection.Gap();
+                DrawConvexTuning();
+            }
+        }
+
+        static readonly GUIContent[] PresetOptions = Array.ConvertAll(CollisionPresets.All, p => new GUIContent(p.name, p.tooltip));
+
+        void DrawPresets()
+        {
+            int current = CollisionPresets.Matching(mode == CollisionMode.ConvexDecomposition, SimplifiedSettings(), ConvexSettings());
+            int pressed;
+            using (new EditorGUILayout.HorizontalScope())
+                pressed = UiActions.SegmentPressed(current, PresetOptions);
+            if (pressed >= 0) ApplyPreset(CollisionPresets.All[pressed]);
+        }
+
+        void ApplyPreset(CollisionPresets.Preset preset)
+        {
+            mode = preset.convex ? CollisionMode.ConvexDecomposition : CollisionMode.Simplified;
+            simplifyMaxError = preset.simplified.maxError;
+            simplifyFeatureAngle = preset.simplified.featureAngle;
+            float keepGap = convexMaxClosedGap;
+            ApplyConvexPreset(preset.hulls);
+            convexMaxClosedGap = keepGap;
+        }
+
+        CollisionSimplifier.Settings SimplifiedSettings() =>
+            new CollisionSimplifier.Settings { maxError = simplifyMaxError, featureAngle = simplifyFeatureAngle };
+
+        string GenerateTooltip => mode == CollisionMode.Simplified
+            ? "Make one simplified collision mesh per source mesh of the source LOD. Runs in the background; Cancel in the strip below."
+            : "Make convex hulls per source mesh of the source LOD. Each mesh is decomposed in turn; Cancel stops between two meshes.";
+
+        void DrawSimplifiedSettings() => UiSection.Draw("Simplified", () =>
+        {
+            simplifyMaxError = UiFields.Slider("Max Error (%)",
+                "How far the collider may stand from the model, as a percentage of the model's bounds diagonal (0.5% is about 1 cm on a 2 m block). Larger: fewer triangles, rougher shape.",
+                simplifyMaxError * 100f, 0.05f, 5f) / 100f;
+            simplifyFeatureAngle = UiFields.Slider("Shape Edge Angle",
+                "Degrees. Where neighbouring faces turn by more, the edge is a shape edge (outline, kink, cut-out contour) and stays in the collider; open edges always stay. Smaller: more edges kept, more triangles.",
+                simplifyFeatureAngle, 5f, 90f);
+        }, "One non-convex MeshCollider that keeps the model's shape edges.");
+
+        void DrawConvexSettings() => UiSection.Draw("Convex hulls", () =>
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button("Detailed", "Whole-mesh decomposition with the original V-HACD settings: 16 hulls of up to 64 vertices."))
+                    ApplyConvexPreset(CollisionMeshBuilder.ConvexDecompSettings.Default);
+                if (UiActions.Button("Coarse Parts", "Group nearby similarly oriented pieces, close small gaps and keep independent structures apart: 8 hulls of up to 16 vertices."))
+                    ApplyConvexPreset(CollisionMeshBuilder.ConvexDecompSettings.CoarseParts);
+                if (UiActions.Button("Structural", "Coarse Parts that keeps a fitted box or an extruded profile as the final shape where it fits, and decomposes in 3D only the rest."))
+                    ApplyConvexPreset(CollisionMeshBuilder.ConvexDecompSettings.Structural);
+            }
+            convexMaxHulls = UiFields.IntSlider("Max Hulls",
+                "Most hulls per source mesh, shared between its part groups. Fewer hulls than groups: the nearest groups share a hull. More hulls keep more detail and cost more at run time.",
+                convexMaxHulls, 1, 64);
+            convexMaxClosedGap = Mathf.Max(0, UiFields.Float("Keep Openings Wider Than",
+                "Model units (metres for a model at scale). A doorway, a window or a cavity wider than this is not closed by a box, a profile, an element's replacement or a hull: hulls that bridge it are split further. With too few Max Hulls the result says which opening stays closed. 0 turns the limit off.",
+                convexMaxClosedGap));
+            convexSimpleShapes = UiFields.Check("Prefer Simple Shapes",
+                "Fit a box or an extruded profile to a part group before decomposing it. Prepare's Colliders step makes a box along its node's axes a BoxCollider.",
+                convexSimpleShapes);
+            convexGroupParts = UiFields.Check("Group Nearby Parts",
+                "Decompose groups of nearby, similarly oriented pieces on their own, sharing Max Hulls between them. Off: the whole mesh in one decomposition.",
+                convexGroupParts);
+            bool available = ElementPreparationAvailable();
+            if (!available) convexPrepareElements = false;
+            using (new EditorGUI.DisabledScope(!available))
+                convexPrepareElements = UiFields.Check("Prepare Elements",
+                    available
+                        ? "Fit boxes to dense elements and remesh the others before decomposing. Open surfaces may be closed."
+                        : "Turn on the Remesh and Simplification modules in Project Settings to prepare elements.",
+                    convexPrepareElements);
+        }, "Convex colliders, also for dynamic and kinematic objects.");
+
+        void DrawConvexTuning()
+        {
+            if (!UiSection.Tuning("Collision.Tuning", TuningIsDefault, ResetTuning)) return;
+            UiSection.Draw(null, () =>
+            {
+                if (convexSimpleShapes)
+                {
+                    convexShapeFit = UiFields.Slider("Shape Fit (%)", "How far a box or a profile may stand from its group, relative to the group's oriented bounds diagonal. Larger: more groups take a simple shape.", convexShapeFit * 100, .01f, 10) / 100;
+                    convexProjectionThickness = UiFields.Slider("Profile Thickness (%)", "Thickest group, relative to its smaller extent in the plane, that is extruded as a profile.", convexProjectionThickness * 100, 1, 100) / 100;
+                }
+                if (convexGroupParts)
+                {
+                    convexPartGap = UiFields.Slider("Part Gap (%)", "Join disconnected pieces nearer than this percentage of the bounds diagonal. 0 keeps every piece apart.", convexPartGap * 100f, 0f, 10f) / 100f;
+                    convexPartAngle = UiFields.Slider("Part Angle", "Largest angle between the principal planes of pieces that join. Larger: structures join across corners.", convexPartAngle, 0f, 90f);
+                }
+                if (convexPrepareElements)
+                {
+                    convexBoxFill = UiFields.Slider("Box Fill (%)", "Least share of its oriented box an element fills to be replaced by that box. Open or invalid volumes never take a box.", convexBoxFill * 100, 50, 100) / 100;
+                    convexElementFit = UiFields.Slider("Element Fit (%)", "How far a prepared element may stand from the source, relative to its bounds diagonal.", convexElementFit * 100, .01f, 10) / 100;
+                    convexElementResolution = UiFields.IntSlider("Element Voxels", "Voxels across an element when it is remeshed. More: finer, slower.", convexElementResolution, 16, 256);
+                    convexElementTriangles = UiFields.IntSlider("Element Tris", "Triangles an element is decimated to before decomposition; not the hull's budget.", convexElementTriangles, 12, 4096);
+                }
+                convexVolumeError = UiFields.Slider("Volume Error (%)", "Allowed difference between a hull and the voxels it covers, relative to their volume. Larger: splitting stops earlier and more detail is closed.", convexVolumeError, .1f, 100f);
+                convexResolution = Mathf.Clamp(UiFields.Int("Resolution", "Voxels of the whole decomposition (10,000-1,000,000). More: more precise, slower.", convexResolution), 10000, 1000000);
+                convexMaxVertsPerHull = UiFields.IntSlider("Max Verts/Hull", "Unity allows a convex collider 255 triangles; 128 vertices keep a closed hull within it (2V - 4).", convexMaxVertsPerHull, 8, CollisionMeshBuilder.MaxConvexVertices);
+                convexFillMode = UiFields.Popup("Fill Mode", "Inside and outside. Flood Fill: closed meshes. Surface Only: hollow, for thin shells. Raycast Fill: meshes with holes.", convexFillMode, FillModeNames);
+                convexMaxRecursionDepth = UiFields.IntSlider("Max Recursion", "Depth of recursive splitting, at most 10 to bound memory and time. Deeper: finer, slower.", convexMaxRecursionDepth, 1, CollisionMeshBuilder.MaxConvexRecursionDepth);
+                convexMinEdgeLength = UiFields.IntSlider("Min Edge Length", "Stop splitting a patch whose voxel edge is shorter. Smaller: more detail.", convexMinEdgeLength, 1, 8);
+                convexShrinkWrap = UiFields.Check("Shrink Wrap", "Move the hulls' voxel corners back onto the model's surface for a tighter fit.", convexShrinkWrap);
+                convexFindBestPlane = UiFields.Check("Find Best Plane", "Search for the best split plane instead of the axis-aligned ones. Slower, sometimes better.", convexFindBestPlane);
+            });
+        }
+
+        static readonly string[] FillModeNames = { "Flood Fill", "Surface Only", "Raycast Fill" };
+
+        static readonly CollisionMeshBuilder.ConvexDecompSettings TuningDefaults = CollisionMeshBuilder.ConvexDecompSettings.Structural;
+
+        bool TuningIsDefault =>
+            Same(convexShapeFit, TuningDefaults.shapeFitError) && Same(convexProjectionThickness, TuningDefaults.projectionThicknessRatio) &&
+            Same(convexPartGap, TuningDefaults.partMergeDistance) && Same(convexPartAngle, TuningDefaults.partMergeAngle) &&
+            Same(convexBoxFill, TuningDefaults.boxFillThreshold) && Same(convexElementFit, TuningDefaults.elementFitError) &&
+            convexElementResolution == TuningDefaults.elementRemeshResolution && convexElementTriangles == TuningDefaults.elementTargetTriangles &&
+            Same(convexVolumeError, TuningDefaults.minVolumePerHull) && convexResolution == TuningDefaults.resolution &&
+            convexMaxVertsPerHull == TuningDefaults.maxVertsPerHull && convexFillMode == TuningDefaults.fillMode &&
+            convexMaxRecursionDepth == TuningDefaults.maxRecursionDepth && convexMinEdgeLength == TuningDefaults.minEdgeLength &&
+            convexShrinkWrap == TuningDefaults.shrinkWrap && convexFindBestPlane == TuningDefaults.findBestPlane;
+
+        static bool Same(float a, float b) => Mathf.Approximately(a, b);
+
+        void ResetTuning()
+        {
+            var d = TuningDefaults;
+            convexShapeFit = d.shapeFitError; convexProjectionThickness = d.projectionThicknessRatio;
+            convexPartGap = d.partMergeDistance; convexPartAngle = d.partMergeAngle;
+            convexBoxFill = d.boxFillThreshold; convexElementFit = d.elementFitError;
+            convexElementResolution = d.elementRemeshResolution; convexElementTriangles = d.elementTargetTriangles;
+            convexVolumeError = d.minVolumePerHull; convexResolution = d.resolution;
+            convexMaxVertsPerHull = d.maxVertsPerHull; convexFillMode = d.fillMode;
+            convexMaxRecursionDepth = d.maxRecursionDepth; convexMinEdgeLength = d.minEdgeLength;
+            convexShrinkWrap = d.shrinkWrap; convexFindBestPlane = d.findBestPlane;
+        }
+
+        void DrawResult() => UiSection.Draw("Result", () =>
+        {
+            foreach (var node in lastReport) DrawReportNode(node);
+            if (lastResults.Any(r => r.elementReports != null && r.elementReports.Count > 0 || r.shapeReports != null)
+                && UiSection.Fold("Collision.Details", "Shape analysis", false, "boxes, profiles, hulls per group"))
+                DrawDetails();
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button("Copy Report", "Copy the result of every source node as text."))
+                    EditorGUIUtility.systemCopyBuffer = CollisionReport.Text(lastReport);
+                if (UiActions.Button("Clear Result", "Drop the generated meshes. The scene and the FBX are not touched.", UiRole.Danger))
                 {
                     DestroyGeneratedMeshes();
                     SceneView.RepaintAll();
-                    requestRepaint?.Invoke();
+                    Repaint();
                 }
-                GUI.backgroundColor = bgcClear;
-
-                EditorGUILayout.Space(8);
-                EditorGUILayout.LabelField("Scene", EditorStyles.boldLabel);
-
-                if (GUILayout.Button("Remove from Scene", GUILayout.Height(24)))
-                    RemoveFromScene();
-
-                EditorGUILayout.LabelField("Save into the FBX with the shared footer below: Overwrite FBX or Export New FBX.", EditorStyles.wordWrappedMiniLabel);
             }
+            UiStatus.Note("Save into the FBX with the footer below: Overwrite FBX or Export New FBX.");
+        });
 
-            // Existing collision objects info
-            if (ctx.LodGroup != null)
+        static UiState ReportState(CollisionReport.Node node)
+        {
+            if (CollisionReport.Failed(node)) return UiState.Error;
+            return CollisionReport.HasWarning(node) ? UiState.Warning : UiState.Ok;
+        }
+
+        static void DrawReportNode(CollisionReport.Node node)
+        {
+            UiStatus.Line(ReportState(node), CollisionReport.Headline(node), node.mesh);
+            foreach (var line in CollisionReport.Remarks(node)) UiStatus.Note(line);
+        }
+
+        void DrawDetails()
+        {
+            foreach (var r in lastResults)
             {
-                var existing = FindExistingCollisionObjects(ctx.LodGroup.transform);
-                if (existing.Count > 0)
-                {
-                    EditorGUILayout.Space(8);
-                    EditorGUILayout.LabelField("Existing Collision Objects", EditorStyles.boldLabel);
-                            foreach (var go in existing)
+                GUILayout.Label(r.hierarchyPath ?? r.meshName, EditorStyles.miniBoldLabel);
+                if (r.shapeReports != null)
+                    foreach (var shape in r.shapeReports)
                     {
-                        var mc = go.GetComponent<MeshCollider>();
-                        string info = mc != null && mc.sharedMesh != null
-                            ? $"{mc.sharedMesh.triangles.Length / 3} tris, convex={mc.convex}"
-                            : go.GetComponent<BoxCollider>() != null ? "BoxCollider" : "container";
-                        EditorGUILayout.LabelField($"  {go.name} ({info})", EditorStyles.miniLabel);
+                        string fit = shape.sampledError >= 0 ? $"{shape.sampledError:P1}" : "n/a";
+                        GUILayout.Label(new GUIContent($"  G{shape.groupIndex}: {shape.kind}, fit {fit}", shape.detail), EditorStyles.miniLabel);
                     }
-                }
-            }
-        }
-
-        static readonly string[] fillModeNames = { "Flood Fill", "Surface Only", "Raycast Fill" };
-
-        void DrawSimplifiedSettings()
-        {
-            EditorGUILayout.HelpBox("For static objects, terrain, walls. Creates a single non-convex MeshCollider.", MessageType.None);
-            simplifyMaxError = EditorGUILayout.Slider(
-                new GUIContent("Max Error (%)", "How far the collider may stand from the model, as a percentage of the model's bounds diagonal (0.5% is about 1 cm on a 2 m block). Faces are removed only while they stay within it."),
-                simplifyMaxError * 100f, 0.05f, 5f) / 100f;
-            simplifyFeatureAngle = EditorGUILayout.Slider(
-                new GUIContent("Shape Edge Angle", "Degrees. Where neighbouring faces turn by more, the edge is a shape edge (outline, kink, cut-out contour) and stays in the collider; open edges always stay."),
-                simplifyFeatureAngle, 5f, 90f);
-        }
-
-        void DrawConvexSettings()
-        {
-            EditorGUILayout.HelpBox("Convex hulls (_COL_Hull{N}): each becomes a convex collider, so they also fit dynamic and kinematic objects. Preserves source hierarchy boundaries; fits boxes, projected profiles or 3D convex meshes.", MessageType.None);
-            EditorGUILayout.BeginHorizontal();
-            if (GUILayout.Button(new GUIContent("Detailed", "Restore the original whole-mesh decomposition settings.")))
-                ApplyConvexPreset(CollisionMeshBuilder.ConvexDecompSettings.Default);
-            if (GUILayout.Button(new GUIContent("Coarse Parts", "Group nearby similarly oriented pieces, close small gaps, and preserve independent structures. Start with 8 hulls and 16 vertices per hull.")))
-                ApplyConvexPreset(CollisionMeshBuilder.ConvexDecompSettings.CoarseParts);
-            EditorGUILayout.EndHorizontal();
-            if (GUILayout.Button(new GUIContent("Structural: Boxes + Profiles", "Analyze hierarchy nodes and geometry groups. Keep fitted boxes as final colliders; extrude thin convex profiles and split only where projected gaps are too large. Use 3D decomposition for other shapes.")))
-                ApplyConvexPreset(CollisionMeshBuilder.ConvexDecompSettings.Structural);
-            convexSimpleShapes = EditorGUILayout.Toggle(new GUIContent("Prefer Simple Shapes", "Fit final shapes before remeshing. The preview and FBX hold each shape as a mesh hull; Prepare's Colliders step makes a hull a convex MeshCollider, and a BoxCollider when it is a box along its node's axes at the model root's placement."), convexSimpleShapes);
-            if (convexSimpleShapes)
-            {
-                convexShapeFit = EditorGUILayout.Slider(new GUIContent("Shape Fit (%)", "Sampled surface and projected-gap tolerance, relative to each group's oriented bounds diagonal."), convexShapeFit * 100, .01f, 10) / 100;
-                convexProjectionThickness = EditorGUILayout.Slider(new GUIContent("Projection Thickness (%)", "Maximum thickness divided by the smaller in-plane extent for profile extrusion."), convexProjectionThickness * 100, 1, 100) / 100;
-            }
-            convexGroupParts = EditorGUILayout.Toggle(
-                new GUIContent("Group Nearby Parts", "Decompose groups independently. Principal planes keep differently oriented structures separate; the hull budget is shared between all groups."), convexGroupParts);
-            if (convexGroupParts)
-            {
-                convexPartGap = EditorGUILayout.Slider(new GUIContent("Part Gap (%)", "Join nearby disconnected pieces within this percentage of the source bounds diagonal. 0 keeps each disconnected piece separate."), convexPartGap * 100f, 0f, 10f) / 100f;
-                convexPartAngle = EditorGUILayout.Slider(new GUIContent("Part Angle", "Maximum angle between the principal planes of neighboring pieces. Higher values can join structures across corners."), convexPartAngle, 0f, 90f);
-            }
-            bool preparationAvailable = ElementPreparationAvailable();
-            if (!preparationAvailable) convexPrepareElements = false;
-            using (new EditorGUI.DisabledScope(!preparationAvailable))
-                convexPrepareElements = EditorGUILayout.Toggle(new GUIContent("Prepare Elements", "Analyze oriented bounds and closed-volume fill. Fit boxes to dense parts; remesh and decimate other elements. Open surfaces may be closed; reject invalid topology or excessive sampled surface distance."), convexPrepareElements);
-            if (!preparationAvailable)
-                EditorGUILayout.HelpBox("Enable Remesh and Simplification modules in Project Settings to prepare elements.", MessageType.Info);
-            if (convexPrepareElements)
-            {
-                showElementSettings = EditorGUILayout.Foldout(showElementSettings, "Preparation Settings", true);
-                if (showElementSettings)
+                if (r.elementReports == null) continue;
+                foreach (var element in r.elementReports)
                 {
-                    convexBoxFill = EditorGUILayout.Slider(new GUIContent("Box Fill (%)", "Minimum occupied volume / oriented bbox volume for a box candidate. Open or invalid source volumes cannot use a box."), convexBoxFill * 100, 50, 100) / 100;
-                    convexElementFit = EditorGUILayout.Slider(new GUIContent("Element Fit (%)", "Maximum sampled distance in both directions, relative to each element's bounds diagonal. Independent of the final V-HACD volume error."), convexElementFit * 100, .01f, 10) / 100;
-                    convexElementResolution = EditorGUILayout.IntSlider("Element Voxels", convexElementResolution, 16, 256);
-                    convexElementTriangles = EditorGUILayout.IntSlider(new GUIContent("Element Tris", "Triangle target before convex decomposition, per element. Geometry-only decimation preserves topology; this is not the final convex budget."), convexElementTriangles, 12, 4096);
+                    string fill = element.boxFill >= 0 ? $"{element.boxFill:P0}" : "open/invalid";
+                    GUILayout.Label(new GUIContent(
+                        $"  G{element.groupIndex} E{element.elementIndex}: fill {fill}, {element.preparation}, {element.sourceTriangles} -> {element.preparedTriangles} tris",
+                        $"Principal size: {element.principalSize}. Sampled fit error: {element.sampledError:P2}. {element.detail}"), EditorStyles.miniLabel);
                 }
             }
-            convexMaxClosedGap = Mathf.Max(0, EditorGUILayout.FloatField(
-                new GUIContent("Keep Openings Wider Than", "In model units (metres for a model at scale). A doorway, a window or a cavity wider than this is not closed by a fitted box or profile, by an element's replacement or by a hull, whatever Shape Fit, Element Fit and Volume Error allow: their tolerances stop at half this width, and hulls that bridge a wider gap are split further. Narrower detail is still closed. 0 turns the limit off."),
-                convexMaxClosedGap));
-            convexVolumeError = EditorGUILayout.Slider(
-                new GUIContent("Volume Error (%)", "Allowed difference between hull and occupied voxel volume, relative to occupied volume. Higher values stop splitting earlier and close more detail; this is not a minimum hull size."), convexVolumeError, .1f, 100f);
-            convexMaxHulls = EditorGUILayout.IntSlider(
-                new GUIContent("Max Hulls", "Maximum shapes per source mesh, shared between its geometry groups. More shapes can retain more detail at higher cost."),
-                convexMaxHulls, 1, 64);
-            convexResolution = EditorGUILayout.IntField(
-                new GUIContent("Resolution", "Voxel grid resolution. Higher = more precise decomposition, slower computation. (10K\u20131M)"),
-                convexResolution);
-            convexResolution = Mathf.Clamp(convexResolution, 10000, 1000000);
-            convexMaxVertsPerHull = EditorGUILayout.IntSlider(
-                new GUIContent("Max Verts/Hull", "Unity limits convex colliders to 255 triangles. At most 128 vertices keeps a closed triangulated hull within that budget (2V - 4)."),
-                convexMaxVertsPerHull, 8, CollisionMeshBuilder.MaxConvexVertices);
+        }
 
-            EditorGUILayout.Space(4);
-            convexFillMode = EditorGUILayout.Popup(
-                new GUIContent("Fill Mode", "How to determine inside vs outside.\n\nFlood Fill: default, works for closed meshes.\nSurface Only: hollow result, for thin shells.\nRaycast Fill: better for meshes with holes."),
-                convexFillMode, fillModeNames);
-            convexMaxRecursionDepth = EditorGUILayout.IntSlider(
-                new GUIContent("Max Recursion", "Maximum depth of recursive splitting. Higher = finer decomposition, slower. Capped at 10 to bound memory and CPU use."),
-                convexMaxRecursionDepth, 1, CollisionMeshBuilder.MaxConvexRecursionDepth);
-            convexMinEdgeLength = EditorGUILayout.IntSlider(
-                new GUIContent("Min Edge Length", "Stop recursing when voxel patch edge is below this length. Lower = more detail. Default: 2."),
-                convexMinEdgeLength, 1, 8);
-            convexShrinkWrap = EditorGUILayout.Toggle(
-                new GUIContent("Shrink Wrap", "Snap voxel hull vertices back to the original mesh surface for tighter fit."),
-                convexShrinkWrap);
-            convexFindBestPlane = EditorGUILayout.Toggle(
-                new GUIContent("Find Best Plane", "Experimental: search for optimal split plane instead of axis-aligned. Slower but can produce better results."),
-                convexFindBestPlane);
+        void DrawExisting()
+        {
+            if (existingStale) ReadExisting();
+            if (existingObjects.Count == 0) return;
+            if (UiSection.Fold("Collision.Existing", "In the scene", false, $"{existingObjects.Count} collision objects"))
+                foreach (var (name, info) in existingObjects)
+                    GUILayout.Label($"  {name} ({info})", EditorStyles.miniLabel);
+            string blocked = EditorUtility.IsPersistent(ctx.LodGroup.gameObject) ? "The model is an asset, not a scene object" : null;
+            if (UiActions.Button("Remove from Scene", "Delete the collision objects under the model, with Undo.", UiRole.Danger, blocked))
+                Later(RemoveFromScene);
+        }
+
+        // Read once after the hierarchy changed (an event), not on every repaint.
+        void ReadExisting()
+        {
+            existingStale = false;
+            existingObjects.Clear();
+            if (ctx?.LodGroup == null) return;
+            foreach (var go in FindExistingCollisionObjects(ctx.LodGroup.transform))
+            {
+                existingObjects.Add((go.name, ExistingInfo(go)));
+            }
+        }
+
+        static string ExistingInfo(GameObject go)
+        {
+            var mc = go.GetComponent<MeshCollider>();
+            if (mc != null && mc.sharedMesh != null)
+                return $"{TriangleCount(mc.sharedMesh)} tris, convex={mc.convex}";
+            return go.GetComponent<BoxCollider>() != null ? "BoxCollider" : "container";
+        }
+
+        // Counted from the submesh index counts: no copy of the triangle array.
+        static long TriangleCount(Mesh mesh)
+        {
+            long indices = 0;
+            for (int s = 0; s < mesh.subMeshCount; s++) indices += mesh.GetIndexCount(s);
+            return indices / 3;
         }
 
         // ── Generate ──
@@ -364,126 +449,285 @@ namespace SashaRX.UnityMeshLab
             convexProjectionThickness = settings.projectionThicknessRatio;
         }
 
-        void ExecuteGenerate()
+        /// <summary>A source mesh of the source LOD as the job reads it.</summary>
+        sealed class Source
         {
-            DestroyGeneratedMeshes();
-            generatedMode = mode;
+            internal MeshEntry entry;
+            internal Mesh mesh;
+            internal string path, meshName;
+            internal Vector3[] positions;
+            internal int[] indices;
+            internal string error;
+            internal CollisionSimplifier.Result simplified;
+            internal CollisionReport.Node node;
+            // Convex: the hulls as one mesh, for the fit.
+            internal Vector3[] madePositions;
+            internal int[] madeIndices;
+        }
 
-            var sources = CollisionHierarchyAnalyzer.Analyze(ctx.LodGroup != null ? ctx.LodGroup.transform : null,
-                ctx.MeshEntries, ctx.SourceLodIndex);
+        void StartGenerate()
+        {
+            var job = GenerateJob();
+            if (job != null) Run(job);
+        }
 
+        /// <summary>
+        /// The generation as a job over the source LOD's meshes, or null with nothing to generate.
+        /// The meshes it makes become the result only when it is done; cancelled or failed, they
+        /// are destroyed and the last result stays.
+        /// </summary>
+        internal UiJob GenerateJob()
+        {
+            if (ctx?.LodGroup == null) return null;
+            var sources = new List<Source>();
+            foreach (var source in CollisionHierarchyAnalyzer.Analyze(ctx.LodGroup.transform, ctx.MeshEntries, ctx.SourceLodIndex))
+            {
+                var mesh = source.entry.originalMesh ?? source.entry.fbxMesh;
+                if (mesh == null) continue;
+                // Working geometry may carry _wc; persistence keeps the imported source's name.
+                string meshName = source.entry.fbxMesh != null ? source.entry.fbxMesh.name : mesh.name;
+                sources.Add(new Source { entry = source.entry, mesh = mesh, path = source.path, meshName = meshName,
+                    node = new CollisionReport.Node { path = source.path, mesh = meshName } });
+            }
             if (sources.Count == 0)
             {
                 UvtLog.Warn("No source meshes found for collision generation.");
-                return;
+                return null;
             }
 
-            foreach (var source in sources)
+            var made = new List<Mesh>();
+            var infos = new List<GeneratedCollisionInfo>();
+            var startedMode = mode;
+            var job = new UiJob("Generate collision");
+            if (startedMode == CollisionMode.Simplified)
             {
-                var entry = source.entry;
-                Mesh sourceMesh = entry.originalMesh ?? entry.fbxMesh;
-                if (sourceMesh == null) continue;
+                var settings = SimplifiedSettings();
+                job.InSlices("Reading meshes", () => ReadSources(sources))
+                   .OnWorker("Simplifying", worker => SimplifyAll(sources, settings, worker))
+                   .InSlices("Making meshes", () => MakeSimplified(sources, made, infos));
+            }
+            else
+            {
+                var settings = ConvexSettings();
+                job.InSlices("Reading meshes", () => ReadSources(sources))
+                   .InSlices("Decomposing", () => DecomposeAll(sources, settings, made, infos))
+                   .OnWorker("Measuring the fit", worker => MeasureHulls(sources, worker));
+            }
+            job.Then((outcome, error) => Finish(outcome, error, startedMode, made, infos, sources));
+            return job;
+        }
 
-                if (mode == CollisionMode.Simplified)
-                    GenerateSimplified(entry, sourceMesh);
+        static IEnumerator<float> ReadSources(List<Source> sources)
+        {
+            for (int i = 0; i < sources.Count; i++)
+            {
+                var source = sources[i];
+                Mesh readable = null;
+                bool isCopy = false;
+                try
+                {
+                    readable = MeshAccess.Readable(source.mesh, out isCopy);
+                    if (!CollisionMeshBuilder.ValidateSource(readable, out source.error)) continue;
+                    CollisionMeshBuilder.ExtractMeshData(readable, out source.positions, out source.indices);
+                }
+                finally { if (isCopy && readable != null) UnityEngine.Object.DestroyImmediate(readable); }
+                yield return (i + 1f) / sources.Count;
+            }
+        }
+
+        // Worker: plain arrays only. A source is one piece of work; cancel is looked at between them.
+        static void SimplifyAll(List<Source> sources, CollisionSimplifier.Settings settings, UiJobWorker worker)
+        {
+            for (int i = 0; i < sources.Count; i++)
+            {
+                worker.ThrowIfCancelled();
+                var source = sources[i];
+                worker.Report((float)i / sources.Count, source.meshName);
+                if (source.error != null || source.positions == null) continue;
+                var result = CollisionSimplifier.Simplify(source.positions, source.indices, settings);
+                source.simplified = result;
+                source.node.requestedError = settings.maxError * CollisionSimplifier.Diagonal(source.positions);
+                if (result.ok)
+                    source.node.fit = CollisionFit.Measure(source.positions, source.indices, result.positions, result.indices, worker.Token);
+            }
+            worker.Report(1f);
+        }
+
+        static IEnumerator<float> MakeSimplified(List<Source> sources, List<Mesh> made, List<GeneratedCollisionInfo> infos)
+        {
+            for (int i = 0; i < sources.Count; i++)
+            {
+                var source = sources[i];
+                var result = source.simplified;
+                string error = source.error ?? result.error;
+                var node = source.node;
+                node.sourceTriangles = result.sourceTriangles;
+                if (error != null || !result.ok)
+                {
+                    node.built = CollisionReport.Built.Failed;
+                    node.error = error ?? "No result";
+                    UvtLog.Warn($"Simplified collision failed for {source.mesh.name}: {node.error}");
+                }
                 else
-                    GenerateConvex(entry, sourceMesh, source.path);
+                {
+                    node.built = CollisionReport.Built.Simplified;
+                    node.resultTriangles = result.indices.Length / 3;
+                    made.Add(CollisionMeshBuilder.CreateMesh(source.mesh.name + "_collision", result.positions, result.indices));
+                    infos.Add(new GeneratedCollisionInfo
+                    {
+                        meshName = source.meshName,
+                        sourceTriCount = result.sourceTriangles,
+                        resultTriCount = result.indices.Length / 3,
+                        hullCount = 1,
+                        resultError = result.resultError,
+                        sourceTransform = source.entry.renderer != null ? source.entry.renderer.transform : null
+                    });
+                }
+                yield return (i + 1f) / sources.Count;
             }
-
-            if (lastResults.Count > 0)
-                UvtLog.Info($"Collision generation complete: {lastResults.Count} source mesh(es), {generatedMeshes.Count} collider mesh(es), {lastResults.Sum(r => r.resultTriCount):N0} triangles.");
-
-            requestRepaint?.Invoke();
-            SceneView.RepaintAll();
         }
 
-        void GenerateSimplified(MeshEntry entry, Mesh sourceMesh)
+        CollisionMeshBuilder.ConvexDecompSettings ConvexSettings() => new CollisionMeshBuilder.ConvexDecompSettings
         {
-            var result = CollisionMeshBuilder.BuildSimplified(sourceMesh, new CollisionSimplifier.Settings {
-                maxError = simplifyMaxError, featureAngle = simplifyFeatureAngle });
+            maxHulls          = convexMaxHulls,
+            resolution        = convexResolution,
+            maxVertsPerHull   = convexMaxVertsPerHull,
+            minVolumePerHull  = convexVolumeError,
+            maxRecursionDepth = convexMaxRecursionDepth,
+            shrinkWrap        = convexShrinkWrap,
+            fillMode          = convexFillMode,
+            minEdgeLength     = convexMinEdgeLength,
+            findBestPlane     = convexFindBestPlane,
+            groupNearbyParts  = convexGroupParts,
+            partMergeDistance = convexPartGap,
+            partMergeAngle    = convexPartAngle,
+            prepareElements   = convexPrepareElements && ElementPreparationAvailable(),
+            boxFillThreshold  = convexBoxFill,
+            elementFitError   = convexElementFit,
+            elementRemeshResolution = convexElementResolution,
+            elementTargetTriangles = convexElementTriangles,
+            preferSimpleShapes = convexSimpleShapes,
+            shapeFitError = convexShapeFit,
+            projectionThicknessRatio = convexProjectionThickness,
+            maxClosedGap = convexMaxClosedGap
+        };
 
-            if (!result.ok)
+        // One source mesh a step on the main thread: the decomposition makes Unity meshes.
+        static IEnumerator<float> DecomposeAll(List<Source> sources, CollisionMeshBuilder.ConvexDecompSettings settings,
+            List<Mesh> made, List<GeneratedCollisionInfo> infos)
+        {
+            for (int i = 0; i < sources.Count; i++)
             {
-                UvtLog.Warn($"Simplified collision failed for {sourceMesh.name}: {result.error}");
-                return;
+                var source = sources[i];
+                var result = source.error == null
+                    ? CollisionMeshBuilder.BuildConvexDecomposition(source.mesh, settings)
+                    : new CollisionMeshBuilder.ConvexDecompResult { error = source.error };
+                if (!result.ok)
+                {
+                    source.node.built = CollisionReport.Built.Failed;
+                    source.node.error = result.error;
+                    UvtLog.Warn($"Convex decomposition failed for {source.mesh.name}: {result.error}");
+                }
+                else
+                {
+                    made.AddRange(result.hulls);
+                    LogConvex(source, result);
+                    ReportHulls(source, result);
+                    infos.Add(new GeneratedCollisionInfo
+                    {
+                        meshName = source.meshName,
+                        sourceTriCount = result.sourceTriCount,
+                        resultTriCount = result.hulls.Sum(hull => hull.triangles.Length / 3),
+                        hullCount = result.hulls.Count,
+                        partGroupCount = result.partGroupCount,
+                        mergedPartGroups = result.mergedPartGroups,
+                        closedOpening = result.closedOpening,
+                        closedAtHullLimit = result.closedAtHullLimit,
+                        elementReports = result.elementReports,
+                        shapeReports = result.shapeReports,
+                        hierarchyPath = source.path,
+                        sourceTransform = source.entry.renderer != null ? source.entry.renderer.transform : null
+                    });
+                }
+                yield return (i + 1f) / sources.Count;
             }
-
-            generatedMeshes.Add(result.mesh);
-            lastResults.Add(new GeneratedCollisionInfo
-            {
-                // Working geometry may carry _wc; persistence must retain the
-                // imported source identity, including the selected LOD suffix.
-                meshName        = entry.fbxMesh != null ? entry.fbxMesh.name : sourceMesh.name,
-                sourceTriCount  = result.sourceTriCount,
-                resultTriCount  = result.resultTriCount,
-                hullCount       = 1,
-                resultError     = result.resultError,
-                sourceTransform = entry.renderer != null ? entry.renderer.transform : null
-            });
         }
 
-        void GenerateConvex(MeshEntry entry, Mesh sourceMesh, string hierarchyPath)
+        static void ReportHulls(Source source, CollisionMeshBuilder.ConvexDecompResult result)
         {
-            var settings = new CollisionMeshBuilder.ConvexDecompSettings
-            {
-                maxHulls          = convexMaxHulls,
-                resolution        = convexResolution,
-                maxVertsPerHull   = convexMaxVertsPerHull,
-                minVolumePerHull  = convexVolumeError,
-                maxRecursionDepth = convexMaxRecursionDepth,
-                shrinkWrap        = convexShrinkWrap,
-                fillMode          = convexFillMode,
-                minEdgeLength     = convexMinEdgeLength,
-                findBestPlane     = convexFindBestPlane,
-                groupNearbyParts  = convexGroupParts,
-                partMergeDistance = convexPartGap,
-                partMergeAngle    = convexPartAngle,
-                prepareElements   = convexPrepareElements && ElementPreparationAvailable(),
-                boxFillThreshold  = convexBoxFill,
-                elementFitError   = convexElementFit,
-                elementRemeshResolution = convexElementResolution,
-                elementTargetTriangles = convexElementTriangles,
-                preferSimpleShapes = convexSimpleShapes,
-                shapeFitError = convexShapeFit,
-                projectionThicknessRatio = convexProjectionThickness,
-                maxClosedGap = convexMaxClosedGap
-            };
-
-            var result = CollisionMeshBuilder.BuildConvexDecomposition(sourceMesh, settings);
-
-            if (!result.ok)
-            {
-                UvtLog.Warn($"Convex decomposition failed for {sourceMesh.name}: {result.error}");
-                return;
-            }
-
-            if (result.elementReports != null && result.elementReports.Count > 0)
-                UvtLog.Info($"Collision elements for {sourceMesh.name}: {ElementSummary(result.elementReports)}");
-            if (result.closedOpening > 0)
-                UvtLog.Warn($"Collision for {hierarchyPath ?? sourceMesh.name}: a hull closes an opening of {result.closedOpening:0.###} model units, wider than the largest closed gap; {CollisionOpeningGuard.ClosedCause(result.closedAtHullLimit)}.");
-            if (result.shapeReports != null) UvtLog.Info($"Collision shapes for {hierarchyPath ?? sourceMesh.name}: {ShapeSummary(result.shapeReports)}");
-            int totalTris = 0;
+            var node = source.node;
+            node.built = CollisionReport.Built.Hulls;
+            node.sourceTriangles = result.sourceTriCount;
+            node.hulls = result.hulls.Count;
+            node.partGroups = result.partGroupCount;
+            node.mergedGroups = result.mergedPartGroups;
+            node.closedOpening = result.closedOpening;
+            node.closedAtHullLimit = result.closedAtHullLimit;
+            if (result.shapeReports != null)
+                foreach (var shape in result.shapeReports)
+                {
+                    if (shape.kind == CollisionMeshBuilder.ShapeKind.Box) node.boxes++;
+                    else if (shape.kind == CollisionMeshBuilder.ShapeKind.Projected) node.profiles++;
+                }
+            var positions = new List<Vector3>();
+            var indices = new List<int>();
             foreach (var hull in result.hulls)
             {
-                generatedMeshes.Add(hull);
-                totalTris += hull.triangles.Length / 3;
+                int offset = positions.Count;
+                positions.AddRange(hull.vertices);
+                foreach (int index in hull.triangles) indices.Add(index + offset);
             }
+            node.resultTriangles = indices.Count / 3;
+            source.madePositions = positions.ToArray();
+            source.madeIndices = indices.ToArray();
+        }
 
-            lastResults.Add(new GeneratedCollisionInfo
+        // Worker: the hulls against the model they were made from.
+        static void MeasureHulls(List<Source> sources, UiJobWorker worker)
+        {
+            for (int i = 0; i < sources.Count; i++)
             {
-                meshName        = entry.fbxMesh != null ? entry.fbxMesh.name : sourceMesh.name,
-                sourceTriCount  = result.sourceTriCount,
-                resultTriCount  = totalTris,
-                hullCount       = result.hulls.Count,
-                partGroupCount  = result.partGroupCount,
-                mergedPartGroups = result.mergedPartGroups,
-                closedOpening   = result.closedOpening,
-                closedAtHullLimit = result.closedAtHullLimit,
-                elementReports  = result.elementReports,
-                shapeReports    = result.shapeReports,
-                hierarchyPath   = hierarchyPath,
-                sourceTransform = entry.renderer != null ? entry.renderer.transform : null
-            });
+                worker.ThrowIfCancelled();
+                var source = sources[i];
+                worker.Report((float)i / sources.Count, source.meshName);
+                if (source.madeIndices == null || source.positions == null) continue;
+                source.node.fit = CollisionFit.Measure(source.positions, source.indices, source.madePositions, source.madeIndices, worker.Token);
+            }
+            worker.Report(1f);
+        }
+
+        static void LogConvex(Source source, CollisionMeshBuilder.ConvexDecompResult result)
+        {
+            string name = source.path ?? source.mesh.name;
+            if (result.elementReports != null && result.elementReports.Count > 0)
+                UvtLog.Info($"Collision elements for {source.mesh.name}: {ElementSummary(result.elementReports)}");
+            if (result.closedOpening > 0)
+                UvtLog.Warn($"Collision for {name}: a hull closes an opening of {result.closedOpening:0.###} model units, wider than the largest closed gap; {CollisionOpeningGuard.ClosedCause(result.closedAtHullLimit)}.");
+            if (result.shapeReports != null) UvtLog.Info($"Collision shapes for {name}: {ShapeSummary(result.shapeReports)}");
+        }
+
+        // The job is over: done, its meshes replace the last result; else they go and the last result stays.
+        void Finish(UiJobOutcome outcome, Exception error, CollisionMode startedMode, List<Mesh> made, List<GeneratedCollisionInfo> infos,
+            List<Source> sources)
+        {
+            if (outcome != UiJobOutcome.Done)
+            {
+                foreach (var mesh in made) UnityEngine.Object.DestroyImmediate(mesh);
+                made.Clear();
+                if (outcome == UiJobOutcome.Failed) UvtLog.Error("Collision generation failed: " + error);
+                else UvtLog.Info("Collision generation cancelled; the last result is kept.");
+                Repaint();
+                return;
+            }
+            DestroyGeneratedMeshes();
+            generatedMode = startedMode;
+            generatedMeshes.AddRange(made);
+            lastResults.AddRange(infos);
+            foreach (var source in sources) lastReport.Add(source.node);
+            if (lastResults.Count > 0)
+                UvtLog.Info($"Collision generation complete: {lastResults.Count} source mesh(es), {generatedMeshes.Count} collider mesh(es), {lastResults.Sum(r => r.resultTriCount):N0} triangles.");
+            Repaint();
+            SceneView.RepaintAll();
         }
 
         static bool ElementPreparationAvailable()
@@ -513,7 +757,7 @@ namespace SashaRX.UnityMeshLab
 
         // ── Sidecar persistence ──
 
-        public bool CanExportFbx => ctx?.LodGroup != null && !UvProgress.IsActive && generatedMeshes.Count > 0
+        public bool CanExportFbx => ctx?.LodGroup != null && !Busy && !UvProgress.IsActive && generatedMeshes.Count > 0
             && lastResults.Count > 0 && generatedMeshes.All(mesh => mesh != null)
             && lastResults.Sum(result => result.hullCount) == generatedMeshes.Count;
         public void ExportFbx(bool overwriteSource)
@@ -836,6 +1080,7 @@ namespace SashaRX.UnityMeshLab
             }
             finally { Undo.CollapseUndoOperations(undoGroup); }
 
+            existingStale = true;
             UvtLog.Info($"Removed {existing.Count} collision object(s).");
         }
 
@@ -905,7 +1150,7 @@ namespace SashaRX.UnityMeshLab
                     view.DrawWire(generatedMeshes[i], PreviewMatrix(result), UvCanvasView.pal[i % UvCanvasView.pal.Length]);
         }
 
-        public void OnSceneGUI(SceneView sv)
+        public override void OnSceneGUI(SceneView sv)
         {
             if (ctx?.LodGroup == null || generatedMeshes.Count == 0 || Event.current.type != EventType.Repaint) return;
             EnsurePreviewMeshes();
@@ -916,20 +1161,12 @@ namespace SashaRX.UnityMeshLab
                         Handles.DrawLines(previewVertices[i], previewEdges[i]);
         }
 
-        // ── Unused interface methods ──
+        // ── Toolbar ──
 
-        public void OnDrawToolbarExtra()
+        public override void OnDrawToolbarExtra()
         {
             previewSource = GUILayout.Toggle(previewSource, new GUIContent("Source + collision wire",
                 "Show the source surface with collision edges, or the generated collision surface and edges."), EditorStyles.toolbarButton);
         }
-        public void OnDrawStatusBar() { }
-        public void OnDrawCanvasOverlay(UvCanvasView canvas, float cx, float cy, float sz) { }
-
-        public IEnumerable<UvCanvasView.FillModeEntry> GetFillModes()
-        {
-            yield break;
-        }
-
     }
 }
