@@ -48,9 +48,9 @@ namespace SashaRX.UnityMeshLab.Tests
             var batch = System.Activator.CreateInstance(batchType, true);
             var tool = new VertexColorBakingTool();
             var flags = BindingFlags.Instance | BindingFlags.NonPublic;
-            int count = (int)type.GetMethod("CollectLiveCollisionOccluders", flags).Invoke(tool, new object[] {
-                batch, root, new Bounds(root.transform.position, Vector3.one * 100), new List<Bounds>(), new List<Vector3>(), 100f
-            });
+            var reach = type.GetNestedType("OccluderReach", BindingFlags.NonPublic).GetMethod("Around", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { new Bounds(root.transform.position, Vector3.one * 100), 100f });
+            int count = (int)type.GetMethod("CollectLiveCollisionOccluders", flags).Invoke(tool, new object[] { batch, root, reach });
             Assert.AreEqual(mixed ? 2 : 1, count);
             var proxies = (List<Mesh>)batchType.GetField("temporaryMeshesToDestroy").GetValue(batch);
             Assert.AreEqual(1, proxies.Count, "only the box needs owned temporary geometry");
