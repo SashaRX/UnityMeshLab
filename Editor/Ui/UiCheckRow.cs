@@ -1,0 +1,142 @@
+// UiCheckRow.cs — a check of a tab that checks and fixes (Cleanup, Prefab Builder): one look
+// for a check everywhere. A row holds the state's icon, the check's name, what its last run
+// found ("not checked", "OK", "3 meshes", "(out of date)" after a fix that may have changed
+// it), Show where the problems have a place on the model, and one button: Check, which reads
+// and changes nothing, turning into Fix once the check found something a fix can mend. What
+// a row found in detail stands under it as lines (UiStatus.Line); a group of rows is a fold
+// whose closed header counts them (Summary).
+//
+//   var row = new UiCheck { Name = "Colliders", Tooltip = "...", Run = UiCheckRun.Checked, Found = 2, Level = UiState.Error,
+//                           Status = "2 objects", Fixable = true, FixTooltip = "..." };
+//   switch (UiCheckRow.Draw(row, UiJob.BusyReason)) { case UiCheckPress.Check: ...; case UiCheckPress.Fix: ...; }
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    /// <summary>Whether a check has run on what is shown.</summary>
+    internal enum UiCheckRun
+    {
+        NotChecked,
+        Checked,
+        /// <summary>Checked before a change that may have changed what it found.</summary>
+        Stale,
+    }
+
+    /// <summary>What a press on a check row asks for.</summary>
+    internal enum UiCheckPress { None, Check, Fix, Show, Hide }
+
+    /// <summary>A check as its row shows it.</summary>
+    internal struct UiCheck
+    {
+        public string Name;
+        /// <summary>What the check looks for.</summary>
+        public string Tooltip;
+        public UiCheckRun Run;
+        /// <summary>How many problems the last run found; 0 is OK.</summary>
+        public int Found;
+        /// <summary>The state of a row with problems: <see cref="UiState.Error"/> or <see cref="UiState.Warning"/>.</summary>
+        public UiState Level;
+        /// <summary>What the run found, in words ("3 meshes, 120 faces"); null for "OK" or the count.</summary>
+        public string Status;
+        /// <summary>The status's tooltip; null for the check's.</summary>
+        public string StatusTooltip;
+        /// <summary>The problems have a place on the model that Show draws.</summary>
+        public bool Shows;
+        /// <summary>Show is on.</summary>
+        public bool Shown;
+        /// <summary>A fix exists for what the run found: the button is Fix.</summary>
+        public bool Fixable;
+        public string FixTooltip;
+    }
+
+    internal static class UiCheckRow
+    {
+        internal const string NotCheckedWords = "not checked";
+        internal const string OkWords = "OK";
+        internal const string StaleWords = " (out of date)";
+        const string CheckTooltip = "Check this row only: reads and changes nothing.";
+        const string StaleTooltip = "A change made after this check may have changed what it found. The row's button checks it again first.";
+        const string ShowTooltip = "Highlight these problems in the 3D and UV previews.";
+
+        static GUIStyle statusStyle;
+
+        /// <summary>The row's icon: not checked, out of date, its level with problems, OK without.</summary>
+        internal static UiState State(UiCheck check) => check.Run switch
+        {
+            UiCheckRun.NotChecked => UiState.NotRun,
+            UiCheckRun.Stale => UiState.Stale,
+            _ => check.Found > 0 ? check.Level : UiState.Ok,
+        };
+
+        /// <summary>The row's status words.</summary>
+        internal static string StatusText(UiCheck check)
+        {
+            if (check.Run == UiCheckRun.NotChecked) return NotCheckedWords;
+            string text = check.Found == 0 ? OkWords : check.Status ?? check.Found.ToString("N0");
+            return check.Run == UiCheckRun.Stale ? text + StaleWords : text;
+        }
+
+        /// <summary>
+        /// The row. Its button is Fix while the check's last run found something <see cref="UiCheck.Fixable"/>, else
+        /// Check; <paramref name="blockedBy"/> turns it off with the reason. The press comes back for the caller to act
+        /// on after the event.
+        /// </summary>
+        internal static UiCheckPress Draw(UiCheck check, string blockedBy = null)
+        {
+            statusStyle ??= new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip };
+            var state = State(check);
+            string statusTip = check.Run == UiCheckRun.Stale ? StaleTooltip : check.StatusTooltip ?? check.Tooltip;
+            var press = UiCheckPress.None;
+
+            EditorGUILayout.BeginHorizontal();
+            UiStatus.Icon(state, statusTip);
+            EditorGUILayout.LabelField(new GUIContent(check.Name, check.Tooltip), GUILayout.Width(UiTheme.CheckNameWidth));
+            GUILayout.Label(new GUIContent(StatusText(check), statusTip), statusStyle, GUILayout.ExpandWidth(true));
+
+            bool drawable = check.Shows && check.Run != UiCheckRun.NotChecked && check.Found > 0;
+            using (new EditorGUI.DisabledScope(!drawable))
+            {
+                bool show = drawable && check.Shown;
+                if (UiActions.Chip(ref show, "Show", ShowTooltip))
+                    press = show ? UiCheckPress.Show : UiCheckPress.Hide;
+            }
+
+            bool fix = check.Fixable && check.Found > 0 && check.Run != UiCheckRun.NotChecked;
+            if (UiActions.Row(fix ? "Fix" : "Check", fix ? check.FixTooltip : CheckTooltip,
+                    UiTheme.RowButtonWidth, fix ? UiRole.Apply : UiRole.Check, blockedBy))
+                press = fix ? UiCheckPress.Fix : UiCheckPress.Check;
+            EditorGUILayout.EndHorizontal();
+            return press;
+        }
+
+        /// <summary>
+        /// A group's summary for its closed header: "not checked" before any row ran, else the rows with
+        /// problems by level ("1 error, 2 observations") or "OK".
+        /// </summary>
+        internal static string Summary(params UiCheck[] checks)
+        {
+            int errors = 0, observations = 0;
+            bool any = false;
+            foreach (var check in checks)
+            {
+                if (check.Run == UiCheckRun.NotChecked) continue;
+                any = true;
+                if (check.Found == 0) continue;
+                if (check.Level == UiState.Error) errors++;
+                else observations++;
+            }
+            return any ? Counted(errors, observations) : NotCheckedWords;
+        }
+
+        /// <summary>"2 errors, 1 observation", "OK" when there is neither.</summary>
+        internal static string Counted(int errors, int observations)
+        {
+            if (errors == 0 && observations == 0) return OkWords;
+            string e = errors == 1 ? "1 error" : errors + " errors";
+            string o = observations == 1 ? "1 observation" : observations + " observations";
+            if (errors == 0) return o;
+            return observations == 0 ? e : e + ", " + o;
+        }
+    }
+}
