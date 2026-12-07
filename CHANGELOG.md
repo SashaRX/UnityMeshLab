@@ -405,7 +405,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - FBX saves resolve authored materials through every active preview layer on a renderer. Checker, shell and lightmap previews from different Mesh Lab windows can now stack without a lower preview material being written to the file as if the user had assigned it.
 
 ### Removed
-- The **UV1 Hierarchy** tab. The UV2 Transfer pipeline now handles models without a LODGroup, which was that tab's reason to exist; its pack also waited on the native pack on the main thread.
+- The **UV1 Hierarchy** tab, and with it the public type `SashaRX.UnityMeshLab.UvPackHierarchyTool`, without a deprecation period: a tab class is not an API (the hub finds tabs by `[MeshLabTool]`, and a setting that still names `uv1_hierarchy` is ignored). The UV2 Transfer pipeline now handles models without a LODGroup (**New UV2 without LODGroup** in Setup), which was that tab's reason to exist; its pack also waited on the native pack on the main thread.
 
 ## [1.2.0] - 2026-10-14
 
