@@ -311,7 +311,11 @@ namespace SashaRX.UnityMeshLab
             }
             var bindings = FbxExport.CaptureSceneMeshReferences(target.fbxPath, Array.Empty<MeshEntry>());
             FbxWriteOutcome outcome;
-            try { outcome = FbxChannelWrite.WriteOutcome(target.fbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, null, null, plan); }
+            try
+            {
+                outcome = FbxChannelWrite.WriteOutcome(target.fbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, null, null, plan);
+                committed = outcome == FbxWriteOutcome.Written || outcome == FbxWriteOutcome.WrittenUnconfigured;
+            }
             catch (FbxStructureRefusalException ex)
             {
                 UvtLog.Error($"[Pivot] '{target.fbxPath}' was not written: {ex.Message}");
@@ -324,15 +328,25 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Error($"[Pivot] {ex.Message} '{target.fbxPath}' holds the moved pivot; the objects that show it are kept in place, and the file needs a reimport once the cause is fixed.");
                 UvtLog.Verbose(ex.ToString());
                 outcome = FbxWriteOutcome.WrittenUnconfigured;
+                committed = true;
             }
-            finally { bindings?.Relink(target.fbxPath); }
+            finally
+            {
+                // A relink that fails after the file was replaced must not stop the instances being kept in place.
+                try { bindings?.Relink(target.fbxPath); }
+                catch (Exception ex) when (committed)
+                {
+                    UvtLog.Error($"[Pivot] '{target.fbxPath}' was written, but relinking the objects that show its meshes failed: {ex.Message}");
+                    UvtLog.Verbose(ex.ToString());
+                    outcome = FbxWriteOutcome.WrittenUnconfigured;
+                }
+            }
             if (outcome == FbxWriteOutcome.NotWritten) return $"'{file}' was not written (see the Console)";
             if (outcome == FbxWriteOutcome.Unchanged)
             {
                 state = UiState.NotRun;
                 return $"'{file}' did not change";
             }
-            committed = true;
             int scene, prefabs, added;
             List<string> unsaved;
             try { (scene, prefabs, added, unsaved) = consumers.Apply(); }

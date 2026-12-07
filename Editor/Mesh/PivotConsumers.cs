@@ -175,6 +175,11 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (meshes != null && filter.sharedMesh != null && meshes.Contains(filter.sharedMesh))
                         return $"'{instanceRoot.name}/{filter.name}' was added to the instance and shows the model's mesh '{filter.sharedMesh.name}', which moves with the file: remove it or use a copy of the mesh first";
+                    // On an object of its own it is kept in place with that object; on a node of the model it
+                    // moves with the root while its points do not.
+                    var host = PrefabUtility.GetCorrespondingObjectFromOriginalSource(filter.transform);
+                    if (filter.sharedMesh != null && host != null && host.IsChildOf(modelRoot))
+                        return $"'{instanceRoot.name}/{filter.name}' shows '{filter.sharedMesh.name}', added on a node of the model: it would part from the model; move it to a child object of its own or remove it first";
                     continue;
                 }
                 if (filter.sharedMesh != source.sharedMesh)
