@@ -21,6 +21,13 @@ namespace SashaRX.UnityMeshLab
             copy.forwardUvReference = null;
             return copy;
         }
+
+        /// <summary>
+        /// A copy of the entry as it is now, for a job that reads it over several frames: a change the tab
+        /// makes to the entry meanwhile (its Include box) does not reach the copy. The meshes are shared.
+        /// </summary>
+        internal MeshEntry Snapshot() => (MeshEntry)MemberwiseClone();
+
         public int lodIndex;
         public Renderer renderer;
 

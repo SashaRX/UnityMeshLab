@@ -709,8 +709,11 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn("[Vertex Colors] No variants defined.");
                 return;
             }
+            // Copies: the job reads them over several frames, and an Include box changed meanwhile must not
+            // change the variants still to come.
             var entries = ActiveEntries()
                 .Where(e => e.include && e.renderer != null)
+                .Select(e => e.Snapshot())
                 .ToList();
             if (entries.Count == 0)
             {
