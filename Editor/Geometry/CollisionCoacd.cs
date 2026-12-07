@@ -32,23 +32,17 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Positions welded where they are bit for bit equal (a model's vertices split at UV
-        /// seams and hard edges), faces without three distinct corners left out.
+        /// seams and hard edges), degenerate and repeated faces left out (<see cref="CollisionFaceFilter"/>):
+        /// a face exported twice would otherwise read as an edge used three times, not closed.
         /// </summary>
         internal static void Weld(Vector3[] positions, int[] indices, out Vector3[] welded, out int[] faces)
         {
             var slots = MeshGeometry.WeldPositions(positions, out int count);
             welded = new Vector3[count];
             for (int v = 0; v < positions.Length; v++) welded[slots[v]] = positions[v];
-            var kept = new List<int>(indices.Length);
-            for (int t = 0; t + 2 < indices.Length; t += 3)
-            {
-                int a = slots[indices[t]], b = slots[indices[t + 1]], c = slots[indices[t + 2]];
-                if (a == b || b == c || a == c) continue;
-                kept.Add(a);
-                kept.Add(b);
-                kept.Add(c);
-            }
-            faces = kept.ToArray();
+            var mapped = new int[indices.Length - indices.Length % 3];
+            for (int i = 0; i < mapped.Length; i++) mapped[i] = slots[indices[i]];
+            faces = CollisionFaceFilter.Filter(welded, mapped);
         }
 
         /// <summary>CoACD's rule for its input: every directed edge once, its reverse present.</summary>

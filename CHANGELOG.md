@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Changed
+- Collision: a collision mesh's degenerate faces and repeated faces (a face stored twice in the same winding, as an export or merged LOD pieces leave it) go before it is simplified or decomposed, through meshoptimizer's `filterIndexBuffer` (native `meshoptFilterFaces`; an older plugin gets the same rule in C#). A face and its reverse both stay. A closed prop whose faces were stored twice now goes to CoACD instead of being read as not closed.
 - Native plugin: the constrained meshoptimizer call (`meshoptSimplifyConstrained`) also takes meshoptimizer 1.3's `Regularize` and `RegularizeLight` options, by their names in the pinned header; any other option is still refused (status 7) before meshoptimizer sees it. `meshoptConstraintVersion` answers 2, and managed code that passes the new options asks for 2 first, so an older plugin is refused with a message instead of asserting. Callers of version 1 work as before. The binaries are rebuilt by the build-native workflow.
 
 ### Fixed

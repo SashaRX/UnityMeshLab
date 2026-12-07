@@ -70,6 +70,23 @@ namespace SashaRX.UnityMeshLab
             float targetRatio, float targetError, uint options,
             uint[] outIndices, out uint outIndexCount, out float outResultError);
 
+        [DllImport(DLL, EntryPoint = "meshoptFilterFaces")]
+        static extern int meshoptFilterFacesNative(float[] positions, uint vertexCount,
+            uint[] indices, uint indexCount, uint[] output);
+
+        /// <summary>
+        /// meshopt_filterIndexBuffer on float3 positions: the faces without a degenerate or a
+        /// repeated triangle (one and its reverse both stay). The number of indices kept in
+        /// <paramref name="output"/>, or -1 when the arrays do not hold a triangle list.
+        /// </summary>
+        internal static int meshoptFilterFaces(float[] positions, uint[] indices, uint[] output)
+        {
+            if (positions == null || indices == null || output == null ||
+                positions.Length % 3 != 0 || indices.Length % 3 != 0 || output.Length < indices.Length)
+                return -1;
+            return meshoptFilterFacesNative(positions, (uint)(positions.Length / 3), indices, (uint)indices.Length, output);
+        }
+
         internal const byte VertexLock = 1;
         internal const byte VertexProtect = 2;
 
