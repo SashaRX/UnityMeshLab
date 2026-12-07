@@ -10,17 +10,22 @@ name: UPM Branch
 # Commits are appended to `upm`, never rewritten: a project's packages-lock.json
 # holds the commit it installed, and that commit has to stay reachable.
 #
-# A push to main is published, unless Auto Version Bump runs on it: that run
-# commits the new version, and its end starts this workflow again (workflow_run)
-# to publish main with that version. A tag v* gets its own tag upm/v* (a commit
-# beside the branch, so a release can be pinned as `#upm/v1.2.3`).
+# Main is published once nothing that writes to it is still on its way: Auto
+# Version Bump (a push touching Editor/, Plugins/ or Native~/ gets a new version
+# commit) and Build Native Libraries (a push touching Native~/ gets the rebuilt
+# binaries in Plugins/). Their commits are pushed with the workflow token, which
+# starts no workflow, so their ends start this one (workflow_run), and a run that
+# finds either of them still running or queued on main leaves the publishing to
+# that run's end. Every run publishes main as it is when it runs, never the
+# commit that started it. A tag v* gets its own tag upm/v* (a commit beside the
+# branch, so a release can be pinned as `#upm/v1.2.3`).
 
 on:
   push:
     branches: [main]
     tags: ['v*']
   workflow_run:
-    workflows: ['Auto Version Bump']
+    workflows: ['Auto Version Bump', 'Build Native Libraries']
     types: [completed]
     branches: [main]
   pull_request:
@@ -48,44 +53,62 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
+    # One run at a time per destination. A queued run replaces an older queued
+    # one, which is fine for main (each publishes main as it is) and keeps the
+    # tags out of that: each tag has its own group.
     concurrency:
-      group: upm-branch-publish
+      group: upm-branch-publish-${{ github.ref_type == 'tag' && github.ref || 'main' }}
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          # A tag is published as it is; anything else publishes main as it is
-          # now (after a version bump, the bumped commit).
-          ref: ${{ github.ref_type == 'tag' && github.ref || 'main' }}
-          fetch-depth: 1
-          persist-credentials: false
-
-      - name: Leave it to the version bump
+      - name: Leave it to a bump or native build still on its way
         id: gate
-        if: github.event_name == 'push' && github.ref_type != 'tag'
+        if: github.ref_type != 'tag'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
           MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          # version-bump.yml runs on the same push when it touches Editor/,
-          # Plugins/ or Native~/ and its message has no "Bump version"; publishing
-          # now would ship the new code under the old version.
+          pending() {
+            local workflow="$1" status count total=0
+            for status in requested queued waiting pending in_progress; do
+              count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/runs?branch=main&event=push&status=${status}&per_page=1" --jq '.total_count' 2>/dev/null) || count=0
+              total=$((total + ${count:-0}))
+            done
+            echo "$total"
+          }
           skip=false
-          case "$MESSAGE" in
-            *"Bump version"*) ;;
-            *)
-              if FILES=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${AFTER}" --jq '.files[].filename' 2>/dev/null) \
-                && grep -q -E '^(Editor|Plugins|Native~)/' <<< "$FILES"; then
-                skip=true
-              fi
-              ;;
-          esac
-          echo "skip=$skip" >> "$GITHUB_OUTPUT"
-          if [ "$skip" = true ]; then
-            echo "::notice::Auto Version Bump runs on this push; its end publishes main with the new version."
+          for workflow in version-bump.yml build-native.yml; do
+            if [ "$(pending "$workflow")" -gt 0 ]; then
+              echo "::notice::${workflow} is running or queued on main; its end publishes main."
+              skip=true
+            fi
+          done
+          # The runs this push starts may not be listed yet when this one asks:
+          # a push touching what they watch is left to them as well.
+          if [ "$EVENT" = push ] && [ "$skip" = false ]; then
+            case "$MESSAGE" in
+              *"Bump version"*) watched='^Native~/|^\.github/workflows/build-native\.yml$' ;;
+              *) watched='^(Editor|Plugins|Native~)/|^\.github/workflows/build-native\.yml$' ;;
+            esac
+            if FILES=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${AFTER}" --jq '.files[].filename' 2>/dev/null) \
+              && grep -q -E "$watched" <<< "$FILES"; then
+              echo "::notice::This push starts a version bump or a native build; its end publishes main."
+              skip=true
+            fi
           fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: steps.gate.outputs.skip != 'true'
+        with:
+          # A tag is published as it is; anything else publishes main as it is
+          # now (after a bump or a native build, with their commits).
+          ref: ${{ github.ref_type == 'tag' && github.ref || 'main' }}
+          fetch-depth: 1
+          persist-credentials: false
 
       - name: Commit the package to upm
         if: steps.gate.outputs.skip != 'true'
