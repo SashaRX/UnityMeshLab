@@ -18,6 +18,13 @@ REVIEW.md.meta
 # Native C++ source — users get prebuilt Plugins/ only
 Native~/
 
+# Kept on main only, as in the upm branch (Tools~/upm_package.sh): research
+# documentation and data, development tools, the tests
+Documentation~/
+Tools~/
+Tests/
+Tests.meta
+
 # Dev/build files
 CONFLICT_CHECK_LAST_5_PRS.md
 CONFLICT_CHECK_LAST_5_PRS.md.meta
