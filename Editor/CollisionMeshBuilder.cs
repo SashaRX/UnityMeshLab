@@ -203,9 +203,11 @@ namespace SashaRX.UnityMeshLab
             public int mergedPartGroups;
             /// <summary>
             /// The widest opening (model units) a hull still closes although it is wider than
-            /// the settings' largest closed gap: the hull budget left no other way. 0 = none.
+            /// the settings' largest closed gap. 0 = none.
             /// </summary>
             public float closedOpening;
+            /// <summary>Whether the hulls that close <see cref="closedOpening"/> had reached Max Hulls.</summary>
+            public bool closedAtHullLimit;
             public List<ElementReport> elementReports;
             public List<ShapeReport> shapeReports;
         }
@@ -536,7 +538,11 @@ namespace SashaRX.UnityMeshLab
                         hull.name = source.name + "_hull" + result.hulls.Count;
                         result.hulls.Add(hull);
                     }
-                    result.closedOpening = Mathf.Max(result.closedOpening, output.closedOpening);
+                    if (output.closedOpening > result.closedOpening)
+                    {
+                        result.closedOpening = output.closedOpening;
+                        result.closedAtHullLimit = output.closedAtHullLimit;
+                    }
                     if (output.shapeReports != null) result.shapeReports.AddRange(output.shapeReports);
                     else foreach (var hull in output.hulls) result.shapeReports.Add(new ShapeReport {
                         kind = ShapeKind.ConvexMesh, groupIndex = i, sampledError = -1,
@@ -596,8 +602,12 @@ namespace SashaRX.UnityMeshLab
                     if (finerSpan < span) { DestroyHulls(result.hulls); result = finer; span = finerSpan; }
                     else DestroyHulls(finer.hulls);
                 }
-                // The budget allowed no finer split: say so, the hulls stand.
-                if (span > limit) result.closedOpening = span * 2;
+                // No finer split opened it: say so, and whether the hull budget was the cause; the hulls stand.
+                if (span > limit)
+                {
+                    result.closedOpening = span * 2;
+                    result.closedAtHullLimit = result.hulls.Count >= Mathf.Clamp(settings.maxHulls, 1, 64);
+                }
                 return result;
             }
             catch
