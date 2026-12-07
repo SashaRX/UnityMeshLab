@@ -323,7 +323,7 @@ namespace SashaRX.UnityMeshLab
                     _cachedLodCount = ctx.LodCount;
                     _cachedRendererCount = CountValidRenderers(lg);
                     ctx.PreviewLod = Mathf.Clamp(ctx.PreviewLod, 0, Mathf.Max(0, ctx.LodCount - 1));
-                    ActiveTool?.OnRefresh(); InvalidateViewportCaches();
+                    RefreshTools(); InvalidateViewportCaches();
                 }
                 else if (lg == null)
                 {
@@ -359,7 +359,7 @@ namespace SashaRX.UnityMeshLab
                                 _cachedLodCount = 0;
                                 _cachedRendererCount = 0;
                             }
-                            ActiveTool?.OnRefresh(); InvalidateViewportCaches();
+                            RefreshTools(); InvalidateViewportCaches();
                         }
                     }
                 }
@@ -410,7 +410,7 @@ namespace SashaRX.UnityMeshLab
             _cachedLodCount = ctx.LodCount;
             _cachedRendererCount = CountValidRenderers(ctx.LodGroup);
             ctx.PreviewLod = Mathf.Clamp(ctx.PreviewLod, 0, Mathf.Max(0, ctx.LodCount - 1));
-            ActiveTool?.OnRefresh(); InvalidateViewportCaches();
+            RefreshTools(); InvalidateViewportCaches();
         }
 
         void OnUndoRedo()
@@ -438,7 +438,7 @@ namespace SashaRX.UnityMeshLab
                 _cachedRendererCount = 0;
             }
 
-            ActiveTool?.OnRefresh(); InvalidateViewportCaches();
+            RefreshTools(); InvalidateViewportCaches();
             Repaint();
         }
 
@@ -1769,6 +1769,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (ActiveTool is IUvToolAssetLifecycle lifecycle) lifecycle.AfterAssetWrite();
             else ActiveTool?.OnRefresh();
+            RefreshToolsBehind();
             InvalidateViewportCaches();
             Repaint();
         }
@@ -1781,6 +1782,28 @@ namespace SashaRX.UnityMeshLab
             reapplyPreview = true;
             InvalidateViewportCaches();
             Repaint();
+        }
+
+        /// <summary>The model or its meshes changed: the tab shown takes it, and so do the tabs at work behind it.</summary>
+        void RefreshTools()
+        {
+            ActiveTool?.OnRefresh();
+            RefreshToolsBehind();
+        }
+
+        /// <summary>
+        /// A tab whose work may go on behind the one shown is told of a change to the model as the shown one is:
+        /// its work was started on meshes that are no longer there, and it is the tab that knows what to drop.
+        /// </summary>
+        void RefreshToolsBehind()
+        {
+            if (tools == null) return;
+            foreach (var tool in tools)
+            {
+                if (ReferenceEquals(tool, ActiveTool) || !(tool is IUvToolBackground)) continue;
+                try { tool.OnRefresh(); }
+                catch (Exception ex) { UvtLog.Warn("[Modules] Refresh of " + tool.ToolId + " failed: " + ex.Message); }
+            }
         }
 
         static void CloseTool(IUvTool tool)
@@ -2435,7 +2458,7 @@ namespace SashaRX.UnityMeshLab
             if (ctx?.LodGroup != null)
             {
                 ctx.Refresh(ctx.LodGroup);
-                ActiveTool?.OnRefresh(); InvalidateViewportCaches();
+                RefreshTools(); InvalidateViewportCaches();
             }
 
             ctx.PostResetColoring = true;
