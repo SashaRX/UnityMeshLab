@@ -189,15 +189,17 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void FlatCleanupStaysWithinTheRequestedError()
         {
-            var flat = CollisionSimplifier.FlatSettings(1f, .8f, 10f, 20f);
+            var flat = CollisionSimplifier.FlatSettings(1f, .8f, 20f);
             Assert.LessOrEqual(flat.planeTolerance, .1f + 1e-6f);
             Assert.LessOrEqual(flat.angle, CollisionPlanarRegions.DefaultAngle);
-            Assert.AreEqual(.5f, CollisionSimplifier.FlatSettings(1f, 0f, 10f, .5f).angle);
+            Assert.AreEqual(.5f, CollisionSimplifier.FlatSettings(1f, 0f, .5f).angle);
             var moved = new CollisionPlanarRegions.Stats { removedVertices = 3 };
             Assert.LessOrEqual(CollisionSimplifier.FinalError(.8f, flat, moved), 1f + 1e-5f);
             Assert.AreEqual(.8f, CollisionSimplifier.FinalError(.8f, flat, default));
             var flipped = new CollisionPlanarRegions.Stats { flips = 1 };
             Assert.Greater(CollisionSimplifier.FinalError(.8f, flat, flipped), .8f, "a flip moves the surface within the tolerance too");
+            Assert.AreEqual(0f, CollisionSimplifier.FlatSettings(0f, 0f, 20f).planeTolerance, "no error budget, no cleanup");
+            Assert.AreEqual(0f, CollisionSimplifier.FlatSettings(1f, 1f, 20f).planeTolerance, "meshoptimizer used the whole budget");
         }
 
         [TestCase(-.1f, 20f, 0f)]
