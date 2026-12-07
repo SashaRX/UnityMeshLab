@@ -141,7 +141,7 @@ namespace SashaRX.UnityMeshLab
         {
             var kernel = ProbeRayAcceleration.Nearest;
             var accept = kernel != null && filter != null ? filter.TableFor(this) : null;
-            if (kernel == null || filter != null && accept == null)
+            if (kernel == null || (filter != null && accept == null))
             {
                 var found = _bvh.FindNearestInGroups(p, radius, _sources, filter?.Accepts);
                 return NearestHit(radius, found.triangleIndex, found.point, found.distSq, out hit);
@@ -184,7 +184,7 @@ namespace SashaRX.UnityMeshLab
         {
             var kernel = ProbeRayAcceleration.Ray;
             var accept = kernel != null && filter != null ? filter.TableFor(this) : null;
-            if (kernel == null || filter != null && accept == null)
+            if (kernel == null || (filter != null && accept == null))
             {
                 var found = _bvh.RaycastInGroups(origin, direction, distance, MinRayDistance, _sources, filter?.Accepts);
                 return RayHit(origin, direction, distance, found.triangleIndex, found.t, out hit);
