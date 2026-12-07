@@ -409,6 +409,45 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(8, made.GetControlPointsCount());
         }
 
+        // A fan of changed faces round a place where the file keeps two points apart (A of one
+        // kept quad, B of another): the end faces fill an edge of each, so they take A and B; the
+        // middle faces are offered both and take neither, in whatever order the faces come.
+        [Test]
+        public void AFanOfferedTwoPointsTakesNeitherWhateverTheOrderOfItsFaces()
+        {
+            var file = new FbxMeshData
+            {
+                controlPoints = new double[]
+                {
+                    0, 0, 0, -10, 0, 0, -10, -10, 0, 0, -10, 0,   // 0-3: quad A, its point A at 0
+                    0, 0, 0, 0, -10, 0, 10, -10, 0, 10, 0, 0,     // 4-7: quad B, its point B at 4
+                    -10, 10, 0, 10, 10, 0,                        // 8-9: left out with them
+                },
+                polygonSizes = new[] { 4, 4, 3, 3 },
+                polygonVertices = new[] { 1, 2, 3, 0, 4, 5, 6, 7, 1, 0, 8, 4, 7, 9 },
+            };
+            var fan = new[] { new double[] { 0, 0, 0 }, new double[] { -10, 0, 0 }, new double[] { -10, 10, 0 }, new double[] { 0, 10, 0 }, new double[] { 10, 10, 0 }, new double[] { 10, 0, 0 } };
+            int[] inOrder = { 0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5 };
+            int[] reversed = { 0, 4, 5, 0, 3, 4, 0, 2, 3, 0, 1, 2 };
+            foreach (var order in new[] { inOrder, reversed })
+            {
+                using var manager = FbxManager.Create();
+                var scene = FbxScene.Create(manager, "Weld");
+                var made = BuildWelded(scene, file, new[] { 0, 1 }, Triangles(fan, order));
+                Assert.AreEqual(6, made.GetPolygonCount());
+                int a = Corners(made, 0).Single(c => Near(At(made, c), fan[0]));
+                int b = Corners(made, 1).Single(c => Near(At(made, c), fan[0]));
+                var centres = Enumerable.Range(2, 4).ToDictionary(
+                    p => (int)Math.Round(Corners(made, p).Sum(c => At(made, c)[0])),
+                    p => made.GetPolygonVertex(p, 0));
+                Assert.AreEqual(a, centres[-20], "the face along A's opened edge takes A");
+                Assert.AreEqual(b, centres[20], "the face along B's opened edge takes B");
+                Assert.AreEqual(centres[-10], centres[10], "the middle faces keep one point of their own");
+                CollectionAssert.DoesNotContain(new[] { a, b }, centres[-10], "offered A and B, the middle faces take neither");
+                Assert.AreEqual(12, made.GetControlPointsCount());
+            }
+        }
+
         // Where the file has one point at each place, a face filling a hole shares both edges around it.
         [Test]
         public void AWeldedFaceFillingAHoleSharesTheEdgesOnBothSides()

@@ -439,23 +439,39 @@ namespace SashaRX.UnityMeshLab
             // The control points of the corners before and after corner k.
             static int[] Beside(int[] face, int k) => new[] { face[(k + face.Length - 1) % face.Length], face[(k + 1) % face.Length] };
 
-            // A corner left open takes the choice the piece's other faces made at its point, across
-            // a shared edge whose other end is not at such a place, when they agree on one.
+            // A corner left open takes the choice the piece's other faces made at its point when
+            // they agree on one: the corners at one point joined across the piece's shared edges
+            // whose other end is not at such a place form a group, and the group's open corners
+            // take its one choice. A group with two choices, or none, leaves them all open, so
+            // the outcome does not hang on the order of the faces.
             static void PassOn(List<int[]> faces, List<int[]> targets, List<(int face, int k)> open, Dictionary<int, bool> split)
             {
                 if (open.Count == 0) return;
                 var byEdge = FacesByEdge(faces);
-                for (bool changed = true; changed;)
-                {
-                    changed = false;
-                    foreach (var (f, k) in open.Where(c => targets[c.face][c.k] < 0))
+                var first = new int[faces.Count + 1];
+                for (int f = 0; f < faces.Count; f++) first[f + 1] = first[f] + faces[f].Length;
+                var groups = new DisjointSet(first[faces.Count]);
+                for (int f = 0; f < faces.Count; f++)
+                    for (int k = 0; k < faces[f].Length; k++)
                     {
-                        var choices = Choices(faces, targets, byEdge, split, f, k);
-                        if (choices.Count != 1) continue;
-                        targets[f][k] = choices.First();
-                        changed = true;
+                        int s = faces[f][k];
+                        if (!split[s]) continue;
+                        foreach (int other in Beside(faces[f], k).Where(o => !split[o]))
+                            foreach (int g in byEdge[Edge(s, other)].Where(g => g != f))
+                                groups.Union(first[f] + k, first[g] + Array.IndexOf(faces[g], s));
                     }
-                }
+                var choices = new Dictionary<int, HashSet<int>>();
+                for (int f = 0; f < faces.Count; f++)
+                    for (int k = 0; k < faces[f].Length; k++)
+                    {
+                        if (targets[f][k] < 0 || !split[faces[f][k]]) continue;
+                        int group = groups.Find(first[f] + k);
+                        if (!choices.TryGetValue(group, out var set)) choices[group] = set = new HashSet<int>();
+                        set.Add(targets[f][k]);
+                    }
+                foreach (var (f, k) in open)
+                    if (choices.TryGetValue(groups.Find(first[f] + k), out var set) && set.Count == 1)
+                        targets[f][k] = set.First();
             }
 
             // The faces on each edge of the piece.
@@ -470,20 +486,6 @@ namespace SashaRX.UnityMeshLab
                         list.Add(f);
                     }
                 return byEdge;
-            }
-
-            // The points the other faces chose at corner k's point, across its edges to unsplit places.
-            static HashSet<int> Choices(List<int[]> faces, List<int[]> targets, Dictionary<(int, int), List<int>> byEdge, Dictionary<int, bool> split, int f, int k)
-            {
-                int s = faces[f][k];
-                var choices = new HashSet<int>();
-                foreach (int other in Beside(faces[f], k).Where(o => !split[o]))
-                    foreach (int g in byEdge[Edge(s, other)].Where(g => g != f))
-                    {
-                        int chosen = targets[g][Array.IndexOf(faces[g], s)];
-                        if (chosen >= 0) choices.Add(chosen);
-                    }
-                return choices;
             }
 
             // The earlier pieces' points within reach of p.
