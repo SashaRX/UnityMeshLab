@@ -129,9 +129,16 @@ namespace SashaRX.UnityMeshLab
         // prefab that were selected then.
         sealed class VariantOffer
         {
-            public string sourceName;
-            public readonly List<(GameObject prefab, string path)> variants = new List<(GameObject, string)>();
-            public List<GameObject> instances;
+            public string SourceName { get; }
+            public List<(GameObject prefab, string path)> Variants { get; }
+            public List<GameObject> Instances { get; }
+
+            public VariantOffer(string sourceName, List<(GameObject prefab, string path)> variants, List<GameObject> instances)
+            {
+                SourceName = sourceName;
+                Variants = variants;
+                Instances = instances;
+            }
         }
         VariantOffer variantOffer;
         float bakeTimeSeconds;
@@ -883,12 +890,8 @@ namespace SashaRX.UnityMeshLab
                 .Where(v => v.prefab != null).ToList();
             if (sourcePrefab != null && saved.Count > 0)
             {
-                variantOffer = new VariantOffer
-                {
-                    sourceName = sourcePrefab.transform.root.name,
-                    instances = VariantExportPipeline.InstancesOf(sourcePrefab, Selection.gameObjects.Append(selected)),
-                };
-                variantOffer.variants.AddRange(saved);
+                variantOffer = new VariantOffer(sourcePrefab.transform.root.name, saved,
+                    VariantExportPipeline.InstancesOf(sourcePrefab, Selection.gameObjects.Append(selected)));
             }
             Repaint();
         }
@@ -906,29 +909,32 @@ namespace SashaRX.UnityMeshLab
         void DrawVariantOffer()
         {
             if (variantOffer == null) return;
-            variantOffer.instances.RemoveAll(i => i == null);
+            variantOffer.Instances.RemoveAll(i => i == null);
             UiSection.Gap();
             UiSection.Draw("Prefab Variants", () =>
             {
-                foreach (var v in variantOffer.variants)
-                    if (v.prefab != null) UiStatus.Line(UiState.Ok, $"{v.prefab.name}: a Prefab Variant of {variantOffer.sourceName}", v.path);
-                int count = variantOffer.instances.Count;
-                string blockedBy = count == 0
-                    ? $"No instance of {variantOffer.sourceName} was selected in the scene. A prefab inside another prefab's instance is changed in that prefab."
-                    : UiJob.BusyReason;
-                string instances = count == 1 ? "1 Instance" : $"{count} Instances";
-                foreach (var v in variantOffer.variants)
-                {
-                    if (v.prefab == null) continue;
-                    var prefab = v.prefab;
-                    if (UiActions.Button($"Use {prefab.name} on {instances}",
-                            $"The selected instance(s) of {variantOffer.sourceName} become instances of {prefab.name}: their place, name and overrides stay. Undo puts them back.",
-                            UiRole.Apply, blockedBy))
-                        Later(() => UseVariant(prefab));
-                }
+                var offer = variantOffer;
+                var prefabs = offer.Variants.Where(v => v.prefab != null).ToList();
+                foreach (var (prefab, path) in prefabs)
+                    UiStatus.Line(UiState.Ok, $"{prefab.name}: a Prefab Variant of {offer.SourceName}", path);
+                foreach (var prefab in prefabs.Select(v => v.prefab))
+                    DrawUseVariantButton(offer, prefab);
                 if (UiActions.Button("Keep the Scene as It Is", "Close this offer; the variants stay in the project."))
                     variantOffer = null;
             });
+        }
+
+        void DrawUseVariantButton(VariantOffer offer, GameObject prefab)
+        {
+            int count = offer.Instances.Count;
+            string blockedBy = count == 0
+                ? $"No instance of {offer.SourceName} was selected in the scene. A prefab inside another prefab's instance is changed in that prefab."
+                : UiJob.BusyReason;
+            string instances = count == 1 ? "1 Instance" : $"{count} Instances";
+            if (UiActions.Button($"Use {prefab.name} on {instances}",
+                    $"The selected instance(s) of {offer.SourceName} become instances of {prefab.name}: their place, name and overrides stay. Undo puts them back.",
+                    UiRole.Apply, blockedBy))
+                Later(() => UseVariant(prefab));
         }
 
         void UseVariant(GameObject prefab)
@@ -938,8 +944,8 @@ namespace SashaRX.UnityMeshLab
             // would otherwise stay on the instances as an override of the variant.
             RestorePreview();
             ctx?.RefreshShown();
-            int swapped = VariantExportPipeline.UseVariant(variantOffer.instances, prefab);
-            UvtLog.Info($"[Vertex Colors] {swapped} instance(s) of '{variantOffer.sourceName}' now use '{prefab.name}'.");
+            int swapped = VariantExportPipeline.UseVariant(variantOffer.Instances, prefab);
+            UvtLog.Info($"[Vertex Colors] {swapped} instance(s) of '{variantOffer.SourceName}' now use '{prefab.name}'.");
             variantOffer = null;
             // The instances show the variant FBX's meshes now: the model is read again, with them and that FBX.
             ctx?.RefreshShown();

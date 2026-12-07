@@ -257,54 +257,53 @@ namespace SashaRX.UnityMeshLab
         internal static GameObject BuildPrefabVariant(GameObject sourcePrefab, string newFbxPath, string outPrefabPath)
         {
             var newMeshesByName = new Dictionary<string, Mesh>(StringComparer.Ordinal);
-            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(newFbxPath))
-            {
-                if (asset is Mesh m && !newMeshesByName.ContainsKey(m.name))
-                    newMeshesByName[m.name] = m;
-            }
+            foreach (var mesh in AssetDatabase.LoadAllAssetsAtPath(newFbxPath).OfType<Mesh>())
+                if (!newMeshesByName.ContainsKey(mesh.name)) newMeshesByName[mesh.name] = mesh;
             if (newMeshesByName.Count == 0)
-                throw new Exception($"New FBX '{newFbxPath}' contains no meshes.");
+                throw new InvalidOperationException($"New FBX '{newFbxPath}' contains no meshes.");
 
             // Only an asset's root makes a prefab instance root to save a variant from: an object inside the
             // asset stands for it.
             var sourceRoot = sourcePrefab.transform.root.gameObject;
             var instance = PrefabUtility.InstantiatePrefab(sourceRoot) as GameObject;
             if (instance == null)
-                throw new Exception("PrefabUtility.InstantiatePrefab returned null.");
+                throw new InvalidOperationException("PrefabUtility.InstantiatePrefab returned null.");
 
             try
             {
-                int swapped = 0;
-                int unmatched = 0;
-                foreach (var mf in instance.GetComponentsInChildren<MeshFilter>(true))
-                {
-                    if (mf == null || mf.sharedMesh == null) continue;
-                    if (newMeshesByName.TryGetValue(mf.sharedMesh.name, out var newMesh))
-                    {
-                        mf.sharedMesh = newMesh;
-                        PrefabUtility.RecordPrefabInstancePropertyModifications(mf);
-                        swapped++;
-                    }
-                    else
-                    {
-                        unmatched++;
-                    }
-                }
+                int unmatched = SwapMeshes(instance, newMeshesByName, out int swapped);
                 if (swapped == 0)
-                    throw new Exception("No mesh references could be remapped to the new FBX (sub-mesh names must match).");
+                    throw new InvalidOperationException("No mesh references could be remapped to the new FBX (sub-mesh names must match).");
                 if (unmatched > 0)
                     UvtLog.Warn($"[VariantExport] {unmatched} MeshFilter(s) of '{sourceRoot.name}' have no mesh of that name in '{newFbxPath}': the variant shows the original there.");
 
                 // An instance root saved as a new asset is a Prefab Variant of its prefab.
                 var saved = PrefabUtility.SaveAsPrefabAsset(instance, outPrefabPath, out bool success);
                 if (!success || saved == null)
-                    throw new Exception($"'{outPrefabPath}' could not be saved.");
+                    throw new InvalidOperationException($"'{outPrefabPath}' could not be saved.");
                 return saved;
             }
             finally
             {
                 UnityEngine.Object.DestroyImmediate(instance);
             }
+        }
+
+        // Each MeshFilter of the instance takes the new mesh of its mesh's name, recorded as an override.
+        // Returns the filters left without one.
+        static int SwapMeshes(GameObject instance, Dictionary<string, Mesh> newMeshesByName, out int swapped)
+        {
+            swapped = 0;
+            int unmatched = 0;
+            foreach (var mf in instance.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (mf == null || mf.sharedMesh == null) continue;
+                if (!newMeshesByName.TryGetValue(mf.sharedMesh.name, out var newMesh)) { unmatched++; continue; }
+                mf.sharedMesh = newMesh;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(mf);
+                swapped++;
+            }
+            return unmatched;
         }
 
         /// <summary>
