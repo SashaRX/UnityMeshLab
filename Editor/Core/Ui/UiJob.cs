@@ -35,6 +35,22 @@
 //
 // The stages share their data through what the lambdas capture. A stage that throws
 // ends the job as Failed; the stages after it do not run and Then is told.
+//
+// The watchdog stops what hangs and lets what is slow go on. It judges signs of life,
+// never the time a stage takes:
+//
+//   A worker stage that gives no sign of life for its stall limit (StallSeconds, or the
+//   one the stage sets) is stopped as if cancelled, and the job ends as Failed with a
+//   UiJobStalledException naming the stage. A sign of life is any Report, Alive,
+//   ThrowIfCancelled or look at Cancelled: a worker that is slow but reports runs as
+//   long as it takes.
+//   A step on the main thread cannot be stopped from outside: nothing runs on the main
+//   thread while it does. A watch thread writes to the log which job and stage hold the
+//   editor after HoldWarnSeconds, again later, so a frozen editor names its cause in
+//   Editor.log. A long loop in a step calls UiJob.Checkpoint(progress): while the
+//   progress moves it runs on; when it has stood still for MainStallSeconds the next
+//   Checkpoint throws and the job ends as Failed. UiLoopGuard caps a loop's rounds and
+//   is a checkpoint too.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -50,8 +66,28 @@ namespace SashaRX.UnityMeshLab
         Done,
         /// <summary>The user cancelled; the stages after the cancel did not run.</summary>
         Cancelled,
-        /// <summary>A stage threw; the stages after it did not run.</summary>
+        /// <summary>
+        /// A stage threw, or the watchdog stopped one that gave no sign of life (a <see cref="UiJobStalledException"/>);
+        /// the stages after it did not run.
+        /// </summary>
         Failed,
+    }
+
+    /// <summary>
+    /// What the watchdog ends a job with when a stage hung: no sign of life for its stall limit. The job ends as
+    /// <see cref="UiJobOutcome.Failed"/> with this as its error, its message naming the job, the stage and the wait.
+    /// </summary>
+    internal sealed class UiJobStalledException : TimeoutException
+    {
+        internal UiJobStalledException(string job, string phase, string why)
+            : base("\"" + phase + "\" " + why + ". The watchdog stopped it: a stage that reports progress is never stopped, so this one hung.")
+        {
+            Job = job;
+            Phase = phase;
+        }
+
+        internal string Job { get; }
+        internal string Phase { get; }
     }
 
     /// <summary>What a worker stage gets: the cancel token and where to report progress. Safe on any thread.</summary>
@@ -60,18 +96,42 @@ namespace SashaRX.UnityMeshLab
         readonly object gate = new object();
         float fraction = -1f;
         string detail;
+        long beats;
 
         internal UiJobWorker(CancellationToken token) { Token = token; }
 
         internal CancellationToken Token { get; }
-        internal bool Cancelled => Token.IsCancellationRequested;
 
-        /// <summary>Ends the stage as cancelled when the user asked for it. Call between pieces of work.</summary>
-        internal void ThrowIfCancelled() => Token.ThrowIfCancellationRequested();
+        /// <summary>Whether the stage is asked to stop. A look at it is a sign of life for the watchdog.</summary>
+        internal bool Cancelled
+        {
+            get
+            {
+                Alive();
+                return Token.IsCancellationRequested;
+            }
+        }
 
-        /// <summary>Progress 0..1 (below 0: unknown) and an optional line of detail; shown from the next editor frame.</summary>
+        /// <summary>Ends the stage as cancelled when the user asked for it. Call between pieces of work; a sign of life too.</summary>
+        internal void ThrowIfCancelled()
+        {
+            Alive();
+            Token.ThrowIfCancellationRequested();
+        }
+
+        /// <summary>
+        /// A sign of life with no progress to tell: the stage is working, only slowly. A stage that calls nothing of this
+        /// worker for its stall limit is stopped by the watchdog (see <see cref="UiJob.StallSeconds"/>).
+        /// </summary>
+        internal void Alive() => Interlocked.Increment(ref beats);
+
+        /// <summary>How many signs of life the stage has given; read by the job each frame.</summary>
+        internal long Beats => Interlocked.Read(ref beats);
+
+        /// <summary>Progress 0..1 (below 0: unknown) and an optional line of detail; shown from the next editor frame. A sign of life.</summary>
         internal void Report(float fraction, string detail = null)
         {
+            Alive();
             lock (gate)
             {
                 this.fraction = fraction;
@@ -103,12 +163,33 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal const double CancelSeconds = 5.0;
 
+        /// <summary>
+        /// How long a worker stage may give no sign of life (<see cref="UiJobWorker.Report"/>, <see cref="UiJobWorker.Alive"/>,
+        /// a look at its cancel) before the watchdog stops it, unless the stage sets its own limit. Not a limit on the
+        /// stage's time: one that reports runs as long as it takes.
+        /// </summary>
+        internal const double StallSeconds = 300.0;
+
+        /// <summary>
+        /// How long a main-thread step's <see cref="Checkpoint"/> progress may stand still before the next Checkpoint
+        /// stops the job. The editor is frozen meanwhile: nobody can press Cancel.
+        /// </summary>
+        internal const double MainStallSeconds = 60.0;
+
+        /// <summary>After how long a step that holds the main thread is named in the log, by the watch thread.</summary>
+        internal const double HoldWarnSeconds = 10.0;
+
+        // Silence the editor did not see: frames that stopped coming for this long (the machine asleep, a modal
+        // import) are not counted against a worker.
+        const double UnseenSeconds = 30.0;
+
         sealed class Stage
         {
             internal string phase;
             internal Func<IEnumerator<float>> slices;
             internal Action<UiJobWorker> work;
             internal Action once;
+            internal double stall;
         }
 
         // A worker stage its job ended without: still running, with its token cancelled.
@@ -132,6 +213,27 @@ namespace SashaRX.UnityMeshLab
         bool cancelRequested, pumping;
         Stopwatch sinceCancel;
 
+        // The watchdog. A stall is the reason the job is being stopped; null while it is not.
+        UiJobStalledException stall;
+        readonly Stopwatch clock = new Stopwatch();
+        long seenBeats;
+        double quietSince, lastFrame;
+        bool stallWarned;
+
+        // A step on the main thread in flight: since when (Stopwatch ticks, 0 when none), which stage, how often the
+        // watch thread has named it. Read by the watch thread.
+        long holdStarted;
+        volatile string holdPhase;
+        int holdWarnings;
+        int mainThread;
+        // The step's Checkpoint progress, and since when it stands.
+        float holdFraction;
+        string holdDetail;
+        long holdQuietFrom;
+
+        static Timer watch;
+        static UiJob watched;
+
         internal UiJob(string title) { Title = title; }
 
         /// <summary>The job in flight, if any.</summary>
@@ -145,6 +247,15 @@ namespace SashaRX.UnityMeshLab
         /// job sets another before it starts.
         /// </summary>
         internal double CancelWait { get; set; } = CancelSeconds;
+
+        /// <summary>This job's <see cref="MainStallSeconds"/>, settable before it starts (tests).</summary>
+        internal double MainStallLimit { get; set; } = MainStallSeconds;
+
+        /// <summary>This job's <see cref="HoldWarnSeconds"/>, settable before it starts (tests).</summary>
+        internal double HoldWarnAfter { get; set; } = HoldWarnSeconds;
+
+        /// <summary>How many times the watch thread has named the main-thread step in flight in the log.</summary>
+        internal int HoldWarnings => Volatile.Read(ref holdWarnings);
 
         /// <summary>
         /// The worker stages still running after their jobs were cancelled and ended without them. They block no
@@ -173,10 +284,14 @@ namespace SashaRX.UnityMeshLab
             return this;
         }
 
-        /// <summary>A stage on a worker thread. No Unity objects in it.</summary>
-        internal UiJob OnWorker(string phase, Action<UiJobWorker> work)
+        /// <summary>
+        /// A stage on a worker thread. No Unity objects in it. <paramref name="stallSeconds"/>: how long it may give no
+        /// sign of life before the watchdog stops it (<see cref="StallSeconds"/> by default; 0 or below: never). A stage
+        /// that sits in one native call with no callback for minutes sets a longer one, never none without a reason.
+        /// </summary>
+        internal UiJob OnWorker(string phase, Action<UiJobWorker> work, double stallSeconds = StallSeconds)
         {
-            stages.Add(new Stage { phase = phase, work = work });
+            stages.Add(new Stage { phase = phase, work = work, stall = stallSeconds });
             return this;
         }
 
@@ -204,7 +319,10 @@ namespace SashaRX.UnityMeshLab
             if (stages.Count == 0 || index >= 0 || BusyReason != null) return false;
             index = 0;
             cancellation = new CancellationTokenSource();
+            mainThread = Thread.CurrentThread.ManagedThreadId;
+            clock.Restart();
             Occupy(this);
+            Watch(this);
             // A script reload in the middle would drop the worker and the stages left.
             EditorApplication.LockReloadAssemblies();
             UvProgress.Begin(Title, cancelable: true);
@@ -218,7 +336,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Asks the job to stop. The stage in flight ends at its next safe point; Then gets Cancelled.</summary>
         internal void Cancel()
         {
-            if (!IsRunning || cancelRequested) return;
+            if (!IsRunning || cancelRequested || stall != null) return;
             cancelRequested = true;
             sinceCancel = Stopwatch.StartNew();
             cancellation.Cancel();
@@ -237,13 +355,14 @@ namespace SashaRX.UnityMeshLab
                 else if (steps != null) AdvanceSlices();
                 else NextStage();
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (stall == null)
             {
                 Finish(UiJobOutcome.Cancelled, null);
             }
             catch (Exception error)
             {
-                Finish(UiJobOutcome.Failed, error);
+                // A step that turned the watchdog's stop into an error of its own was stopped all the same.
+                Finish(UiJobOutcome.Failed, stall ?? error);
             }
         }
 
@@ -258,6 +377,9 @@ namespace SashaRX.UnityMeshLab
             {
                 UvProgress.SetPhase(stage.phase, -1f);
                 worker = new UiJobWorker(cancellation.Token);
+                seenBeats = 0;
+                quietSince = lastFrame = clock.Elapsed.TotalSeconds;
+                stallWarned = false;
                 var work = stage.work;
                 var context = worker;
                 task = Task.Run(() => work(context), cancellation.Token);
@@ -268,15 +390,19 @@ namespace SashaRX.UnityMeshLab
 
         void AdvanceSlices()
         {
-            var clock = Stopwatch.StartNew();
+            var frame = Stopwatch.StartNew();
             bool more;
             do
             {
-                more = steps.MoveNext();
+                Hold();
+                try { more = steps.MoveNext(); }
+                finally { Release(); }
             }
-            while (more && !cancelRequested && clock.Elapsed.TotalSeconds < SliceSeconds);
-            // A step may cancel its own job: nothing runs after it, also when it was the stage's last.
-            if (cancelRequested) Finish(UiJobOutcome.Cancelled, null);
+            while (more && !cancelRequested && stall == null && frame.Elapsed.TotalSeconds < SliceSeconds);
+            // A step may cancel its own job: nothing runs after it, also when it was the stage's last. A step that
+            // caught the watchdog's stop and went on is stopped all the same.
+            if (stall != null) Finish(UiJobOutcome.Failed, stall);
+            else if (cancelRequested) Finish(UiJobOutcome.Cancelled, null);
             else if (more) UvProgress.Report(steps.Current);
             else
             {
@@ -291,11 +417,12 @@ namespace SashaRX.UnityMeshLab
         {
             if (!task.IsCompleted)
             {
-                if (cancelRequested && sinceCancel.Elapsed.TotalSeconds >= CancelWait)
+                if ((cancelRequested || stall != null) && sinceCancel.Elapsed.TotalSeconds >= CancelWait)
                 {
                     LeaveBehind();
                     return;
                 }
+                if (!cancelRequested && stall == null) WatchWorker();
                 worker.Read(out float fraction, out string detail);
                 UvProgress.Report(fraction, detail);
                 return;
@@ -303,10 +430,175 @@ namespace SashaRX.UnityMeshLab
             var done = task;
             task = null;
             worker = null;
-            if (done.IsFaulted) Finish(UiJobOutcome.Failed, Unwrap(done.Exception));
+            // Stopped by the watchdog: what the stage threw on the way out is the stop, not its own failure.
+            if (stall != null) Finish(UiJobOutcome.Failed, stall);
+            else if (done.IsFaulted) Finish(UiJobOutcome.Failed, Unwrap(done.Exception));
             else if (done.IsCanceled || cancelRequested) Finish(UiJobOutcome.Cancelled, null);
             else NextStage();
         }
+
+        // One frame's look at the worker in flight: a sign of life since the last look restarts its quiet time; quiet
+        // for half its limit is named in the log, for its limit it is stopped.
+        void WatchWorker()
+        {
+            double now = clock.Elapsed.TotalSeconds;
+            // Frames that stopped coming (the machine asleep, a modal import): that silence is not the worker's.
+            if (now - lastFrame >= UnseenSeconds) quietSince += now - lastFrame;
+            lastFrame = now;
+            long beats = worker.Beats;
+            if (beats != seenBeats)
+            {
+                seenBeats = beats;
+                quietSince = now;
+                stallWarned = false;
+                return;
+            }
+            double limit = stages[index].stall;
+            if (limit <= 0) return;
+            double quiet = now - quietSince;
+            if (quiet >= limit)
+            {
+                Stall("gave no sign of life for " + Seconds(quiet) + " s (its limit is " + Seconds(limit) + " s)");
+                return;
+            }
+            if (!stallWarned && quiet >= limit / 2)
+            {
+                stallWarned = true;
+                UvtLog.Warn("[" + Title + "] \"" + stages[index].phase + "\" has given no sign of life for " + Seconds(quiet)
+                    + " s. It is stopped at " + Seconds(limit) + " s unless it reports progress before.");
+            }
+        }
+
+        // The watchdog's stop of a worker stage: its token is cancelled as Cancel cancels it, and the job ends as Failed
+        // with the reason once the stage has stopped, or after CancelWait without it.
+        void Stall(string why)
+        {
+            stall = new UiJobStalledException(Title, stages[index].phase, why);
+            sinceCancel = Stopwatch.StartNew();
+            UvtLog.Warn("[" + Title + "] " + stall.Message);
+            cancellation.Cancel();
+        }
+
+        /// <summary>
+        /// Progress from a long loop in a main-thread step (a sliced step or an AtOnce call), and the one place such a
+        /// step can be stopped: the editor is frozen while it runs, so nothing else can. Give the loop's progress (0..1)
+        /// and an optional detail; while either moves the step runs on, however long. When neither has moved for
+        /// <see cref="MainStallSeconds"/> (counted from the step's start) this throws a <see cref="UiJobStalledException"/>
+        /// and the job ends as Failed; after the user's Cancel it throws an <see cref="OperationCanceledException"/>.
+        /// Nothing happens outside a job's main-thread step, so code shared with workers and other callers may call it.
+        /// </summary>
+        internal static void Checkpoint(float progress, string detail = null) => At()?.CheckHold(true, progress, detail);
+
+        /// <summary>
+        /// A place where a main-thread step may be stopped, with no progress to tell (<see cref="UiLoopGuard"/> calls it):
+        /// the step is stopped here when its progress has stood still for <see cref="MainStallSeconds"/>, or after Cancel.
+        /// </summary>
+        internal static void Checkpoint() => At()?.CheckHold(false, 0f, null);
+
+        // The job whose main-thread step is running on this thread, if any.
+        static UiJob At()
+        {
+            var job = Current;
+            if (job == null || Interlocked.Read(ref job.holdStarted) == 0 || Thread.CurrentThread.ManagedThreadId != job.mainThread) return null;
+            return job;
+        }
+
+        void CheckHold(bool told, float progress, string detail)
+        {
+            if (stall != null) throw stall;
+            if (cancelRequested) throw new OperationCanceledException();
+            long now = Stopwatch.GetTimestamp();
+            // The step's first progress told is a move: none was told before it (NaN).
+            bool moved = float.IsNaN(holdFraction) || Math.Abs(progress - holdFraction) > 1e-6f || detail != holdDetail;
+            if (told && moved)
+            {
+                holdFraction = progress;
+                holdDetail = detail;
+                holdQuietFrom = now;
+                return;
+            }
+            double quiet = Ticks(now - holdQuietFrom);
+            if (quiet < MainStallLimit) return;
+            stall = new UiJobStalledException(Title, holdPhase,
+                "held the editor with no progress for " + Seconds(quiet) + " s (its limit is " + Seconds(MainStallLimit) + " s)");
+            UvtLog.Warn("[" + Title + "] " + stall.Message);
+            throw stall;
+        }
+
+        // A main-thread step begins: the watch thread may name it, Checkpoint may judge it.
+        void Hold()
+        {
+            holdPhase = stages[index].phase;
+            holdFraction = float.NaN;
+            holdDetail = null;
+            Volatile.Write(ref holdWarnings, 0);
+            long now = Stopwatch.GetTimestamp();
+            holdQuietFrom = now;
+            Interlocked.Exchange(ref holdStarted, now);
+        }
+
+        // The step is over. One the watch thread named is named once more, with its whole time.
+        void Release()
+        {
+            long started = Interlocked.Exchange(ref holdStarted, 0);
+            if (started == 0 || Volatile.Read(ref holdWarnings) == 0) return;
+            UvtLog.Info("[" + Title + "] The step of \"" + holdPhase + "\" that held the editor ended after "
+                + Seconds(Ticks(Stopwatch.GetTimestamp() - started)) + " s.");
+        }
+
+        // The watch thread: four times a second it looks at the main-thread step in flight, and names one that has held the
+        // editor past HoldWarnAfter, then again at three, six, twelve times that and every twelve after. It only writes
+        // to the log (Debug.Log may be called from any thread): it cannot stop the main thread.
+        static void Watch(UiJob job)
+        {
+            Volatile.Write(ref watched, job);
+            if (job == null)
+            {
+                watch?.Dispose();
+                watch = null;
+                return;
+            }
+            if (watch == null) watch = new Timer(_ => Look(), null, 250, 250);
+        }
+
+        static void Look()
+        {
+            var job = Volatile.Read(ref watched);
+            if (job == null) return;
+            long started = Interlocked.Read(ref job.holdStarted);
+            if (started == 0) return;
+            int named = Volatile.Read(ref job.holdWarnings);
+            double held = Ticks(Stopwatch.GetTimestamp() - started);
+            if (held < job.HoldWarnAfter * NamedAgainAfter(named)) return;
+            if (Interlocked.CompareExchange(ref job.holdWarnings, named + 1, named) != named) return;
+            // The step may have ended between the two reads: then nothing holds the editor.
+            if (Interlocked.Read(ref job.holdStarted) != started) return;
+            try
+            {
+                UvtLog.Warn("[" + job.Title + "] \"" + job.holdPhase + "\" has held the editor for " + Seconds(held)
+                    + " s in one step on the main thread. The editor answers when the step ends; this names what holds it.");
+            }
+            catch (Exception)
+            {
+                // The log is shut (a domain going away): there is nobody left to tell.
+            }
+        }
+
+        // 1, 3, 6, 12, then every 12 more: 10 s, 30 s, 1 min, 2 min, 4 min… with the default.
+        static double NamedAgainAfter(int named)
+        {
+            switch (named)
+            {
+                case 0: return 1;
+                case 1: return 3;
+                case 2: return 6;
+                default: return 12 * (named - 2);
+            }
+        }
+
+        static double Ticks(long ticks) => ticks / (double)Stopwatch.Frequency;
+
+        static string Seconds(double seconds) => seconds.ToString(seconds < 10 ? "0.#" : "0", System.Globalization.CultureInfo.InvariantCulture);
 
         // The worker did not stop in time: the job ends without it. The thread is not killed, it runs to its end with
         // its token cancelled; the token's source lives as long as it does, and so does the lock on script reloads.
@@ -317,9 +609,11 @@ namespace SashaRX.UnityMeshLab
             worker = null;
             cancellation = null;
             UvtLog.Warn("[" + Title + "] \"" + left.phase + "\" did not stop within " + CancelWait.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)
-                + " s of Cancel. The job is over; the stage ends on its own, nothing of it is used, and scripts reload once it has ended.");
+                + " s of " + (stall != null ? "the watchdog's stop" : "Cancel")
+                + ". The job is over; the stage ends on its own, nothing of it is used, and scripts reload once it has ended.");
             Keep(left);
-            Finish(UiJobOutcome.Cancelled, null);
+            if (stall != null) Finish(UiJobOutcome.Failed, stall);
+            else Finish(UiJobOutcome.Cancelled, null);
         }
 
         /// <summary>
@@ -365,8 +659,19 @@ namespace SashaRX.UnityMeshLab
         void NextStage()
         {
             var current = stages[index];
-            if (current.once != null) current.once();
-            // The call may cancel its own job: the stages after it do not run, and the job does not end as Done.
+            if (current.once != null)
+            {
+                Hold();
+                try { current.once(); }
+                finally { Release(); }
+            }
+            // The call may cancel its own job: the stages after it do not run, and the job does not end as Done. One
+            // that caught the watchdog's stop and went on is stopped all the same.
+            if (stall != null)
+            {
+                Finish(UiJobOutcome.Failed, stall);
+                return;
+            }
             if (cancelRequested)
             {
                 Finish(UiJobOutcome.Cancelled, null);
@@ -386,7 +691,9 @@ namespace SashaRX.UnityMeshLab
             steps = null;
             if (pumping) Unsubscribe(Advance);
             pumping = false;
+            Interlocked.Exchange(ref holdStarted, 0);
             Occupy(null);
+            Watch(null);
             EditorApplication.UnlockReloadAssemblies();
             cancellation?.Dispose();
             try { unfinished?.Dispose(); }

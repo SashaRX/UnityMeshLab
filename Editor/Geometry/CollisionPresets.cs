@@ -17,10 +17,10 @@ namespace SashaRX.UnityMeshLab
 
         internal static readonly Preset[] All =
         {
-            Simplified("Precise", "Static object, close fit: one mesh collider within 0.25% of the size, edges turning by 15° kept.", .0025f, 15f),
-            Simplified("Standard", "Static object: walls, barriers, props. One mesh collider within 0.5% of the size (about 1 cm on 2 m), edges turning by 20° kept.",
-                CollisionSimplifier.DefaultMaxError, CollisionSimplifier.DefaultFeatureAngle),
-            Simplified("Rough", "Static object far from the player or under other colliders: one mesh collider within 2% of the size, edges turning by 30° kept.", .02f, 30f),
+            Simplified("Precise", "Static object, close fit: one mesh collider of about 1024 triangles, never more than 0.5% of the size off, edges turning by 15° kept.", 1024, .005f, 15f),
+            Simplified("Standard", "Static object: walls, barriers, props. One mesh collider of about 256 triangles, never more than 1% of the size off (2 cm on 2 m), edges turning by 20° kept.",
+                CollisionSimplifier.DefaultTriangles, CollisionSimplifier.BudgetMaxError, CollisionSimplifier.DefaultFeatureAngle),
+            Simplified("Rough", "Static object far from the player or under other colliders: one mesh collider of about 64 triangles, never more than 3% of the size off, edges turning by 30° kept.", 64, .03f, 30f),
             Convex("Dynamic", "Moving object: up to 8 convex hulls, a box or an extruded profile where one fits.", 8),
             Convex("Dynamic Light", "Moving object, cheap: up to 4 convex hulls, a box or an extruded profile where one fits.", 4),
         };
@@ -28,10 +28,10 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The tab's default: Standard.</summary>
         internal const int DefaultIndex = 1;
 
-        static Preset Simplified(string name, string tooltip, float maxError, float featureAngle) => new Preset
+        static Preset Simplified(string name, string tooltip, int triangles, float maxError, float featureAngle) => new Preset
         {
             name = name, tooltip = tooltip,
-            simplified = new CollisionSimplifier.Settings { maxError = maxError, featureAngle = featureAngle },
+            simplified = new CollisionSimplifier.Settings { targetTriangles = triangles, maxError = maxError, featureAngle = featureAngle },
             hulls = CollisionMeshBuilder.ConvexDecompSettings.Structural,
         };
 
@@ -60,7 +60,7 @@ namespace SashaRX.UnityMeshLab
 
         static bool SameSimplified(CollisionSimplifier.Settings a, CollisionSimplifier.Settings b) =>
             Mathf.Approximately(a.maxError, b.maxError) && Mathf.Approximately(a.featureAngle, b.featureAngle) &&
-            Mathf.Approximately(a.targetRatio, b.targetRatio);
+            Mathf.Approximately(a.targetRatio, b.targetRatio) && a.targetTriangles == b.targetTriangles;
 
         static bool SameHulls(CollisionMeshBuilder.ConvexDecompSettings preset, CollisionMeshBuilder.ConvexDecompSettings current)
         {

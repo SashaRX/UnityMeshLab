@@ -46,7 +46,9 @@ namespace SashaRX.UnityMeshLab
 
         // ── Simplified settings ──
         // Fraction of the bounds diagonal, and the turn in degrees that makes a shape edge.
-        float simplifyMaxError = CollisionSimplifier.DefaultMaxError;
+        int simplifyTriangles = CollisionSimplifier.DefaultTriangles;
+        float simplifyMaxError = CollisionSimplifier.BudgetMaxError;
+        readonly CollisionSimplifiedEstimate estimate = new CollisionSimplifiedEstimate();
         float simplifyFeatureAngle = CollisionSimplifier.DefaultFeatureAngle;
 
         // ── Convex decomposition settings: the Structural preset to start with ──
@@ -115,6 +117,14 @@ namespace SashaRX.UnityMeshLab
             ctx = Context;
             existingStale = true;
             EditorApplication.hierarchyChanged += MarkExistingStale;
+            Updates(EstimateStep, true);
+        }
+
+        // The editor's update is static: the tab joins and leaves it here, never twice.
+        static void Updates(EditorApplication.CallbackFunction step, bool on)
+        {
+            EditorApplication.update -= step;
+            if (on) EditorApplication.update += step;
         }
 
         // Leaving the tab gives back the preview copies; the result stays for the FBX save, and a
@@ -122,22 +132,65 @@ namespace SashaRX.UnityMeshLab
         protected override void OnDeactivating()
         {
             EditorApplication.hierarchyChanged -= MarkExistingStale;
+            Updates(EstimateStep, false);
+            estimate.Stop();
             DestroyPreviewMeshes();
         }
 
         protected override void OnClosing()
         {
             EditorApplication.hierarchyChanged -= MarkExistingStale;
+            Updates(EstimateStep, false);
+            estimate.Stop();
             DestroyGeneratedMeshes();
         }
 
         // Another model: what was made for the old one goes, a generation for it too.
         public override void OnRefresh()
         {
+            estimate.SetSources(null, Array.Empty<(Mesh, string)>());
+            estimateSourceKey = null;
+            refreshCount++;
             CancelJob();
             DestroyGeneratedMeshes();
             existingStale = true;
         }
+
+        // The Simplified estimate follows the model and the settings while the tab shows Simplified and nothing runs.
+        void EstimateStep()
+        {
+            if (!IsActive || mode != CollisionMode.Simplified || JobBlockedBy != null || ctx?.LodGroup == null) return;
+            string key = EstimateSourceKey();
+            if (key != estimateSourceKey)
+            {
+                estimateSourceKey = key;
+                estimate.SetSources(key, SourceMeshes().ConvertAll(source => (source.mesh, source.meshName)));
+            }
+            if (estimate.Step(SimplifiedSettings())) Repaint();
+        }
+
+        string estimateSourceKey;
+
+        // What the source meshes are: the model, its source LOD, and each entry's mesh and whether it is included,
+        // so a refresh of the same model, an entry turned off in another tab or a mesh replaced reads them again.
+        string EstimateSourceKey()
+        {
+            unchecked
+            {
+                int hash = ctx.LodGroup.GetInstanceID() * 31 + ctx.SourceLodIndex;
+                if (ctx.MeshEntries != null)
+                    foreach (var entry in ctx.MeshEntries)
+                    {
+                        var mesh = entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh;
+                        hash = hash * 31 + (mesh != null ? mesh.GetInstanceID() : 0);
+                        hash = hash * 31 + (entry.include ? 1 : 0) + entry.lodIndex * 2;
+                    }
+                return hash.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + refreshCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+
+        // Each refresh (another model, an undo on this one) counts: the sources are read again.
+        int refreshCount;
 
         void MarkExistingStale()
         {
@@ -226,6 +279,7 @@ namespace SashaRX.UnityMeshLab
         void ApplyPreset(CollisionPresets.Preset preset)
         {
             mode = preset.convex ? CollisionMode.ConvexDecomposition : CollisionMode.Simplified;
+            simplifyTriangles = preset.simplified.targetTriangles;
             simplifyMaxError = preset.simplified.maxError;
             simplifyFeatureAngle = preset.simplified.featureAngle;
             float keepGap = convexMaxClosedGap;
@@ -234,7 +288,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         CollisionSimplifier.Settings SimplifiedSettings() =>
-            new CollisionSimplifier.Settings { maxError = simplifyMaxError, featureAngle = simplifyFeatureAngle, openMeshes = openMeshes };
+            new CollisionSimplifier.Settings { targetTriangles = simplifyTriangles, maxError = simplifyMaxError, featureAngle = simplifyFeatureAngle, openMeshes = openMeshes };
 
         string GenerateTooltip => mode == CollisionMode.Simplified
             ? "Make one simplified collision mesh per source mesh of the source LOD. Runs in the background; Cancel in the strip below."
@@ -242,14 +296,45 @@ namespace SashaRX.UnityMeshLab
 
         void DrawSimplifiedSettings() => UiSection.Draw("Simplified", () =>
         {
-            simplifyMaxError = UiFields.Slider("Max Error (%)",
-                "How far the collider may stand from the model, as a percentage of the model's bounds diagonal (0.5% is about 1 cm on a 2 m block). Larger: fewer triangles, rougher shape.",
-                simplifyMaxError * 100f, 0.05f, 5f) / 100f;
-            simplifyFeatureAngle = UiFields.Slider("Shape Edge Angle",
-                "Degrees. Where neighbouring faces turn by more, the edge is a shape edge (outline, kink, cut-out contour) and stays in the collider; open edges always stay. Smaller: more edges kept, more triangles.",
-                simplifyFeatureAngle, 5f, 90f);
-            openMeshes = (CollisionMeshBuilder.OpenMeshes)UiActions.Segments((int)openMeshes, OpenMeshOptions);
-        }, "One non-convex MeshCollider that keeps the model's shape edges.");
+            simplifyTriangles = UiFields.IntSlider("Triangles per Mesh",
+                "How many triangles each collision mesh should have. The simplification stops there, or earlier where it would stand farther from the model than Max Error (Fine-tuning): the line below says what the settings make, before Generate.",
+                simplifyTriangles, 16, 4096);
+            DrawEstimate();
+            if (UiSection.Tuning("Collision.SimplifiedTuning", SimplifiedTuningIsDefault, ResetSimplifiedTuning))
+            {
+                simplifyMaxError = UiFields.Slider("Max Error (%)",
+                    "The farthest the collider may stand from the model, as a percentage of its bounds diagonal (1% is 2 cm on a 2 m block). It stops the simplification before the triangle budget where the shape needs more triangles.",
+                    simplifyMaxError * 100f, 0.05f, 5f) / 100f;
+                simplifyFeatureAngle = UiFields.Slider("Shape Edge Angle",
+                    "Degrees. Where neighbouring faces turn by more, the edge is a shape edge (outline, kink, cut-out contour) the simplification keeps; open edges always stay. Smaller: more edges kept, more triangles for the same error.",
+                    simplifyFeatureAngle, 5f, 90f);
+                openMeshes = (CollisionMeshBuilder.OpenMeshes)UiActions.Segments((int)openMeshes, OpenMeshOptions);
+            }
+        }, "One non-convex MeshCollider of about the triangles asked for, its shape edges kept.");
+
+        bool SimplifiedTuningIsDefault =>
+            Mathf.Approximately(simplifyMaxError, CollisionSimplifier.BudgetMaxError) &&
+            Mathf.Approximately(simplifyFeatureAngle, CollisionSimplifier.DefaultFeatureAngle) &&
+            openMeshes == CollisionMeshBuilder.OpenMeshes.CloseHoles;
+
+        void ResetSimplifiedTuning()
+        {
+            simplifyMaxError = CollisionSimplifier.BudgetMaxError;
+            simplifyFeatureAngle = CollisionSimplifier.DefaultFeatureAngle;
+            openMeshes = CollisionMeshBuilder.OpenMeshes.CloseHoles;
+        }
+
+        // What the settings make, from the estimate the editor update keeps (EstimateStep); drawing only draws.
+        void DrawEstimate()
+        {
+            var lines = CollisionSimplifiedEstimate.Words(estimate.Lines, estimate.ShownSettings);
+            if (estimate.Busy)
+                UiStatus.Line(UiState.Running, lines.Count == 0 ? "Counting the triangles…" : "Counting the triangles for the new settings…");
+            else if (lines.Count == 0)
+                UiStatus.Line(UiState.NotRun, "The triangles are counted once the source meshes are read.");
+            foreach (var (state, text) in lines)
+                UiStatus.Line(estimate.Busy ? UiState.Stale : state, text);
+        }
 
         void DrawConvexSettings() => UiSection.Draw("Convex hulls", () =>
         {
@@ -505,16 +590,7 @@ namespace SashaRX.UnityMeshLab
         internal UiJob GenerateJob()
         {
             if (ctx?.LodGroup == null) return null;
-            var sources = new List<Source>();
-            foreach (var source in CollisionHierarchyAnalyzer.Analyze(ctx.LodGroup.transform, ctx.MeshEntries, ctx.SourceLodIndex))
-            {
-                var mesh = source.entry.originalMesh ?? source.entry.fbxMesh;
-                if (mesh == null) continue;
-                // Working geometry may carry _wc; persistence keeps the imported source's name.
-                string meshName = source.entry.fbxMesh != null ? source.entry.fbxMesh.name : mesh.name;
-                sources.Add(new Source { entry = source.entry, mesh = mesh, path = source.path, meshName = meshName,
-                    node = new CollisionReport.Node { path = source.path, mesh = meshName } });
-            }
+            var sources = SourceMeshes();
             if (sources.Count == 0)
             {
                 UvtLog.Warn("No source meshes found for collision generation.");
@@ -529,7 +605,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var settings = SimplifiedSettings();
                 job.InSlices("Reading meshes", () => ReadSources(sources))
-                   .OnWorker("Simplifying", worker => SimplifyAll(sources, settings, worker))
+                   .OnWorker("Simplifying", worker => SimplifyAll(sources, settings, worker), stallSeconds: 0) // reports per source only: no limit yet
                    .InSlices("Making meshes", () => MakeSimplified(sources, made, infos));
             }
             else
@@ -537,10 +613,27 @@ namespace SashaRX.UnityMeshLab
                 var settings = ConvexSettings();
                 job.InSlices("Reading meshes", () => ReadSources(sources))
                    .InSlices("Decomposing", () => DecomposeAll(sources, settings, made, infos))
-                   .OnWorker("Measuring the fit", worker => MeasureHulls(sources, settings.openMeshes, worker));
+                   .OnWorker("Measuring the fit", worker => MeasureHulls(sources, settings.openMeshes, worker), stallSeconds: 0); // reports per source only
             }
             job.Then((outcome, error) => Finish(outcome, error, startedMode, made, infos, sources));
             return job;
+        }
+
+        /// <summary>The source LOD's meshes, one source each, as Generate and the estimate take them.</summary>
+        List<Source> SourceMeshes()
+        {
+            var sources = new List<Source>();
+            if (ctx?.LodGroup == null) return sources;
+            foreach (var source in CollisionHierarchyAnalyzer.Analyze(ctx.LodGroup.transform, ctx.MeshEntries, ctx.SourceLodIndex))
+            {
+                var mesh = source.entry.originalMesh ?? source.entry.fbxMesh;
+                if (mesh == null) continue;
+                // Working geometry may carry _wc; persistence keeps the imported source's name.
+                string meshName = source.entry.fbxMesh != null ? source.entry.fbxMesh.name : mesh.name;
+                sources.Add(new Source { entry = source.entry, mesh = mesh, path = source.path, meshName = meshName,
+                    node = new CollisionReport.Node { path = source.path, mesh = meshName } });
+            }
+            return sources;
         }
 
         static IEnumerator<float> ReadSources(List<Source> sources)
