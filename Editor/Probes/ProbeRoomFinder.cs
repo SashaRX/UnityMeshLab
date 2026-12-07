@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using UnityEngine;
 
@@ -31,12 +32,26 @@ namespace SashaRX.UnityMeshLab
         }
     }
 
-    // A room found from the geometry alone: its places and the box around them, up to its ceiling.
+    // A room found from the geometry alone: its places, its shape as boxes over them (an L, U or T shaped or turned room in
+    // several, none reaching over a neighbour's places), and the box around them all, up to its ceiling.
     internal sealed class ProbeFoundRoom
     {
         public List<int> Cells = new List<int>();
+        public List<Bounds> Boxes = new List<Bounds>();
+        // The edges of the room's places where no place of the room is next, at their floor and at their ceiling, in pairs
+        // (a line from each even point to the next): its shape as the Scene view draws it.
+        public Vector3[] Outline = Array.Empty<Vector3>();
         public Bounds Box;
         public float Area;
+
+        // Whether a point is in the room's shape (in one of its boxes), not merely in the box around it.
+        public bool Contains(Vector3 point)
+        {
+            foreach (var box in Boxes)
+                if (box.Contains(point))
+                    return true;
+            return false;
+        }
     }
 
     // How rooms are told apart.
@@ -202,7 +217,11 @@ namespace SashaRX.UnityMeshLab
             {
                 room.Area = room.Cells.Count * cellArea;
                 if (room.Area < settings.MinArea) continue;
-                room.Box = BoxOf(room.Cells, cells, columnSize, origin, settings);
+                room.Boxes = ShapeOf(room.Cells, cells, columnSize, origin, settings);
+                room.Outline = OutlineOf(room.Cells, cells, columnSize, origin, settings);
+                room.Box = room.Boxes[0];
+                foreach (var box in room.Boxes)
+                    room.Box.Encapsulate(box);
                 rooms.Add(room);
             }
             return rooms;
@@ -269,6 +288,81 @@ namespace SashaRX.UnityMeshLab
                 best = Mathf.Min(best, Mathf.Sqrt(ex * ex + ez * ez));
             }
             return best;
+        }
+
+        // A room's places as few boxes: runs of columns along x, a run joined with the runs of the same span in the rows after
+        // it. Each box from the lowest floor to the highest ceiling of its own places.
+        static List<Bounds> ShapeOf(List<int> members, IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin, ProbeRoomFinderSettings settings)
+        {
+            // Two places of a room over one column (one over the other) stand in the same box.
+            var columns = new Dictionary<(int x, int z), List<int>>();
+            foreach (int i in members)
+            {
+                var key = (cells[i].x, cells[i].z);
+                if (!columns.TryGetValue(key, out var stack))
+                    columns.Add(key, stack = new List<int>());
+                stack.Add(i);
+            }
+            var used = new HashSet<(int x, int z)>();
+            var boxes = new List<Bounds>();
+            var piece = new List<int>();
+            foreach (var start in columns.Keys.OrderBy(key => key.z).ThenBy(key => key.x))
+            {
+                if (used.Contains(start))
+                    continue;
+                int x1 = start.x;
+                while (columns.ContainsKey((x1 + 1, start.z)) && !used.Contains((x1 + 1, start.z)))
+                    x1++;
+                int z1 = start.z;
+                while (RowFree(z1 + 1))
+                    z1++;
+                piece.Clear();
+                for (int z = start.z; z <= z1; z++)
+                    for (int x = start.x; x <= x1; x++)
+                    {
+                        used.Add((x, z));
+                        piece.AddRange(columns[(x, z)]);
+                    }
+                boxes.Add(BoxOf(piece, cells, columnSize, origin, settings));
+
+                bool RowFree(int z)
+                {
+                    for (int x = start.x; x <= x1; x++)
+                        if (!columns.ContainsKey((x, z)) || used.Contains((x, z)))
+                            return false;
+                    return true;
+                }
+            }
+            return boxes;
+        }
+
+        static Vector3[] OutlineOf(List<int> members, IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin, ProbeRoomFinderSettings settings)
+        {
+            var columns = new HashSet<(int x, int z)>();
+            foreach (int i in members)
+                columns.Add((cells[i].x, cells[i].z));
+            var lines = new List<Vector3>();
+            float half = columnSize * .5f;
+            foreach (int i in members)
+            {
+                var cell = cells[i];
+                float x = origin.x + cell.x * columnSize, z = origin.z + cell.z * columnSize;
+                float top = float.IsInfinity(cell.ceiling) || cell.ceiling - cell.floor > settings.MaxHeight ? cell.floor + settings.MaxHeight : cell.ceiling;
+                for (int d = 0; d < 4; d++)
+                {
+                    if (columns.Contains((cell.x + Dx[d], cell.z + Dz[d])))
+                        continue;
+                    // The side's two ends: along z for a side facing x, along x for one facing z.
+                    float cx = x + Dx[d] * half, cz = z + Dz[d] * half;
+                    float ax = Dx[d] != 0 ? 0f : half, az = Dx[d] != 0 ? half : 0f;
+                    foreach (float y in new[] { cell.floor, top })
+                    {
+                        lines.Add(new Vector3(cx - ax, y, cz - az));
+                        lines.Add(new Vector3(cx + ax, y, cz + az));
+                    }
+                }
+            }
+            return lines.ToArray();
         }
 
         static Bounds BoxOf(List<int> members, IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin, ProbeRoomFinderSettings settings)

@@ -82,7 +82,9 @@ namespace SashaRX.UnityMeshLab
         // Rooms given by a box, not by the hierarchy (ProbeRoomFinder's): a triangle under no room whose middle is in one is filed
         // under it, through a copy of its source made by AssignAreas.
         private (string room, Bounds box)[] _areaBoxes;
-        private readonly Dictionary<(int source, int box), int> _areaSources = new Dictionary<(int source, int box), int>();
+        // Each box's room, as an index: a room of any shape is given by several boxes, and its copy of a source is one.
+        private int[] _areaRooms;
+        private readonly Dictionary<(int source, int room), int> _areaSources = new Dictionary<(int source, int room), int>();
         // How far a triangle's middle may stand outside a room's box and still be the room's: a floor or a ceiling on its face.
         public const float AreaBoxMargin = .05f;
         // A piece under no room at least this long on some side is a shell piece of a room given by a box (a wall, a floor
@@ -121,21 +123,28 @@ namespace SashaRX.UnityMeshLab
 
         public int BoxCount => _boxes.Count;
 
-        // Rooms given by a box: the geometry under no room that reaches into one is filed under it, triangle by triangle, when
-        // the triangles are built. On the main thread, after the geometry is added: the sources' copies are made here, so
-        // building triangles on a worker changes nothing.
+        // Rooms given by boxes, a room by as many as its shape takes (a name given more than once): the geometry under no room
+        // that reaches into one is filed under it, triangle by triangle, when the triangles are built; a triangle in two rooms'
+        // boxes (by a wall between them) goes to the room it is deepest in. On the main thread, after the geometry is added: the
+        // sources' copies are made here, so building triangles on a worker changes nothing.
         public void AssignAreas(IReadOnlyList<(string room, Bounds box)> rooms)
         {
             _areaSources.Clear();
             _areaBoxes = null;
+            _areaRooms = null;
             if (rooms == null || rooms.Count == 0)
                 return;
             _areaBoxes = new (string room, Bounds box)[rooms.Count];
+            _areaRooms = new int[rooms.Count];
+            var roomIndex = new Dictionary<string, int>();
             for (int i = 0; i < rooms.Count; i++)
             {
                 var box = rooms[i].box;
                 box.Expand(AreaBoxMargin * 2f);
                 _areaBoxes[i] = (rooms[i].room, box);
+                if (!roomIndex.TryGetValue(rooms[i].room, out int room))
+                    roomIndex.Add(rooms[i].room, room = roomIndex.Count);
+                _areaRooms[i] = room;
             }
             foreach (var instance in _instances)
             {
@@ -156,10 +165,11 @@ namespace SashaRX.UnityMeshLab
                 return;
             for (int box = 0; box < _areaBoxes.Length; box++)
             {
-                if (!_areaBoxes[box].box.Intersects(bounds) || _areaSources.ContainsKey((source, box)))
+                int room = _areaRooms[box];
+                if (!_areaBoxes[box].box.Intersects(bounds) || _areaSources.ContainsKey((source, room)))
                     continue;
                 _sources.Add(_sources[source].WithArea(_areaBoxes[box].room, shell));
-                _areaSources[(source, box)] = _sources.Count - 1;
+                _areaSources[(source, room)] = _sources.Count - 1;
             }
         }
 
@@ -173,15 +183,38 @@ namespace SashaRX.UnityMeshLab
             return bounds;
         }
 
-        // The source a triangle under no room is filed under: its room's copy when its middle is in a room's box.
+        // How far a point inside a box is from its nearest side. A floor or a ceiling lies a margin from the bottom or the top of
+        // every room's box: up and down count that much less, so a floor by a wall goes by the walls.
+        private const float FloorAllowance = .5f;
+
+        private static float Depth(Bounds box, Vector3 point)
+        {
+            var min = point - box.min;
+            var max = box.max - point;
+            float across = Mathf.Min(Mathf.Min(min.x, max.x), Mathf.Min(min.z, max.z));
+            return Mathf.Min(across, Mathf.Min(min.y, max.y) + FloorAllowance);
+        }
+
+        // The source a triangle under no room is filed under: the copy of the room whose box it is deepest in.
         private int AreaSource(int source, Vector3 middle)
         {
             if (_areaBoxes == null)
                 return source;
+            int best = source;
+            float bestDepth = float.MinValue;
             for (int box = 0; box < _areaBoxes.Length; box++)
-                if (_areaBoxes[box].box.Contains(middle) && _areaSources.TryGetValue((source, box), out int copy))
-                    return copy;
-            return source;
+            {
+                var bounds = _areaBoxes[box].box;
+                if (!bounds.Contains(middle) || !_areaSources.TryGetValue((source, _areaRooms[box]), out int copy))
+                    continue;
+                float depth = Depth(bounds, middle);
+                if (depth > bestDepth)
+                {
+                    best = copy;
+                    bestDepth = depth;
+                }
+            }
+            return best;
         }
 
         // Front-face normals follow Unity's rendering: a mirrored transform flips the winding, so the sign of the determinant flips the normal back.
