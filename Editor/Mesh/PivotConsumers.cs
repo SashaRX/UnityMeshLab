@@ -187,7 +187,18 @@ namespace SashaRX.UnityMeshLab
             if (meshes != null)
                 foreach (var collider in instanceRoot.GetComponentsInChildren<MeshCollider>(true))
                 {
-                    if (collider.sharedMesh == null || FromModel(collider, modelRoot)) continue;
+                    if (collider.sharedMesh == null) continue;
+                    // One the model brings (Generate Colliders) moves with the file only while it keeps the
+                    // model's mesh and stands against the root as in the model.
+                    if (PrefabUtility.GetCorrespondingObjectFromOriginalSource(collider) is MeshCollider own && own.transform.IsChildOf(modelRoot))
+                    {
+                        if (collider.sharedMesh != own.sharedMesh)
+                            return $"'{instanceRoot.name}/{collider.name}' has its MeshCollider set to '{collider.sharedMesh.name}' instead of the model's mesh, which does not move with the file: revert that override first";
+                        if (!CollisionConsumers.SameMatrix(instanceRoot.worldToLocalMatrix * collider.transform.localToWorldMatrix,
+                                modelRoot.worldToLocalMatrix * own.transform.localToWorldMatrix, 1e-4f))
+                            return $"'{instanceRoot.name}/{collider.name}' (MeshCollider) is moved, turned or scaled against its root otherwise than in the model: revert that override first";
+                        continue;
+                    }
                     bool modelMesh = meshes.Contains(collider.sharedMesh);
                     var node = PrefabUtility.GetCorrespondingObjectFromOriginalSource(collider.transform);
                     bool onModelNode = node != null && node.IsChildOf(modelRoot);
