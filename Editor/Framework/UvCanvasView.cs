@@ -1485,7 +1485,8 @@ namespace SashaRX.UnityMeshLab
             return bary.x >= eps && bary.y >= eps && bary.z >= eps;
         }
 
-        List<MeshEntry> FilteredEntries(UvToolContext ctx)
+        // The entries the canvas draws: those of the isolated mesh group when one is isolated.
+        internal List<MeshEntry> FilteredEntries(UvToolContext ctx)
         {
             var ee = Entries(ctx);
             if (EntriesOverride != null || !ctx.RepackPerMesh || ctx.IsolatedMeshGroup < 0) return ee;
