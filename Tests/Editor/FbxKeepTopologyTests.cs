@@ -143,6 +143,7 @@ namespace SashaRX.UnityMeshLab.Tests
             using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
             var plate = FbxStructureEdit.FindNodes(saved.Scene, "Plate").Single().GetMesh();
             CollectionAssert.AreEqual(new[] { 3, 3, 3, 3, 3, 4, 4 }, Sizes(plate), "the untouched quads stay, the changed quad's two faces are triangles");
+            Assert.AreEqual(Plate().controlPoints.Length / 3, plate.GetControlPointsCount(), "the changed faces share the kept quads' corners: no seam, no doubled points");
         }
 
         // A cube of six quads, side 50.

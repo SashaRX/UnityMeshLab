@@ -1364,6 +1364,8 @@ namespace SashaRX.UnityMeshLab
             var piece = new FbxPolygonCopy.Piece
             {
                 mesh = target.mesh, place = move, uvNames = options.uvSetNamesOf?.Invoke(target.mesh.GetName()), ngon = options.ngonCut?.Invoke(target.mesh),
+                // A collision mesh carries no UV sets and no vertex colours (FBX_PIPELINE_CHECKLIST).
+                shapeOnly = true,
             };
             FbxMesh made;
             try { made = FbxPolygonCopy.Build(scene, target.mesh.GetName(), new List<FbxPolygonCopy.Piece> { piece }, FbxPolygonCopy.KeepMaterials, options.warnings); }
@@ -1457,17 +1459,22 @@ namespace SashaRX.UnityMeshLab
                     var face = new int[size];
                     Array.Copy(corners, f, face, 0, size);
                     if (face.Any(c => c < 0 || c >= topology.CornerCount)) return null;
+                    if (MixesPolygons(face, topology, split)) continue;
                     int p = topology.cornerPolygon[face[0]];
-                    if (face.Any(c => topology.cornerPolygon[c] != p))
-                    {
-                        split.Add(p);
-                        continue;
-                    }
                     if (!polygonFaces.TryGetValue(p, out var list)) polygonFaces[p] = list = new List<(int, long, long, long, long)>();
                     list.Add(keys.FileFace(s, face));
                 }
             }
             return polygonFaces;
+        }
+
+        // A face across polygons: none of them is kept (each goes in split), or the face would be there twice.
+        static bool MixesPolygons(int[] face, FbxLayerChannels.Topology topology, HashSet<int> split)
+        {
+            int p = topology.cornerPolygon[face[0]];
+            if (Array.TrueForAll(face, c => topology.cornerPolygon[c] == p)) return false;
+            foreach (int c in face) split.Add(topology.cornerPolygon[c]);
+            return true;
         }
 
         // The file's polygons Unity still shows face for face; their faces are marked used.
@@ -1537,7 +1544,7 @@ namespace SashaRX.UnityMeshLab
             var changed = FbxMeshData.FromTriangles(source, r.fit, r.reverse, r.submeshMaterials);
             if (changed.polygonSizes.Length == 0) return null;
             var temporary = FbxStructureEdit.CreateMesh(scene, r.mesh.GetName() + "__changed", changed);
-            pieces.Add(new FbxPolygonCopy.Piece { mesh = temporary, uvNames = changed.uvNames });
+            pieces.Add(new FbxPolygonCopy.Piece { mesh = temporary, uvNames = changed.uvNames, weld = true });
             return temporary;
         }
 

@@ -46,6 +46,13 @@ namespace SashaRX.UnityMeshLab
             /// import cut it; null or an empty list cuts it as a fan from its first corner.
             /// </summary>
             public Func<int, IReadOnlyList<int[]>> ngon;
+            /// <summary>Only the shape: the piece's UV sets and vertex colours are left out (a collision mesh).</summary>
+            public bool shapeOnly;
+            /// <summary>
+            /// A point of this piece where an earlier piece has one becomes that point: faces written
+            /// beside the file's polygons share their corners instead of opening a seam.
+            /// </summary>
+            public bool weld;
         }
 
         /// <summary>An affine map of doubles: x' = L x + t, L row by row.</summary>
@@ -228,6 +235,7 @@ namespace SashaRX.UnityMeshLab
         {
             var pointOf = new Dictionary<(int piece, int point), int>();
             var points = new List<double[]>();
+            var weld = reads.Exists(r => r.piece.weld) ? new Welding(reads) : null;
             var sizes = new List<int>();
             var cornerPoint = new List<int>();
             var cornerSource = new List<(int piece, int corner)>();
@@ -244,7 +252,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         // A mirroring map reverses the winding: the first corner stays, the others run back.
                         int corner = face[read.mirrored && k > 0 ? size - k : k];
-                        cornerPoint.Add(PointOf(read, r, read.topology.cornerControlPoint[corner], pointOf, points));
+                        cornerPoint.Add(PointOf(read, r, read.topology.cornerControlPoint[corner], pointOf, points, weld));
                         cornerSource.Add((r, corner));
                     }
                 }
@@ -252,17 +260,78 @@ namespace SashaRX.UnityMeshLab
             return new Layout(sizes, cornerPoint, cornerSource, polygonSource, points);
         }
 
-        // The new mesh's point for a piece's control point, added at its first use.
-        static int PointOf(Read read, int piece, int sourcePoint, Dictionary<(int piece, int point), int> pointOf, List<double[]> points)
+        // The new mesh's point for a piece's control point, added at its first use (or, for a
+        // welding piece, an earlier piece's point at its place).
+        static int PointOf(Read read, int piece, int sourcePoint, Dictionary<(int piece, int point), int> pointOf, List<double[]> points, Welding weld)
         {
             if (pointOf.TryGetValue((piece, sourcePoint), out int point)) return point;
             var v = read.piece.mesh.GetControlPointAt(sourcePoint);
             var xyzw = new[] { v.X, v.Y, v.Z, v.W };
             read.place?.Point(xyzw);
-            point = points.Count;
+            point = read.piece.weld && weld != null ? weld.Find(xyzw, points, piece) : -1;
+            if (point < 0)
+            {
+                point = points.Count;
+                points.Add(xyzw);
+                weld?.Add(xyzw, point, piece);
+            }
             pointOf[(piece, sourcePoint)] = point;
-            points.Add(xyzw);
             return point;
+        }
+
+        // The points laid out so far in cells of the reach a millionth of the pieces' extent: a
+        // welding piece's point finds an earlier piece's point within reach.
+        sealed class Welding
+        {
+            readonly double reach;
+            readonly Dictionary<(long, long, long), List<(int point, int piece)>> cells = new Dictionary<(long, long, long), List<(int point, int piece)>>();
+
+            internal Welding(List<Read> reads)
+            {
+                double extent = 0;
+                foreach (var read in reads)
+                    for (int i = 0; i < read.piece.mesh.GetControlPointsCount(); i++)
+                    {
+                        var v = read.piece.mesh.GetControlPointAt(i);
+                        extent = Math.Max(extent, Math.Max(Math.Abs(v.X), Math.Max(Math.Abs(v.Y), Math.Abs(v.Z))));
+                    }
+                reach = Math.Max(extent * 1e-6, 1e-9);
+            }
+
+            (long, long, long) Cell(double[] p) => ((long)Math.Floor(p[0] / reach), (long)Math.Floor(p[1] / reach), (long)Math.Floor(p[2] / reach));
+
+            internal void Add(double[] p, int point, int piece)
+            {
+                var cell = Cell(p);
+                if (!cells.TryGetValue(cell, out var list)) cells[cell] = list = new List<(int, int)>();
+                list.Add((point, piece));
+            }
+
+            // An earlier piece's point within reach of p, or -1.
+            internal int Find(double[] p, List<double[]> points, int piece)
+            {
+                foreach (var cell in Around(Cell(p)))
+                {
+                    if (!cells.TryGetValue(cell, out var list)) continue;
+                    foreach (var (point, owner) in list)
+                        if (owner < piece && Near(points[point], p)) return point;
+                }
+                return -1;
+            }
+
+            static IEnumerable<(long, long, long)> Around((long x, long y, long z) c)
+            {
+                for (long dx = -1; dx <= 1; dx++)
+                    for (long dy = -1; dy <= 1; dy++)
+                        for (long dz = -1; dz <= 1; dz++)
+                            yield return (c.x + dx, c.y + dy, c.z + dz);
+            }
+
+            bool Near(double[] a, double[] b)
+            {
+                double ex = a[0] - b[0], ey = a[1] - b[1], ez = a[2] - b[2];
+                return ex * ex + ey * ey + ez * ez <= reach * reach;
+            }
         }
 
         // Every element any piece has, in a fixed order; a tangent frame only when every piece has it.
@@ -364,6 +433,9 @@ namespace SashaRX.UnityMeshLab
                 var layer = mesh.GetLayer(l);
                 if (layer != null) uv = ReadLayer(read, layer, l, uv);
             }
+            if (piece.shapeOnly)
+                foreach (var key in read.elements.Keys.Where(k => k.kind == Kind.Uv || k.kind == Kind.Color).ToList())
+                    read.elements.Remove(key);
             return read;
         }
 
