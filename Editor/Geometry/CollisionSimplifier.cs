@@ -40,6 +40,8 @@ namespace SashaRX.UnityMeshLab
             /// <summary>meshoptimizer's own estimate, model units.</summary>
             internal float resultError;
             internal int shapeEdges, regions;
+            /// <summary>Flat regions rebuilt, vertices taken out of them, edges flipped.</summary>
+            internal CollisionPlanarRegions.Stats flat;
         }
 
         internal static bool ValidSettings(Settings settings) =>
@@ -71,12 +73,46 @@ namespace SashaRX.UnityMeshLab
                 settings.targetRatio, error, MeshoptNative.SimplifyErrorAbsolute,
                 output, out uint outCount, out float outError);
             if (code != 0) { result.error = $"meshoptimizer refused the mesh (code {code})"; return result; }
-            Compact(welded, regions.weldedOf, output, (int)outCount, out result.positions, out result.indices);
+            Compact(welded, regions.weldedOf, output, (int)outCount, out var positionsOut, out var indicesOut);
+            // meshoptimizer fans a flat area from whatever vertices it kept: rebuild those areas.
+            // With no error left over the cleanup is skipped: it may move the surface only within that budget.
+            var flat = FlatSettings(error, outError, settings.featureAngle);
+            if (flat.planeTolerance > 0)
+                CollisionPlanarRegions.Rebuild(positionsOut, indicesOut, flat,
+                    out result.positions, out result.indices, out result.flat);
+            else
+            {
+                result.positions = positionsOut;
+                result.indices = indicesOut;
+            }
             if (result.indices.Length == 0) { result.error = "Simplification removed all triangles; lower Max Error"; return result; }
-            result.resultError = outError;
+            result.resultError = FinalError(outError, flat, result.flat);
             result.ok = true;
             return result;
         }
+
+        /// <summary>
+        /// Faces within 1° (never more than the shape edge angle, so a shape edge kept by the
+        /// simplification is never merged away) and near one plane are one flat area. The distance to the
+        /// plane is a quarter of the error at most, and no more than a third of what meshoptimizer left of it,
+        /// so the cleanup's bound (three times the distance, see <see cref="FinalError"/>) keeps the whole within the error.
+        /// No error left over gives no tolerance, and the cleanup is skipped.
+        /// </summary>
+        internal static CollisionPlanarRegions.Settings FlatSettings(float error, float simplifyError, float featureAngle)
+        {
+            float left = Mathf.Max(0, error - simplifyError) / 3f;
+            return new CollisionPlanarRegions.Settings { angle = Mathf.Min(CollisionPlanarRegions.DefaultAngle, featureAngle),
+                planeTolerance = Mathf.Max(0, Mathf.Min(error * .25f, left)) };
+        }
+
+        /// <summary>
+        /// The error after the flat cleanup: meshoptimizer's own, plus, when the cleanup took vertices out or flipped edges,
+        /// its bound: every face of a flat area lies within the tolerance of its plane on either side (twice the
+        /// tolerance across), and an outline vertex goes only while every outline point taken out stays within
+        /// the tolerance of the new edge (once more).
+        /// </summary>
+        internal static float FinalError(float simplifyError, CollisionPlanarRegions.Settings flat, CollisionPlanarRegions.Stats stats) =>
+            stats.removedVertices > 0 || stats.flips > 0 ? simplifyError + 3 * flat.planeTolerance : simplifyError;
 
         internal static float Diagonal(Vector3[] points)
         {
