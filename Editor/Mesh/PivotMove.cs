@@ -14,6 +14,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -127,7 +128,7 @@ namespace SashaRX.UnityMeshLab
             target.points = unique.ToArray();
             target.bounds = bounds;
             if (target.meshes.Count == 0) target.blockedBy ??= "The model has no mesh to move";
-            target.blockedBy ??= SidecarBlock(fbxPath) ?? SceneEditBlock(instance, model) ?? InstancedBlock(target);
+            target.blockedBy ??= StageBlock() ?? SidecarBlock(fbxPath) ?? SceneEditBlock(instance, model) ?? InstancedBlock(target);
             return target;
         }
 
@@ -166,6 +167,13 @@ namespace SashaRX.UnityMeshLab
         // The selected instance must take the move as the model does: its meshes the model's, placed as
         // in the model (the write checks every other instance the same way).
         static string SceneEditBlock(Transform instance, GameObject model) => PivotConsumers.Mismatch(instance, model);
+
+        // Prefab Mode shows a prefab's contents in a stage of its own, which neither the loaded scenes nor
+        // the saved prefab assets hold: an instance there, unsaved, would not be kept in place.
+        internal static string StageBlock()
+            => PrefabStageUtility.GetCurrentPrefabStage() != null
+                ? "Prefab Mode is open: save and close it first, then move the pivot from a scene"
+                : null;
 
         // One mesh on several nodes moves under each of them by one shift: only where they stand alike.
         static string InstancedBlock(PivotTarget target)
@@ -270,7 +278,7 @@ namespace SashaRX.UnityMeshLab
             }
             string file = System.IO.Path.GetFileName(target.fbxPath);
             using var plan = new FbxStructurePlan();
-            string refused = PlanShifts(target, pivot, plan);
+            string refused = StageBlock() ?? PlanShifts(target, pivot, plan);
             if (refused != null) return refused;
             var consumers = PivotConsumers.Scan(target.model, target.fbxPath, pivot);
             if (consumers.Refusals.Count > 0)
