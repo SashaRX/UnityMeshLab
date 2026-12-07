@@ -112,6 +112,10 @@ namespace SashaRX.UnityMeshLab
         // A mesh that stays in the file (another node shows it too) → the nodes that leave it: only
         // an object of one of those names is the split or merged-away one.
         readonly Dictionary<string, HashSet<string>> onlyNodes = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        // Such a mesh → the path in the model of a node that keeps it. The import names a mesh
+        // several nodes show after the first of them, so with that node gone it comes back under
+        // another name, and an object holding it for itself (not through its prefab) loses it.
+        readonly Dictionary<string, string> keeperOf = new Dictionary<string, string>(StringComparer.Ordinal);
         readonly List<Root> roots = new List<Root>();
         readonly List<string> refusals = new List<string>();
 
@@ -126,7 +130,12 @@ namespace SashaRX.UnityMeshLab
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
             var nodes = model != null ? model.GetComponentsInChildren<MeshFilter>(true).Where(f => f.sharedMesh != null).ToList() : new List<MeshFilter>();
             // A mesh another node still shows stays in the file: its consumers keep it.
-            bool Stays(string mesh, IEnumerable<string> leaving) => nodes.Exists(f => f.sharedMesh.name == mesh && !leaving.Contains(f.name));
+            bool Stays(string mesh, IEnumerable<string> leaving)
+            {
+                var keeper = nodes.Find(f => f.sharedMesh.name == mesh && !leaving.Contains(f.name));
+                if (keeper != null) keeperOf[mesh] = CollisionHierarchyAnalyzer.RelativePath(model.transform, keeper.transform);
+                return keeper != null;
+            }
             Transform NodeOf(MeshMergeRecords.Part part) => nodes.Find(f => f.name == part.nodeName && f.sharedMesh.name == part.meshName)?.transform;
             foreach (var (_, kept) in pairs) roles[kept.meshName] = Role.Kept;
             foreach (var (absorbed, kept) in pairs)
@@ -190,6 +199,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var filter in gameObject.GetComponentsInChildren<MeshFilter>(true))
             {
                 var role = RoleOf(filter, filter.sharedMesh);
+                if (role == Role.None) ScanShared(root, transform, filter, filter.sharedMesh, -1);
                 if (role != Role.SplitSource && role != Role.Absorbed) continue;
                 if (Inherited(filter, filter.sharedMesh))
                 {
@@ -223,6 +233,14 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
+        // An object of a node that keeps a shared mesh in the file, holding the mesh for itself: it
+        // is given the mesh again after the import, which may have renamed it.
+        void ScanShared(Root root, Transform transform, Component component, Mesh mesh, int collider)
+        {
+            if (!IsFileMesh(mesh) || !keeperOf.ContainsKey(mesh.name) || Inherited(component, mesh)) return;
+            root.uses.Add(new Use { path = PathOf(transform, component), role = Role.None, mesh = mesh.name, collider = collider });
+        }
+
         static bool Overridden(Component component)
         {
             var source = PrefabUtility.GetCorrespondingObjectFromSource(component);
@@ -234,6 +252,7 @@ namespace SashaRX.UnityMeshLab
         void ScanCollider(Root root, Transform transform, MeshCollider collider, Func<Component, string> where)
         {
             var role = RoleOf(collider, collider.sharedMesh);
+            if (role == Role.None) ScanShared(root, transform, collider, collider.sharedMesh, Array.IndexOf(collider.GetComponents<MeshCollider>(), collider));
             if (role != Role.SplitSource && role != Role.Absorbed) return;
             if (Inherited(collider, collider.sharedMesh))
             {
@@ -346,9 +365,10 @@ namespace SashaRX.UnityMeshLab
             var transform = gameObject.transform;
             // A split object's renderer path → the renderers that took its place.
             var replaced = new Dictionary<string, List<Renderer>>(StringComparer.Ordinal);
-            int changed = root.uses.Count(use => use.collider < 0 && ApplyFilter(transform, use, replaced, meshes, model, undo));
+            int changed = root.uses.Count(use => use.role == Role.None && KeepShared(transform, use, model, undo));
+            changed += root.uses.Count(use => use.role != Role.None && use.collider < 0 && ApplyFilter(transform, use, replaced, meshes, model, undo));
             // Last collider first: removing one leaves the indices of those before it as scanned.
-            changed += root.uses.Where(use => use.collider >= 0).OrderByDescending(use => use.collider)
+            changed += root.uses.Where(use => use.role != Role.None && use.collider >= 0).OrderByDescending(use => use.collider)
                 .Count(use => MoveCollider(transform, use, replaced, meshes, undo));
             foreach (var slots in root.lods)
             {
@@ -356,6 +376,43 @@ namespace SashaRX.UnityMeshLab
                 if (groupNode != null && groupNode.TryGetComponent<LODGroup>(out var group) && Rebind(group, slots, transform, replaced, undo)) changed++;
             }
             return changed;
+        }
+
+        // An object of a node that keeps a shared mesh: the mesh the keeping node shows now, when
+        // the import renamed it and the object lost it.
+        bool KeepShared(Transform root, Use use, GameObject model, bool undo)
+        {
+            var node = CollisionHierarchyAnalyzer.Find(root, use.path);
+            var keeper = model != null ? CollisionHierarchyAnalyzer.Find(model.transform, keeperOf[use.mesh]) : null;
+            if (node == null || keeper == null || !keeper.TryGetComponent<MeshFilter>(out var kept) || kept.sharedMesh == null) return false;
+            var target = Holder(node, use.collider);
+            if (target == null || target.Mesh != null) return false;
+            if (undo) Undo.RecordObject(target.Owner, UndoLabel);
+            target.Mesh = kept.sharedMesh;
+            if (PrefabUtility.IsPartOfPrefabInstance(target.Owner)) PrefabUtility.RecordPrefabInstancePropertyModifications(target.Owner);
+            return true;
+        }
+
+        // The object's MeshFilter (collider -1) or its MeshCollider of that index, as one mesh slot.
+        static MeshHolder Holder(Transform node, int collider)
+        {
+            if (collider < 0) return node.TryGetComponent<MeshFilter>(out var filter) ? new MeshHolder(filter) : null;
+            var colliders = node.GetComponents<MeshCollider>();
+            return collider < colliders.Length ? new MeshHolder(colliders[collider]) : null;
+        }
+
+        sealed class MeshHolder
+        {
+            readonly MeshFilter filter;
+            readonly MeshCollider collider;
+            public MeshHolder(MeshFilter filter) => this.filter = filter;
+            public MeshHolder(MeshCollider collider) => this.collider = collider;
+            public Component Owner => filter != null ? filter : collider;
+            public Mesh Mesh
+            {
+                get => filter != null ? filter.sharedMesh : collider.sharedMesh;
+                set { if (filter != null) filter.sharedMesh = value; else collider.sharedMesh = value; }
+            }
         }
 
         // An object that showed a mesh the file no longer has: the split's parts take its place,
