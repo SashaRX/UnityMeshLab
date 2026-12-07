@@ -327,6 +327,35 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AMaterialGivenTheRendererBeforeTheSplitIsSavedOnItsPart()
+        {
+            var (path, instance) = Model();
+            var crate = Renderer(instance, "Crate");
+            var steel = new Material(Shader.Find("Standard")) { name = "Steel" };
+            created.Add(steel);
+            var materials = crate.sharedMaterials;
+            int metal = Array.FindIndex(materials, m => m != null && m.name == "Metal");
+            Assert.That(metal, Is.GreaterThanOrEqualTo(0), "the fixture's crate shows Metal");
+            materials[metal] = steel;
+            crate.sharedMaterials = materials;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(crate);
+            var group = instance.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.1f, instance.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(group);
+            ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
+            SplitCrate(ctx);
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
+            // A part is named for the material it shows.
+            var node = FbxStructureEdit.FindNodes(saved.Scene, "Crate_Steel").Single();
+            Assert.AreEqual("Steel", node.GetMaterial(0).GetName(), "the override made before the split goes to the part's node");
+            Assert.AreEqual("Wood", FbxStructureEdit.FindNodes(saved.Scene, "Crate_Wood").Single().GetMaterial(0).GetName(), "a submesh left as the model has it keeps its material");
+        }
+
+        [Test]
         public void TwoPartsOfOneNameAreRefused()
         {
             var plan = new FbxStructurePlan();

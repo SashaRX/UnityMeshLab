@@ -459,11 +459,29 @@ namespace SashaRX.UnityMeshLab
             var part = new FbxStructurePlan.SplitPart { name = record.name, mesh = result, submesh = record.submesh, exact = result == record.part && record.Untouched(result) };
             if (entry.renderer != null && ImportsMaterials(record.fbxPath))
             {
+                // Against the model's own material of the submesh: one given the renderer before
+                // the split is as much the renderer's as one given its part after it.
+                var original = ModelSubmeshMaterial(record) ?? record.material;
                 var materials = UvToolHub.OriginalPreviewMaterials(entry.renderer, forAssetWrite: true);
-                var now = WithoutStrayPreviews(materials, new[] { record.material }, entry.renderer.name);
-                if (now.Length > 0 && now[0] != record.material) { part.material = now[0]; part.replaced = record.material; }
+                var now = WithoutStrayPreviews(materials, new[] { original }, entry.renderer.name);
+                if (now.Length > 0 && now[0] != original) { part.material = now[0]; part.replaced = original; }
             }
             split.parts.Add(part);
+        }
+
+        // The material the imported model gives the split node's submesh; null where the model has no such node.
+        static Material ModelSubmeshMaterial(MeshSplitRecords.Record record)
+        {
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(record.fbxPath);
+            if (model == null) return null;
+            foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
+            {
+                var mesh = RendererMesh(renderer);
+                if (renderer.name != record.source.nodeName || mesh == null || mesh.name != record.source.meshName) continue;
+                var materials = renderer.sharedMaterials;
+                return record.submesh < materials.Length ? materials[record.submesh] : null;
+            }
+            return null;
         }
 
         static bool SamePart(MeshMergeRecords.Part a, MeshMergeRecords.Part b)

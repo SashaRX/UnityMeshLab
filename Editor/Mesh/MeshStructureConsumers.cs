@@ -235,7 +235,9 @@ namespace SashaRX.UnityMeshLab
             // A split object's renderer path → the renderers that took its place.
             var replaced = new Dictionary<string, List<Renderer>>(StringComparer.Ordinal);
             int changed = root.uses.Count(use => use.collider < 0 && ApplyFilter(transform, use, replaced, meshes, model, undo));
-            changed += root.uses.Count(use => use.collider >= 0 && MoveCollider(transform, use, replaced, meshes, undo));
+            // Last collider first: removing one leaves the indices of those before it as scanned.
+            changed += root.uses.Where(use => use.collider >= 0).OrderByDescending(use => use.collider)
+                .Count(use => MoveCollider(transform, use, replaced, meshes, undo));
             foreach (var slots in root.lods)
             {
                 var groupNode = CollisionHierarchyAnalyzer.Find(transform, slots.path);
