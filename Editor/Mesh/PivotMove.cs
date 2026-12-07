@@ -163,19 +163,9 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
-        // A renderer of the instance showing a mesh that is not the model's: a Mesh Lab edit in the
-        // scene, not yet saved, which the write would leave where it is.
-        static string SceneEditBlock(Transform instance, GameObject model)
-        {
-            var modelMeshes = new HashSet<Mesh>(model.GetComponentsInChildren<MeshFilter>(true).Select(f => f.sharedMesh).Where(m => m != null));
-            foreach (var filter in instance.GetComponentsInChildren<MeshFilter>(true))
-            {
-                if (filter.sharedMesh == null || modelMeshes.Contains(filter.sharedMesh)) continue;
-                if (PrefabUtility.GetCorrespondingObjectFromOriginalSource(filter) == null) continue;
-                return $"'{filter.name}' shows '{filter.sharedMesh.name}', an edit not saved into the FBX: save it first";
-            }
-            return null;
-        }
+        // The selected instance must take the move as the model does: its meshes the model's, placed as
+        // in the model (the write checks every other instance the same way).
+        static string SceneEditBlock(Transform instance, GameObject model) => PivotConsumers.Mismatch(instance, model);
 
         // One mesh on several nodes moves under each of them by one shift: only where they stand alike.
         static string InstancedBlock(PivotTarget target)
@@ -283,6 +273,12 @@ namespace SashaRX.UnityMeshLab
             string refused = PlanShifts(target, pivot, plan);
             if (refused != null) return refused;
             var consumers = PivotConsumers.Scan(target.model, target.fbxPath);
+            if (consumers.Refusals.Count > 0)
+            {
+                string why = $"'{file}' was not written: {string.Join("; ", consumers.Refusals)}";
+                UvtLog.Error("[Pivot] " + why + ".");
+                return why;
+            }
             var bindings = FbxExport.CaptureSceneMeshReferences(target.fbxPath, Array.Empty<MeshEntry>());
             FbxWriteOutcome outcome;
             try { outcome = FbxChannelWrite.WriteOutcome(target.fbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, null, null, plan); }

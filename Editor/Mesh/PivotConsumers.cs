@@ -22,7 +22,11 @@ namespace SashaRX.UnityMeshLab
     {
         readonly List<Transform> scene = new List<Transform>();
         readonly List<string> prefabs = new List<string>();
+        readonly List<string> refusals = new List<string>();
         GameObject model;
+
+        /// <summary>Why an instance could not be kept in place, so the write must not happen; empty when it may.</summary>
+        internal IReadOnlyList<string> Refusals => refusals;
 
         /// <summary>Scene objects that show the model's meshes outside an instance of it: they move with the meshes.</summary>
         internal int Unpacked { get; private set; }
@@ -35,12 +39,52 @@ namespace SashaRX.UnityMeshLab
             foreach (var root in CollisionConsumers.LoadedSceneRoots())
                 foreach (var t in root.GetComponentsInChildren<Transform>(true))
                 {
-                    if (PrefabUtility.IsOutermostPrefabInstanceRoot(t.gameObject) && IsModel(t.gameObject, model)) consumers.scene.Add(t);
+                    if (PrefabUtility.IsOutermostPrefabInstanceRoot(t.gameObject) && IsModel(t.gameObject, model))
+                    {
+                        consumers.scene.Add(t);
+                        consumers.Check(t, null);
+                    }
                     if (t.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null && meshes.Contains(filter.sharedMesh)
                         && !PrefabUtility.IsPartOfPrefabInstance(filter)) consumers.Unpacked++;
                 }
             consumers.prefabs.AddRange(CollisionConsumers.DependentPrefabs(fbxPath));
+            foreach (string path in consumers.prefabs)
+                CollisionConsumers.WithContents(path, contents =>
+                {
+                    foreach (var t in contents.GetComponentsInChildren<Transform>(true))
+                        if (PrefabUtility.IsOutermostPrefabInstanceRoot(t.gameObject) && IsModel(t.gameObject, model)) consumers.Check(t, path);
+                    return false;
+                });
             return consumers;
+        }
+
+        void Check(Transform instanceRoot, string prefab)
+        {
+            string why = Mismatch(instanceRoot, model);
+            if (why != null) refusals.Add((prefab != null ? $"in '{prefab}', " : "") + why);
+        }
+
+        /// <summary>
+        /// Why moving <paramref name="instanceRoot"/> by the pivot would not keep its meshes in place, or
+        /// null: a mesh node of the model shows another mesh than the model's (an edit not saved into the
+        /// FBX), or stands against the root otherwise than in the model (a position, rotation or scale
+        /// override below the root), so the shift made from the model's placement would not cancel there.
+        /// </summary>
+        internal static string Mismatch(Transform instanceRoot, GameObject model)
+        {
+            var modelRoot = model.transform;
+            foreach (var filter in instanceRoot.GetComponentsInChildren<MeshFilter>(true))
+            {
+                var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(filter);
+                if (source == null || !source.transform.IsChildOf(modelRoot)) continue;
+                if (filter.sharedMesh != source.sharedMesh)
+                    return $"'{instanceRoot.name}/{filter.name}' shows '{(filter.sharedMesh != null ? filter.sharedMesh.name : "no mesh")}' instead of the model's mesh (an edit not saved into the FBX): save it or revert it first";
+                var placed = instanceRoot.worldToLocalMatrix * filter.transform.localToWorldMatrix;
+                var expected = modelRoot.worldToLocalMatrix * source.transform.localToWorldMatrix;
+                if (!CollisionConsumers.SameMatrix(placed, expected, 1e-4f))
+                    return $"'{instanceRoot.name}/{filter.name}' is moved, turned or scaled against its root otherwise than in the model: revert that override first";
+            }
+            return null;
         }
 
         static bool IsModel(GameObject instanceRoot, GameObject model)
@@ -74,6 +118,7 @@ namespace SashaRX.UnityMeshLab
                         if (t != contents.transform)
                         {
                             t.localPosition = PivotMove.MovedPosition(t.localPosition, t.localRotation, t.localScale, pivot);
+                            PrefabUtility.RecordPrefabInstancePropertyModifications(t);
                             changed = true;
                         }
                         int kept = KeepAdded(t, t, pivot, false);
@@ -107,6 +152,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (undo) Undo.RecordObject(child, "Move Pivot");
                     child.localPosition += offset;
+                    Recorded(child);
                     kept++;
                 }
                 else kept += KeepAdded(instanceRoot, child, pivot, undo);
@@ -122,22 +168,32 @@ namespace SashaRX.UnityMeshLab
                 case BoxCollider box:
                     Record(box, undo);
                     box.center += offset;
+                    Recorded(box);
                     return true;
                 case SphereCollider sphere:
                     Record(sphere, undo);
                     sphere.center += offset;
+                    Recorded(sphere);
                     return true;
                 case CapsuleCollider capsule:
                     Record(capsule, undo);
                     capsule.center += offset;
+                    Recorded(capsule);
                     return true;
                 case LODGroup group:
                     Record(group, undo);
                     group.localReferencePoint += offset;
+                    Recorded(group);
                     return true;
                 default:
                     return false;
             }
+        }
+
+        // An object of a prefab instance keeps the change as an override only once it is recorded.
+        static void Recorded(UnityEngine.Object target)
+        {
+            if (PrefabUtility.IsPartOfPrefabInstance(target)) PrefabUtility.RecordPrefabInstancePropertyModifications(target);
         }
 
         static void Record(UnityEngine.Object target, bool undo)
