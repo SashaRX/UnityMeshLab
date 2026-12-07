@@ -1,0 +1,262 @@
+using System.Collections.Generic;
+using System.Threading;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // Cutout materials: the view passes through their holes on the rays (TriangleAlphaClip through TriangleBvh) and in the
+    // rendered views, and a material is read as cutout by its queue, its clip switch or keyword, or its tag.
+    public sealed class VisibilityCutoutTests
+    {
+        // A wall across z = at, x and y within ±half, UV (0,0) at (-half, -half) and (1,1) at (half, half).
+        internal static (Vector3[] vertices, Vector2[] uvs, int[] triangles) Wall(float at, float half, float y = 0f)
+        {
+            var vertices = new[]
+            {
+                new Vector3(-half, y - half, at), new Vector3(half, y - half, at), new Vector3(half, y + half, at), new Vector3(-half, y + half, at),
+            };
+            var uvs = new[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f) };
+            return (vertices, uvs, new[] { 0, 2, 1, 0, 3, 2 });
+        }
+
+        // A clip giving every triangle the one mask of texels (width × height, rows from the bottom).
+        internal static TriangleAlphaClip Clip(int triangles, Vector2[] uvs, byte[] texels, int width, int height, float cutoff = .5f)
+        {
+            var maskOf = new int[triangles];
+            return new TriangleAlphaClip
+            {
+                maskOf = maskOf, uvs = uvs, texels = texels,
+                masks = new[]
+                {
+                    new TriangleAlphaClip.Mask
+                    {
+                        width = width, height = height, threshold = TriangleAlphaClip.Threshold(cutoff), scaleOffset = new Vector4(1f, 1f, 0f, 0f),
+                    },
+                },
+            };
+        }
+
+        [Test]
+        public void ThresholdHolesExactlyTheTexelsUnderTheCutoff()
+        {
+            Assert.AreEqual(128, TriangleAlphaClip.Threshold(.5f), "127/255 is under .5, 128/255 is not");
+            Assert.AreEqual(255, TriangleAlphaClip.Threshold(1f), "only 255 stays at cutoff 1");
+            Assert.AreEqual(0, TriangleAlphaClip.Threshold(0f));
+            Assert.AreEqual(0, TriangleAlphaClip.Threshold(-1f));
+            Assert.AreEqual(256, TriangleAlphaClip.Threshold(1.5f));
+            Assert.AreEqual(26, TriangleAlphaClip.Threshold(.1f), "25/255 < .1 ≤ 26/255");
+        }
+
+        [Test]
+        public void TexelWrapsARepeatingMaskAndClampsAClampedOne()
+        {
+            var mask = new TriangleAlphaClip.Mask { start = 10, width = 4, height = 2, scaleOffset = new Vector4(1f, 1f, 0f, 0f) };
+            var at = new Vector2(1.3f, -.25f);
+            var bary = new Vector3(1f, 0f, 0f);
+            // u 1.3 → .3 → column 1; v -.25 → .75 → row 1.
+            Assert.AreEqual(10 + 1 * 4 + 1, TriangleAlphaClip.Texel(in mask, at, at, at, bary));
+            mask.clampU = mask.clampV = 1;
+            Assert.AreEqual(10 + 0 * 4 + 3, TriangleAlphaClip.Texel(in mask, at, at, at, bary));
+            // Tiling 2 and an offset of .5: u .3 → 1.1 → .1.
+            mask.clampU = mask.clampV = 0;
+            mask.scaleOffset = new Vector4(2f, 1f, .5f, 0f);
+            var inside = new Vector2(.3f, .1f);
+            Assert.AreEqual(10 + 0, TriangleAlphaClip.Texel(in mask, inside, inside, inside, bary));
+        }
+
+        [Test]
+        public void ALineCrossesAHoleAndStopsOnTheRest()
+        {
+            var (vertices, uvs, triangles) = Wall(1f, 1f);
+            // The left half open, the right half solid.
+            var clip = Clip(2, uvs, new byte[] { 0, 255 }, 2, 1);
+            var bvh = new TriangleBvh(vertices, triangles) { Clip = clip };
+            Assert.IsFalse(bvh.Occluded(new Vector3(-.5f, 0f, 0f), Vector3.forward, 5f), "through the hole");
+            Assert.IsTrue(bvh.Occluded(new Vector3(.5f, 0f, 0f), Vector3.forward, 5f), "on the solid half");
+
+            // The same with the recent blockers tried first: a blocker's hole is no hit either.
+            var recent = new[] { 0, 1, -1, -1 };
+            long hits = 0;
+            Assert.IsFalse(bvh.Occluded(new Vector3(-.5f, .1f, 0f), Vector3.forward, 5f, recent, ref hits));
+            Assert.AreEqual(0, hits);
+            Assert.IsTrue(bvh.Occluded(new Vector3(.5f, .1f, 0f), Vector3.forward, 5f, recent, ref hits));
+
+            bvh.Clip = null;
+            Assert.IsTrue(bvh.Occluded(new Vector3(-.5f, 0f, 0f), Vector3.forward, 5f), "without the clip the wall is solid");
+        }
+
+        [Test]
+        public void ATriangleWithoutAMaskStaysSolid()
+        {
+            var (vertices, uvs, triangles) = Wall(1f, 1f);
+            var clip = Clip(2, uvs, new byte[] { 0 }, 1, 1);
+            clip.maskOf[0] = clip.maskOf[1] = -1;
+            var bvh = new TriangleBvh(vertices, triangles) { Clip = clip };
+            Assert.IsTrue(bvh.Occluded(new Vector3(-.5f, 0f, 0f), Vector3.forward, 5f));
+        }
+
+        // A wall between the eye and a panel: the panel is seen through a hole in the middle of the wall's mask, not
+        // through a solid mask.
+        internal static VisibilityScene WallWithHole(bool hole)
+        {
+            var (wall, wallUvs, wallTriangles) = Wall(10f, 20f, 1.7f);
+            var vertices = new List<Vector3>(wall);
+            var uvs = new List<Vector2>(wallUvs);
+            var occluders = new List<int>(wallTriangles);
+            var panel = new[] { new Vector3(-.5f, 1.2f, 15f), new Vector3(.5f, 1.2f, 15f), new Vector3(.5f, 2.2f, 15f), new Vector3(-.5f, 2.2f, 15f) };
+            int first = vertices.Count;
+            vertices.AddRange(panel);
+            uvs.AddRange(new Vector2[4]);
+            // Wound to face the eye (its normal along -z).
+            var panelTriangles = new[] { first, first + 2, first + 1, first, first + 3, first + 2 };
+            occluders.AddRange(panelTriangles);
+            var texels = new byte[9];
+            for (int i = 0; i < 9; i++) texels[i] = 255;
+            if (hole) texels[4] = 0;
+            var clip = Clip(4, uvs.ToArray(), texels, 3, 3);
+            clip.maskOf[2] = clip.maskOf[3] = -1;
+            var scene = new VisibilityScene
+            {
+                vertices = vertices.ToArray(), occluders = occluders.ToArray(), clip = clip,
+                ground = new[] { Vector3.zero }, spacingUsed = 3f,
+            };
+            scene.targets.Add(new VisibilityTarget
+            {
+                name = "panel", path = "panel", triangles = panelTriangles, triangleCount = 2,
+                bounds = new Bounds(new Vector3(0f, 1.7f, 15f), new Vector3(1f, 1f, .01f)), renderers = new Renderer[0],
+                vertexStart = first, vertexEnd = first + 4,
+            });
+            return scene;
+        }
+
+        static VisibilitySettings NoJump() => new VisibilitySettings { crouchEyeHeight = 0f, jumpHeight = 0f, render = false };
+
+        [Test]
+        public void APanelBehindACutoutWallIsSeenThroughItsHoleOnly()
+        {
+            var through = VisibilityAnalysis.Run(WallWithHole(true), NoJump(), new VisibilityProgress(), CancellationToken.None)[0];
+            Assert.AreEqual(VisibilityState.Visible, through.state);
+            var solid = VisibilityAnalysis.Run(WallWithHole(false), NoJump(), new VisibilityProgress(), CancellationToken.None)[0];
+            Assert.AreEqual(VisibilityState.Hidden, solid.state);
+        }
+
+        [Test]
+        public void TheAlphaTestQueueAClipKeywordOrTheCutoutTagMakeAMaterialCutout()
+        {
+            var shader = Shader.Find("Hidden/MeshLab/VisibilityId");
+            Assert.IsNotNull(shader);
+            var materials = new List<Material>();
+            try
+            {
+                Material Make()
+                {
+                    var m = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+                    materials.Add(m);
+                    return m;
+                }
+                var opaque = Make();
+                Assert.IsFalse(VisibilityCutout.IsCutout(opaque), "an opaque material");
+                var queued = Make();
+                queued.renderQueue = 2450;
+                Assert.IsTrue(VisibilityCutout.IsCutout(queued), "the alpha-test queue");
+                var keyword = Make();
+                keyword.EnableKeyword("_ALPHATEST_ON");
+                Assert.IsTrue(VisibilityCutout.IsCutout(keyword), "the URP / built-in clip keyword in the opaque queue");
+                var tagged = Make();
+                tagged.SetOverrideTag("RenderType", "TransparentCutout");
+                Assert.IsTrue(VisibilityCutout.IsCutout(tagged), "the TransparentCutout tag");
+                var transparent = Make();
+                transparent.renderQueue = 3000;
+                Assert.IsFalse(VisibilityCutout.IsCutout(transparent), "a transparent material");
+            }
+            finally
+            {
+                foreach (var m in materials) Object.DestroyImmediate(m);
+            }
+        }
+
+        [Test]
+        public void ACutoutMaterialsMaskIsItsTexturesAlphaAndCutoff()
+        {
+            var shader = Shader.Find("Unlit/Transparent Cutout");
+            if (shader == null) Assert.Ignore("The built-in Unlit/Transparent Cutout shader is not in this editor.");
+            var texture = new Texture2D(4, 1, TextureFormat.RGBA32, false, true) { filterMode = FilterMode.Point, hideFlags = HideFlags.HideAndDontSave };
+            texture.SetPixels32(new[] { new Color32(255, 255, 255, 0), new Color32(255, 255, 255, 60), new Color32(255, 255, 255, 200), new Color32(255, 255, 255, 255) });
+            texture.Apply();
+            var material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                material.mainTexture = texture;
+                material.SetFloat("_Cutoff", .3f);
+                material.mainTextureScale = new Vector2(2f, 1f);
+                Assert.IsTrue(VisibilityCutout.IsCutout(material));
+                var cutout = new VisibilityCutout();
+                int mask = cutout.Mask(material);
+                Assert.AreEqual(0, mask);
+                Assert.AreEqual(mask, cutout.Mask(material), "read once");
+                var clip = cutout.Clip(new[] { mask }, new Vector2[3]);
+                var read = clip.masks[mask];
+                Assert.AreEqual(4, read.width);
+                Assert.AreEqual(1, read.height);
+                Assert.AreEqual(TriangleAlphaClip.Threshold(.3f), read.threshold);
+                Assert.AreEqual(new Vector4(2f, 1f, 0f, 0f), read.scaleOffset);
+                CollectionAssert.AreEqual(new byte[] { 0, 60, 200, 255 }, clip.texels);
+            }
+            finally
+            {
+                Object.DestroyImmediate(material);
+                Object.DestroyImmediate(texture);
+            }
+        }
+
+        [Test]
+        public void ACutoutMaterialWithoutATextureIsClearUnderItsCutoffAndSolidAbove()
+        {
+            var shader = Shader.Find("Unlit/Transparent Cutout");
+            if (shader == null) Assert.Ignore("The built-in Unlit/Transparent Cutout shader is not in this editor.");
+            var material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                material.mainTexture = null;
+                material.SetFloat("_Cutoff", .5f);
+                Assert.AreEqual(VisibilityCutout.Solid, new VisibilityCutout().Mask(material), "no texture, alpha 1");
+                material.SetFloat("_Cutoff", 1.5f);
+                Assert.AreEqual(VisibilityCutout.Clear, new VisibilityCutout().Mask(material), "nothing reaches the cutoff");
+            }
+            finally { Object.DestroyImmediate(material); }
+        }
+    }
+
+    // The rendered views draw a cutout wall with its holes.
+    public sealed class VisibilityCutoutRasterTests
+    {
+        [SetUp]
+        public void RequireGraphicsDevice()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("Requires a graphics device; run without -nographics.");
+        }
+
+        static int[] Shown(VisibilityScene scene)
+        {
+            var settings = new VisibilitySettings { renderSize = 128 };
+            var eyes = new[] { new Vector3(0f, 1.7f, 0f) };
+            using (var raster = VisibilityRaster.TryCreate(scene, eyes, settings, new VisibilityProgress(), out string why))
+            {
+                Assert.IsNotNull(raster, why);
+                while (!raster.Step(.05)) { }
+                return raster.Result().eyes[0];
+            }
+        }
+
+        [Test]
+        public void TheViewsShowAPanelThroughTheWallsHoleOnly()
+        {
+            var through = VisibilityCutoutTests.WallWithHole(true);
+            var solid = VisibilityCutoutTests.WallWithHole(false);
+            Assert.IsNotNull(Shown(through), "the hole shows the panel");
+            Assert.IsNull(Shown(solid), "the solid mask hides it");
+        }
+    }
+}

@@ -42,6 +42,9 @@ namespace SashaRX.UnityMeshLab
         readonly float far;
         readonly List<Mesh> meshes = new List<Mesh>();
         readonly List<Bounds> bounds = new List<Bounds>();
+        // Per mesh: the properties it is drawn with, its mask's (VisibilityScene.clip) or the solid ones.
+        readonly List<MaterialPropertyBlock> drawnWith = new List<MaterialPropertyBlock>();
+        readonly List<Texture2D> maskTextures = new List<Texture2D>();
         Material material;
         ComputeShader compute;
         int markKernel, clearKernel;
@@ -134,7 +137,7 @@ namespace SashaRX.UnityMeshLab
             }
             var map = new int[scene.vertices.Length];
             for (int i = 0; i < map.Length; i++) map[i] = -1;
-            Split(order, 0, faces, centres, ids, map);
+            Pieces(order, centres, ids, map);
 
             view = new RenderTexture(size * 3, size * 2, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear)
             {
@@ -146,9 +149,34 @@ namespace SashaRX.UnityMeshLab
             commands = new CommandBuffer { name = "MeshLab Visibility" };
         }
 
+        // The faces split into meshes, those of each mask apart (the solid ones first): a mesh is drawn with one mask.
+        void Pieces(int[] order, Vector3[] centres, int[] ids, int[] map)
+        {
+            int faces = order.Length;
+            var clip = scene.clip;
+            if (clip == null)
+            {
+                Split(order, 0, faces, centres, ids, map, Solid());
+                return;
+            }
+            var byMask = new int[faces];
+            for (int f = 0; f < faces; f++) byMask[f] = f < clip.maskOf.Length ? clip.maskOf[f] : -1;
+            Array.Sort((int[])byMask.Clone(), order);
+            var textures = new Dictionary<int, Texture2D>();
+            int start = 0;
+            while (start < faces)
+            {
+                int mask = byMask[order[start]], end = start;
+                while (end < faces && byMask[order[end]] == mask) end++;
+                var with = mask < 0 ? Solid() : Masked(clip, mask, textures);
+                Split(order, start, end - start, centres, ids, map, with);
+                start = end;
+            }
+        }
+
         // The faces in [start, start + count) of order, split along the longest side of their centres until a piece is small
         // enough, each piece one mesh in world space.
-        void Split(int[] order, int start, int count, Vector3[] centres, int[] ids, int[] map)
+        void Split(int[] order, int start, int count, Vector3[] centres, int[] ids, int[] map, MaterialPropertyBlock with)
         {
             if (count == 0) return;
             if (count > ChunkTriangles)
@@ -164,12 +192,13 @@ namespace SashaRX.UnityMeshLab
                 Array.Sort(keys, slice);
                 Array.Copy(slice, 0, order, start, count);
                 int half = count / 2;
-                Split(order, start, half, centres, ids, map);
-                Split(order, start + half, count - half, centres, ids, map);
+                Split(order, start, half, centres, ids, map, with);
+                Split(order, start + half, count - half, centres, ids, map, with);
                 return;
             }
             var positions = new List<Vector3>(count);
             var uvs = new List<Vector2>(count);
+            var maskUvs = scene.clip != null ? new List<Vector2>(count) : null;
             var used = new List<int>(count);
             var indices = new int[count * 3];
             for (int i = 0; i < count; i++)
@@ -183,6 +212,7 @@ namespace SashaRX.UnityMeshLab
                         map[v] = positions.Count;
                         positions.Add(scene.vertices[v]);
                         uvs.Add(new Vector2(ids[v], 0f));
+                        maskUvs?.Add(v < scene.clip.uvs.Length ? scene.clip.uvs[v] : Vector2.zero);
                         used.Add(v);
                     }
                     indices[i * 3 + k] = map[v];
@@ -192,11 +222,50 @@ namespace SashaRX.UnityMeshLab
             var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave, indexFormat = IndexFormat.UInt32 };
             mesh.SetVertices(positions);
             mesh.SetUVs(0, uvs);
+            if (maskUvs != null) mesh.SetUVs(1, maskUvs);
             mesh.SetIndices(indices, MeshTopology.Triangles, 0, false);
             mesh.RecalculateBounds();
             bounds.Add(mesh.bounds);
             mesh.UploadMeshData(true);
             meshes.Add(mesh);
+            drawnWith.Add(with);
+        }
+
+        // A solid mesh's properties: a white mask no texel of which is under the threshold.
+        static MaterialPropertyBlock Solid()
+        {
+            var block = new MaterialPropertyBlock();
+            block.SetTexture("_Mask", Texture2D.whiteTexture);
+            block.SetVector("_MaskST", new Vector4(1f, 1f, 0f, 0f));
+            block.SetFloat("_Threshold", 0f);
+            return block;
+        }
+
+        // A cutout mask's properties: its texels as a single-channel texture (one per image, shared by the masks that read
+        // it), sampled as the rays read it (nearest texel, wrapped or clamped), its tiling and its threshold.
+        MaterialPropertyBlock Masked(TriangleAlphaClip clip, int mask, Dictionary<int, Texture2D> textures)
+        {
+            var m = clip.masks[mask];
+            if (!textures.TryGetValue(m.start, out var texture))
+            {
+                texture = new Texture2D(m.width, m.height, TextureFormat.R8, false, true)
+                {
+                    hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point,
+                    wrapModeU = m.clampU != 0 ? TextureWrapMode.Clamp : TextureWrapMode.Repeat,
+                    wrapModeV = m.clampV != 0 ? TextureWrapMode.Clamp : TextureWrapMode.Repeat,
+                };
+                var pixels = new byte[m.width * m.height];
+                Array.Copy(clip.texels, m.start, pixels, 0, pixels.Length);
+                texture.SetPixelData(pixels, 0);
+                texture.Apply(false, true);
+                textures[m.start] = texture;
+                maskTextures.Add(texture);
+            }
+            var block = new MaterialPropertyBlock();
+            block.SetTexture("_Mask", texture);
+            block.SetVector("_MaskST", m.scaleOffset);
+            block.SetFloat("_Threshold", m.threshold);
+            return block;
         }
 
         /// <summary>Renders batches of eyes for about the given time. True once every eye is done.</summary>
@@ -246,7 +315,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         var box = bounds[m];
                         if (box.SqrDistance(eye) > reach * reach || !GeometryUtility.TestPlanesAABB(planes, box)) continue;
-                        cmd.DrawMesh(meshes[m], Matrix4x4.identity, material, 0, 0);
+                        cmd.DrawMesh(meshes[m], Matrix4x4.identity, material, 0, 0, drawnWith[m]);
                     }
                 }
                 cmd.SetComputeIntParam(compute, "_Slot", slot);
@@ -317,6 +386,9 @@ namespace SashaRX.UnityMeshLab
         {
             foreach (var mesh in meshes) if (mesh != null) UnityEngine.Object.DestroyImmediate(mesh);
             meshes.Clear();
+            drawnWith.Clear();
+            foreach (var texture in maskTextures) if (texture != null) UnityEngine.Object.DestroyImmediate(texture);
+            maskTextures.Clear();
             if (material != null) UnityEngine.Object.DestroyImmediate(material);
             material = null;
             if (view != null) { view.Release(); UnityEngine.Object.DestroyImmediate(view); }
