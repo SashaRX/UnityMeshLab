@@ -444,7 +444,7 @@ namespace SashaRX.UnityMeshLab
             cpu?.Cancel();
             if (activeGpuJob != null && activeGpuJob.IsRunning)
                 activeGpuJob.Cancel();
-            EditorApplication.update -= RepaintDuringBake;
+            RepaintsDuringBake(RepaintDuringBake, false);
             activeGpuJob = null;
             DisposePendingBatchTempMeshes();
             pendingLodBatches = null;
@@ -1220,7 +1220,7 @@ namespace SashaRX.UnityMeshLab
                 pendingBakeSettings = settings;
 
                 // Subscribe repaint pump so progress bar updates.
-                EditorApplication.update += RepaintDuringBake;
+                RepaintsDuringBake(RepaintDuringBake, true);
                 StartNextGpuLodBatch();
             }
             else
@@ -1969,15 +1969,22 @@ namespace SashaRX.UnityMeshLab
             pendingFaceAreaAO = null;
             pendingBakeEntries = null;
             pendingBakeSettings = null;
-            EditorApplication.update -= RepaintDuringBake;
+            RepaintsDuringBake(RepaintDuringBake, false);
             ExecuteBakeCPU(remaining, settings, entries, seedRaw, seedFace);
+        }
+
+        // EditorApplication.update is a static delegate: it is set from a static helper (Sonar S2696).
+        static void RepaintsDuringBake(EditorApplication.CallbackFunction repaint, bool on)
+        {
+            EditorApplication.update -= repaint;
+            if (on) EditorApplication.update += repaint;
         }
 
         void RepaintDuringBake()
         {
             if (activeGpuJob == null || !activeGpuJob.IsRunning)
             {
-                EditorApplication.update -= RepaintDuringBake;
+                RepaintsDuringBake(RepaintDuringBake, false);
                 return;
             }
             requestRepaint?.Invoke();
