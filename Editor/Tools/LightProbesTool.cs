@@ -1463,7 +1463,7 @@ namespace SashaRX.UnityMeshLab
                 Bakes(ForgetWrites, false);
         }
 
-        void OnBaked()
+        internal void OnBaked()
         {
             Bakes(OnBaked, false);
             // The findings were of the bake before this one.
@@ -1471,8 +1471,11 @@ namespace SashaRX.UnityMeshLab
             measured = null;
             prediction = null;
             gaps = null;
-            // A check of the bake before this one is still going: what it reads is gone.
-            CancelJob();
+            // A check of the bake before this one is still going: what it reads is gone. Only the check: another job of the
+            // tab is not the bake's to stop.
+            if (bakeCheck != null && bakeCheck.IsRunning)
+                bakeCheck.Cancel();
+            bakeCheck = null;
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
         }

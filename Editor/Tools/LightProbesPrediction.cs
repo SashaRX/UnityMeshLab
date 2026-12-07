@@ -170,10 +170,7 @@ namespace SashaRX.UnityMeshLab
                 })
                 .InSlices("Interpolation: probes taken out and told by the others", () => measuring.Steps())
                 .Then((outcome, error) => PredictionMeasured(measuring, darkOnes, outcome, error));
-            // The measurement is this bake's: the next one drops it, and stops one still going.
-            Bakes(OnBaked, true);
-            if (!Run(job))
-                bakedError = JobBlockedBy ?? "The measurement could not start.";
+            StartBakeCheck(job, "The measurement could not start.");
         }
 
         void PredictionMeasured(ProbeBakedPrediction.Measuring measuring, HashSet<int> darkOnes, UiJobOutcome outcome, System.Exception error)

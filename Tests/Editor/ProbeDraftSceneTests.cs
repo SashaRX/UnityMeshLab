@@ -226,6 +226,50 @@ namespace SashaRX.UnityMeshLab.Tests
             CheckWarning(true);
         }
 
+        static System.Collections.Generic.IEnumerator<float> Forever()
+        {
+            while (true)
+                yield return 0f;
+        }
+
+        [Test]
+        public void ABakeStopsTheCheckOfTheBakedProbesAndNoOtherJobOfTheTab()
+        {
+            // Another job of the tab, started after a check left its bake handler behind: the bake's end is not its to stop.
+            var other = new UiJob("Another job").InSlices("Waiting", Forever);
+            var run = typeof(MeshLabTab).GetMethod("Run", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.IsTrue((bool)run.Invoke(tool, new object[] { other }));
+            try
+            {
+                tool.OnBaked();
+                other.Advance();
+                Assert.IsTrue(other.IsRunning, "a bake stopped a job that is no check of the baked probes");
+            }
+            finally
+            {
+                other.Cancel();
+                other.Advance();
+            }
+            Assert.IsFalse(other.IsRunning);
+
+            UiJobOutcome? outcome = null;
+            var check = new UiJob("A check of the bake").InSlices("Waiting", Forever).Then((ended, error) => outcome = ended);
+            tool.StartBakeCheck(check, "not started");
+            try
+            {
+                Assert.IsTrue(check.IsRunning);
+                tool.OnBaked();
+                check.Advance();
+            }
+            finally
+            {
+                check.Cancel();
+                check.Advance();
+            }
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+            Assert.IsFalse(check.IsRunning);
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void CalculationStatusOnlyOffersAvailableActions(bool showInScene)
