@@ -54,6 +54,70 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void APassageJustWiderThanADoorwayKeepsOneRoom()
+        {
+            var cells = new List<ProbeRoomCell>();
+            cells.AddRange(Rect(0, 0, 12, 12));
+            cells.AddRange(Rect(12, 4, 14, 8));   // 2 m wide: wider than the 1.8 m doorway
+            cells.AddRange(Rect(14, 0, 26, 12));
+            Assert.AreEqual(1, Find(cells).Count);
+        }
+
+        [Test]
+        public void AThinWallBetweenNeighbouringColumnsSplitsTheRooms()
+        {
+            // Two rooms side by side, one floor, a wall thinner than a column between x = 11 and x = 12.
+            var cells = Rect(0, 0, 24, 12).Select(cell => new ProbeRoomCell(cell.x, cell.z, cell.floor, cell.ceiling,
+                cell.x == 11 ? ProbeRoomCell.WallPlusX : cell.x == 12 ? ProbeRoomCell.WallMinusX : (byte)0)).ToList();
+            Assert.AreEqual(2, Find(cells).Count);
+            Assert.AreEqual(1, Find(Rect(0, 0, 24, 12)).Count, "Without the wall it is one room.");
+        }
+
+        [Test]
+        public void AWallMarkedOnOneSideStillSplits()
+        {
+            var cells = Rect(0, 0, 24, 12).Select(cell => new ProbeRoomCell(cell.x, cell.z, cell.floor, cell.ceiling,
+                cell.x == 11 ? ProbeRoomCell.WallPlusX : (byte)0)).ToList();
+            Assert.AreEqual(2, Find(cells).Count);
+        }
+
+        [Test]
+        public void AThinWallWithANarrowDoorwaySplitsTheRooms()
+        {
+            // The wall between x = 11 and x = 12 is open at z = 5, 6: a 1 m doorway.
+            Assert.AreEqual(2, Find(WallWithOpening(5, 6)).Count);
+            // 1.5 m: the places either side of it are deep enough in, the doorway between them is not.
+            Assert.AreEqual(2, Find(WallWithOpening(5, 7)).Count);
+        }
+
+        [Test]
+        public void AThinWallWithAWideOpeningKeepsOneRoom()
+        {
+            // Open at z = 4 .. 7: 2 m, wider than a doorway.
+            Assert.AreEqual(1, Find(WallWithOpening(4, 7)).Count);
+        }
+
+        static List<ProbeRoomCell> WallWithOpening(int fromZ, int toZ)
+        {
+            return Rect(0, 0, 24, 12).Select(cell =>
+            {
+                bool open = cell.z >= fromZ && cell.z <= toZ;
+                byte walled = open ? (byte)0 : cell.x == 11 ? ProbeRoomCell.WallPlusX : cell.x == 12 ? ProbeRoomCell.WallMinusX : (byte)0;
+                return new ProbeRoomCell(cell.x, cell.z, cell.floor, cell.ceiling, walled);
+            }).ToList();
+        }
+
+        [Test]
+        public void ARampSteeperThanAStepPerColumnIsOneRoom()
+        {
+            // A covered ramp rising .45 m a column along x: more than StepHeight between columns, but along the floor's slope.
+            var ramp = Rect(0, 0, 20, 8).Select(cell => new ProbeRoomCell(cell.x, cell.z, cell.x * .45f, cell.x * .45f + 3f, 0, .45f, 0f)).ToList();
+            var rooms = Find(ramp);
+            Assert.AreEqual(1, rooms.Count);
+            Assert.AreEqual(ramp.Count, rooms[0].Cells.Count);
+        }
+
+        [Test]
         public void StoreysAreSeparateRooms()
         {
             var cells = new List<ProbeRoomCell>();
