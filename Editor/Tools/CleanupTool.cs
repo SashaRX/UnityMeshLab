@@ -1321,14 +1321,28 @@ namespace SashaRX.UnityMeshLab
         /// Removes the orphans. The scan read the instance's LODGroup; the level written to may use the object (an
         /// instance whose LODGroup override left a renderer out): what that level's LODGroup holds is kept.
         /// </summary>
+        /// <summary>
+        /// Why an object the scan found orphaned on the instance is not one at the level written to, or null when it is:
+        /// the scan's own exclusions (a collision node by name, a renderer of the LODGroup) are judged again on the
+        /// object there, whose name the instance may have overridden.
+        /// </summary>
+        internal static string OrphanKeptBecause(LODGroup lodGroup, GameObject go)
+        {
+            if (go == null) return null;
+            if (MeshNaming.IsCollision(go.name)) return "is a collision node";
+            if (UsedBy(lodGroup, go)) return "is used by the LODGroup";
+            return null;
+        }
+
         static bool RemoveOrphans(IEnumerable<GameObject> targets, LODGroup lodGroup)
         {
             bool changed = false;
             foreach (var go in targets)
             {
-                if (UsedBy(lodGroup, go))
+                string keptBecause = OrphanKeptBecause(lodGroup, go);
+                if (keptBecause != null)
                 {
-                    UvtLog.Warn($"[Cleanup] '{go.name}' is used by the LODGroup of the level Fix Scene writes to: kept (only the instance left it out).");
+                    UvtLog.Warn($"[Cleanup] '{go.name}' {keptBecause} at the level Fix Scene writes to: kept (only the instance's override made it look orphaned).");
                     continue;
                 }
                 UvtLog.Info($"Removed orphaned object: {go.name}");

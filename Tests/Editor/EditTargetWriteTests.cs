@@ -243,6 +243,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void CollisionNodeRenamedOnTheInstanceIsNoOrphanAtItsPrefab()
+        {
+            var chain = EditTargetChain.Resolve(instance);
+            var col = instance.transform.Find("Body_COL").gameObject;
+            col.name = "Body_LOD2";
+            PrefabUtility.RecordPrefabInstancePropertyModifications(col);
+            Assert.IsNull(CleanupTool.OrphanKeptBecause(null, col), "On the instance its overridden name reads as a LOD.");
+
+            string kept = "not run";
+            EditTargetWrite.Run(chain.NearestPrefab, instance, "Test", (root, map) =>
+            {
+                kept = CleanupTool.OrphanKeptBecause(null, map(col));
+                return false;
+            });
+            Assert.IsNotNull(kept, "At the prefab it is still Body_COL: Fix Scene must not delete it.");
+        }
+
+        [Test]
         public void RootWithoutAMeshAtTheLevelWrittenToIsNotCountedMoved()
         {
             // The instance added a root mesh its prefab lacks: the prefab's root has nothing to move, and
