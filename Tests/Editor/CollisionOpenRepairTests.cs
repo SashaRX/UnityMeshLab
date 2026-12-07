@@ -173,6 +173,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACapThatWouldCutAnotherPieceIsNotMade()
+        {
+            Wall(false, out var wallPositions, out var wallIndices);
+            // A block through the plane of the left foot's missing underside, inside the wall's foot.
+            CollisionTestShapes.GridBox(new Vector3(.5f, .2f, .1f), 1, out var boxPositions, out var boxIndices);
+            var box = boxPositions.Select(p => p + new Vector3(.75f, 0, .1f)).ToArray();
+            var positions = wallPositions.Concat(box).ToArray();
+            var indices = wallIndices.Concat(boxIndices.Select(i => i + wallPositions.Length)).ToArray();
+            var repaired = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, .5f);
+            Assert.AreEqual(1, repaired.pieces.closed, "The block.");
+            Assert.AreEqual(0, repaired.pieces.capped);
+            Assert.AreEqual(1, repaired.pieces.open);
+            Assert.AreEqual("a flat cap would cut another piece", repaired.reason);
+        }
+
+        [Test]
         public void ARemeshForASimplifiedColliderStaysWithinItsError()
         {
             Assert.AreEqual(100, CollisionOpenRepair.Needed(10, 0, .05f), "Half a cell off at most: cells of 0.1 for an error of 0.05.");

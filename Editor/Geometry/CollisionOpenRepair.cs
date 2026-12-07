@@ -79,12 +79,22 @@ namespace SashaRX.UnityMeshLab
                 result.pieces.closed = Pieces(welded.Length, faces).Count;
                 return result;
             }
-            var points = new List<Vector3>(welded.Length);
-            var tris = new List<int>(faces.Length);
+            var originals = new List<Repaired>();
+            var repaired = new List<Repaired>();
             foreach (var piece in Pieces(welded.Length, faces))
             {
                 var local = Local(welded, faces, piece, out var piecePoints);
-                var one = Piece(piecePoints, local, mode, maxClosedGap, maxError);
+                originals.Add(new Repaired { positions = piecePoints, indices = local });
+                repaired.Add(Piece(piecePoints, local, mode, maxClosedGap, maxError));
+            }
+            // A piece's caps were checked against that piece alone: one that cuts another piece goes back to open.
+            for (int p = 0; p < repaired.Count; p++)
+                if (repaired[p].pieces.capped > 0 && CapsCutOthers(repaired, originals[p], p))
+                    repaired[p] = LeftOpen(originals[p], "a flat cap would cut another piece");
+            var points = new List<Vector3>(welded.Length);
+            var tris = new List<int>(faces.Length);
+            foreach (var one in repaired)
+            {
                 int offset = points.Count;
                 points.AddRange(one.positions);
                 foreach (int i in one.indices) tris.Add(i + offset);
@@ -129,6 +139,52 @@ namespace SashaRX.UnityMeshLab
             }
             return LeftOpen(result, remeshed.reason ?? capped.reason);
         }
+
+        /// <summary>
+        /// Whether a face the caps of piece <paramref name="p"/> added (one whose corners are not a face of the piece as it
+        /// was) meets a face of another piece: pieces share no corner once welded, so any contact is a cut.
+        /// </summary>
+        static bool CapsCutOthers(List<Repaired> pieces, Repaired original, int p)
+        {
+            var before = new HashSet<(Vector3, Vector3, Vector3)>();
+            for (int t = 0; t + 2 < original.indices.Length; t += 3)
+                before.Add(Sorted(original.positions[original.indices[t]], original.positions[original.indices[t + 1]], original.positions[original.indices[t + 2]]));
+            var capped = pieces[p];
+            for (int t = 0; t + 2 < capped.indices.Length; t += 3)
+            {
+                Vector3 a = capped.positions[capped.indices[t]], b = capped.positions[capped.indices[t + 1]], c = capped.positions[capped.indices[t + 2]];
+                if (before.Contains(Sorted(a, b, c))) continue;
+                var cap = new[] { RemeshCapIntersection.Point(a), RemeshCapIntersection.Point(b), RemeshCapIntersection.Point(c) };
+                Vector3 low = Vector3.Min(a, Vector3.Min(b, c)), high = Vector3.Max(a, Vector3.Max(b, c));
+                for (int q = 0; q < pieces.Count; q++)
+                    if (q != p && Cuts(cap, low, high, pieces[q])) return true;
+            }
+            return false;
+        }
+
+        static bool Cuts(RemeshCapIntersection.Q[][] cap, Vector3 low, Vector3 high, Repaired other)
+        {
+            for (int t = 0; t + 2 < other.indices.Length; t += 3)
+            {
+                Vector3 a = other.positions[other.indices[t]], b = other.positions[other.indices[t + 1]], c = other.positions[other.indices[t + 2]];
+                Vector3 min = Vector3.Min(a, Vector3.Min(b, c)), max = Vector3.Max(a, Vector3.Max(b, c));
+                if (min.x > high.x || low.x > max.x || min.y > high.y || low.y > max.y || min.z > high.z || low.z > max.z) continue;
+                var face = new[] { RemeshCapIntersection.Point(a), RemeshCapIntersection.Point(b), RemeshCapIntersection.Point(c) };
+                try { if (RemeshCapIntersection.Improper(cap, face)) return true; }
+                catch (ArgumentException) { /* a face without area touches nothing */ }
+            }
+            return false;
+        }
+
+        static (Vector3, Vector3, Vector3) Sorted(Vector3 a, Vector3 b, Vector3 c)
+        {
+            if (Before(b, a)) (a, b) = (b, a);
+            if (Before(c, b)) (b, c) = (c, b);
+            if (Before(b, a)) (a, b) = (b, a);
+            return (a, b, c);
+        }
+
+        static bool Before(Vector3 a, Vector3 b) => a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z;
 
         static Repaired LeftOpen(Repaired piece, string reason)
         {
