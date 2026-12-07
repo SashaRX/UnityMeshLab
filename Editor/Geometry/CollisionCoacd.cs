@@ -83,7 +83,7 @@ namespace SashaRX.UnityMeshLab
                 flat[v * 3 + 1] = welded[v].y;
                 flat[v * 3 + 2] = welded[v].z;
             }
-            var ctx = ConvexDecompNative.CoACD_Compute(flat, welded.Length, faces, faces.Length,
+            var ctx = ConvexDecompNative.CoACD_Compute(flat, faces,
                 Mathf.Clamp(Concavity(concavity), MinConcavity, MaxConcavity), maxHulls, maxVertsPerHull, 0, out int status);
             if (ctx == IntPtr.Zero) return status == (int)Status.Ok ? Status.Failed : (Status)status;
             try

@@ -35,9 +35,18 @@ namespace SashaRX.UnityMeshLab
         /// ConvexDecomp_GetHull* calls below, or IntPtr.Zero with the reason in status:
         /// 1 bad input, 2 not a closed manifold (decompose it with V-HACD), 3 failed.
         /// </summary>
-        internal static IntPtr CoACD_Compute(float[] vertices, int vertexCount, int[] indices, int indexCount,
-            double concavity, int maxHulls, int maxVertsPerHull, uint seed, out int status) =>
-            CoACD_ComputeNative(vertices, vertexCount, indices, indexCount, concavity, maxHulls, maxVertsPerHull, seed, out status);
+        internal static IntPtr CoACD_Compute(float[] vertices, int[] indices,
+            double concavity, int maxHulls, int maxVertsPerHull, uint seed, out int status)
+        {
+            // Counts come from the arrays, so the plugin never reads past them.
+            if (vertices == null || indices == null || vertices.Length % 3 != 0 || indices.Length % 3 != 0)
+            {
+                status = 1;
+                return IntPtr.Zero;
+            }
+            return CoACD_ComputeNative(vertices, vertices.Length / 3, indices, indices.Length,
+                concavity, maxHulls, maxVertsPerHull, seed, out status);
+        }
 
         [DllImport(DLL, EntryPoint = "CoACD_Compute")]
         static extern IntPtr CoACD_ComputeNative(
