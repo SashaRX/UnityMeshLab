@@ -25,18 +25,30 @@ namespace SashaRX.UnityMeshLab
         {
             if (Event.current.type == EventType.Layout)
                 ReadHeader();
+            GUILayout.Space(UiTheme.RowGap);
             if (headerRunning && UiStatus.Progress(headerFraction, headerBar, "Stop the calculation"))
                 run?.Cancel();
             bool error = headerState == UiState.Error;
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (!error && !string.IsNullOrEmpty(headerLine))
-                    UiStatus.Line(headerState, headerLine);
+                    DrawHeaderLine();
                 GUILayout.FlexibleSpace();
                 DrawHeaderSwitches();
             }
             if (error)
                 UiStatus.Message(UiState.Error, headerLine);
+            GUILayout.Space(UiTheme.RowGap);
+        }
+
+        // The words stand on the line of the switches' words: small text is less tall than a switch, by the gap between rows.
+        void DrawHeaderLine()
+        {
+            using (new EditorGUILayout.VerticalScope())
+            {
+                GUILayout.Space(UiTheme.RowGap);
+                UiStatus.Line(headerState, headerLine);
+            }
         }
 
         void ReadHeader()
