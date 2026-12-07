@@ -12,7 +12,7 @@ using UnityEditor;
 
 namespace SashaRX.UnityMeshLab
 {
-    internal abstract class MeshLabTab : IUvTool, IUvToolBusy, IUvToolBackground
+    internal abstract class MeshLabTab : IUvTool, IUvToolBusy, IUvToolBackground, IUvToolOwnWork
     {
         readonly List<Action> whenIdle = new List<Action>();
         UiJob job;
@@ -134,6 +134,21 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The progress of <see cref="OwnWork"/>, 0..1; below 0 while it is not known.</summary>
         protected virtual float OwnWorkProgress => -1f;
+
+        /// <summary>Where <see cref="OwnWork"/> is, in a few words: the hub's strip shows them after the tab's name.</summary>
+        protected virtual string OwnWorkWords => null;
+
+        /// <summary>Cancel was asked of <see cref="OwnWork"/> and it has not ended yet.</summary>
+        protected virtual bool OwnWorkCancelling => false;
+
+        /// <summary>The strip's Cancel for <see cref="OwnWork"/>: asks the run to stop.</summary>
+        protected virtual void CancelOwnWork() { }
+
+        bool IUvToolOwnWork.OwnWorkInFlight => OwnWork;
+        float IUvToolOwnWork.OwnWorkFraction => OwnWorkProgress;
+        string IUvToolOwnWork.OwnWorkPhase => OwnWorkWords;
+        bool IUvToolOwnWork.OwnWorkStopping => OwnWorkCancelling;
+        void IUvToolOwnWork.StopOwnWork() => CancelOwnWork();
 
         public bool Working => Busy || OwnWork;
 
