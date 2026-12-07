@@ -75,18 +75,34 @@ namespace SashaRX.UnityMeshLab
             if (code != 0) { result.error = $"meshoptimizer refused the mesh (code {code})"; return result; }
             Compact(welded, regions.weldedOf, output, (int)outCount, out var positionsOut, out var indicesOut);
             // meshoptimizer fans a flat area from whatever vertices it kept: rebuild those areas.
-            CollisionPlanarRegions.Rebuild(positionsOut, indicesOut, FlatSettings(error, Diagonal(welded)),
+            var flat = FlatSettings(error, outError, Diagonal(welded), settings.featureAngle);
+            CollisionPlanarRegions.Rebuild(positionsOut, indicesOut, flat,
                 out result.positions, out result.indices, out result.flat);
             if (result.indices.Length == 0) { result.error = "Simplification removed all triangles; lower Max Error"; return result; }
-            result.resultError = outError;
+            result.resultError = FinalError(outError, flat, result.flat);
             result.ok = true;
             return result;
         }
 
-        /// <summary>Faces within 1° and within a quarter of the error of one plane are one flat area.</summary>
-        internal static CollisionPlanarRegions.Settings FlatSettings(float error, float diagonal) =>
-            new CollisionPlanarRegions.Settings { angle = CollisionPlanarRegions.DefaultAngle,
-                planeTolerance = Mathf.Max(error * .25f, diagonal * 1e-6f) };
+        /// <summary>
+        /// Faces within 1° (never more than the shape edge angle, so a shape edge kept by the
+        /// simplification is never merged away) and near one plane are one flat area. The distance to the
+        /// plane is a quarter of the error at most, and no more than half of what meshoptimizer left of it,
+        /// so the cleanup's bound (twice the distance, see <see cref="FinalError"/>) keeps the whole within the error.
+        /// </summary>
+        internal static CollisionPlanarRegions.Settings FlatSettings(float error, float simplifyError, float diagonal, float featureAngle)
+        {
+            float left = Mathf.Max(0, error - simplifyError) * .5f;
+            return new CollisionPlanarRegions.Settings { angle = Mathf.Min(CollisionPlanarRegions.DefaultAngle, featureAngle),
+                planeTolerance = Mathf.Max(Mathf.Min(error * .25f, left), diagonal * 1e-6f) };
+        }
+
+        /// <summary>
+        /// The error after the flat cleanup: meshoptimizer's own, plus, when the cleanup moved vertices,
+        /// its bound: every face of a flat area lies within the tolerance of its plane on either side.
+        /// </summary>
+        internal static float FinalError(float simplifyError, CollisionPlanarRegions.Settings flat, CollisionPlanarRegions.Stats stats) =>
+            stats.removedVertices > 0 ? simplifyError + 2 * flat.planeTolerance : simplifyError;
 
         internal static float Diagonal(Vector3[] points)
         {
