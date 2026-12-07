@@ -4170,11 +4170,11 @@ namespace SashaRX.UnityMeshLab
             GUILayout.Label(content, EditorStyles.miniLabel, GUILayout.Width(EditorStyles.miniLabel.CalcSize(content).x));
         }
 
-        // The Validation counts of what the canvas shows (each mesh is checked once, then kept).
+        // The Validation counts of what the canvas shows (the isolated group only) (each mesh is checked once, then kept).
         string ValidationSummary()
         {
             var reports = new List<TransferValidator.ValidationReport>();
-            foreach (var e in canvas.Entries(ctx))
+            foreach (var e in canvas.FilteredEntries(ctx))
             {
                 var m = canvas.DisplayMesh(ctx, e);
                 if (m == null) continue;
@@ -4185,7 +4185,7 @@ namespace SashaRX.UnityMeshLab
 
         bool AnyStatusShown()
         {
-            foreach (var e in canvas.Entries(ctx))
+            foreach (var e in canvas.FilteredEntries(ctx))
             {
                 var m = canvas.DisplayMesh(ctx, e);
                 var tri = m != null ? canvas.GetTrianglesCached(m) : null;
