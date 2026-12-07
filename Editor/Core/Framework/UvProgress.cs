@@ -129,6 +129,10 @@ namespace SashaRX.UnityMeshLab
                 // Reset cross-thread cancel flag first so background phases
                 // racing the strict-after-Begin path don't see a stale '1'.
                 System.Threading.Volatile.Write(ref _cancelFlag, 0);
+                // A new operation starts with its own watchdog: a stop asked of the last one is not its.
+                _stopAsked = false;
+                _quietNamed = false;
+                _quiet = 0;
                 _snapshot = new Snapshot
                 {
                     active          = true,

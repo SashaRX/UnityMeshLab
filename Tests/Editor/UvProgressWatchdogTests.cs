@@ -51,6 +51,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheNextOperationHasItsOwnWatchdog()
+        {
+            UvProgress.Begin("First", cancelable: true);
+            LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex("asks it to stop"));
+            Frames(11);
+            Assert.IsTrue(UvProgress.StopAskedByWatchdog);
+            // It ends and the next begins within one editor tick: no idle frame between them.
+            UvProgress.Cancel();
+            UvProgress.Begin("Second", cancelable: true);
+            Assert.IsFalse(UvProgress.StopAskedByWatchdog, "The stop was the first one's");
+            LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex("asks it to stop"));
+            Frames(11);
+            Assert.IsTrue(UvProgress.CancelRequested, "The second is judged too");
+        }
+
+        [Test]
         public void AnOperationThatReportsIsLeftAlone()
         {
             UvProgress.Begin("Slow work", cancelable: true);
