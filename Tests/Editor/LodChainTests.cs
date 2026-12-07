@@ -167,7 +167,9 @@ namespace SashaRX.UnityMeshLab.Tests
             var clock = Stopwatch.StartNew();
             var levels = Chain(surface, 3);
             clock.Stop();
-            Assert.That(clock.Elapsed.TotalSeconds, Is.LessThan(10));
+            // 2-3 s on .NET; the editor's Mono on the CI runner takes about 20 s. The bound catches a
+            // run that went quadratic, not a slow machine.
+            Assert.That(clock.Elapsed.TotalSeconds, Is.LessThan(60));
             Assert.That(levels[0].triangles, Is.LessThan(surface.TriangleCount / 3 + 1));
         }
 
