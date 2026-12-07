@@ -258,7 +258,7 @@ namespace SashaRX.UnityMeshLab
             root.uses.Add(new Use
             {
                 path = PathOf(transform, filter), role = Role.SplitSource, split = SplitOf(filter, filter.sharedMesh, Role.SplitSource), mesh = filter.sharedMesh.name,
-                inherited = true, materials = renderer.sharedMaterials, rendererSettings = RendererSettings.Capture(renderer), rendererEnabled = renderer.enabled,
+                inherited = true, materials = OverriddenMaterials(renderer), rendererSettings = RendererSettings.Capture(renderer), rendererEnabled = renderer.enabled,
                 active = filter.gameObject.activeSelf, anchorPath = anchor != null && anchor.IsChildOf(transform) ? PathOf(transform, anchor) : null,
             });
         }
@@ -278,6 +278,30 @@ namespace SashaRX.UnityMeshLab
             var role = RoleOf(skinned, skinned.sharedMesh);
             if ((role != Role.SplitSource && role != Role.Absorbed) || Inherited(skinned, skinned.sharedMesh)) return;
             refusals.Add($"{where(skinned)} has a SkinnedMeshRenderer using '{skinned.sharedMesh.name}', which the save takes out of the file; skinned objects are not moved to its new meshes, so give it another mesh first");
+        }
+
+        // The renderer's materials in the slots its instance overrides; null in a slot it inherits,
+        // which the part then takes from the file (a material the save changed reaches it).
+        static Material[] OverriddenMaterials(Renderer renderer)
+        {
+            var materials = renderer.sharedMaterials;
+            var source = PrefabUtility.GetCorrespondingObjectFromSource(renderer);
+            var instance = PrefabUtility.GetOutermostPrefabInstanceRoot(renderer);
+            var modifications = source != null && instance != null ? PrefabUtility.GetPropertyModifications(instance) : null;
+            var overridden = new bool[materials.Length];
+            foreach (var m in modifications ?? Array.Empty<PropertyModification>())
+                if (m.target == source && TryMaterialSlot(m.propertyPath, out int slot) && slot < overridden.Length) overridden[slot] = true;
+            for (int s = 0; s < materials.Length; s++)
+                if (!overridden[s]) materials[s] = null;
+            return materials;
+        }
+
+        static bool TryMaterialSlot(string propertyPath, out int slot)
+        {
+            const string prefix = "m_Materials.Array.data[";
+            slot = -1;
+            if (!propertyPath.StartsWith(prefix, StringComparison.Ordinal) || !propertyPath.EndsWith("]", StringComparison.Ordinal)) return false;
+            return int.TryParse(propertyPath.Substring(prefix.Length, propertyPath.Length - prefix.Length - 1), out slot);
         }
 
         static bool Overridden(Component component)

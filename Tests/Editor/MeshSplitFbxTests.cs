@@ -422,7 +422,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual("Steel", part.sharedMaterial.name, "the variant's material for the metal submesh goes to that part");
                 Assert.IsFalse(part.receiveShadows, "with its renderer settings");
                 Assert.AreEqual(0.5f, part.scaleInLightmap, "MeshRenderer ones too, read before the variant's contents were unloaded");
-                Assert.AreEqual("Wood", Renderer(root, "Crate_Wood").sharedMaterial.name);
+                var wood = Renderer(root, "Crate_Wood");
+                Assert.AreEqual("Wood", wood.sharedMaterial.name);
+                var source = PrefabUtility.GetCorrespondingObjectFromSource(wood);
+                Assert.IsFalse(PrefabUtility.GetPropertyModifications(root).Any(m => m.target == source && m.propertyPath.StartsWith("m_Materials", StringComparison.Ordinal)),
+                    "a slot the variant inherited stays inherited: a material the save changes in the file reaches it");
             });
         }
 
