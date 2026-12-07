@@ -1010,7 +1010,6 @@ namespace SashaRX.UnityMeshLab
         // The coverage of the draft as it was at the press of the button; gone with the next change to the draft.
         ProbeLayoutReport draftReport;
         List<ProbeRoomProblems> draftProblems;
-        bool showDraftProblems;
         int issuesVersion = -1;
         string newGroupName = "";
         List<LightProbeGroup> overlapping;
@@ -1366,178 +1365,16 @@ namespace SashaRX.UnityMeshLab
 
         // ── The draft in the tab ──
 
-        void DrawDraftPanel(bool running)
-        {
-            if (draft == null)
-                return;
-            EditorGUILayout.Space(6f);
-            EditorGUILayout.LabelField("Draft", EditorStyles.boldLabel);
-            if (draft.probes.Count == 0)
-                EditorGUILayout.LabelField("The draft is empty. Take Result brings the calculated probes here; Load brings the probes of the LightProbeGroup selected in the "
-                    + "Hierarchy, to edit them here and write them back.", EditorStyles.wordWrappedMiniLabel);
-            else
-                EditorGUILayout.LabelField($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)}: from the calculation {draft.Count(ProbeDraftOrigin.Generated)}, "
-                    + $"moved {draft.Count(ProbeDraftOrigin.Moved)}, added {draft.Count(ProbeDraftOrigin.Added)}, from a group {draft.Count(ProbeDraftOrigin.Imported)}; "
-                    + $"pinned {draft.probes.Count(probe => probe.pinned)}; places kept empty {draft.deleted.Count}. "
-                    + (string.IsNullOrEmpty(draft.scenePath) ? "The scene is not saved yet: the draft is in memory only, save the scene to keep it."
-                        : "Kept in Library/, it survives a restart."),
-                    EditorStyles.wordWrappedMiniLabel);
-
-            if (ResultNotTaken)
-                EditorGUILayout.HelpBox("The draft does not include the latest calculation. Take Result applies it "
-                    + "(probes you added, moved or pinned stay).", MessageType.Warning);
-            DrawDraftSources(running);
-            if (draft.probes.Count > 0 || editDraft)
-                DrawDraftEditing();
-            if (draft.probes.Count > 0)
-            {
-                DrawDraftIssues();
-                DrawWrite(running);
-            }
-            if (!string.IsNullOrEmpty(draftMessage))
-                EditorGUILayout.HelpBox(draftMessage, draftMessageIsError ? MessageType.Error : MessageType.Info);
-        }
-
-        // Where the draft's probes come from, and Clear.
-        void DrawDraftSources(bool running)
-        {
-            var selectedGroup = Selection.activeGameObject != null ? Selection.activeGameObject.GetComponent<LightProbeGroup>() : null;
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                using (new EditorGUI.DisabledScope(running || !CanTakeResult))
-                {
-                    if (GUILayout.Button(new GUIContent("Take Result", "The calculated probes go into the draft. Probes you added, moved or pinned stay, and a place you deleted "
-                            + "a probe from stays empty.")))
-                        TakeResultIntoDraft();
-                }
-                using (new EditorGUI.DisabledScope(selectedGroup == null || TargetError(selectedGroup) != null))
-                {
-                    if (GUILayout.Button(new GUIContent(selectedGroup != null ? $"Load {selectedGroup.name}" : "Load Group",
-                            "Replace the draft with the probes of the LightProbeGroup selected in the Hierarchy, to edit them here and write them back to it.")))
-                        LoadGroup(selectedGroup);
-                }
-                using (new EditorGUI.DisabledScope(draft.probes.Count == 0 && draft.deleted.Count == 0))
-                {
-                    if (GUILayout.Button(new GUIContent("Clear", "Remove every probe and every place kept empty from the draft (Undo brings them back)."), GUILayout.Width(60)))
-                    {
-                        Undo.RecordObject(draft, "Clear the probe draft");
-                        draft.Clear();
-                        draftSelection.Clear();
-                        DraftChanged();
-                    }
-                }
-            }
-        }
-
-        void DrawDraftEditing()
-        {
-            EditorGUI.BeginChangeCheck();
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                using (new EditorGUI.DisabledScope(result == null))
-                    state.showDraft = GUILayout.Toggle(state.showDraft || result == null, new GUIContent("Draft in Scene", "The Scene view shows the draft instead of the result."),
-                        EditorStyles.miniButtonLeft);
-                editDraft = GUILayout.Toggle(editDraft, new GUIContent(editDraft ? "Editing in Scene" : "Edit in Scene",
-                    "The draft's probes are picked, moved, added and deleted in the Scene view."), EditorStyles.miniButtonRight);
-            }
-            if (EditorGUI.EndChangeCheck())
-            {
-                if (editDraft)
-                    state.showDraft = true;
-                SceneView.RepaintAll();
-            }
-            if (editDraft)
-                EditorGUILayout.LabelField("In the Scene view: click a probe to select it, Shift+click adds to the selection; drag the arrows to move; Ctrl+click on a surface "
-                    + "puts a new probe 15 cm off it; Delete removes; P pins (a pinned probe survives a recalculation); Esc clears the selection. Undo works.",
-                    EditorStyles.wordWrappedMiniLabel);
-            if (draftSelection.Count == 0)
-                return;
-            if (draftSelection.Count == 1)
-            {
-                int index = draftSelection[0];
-                var probe = draft.probes[index];
-                EditorGUILayout.HelpBox($"Selected probe: {OriginNames[(int)probe.origin]}{(probe.pinned ? ", pinned" : "")}.\n{probe.reason}"
-                    + (draftIssues.TryGetValue(index, out var issue) ? "\nRemark: " + issue.text : ""), MessageType.None);
-            }
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                EditorGUILayout.LabelField($"Selected: {draftSelection.Count}", GUILayout.Width(90));
-                if (GUILayout.Button("Delete", EditorStyles.miniButtonLeft))
-                    DeleteSelection();
-                if (GUILayout.Button("Pin / Unpin", EditorStyles.miniButtonMid))
-                    PinSelection();
-                if (GUILayout.Button("Show", EditorStyles.miniButtonMid))
-                    FrameAll(draftSelection.Select(index => draft.probes[index].position));
-                if (GUILayout.Button("Deselect", EditorStyles.miniButtonRight))
-                {
-                    draftSelection.Clear();
-                    SceneView.RepaintAll();
-                }
-            }
-        }
-
         // The run whose space and geometry the draft's probes are checked against: this scene's, calculated in one piece.
         // Rooms calculated one at a time leave only the last room's space.
         bool ChecksHaveRun => result != null && result.Rooms == null && result.Analysis != null && result.Geometry != null && runScene == draftScene;
-
-        void DrawDraftIssues()
-        {
-            UpdateIssues();
-            if (!ChecksHaveRun)
-                EditorGUILayout.LabelField(result != null && result.Rooms != null && runScene == draftScene
-                        ? "The rooms were calculated one at a time: only duplicates are looked for in the draft. The other checks need the zones calculated together."
-                        : "Only duplicates are looked for now. After Calculate for these zones the draft is also checked for probes inside a model, too close to a "
-                          + "surface and where the player cannot be, and its coverage can be measured.", EditorStyles.wordWrappedMiniLabel);
-            if (draftIssues.Count == 0)
-                EditorGUILayout.LabelField("The draft's probes: no problems found.", EditorStyles.miniLabel);
-            foreach (var kind in draftIssues.GroupBy(pair => pair.Value.kind).OrderBy(group => group.Key))
-            {
-                var indices = kind.Select(pair => pair.Key).OrderBy(index => index).ToList();
-                StepRow("draft/" + kind.Key, $"{indices.Count} {ProbeDraftChecks.KindNames[(int)kind.Key]} (a red ring in the Scene view). {ProbeDraftChecks.KindAdvice[(int)kind.Key]}",
-                    indices.Select(index => draft.probes[index].position).ToList(), at =>
-                    {
-                        draftSelection.Clear();
-                        draftSelection.Add(indices[at]);
-                        state.showDraft = true;
-                    });
-            }
-            if (!ChecksHaveRun)
-                return;
-            if (GUILayout.Button(new GUIContent("Measure the Draft's Coverage", "As in the calculation: is every place the player can be at inside the probes, and is light "
-                    + "from behind a wall mixed in. Measured against the geometry of the last Calculate; nothing is added or removed.")))
-                MeasureDraft();
-            if (draftReport == null)
-                return;
-            if (draftProblems.Count == 0)
-            {
-                EditorGUILayout.LabelField($"Coverage: all {draftReport.Points.Count} places the player can be at are inside the probes, no light from behind a wall.",
-                    EditorStyles.wordWrappedMiniLabel);
-                return;
-            }
-            showDraftProblems = EditorGUILayout.Foldout(showDraftProblems, new GUIContent(
-                $"Coverage: outside the probes {draftReport.Outside}, light from behind a wall {draftReport.Leaking}, of {draftReport.Points.Count} places",
-                "Orange dots in the scene are outside the probes (an object there is lit worse), red ones have light from behind a wall mixed in."), true);
-            if (!showDraftProblems)
-                return;
-            EditorGUI.indentLevel++;
-            foreach (var room in draftProblems)
-            {
-                var parts = new List<string>();
-                if (room.Outside > 0)
-                    parts.Add($"outside the probes {room.Outside}");
-                if (room.Leaking > 0)
-                    parts.Add($"light from behind a wall {room.Leaking} (up to {room.MaxLeak:0.00})");
-                StepRow("draft/problem/" + room.Room, $"{room.Room}: {string.Join(", ", parts)}", room.Places, _ => state.showDraft = true);
-            }
-            EditorGUI.indentLevel--;
-        }
 
         void MeasureDraft()
         {
             draftReport = ProbeLayout.Measure(result.Analysis, result.Geometry, result.Sources, ProbeDraftChecks.AsCandidates(draft.probes, result.Candidates),
                 new ProbeLayoutSettings { GlassIsolates = result.GlassIsolates }, Lightmapping.Tetrahedralize);
             draftProblems = ProbeResultSummary.Problems(draftReport.Points, new ProbeLayoutSettings().LeakThreshold);
-            showDraftProblems = true;
+            UiFolds.Set(DraftCoverageFold, true);
             state.showDraft = true;
             SceneView.RepaintAll();
         }
@@ -1553,70 +1390,6 @@ namespace SashaRX.UnityMeshLab
             var positions = draft.probes.Select(probe => probe.position).ToList();
             draftIssues = ChecksHaveRun ? ProbeDraftChecks.Issues(positions, result.Analysis, result.Geometry, draft.probes.Select(probe => probe.purpose).ToList())
                 : ProbeDraftChecks.Issues(positions, null, null);
-        }
-
-        void DrawWrite(bool running)
-        {
-            EditorGUILayout.Space(4f);
-            var writeTarget = (LightProbeGroup)EditorGUILayout.ObjectField(new GUIContent("Write to", "The LightProbeGroup whose probes the draft replaces (one Undo step). "
-                + "Empty: a new group at the root of the scene."), draft.writeTarget, typeof(LightProbeGroup), true);
-            if (writeTarget != draft.writeTarget)
-            {
-                Undo.RecordObject(draft, "Choose a probe group to write to");
-                draft.writeTarget = writeTarget;
-                DraftChanged();
-            }
-            if (writeTarget == null)
-            {
-                if (string.IsNullOrEmpty(newGroupName))
-                {
-                    if (state.zones.Count == 1)
-                        Zones();
-                    string roomName = state.zones.Count == 1 ? roomKeys.NameOf(state.zones[0]) : null;
-                    newGroupName = "LightProbes_" + (roomName ?? "Interior");
-                }
-                newGroupName = EditorGUILayout.TextField("New group's name", newGroupName);
-            }
-
-            string targetError = TargetError(writeTarget);
-            if (targetError != null)
-                EditorGUILayout.HelpBox(targetError, MessageType.Error);
-            // Another group may be moved or switched on meanwhile: looked for again every second, not only when the draft changes.
-            bool stale = Event.current.type == EventType.Layout && EditorApplication.timeSinceStartup > overlapAt + OverlapSeconds;
-            if (overlapping == null || overlapVersion != draft.version || overlapTarget != writeTarget || stale)
-            {
-                overlapAt = EditorApplication.timeSinceStartup;
-                overlapping = ProbeDraft.Overlapping(SceneManager.GetActiveScene(), draft.Area(), writeTarget);
-                overlapVersion = draft.version;
-                overlapTarget = writeTarget;
-            }
-            DrawOverlapping();
-
-            using (new EditorGUI.DisabledScope(running || targetError != null))
-            {
-                if (GUILayout.Button(new GUIContent(writeTarget != null ? $"Write to {writeTarget.name}" : "Create a LightProbeGroup and Write",
-                        "The draft's coordinates become the group's probes; what was written is read back and compared. Saving the scene is yours."), GUILayout.Height(24f)))
-                    WriteDraft();
-            }
-        }
-
-        // Other groups in the same place are named and left alone.
-        void DrawOverlapping()
-        {
-            var others = overlapping.Where(group => group != null).ToList();
-            if (others.Count == 0)
-                return;
-            EditorGUILayout.HelpBox($"There {(others.Count == 1 ? "is another probe group" : $"are {others.Count} other probe groups")} here. They stay and are blended with "
-                + "the new one: switch them off or delete them yourself when they are not needed. The tab does not touch them.", MessageType.Warning);
-            foreach (var group in others.Take(6))
-            {
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    EditorGUILayout.LabelField($"{group.name}: {MeshValidation.Plural(group.probePositions.Length, Probe, Probes)}", EditorStyles.miniLabel);
-                    if (GUILayout.Button("Select", EditorStyles.miniButton, GUILayout.Width(64)))
-                        Selection.activeGameObject = group.gameObject;
-                }
-            }
         }
 
         void WriteDraft()
