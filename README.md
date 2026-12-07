@@ -226,17 +226,31 @@ This repository is licensed under **MIT**. All vendored dependencies are MIT / B
 3. Enter:
 
 ```text
-https://github.com/SashaRX/UnityMeshLab.git
+https://github.com/SashaRX/UnityMeshLab.git#upm
+```
+
+The `upm` branch is the package alone (`Editor/`, `Plugins/`, `Shaders/`, `package.json`, this README and the changelog): about 3 MB to download where main is about 40 MB. CI publishes it from every change on main (`.github/workflows/upm-branch.yml`, contents in `Tools~/upm_package.sh`). A release is pinned as `#upm/v<version>` (e.g. `#upm/v1.3.0`), from the first release tagged after this branch was added.
+
+The URL without `#upm` still installs main as before, with the documentation, research data, native sources, tools and tests.
+
+### Running the tests
+
+The tests (`Tests/`) are not in the `upm` branch. Install main instead (the URL without `#upm`, or a clone under `Packages/`) and list the package in the project's `Packages/manifest.json`:
+
+```json
+"testables": ["com.sasharx.unitymeshlab"]
 ```
 
 ### Manual installation
 
-Clone the repository into your project's `Packages/` folder:
+Clone the package into your project's `Packages/` folder:
 
 ```bash
 cd YourProject/Packages
-git clone https://github.com/SashaRX/UnityMeshLab.git com.sasharx.unitymeshlab
+git clone --depth 1 --branch upm https://github.com/SashaRX/UnityMeshLab.git com.sasharx.unitymeshlab
 ```
+
+Leave out `--depth 1 --branch upm` to work on Mesh Lab itself.
 
 ## Usage
 
