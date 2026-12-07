@@ -159,13 +159,13 @@ namespace SashaRX.UnityMeshLab
                     Handles.DrawWireCube(grid.Origin + size * .5f, size);
                 if ((sliceShow & ProbeSliceLayers.Leaks) != 0)
                 {
-                    Handles.color = Color.red;
+                    Handles.color = ProbePalette.Unenclosed;
                     foreach (var leak in space.Leaks)
                         Handles.DrawWireCube(leak.bounds.center, leak.bounds.size + Vector3.one * grid.CellSize);
                 }
                 if ((sliceShow & ProbeSliceLayers.Portals) != 0)
                 {
-                    Handles.color = Color.yellow;
+                    Handles.color = ProbePalette.Opening;
                     foreach (var portal in space.Portals)
                     {
                         using (new Handles.DrawingScope(Matrix4x4.Rotate(grid.Rotation)))
@@ -248,7 +248,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 if (candidate.status == ProbeCandidateStatus.Ambiguous)
                 {
-                    Handles.color = Color.magenta;
+                    Handles.color = ProbePalette.Ambiguous;
                     Handles.DrawWireDisc(candidate.position, sv.camera.transform.forward, size * 1.3f, 2f);
                 }
                 if (candidate.pair > i && candidate.pair < candidates.Count && !rejected && candidates[candidate.pair].status != ProbeCandidateStatus.Rejected)
@@ -265,7 +265,7 @@ namespace SashaRX.UnityMeshLab
             if (!repaint || selected < 0 || selected >= candidates.Count)
                 return;
             var chosen = candidates[selected];
-            Handles.color = Color.white;
+            Handles.color = ProbePalette.Marked;
             Handles.DrawWireDisc(chosen.position, Vector3.up, .15f, 2f);
             Handles.Label(chosen.position + Vector3.up * .2f, $"#{selected} {chosen.purpose}\n{chosen.check}", EditorStyles.helpBox);
         }
