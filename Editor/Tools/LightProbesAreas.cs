@@ -1,6 +1,7 @@
-// LightProbesAreas.cs — the Light Probes tab's steps, its areas and its panel in the Scene view. An area is a part of the
-// open scene picked by hand: a street the open space is calculated over, a group of rooms, or what is left out (ProbeAreaSet,
-// kept per scene under Library/). The steps put the tab's work in order: areas, calculation, draft, after a bake.
+// LightProbesAreas.cs — the Light Probes tab's steps and its Areas step. An area is a part of the open scene picked by hand:
+// a street the open space is calculated over, a group of rooms, or what is left out (ProbeAreaSet, kept per scene under
+// Library/). The step lists the areas in the settings column and shows the chosen one beside it: its objects, rule and boxes.
+// The steps put the tab's work in order: areas, calculation, draft, after a bake.
 
 using System;
 using System.Collections.Generic;
@@ -24,7 +25,8 @@ namespace SashaRX.UnityMeshLab
             "Rooms: an object holding zones names them as one group; an object holding none is a room itself",
             "Left out: its objects are not read, and the open space puts no probe in its boxes",
         };
-        static readonly Color[] KindColors = { new Color(.95f, .85f, .25f), new Color(.35f, .75f, 1f), new Color(1f, .35f, .35f) };
+        // The objects missing from the scene that the warning names before "and N more".
+        const int MissingShown = 6;
 
         ProbeAreaSet areas;
         // The scene the areas belong to: an untitled scene keeps its areas when it is first saved under a path.
@@ -35,10 +37,16 @@ namespace SashaRX.UnityMeshLab
         int areaScopeVersion = -1;
         // The box being edited in the Scene view: its area and its index there, -1 for none.
         int editArea = -1, editBox = -1;
-        readonly HashSet<int> unfoldedAreas = new HashSet<int>();
+        // The area the pane beside the list shows.
+        int chosenArea;
+        Vector2 areaScroll;
+        // The chosen area's objects as the pane lists them, and the areas and scope they were looked up for.
+        List<AreaObjectRow> areaRows;
+        ProbeArea areaRowsOf;
+        ProbeAreaScope areaRowsScope;
+        // What the areas name and the scene no longer has, as the frame being drawn shows it.
+        List<string> missingObjects;
         readonly BoxBoundsHandle boxHandle = new BoxBoundsHandle();
-        // The overlay's walk through the problem places, across the rooms.
-        int problemCursor;
 
         // The open scene's areas, loaded when the scene changes.
         internal ProbeAreaSet Areas()
@@ -57,6 +65,9 @@ namespace SashaRX.UnityMeshLab
                 areas = ProbeAreaSet.Load(scene.path);
                 areaScope = null;
                 editArea = editBox = -1;
+                chosenArea = 0;
+                areaRows = null;
+                missingObjects = null;
             }
             return areas;
         }
@@ -103,49 +114,99 @@ namespace SashaRX.UnityMeshLab
 
         // ── Areas ──
 
-        void DrawAreas(bool running)
+        const string RemoveObjectHelp = "Take the object out of the area";
+        const string NoAreasHint = "Open Space takes every collider outside the rooms, and the rooms are the objects named by the zone prefix. "
+            + "Add a Street for open ground filed elsewhere, or several streets to calculate one at a time.";
+
+        // The settings column: what an area is, a new one from the selection, the scene's areas to pick one from.
+        void DrawAreasSettings()
         {
             var set = Areas();
-            EditorGUILayout.LabelField("An area is a part of this scene picked by hand: objects from the Hierarchy, a rule by name, tag or layer, and boxes drawn "
-                + "in the Scene view. A Street is open ground for Open Space (it may lie anywhere, not only under one object); Rooms names rooms, or makes an "
-                + "object a room; Exclude leaves things out. Kept for this scene under Library/; the scene is not changed.", EditorStyles.wordWrappedMiniLabel);
+            UiStatus.Note("An area is a part of this scene picked by hand: objects from the Hierarchy, a rule by name, tag or layer, and boxes drawn in the "
+                + "Scene view. Kept for this scene under Library/; the scene is not changed.");
             if (string.IsNullOrEmpty(set.scenePath))
-                EditorGUILayout.HelpBox("The scene is not saved: its areas are kept only until it is closed.", MessageType.Info);
+                UiStatus.Line(UiState.Warning, "The scene is not saved: its areas are kept only until it is closed.");
+            UiSection.Draw("New area", DrawNewArea, "An area of the objects selected in the Hierarchy; none selected: an empty area");
+            if (set.areas.Count == 0)
+                return;
+            UiSection.Draw($"Areas: {set.areas.Count}", () => DrawAreaList(set), "A click on a name shows the area's objects, rule and boxes beside the list");
+            // Read when the tab is laid out: a frame is drawn against one list of the missing.
+            if (Event.current.type == EventType.Layout || missingObjects == null)
+                missingObjects = AreaScope().Missing;
+            if (missingObjects.Count > 0)
+                UiStatus.Message(UiState.Warning, "Objects an area names that the scene no longer has (deleted or renamed and moved): "
+                    + string.Join(", ", missingObjects.Take(MissingShown))
+                    + (missingObjects.Count > MissingShown ? $" and {missingObjects.Count - MissingShown} more" : ""));
+        }
 
+        void DrawNewArea()
+        {
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label("New from the selection:", GUILayout.ExpandWidth(false));
                 for (int kind = 0; kind < KindNames.Length; kind++)
                 {
-                    if (GUILayout.Button(new GUIContent(KindNames[kind], KindHelp[kind] + ". Takes the objects selected in the Hierarchy; none selected: an empty area"),
-                            kind == 0 ? EditorStyles.miniButtonLeft : kind == KindNames.Length - 1 ? EditorStyles.miniButtonRight : EditorStyles.miniButtonMid))
+                    if (UiActions.Button(KindNames[kind], KindHelp[kind] + ". Takes the objects selected in the Hierarchy; none selected: an empty area"))
                         AddArea((ProbeAreaKind)kind);
                 }
-                GUILayout.FlexibleSpace();
-                bool show = GUILayout.Toggle(state.showAreas, new GUIContent("Show", "Draw the areas' boxes and objects in the Scene view"), EditorStyles.miniButton,
-                    GUILayout.Width(50));
-                if (show != state.showAreas)
-                {
-                    state.showAreas = show;
-                    SceneView.RepaintAll();
-                }
             }
+        }
 
-            var scope = AreaScope();
-            if (scope.Missing.Count > 0)
-                EditorGUILayout.HelpBox("Objects an area names that the scene no longer has (deleted or renamed and moved): "
-                    + string.Join(", ", scope.Missing.Take(6)) + (scope.Missing.Count > 6 ? $" and {scope.Missing.Count - 6} more" : ""), MessageType.Warning);
-            if (set.areas.Count == 0)
+        void DrawAreaList(ProbeAreaSet set)
+        {
+            using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.HelpBox("No areas: Open Space takes every collider outside the rooms, and the rooms are the objects named by the zone prefix. "
-                    + "Add a Street for open ground filed elsewhere, or several streets to calculate one at a time.", MessageType.None);
-                return;
+                foreach (ProbeAreaKind kind in Enum.GetValues(typeof(ProbeAreaKind)))
+                    UiStatus.Swatch(ProbePalette.Area(kind), KindNames[(int)kind], KindHelp[(int)kind]);
+                GUILayout.FlexibleSpace();
+                if (UiActions.Chip(ref state.showAreas, "Show", "Draw the areas' boxes in the Scene view"))
+                    SceneView.RepaintAll();
             }
+            int chosen = ChosenArea(set);
             for (int i = 0; i < set.areas.Count; i++)
+                DrawAreaRow(set.areas[i], i, i == chosen);
+        }
+
+        // The area the pane beside the list shows: the one clicked, else the first.
+        int ChosenArea(ProbeAreaSet set) => set.areas.Count == 0 ? -1 : Mathf.Clamp(chosenArea, 0, set.areas.Count - 1);
+
+        void DrawAreaRow(ProbeArea area, int index, bool chosen)
+        {
+            using (UiList.Row())
             {
-                if (DrawArea(set, i, running))
-                    break;
+                UiStatus.Swatch(area.enabled ? ProbePalette.Area(area.kind) : ProbePalette.Dimmed(ProbePalette.Area(area.kind)), "", KindHelp[(int)area.kind]);
+                bool enabled = GUILayout.Toggle(area.enabled, new GUIContent("", "On: a calculation reads the area"), GUILayout.Width(UiTheme.CheckWidth));
+                if (enabled != area.enabled)
+                {
+                    area.enabled = enabled;
+                    AreasChanged();
+                }
+                if (GUILayout.Button(new GUIContent(area.name, "Click: its objects, rule and boxes beside the list"), chosen ? EditorStyles.boldLabel : EditorStyles.label,
+                        GUILayout.MinWidth(UiTheme.NumberWidth), GUILayout.ExpandWidth(true)))
+                    ChooseArea(index);
+                GUILayout.Label(new GUIContent(AreaHolds(area), "What the area picks: objects from the Hierarchy, a rule, boxes"), EditorStyles.miniLabel,
+                    GUILayout.ExpandWidth(false));
             }
+        }
+
+        void ChooseArea(int index)
+        {
+            chosenArea = index;
+            editArea = editBox = -1;
+            areaRows = null;
+            SceneView.RepaintAll();
+        }
+
+        // An area's contents in a few words: "3 objects, rule, 1 box".
+        internal static string AreaHolds(ProbeArea area)
+        {
+            var parts = new List<string>();
+            if (area.objects.Count > 0)
+                parts.Add(MeshValidation.Plural(area.objects.Count, "object", "objects"));
+            if (area.HasRule)
+                parts.Add("rule");
+            if (area.boxes.Count > 0)
+                parts.Add(MeshValidation.Plural(area.boxes.Count, "box", "boxes"));
+            return parts.Count > 0 ? string.Join(", ", parts) : "empty";
         }
 
         void AddArea(ProbeAreaKind kind)
@@ -160,179 +221,243 @@ namespace SashaRX.UnityMeshLab
                 objects = picked.Select(ProbeAreaSet.Reference).ToList(),
             };
             set.areas.Add(area);
-            unfoldedAreas.Add(set.areas.Count - 1);
+            ChooseArea(set.areas.Count - 1);
             AreasChanged();
         }
 
-        // One area: its line and, unfolded, its objects, rule and boxes. True when the list changed under the loop.
-        bool DrawArea(ProbeAreaSet set, int index, bool running)
+        // The pane beside the list: the chosen area, or what having no areas means.
+        void DrawAreaPane(bool running)
+        {
+            var set = Areas();
+            int index = ChosenArea(set);
+            if (index < 0)
+            {
+                UiEmptyState.Draw("No areas: the whole scene", NoAreasHint);
+                return;
+            }
+            if (UiColumns.ResultStacked)
+            {
+                DrawArea(set, index, running);
+                return;
+            }
+            // Up and down only: the rows keep to the pane's width.
+            areaScroll = EditorGUILayout.BeginScrollView(areaScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
+            DrawArea(set, index, running);
+            EditorGUILayout.EndScrollView();
+        }
+
+        // One area: its name, kind and actions, then its objects, rule and boxes.
+        void DrawArea(ProbeAreaSet set, int index, bool running)
         {
             var area = set.areas[index];
+            float width = UiColumns.ResultWidth - UiTheme.SettingsChrome;
             bool changed = false;
+            EditorGUI.BeginChangeCheck();
+            UiFlow.Fields(width,
+                () => area.name = UiFields.Text("Name", "The area's name in the list and over its boxes in the Scene view", area.name),
+                () => area.kind = (ProbeAreaKind)UiFields.Popup("Kind", KindHelp[(int)area.kind], (int)area.kind, KindNames));
+            changed |= EditorGUI.EndChangeCheck();
+            if (DrawAreaActions(set, index, running))
+                return;
+            UiSection.Draw($"Objects: {area.objects.Count}", () => changed |= DrawAreaObjects(area), "Objects from the Hierarchy; what lies under them comes with them");
+            UiSection.Draw("Rule", () => changed |= DrawAreaRule(area, width), "Objects that match every field set: the highest match is taken, with what lies under it");
+            UiSection.Draw($"Boxes: {area.boxes.Count}", () => changed |= DrawAreaBoxes(area, index), "Boxes drawn in the Scene view");
+            if (changed)
+                AreasChanged();
+        }
+
+        // Open Space of a street, Select, Delete. True when the area is gone.
+        bool DrawAreaActions(ProbeAreaSet set, int index, bool running)
+        {
+            var area = set.areas[index];
             using (new EditorGUILayout.HorizontalScope())
             {
-                bool unfolded = unfoldedAreas.Contains(index);
-                bool fold = EditorGUI.Foldout(GUILayoutUtility.GetRect(14f, EditorGUIUtility.singleLineHeight, GUILayout.Width(14f)), unfolded, GUIContent.none, true);
-                if (fold != unfolded)
-                {
-                    if (fold) unfoldedAreas.Add(index); else unfoldedAreas.Remove(index);
-                }
-                var rect = GUILayoutUtility.GetRect(10f, 10f, GUILayout.Width(10f), GUILayout.Height(EditorGUIUtility.singleLineHeight));
-                EditorGUI.DrawRect(new Rect(rect.x, rect.y + 4f, 10f, 10f), KindColors[(int)area.kind]);
-                EditorGUI.BeginChangeCheck();
-                area.enabled = EditorGUILayout.Toggle(area.enabled, GUILayout.Width(16f));
-                area.name = EditorGUILayout.TextField(area.name);
-                area.kind = (ProbeAreaKind)EditorGUILayout.Popup((int)area.kind, KindNames, GUILayout.Width(70f));
-                changed |= EditorGUI.EndChangeCheck();
-                if (area.kind == ProbeAreaKind.Street)
-                {
-                    using (new EditorGUI.DisabledScope(running || !area.enabled))
-                    {
-                        if (GUILayout.Button(new GUIContent("Open Space", "Calculate the open space of this street alone"), EditorStyles.miniButtonLeft, GUILayout.Width(80f)))
-                            Later(() => StartOutdoorRun(index));
-                    }
-                }
-                if (GUILayout.Button(new GUIContent("Select", "Select the area's objects in the Hierarchy and frame them with its boxes"),
-                        area.kind == ProbeAreaKind.Street ? EditorStyles.miniButtonMid : EditorStyles.miniButtonLeft, GUILayout.Width(50f)))
+                if (area.kind == ProbeAreaKind.Street && UiActions.Button("Calculate Open Space", "Calculate the open space of this street alone", UiRole.Neutral,
+                        running ? RunningReason : area.enabled ? null : "The area is off: tick it in the list first.", GUILayout.ExpandWidth(false)))
+                    Later(() => StartOutdoorRun(index));
+                if (UiActions.Button("Select", "Select the area's objects in the Hierarchy and frame them with its boxes", UiRole.Neutral, null, GUILayout.ExpandWidth(false)))
                     SelectArea(area);
-                if (GUILayout.Button(new GUIContent("×", "Delete the area"), EditorStyles.miniButtonRight, GUILayout.Width(22f)))
+                GUILayout.FlexibleSpace();
+                if (UiActions.Button("Delete", "Delete the area: its objects stay in the scene", UiRole.Danger, null, GUILayout.ExpandWidth(false)))
                 {
                     set.areas.RemoveAt(index);
-                    unfoldedAreas.Clear();
-                    editArea = editBox = -1;
+                    ChooseArea(Mathf.Max(0, index - 1));
                     AreasChanged();
                     return true;
                 }
             }
-            if (unfoldedAreas.Contains(index))
-            {
-                EditorGUI.indentLevel += 2;
-                changed |= DrawAreaObjects(area, Rules);
-                changed |= DrawAreaRule(area);
-                changed |= DrawAreaBoxes(area, index);
-                EditorGUI.indentLevel -= 2;
-            }
-            if (changed)
-                AreasChanged();
             return false;
         }
 
-        static bool DrawAreaObjects(ProbeArea area, ProbeSceneRules rules)
+        // An object of the chosen area as the pane lists it: found or not, and what is wrong with picking it.
+        sealed class AreaObjectRow
         {
-            var scene = SceneManager.GetActiveScene();
-            bool changed = false;
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                EditorGUILayout.LabelField($"Objects: {area.objects.Count}", EditorStyles.miniBoldLabel);
-                if (GUILayout.Button(new GUIContent("Add Selected", "Add the objects selected in the Hierarchy; what lies under them comes with them"), EditorStyles.miniButton,
-                        GUILayout.Width(90f)))
-                {
-                    foreach (var transform in Selection.transforms.Where(transform => transform.gameObject.scene == scene))
-                    {
-                        var reference = ProbeAreaSet.Reference(transform);
-                        if (area.objects.All(item => item.id != reference.id))
-                        {
-                            area.objects.Add(reference);
-                            changed = true;
-                        }
-                    }
-                }
-            }
-            for (int i = 0; i < area.objects.Count; i++)
-            {
-                var item = area.objects[i];
-                var picked = ProbeAreaSet.Find(scene, item);
-                bool found = picked != null;
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    EditorGUILayout.LabelField(new GUIContent((found ? "" : "missing: ") + item.path, item.path), found ? EditorStyles.miniLabel : EditorStyles.boldLabel);
-                    if (GUILayout.Button("−", EditorStyles.miniButton, GUILayout.Width(22f)))
-                    {
-                        area.objects.RemoveAt(i);
-                        return true;
-                    }
-                }
-                // A street is the ground outside: an object filed under a room is most likely picked by mistake.
-                // The rules the calculation uses: a Rooms area makes rooms the zone prefix does not name.
-                var room = found && area.kind == ProbeAreaKind.Street ? rules.ZoneRootOf(picked) : null;
-                if (room != null)
-                    EditorGUILayout.HelpBox($"It lies in the room {room.name}: a street is the ground outside (roads, yards, terrain, roofs one walks on). "
-                        + "Its room's box still keeps the open space's probes out.", MessageType.Warning);
-                // Exclude wins over Street: a street object an Exclude area also takes gives the open space no ground.
-                if (found && area.kind == ProbeAreaKind.Street && rules.Areas != null && rules.Areas.IsExcluded(picked))
-                    EditorGUILayout.HelpBox("An Exclude area also takes this object (or what holds it), and Exclude wins: Open Space reads none of its colliders. "
-                        + "Take it out of the Exclude area.", MessageType.Error);
-            }
-            return changed;
+            public ProbeAreaObject item;
+            public bool found;
+            public UiState state;
+            public string remark;
         }
 
-        static bool DrawAreaRule(ProbeArea area)
+        // Looked up when the tab is laid out and the areas, the chosen one or the scene changed: never while a frame is drawn.
+        List<AreaObjectRow> AreaRows(ProbeArea area)
+        {
+            var scope = AreaScope();
+            bool fits = areaRows != null && areaRowsOf == area && areaRows.Count == area.objects.Count;
+            if (fits && (areaRowsScope == scope || Event.current.type != EventType.Layout))
+                return areaRows;
+            var scene = SceneManager.GetActiveScene();
+            var rules = ProjectRules.WithAreas(scope);
+            areaRows = area.objects.Select(item => AreaRow(scene, area, item, rules)).ToList();
+            areaRowsOf = area;
+            areaRowsScope = scope;
+            return areaRows;
+        }
+
+        static AreaObjectRow AreaRow(Scene scene, ProbeArea area, ProbeAreaObject item, ProbeSceneRules rules)
+        {
+            var picked = ProbeAreaSet.Find(scene, item);
+            var row = new AreaObjectRow { item = item, found = picked != null, state = UiState.Ok };
+            if (picked == null)
+            {
+                row.state = UiState.Warning;
+                row.remark = "The scene no longer has it (deleted, or renamed and moved).";
+                return row;
+            }
+            if (area.kind != ProbeAreaKind.Street)
+                return row;
+            // Exclude wins over Street: a street object an Exclude area also takes gives the open space no ground.
+            if (rules.Areas != null && rules.Areas.IsExcluded(picked))
+            {
+                row.state = UiState.Error;
+                row.remark = "An Exclude area also takes this object (or what holds it), and Exclude wins: Open Space reads none of its colliders. "
+                    + "Take it out of the Exclude area.";
+                return row;
+            }
+            // A street is the ground outside: an object filed under a room is most likely picked by mistake.
+            // The rules the calculation uses: a Rooms area makes rooms the zone prefix does not name.
+            var room = rules.ZoneRootOf(picked);
+            if (room != null)
+            {
+                row.state = UiState.Warning;
+                row.remark = $"It lies in the room {room.name}: a street is the ground outside (roads, yards, terrain, roofs one walks on). "
+                    + "Its room's box still keeps the open space's probes out.";
+            }
+            return row;
+        }
+
+        bool DrawAreaObjects(ProbeArea area)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                bool added = UiActions.Button("Add Selected", "Add the objects selected in the Hierarchy; what lies under them comes with them", UiRole.Neutral, null,
+                    GUILayout.ExpandWidth(false)) && AddSelected(area);
+                GUILayout.FlexibleSpace();
+                if (added)
+                    return true;
+            }
+            foreach (var row in AreaRows(area))
+            {
+                using (UiList.Row())
+                {
+                    if (UiActions.Row("−", RemoveObjectHelp, UiTheme.RowIconButtonWidth))
+                    {
+                        area.objects.Remove(row.item);
+                        return true;
+                    }
+                    GUILayout.Label(new GUIContent(row.item.path, row.item.path), row.found ? EditorStyles.label : EditorStyles.boldLabel);
+                }
+                if (row.remark != null)
+                    UiStatus.Line(row.state, row.remark);
+            }
+            return false;
+        }
+
+        // The objects selected in the Hierarchy join the area, each once. True when one was added.
+        static bool AddSelected(ProbeArea area)
+        {
+            var scene = SceneManager.GetActiveScene();
+            bool added = false;
+            foreach (var transform in Selection.transforms.Where(transform => transform.gameObject.scene == scene))
+            {
+                var reference = ProbeAreaSet.Reference(transform);
+                if (area.objects.All(item => item.id != reference.id))
+                {
+                    area.objects.Add(reference);
+                    added = true;
+                }
+            }
+            return added;
+        }
+
+        static bool DrawAreaRule(ProbeArea area, float width)
         {
             EditorGUI.BeginChangeCheck();
-            EditorGUILayout.LabelField(new GUIContent("Rule: objects that match every field set", "The highest match is taken, with what lies under it"), EditorStyles.miniBoldLabel);
-            area.namePrefix = EditorGUILayout.TextField(new GUIContent("Name starts with", "Empty: any name"), area.namePrefix);
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                bool tagged = EditorGUILayout.Toggle(new GUIContent("Tag", "Objects with this tag"), !string.IsNullOrEmpty(area.tag));
-                if (!tagged)
-                    area.tag = "";
-                else
-                    area.tag = EditorGUILayout.TagField(string.IsNullOrEmpty(area.tag) ? "Untagged" : area.tag);
-            }
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                bool layered = EditorGUILayout.Toggle(new GUIContent("Layer", "Objects on this layer"), area.layer >= 0);
-                if (!layered)
-                    area.layer = -1;
-                else
-                    area.layer = EditorGUILayout.LayerField(Mathf.Max(0, area.layer));
-            }
+            UiFlow.Fields(width,
+                () => area.namePrefix = UiFields.Text("Name starts with", "Empty: any name", area.namePrefix),
+                () => area.tag = UiFields.OptionalTag("Tag", "Ticked: objects with this tag", area.tag),
+                () => area.layer = UiFields.OptionalLayer("Layer", "Ticked: objects on this layer", area.layer));
             return EditorGUI.EndChangeCheck();
         }
 
         bool DrawAreaBoxes(ProbeArea area, int index)
         {
-            bool changed = false;
             using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.LabelField($"Boxes: {area.boxes.Count}", EditorStyles.miniBoldLabel);
-                if (GUILayout.Button(new GUIContent("Add Box", "A 10 × 6 × 10 m box where the Scene view looks, to size with its handles"), EditorStyles.miniButton, GUILayout.Width(90f)))
+                bool add = UiActions.Button("Add Box", "A 10 × 6 × 10 m box where the Scene view looks, to size with its handles", UiRole.Neutral, null,
+                    GUILayout.ExpandWidth(false));
+                GUILayout.FlexibleSpace();
+                if (add)
                 {
                     var view = SceneView.lastActiveSceneView;
                     area.boxes.Add(new ProbeAreaBox { center = view != null ? view.pivot : Vector3.zero });
-                    editArea = index;
-                    editBox = area.boxes.Count - 1;
-                    state.showAreas = true;
-                    changed = true;
+                    EditBox(index, area.boxes.Count - 1);
+                    return true;
                 }
             }
             for (int i = 0; i < area.boxes.Count; i++)
             {
-                var box = area.boxes[i];
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    EditorGUILayout.LabelField($"{box.center:F1}, size {box.size:F1}", EditorStyles.miniLabel);
-                    bool editing = editArea == index && editBox == i;
-                    bool edit = GUILayout.Toggle(editing, new GUIContent("Edit", "Move and size the box with handles in the Scene view"), EditorStyles.miniButtonLeft,
-                        GUILayout.Width(40f));
-                    if (edit != editing)
-                    {
-                        editArea = edit ? index : -1;
-                        editBox = edit ? i : -1;
-                        state.showAreas = true;
-                        if (edit)
-                            Frame(box.center);
-                        SceneView.RepaintAll();
-                    }
-                    if (GUILayout.Button("−", EditorStyles.miniButtonRight, GUILayout.Width(22f)))
-                    {
-                        area.boxes.RemoveAt(i);
-                        editArea = editBox = -1;
-                        return true;
-                    }
-                }
+                if (DrawAreaBox(area, index, i))
+                    return true;
             }
-            return changed;
+            return false;
+        }
+
+        // A box's line: delete it, edit it with handles, where it is. True when the box is gone.
+        bool DrawAreaBox(ProbeArea area, int index, int boxIndex)
+        {
+            var box = area.boxes[boxIndex];
+            using (UiList.Row())
+            {
+                if (UiActions.Row("−", "Delete the box", UiTheme.RowIconButtonWidth))
+                {
+                    area.boxes.RemoveAt(boxIndex);
+                    EditBox(-1, -1);
+                    return true;
+                }
+                bool editing = editArea == index && editBox == boxIndex;
+                if (UiActions.Chip(ref editing, "Edit", "Move and size the box with handles in the Scene view"))
+                {
+                    if (editing)
+                    {
+                        EditBox(index, boxIndex);
+                        Frame(box.center);
+                    }
+                    else
+                        EditBox(-1, -1);
+                }
+                GUILayout.Label($"{box.center:F1}, size {box.size:F1}");
+            }
+            return false;
+        }
+
+        // The box the Scene view gives handles to: an area and its box, or -1 and -1 for none.
+        void EditBox(int area, int box)
+        {
+            editArea = area;
+            editBox = box;
+            if (area >= 0)
+                state.showAreas = true;
+            SceneView.RepaintAll();
         }
 
         static void SelectArea(ProbeArea area)
@@ -353,7 +478,7 @@ namespace SashaRX.UnityMeshLab
             for (int a = 0; a < areas.areas.Count; a++)
             {
                 var area = areas.areas[a];
-                var color = KindColors[(int)area.kind];
+                var color = ProbePalette.Area(area.kind);
                 for (int b = 0; b < area.boxes.Count; b++)
                 {
                     var box = area.boxes[b];
@@ -385,69 +510,11 @@ namespace SashaRX.UnityMeshLab
                     }
                     if (Event.current.type != EventType.Repaint)
                         continue;
-                    Handles.color = new Color(color.r, color.g, color.b, area.enabled ? .9f : .3f);
+                    Handles.color = area.enabled ? color : ProbePalette.Dimmed(color);
                     Handles.DrawWireCube(box.center, box.size);
                     Handles.Label(box.center + Vector3.up * box.size.y * .5f, area.name, EditorStyles.miniLabel);
                 }
             }
-        }
-
-        // ── The Scene view's panel ──
-
-        // The legend, what is drawn and a walk through the problem places, in the Scene view's corner.
-        void DrawOverlay(SceneView sv)
-        {
-            if (!state.showOverlay)
-                return;
-            Handles.BeginGUI();
-            float width = 236f;
-            var area = new Rect(8f, sv.position.height - 204f, width, 172f);
-            GUILayout.BeginArea(area, EditorStyles.helpBox);
-            GUILayout.Label(ShowsDraft ? $"Light Probes: the draft, {draft.probes.Count}" : result != null ? $"Light Probes: the result, {result.Accepted.Count()}" : "Light Probes",
-                EditorStyles.miniBoldLabel);
-            for (int role = 0; role < ProbePalette.Roles.Length; role += 2)
-            {
-                using (new GUILayout.HorizontalScope())
-                {
-                    for (int r = role; r < Math.Min(role + 2, ProbePalette.Roles.Length); r++)
-                    {
-                        var rect = GUILayoutUtility.GetRect(10f, 10f, GUILayout.Width(10f), GUILayout.Height(14f));
-                        EditorGUI.DrawRect(new Rect(rect.x, rect.y + 3f, 9f, 9f), ProbePalette.Roles[r]);
-                        GUILayout.Label(RoleShort[r], EditorStyles.miniLabel, GUILayout.Width(width * .5f - 22f));
-                    }
-                }
-            }
-            EditorGUI.BeginChangeCheck();
-            using (new GUILayout.HorizontalScope())
-            {
-                state.showLinks = GUILayout.Toggle(state.showLinks, new GUIContent("Links", "The lines Unity blends light along"), EditorStyles.miniButtonLeft);
-                state.showProblemPoints = GUILayout.Toggle(state.showProblemPoints, new GUIContent("Problems", "Orange: outside the probes; red: light from behind a wall"),
-                    EditorStyles.miniButtonMid);
-                state.showDark = GUILayout.Toggle(state.showDark, new GUIContent("Dark", "The dark probes found after a bake"), EditorStyles.miniButtonRight);
-            }
-            if (EditorGUI.EndChangeCheck())
-                SceneView.RepaintAll();
-            var places = ProblemPlaces();
-            using (new EditorGUI.DisabledScope(places.Count == 0))
-            {
-                if (GUILayout.Button(new GUIContent(places.Count == 0 ? "No problem places" : $"Next problem › ({problemCursor % Math.Max(1, places.Count) + 1} of {places.Count})",
-                        "Frame the next place the player can be at that is outside the probes or gets light from behind a wall"), EditorStyles.miniButton))
-                {
-                    state.showProblemPoints = true;
-                    Frame(places[problemCursor % places.Count]);
-                    problemCursor++;
-                }
-            }
-            DrawInspectToggle();
-            GUILayout.EndArea();
-            Handles.EndGUI();
-        }
-
-        // The problem places of what is shown: the draft's measured coverage, else the result's, worst room first.
-        List<Vector3> ProblemPlaces()
-        {
-            var rooms = ShowsDraft ? draftProblems : problems;
-            return rooms == null ? new List<Vector3>() : rooms.SelectMany(room => room.Places).ToList();
         }
     }
 }
