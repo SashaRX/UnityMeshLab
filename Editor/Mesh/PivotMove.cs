@@ -474,6 +474,7 @@ namespace SashaRX.UnityMeshLab
         IEnumerator<float> applying;
         FbxWriteOutcome outcome;
         bool relinkFailed;
+        bool watching, changedMeanwhile;
 
         /// <summary>What happened, once the write is over; null while it goes on.</summary>
         internal string Line { get; private set; }
@@ -490,7 +491,41 @@ namespace SashaRX.UnityMeshLab
             file = System.IO.Path.GetFileName(target.fbxPath);
         }
 
-        public void Dispose() => plan.Dispose();
+        public void Dispose()
+        {
+            Watch(false);
+            plan.Dispose();
+        }
+
+        // The editor runs between the steps: an object changed while the instances were read (one moved,
+        // duplicated, deleted) makes the values read stale, so the file is not written on them.
+        void Watch(bool on)
+        {
+            if (watching) ObjectChangeEvents.changesPublished -= Changed;
+            watching = on;
+            if (on) ObjectChangeEvents.changesPublished += Changed;
+        }
+
+        // Only a change in an open scene counts: the prefab contents the scan loads stand in preview scenes.
+        void Changed(ref ObjectChangeEventStream stream)
+        {
+            for (int i = 0; i < stream.length && !changedMeanwhile; i++)
+            {
+                UnityEngine.SceneManagement.Scene scene;
+                switch (stream.GetEventType(i))
+                {
+                    case ObjectChangeKind.ChangeScene: { stream.GetChangeSceneEvent(i, out var e); scene = e.scene; break; }
+                    case ObjectChangeKind.CreateGameObjectHierarchy: { stream.GetCreateGameObjectHierarchyEvent(i, out var e); scene = e.scene; break; }
+                    case ObjectChangeKind.ChangeGameObjectStructureHierarchy: { stream.GetChangeGameObjectStructureHierarchyEvent(i, out var e); scene = e.scene; break; }
+                    case ObjectChangeKind.ChangeGameObjectStructure: { stream.GetChangeGameObjectStructureEvent(i, out var e); scene = e.scene; break; }
+                    case ObjectChangeKind.ChangeGameObjectParent: { stream.GetChangeGameObjectParentEvent(i, out var e); scene = e.newScene; break; }
+                    case ObjectChangeKind.ChangeGameObjectOrComponentProperties: { stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var e); scene = e.scene; break; }
+                    case ObjectChangeKind.DestroyGameObjectHierarchy: { stream.GetDestroyGameObjectHierarchyEvent(i, out var e); scene = e.scene; break; }
+                    default: continue;
+                }
+                if (scene.IsValid() && !EditorSceneManager.IsPreviewScene(scene)) changedMeanwhile = true;
+            }
+        }
 
         void End(string line, UiState state = UiState.Error)
         {
@@ -522,6 +557,8 @@ namespace SashaRX.UnityMeshLab
         internal IEnumerator<float> Scanning()
         {
             if (Over) yield break;
+            changedMeanwhile = false;
+            Watch(true);
             consumers = PivotConsumers.Begin(target.model, target.fbxPath, inModel, target.reference);
             var steps = consumers.Scanning();
             while (steps.MoveNext()) yield return steps.Current;
@@ -534,7 +571,13 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The FBX written and imported: the one call that holds the editor.</summary>
         internal void WriteFile()
         {
+            Watch(false);
             if (Over) return;
+            if (changedMeanwhile)
+            {
+                End($"'{file}' was not written: objects changed while its instances were read. Apply again", UiState.Warning);
+                return;
+            }
             var bindings = FbxExport.CaptureSceneMeshReferences(target.fbxPath, Array.Empty<MeshEntry>());
             try
             {

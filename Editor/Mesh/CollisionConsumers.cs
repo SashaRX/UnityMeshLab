@@ -193,7 +193,8 @@ namespace SashaRX.UnityMeshLab
         /// <see cref="DependentPrefabs(string)"/> in steps, a prefab a step, for a <c>UiJob</c>'s slices:
         /// yields the share of the project's prefabs looked at; <paramref name="found"/> holds the list,
         /// in order, once it is over. Each asset's direct dependencies are read once and remembered
-        /// (a recursive read per prefab took minutes in a large project).
+        /// (a recursive read per prefab took minutes in a large project); who reaches the model is then
+        /// walked back from it, so a cycle among the assets leaves nobody out.
         /// </summary>
         internal static IEnumerator<float> DependentPrefabs(string fbxPath, List<string> found)
         {
@@ -202,37 +203,63 @@ namespace SashaRX.UnityMeshLab
                 .Select(AssetDatabase.GUIDToAssetPath)
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
-            var depth = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            var users = new List<(string path, int depth)>();
+            // The graph of direct dependencies under every prefab, each asset read once.
+            var graph = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+            var pending = new Stack<string>();
             for (int i = 0; i < paths.Count; i++)
             {
-                int d = ModelDepth(paths[i], fbxPath, depth);
-                if (d >= 0) users.Add((paths[i], d));
-                yield return (i + 1) / (float)paths.Count;
+                pending.Push(paths[i]);
+                while (pending.Count > 0)
+                {
+                    string at = pending.Pop();
+                    if (graph.ContainsKey(at) || string.Equals(at, fbxPath, StringComparison.OrdinalIgnoreCase)) continue;
+                    var direct = at.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) ? Array.Empty<string>()
+                        : AssetDatabase.GetDependencies(at, false).Where(d => !string.Equals(d, at, StringComparison.OrdinalIgnoreCase)).ToArray();
+                    graph[at] = direct;
+                    foreach (string d in direct) pending.Push(d);
+                }
+                yield return .9f * (i + 1) / paths.Count;
             }
-            // A base (fewer prefabs between it and the model) before what is built on it; then by path, stable.
-            found.AddRange(users.OrderBy(p => p.depth).ThenBy(p => p.path, StringComparer.Ordinal).Select(p => p.path));
+            // Who reaches the model, walked back from it (a cycle among the assets changes nothing).
+            var users = UsersOf(fbxPath, graph);
+            var prefabUsers = paths.Where(users.Contains).ToList();
+            // A base before what is built on it: ordered by how many other using prefabs each reaches.
+            var below = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (string prefab in prefabUsers)
+                below[prefab] = Reached(prefab, graph).Count(d => d != prefab && d.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) && users.Contains(d));
+            found.AddRange(prefabUsers.OrderBy(p => below[p]).ThenBy(p => p, StringComparer.Ordinal));
+            yield return 1f;
         }
 
-        // How many prefabs stand between path and the model (0: it uses the model itself); -1 when it does
-        // not use it at all. Memoized over every asset walked; an asset being walked counts as -1 (a cycle).
-        static int ModelDepth(string path, string fbxPath, Dictionary<string, int> depth)
+        static HashSet<string> UsersOf(string fbxPath, Dictionary<string, string[]> graph)
         {
-            if (string.Equals(path, fbxPath, StringComparison.OrdinalIgnoreCase)) return 0;
-            if (depth.TryGetValue(path, out int known)) return known;
-            depth[path] = -1;
-            int best = -1;
-            foreach (string dependency in AssetDatabase.GetDependencies(path, false))
-            {
-                if (string.Equals(dependency, path, StringComparison.OrdinalIgnoreCase)) continue;
-                if (dependency.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) continue;
-                int d = ModelDepth(dependency, fbxPath, depth);
-                if (d < 0) continue;
-                bool prefab = dependency.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase);
-                best = Math.Max(best, d + (prefab ? 1 : 0));
-            }
-            depth[path] = best;
-            return best;
+            var back = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in graph)
+                foreach (string d in entry.Value)
+                {
+                    if (!back.TryGetValue(d, out var list)) back[d] = list = new List<string>();
+                    list.Add(entry.Key);
+                }
+            var users = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var queue = new Queue<string>();
+            queue.Enqueue(fbxPath);
+            while (queue.Count > 0)
+                if (back.TryGetValue(queue.Dequeue(), out var list))
+                    foreach (string user in list)
+                        if (users.Add(user)) queue.Enqueue(user);
+            return users;
+        }
+
+        static HashSet<string> Reached(string from, Dictionary<string, string[]> graph)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { from };
+            var pending = new Stack<string>();
+            pending.Push(from);
+            while (pending.Count > 0)
+                if (graph.TryGetValue(pending.Pop(), out var direct))
+                    foreach (string d in direct)
+                        if (seen.Add(d)) pending.Push(d);
+            return seen;
         }
 
         // Loads the prefab's contents, runs work on them and saves them when it reports a change.
