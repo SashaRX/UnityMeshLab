@@ -67,12 +67,6 @@ namespace SashaRX.UnityMeshLab
     }
 
     /// <summary>
-    /// A tool with an operation that runs across editor frames (an awaited native pack, a
-    /// transfer on a worker). It reads and writes the context's entries the whole time, so
-    /// the hub keeps the context still while <see cref="Busy"/> and tidies up after it when
-    /// the window goes first.
-    /// </summary>
-    /// <summary>
     /// A tool whose work goes on while another tab is shown: leaving the tab never stops it. The hub
     /// draws its progress on the tool's tab and tells it when the window closes, the one moment the
     /// work is stopped for it.
@@ -89,6 +83,12 @@ namespace SashaRX.UnityMeshLab
         void OnWindowClosing();
     }
 
+    /// <summary>
+    /// A tool with an operation that runs across editor frames (an awaited native pack, a
+    /// transfer on a worker). It reads and writes the context's entries the whole time, so
+    /// the hub keeps the context still while <see cref="Busy"/> and tidies up after it when
+    /// the window goes first.
+    /// </summary>
     internal interface IUvToolBusy
     {
         bool Busy { get; }
