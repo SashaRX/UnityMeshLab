@@ -11,6 +11,13 @@ namespace SashaRX.UnityMeshLab
     [Serializable]
     internal sealed class ProbeSceneRules
     {
+        // The project's rules, kept by Project Settings (MeshLabProjectSettings, in the main editor assembly, which sets this
+        // on load): the probes and Visibility read them through Project, never through the settings themselves.
+        internal static Func<ProbeSceneRules> ProjectSource { get; set; }
+
+        /// <summary>The project's rules; the defaults where it has none.</summary>
+        internal static ProbeSceneRules Project => ProjectSource?.Invoke() ?? new ProbeSceneRules();
+
         // An object whose name starts with this is a room (a zone); its name is the zone's. Empty: the scene has no zones.
         public string zonePrefix = "Area_";
         // An object named as a zone under (or itself) an object with one of these names is open ground, the street, not a room:

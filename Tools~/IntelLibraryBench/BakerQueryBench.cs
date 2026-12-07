@@ -16,7 +16,7 @@ public static class BakerQueryBench
     [Serializable] public class Layout {public int lod;public Vector3[] positions;public Vector2[] uv;public int[] indices;}
     [Serializable] public class Measurement {public string model,controlSha256,candidateSha256;public int size,covered,misses,uniqueColors,bands,rayQueries,nearestQueries;public bool allMapBytesAndCountersExact;}
     const BindingFlags Flags=BindingFlags.Instance|BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
-    static Type Type(string name)=>typeof(TriangleBvh).Assembly.GetType("SashaRX.UnityMeshLab."+name,true);
+    static Type Type(string name)=>typeof(TriangleBvh).Assembly.GetType("SashaRX.UnityMeshLab."+name)??System.Type.GetType("SashaRX.UnityMeshLab."+name+", SashaRX.UnityMeshLab.Editor",true);
     static object New(Type type)=>Activator.CreateInstance(type,true);
     static object Get(object value,string field)=>value.GetType().GetField(field,Flags).GetValue(value);
     static void Set(object value,string field,object data)=>value.GetType().GetField(field,Flags).SetValue(value,data);

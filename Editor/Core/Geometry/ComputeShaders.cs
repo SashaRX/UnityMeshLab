@@ -17,15 +17,16 @@ namespace SashaRX.UnityMeshLab
                 cs = AssetDatabase.LoadAssetAtPath<ComputeShader>(AssetDatabase.GUIDToAssetPath(guid));
                 if (cs != null) return cs;
             }
-            // 3. Relative to this package's Editor folder (UPM packages outside Assets).
+            // 3. In the Shaders folder of the package that holds MeshGeometry.cs (UPM packages outside Assets), looked for in
+            // each folder above the script, however deep it sits.
             foreach (var guid in AssetDatabase.FindAssets("t:Script MeshGeometry"))
             {
-                string scriptPath = AssetDatabase.GUIDToAssetPath(guid);
-                string geometryDir = System.IO.Path.GetDirectoryName(scriptPath);
-                string editorDir = System.IO.Path.GetDirectoryName(geometryDir);
-                string packageRoot = System.IO.Path.GetDirectoryName(editorDir);
-                cs = AssetDatabase.LoadAssetAtPath<ComputeShader>(packageRoot + "/Shaders/" + name + ".compute");
-                if (cs != null) return cs;
+                string dir = System.IO.Path.GetDirectoryName(AssetDatabase.GUIDToAssetPath(guid));
+                for (int up = 0; up < 4 && !string.IsNullOrEmpty(dir); up++, dir = System.IO.Path.GetDirectoryName(dir))
+                {
+                    cs = AssetDatabase.LoadAssetAtPath<ComputeShader>(dir.Replace('\\', '/') + "/Shaders/" + name + ".compute");
+                    if (cs != null) return cs;
+                }
             }
             return null;
         }

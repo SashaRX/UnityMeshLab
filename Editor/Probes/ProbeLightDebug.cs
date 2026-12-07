@@ -75,7 +75,7 @@ namespace SashaRX.UnityMeshLab
                 summary.AppendLine($"scene {scene.path}");
                 summary.AppendLine($"unity {Application.unityVersion}, render pipeline {GraphicsSettings.currentRenderPipeline?.name ?? "built-in"}, graphics {SystemInfo.graphicsDeviceType}");
                 summary.AppendLine($"mixed lighting: {MixedMode()}");
-                var rules = (MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules()).ForScene(scene);
+                var rules = ProbeSceneRules.Project.ForScene(scene);
                 var roots = scene.GetRootGameObjects();
 
                 Step("lights", 0f);

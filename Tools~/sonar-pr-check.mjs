@@ -447,7 +447,7 @@ export function buildFixPrompt(findings, { mode, prNumber }) {
     '- Verify every finding against the current checkout before editing; line numbers may have drifted.',
     '- Fix only still-valid findings. Keep changes minimal and behavior-preserving.',
     '- Edit existing .cs files under Editor/ or Tests/ only. Never create, rename or delete a file (every Unity asset needs a .meta), and never touch .meta, .asmdef, package.json, Plugins/, Native~/, Tools~/ or .github/.',
-    '- Keep the repo rules: namespace SashaRX.UnityMeshLab; `internal` for cross-tool helpers; Undo.RecordObject / Undo.AddComponent / Undo.DestroyObjectImmediate for scene modifications; logging through UvtLog; FBX Exporter code inside #if LIGHTMAP_UV_TOOL_FBX_EXPORTER; temporary meshes destroyed; no LOD/COL regex outside Editor/Mesh/MeshNaming.cs; no `using System.Text.RegularExpressions` in LightmapTransferTool.cs.',
+    '- Keep the repo rules: namespace SashaRX.UnityMeshLab; `internal` for cross-tool helpers; Undo.RecordObject / Undo.AddComponent / Undo.DestroyObjectImmediate for scene modifications; logging through UvtLog; FBX Exporter code inside #if LIGHTMAP_UV_TOOL_FBX_EXPORTER; temporary meshes destroyed; no LOD/COL regex outside Editor/Core/Mesh/MeshNaming.cs; no `using System.Text.RegularExpressions` in LightmapTransferTool.cs.',
     '- Do not use NOSONAR, #pragma warning disable, SuppressMessage, blanket exclusions, quality-profile changes, or mark findings accepted/false-positive.',
     '- Do not change the native ABI, the sidecar asset format, the FBX export flow or the architecture merely to silence a rule.',
     '- Prose comments are never rewritten to satisfy a heuristic.',
