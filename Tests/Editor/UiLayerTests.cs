@@ -103,6 +103,16 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AStageHeaderSaysWhatItHoldsAndWhetherItIsOutOfDate()
+        {
+            Assert.AreEqual("2  Simplify", UiStageRow.HeaderText(new UiStage { Number = 2, Title = "Simplify", State = UiState.NotRun }));
+            Assert.AreEqual("2  Simplify: 2,340 tris", UiStageRow.HeaderText(new UiStage { Number = 2, Title = "Simplify", Summary = "2,340 tris", State = UiState.Ok }));
+            Assert.AreEqual("2  Simplify: 2,340 tris" + UiStageRow.StaleWords,
+                UiStageRow.HeaderText(new UiStage { Number = 2, Title = "Simplify", Summary = "2,340 tris", State = UiState.Stale }));
+            Assert.AreEqual("Output", UiStageRow.HeaderText(new UiStage { Title = "Output" }), "No number: a stage outside the count");
+        }
+
+        [Test]
         public void ABlockedButtonSaysWhy()
         {
             Assert.AreEqual("Calculates the probes.", UiActions.Tooltip("Calculates the probes.", null));

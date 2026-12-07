@@ -30,6 +30,7 @@ namespace SashaRX.UnityMeshLab.Tests
             public void Dispose()
             {
                 tool.OnDeactivate();
+                tool.OnWindowClosing();
                 Selection.activeObject = selection;
                 if (preferences == null) EditorPrefs.DeleteKey(Preferences); else EditorPrefs.SetString(Preferences, preferences);
             }
@@ -904,7 +905,8 @@ namespace SashaRX.UnityMeshLab.Tests
             yield return FoliageNormalsToolTests.Await(task);
             Assert.That(tool.pipeline.Primitives[0].radius, Is.InRange(.75f, 1.25f));
             var rebuilt = tool.pipeline.ScatterMesh; Assert.IsTrue(rebuilt);
-            tool.OnDeactivate(); Assert.IsFalse(rebuilt, "Deactivation must release Scatter preview geometry.");
+            tool.OnDeactivate(); Assert.IsTrue(rebuilt, "Leaving the tab keeps the result: the work goes on behind another tab.");
+            tool.OnWindowClosing(); Assert.IsFalse(rebuilt, "Closing the window releases Scatter preview geometry.");
         }
 
         [UnityTest]
