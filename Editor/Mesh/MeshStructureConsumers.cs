@@ -193,7 +193,7 @@ namespace SashaRX.UnityMeshLab
                 if (role != Role.SplitSource && role != Role.Absorbed) continue;
                 if (Inherited(filter, filter.sharedMesh))
                 {
-                    if (role == Role.SplitSource) ScanInheritedSplit(root, transform, filter);
+                    if (role == Role.SplitSource) ScanInheritedSplit(root, transform, filter, Where);
                     continue;
                 }
                 if (role == Role.Absorbed && !TakenIn(filter, shownKept))
@@ -209,8 +209,12 @@ namespace SashaRX.UnityMeshLab
 
         // An instance's object of the split node whose renderer it changed (materials, settings):
         // the import gives it the parts with the model's, so the change is carried over.
-        void ScanInheritedSplit(Root root, Transform transform, MeshFilter filter)
+        void ScanInheritedSplit(Root root, Transform transform, MeshFilter filter, Func<Component, string> where)
         {
+            // Not carried over: where the instance put the node (the parts take the file's placement).
+            // (An instance root's own placement is the instance's, not the node's.)
+            if (PrefabUtility.GetOutermostPrefabInstanceRoot(filter) != filter.gameObject && Overridden(filter.transform))
+                UvtLog.Warn($"[FBX Export] {where(filter)} places the split node itself; its parts take the model's placement after the save, so place them again there");
             if (!filter.TryGetComponent<MeshRenderer>(out var renderer) || !Overridden(renderer)) return;
             root.uses.Add(new Use
             {
@@ -219,10 +223,10 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
-        static bool Overridden(Renderer renderer)
+        static bool Overridden(Component component)
         {
-            var source = PrefabUtility.GetCorrespondingObjectFromSource(renderer);
-            var instance = PrefabUtility.GetOutermostPrefabInstanceRoot(renderer);
+            var source = PrefabUtility.GetCorrespondingObjectFromSource(component);
+            var instance = PrefabUtility.GetOutermostPrefabInstanceRoot(component);
             var modifications = instance != null ? PrefabUtility.GetPropertyModifications(instance) : null;
             return source != null && modifications != null && Array.Exists(modifications, m => m.target == source);
         }
@@ -230,7 +234,14 @@ namespace SashaRX.UnityMeshLab
         void ScanCollider(Root root, Transform transform, MeshCollider collider, Func<Component, string> where)
         {
             var role = RoleOf(collider, collider.sharedMesh);
-            if ((role != Role.SplitSource && role != Role.Absorbed) || Inherited(collider, collider.sharedMesh)) return;
+            if (role != Role.SplitSource && role != Role.Absorbed) return;
+            if (Inherited(collider, collider.sharedMesh))
+            {
+                // Not carried over: the instance's own settings of its prefab's collider.
+                if (role == Role.SplitSource && Overridden(collider))
+                    UvtLog.Warn($"[FBX Export] {where(collider)} changes its prefab's MeshCollider of the split mesh; the colliders on the parts take the prefab's settings after the save, so set them again there");
+                return;
+            }
             if (role == Role.Absorbed)
             {
                 refusals.Add($"{where(collider)} has a MeshCollider using '{collider.sharedMesh.name}', which the merge takes out of the file; give it the kept node's mesh first");
