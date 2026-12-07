@@ -487,7 +487,8 @@ namespace SashaRX.UnityMeshLab
                 while (true)
                 {
                     found = LowQuarter(low, blocksX, blocksZ, b, reach / block, floors);
-                    if (low[b] - found >= settings.Storey || found < low[b] - .5f || reach >= settings.RaisedFarReach)
+                    // A reach of zero or less never grows by doubling: one look, as at the far reach.
+                    if (low[b] - found >= settings.Storey || found < low[b] - .5f || reach >= settings.RaisedFarReach || !(reach > 0f))
                         break;
                     reach = Mathf.Min(reach * 2f, settings.RaisedFarReach);
                 }
