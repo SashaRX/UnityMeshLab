@@ -359,6 +359,45 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnInstanceOfAnotherModelShowingThisFilesMeshIsNoNodeOfIt()
+        {
+            var (path, _, instance) = Scene(false);
+            string otherPath = folder + "/other.fbx";
+            WriteModel(Path.GetFullPath(otherPath), false, false);
+            AssetDatabase.ImportAsset(otherPath, ImportAssetOptions.ForceSynchronousImport);
+            var other = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(otherPath));
+            created.Add(other);
+            var foreign = other.GetComponentsInChildren<MeshFilter>().Single(f => f.name == "Bolt");
+            var own = instance.GetComponentsInChildren<MeshFilter>().Single(f => f.name == "Bolt");
+            foreign.sharedMesh = own.sharedMesh;
+            Assert.IsNull(MeshMergeRecords.PartOf(new MeshEntry { renderer = foreign.GetComponent<MeshRenderer>(), meshFilter = foreign, fbxMesh = own.sharedMesh }, path),
+                "its node is of the other file");
+            var part = MeshMergeRecords.PartOf(new MeshEntry { renderer = own.GetComponent<MeshRenderer>(), meshFilter = own, fbxMesh = own.sharedMesh }, path);
+            Assert.AreEqual("Bolt", part.nodeName);
+        }
+
+        [Test]
+        public void AMergeOfANodeThatAGeneratedLodReplacesIsRefused()
+        {
+            var (path, ctx, _) = Scene(false);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+            var group = ctx.MeshEntries.Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
+            using var plan = FbxStructureWrite.Plan(path, group, 0);
+            // A LOD of Crate generated under the merged-away node's name.
+            var lod = UnityEngine.Object.Instantiate(group[0].Item2);
+            created.Add(lod);
+            plan.lods.Add(new FbxStructurePlan.NewLod { name = "Bolt", sourceName = "Crate", mesh = lod });
+            string output = Path.Combine(Path.GetTempPath(), "merge_" + Guid.NewGuid().ToString("N") + ".fbx");
+            var error = Assert.Throws<FbxStructureRefusalException>(() => FbxChannelWrite.Write(path,
+                group.Select(p => p.e.PreviewCopy(p.Item2)).ToList(), FbxChannelWrite.Supported, output, null, plan));
+            StringAssert.Contains("'Bolt'", error.Message);
+            StringAssert.Contains("LOD", error.Message);
+            Assert.IsFalse(File.Exists(output));
+        }
+
+        [Test]
         public void ACleanupEditOfTheMergesWorkingCopyCarriesTheMerge()
         {
             var (path, ctx, instance) = Scene(false);

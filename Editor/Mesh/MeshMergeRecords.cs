@@ -14,13 +14,12 @@ namespace SashaRX.UnityMeshLab
     /// (<see cref="SceneEditRegistry"/>), so the FBX save writes it as that node's new geometry;
     /// this record tells the save to remove the other nodes from the file as well, or why it
     /// cannot (a part from another file or none). Records live as long as the editor session,
-    /// like the scene edits they describe; a record whose merged mesh is gone (Undo, a save that
-    /// released it) is dropped when room is needed.
+    /// like the scene edits they describe; none is dropped, not even one whose merged mesh is gone
+    /// (Undo, a save that released it): an Undo can bring that mesh back, and the save of it must
+    /// still remove the merged-away nodes. A record is a few names, one per merge made.
     /// </summary>
     sealed class MeshMergeRecords : ScriptableSingleton<MeshMergeRecords>
     {
-        internal const int Capacity = 256;
-
         /// <summary>A node of the file as a renderer stands for it.</summary>
         [Serializable]
         internal sealed class Part
@@ -54,11 +53,6 @@ namespace SashaRX.UnityMeshLab
             if (record?.merged == null) return;
             var records = instance.records;
             records.RemoveAll(r => r.merged == record.merged);
-            if (records.Count >= Capacity)
-            {
-                int gone = records.FindIndex(r => r.merged == null);
-                if (gone >= 0) records.RemoveAt(gone);
-            }
             records.Add(record);
         }
 
@@ -96,7 +90,13 @@ namespace SashaRX.UnityMeshLab
             // model node is its original source's name.
             bool instanceOfModel = PrefabUtility.GetCorrespondingObjectFromSource(entry.renderer) != null;
             var original = instanceOfModel ? PrefabUtility.GetCorrespondingObjectFromOriginalSource(entry.renderer) : null;
-            if (original != null) return new Part { meshName = imported.name, nodeName = original.name };
+            if (original != null)
+            {
+                // The source node must be of the mesh's own file: an instance of another model
+                // showing this file's mesh names no node of it.
+                if (!string.Equals(AssetDatabase.GetAssetPath(original), fbxPath, StringComparison.OrdinalIgnoreCase)) return null;
+                return new Part { meshName = imported.name, nodeName = original.name };
+            }
             return UnpackedPart(imported, entry.renderer.name, fbxPath);
         }
 

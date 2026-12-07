@@ -838,6 +838,7 @@ namespace SashaRX.UnityMeshLab
                 mergeRemovals.AddRange(MergeRemovals(document, tagged, merge, kept).Select(node => (merge, node)));
             }
             RequireSeparateMerges(keptNodes, mergeRemovals);
+            RequireMergesApartFromLods(plan, keptNodes, mergeRemovals);
             foreach (var lod in plan.lods)
             {
                 RequireLodSibling(scene, Ref(lod.sourceName), lod.name, preserveHierarchy);
@@ -1018,6 +1019,20 @@ namespace SashaRX.UnityMeshLab
                 if (other.node != null && other.merge != removal.merge)
                     throw new FbxStructureRefusalException($"'{name}' is merged into both '{other.merge.kept.nodeName}' and '{removal.merge.kept.nodeName}'; the file can hold its faces once");
                 taken.Add(removal);
+            }
+        }
+
+        // A generated LOD replaces the node of its name: a merge's kept node of that name would lose
+        // the merged geometry, and a merged-away one would be removed twice.
+        static void RequireMergesApartFromLods(FbxStructurePlan plan, Dictionary<(string mesh, string node), FbxNode> keptNodes,
+            List<(FbxStructurePlan.Merge merge, FbxNode node)> removals)
+        {
+            var nodes = keptNodes.Values.Concat(removals.Select(r => r.node));
+            foreach (var node in nodes)
+            {
+                string name = node.GetName();
+                if (plan.lods.Exists(l => string.Equals(l.name, name, StringComparison.Ordinal)))
+                    throw new FbxStructureRefusalException($"'{name}' is in a merge and is also the name of a LOD this save generates; save the merge first, then generate the LOD");
             }
         }
 
