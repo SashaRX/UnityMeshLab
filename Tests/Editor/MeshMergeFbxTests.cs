@@ -279,6 +279,20 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(consumers.Refusals, Has.Some.Contains("'Bolt' in '" + folder + "/BoltOnly.prefab'"));
         }
 
+        [Test]
+        public void ASkinnedRendererOfAMergedAwayMeshRefusesTheSave()
+        {
+            var (path, _, _) = Scene(false);
+            var bolt = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single(m => m.name == "Bolt");
+            var go = new GameObject("SkinnedBolt");
+            created.Add(go);
+            go.AddComponent<SkinnedMeshRenderer>().sharedMesh = bolt;
+
+            var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[] { (Node("Bolt"), Node("Crate")) });
+
+            Assert.That(consumers.Refusals, Has.Some.Contains("'SkinnedBolt' has a SkinnedMeshRenderer using 'Bolt'"));
+        }
+
         static MeshMergeRecords.Part Node(string name) => new MeshMergeRecords.Part { meshName = name, nodeName = name };
 
         static void KeepCrateFirst(MeshSplitMerge.Report report)

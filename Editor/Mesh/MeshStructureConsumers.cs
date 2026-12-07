@@ -216,6 +216,8 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (var collider in gameObject.GetComponentsInChildren<MeshCollider>(true))
                 ScanCollider(root, transform, collider, Where);
+            foreach (var skinned in gameObject.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                ScanSkinned(skinned, Where);
             foreach (var group in gameObject.GetComponentsInChildren<LODGroup>(true))
                 ScanLods(root, transform, group);
             if (root.uses.Count > 0 || root.lods.Count > 0) roots.Add(root);
@@ -245,6 +247,15 @@ namespace SashaRX.UnityMeshLab
         {
             if (!IsFileMesh(mesh) || !keeperOf.ContainsKey(mesh.name) || Inherited(component, mesh)) return;
             root.uses.Add(new Use { path = PathOf(transform, component), role = Role.None, mesh = mesh.name, collider = collider });
+        }
+
+        // A skinned renderer of a mesh the save takes out cannot be moved onto parts or a kept
+        // node (bones, weights): the save is refused unless it follows its prefab.
+        void ScanSkinned(SkinnedMeshRenderer skinned, Func<Component, string> where)
+        {
+            var role = RoleOf(skinned, skinned.sharedMesh);
+            if ((role != Role.SplitSource && role != Role.Absorbed) || Inherited(skinned, skinned.sharedMesh)) return;
+            refusals.Add($"{where(skinned)} has a SkinnedMeshRenderer using '{skinned.sharedMesh.name}', which the save takes out of the file; skinned objects are not moved to its new meshes, so give it another mesh first");
         }
 
         static bool Overridden(Component component)
@@ -339,6 +350,7 @@ namespace SashaRX.UnityMeshLab
             {
                 MeshFilter f => f.sharedMesh == mesh,
                 MeshCollider c => c.sharedMesh == mesh,
+                SkinnedMeshRenderer r => r.sharedMesh == mesh,
                 _ => false,
             };
         }
