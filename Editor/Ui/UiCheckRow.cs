@@ -96,16 +96,13 @@ namespace SashaRX.UnityMeshLab
             var status = new GUIContent(StatusText(check), statusTip);
             GUI.Label(GUILayoutUtility.GetRect(GUIContent.none, statusStyle, GUILayout.ExpandWidth(true)), status, statusStyle);
 
-            // Show only on a check whose problems have a place on the model.
-            if (check.Shows)
+            // Show only once the run found problems that have a place on the model: an idle chip would only
+            // take the status's room.
+            if (check.Shows && check.Run != UiCheckRun.NotChecked && check.Found > 0)
             {
-                bool drawable = check.Run != UiCheckRun.NotChecked && check.Found > 0;
-                using (new EditorGUI.DisabledScope(!drawable))
-                {
-                    bool show = drawable && check.Shown;
-                    if (UiActions.Chip(ref show, "Show", ShowTooltip))
-                        press = show ? UiCheckPress.Show : UiCheckPress.Hide;
-                }
+                bool show = check.Shown;
+                if (UiActions.Chip(ref show, "Show", ShowTooltip))
+                    press = show ? UiCheckPress.Show : UiCheckPress.Hide;
             }
 
             bool fix = check.Fixable && check.Found > 0 && check.Run != UiCheckRun.NotChecked;
