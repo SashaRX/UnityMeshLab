@@ -728,15 +728,18 @@ namespace SashaRX.UnityMeshLab
             settings.simplify = simplify;
             if (!open) return;
             settings.maximumError = UiFields.Slider("Maximum error", "Relative to the mesh size. Flat areas collapse first; raise it for fewer triangles.", settings.maximumError, 0, 0.2f);
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                settings.targetTriangles = Mathf.Clamp(UiFields.Int("Stop at triangles",
-                    "A nonzero count stops reduction even if the shape could be represented with fewer triangles. 0 = reduce until Maximum error is reached.",
-                    settings.targetTriangles), 0, 5000000);
-                if (UiActions.Row("Error only", "Remove the triangle-count stop. Flat surfaces can collapse to a few faces; Maximum error still protects the shape.",
-                        UiTheme.RowWideButtonWidth, UiRole.Neutral, settings.targetTriangles == 0 ? "There is no triangle-count stop." : null))
-                    settings.targetTriangles = 0;
-            }
+            settings.targetTriangles = Mathf.Clamp(UiFields.Int("Stop at triangles",
+                "A nonzero count stops reduction even if the shape could be represented with fewer triangles. 0 = reduce until Maximum error is reached.",
+                settings.targetTriangles), 0, 5000000);
+            // The button stands on a line of its own: beside the field it pushed the 300 px sidebar into a horizontal scrollbar.
+            if (settings.targetTriangles > 0)
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.FlexibleSpace();
+                    if (UiActions.Row("Error only", "Remove the triangle-count stop. Flat surfaces can collapse to a few faces; Maximum error still protects the shape.",
+                            UiTheme.RowWideButtonWidth))
+                        settings.targetTriangles = 0;
+                }
             UiStatus.Note(settings.targetTriangles == 0 ? "Adaptive reduction: surface error only." :
                 $"Stops at {settings.targetTriangles:N0} triangles even if further reduction is possible.");
             settings.regularize = UiFields.Choice("Regularize", "None keeps density where the shape needs it; Light/Strong even out triangle sizes.", settings.regularize);
