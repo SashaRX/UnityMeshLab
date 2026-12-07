@@ -157,10 +157,18 @@ namespace SashaRX.UnityMeshLab
             float[] ao, Mesh mesh, Matrix4x4 xform,
             TriangleBvh bvh, Vector3[] directions, float maxDist,
             float normalOffset, VertexAOSettings settings, float groundY)
+            => FaceAreaCorrection(ao, mesh.vertices, mesh.triangles, xform, bvh, directions, maxDist, normalOffset, settings, groundY,
+                () => UvProgress.CancelRequested);
+
+        /// <summary>
+        /// The correction over the mesh's arrays: no Unity object is read, so it runs on a worker. <paramref name="stop"/> is
+        /// asked between faces; once it answers true the pass is dropped and the input comes back unchanged.
+        /// </summary>
+        internal static float[] FaceAreaCorrection(
+            float[] ao, Vector3[] verts, int[] tris, Matrix4x4 xform,
+            TriangleBvh bvh, Vector3[] directions, float maxDist,
+            float normalOffset, VertexAOSettings settings, float groundY, Func<bool> stop)
         {
-            var verts = mesh.vertices;
-            var norms = mesh.normals;
-            var tris  = mesh.triangles;
             int vertCount = verts.Length;
 
             // Per-vertex correction accumulator (weighted sum) — use double for atomic add
@@ -184,7 +192,7 @@ namespace SashaRX.UnityMeshLab
             bool cancelled = false;
             Parallel.For(0, triCount, (ti, loopState) =>
             {
-                if (UvProgress.CancelRequested) { cancelled = true; loopState.Stop(); return; }
+                if (stop()) { cancelled = true; loopState.Stop(); return; }
 
                 int t = ti * 3;
                 int i0 = tris[t], i1 = tris[t + 1], i2 = tris[t + 2];
@@ -217,7 +225,7 @@ namespace SashaRX.UnityMeshLab
 
                     for (int d = 0; d < directions.Length; d++)
                     {
-                        if ((d & 63) == 0 && UvProgress.CancelRequested)
+                        if ((d & 63) == 0 && stop())
                         {
                             cancelled = true;
                             loopState.Stop();
