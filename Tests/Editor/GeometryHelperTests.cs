@@ -98,5 +98,35 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(MeshGeometry.Barycentric(Vector2.zero, Vector2.zero, Vector2.right, Vector2.right * 2, out _), Is.False, "collinear");
             Assert.That(MeshGeometry.Barycentric(new Vector2(float.NaN, 0), Vector2.zero, Vector2.right, Vector2.up, out _), Is.False);
         }
+
+        [Test]
+        public void PointGridFindsWhatAScanOfEveryPointFinds()
+        {
+            var random = new System.Random(7);
+            var points = new Vector3[600];
+            for (int i = 0; i < points.Length; i++)
+                points[i] = new Vector3((float)random.NextDouble() * 4f - 2f, (float)random.NextDouble() * 4f - 2f, (float)random.NextDouble() * 4f - 2f);
+            points[10] = points[20] = new Vector3(0.5f, 0.5f, 0.5f); // equal distances: the lower index wins
+            points[30] = new Vector3(float.NaN, 0f, 0f);
+            points[31] = new Vector3(float.PositiveInfinity, 0f, 0f);
+            const float radiusSquared = 1e-1f;
+            var grid = new PointGrid(points, radiusSquared);
+            var queries = new System.Collections.Generic.List<Vector3> { new Vector3(0.5f, 0.5f, 0.5f), new Vector3(9f, 9f, 9f), new Vector3(float.NaN, 0f, 0f) };
+            for (int i = 0; i < 400; i++)
+                queries.Add(new Vector3((float)random.NextDouble() * 5f - 2.5f, (float)random.NextDouble() * 5f - 2.5f, (float)random.NextDouble() * 5f - 2.5f));
+            foreach (var q in queries)
+            {
+                float best = float.MaxValue;
+                int expected = -1;
+                for (int r = 0; r < points.Length; r++)
+                {
+                    float d = Vector3.SqrMagnitude(points[r] - q);
+                    if (d < best) { best = d; expected = r; }
+                }
+                if (!(best < radiusSquared)) expected = -1;
+                Assert.That(grid.Nearest(q), Is.EqualTo(expected), $"query {q}");
+            }
+            Assert.That(grid.Nearest(new Vector3(0.5f, 0.5f, 0.5f)), Is.EqualTo(10));
+        }
     }
 }

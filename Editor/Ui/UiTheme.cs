@@ -180,6 +180,23 @@ namespace SashaRX.UnityMeshLab
         }
         const float TabProgressWashDim = .14f, TabProgressWashBright = .46f;
         /// <summary>The glint that runs along the bar of a tab at work.</summary>
+        /// <summary>
+        /// A step's work in flight on its button (UiSteps): the done part washed in the colour of the step's state,
+        /// the primary colour while the state says only that it runs; the wash pulses as a tab's does.
+        /// </summary>
+        internal static Color StepProgress(UiState? state) =>
+            !state.HasValue || state.Value == UiState.Running || state.Value == UiState.NotRun ? PrimaryColor : StateColor(state.Value);
+
+        internal static Color StepProgressWash(UiState? state, float pulse)
+        {
+            Color wash = StepProgress(state);
+            wash.a = Mathf.Lerp(TabProgressWashDim, TabProgressWashBright, Mathf.Clamp01(pulse));
+            return wash;
+        }
+
+        /// <summary>The bar along a step's lower edge under the wash.</summary>
+        internal const float StepProgressHeight = 3f;
+
         internal static Color TabProgressGlint => Color.Lerp(PrimaryColor, Color.white, .65f);
 
         /// <summary>A button's background tint, or null when the role has none.</summary>
