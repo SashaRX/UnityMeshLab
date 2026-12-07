@@ -196,8 +196,8 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AMergeOfAnEarlierMergeOfAnUnpackedModelKeepsTheNodeTheFirstOneKept()
         {
-            // Crate and Bolt show one mesh, so the renamed Crate_LOD0 cannot be found by its mesh alone.
-            var (path, ctx, instance) = Scene(false, boltShares: true, unpack: true);
+            // Unpacked, the merge renames Crate to Crate_LOD0: the second merge keeps the node the first recorded.
+            var (path, ctx, instance) = Scene(false, unpack: true);
             var report = MeshSplitMerge.Scan(ctx);
             KeepCrateFirst(report);
             Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "first merge"));
@@ -253,49 +253,40 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void SavingAgainAfterAnUndoOfAnUnpackedMergeLeavesTheNodeThatSharedTheGoneNodesMesh()
+        public void AnUnpackedObjectOfAMeshSeveralNodesShowIsRefused()
         {
-            // Bolt and Other show one mesh; merging Bolt into Crate removes Bolt, Other stays.
-            var (path, ctx, instance) = Scene(false, unpack: true, otherSharesBolt: true);
+            // Bolt and Other show one mesh: an unpacked object's name does not tell which node it is.
+            var (path, ctx, _) = Scene(false, unpack: true, otherSharesBolt: true);
             var report = MeshSplitMerge.Scan(ctx);
             KeepCrateFirst(report);
-            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
-            var kept = instance.GetComponentsInChildren<MeshFilter>().Single(f => f.name.StartsWith("Crate", StringComparison.Ordinal));
-            var merged = kept.sharedMesh;
-            Undo.FlushUndoRecordObjects();
-            Undo.IncrementCurrentGroup();
-            int saveGroup = Undo.GetCurrentGroup();
-            ctx.Assets.ExportFbxPublic(true);
-            Undo.FlushUndoRecordObjects();
-            Undo.CollapseUndoOperations(saveGroup);
-            using (var saved = FbxSourceDocument.Load(Path.GetFullPath(path)))
-            {
-                Assert.IsEmpty(FbxStructureEdit.FindNodes(saved.Scene, "Bolt"), "the first save removed Bolt");
-                Assert.AreEqual(1, FbxStructureEdit.FindNodes(saved.Scene, "Other").Count);
-            }
-            Undo.PerformUndo();
-            Assert.AreEqual(merged.GetInstanceID(), kept.sharedMesh.GetInstanceID(), "the Undo of the save brings the merge back as a scene edit");
-            ctx.Refresh(ctx.LodGroup);
-            var group = ctx.MeshEntries.Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
-            using var plan = FbxStructureWrite.Plan(path, group, 0);
-            Assert.AreEqual(1, plan.merges.Count);
-            Assert.IsEmpty(plan.refusals);
-            string output = Path.Combine(Path.GetTempPath(), "merge_" + Guid.NewGuid().ToString("N") + ".fbx");
-            try
-            {
-                Assert.IsTrue(FbxChannelWrite.Write(path, group.Select(p => p.e.PreviewCopy(p.Item2)).ToList(), FbxChannelWrite.Supported, output, null, plan));
-                using var written = FbxSourceDocument.Load(output);
-                Assert.AreEqual(1, FbxStructureEdit.FindNodes(written.Scene, "Other").Count, "the node left showing the gone node's mesh is not taken for it");
-                Assert.AreEqual(1, FbxStructureEdit.FindNodes(written.Scene, "Crate").Count);
-            }
-            finally { if (File.Exists(output)) File.Delete(output); }
+            var record = MeshSplitMerge.FileRecord(report.merge[0]);
+            Assert.IsNotNull(record, "Crate's mesh is one node's");
+            StringAssert.Contains("'Bolt'", record.refusal);
         }
 
         [Test]
-        public void AMaterialReplacedOnAMergeOfAnUnpackedSharedMeshGoesToTheKeptNode()
+        public void TwoCopiesOfOneNodeInAMergeAreRefused()
         {
-            // Crate and Bolt show one mesh; both take another material, then are merged.
-            var (path, ctx, instance) = Scene(false, boltShares: true, unpack: true, importMaterials: true);
+            var (path, ctx, instance) = Scene(false);
+            var bolt = instance.GetComponentsInChildren<MeshRenderer>().Single(r => r.name == "Bolt");
+            var copy = UnityEngine.Object.Instantiate(bolt.gameObject, bolt.transform.parent);
+            copy.name = "Bolt";
+            var lods = instance.GetComponent<LODGroup>();
+            lods.SetLODs(new[] { new LOD(.1f, instance.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            ctx.Refresh(lods);
+            var report = MeshSplitMerge.Scan(ctx);
+            Assert.AreEqual(3, report.merge[0].entries.Count);
+            KeepCrateFirst(report);
+            var record = MeshSplitMerge.FileRecord(report.merge[0]);
+            Assert.IsNotNull(record);
+            StringAssert.Contains("a second time", record.refusal);
+        }
+
+        [Test]
+        public void AMaterialReplacedOnAMergeOfASharedMeshGoesToTheKeptNode()
+        {
+            // Crate and Bolt show one mesh; both take another material, then are merged (Crate renamed Crate_LOD0).
+            var (path, ctx, instance) = Scene(false, boltShares: true, importMaterials: true);
             var painted = new Material(Shader.Find("Standard")) { name = "Painted" };
             AssetDatabase.CreateAsset(painted, folder + "/Painted.mat");
             foreach (var r in instance.GetComponentsInChildren<MeshRenderer>().Where(r => r.name != "Other")) r.sharedMaterial = painted;

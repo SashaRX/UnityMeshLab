@@ -262,18 +262,23 @@ namespace SashaRX.UnityMeshLab
             var kept = MeshMergeRecords.Find(first.sceneEditMesh, fbxPath)?.kept ?? MeshMergeRecords.PartOf(first, fbxPath);
             if (kept == null) return null;
             var record = new MeshMergeRecords.Record { fbxPath = fbxPath, kept = kept };
+            var taken = new List<MeshMergeRecords.Part>();
             foreach (var e in group.entries)
-                if (e?.renderer != null && (e.originalMesh ?? e.fbxMesh) != null) AddPart(record, e, first);
+                if (e?.renderer != null && (e.originalMesh ?? e.fbxMesh) != null) AddPart(record, e, first, taken);
             return record;
         }
 
         // A part that is an earlier merge is the node that merge kept, and brings the nodes it took in and its refusal.
-        static void AddPart(MeshMergeRecords.Record record, MeshEntry e, MeshEntry first)
+        // Two objects of this merge that are one node of the file (copies of it) would put its faces
+        // in twice: refused, as is a node an earlier merge took in that is now the one kept.
+        static void AddPart(MeshMergeRecords.Record record, MeshEntry e, MeshEntry first, List<MeshMergeRecords.Part> taken)
         {
             var earlier = MeshMergeRecords.Find(e.sceneEditMesh, record.fbxPath);
             if (earlier != null)
             {
                 record.refusal ??= earlier.refusal;
+                if (earlier.absorbed.Exists(p => SameNode(p, record.kept)))
+                    record.refusal ??= $"'{record.kept.nodeName}' was taken in by an earlier merge and is now the node kept; the file cannot hold both";
                 foreach (var p in earlier.absorbed) AddAbsorbed(record, p);
             }
             if (e == first) return;
@@ -281,16 +286,25 @@ namespace SashaRX.UnityMeshLab
             var kept = record.kept;
             string file = System.IO.Path.GetFileName(record.fbxPath);
             if (part == null)
-                record.refusal ??= $"'{e.renderer.name}' was merged into '{first.renderer.name}' but is no node of '{file}', so the file cannot drop it";
-            else if (part.meshName == kept.meshName && part.nodeName == kept.nodeName)
+                record.refusal ??= $"'{e.renderer.name}' was merged into '{first.renderer.name}' but which node of '{file}' it is cannot be told (made in the scene, another model's, or an unpacked object of a mesh several nodes show), so the file cannot drop it";
+            else if (SameNode(part, kept))
                 record.refusal ??= $"'{e.renderer.name}' and '{first.renderer.name}' are both the FBX node '{kept.nodeName}', so the file cannot drop one of them";
-            else AddAbsorbed(record, part);
+            else if (taken.Exists(p => SameNode(p, part)))
+                record.refusal ??= $"'{e.renderer.name}' is the FBX node '{part.nodeName}' a second time in this merge; the file holds its faces once";
+            else
+            {
+                taken.Add(part);
+                AddAbsorbed(record, part);
+            }
         }
+
+        static bool SameNode(MeshMergeRecords.Part a, MeshMergeRecords.Part b)
+            => a.meshName == b.meshName && a.nodeName == b.nodeName;
 
         static void AddAbsorbed(MeshMergeRecords.Record record, MeshMergeRecords.Part part)
         {
-            if (part == null || (part.meshName == record.kept.meshName && part.nodeName == record.kept.nodeName)) return;
-            if (!record.absorbed.Exists(p => p.meshName == part.meshName && p.nodeName == part.nodeName)) record.absorbed.Add(part);
+            if (part == null || SameNode(part, record.kept)) return;
+            if (!record.absorbed.Exists(p => SameNode(p, part))) record.absorbed.Add(part);
         }
 
         /// <summary>
@@ -482,10 +496,8 @@ namespace SashaRX.UnityMeshLab
 
         // A checker or shell-colour preview swaps the renderers' materials; read the
         // real ones, and never let a preview material survive on a new child.
-        internal static void RestorePreviews()
-        {
-            if (CheckerTexturePreview.IsActive) CheckerTexturePreview.Restore();
-            if (ShellColorModelPreview.IsActive) ShellColorModelPreview.Restore();
-        }
+        // Every preview off (Checker, Shell Color, Prefab Builder, each hub's Lightmap): the slots
+        // show the renderers' own materials before they are read or changed.
+        internal static void RestorePreviews() => PreviewSafetyGuard.RestoreAll();
     }
 }

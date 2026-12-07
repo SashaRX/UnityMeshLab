@@ -19,10 +19,15 @@ namespace SashaRX.UnityMeshLab
         List<Material> modelMaterials;
         int replaceFromIndex;
         Material replaceWith;
+        // A model of the selection imports no materials: its FBX save writes no material change.
+        bool materialsNotImported;
 
         void ScanModelMaterials()
         {
             modelMaterials = ModelMaterials(ctx.MeshEntries);
+            materialsNotImported = ctx.MeshEntries != null && ctx.MeshEntries.Any(e => e.fbxMesh != null
+                && AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(e.fbxMesh)) is ModelImporter importer
+                && importer.materialImportMode == ModelImporterMaterialImportMode.None);
             replaceFromIndex = Mathf.Clamp(replaceFromIndex, 0, Mathf.Max(0, modelMaterials.Count - 1));
         }
 
@@ -59,14 +64,18 @@ namespace SashaRX.UnityMeshLab
                     Later(() =>
                     {
                         int slots = ReplaceMaterial(ctx.MeshEntries, from, target, ReplaceUndo);
-                        UvtLog.Info($"[Cleanup] Replaced '{fromName}' with '{target.name}' in {slots} slot(s). Overwrite FBX writes it into the file.");
+                        UvtLog.Info($"[Cleanup] Replaced '{fromName}' with '{target.name}' in {slots} slot(s). " + SaveNote);
                         ScanMaterials();
                         requestRepaint?.Invoke();
                     });
                 }
-                UiStatus.Note("Overwrite FBX writes the new material into each FBX node's slot and maps it on the importer.");
+                UiStatus.Note(SaveNote);
             }, "Swap one material of the model for another; the FBX save keeps the change in the file.");
         }
+
+        string SaveNote => materialsNotImported
+            ? "Material import is off on this model: the replacement stays in the scene; Overwrite FBX writes it once the importer imports materials."
+            : "Overwrite FBX writes the new material into each FBX node's slot and maps it on the importer.";
 
         /// <summary>The distinct materials on the included entries' renderers, in order of first use; a preview shows its original slots.</summary>
         internal static List<Material> ModelMaterials(IEnumerable<MeshEntry> entries)

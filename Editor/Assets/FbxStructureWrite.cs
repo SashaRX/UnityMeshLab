@@ -1063,9 +1063,8 @@ namespace SashaRX.UnityMeshLab
 
         // ── Merge ──
 
-        // The node a renderer stands for: among its mesh's nodes the one of its node's name, else,
-        // for a kept renderer known only by its name, the mesh's only node. Null for a merged-away
-        // node the file no longer has; refused when which node it is cannot be told.
+        // The node a renderer stands for: among its mesh's nodes the one of its node's name. Null for
+        // a merged-away node the file no longer has; refused when which node it is cannot be told.
         static FbxNode MeshNodeOf(FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged,
             MeshMergeRecords.Part part, FbxNode except)
         {
@@ -1087,9 +1086,8 @@ namespace SashaRX.UnityMeshLab
                 throw new FbxStructureRefusalException($"'{part.nodeName}': several nodes of that name show '{part.meshName}'; which one it is cannot be told");
             if (named.Count == 1) return named[0];
             // A merged-away node the file no longer has at all, while its mesh lives on in another
-            // node: never that other node, which a name-only part would otherwise fall back to.
+            // node: never taken for that other node.
             if (except != null && FbxStructureEdit.FindNodes(document.Scene, part.nodeName).Count == 0) return null;
-            if (except == null && part.nameOnly && mesh.GetNodeCount() == 1) return mesh.GetNode(0);
             throw new FbxStructureRefusalException($"'{part.nodeName}': no node of that name shows '{part.meshName}' in the FBX");
         }
 

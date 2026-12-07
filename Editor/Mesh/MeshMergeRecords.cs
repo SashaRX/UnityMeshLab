@@ -26,10 +26,8 @@ namespace SashaRX.UnityMeshLab
         {
             /// <summary>The FBX mesh the renderer showed, as Unity imported it.</summary>
             public string meshName;
-            /// <summary>The model node the renderer is: its original prefab source's name, else its own.</summary>
+            /// <summary>The model node the renderer is: its original prefab source's name, else the one node that shows its mesh.</summary>
             public string nodeName;
-            /// <summary>The renderer is no prefab instance of the model: its node is known only by its current name.</summary>
-            public bool nameOnly;
         }
 
         [Serializable]
@@ -97,22 +95,21 @@ namespace SashaRX.UnityMeshLab
                 if (!string.Equals(AssetDatabase.GetAssetPath(original), fbxPath, StringComparison.OrdinalIgnoreCase)) return null;
                 return new Part { meshName = imported.name, nodeName = original.name };
             }
-            return UnpackedPart(imported, entry.renderer.name, fbxPath);
+            return UnpackedPart(imported, fbxPath);
         }
 
         // An object no prefab instance of the model is known by its name only. Its mesh shown by
-        // one node of the model is that node, whatever the object is called; among several, the
-        // one of its name; none of its name: which node it is cannot be told (null).
-        static Part UnpackedPart(Mesh imported, string objectName, string fbxPath)
+        // one node of the model is that node, whatever the object is called. Among several nodes
+        // its name tells nothing (it may be renamed, or named as another of them): which node it
+        // is cannot be told (null), and so for a mesh the model does not show.
+        static Part UnpackedPart(Mesh imported, string fbxPath)
         {
             var root = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
             var nodes = new List<string>();
             if (root != null)
                 foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
                     if (filter.sharedMesh == imported) nodes.Add(filter.name);
-            if (nodes.Count == 1) return new Part { meshName = imported.name, nodeName = nodes[0] };
-            if (nodes.Count > 1 && !nodes.Contains(objectName)) return null;
-            return new Part { meshName = imported.name, nodeName = objectName, nameOnly = true };
+            return nodes.Count == 1 ? new Part { meshName = imported.name, nodeName = nodes[0] } : null;
         }
     }
 }
