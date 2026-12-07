@@ -245,10 +245,23 @@ namespace SashaRX.UnityMeshLab
             };
         }
 
+        /// <summary>
+        /// The prefab asset a scene object's variants are cloned from: the root of the asset of the nearest prefab
+        /// instance around it, null when it is no prefab's. An object inside a prefab nested in another (a prefab
+        /// placed in a level prefab) gives the nested prefab's own asset, never an object inside the outer asset,
+        /// which is no prefab root to instantiate and unpack.
+        /// </summary>
+        internal static GameObject SourcePrefabOf(GameObject go)
+        {
+            if (go == null) return null;
+            string path = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(go);
+            return string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<GameObject>(path);
+        }
+
         // Clone source prefab, swap every MeshFilter.sharedMesh to the matching
         // sub-mesh in the new FBX (matched by name), unpack so the result is a
         // standalone prefab (full clone, no variant relationship), and save.
-        static void BuildPrefabClone(GameObject sourcePrefab, string newFbxPath, string outPrefabPath)
+        internal static void BuildPrefabClone(GameObject sourcePrefab, string newFbxPath, string outPrefabPath)
         {
             var newMeshesByName = new Dictionary<string, Mesh>(StringComparer.Ordinal);
             foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(newFbxPath))
@@ -259,7 +272,9 @@ namespace SashaRX.UnityMeshLab
             if (newMeshesByName.Count == 0)
                 throw new Exception($"New FBX '{newFbxPath}' contains no meshes.");
 
-            var clone = (GameObject)PrefabUtility.InstantiatePrefab(sourcePrefab);
+            // Only an asset's root makes a prefab instance root to unpack: an object inside the asset stands for it.
+            var sourceRoot = sourcePrefab.transform.root.gameObject;
+            var clone = PrefabUtility.InstantiatePrefab(sourceRoot) as GameObject;
             if (clone == null)
                 throw new Exception("PrefabUtility.InstantiatePrefab returned null.");
 

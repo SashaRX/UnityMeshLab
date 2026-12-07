@@ -780,10 +780,7 @@ namespace SashaRX.UnityMeshLab
             GameObject go = ctx?.LodGroup != null ? ctx.LodGroup.gameObject : null;
             if (go == null && ctx?.MeshEntries != null && ctx.MeshEntries.Count > 0)
                 go = ctx.MeshEntries[0].renderer != null ? ctx.MeshEntries[0].renderer.gameObject : null;
-            if (go == null) return null;
-            var instanceRoot = PrefabUtility.GetNearestPrefabInstanceRoot(go);
-            if (instanceRoot == null) return null;
-            return PrefabUtility.GetCorrespondingObjectFromSource(instanceRoot) as GameObject;
+            return VariantExportPipeline.SourcePrefabOf(go);
         }
 
         // Bake, Load from Mesh and, in Hierarchy mode, Rebake Selected. A bake in flight shows in the strip at the

@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Fixed
+- Vertex Color Baking, Bake & Export Variants: the variant prefab of a model placed as a prefab inside another prefab is cloned from that model's own prefab. It failed with "Prefab clone failed: UnpackPrefabInstance must be called with a root Prefab instance GameObject" after writing the variant FBX.
+
 ### Changed
 - Vertex Color Baking tab on the shared interface layer: Vertex AO / Solid Color / Texture AO as one row of segments, settings in titled groups at fixed widths with their tooltips, one Bake button per kind, Preview / Apply / Clear coloured by role, an empty state instead of a help box. A GPU or texture bake in flight stands in the strip at the bottom of the window with Cancel (no bar or Cancel in the tab); the root's meshes in Hierarchy mode are read after a selection or hierarchy change, not while drawing. The texture AO TGA is written whole or not at all.
 - Collision: a collision mesh's degenerate faces and repeated faces (a face stored twice in the same winding, as an export or merged LOD pieces leave it) go before it is simplified or decomposed, through meshoptimizer's `filterIndexBuffer` (native `meshoptFilterFaces`; an older plugin gets the same rule in C#). A face and its reverse both stay. A closed prop whose faces were stored twice now goes to CoACD instead of being read as not closed.
