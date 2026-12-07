@@ -265,6 +265,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnUnpackedKeptObjectOfAMeshSeveralNodesShowIsRefused()
+        {
+            // Crate and Bolt show one mesh, and Crate keeps the merge.
+            var (path, ctx, _) = Scene(false, unpack: true, boltShares: true);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            var record = MeshSplitMerge.FileRecord(report.merge[0]);
+            Assert.IsNotNull(record, "the merge is still the file's");
+            StringAssert.Contains("'Crate' keeps the merge", record.refusal);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+            var group = ctx.MeshEntries.Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
+            using var plan = FbxStructureWrite.Plan(path, group, 0);
+            Assert.That(plan.refusals, Has.Some.Contains("'Crate' keeps the merge"));
+        }
+
+        [Test]
         public void TwoCopiesOfOneNodeInAMergeAreRefused()
         {
             var (path, ctx, instance) = Scene(false);

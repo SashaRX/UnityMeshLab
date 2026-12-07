@@ -256,11 +256,19 @@ namespace SashaRX.UnityMeshLab
         internal static MeshMergeRecords.Record FileRecord(MergeGroup group)
         {
             var first = group.entries[0];
-            string fbxPath = first.fbxMesh != null ? AssetDatabase.GetAssetPath(first.fbxMesh) : null;
+            string fbxPath = first?.renderer != null && first.fbxMesh != null ? AssetDatabase.GetAssetPath(first.fbxMesh) : null;
             if (!SidecarStore.IsFbxPath(fbxPath)) return null;
             // An earlier merge keeps the node it recorded, whatever its object is called since (Merge renames it).
             var kept = MeshMergeRecords.Find(first.sceneEditMesh, fbxPath)?.kept ?? MeshMergeRecords.PartOf(first, fbxPath);
-            if (kept == null) return null;
+            // The kept object's node cannot be told: the merge is still the file's, refused with the reason.
+            if (kept == null)
+                return new MeshMergeRecords.Record
+                {
+                    fbxPath = fbxPath,
+                    kept = new MeshMergeRecords.Part { meshName = first.fbxMesh.name, nodeName = first.renderer.name },
+                    refusal = $"'{first.renderer.name}' keeps the merge but which node of '{System.IO.Path.GetFileName(fbxPath)}' it is cannot be told " +
+                        "(another model's, or an unpacked object of a mesh several nodes show), so the file cannot take the merge",
+                };
             var record = new MeshMergeRecords.Record { fbxPath = fbxPath, kept = kept };
             var taken = new List<MeshMergeRecords.Part>();
             foreach (var e in group.entries)
