@@ -22,10 +22,18 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static float FieldWidth => FieldWidthIn(column);
 
-        /// <summary>A wide field's width in a settings column this wide (0: no column): never under the theme's, never over its limit.</summary>
-        internal static float FieldWidthIn(float columnWidth) => columnWidth <= 0f
-            ? UiTheme.FieldWidth
-            : Mathf.Clamp(UiTheme.FieldWidth + columnWidth - UiTheme.SettingsWidth, UiTheme.FieldWidth, UiTheme.FieldMaxWidth);
+        /// <summary>
+        /// A wide field's width in a settings column this wide (0: no column): the theme's in a full-window tab's
+        /// column, more in one dragged wider up to its limit; in a column narrower than a label and a field with
+        /// their surround (a sidebar), what the label leaves, down to <see cref="UiTheme.FieldMinWidth"/>.
+        /// </summary>
+        internal static float FieldWidthIn(float columnWidth)
+        {
+            if (columnWidth <= 0f) return UiTheme.FieldWidth;
+            if (columnWidth < UiTheme.SettingsMinWidth)
+                return Mathf.Max(UiTheme.FieldMinWidth, columnWidth - UiTheme.LabelWidth - UiTheme.SettingsChrome);
+            return Mathf.Clamp(UiTheme.FieldWidth + columnWidth - UiTheme.SettingsWidth, UiTheme.FieldWidth, UiTheme.FieldMaxWidth);
+        }
 
         /// <summary>The fields drawn from here on stand in a column this wide; returns what to hand to <see cref="EndColumn"/>.</summary>
         internal static float BeginColumn(float width)

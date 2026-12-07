@@ -78,7 +78,10 @@ another tab.
   give way first, the settings column's kept width is limited to what the window
   leaves (and comes back when the window grows again), and in a settings column wider
   than the default the wide fields (slider, popup, text, object) grow with it, up to
-  360 px (`UiFields.FieldWidth`). A tab never sets a width from the window's size.
+  360 px (`UiFields.FieldWidth`). In a column narrower than a label and a field with
+  their surround (the hub's left sidebar, as narrow as the user dragged it), they give
+  way to what the label leaves, down to 96 px, so a sidebar tab has no horizontal
+  scrollbar. A tab never sets a width from the window's size.
 - Order, top to bottom, the same in every tab:
   1. what the tab works on, or the empty state;
   2. the main settings, three to seven of them;
