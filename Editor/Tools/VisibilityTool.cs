@@ -197,7 +197,8 @@ namespace SashaRX.UnityMeshLab
             var read = new UiJob(ToolName).InSlices("Reading the open scenes", reading.Objects);
             // A NavMesh is read or built whole: the one call of the read that cannot be split.
             if (walking == null) read.AtOnce("Reading where the player walks", reading.Walking);
-            read.OnWorker("Laying out the places", worker => reading.Places(worker.Token))
+            // The layout reads its token but gives no sign of life yet: no stall limit until it does.
+            read.OnWorker("Laying out the places", worker => reading.Places(worker.Token), stallSeconds: 0)
                 .Then((outcome, error) => Calculate(reading, outcome, error));
             if (Run(read)) SetStatus("Reading the open scenes…", false);
             else SetStatus(JobBlockedBy ?? "The read could not start.", true);

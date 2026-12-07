@@ -172,7 +172,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     found = ProbeRoomFinder.Find(cells, column, origin, new ProbeRoomFinderSettings(), worker.Token);
                     found.Sort((a, b) => b.Area.CompareTo(a.Area));
-                })
+                }, stallSeconds: 0) // reads its token but gives no sign of life yet: no stall limit until it does
                 .Then((outcome, error) =>
                 {
                     if (outcome == UiJobOutcome.Failed)
