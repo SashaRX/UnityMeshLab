@@ -2787,7 +2787,11 @@ namespace SashaRX.UnityMeshLab
                 groups[key].Add(e);
             }
             foreach (var kv in groups)
+            {
+                // After Cancel no further mesh starts its repack.
+                if (UvProgress.CancelRequested) break;
                 await ExecRepackImpl(kv.Value, useAsync);
+            }
         }
 
         Task ExecTransferAllAsync() => ExecTransferAllImpl(useAsync: true);

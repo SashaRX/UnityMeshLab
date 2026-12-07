@@ -3012,6 +3012,17 @@ private:
 	Array<uint32_t> m_vertexToSourceVertexMap; // Map face vertices to vertices of the source mesh.
 };
 
+// MeshLab: a stop request for the running chart computation or pack, raised by the bridge from
+// another thread. The pack checks it in every loop whose length the charts decide, so a stop
+// takes effect within one chart, row or face; see MESHLAB_PATCHES.md.
+static std::atomic<bool> s_meshLabStop{false};
+static bool meshLabStopRequested() { return s_meshLabStop.load(std::memory_order_relaxed); }
+// MeshLab: an atlas without a resolution limit stops growing at 2^32 pixels (a 65536 px square,
+// a bit image of at most 2 GB), and the pack fails instead: past it a chart far longer than the
+// atlas it was fitted to has made the layout useless, and the memory and time grow with it.
+static const int64_t kMeshLabMaxAtlasPixels = int64_t(1) << 32;
+static bool s_meshLabAtlasTooLarge = false;
+
 struct Progress
 {
 	Progress(ProgressCategory category, ProgressFunc func, void *userData, uint32_t maxValue) : cancel(false), m_category(category), m_func(func), m_userData(userData), m_value(0), m_maxValue(maxValue), m_percent(0)
@@ -6179,7 +6190,7 @@ struct ComputeUvMeshChartsTask
 		// Find charts.
 		m_faceAssigned.zeroOutMemory();
 		for (uint32_t f = 0; f < faceCount; f++) {
-			if (m_progress->cancel)
+			if (m_progress->cancel || meshLabStopRequested())
 				return;
 			m_progress->increment(1);
 			// Found an unassigned face, see if it can be added.
@@ -6284,7 +6295,7 @@ static bool computeUvMeshCharts(TaskScheduler *taskScheduler, ArrayView<UvMesh *
 		taskScheduler->run(taskGroup, task);
 	}
 	taskScheduler->wait(&taskGroup);
-	return !progress.cancel;
+	return !progress.cancel && !meshLabStopRequested();
 }
 
 } // namespace segment
@@ -8382,6 +8393,8 @@ struct Atlas
 		atlasSizes.push_back(Vector2i(0, 0));
 		int progress = 0;
 		for (uint32_t i = 0; i < chartCount; i++) {
+			if (meshLabStopRequested())
+				return false;
 			uint32_t c = ranks[chartCount - i - 1]; // largest chart first
 			Chart *chart = m_charts[c];
 			// @@ Add special cases for dot and line charts. @@ Lightmap rasterizer also needs to handle these special cases.
@@ -8410,6 +8423,8 @@ struct Atlas
 			// Rasterize chart faces.
 			const uint32_t faceCount = chart->indices.length / 3;
 			for (uint32_t f = 0; f < faceCount; f++) {
+				if (meshLabStopRequested())
+					return false;
 				Vector2 vertices[3];
 				for (uint32_t v = 0; v < 3; v++)
 					vertices[v] = chart->vertices[chart->indices[f * 3 + v]];
@@ -8421,6 +8436,8 @@ struct Atlas
 			// Expand chart by pixels sampled by bilinear interpolation.
 			if (options.bilinear)
 				bilinearExpand(chart, &chartImage, &chartImageBilinear, options.rotateCharts ? &chartImageBilinearRotated : nullptr, boundaryEdgeGrid);
+			if (meshLabStopRequested())
+				return false;
 			// Expand chart by padding pixels (dilation).
 			if (options.padding > 0) {
 				// Copy into the same BitImage instances for every chart to avoid reallocating BitImage buffers (largest chart is packed first).
@@ -8486,6 +8503,8 @@ struct Atlas
 				XA_PROFILE_START(packChartsFindLocation)
 				const bool foundLocation = findChartLocation(options, chartStartPositions[currentAtlas], m_bitImages[currentAtlas], chartImageToPack, chartImageToPackRotated, atlasSizes[currentAtlas].x, atlasSizes[currentAtlas].y, &best_x, &best_y, &best_cw, &best_ch, &best_r, maxResolution);
 				XA_PROFILE_END(packChartsFindLocation)
+				if (meshLabStopRequested())
+					return false;
 				XA_DEBUG_ASSERT(!(firstChartInBitImage && !foundLocation)); // Chart doesn't fit in an empty, newly allocated bitImage. Shouldn't happen, since charts are resized if they are too big to fit in the atlas.
 				if (maxResolution == 0) {
 					XA_DEBUG_ASSERT(foundLocation); // The atlas isn't limited to a fixed resolution, a chart location should be found on the first attempt.
@@ -8510,6 +8529,10 @@ struct Atlas
 			// Update parametric extents.
 			atlasSizes[currentAtlas].x = max(atlasSizes[currentAtlas].x, best_x + best_cw);
 			atlasSizes[currentAtlas].y = max(atlasSizes[currentAtlas].y, best_y + best_ch);
+			if (maxResolution == 0 && int64_t(atlasSizes[currentAtlas].x) * atlasSizes[currentAtlas].y > kMeshLabMaxAtlasPixels) {
+				s_meshLabAtlasTooLarge = true;
+				return false;
+			}
 			// Resize bitImage if necessary.
 			// If maxResolution > 0, the bitImage is always set to maxResolutionIncludingPadding on creation and doesn't need to be dynamically resized.
 			if (maxResolution == 0) {
@@ -8584,6 +8607,8 @@ struct Atlas
 			else {
 				uint32_t count = 0;
 				for (uint32_t y = 0; y < m_height; y++) {
+					if (meshLabStopRequested())
+						return false;
 					for (uint32_t x = 0; x < m_width; x++)
 						count += m_bitImages[i]->get(x, y);
 				}
@@ -8614,7 +8639,9 @@ private:
 	bool findChartLocation(const PackOptions &options, const Vector2i &startPosition, const BitImage *atlasBitImage, const BitImage *chartBitImage, const BitImage *chartBitImageRotated, int w, int h, int *best_x, int *best_y, int *best_w, int *best_h, int *best_r, uint32_t maxResolution)
 	{
 		const int attempts = 4096;
-		if (options.bruteForce || attempts >= w * h)
+		// MeshLab: w * h in 64 bits. In int an atlas past 2^31 pixels wrapped negative and sent the
+		// chart to the brute-force scan of every position of that atlas, which never ended.
+		if (options.bruteForce || int64_t(attempts) >= int64_t(w) * h)
 			return findChartLocation_bruteForce(options, startPosition, atlasBitImage, chartBitImage, chartBitImageRotated, w, h, best_x, best_y, best_w, best_h, best_r, maxResolution);
 		if (findChartLocation_random(options, atlasBitImage, chartBitImage, chartBitImageRotated, w, h, best_x, best_y, best_w, best_h, best_r, attempts, maxResolution))
 			return true;
@@ -8675,7 +8702,8 @@ private:
 			return parallel.found;
 		}
 #endif
-		int best_metric = INT_MAX;
+		// MeshLab: metrics and areas in 64 bits; in int they wrapped past an extent of 46340.
+		int64_t best_metric = INT64_MAX;
 		// Try two different orientations.
 		for (int r = 0; r < 2; r++) {
 			int cw = chartBitImage->width();
@@ -8687,6 +8715,8 @@ private:
 					break;
 			}
 			for (int y = startPosition.y; y <= h + stepSize; y += stepSize) {
+				if (meshLabStopRequested())
+					return false;
 				if (maxResolution > 0 && y > (int)maxResolution - ch)
 					break;
 				for (int x = (y == startPosition.y ? startPosition.x : 0); x <= w + stepSize; x += stepSize) {
@@ -8694,9 +8724,9 @@ private:
 						break;
 					// Early out if metric is not better.
 					const int extentX = max(w, x + cw), extentY = max(h, y + ch);
-					const int area = extentX * extentY;
-					const int extents = max(extentX, extentY);
-					const int metric = extents * extents + area;
+					const int64_t area = int64_t(extentX) * extentY;
+					const int64_t extents = max(extentX, extentY);
+					const int64_t metric = extents * extents + area;
 					if (metric > best_metric)
 						continue;
 					// If metric is the same, pick the one closest to the origin.
@@ -8710,20 +8740,22 @@ private:
 					*best_w = cw;
 					*best_h = ch;
 					*best_r = r;
-					if (area == w * h)
+					if (area == int64_t(w) * h)
 						return true; // Chart is completely inside, do not look at any other location.
 				}
 			}
 		}
-		return best_metric != INT_MAX;
+		return best_metric != INT64_MAX;
 	}
 
 	bool findChartLocation_random(const PackOptions &options, const BitImage *atlasBitImage, const BitImage *chartBitImage, const BitImage *chartBitImageRotated, int w, int h, int *best_x, int *best_y, int *best_w, int *best_h, int *best_r, int attempts, uint32_t maxResolution)
 	{
 		bool result = false;
 		const int BLOCK_SIZE = 4;
-		int best_metric = INT_MAX;
+		int64_t best_metric = INT64_MAX; // MeshLab: 64 bits, as in the brute-force search.
 		for (int i = 0; i < attempts; i++) {
+			if (meshLabStopRequested())
+				return false;
 			int cw = chartBitImage->width();
 			int ch = chartBitImage->height();
 			int r = options.rotateCharts ? m_rand.getRange(1) : 0;
@@ -8746,10 +8778,10 @@ private:
 					continue; // Block alignment pushed the chart outside the atlas.
 			}
 			// Early out.
-			int area = max(w, x + cw) * max(h, y + ch);
+			const int64_t area = int64_t(max(w, x + cw)) * max(h, y + ch);
 			//int perimeter = max(w, x+cw) + max(h, y+ch);
-			int extents = max(max(w, x + cw), max(h, y + ch));
-			int metric = extents * extents + area;
+			const int64_t extents = max(max(w, x + cw), max(h, y + ch));
+			const int64_t metric = extents * extents + area;
 			if (metric > best_metric) {
 				continue;
 			}
@@ -8765,7 +8797,7 @@ private:
 				*best_w = cw;
 				*best_h = ch;
 				*best_r = options.rotateCharts ? r : 0;
-				if (area == w * h) {
+				if (area == int64_t(w) * h) {
 					// Chart is completely inside, do not look at any other location.
 					break;
 				}
@@ -8812,6 +8844,8 @@ private:
 		const int xOffsets[] = { -1, 0, 1, -1, 1, -1, 0, 1 };
 		const int yOffsets[] = { -1, -1, -1, 0, 0, 1, 1, 1 };
 		for (uint32_t y = 0; y < source->height(); y++) {
+			if (meshLabStopRequested())
+				return;
 			for (uint32_t x = 0; x < source->width(); x++) {
 				// Copy pixels from source.
 				if (source->get(x, y))
