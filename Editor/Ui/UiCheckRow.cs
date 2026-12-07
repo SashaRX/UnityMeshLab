@@ -84,7 +84,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static UiCheckPress Draw(UiCheck check, string blockedBy = null)
         {
-            statusStyle ??= new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip };
+            statusStyle ??= new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip, alignment = TextAnchor.MiddleLeft };
             var state = State(check);
             string statusTip = check.Run == UiCheckRun.Stale ? StaleTooltip : check.StatusTooltip ?? check.Tooltip;
             var press = UiCheckPress.None;
@@ -94,7 +94,10 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.LabelField(new GUIContent(check.Name, check.Tooltip), GUILayout.Width(UiTheme.CheckNameWidth));
             // The status takes what the row leaves and is cut there: long words never widen the sidebar.
             var status = new GUIContent(StatusText(check), statusTip);
-            GUI.Label(GUILayoutUtility.GetRect(GUIContent.none, statusStyle, GUILayout.ExpandWidth(true)), status, statusStyle);
+            // The row's height, so the small text stands level with the name.
+            var statusRect = GUILayoutUtility.GetRect(GUIContent.none, statusStyle,
+                GUILayout.Height(EditorGUIUtility.singleLineHeight), GUILayout.ExpandWidth(true));
+            GUI.Label(statusRect, status, statusStyle);
 
             // Show only once the run found problems that have a place on the model: an idle chip would only
             // take the status's room.
