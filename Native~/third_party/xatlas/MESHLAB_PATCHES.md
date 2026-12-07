@@ -88,3 +88,26 @@ the used area, whichever keeps the atlas smallest by the search's own metric
 unchanged, so captures that never hit this case replay bit for bit; ones that
 did now differ exactly where they overlapped. `tests/pack_overlap_test.cpp`
 packs equal squares, where the miss is near certain, and fails on any overlap.
+
+## 64-bit atlas areas, a size limit and a stop request
+
+`findChartLocation` chose the brute-force scan when `attempts >= w * h`, and both
+searches scored positions by `extents * extents + area`, all in `int`. Past 2^31
+atlas pixels `w * h` wrapped negative and sent the chart to the brute-force scan of
+every position of that atlas, and past an extent of 46340 the metrics wrapped as
+well: a UV mesh with a few charts much longer than the atlas they were fitted to
+(29937 × 27 px charts at 16384 px) never finished packing. These products and
+metrics are 64-bit now; a search that never passed those sizes is unchanged.
+
+An atlas without a resolution limit stops at 2^32 pixels: the pack returns false
+and the bridge reports `kPackAtlasTooLarge` instead of growing a bit image past
+2 GB.
+
+`s_meshLabStop`, raised by `xatlasRequestStop` from any thread, is checked per chart,
+per rasterized face, per row of the brute-force scan and of the bilinear expansion,
+per random attempt, after each location search and while utilization is counted, so
+a pack ends within one of those steps. UV chart computation checks it per face, and
+the bridge's progress callback reports it to the 3D chart computation. A stopped pack
+returns false and leaves no output; `xatlasCreate` clears the request.
+`tests/pack_stop_test.cpp` stops a long brute-force pack from another thread and
+checks the size limit.

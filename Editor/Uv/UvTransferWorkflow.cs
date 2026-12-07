@@ -2592,24 +2592,7 @@ namespace SashaRX.UnityMeshLab
             var meshCopies = new List<Mesh>();
             foreach (var e in entries)
             {
-                // Drop the previous run's output before producing a new one:
-                // otherwise a failed re-run leaves a stale repackedMesh that
-                // Apply UV2 would happily write to the FBX (and the successful
-                // path used to overwrite the reference, leaking the old mesh).
-                if (e.repackedMesh != null)
-                {
-                    UnityEngine.Object.DestroyImmediate(e.repackedMesh);
-                    e.repackedMesh = null;
-                }
-                if (!string.IsNullOrEmpty(e.reverseTransferJson))
-                {
-                    DestroyWorkingMesh(ref e.transferredMesh);
-                    e.reverseTransferJson = null;
-                    e.transferState = null; e.shellTransferResult = null; e.validationReport = null;
-                }
-                e.repackedAtlasWidth = 0;
-                e.repackedAtlasHeight = 0;
-
+                DropRepackResult(e);
                 if (e.originalMesh == null) continue;
                 var uv0 = e.originalMesh.uv;
                 if (uv0 == null || uv0.Length == 0) { UvtLog.Warn("[Repack] " + e.renderer.name + ": no UV0"); continue; }
@@ -2787,7 +2770,44 @@ namespace SashaRX.UnityMeshLab
                 groups[key].Add(e);
             }
             foreach (var kv in groups)
+            {
+                // After Cancel no further mesh starts its repack, and none keeps an earlier run's.
+                if (UvProgress.CancelRequested) { DropRepackResults(kv.Value); continue; }
                 await ExecRepackImpl(kv.Value, useAsync);
+            }
+        }
+
+        /// <summary>
+        /// Drops the repack results of a group a cancelled run did not reach, as its repack would
+        /// have before starting: an earlier run's atlas must not pass for this run's.
+        /// </summary>
+        void DropRepackResults(List<MeshEntry> entries)
+        {
+            foreach (var e in entries) DropRepackResult(e);
+            ctx.HasRepack = ctx.MeshEntries.Any(e => e.repackedMesh != null);
+            ctx.ClearAllCaches();
+        }
+
+        /// <summary>
+        /// Drops an entry's previous repack before a new one: otherwise a failed or cancelled
+        /// re-run leaves a stale repackedMesh that Apply UV2 would write to the FBX (and the
+        /// successful path used to overwrite the reference, leaking the old mesh).
+        /// </summary>
+        void DropRepackResult(MeshEntry e)
+        {
+            if (e.repackedMesh != null)
+            {
+                UnityEngine.Object.DestroyImmediate(e.repackedMesh);
+                e.repackedMesh = null;
+            }
+            if (!string.IsNullOrEmpty(e.reverseTransferJson))
+            {
+                DestroyWorkingMesh(ref e.transferredMesh);
+                e.reverseTransferJson = null;
+                e.transferState = null; e.shellTransferResult = null; e.validationReport = null;
+            }
+            e.repackedAtlasWidth = 0;
+            e.repackedAtlasHeight = 0;
         }
 
         Task ExecTransferAllAsync() => ExecTransferAllImpl(useAsync: true);

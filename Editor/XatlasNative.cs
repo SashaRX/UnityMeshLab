@@ -40,6 +40,10 @@ namespace SashaRX.UnityMeshLab
             internal xatlasPackChartsPreserveShapeDelegate packChartsPreserveShape;
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int xatlasGetOutputIndicesDelegate(int meshIndex, uint[] outIndices, int maxIndices);
             internal xatlasGetOutputIndicesDelegate getOutputIndices;
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void xatlasRequestStopDelegate();
+            internal xatlasRequestStopDelegate requestStop;
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int xatlasPackStatusDelegate();
+            internal xatlasPackStatusDelegate packStatus;
         }
         static Api testApi;
         internal static IDisposable UseForTests(Api api) => new TestScope(api);
@@ -125,6 +129,41 @@ namespace SashaRX.UnityMeshLab
             else
                 Native.PackCharts(maxChartSize, padding, texelsPerUnit, resolution, bilinear, blockAlign, bruteForce, rotateCharts, rotateChartsToAxis);
         }
+        /// <summary>How the last chart computation or pack ended (<see cref="xatlasPackStatus"/>).</summary>
+        internal enum PackStatus { Done = 0, Stopped = 1, AtlasTooLarge = 2 }
+
+        // False once a library without the stop entry points answered: one built before them
+        // stays loaded until the editor restarts.
+        static bool s_stopAvailable = true;
+
+        /// <summary>
+        /// Asks the running chart computation or pack, from any thread, to stop at its next check:
+        /// it then ends without output. Returns false where the loaded library cannot stop (a
+        /// library built before this entry point, or a test binding without it).
+        /// </summary>
+        internal static bool xatlasRequestStop()
+        {
+            if (testApi != null)
+            {
+                if (testApi.requestStop == null) return false;
+                testApi.requestStop();
+                return true;
+            }
+            if (!s_stopAvailable) return false;
+            try { Native.RequestStop(); return true; }
+            catch (EntryPointNotFoundException) { s_stopAvailable = false; return false; }
+        }
+
+        /// <summary>How the last chart computation or pack ended; <see cref="PackStatus.Done"/> where
+        /// the loaded library does not report it.</summary>
+        internal static PackStatus xatlasPackStatus()
+        {
+            if (testApi != null)
+                return testApi.packStatus == null ? PackStatus.Done : (PackStatus)testApi.packStatus();
+            if (!s_stopAvailable) return PackStatus.Done;
+            try { return (PackStatus)Native.PackStatus(); }
+            catch (EntryPointNotFoundException) { s_stopAvailable = false; return PackStatus.Done; }
+        }
         public static int xatlasGetMeshCount() => testApi != null ? testApi.getMeshCount() : Native.GetMeshCount();
         public static uint xatlasGetAtlasWidth() => testApi != null ? testApi.getAtlasWidth() : Native.GetAtlasWidth();
         public static uint xatlasGetAtlasHeight() => testApi != null ? testApi.getAtlasHeight() : Native.GetAtlasHeight();
@@ -157,6 +196,8 @@ namespace SashaRX.UnityMeshLab
             [DllImport(DLL, EntryPoint = "xatlasGetOutputVertexData", CallingConvention = CallingConvention.Cdecl)] internal static extern int GetOutputVertexData(int meshIndex, uint[] outXref, float[] outUV, uint[] outChartIndex, int maxVerts);
             [DllImport(DLL, EntryPoint = "xatlasPackChartsPreserveShape", CallingConvention = CallingConvention.Cdecl)] internal static extern void PackChartsPreserveShape(int maxChartSize, uint padding, float texelsPerUnit, uint resolution, int bilinear, int blockAlign, int bruteForce, int rotateCharts, int rotateChartsToAxis);
             [DllImport(DLL, EntryPoint = "xatlasGetOutputIndices", CallingConvention = CallingConvention.Cdecl)] internal static extern int GetOutputIndices(int meshIndex, uint[] outIndices, int maxIndices);
+            [DllImport(DLL, EntryPoint = "xatlasRequestStop", CallingConvention = CallingConvention.Cdecl)] internal static extern void RequestStop();
+            [DllImport(DLL, EntryPoint = "xatlasPackStatus", CallingConvention = CallingConvention.Cdecl)] internal static extern int PackStatus();
         }
     }
 }

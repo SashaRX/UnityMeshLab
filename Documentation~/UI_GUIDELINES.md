@@ -210,7 +210,12 @@ The window never freezes the editor.
   work needs to end well: its data and its watch over what makes the result stale.
   A result that arrives while the tab is away is there when the user comes back, as
   fresh as one seen through. Only the window's end stops work (`OnClosing`), and
-  Cancel.
+  Cancel, and a change of what the work was started on: the hub hands a change of
+  the model (`OnRefresh`) to the tabs at work behind the shown one as well, and a
+  tab drops there what was for the old meshes. It hands it on as the context's
+  refresh begins, whoever asked for the refresh (the hub, or the shown tab through
+  a LODGroup field of its own), so such a tab is told while the old meshes are
+  still there and reads the new entries when it is shown again.
 - A call Unity only allows on the main thread and that cannot be sliced (an asset
   import, an FBX write) is an `AtOnce` stage and says so before it starts: its
   button's tooltip, and the strip while it runs.

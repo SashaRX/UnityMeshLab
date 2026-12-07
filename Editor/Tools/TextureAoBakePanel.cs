@@ -45,7 +45,12 @@ namespace SashaRX.UnityMeshLab
             results.Clear(); resultIndex = 0;
             status = "Bake source AO into the target's existing UVs.";
         }
-        internal void Deactivate() { Clear(); repaint = null; }
+        /// <summary>The tab is left: a bake in flight goes on and its result waits for the return, anything else is cleared.</summary>
+        internal void Deactivate()
+        {
+            if (!running) Clear();
+            repaint = null;
+        }
         static void Destroy(Result r)
         {
             if (r.mesh) Object.DestroyImmediate(r.mesh);
