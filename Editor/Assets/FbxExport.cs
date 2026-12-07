@@ -336,6 +336,8 @@ namespace SashaRX.UnityMeshLab
                     if (e?.fbxMesh == null) continue;
                     string p = AssetDatabase.GetAssetPath(e.fbxMesh);
                     if (SidecarStore.IsFbxPath(p)) return p;
+                    p = MeshSplitRecords.FileOf(e.fbxMesh);
+                    if (p != null) return p;
                 }
             }
             if (lodGroup != null)
@@ -374,7 +376,8 @@ namespace SashaRX.UnityMeshLab
                 if (resultMesh == null) continue;
                 Mesh pathMesh = e.fbxMesh ?? e.originalMesh;
                 string fbxPath = pathMesh != null ? AssetDatabase.GetAssetPath(pathMesh) : null;
-                if (!SidecarStore.IsFbxPath(fbxPath)) fbxPath = sourceFbxPath;
+                // A part of a split not saved yet goes with the FBX its node came from.
+                if (!SidecarStore.IsFbxPath(fbxPath)) fbxPath = MeshSplitRecords.FileOf(pathMesh) ?? sourceFbxPath;
                 if (string.IsNullOrEmpty(fbxPath)) continue;
                 if (!groups.TryGetValue(fbxPath, out var list))
                     groups[fbxPath] = list = new List<(MeshEntry, Mesh)>();
