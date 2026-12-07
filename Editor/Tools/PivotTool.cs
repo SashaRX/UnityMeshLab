@@ -314,15 +314,20 @@ namespace SashaRX.UnityMeshLab
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (target == null || WriteBlockedBy() != null) return;
-            // In steps, so the editor never waits on all of it: the scenes and prefabs are read a few a frame
-            // (with progress and Cancel), only the FBX write and its import hold the editor.
+            // In steps, so the editor never waits on all of it: the scenes and the project's prefabs are read a
+            // few a frame (with progress and Cancel); the FBX write, its import and the few prefabs and scene
+            // objects that follow it hold the editor, with nothing in between that could change the instances.
             var writing = new PivotWriting(target, pivot);
             string file = writing.File;
             Run(new UiJob("Pivot")
                 .AtOnce("Checking the model", writing.Check)
                 .InSlices("Finding the scenes' and prefabs' instances of the model", writing.Scanning)
-                .AtOnce($"Writing the pivot into {file} (the FBX write and its import hold the editor)", writing.WriteFile)
-                .InSlices("Keeping the instances in place", writing.Applying)
+                // The instances follow the file in the same call: nothing may change between the two.
+                .AtOnce($"Writing the pivot into {file} and keeping its instances in place (this holds the editor)", () =>
+                {
+                    writing.WriteFile();
+                    writing.FinishApplying();
+                })
                 .Then((outcome, error) =>
                 {
                     bool committed = writing.Committed;
