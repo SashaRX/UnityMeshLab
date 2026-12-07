@@ -134,7 +134,9 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                Rect bar = GUILayoutUtility.GetRect(UiTheme.NumberWidth, UiTheme.ActionHeight, GUILayout.ExpandWidth(true));
+                // In a button's margins: the bar stands in line with Cancel beside it and with the rows under it.
+                Rect bar = GUILayoutUtility.GetRect(GUIContent.none, GUI.skin.button, GUILayout.MinWidth(UiTheme.NumberWidth),
+                    GUILayout.Height(UiTheme.ActionHeight), GUILayout.ExpandWidth(true));
                 EditorGUI.ProgressBar(bar, Mathf.Clamp01(fraction), text ?? "");
                 return UiActions.Button("Cancel", cancelTooltip, UiRole.Neutral, null, GUILayout.Width(UiTheme.NumberWidth));
             }
