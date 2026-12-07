@@ -2404,8 +2404,7 @@ namespace SashaRX.UnityMeshLab
                 ReadDomainPackOutput(lg.name, opts, r, input, texelsPerUnit);
             }
             finally {
-                try { XatlasNative.xatlasDestroy(); }
-                finally { XatlasRepack.ReleaseNativeSession(); }
+                XatlasRepack.EndNativeSession();
             }
         }
 
@@ -3696,8 +3695,7 @@ namespace SashaRX.UnityMeshLab
                 for (int i = 0; i < outIc; i++) outTris[i] = (int)outIndsU[i];
             }
             finally {
-                try { XatlasNative.xatlasDestroy(); }
-                finally { XatlasRepack.ReleaseNativeSession(); }
+                XatlasRepack.EndNativeSession();
             }
             return (outUv, outTris, outWorldVerts);
         }

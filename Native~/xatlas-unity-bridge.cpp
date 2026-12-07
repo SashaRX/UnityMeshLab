@@ -24,6 +24,16 @@
 
 static xatlas::Atlas* s_atlas = nullptr;
 
+// How the last chart computation or pack ended (xatlasPackStatus).
+enum PackStatus : int { kPackDone = 0, kPackStopped = 1, kPackAtlasTooLarge = 2 };
+static std::atomic<int> s_packStatus{kPackDone};
+
+// xatlas's own progress checks stop the 3D chart computation at its next step.
+static bool stopAwareProgress(xatlas::ProgressCategory, int, void*)
+{
+    return !xatlas::internal::meshLabStopRequested();
+}
+
 // Diagnostic for the explicit private oneTBB experiment, zero in normal builds.
 EXPORT uint64_t meshLabParallelPackingBatches()
 {
@@ -67,7 +77,27 @@ EXPORT void xatlasCreate()
 {
     if (s_atlas)
         xatlas::Destroy(s_atlas);
+    xatlas::internal::s_meshLabStop = false;
+    s_packStatus = kPackDone;
     s_atlas = xatlas::Create();
+    xatlas::SetProgressCallback(s_atlas, stopAwareProgress, nullptr);
+}
+
+// ── Stop ──
+
+// Asks the running chart computation or pack, on any thread, to stop at its next check (a chart,
+// a row of the placement search, a face). The work then ends without output: xatlasPackStatus
+// reports it stopped and the atlas holds no meshes. xatlasCreate clears the request.
+EXPORT void xatlasRequestStop()
+{
+    xatlas::internal::s_meshLabStop = true;
+}
+
+// 0: the last computation or pack ran to its end. 1: it was stopped. 2: the pack failed because
+// its atlas grew past the size limit (see kMeshLabMaxAtlasPixels in xatlas.cpp).
+EXPORT int xatlasPackStatus()
+{
+    return s_packStatus;
 }
 
 EXPORT void xatlasDestroy()
@@ -149,8 +179,10 @@ EXPORT int xatlasAddMesh(
 EXPORT void xatlasComputeCharts()
 {
     if (!s_atlas) return;
+    if (xatlas::internal::meshLabStopRequested()) { s_packStatus = kPackStopped; return; }
     xatlas::ChartOptions opts;
     xatlas::ComputeCharts(s_atlas, opts);
+    if (xatlas::internal::meshLabStopRequested()) s_packStatus = kPackStopped;
 }
 
 static void packCharts(
@@ -179,7 +211,13 @@ static void packCharts(
     opts.rotateCharts        = (rotateCharts       != 0);
     opts.rotateChartsToAxis  = (rotateChartsToAxis != 0);
 
+    // A computation stopped before this pack leaves its charts unfinished: do not pack them.
+    if (xatlas::internal::meshLabStopRequested()) { s_packStatus = kPackStopped; return; }
+    xatlas::internal::s_meshLabAtlasTooLarge = false;
     xatlas::PackCharts(s_atlas, opts);
+    if (xatlas::internal::meshLabStopRequested()) s_packStatus = kPackStopped;
+    else if (xatlas::internal::s_meshLabAtlasTooLarge) s_packStatus = kPackAtlasTooLarge;
+    else s_packStatus = kPackDone;
 }
 
 EXPORT void xatlasPackCharts(int size, uint32_t padding, float density, uint32_t resolution,
