@@ -437,14 +437,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AKeptObjectDrawnOtherwiseThanTheMergedAwayOneTakesNothingIn([Values("layer", "shadows")] string change)
+        public void AKeptObjectDrawnOtherwiseThanTheMergedAwayOneTakesNothingIn([Values("layer", "shadows", "lod")] string change)
         {
             var (path, _, _) = Scene(false);
             var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
             PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
             var bolt = go.transform.Find("Bolt");
             if (change == "layer") bolt.gameObject.layer = 2;
-            else bolt.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            else if (change == "shadows") bolt.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            // Bolt alone in LOD0, Crate in LOD1: the merged renderer cannot keep both ranges.
+            else go.AddComponent<LODGroup>().SetLODs(new[]
+            {
+                new LOD(.5f, new Renderer[] { bolt.GetComponent<MeshRenderer>() }),
+                new LOD(.1f, new Renderer[] { go.transform.Find("Crate").GetComponent<MeshRenderer>() }),
+            });
             PrefabUtility.SaveAsPrefabAsset(go, folder + "/Drawn.prefab");
             UnityEngine.Object.DestroyImmediate(go);
 

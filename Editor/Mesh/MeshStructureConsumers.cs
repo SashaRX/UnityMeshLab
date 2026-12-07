@@ -413,9 +413,25 @@ namespace SashaRX.UnityMeshLab
             if (!kept.TryGetComponent<MeshRenderer>(out var to)) return true;
             // An absorbed object without a renderer showed nothing: its faces may join only a hidden one.
             if (!absorbed.TryGetComponent<MeshRenderer>(out var from)) return !Shown(to);
-            if (Shown(from) != Shown(to) || !RendererSettings.DrawAlike(from, to)) return false;
+            if (Shown(from) != Shown(to) || !RendererSettings.DrawAlike(from, to) || LodLevels(from) != LodLevels(to)) return false;
             var keptMaterials = to.sharedMaterials;
             return from.sharedMaterials.All(m => Array.IndexOf(keptMaterials, m) >= 0);
+        }
+
+        // The LOD levels that show the renderer, as a set of bits per LODGroup above it (one renderer
+        // cannot keep two sets of distances): "" when no group lists it.
+        static string LodLevels(Renderer renderer)
+        {
+            var levels = new List<string>();
+            foreach (var group in renderer.GetComponentsInParent<LODGroup>(true))
+            {
+                var lods = group.GetLODs();
+                long bits = 0;
+                for (int i = 0; i < lods.Length; i++)
+                    if (lods[i].renderers != null && Array.IndexOf(lods[i].renderers, renderer) >= 0) bits |= 1L << i;
+                if (bits != 0) levels.Add(group.GetInstanceID() + ":" + bits);
+            }
+            return string.Join(",", levels);
         }
 
         // Enabled, on an object switched on up to its root (a prefab asset's objects are in no scene,
