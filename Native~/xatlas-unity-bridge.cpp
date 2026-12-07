@@ -550,6 +550,22 @@ EXPORT int meshoptSimplifyConstrained(
         locks, output, outputCount, outputError);
 }
 
+// Drops degenerate triangles (two corners at one position) and repeats of an earlier
+// triangle in the same winding; a triangle and its reverse both stay (a two-sided wall).
+// Positions are float3. Returns the indices kept, written to output (indexCount long),
+// or -1 on bad input: a null pointer, a count not a multiple of 3, an index out of range.
+EXPORT int meshoptFilterFaces(
+    const float* positions, uint32_t vertexCount,
+    const uint32_t* indices, uint32_t indexCount,
+    uint32_t* output)
+{
+    if (!positions || !indices || !output || indexCount % 3 != 0) return -1;
+    for (uint32_t i = 0; i < indexCount; ++i)
+        if (indices[i] >= vertexCount) return -1;
+    return int(meshopt_filterIndexBuffer(output, indices, indexCount,
+        positions, vertexCount, sizeof(float) * 3, sizeof(float) * 3));
+}
+
 // meshopt_simplifyWithUpdate with the constrained call's checks: positions (float3, tightly
 // packed), attributes (attributeCount floats a vertex) and indices are updated in place.
 // The kept vertices move to where they fit the source best; a Locked vertex stays put.
