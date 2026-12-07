@@ -143,6 +143,8 @@ namespace SashaRX.UnityMeshLab
         public override void OnRefresh()
         {
             estimate.SetSources(null, Array.Empty<(Mesh, string)>());
+            estimateSourceKey = null;
+            refreshCount++;
             CancelJob();
             DestroyGeneratedMeshes();
             existingStale = true;
@@ -152,9 +154,7 @@ namespace SashaRX.UnityMeshLab
         void EstimateStep()
         {
             if (!IsActive || mode != CollisionMode.Simplified || JobBlockedBy != null || ctx?.LodGroup == null) return;
-            string key = ctx.LodGroup.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" +
-                         ctx.SourceLodIndex.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" +
-                         (ctx.MeshEntries?.Count ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string key = EstimateSourceKey();
             if (key != estimateSourceKey)
             {
                 estimateSourceKey = key;
@@ -164,6 +164,27 @@ namespace SashaRX.UnityMeshLab
         }
 
         string estimateSourceKey;
+
+        // What the source meshes are: the model, its source LOD, and each entry's mesh and whether it is included,
+        // so a refresh of the same model, an entry turned off in another tab or a mesh replaced reads them again.
+        string EstimateSourceKey()
+        {
+            unchecked
+            {
+                int hash = ctx.LodGroup.GetInstanceID() * 31 + ctx.SourceLodIndex;
+                if (ctx.MeshEntries != null)
+                    foreach (var entry in ctx.MeshEntries)
+                    {
+                        var mesh = entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh;
+                        hash = hash * 31 + (mesh != null ? mesh.GetInstanceID() : 0);
+                        hash = hash * 31 + (entry.include ? 1 : 0) + entry.lodIndex * 2;
+                    }
+                return hash.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + refreshCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+
+        // Each refresh (another model, an undo on this one) counts: the sources are read again.
+        int refreshCount;
 
         void MarkExistingStale()
         {
