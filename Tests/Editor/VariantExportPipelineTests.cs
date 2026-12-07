@@ -245,5 +245,21 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreSame(p.inner, PrefabUtility.GetCorrespondingObjectFromSource(placed), "Undo puts the source prefab back.");
             }
         }
+
+        [Test]
+        public void UseVariant_LeavesAnInstanceOfAnotherPrefab()
+        {
+            using (var p = new NestedPrefabs())
+            {
+                var variant = VariantExportPipeline.BuildPrefabVariant(p.inner, p.newMeshPath, p.folder + "/BusStop_Red.prefab");
+                // Offered as a bus stop, then changed to a street before the offer is used.
+                var other = (GameObject)PrefabUtility.InstantiatePrefab(p.outer);
+                owned.Add(other);
+
+                Assert.AreEqual(0, VariantExportPipeline.UseVariant(new[] { other }, variant));
+                Assert.AreSame(p.outer, PrefabUtility.GetCorrespondingObjectFromSource(other));
+                Assert.AreEqual(0, VariantExportPipeline.UseVariant(new[] { p.sceneOuter }, null));
+            }
+        }
     }
 }

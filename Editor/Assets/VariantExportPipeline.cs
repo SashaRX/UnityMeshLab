@@ -330,11 +330,15 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Makes each instance an instance of <paramref name="variantPrefab"/>, its overrides and name kept, in one
-        /// Undo step. Returns the number of instances swapped.
+        /// Undo step. Only an outermost instance of the variant's own source prefab is swapped: one changed to
+        /// another prefab since it was offered is left. Returns the number of instances swapped.
         /// </summary>
         internal static int UseVariant(IEnumerable<GameObject> instances, GameObject variantPrefab)
         {
             if (variantPrefab == null || instances == null) return 0;
+            var source = PrefabUtility.GetCorrespondingObjectFromSource(variantPrefab);
+            string sourcePath = source != null ? AssetDatabase.GetAssetPath(source) : null;
+            if (string.IsNullOrEmpty(sourcePath)) return 0;
             var settings = new PrefabReplacingSettings
             {
                 logInfo = false,
@@ -348,6 +352,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var root in instances)
             {
                 if (root == null || !PrefabUtility.IsOutermostPrefabInstanceRoot(root)) continue;
+                if (PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(root) != sourcePath) continue;
                 PrefabUtility.ReplacePrefabAssetOfPrefabInstance(root, variantPrefab, settings, InteractionMode.UserAction);
                 swapped++;
             }
