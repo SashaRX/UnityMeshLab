@@ -17,7 +17,7 @@ namespace SashaRX.UnityMeshLab
         internal readonly Color[] colors;
         /// <summary>
         /// Per vertex, a key of the data the generator does not read but a level copies (UV0's
-        /// z and w, UV channels 3 to 8): vertices at one point with different keys stay apart,
+        /// z and w, UV channels 3 to 8, the tangent's handedness): vertices at one point with different keys stay apart,
         /// like a texture seam. Null when the mesh has no such data.
         /// </summary>
         internal readonly long[] extra;
