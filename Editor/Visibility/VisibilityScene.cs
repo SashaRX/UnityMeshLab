@@ -704,7 +704,6 @@ namespace SashaRX.UnityMeshLab
         {
             vertices = null;
             indices = null;
-            captureLevel ??= ProbeNavMeshCapture.CaptureLevel;
             var triangles = new List<ProbeTriangle>();
             // Unity's baked NavMesh of every open scene, read once: an additive scene's own capture leaves it out.
             var baked = new List<ProbeTriangle>();
@@ -739,7 +738,10 @@ namespace SashaRX.UnityMeshLab
             {
                 var each = SceneManager.GetSceneAt(s);
                 if (!each.isLoaded) continue;
-                var local = captureLevel(each, out var source);
+                // The level's unwalkable part, read only from its own NavMesh (a capture passed in has none).
+                var unwalkable = new List<ProbeTriangle>();
+                string source;
+                var local = captureLevel != null ? captureLevel(each, out source) : ProbeNavMeshCapture.CaptureLevel(each, out source, unwalkable);
                 bool built = false;
                 // A scene whose region the baked NavMesh already covers keeps its authored bounds: no NavMesh is built from its
                 // colliders past where its own bake lets the player walk.
@@ -749,6 +751,8 @@ namespace SashaRX.UnityMeshLab
                     local = ProbeNavMeshCapture.KeepGround(
                         ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls),
                         walk.GroundShare, out _, walk.MaxRaisedFloor);
+                    // A graph whose nodes are all unwalkable gives no places, and the built walking stays off them too.
+                    if (unwalkable.Count > 0) local = OffUnwalkable(local, unwalkable);
                     source = "a NavMesh built for the player from the colliders";
                     built = true;
                 }
@@ -767,7 +771,7 @@ namespace SashaRX.UnityMeshLab
                 var reach = new List<ProbeTriangle>(local);
                 reach.AddRange(baked);
                 Physics.SyncTransforms();
-                var added = Joined(walked, reach, RoomReach, (from, to) => Obstructed(from, to, Blocks));
+                var added = Joined(walked, reach, RoomReach, (from, to) => Obstructed(from, to, Blocks), unwalkable);
                 if (added.Count == 0) continue;
                 triangles.AddRange(added);
                 float area = 0f;
@@ -834,50 +838,20 @@ namespace SashaRX.UnityMeshLab
         // nothing that blocks between the two: a sealed room a thin wall away is not reached), less their triangles the level's
         // walking already covers whole: the rooms behind its doors. A piece it never touches (a roof, a closed courtyard) is
         // left out, as the level's own NavMesh left it out.
+        // The level's unwalkable part (its author's: an A* graph's nodes that are not Walkable) is never walked into: a built
+        // triangle near it is dropped before the pieces are found, so no room is reached across it either.
         internal static List<ProbeTriangle> Joined(List<ProbeTriangle> built, List<ProbeTriangle> level, float reach,
-            Func<Vector3, Vector3, bool> blocked = null)
+            Func<Vector3, Vector3, bool> blocked = null, List<ProbeTriangle> unwalkable = null)
         {
             var result = new List<ProbeTriangle>();
             if (built.Count == 0 || level.Count == 0)
                 return result;
-            var cells = new Dictionary<Vector2Int, List<int>>();
-            // Triangles wider than 64 cells a side are not put in cells: every point is tested against them.
-            var large = new List<int>();
-            float size = Mathf.Max(2f, reach * 2f);
-            for (int i = 0; i < level.Count; i++)
-            {
-                var box = level[i].Bounds;
-                // Grown by the reach: a point in a cell next to the triangle's still finds it.
-                var lo = Cell(box.min - new Vector3(reach, 0f, reach), size);
-                var hi = Cell(box.max + new Vector3(reach, 0f, reach), size);
-                if (hi.x - lo.x >= 64 || hi.y - lo.y >= 64)
-                {
-                    large.Add(i);
-                    continue;
-                }
-                for (int x = lo.x; x <= hi.x; x++)
-                    for (int z = lo.y; z <= hi.y; z++)
-                    {
-                        var key = new Vector2Int(x, z);
-                        if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<int>();
-                        list.Add(i);
-                    }
-            }
+            if (unwalkable != null && unwalkable.Count > 0)
+                built = OffUnwalkable(built, unwalkable);
+            var near = new TriangleCells(level, reach);
             // A point on the same floor (closer than a wall is thick) needs no wall test.
             const float overlap = .05f;
-            bool Within(Vector3 p, List<int> list)
-            {
-                foreach (int i in list)
-                {
-                    var t = level[i];
-                    var q = TriangleBvh.ClosestPointOnTriangle(p, t.a, t.b, t.c, out _);
-                    float d = (q - p).sqrMagnitude;
-                    if (d > reach * reach) continue;
-                    if (blocked == null || d <= overlap * overlap || !blocked(p, q)) return true;
-                }
-                return false;
-            }
-            bool Near(Vector3 p) => cells.TryGetValue(Cell(p, size), out var list) && Within(p, list) || Within(p, large);
+            bool Near(Vector3 p) => near.Any(p, (q, d) => blocked == null || d <= overlap * overlap || !blocked(p, q));
 
             var pieces = Pieces(built);
             var labels = pieces.Labels(out int count);
@@ -891,21 +865,101 @@ namespace SashaRX.UnityMeshLab
                 var t = built[i];
                 float edge = Mathf.Max((t.b - t.a).magnitude, Mathf.Max((t.c - t.b).magnitude, (t.a - t.c).magnitude));
                 // No cap below a reach a step: the builder's tiles keep a triangle's edges to tens of metres.
-                int n = Mathf.Clamp(Mathf.CeilToInt(edge / reach), 1, 512);
                 bool all = true, any = false;
-                for (int u = 0; u <= n; u++)
-                    for (int v = 0; v <= n - u; v++)
-                    {
-                        var p = t.a + (t.b - t.a) * (u / (float)n) + (t.c - t.a) * (v / (float)n);
-                        if (Near(p)) any = true;
-                        else all = false;
-                    }
+                foreach (var p in Samples(t, reach))
+                {
+                    if (Near(p)) any = true;
+                    else all = false;
+                }
                 known[i] = all;
                 if (any) touches[labels[i]] = true;
             }
             for (int i = 0; i < built.Count; i++)
                 if (touches[labels[i]] && !known[i]) result.Add(built[i]);
             return result;
+        }
+
+        // How near the level's unwalkable part a built point must lie for its triangle to be dropped, metres: more than the
+        // distance from any point of a triangle to its nearest sample a metre apart, so a strip of any width is found.
+        internal const float UnwalkableReach = .75f;
+
+        // The built triangles none of whose points comes near the level's unwalkable part.
+        internal static List<ProbeTriangle> OffUnwalkable(List<ProbeTriangle> built, List<ProbeTriangle> unwalkable)
+        {
+            var near = new TriangleCells(unwalkable, UnwalkableReach);
+            var kept = new List<ProbeTriangle>(built.Count);
+            foreach (var t in built)
+            {
+                bool off = true;
+                foreach (var p in Samples(t, 1f))
+                    if (near.Any(p, null)) { off = false; break; }
+                if (off) kept.Add(t);
+            }
+            return kept;
+        }
+
+        // Points over a triangle's whole face at most a step apart, its corners included.
+        static IEnumerable<Vector3> Samples(ProbeTriangle t, float step)
+        {
+            float edge = Mathf.Max((t.b - t.a).magnitude, Mathf.Max((t.c - t.b).magnitude, (t.a - t.c).magnitude));
+            // No cap below a step apart: the builder's tiles keep a triangle's edges to tens of metres.
+            int n = Mathf.Clamp(Mathf.CeilToInt(edge / step), 1, 512);
+            for (int u = 0; u <= n; u++)
+                for (int v = 0; v <= n - u; v++)
+                    yield return t.a + (t.b - t.a) * (u / (float)n) + (t.c - t.a) * (v / (float)n);
+        }
+
+        // Triangles found by the points within reach of them, through cells on the ground.
+        sealed class TriangleCells
+        {
+            readonly List<ProbeTriangle> triangles;
+            readonly float reach, size;
+            readonly Dictionary<Vector2Int, List<int>> cells = new Dictionary<Vector2Int, List<int>>();
+            // Triangles wider than 64 cells a side are not put in cells: every point is tested against them.
+            readonly List<int> large = new List<int>();
+
+            public TriangleCells(List<ProbeTriangle> triangles, float reach)
+            {
+                this.triangles = triangles;
+                this.reach = reach;
+                size = Mathf.Max(2f, reach * 2f);
+                for (int i = 0; i < triangles.Count; i++)
+                {
+                    var box = triangles[i].Bounds;
+                    // Grown by the reach: a point in a cell next to the triangle's still finds it.
+                    var lo = Cell(box.min - new Vector3(reach, 0f, reach), size);
+                    var hi = Cell(box.max + new Vector3(reach, 0f, reach), size);
+                    if (hi.x - lo.x >= 64 || hi.y - lo.y >= 64)
+                    {
+                        large.Add(i);
+                        continue;
+                    }
+                    for (int x = lo.x; x <= hi.x; x++)
+                        for (int z = lo.y; z <= hi.y; z++)
+                        {
+                            var key = new Vector2Int(x, z);
+                            if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<int>();
+                            list.Add(i);
+                        }
+                }
+            }
+
+            // Whether a triangle lies within reach of p whose nearest point q (at squared distance d) accept takes; null
+            // takes any.
+            public bool Any(Vector3 p, Func<Vector3, float, bool> accept) =>
+                cells.TryGetValue(Cell(p, size), out var list) && Within(p, list, accept) || Within(p, large, accept);
+
+            bool Within(Vector3 p, List<int> list, Func<Vector3, float, bool> accept)
+            {
+                foreach (int i in list)
+                {
+                    var t = triangles[i];
+                    var q = TriangleBvh.ClosestPointOnTriangle(p, t.a, t.b, t.c, out _);
+                    float d = (q - p).sqrMagnitude;
+                    if (d <= reach * reach && (accept == null || accept(q, d))) return true;
+                }
+                return false;
+            }
         }
 
         static Vector2Int Cell(Vector3 p, float size) => new Vector2Int(Mathf.FloorToInt(p.x / size), Mathf.FloorToInt(p.z / size));
