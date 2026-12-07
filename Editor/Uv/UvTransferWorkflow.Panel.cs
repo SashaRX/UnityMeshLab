@@ -46,7 +46,12 @@ namespace SashaRX.UnityMeshLab
 
         public void OnDrawSidebar()
         {
-            tab = (Tab)UiActions.Segments((int)tab, Pages);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.FlexibleSpace();
+                tab = (Tab)UiActions.Segments((int)tab, Pages);
+                GUILayout.FlexibleSpace();
+            }
             UiSection.Gap();
             if (tab == Tab.Transfer) DrawTransfer();
             else DrawSetup();
