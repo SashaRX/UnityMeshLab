@@ -190,6 +190,50 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AVariantKeepsTheSlotOfANodeThatSharesTheMergedAwayMesh()
+        {
+            // Other shows Bolt's mesh: the mesh stays in the file for it, and so does its slot.
+            var (path, ctx, instance) = Scene(false, otherSharesBolt: true);
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            go.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.1f, go.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            string variant = folder + "/Variant.prefab";
+            PrefabUtility.SaveAsPrefabAsset(go, variant);
+            UnityEngine.Object.DestroyImmediate(go);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            var root = PrefabUtility.LoadPrefabContents(variant);
+            try
+            {
+                var slots = root.GetComponent<LODGroup>().GetLODs()[0].renderers;
+                CollectionAssert.AreEquivalent(new[] { "Crate", "Other" }, slots.Where(r => r != null).Select(r => r.name));
+            }
+            finally { PrefabUtility.UnloadPrefabContents(root); }
+        }
+
+        [Test]
+        public void AnObjectAwayFromWhereTheKeptNodePutsItRefusesTheSave()
+        {
+            var (path, _, _) = Scene(false);
+            foreach (var (name, offset) in new[] { ("InPlace", Vector3.zero), ("Moved", new Vector3(5, 0, 0)) })
+            {
+                var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+                PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+                go.transform.Find("Crate").localPosition += offset;
+                PrefabUtility.SaveAsPrefabAsset(go, folder + "/" + name + ".prefab");
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+
+            var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[] { (Node("Bolt"), Node("Crate")) });
+
+            Assert.That(consumers.Refusals, Has.Some.Contains("'Bolt' in '" + folder + "/Moved.prefab'"), "its faces would move with the kept object");
+            Assert.That(consumers.Refusals, Has.None.Contains("InPlace.prefab"), "the kept object stands where the model puts it");
+        }
+
+        [Test]
         public void AnObjectShowingAMergedAwayNodeWithoutTheKeptOneRefusesTheSave()
         {
             var (path, _, _) = Scene(false);
@@ -200,10 +244,12 @@ namespace SashaRX.UnityMeshLab.Tests
             UnityEngine.Object.DestroyImmediate(go);
 
             // A second merge keeps Other, which the prefab shows: Bolt's own kept node is still missing.
-            var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[] { ("Bolt", "Crate"), ("Gone", "Other") });
+            var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[] { (Node("Bolt"), Node("Crate")), (Node("Gone"), Node("Other")) });
 
             Assert.That(consumers.Refusals, Has.Some.Contains("'Bolt' in '" + folder + "/BoltOnly.prefab'"));
         }
+
+        static MeshMergeRecords.Part Node(string name) => new MeshMergeRecords.Part { meshName = name, nodeName = name };
 
         static void KeepCrateFirst(MeshSplitMerge.Report report)
             => report.merge[0].entries.Sort((a, b) => IsCrate(a) ? -1 : IsCrate(b) ? 1 : 0);

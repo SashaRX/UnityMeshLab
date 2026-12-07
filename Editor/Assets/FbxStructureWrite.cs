@@ -83,6 +83,8 @@ namespace SashaRX.UnityMeshLab
         {
             public MeshMergeRecords.Part source;
             public bool underSource;
+            /// <summary>The split's id (<see cref="MeshSplitRecords.Record.splitId"/>): the save takes every part of it, or none.</summary>
+            public string splitId;
             public readonly List<SplitPart> parts = new List<SplitPart>();
         }
 
@@ -201,6 +203,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 else plan.refusals.Add($"'{name}' cannot be paired with the LOD{sourceLodIndex} mesh of '{System.IO.Path.GetFileName(fbxPath)}' it was generated from");
             }
+            foreach (var split in plan.splits) RequireEveryPart(plan, split);
             plan.collisions.AddRange(SidecarStore.CollisionMeshes(fbxPath));
             foreach (var source in SidecarStore.CollisionSources(fbxPath))
                 plan.collisionSources[source.Key] = source.Value;
@@ -208,6 +211,16 @@ namespace SashaRX.UnityMeshLab
             // including their surface channels. Only an explicit collision replacement
             // or rebuild strips those channels; their presence must not block a UV save.
             return plan;
+        }
+
+        // The split node's mesh leaves the file with the save: a part left out of it (not loaded, not
+        // exported, its object deleted) would take its submesh's faces with it.
+        static void RequireEveryPart(FbxStructurePlan plan, FbxStructurePlan.Split split)
+        {
+            var missing = MeshSplitRecords.PartsOf(split.splitId).Where(r => !split.parts.Exists(p => p.name == r.name)).Select(r => $"'{r.name}'").Distinct().ToList();
+            if (missing.Count > 0)
+                plan.refusals.Add($"'{split.source.nodeName}' was split, but its part(s) {string.Join(", ", missing)} are not in this save " +
+                    "(left out, or their objects deleted); save every part of a split together, or Undo the split");
         }
 
         static void CaptureGeneratedLodMaterials(FbxStructurePlan.NewLod lod, MeshEntry entry, MeshEntry source, string fbxPath)
@@ -448,7 +461,7 @@ namespace SashaRX.UnityMeshLab
             var split = plan.splits.Find(s => SamePart(s.source, record.source));
             if (split == null)
             {
-                split = new FbxStructurePlan.Split { source = record.source, underSource = record.underSource };
+                split = new FbxStructurePlan.Split { source = record.source, underSource = record.underSource, splitId = record.splitId };
                 plan.splits.Add(split);
             }
             if (split.parts.Exists(p => p.name == record.name))

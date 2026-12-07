@@ -40,6 +40,8 @@ namespace SashaRX.UnityMeshLab
             /// untouched mesh; empty when the source was an edit.
             /// </summary>
             public string made;
+            /// <summary>The split this part is one of: every part of it carries the same id.</summary>
+            public string splitId;
 
             internal bool Refused => !string.IsNullOrEmpty(refusal);
 
@@ -65,6 +67,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>The FBX a split took <paramref name="part"/> from; null when no split made it.</summary>
+        /// <summary>The parts of the split <paramref name="splitId"/> whose meshes live (an Undo of the split takes them away).</summary>
+        internal static List<Record> PartsOf(string splitId)
+            => string.IsNullOrEmpty(splitId) ? new List<Record>() : instance.records.FindAll(r => r.splitId == splitId && r.part != null);
+
         internal static string FileOf(Mesh part)
         {
             if (part == null || EditorUtility.IsPersistent(part)) return null;
@@ -85,12 +91,13 @@ namespace SashaRX.UnityMeshLab
             string refusal = Refusal(entry, fbxPath, source);
             source ??= new MeshMergeRecords.Part { meshName = entry.fbxMesh.name, nodeName = entry.renderer.name };
             bool untouched = MeshMergeRecords.FileInputUntouched(entry);
+            string splitId = Guid.NewGuid().ToString("N");
             foreach (var (mesh, submesh, material) in parts)
                 records.Add(new Record
                 {
                     part = mesh, fbxPath = fbxPath, source = source, submesh = submesh, name = mesh.name,
                     material = material, underSource = underSource, refusal = refusal,
-                    made = untouched ? MeshMergeRecords.Content(mesh) : "",
+                    made = untouched ? MeshMergeRecords.Content(mesh) : "", splitId = splitId,
                 });
             return records;
         }

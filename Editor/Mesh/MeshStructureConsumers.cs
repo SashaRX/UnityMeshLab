@@ -7,9 +7,11 @@
 // split node's, a merged-away node's), and every LODGroup holding such a renderer or one of a
 // merge's kept mesh, with its slots as object paths. A component that shows the mesh because its
 // prefab does (an instance of the model, of a prefab made from it) follows that prefab, which the
-// import or this scan's own prefab pass updates. Refused: an object showing a merged-away node's
-// mesh where nothing in its scene or prefab shows the node that took its faces in (they would be
-// gone there), and a MeshCollider on a merged-away node's mesh (its collision would be lost).
+// import or this scan's own prefab pass updates. A mesh another node keeps in the file is the
+// split or merged-away one only on objects of the leaving node's name. Refused: an object showing
+// a merged-away node's mesh where nothing in its scene or prefab shows the node that took its
+// faces in, standing to it as the two nodes stand in the model (the faces would be gone there, or
+// moved), and a MeshCollider on a merged-away node's mesh (its collision would be lost).
 //
 // Apply, after the write and its import, prefab assets first (a base before the prefabs built on
 // it) so the scenes' instances see them updated: an object that showed a split node's mesh becomes
@@ -37,6 +39,8 @@ namespace SashaRX.UnityMeshLab
         internal sealed class Split
         {
             public string sourceMesh;
+            /// <summary>The node taken apart: another node showing its mesh keeps the mesh in the file.</summary>
+            public string sourceNode;
             public readonly List<(string name, int submesh)> parts = new List<(string, int)>();
         }
 
@@ -89,34 +93,55 @@ namespace SashaRX.UnityMeshLab
         readonly List<Split> splits;
         readonly Dictionary<string, Role> roles = new Dictionary<string, Role>(StringComparer.Ordinal);
         readonly Dictionary<string, int> splitOf = new Dictionary<string, int>(StringComparer.Ordinal);
-        // A merged-away mesh → the kept mesh that takes its faces in.
+        // A merged-away mesh → the kept mesh that takes its faces in, and where the kept node puts
+        // the merged-away node in the model (its matrix in the kept node's space; null when the
+        // model does not tell).
         readonly Dictionary<string, string> keptOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        readonly Dictionary<string, Matrix4x4?> placeOf = new Dictionary<string, Matrix4x4?>(StringComparer.Ordinal);
+        // A mesh that stays in the file (another node shows it too) → the nodes that leave it: only
+        // an object of one of those names is the split or merged-away one.
+        readonly Dictionary<string, HashSet<string>> onlyNodes = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         readonly List<Root> roots = new List<Root>();
         readonly List<string> refusals = new List<string>();
 
         /// <summary>Why the save must not happen; empty when it may.</summary>
         internal IReadOnlyList<string> Refusals => refusals;
 
-        MeshStructureConsumers(string fbxPath, List<Split> splits, IEnumerable<(string absorbed, string kept)> merges)
+        MeshStructureConsumers(string fbxPath, List<Split> splits, IEnumerable<(MeshMergeRecords.Part absorbed, MeshMergeRecords.Part kept)> merges)
         {
             this.fbxPath = fbxPath;
             this.splits = splits;
             var pairs = merges.ToList();
-            foreach (var (_, kept) in pairs) roles[kept] = Role.Kept;
-            foreach (var (absorbed, kept) in pairs) { roles[absorbed] = Role.Absorbed; keptOf[absorbed] = kept; }
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
+            var nodes = model != null ? model.GetComponentsInChildren<MeshFilter>(true).Where(f => f.sharedMesh != null).ToList() : new List<MeshFilter>();
+            // A mesh another node still shows stays in the file: its consumers keep it.
+            bool Stays(string mesh, IEnumerable<string> leaving) => nodes.Exists(f => f.sharedMesh.name == mesh && !leaving.Contains(f.name));
+            Transform NodeOf(MeshMergeRecords.Part part) => nodes.Find(f => f.name == part.nodeName && f.sharedMesh.name == part.meshName)?.transform;
+            foreach (var (_, kept) in pairs) roles[kept.meshName] = Role.Kept;
+            foreach (var (absorbed, kept) in pairs)
+            {
+                var leaving = pairs.Where(p => p.absorbed.meshName == absorbed.meshName).Select(p => p.absorbed.nodeName).ToList();
+                if (Stays(absorbed.meshName, leaving)) onlyNodes[absorbed.meshName] = new HashSet<string>(leaving, StringComparer.Ordinal);
+                roles[absorbed.meshName] = Role.Absorbed;
+                keptOf[absorbed.meshName] = kept.meshName;
+                var (from, to) = (NodeOf(absorbed), NodeOf(kept));
+                placeOf[absorbed.meshName] = from != null && to != null ? to.worldToLocalMatrix * from.localToWorldMatrix : (Matrix4x4?)null;
+            }
             for (int i = 0; i < splits.Count; i++)
             {
+                foreach (var (name, _) in splits[i].parts) roles[name] = Role.Kept;
+                if (Stays(splits[i].sourceMesh, new[] { splits[i].sourceNode }))
+                    onlyNodes[splits[i].sourceMesh] = new HashSet<string>(StringComparer.Ordinal) { splits[i].sourceNode };
                 roles[splits[i].sourceMesh] = Role.SplitSource;
                 splitOf[splits[i].sourceMesh] = i;
-                foreach (var (name, _) in splits[i].parts) roles[name] = Role.Kept;
             }
         }
 
         /// <summary>
         /// The consumers of the meshes the save takes out of <paramref name="fbxPath"/>, before it
-        /// writes: <paramref name="merges"/> pairs each merged-away mesh with the kept mesh that takes it in.
+        /// writes: <paramref name="merges"/> pairs each merged-away node with the kept node that takes it in.
         /// </summary>
-        internal static MeshStructureConsumers Scan(string fbxPath, List<Split> splits, IEnumerable<(string absorbed, string kept)> merges)
+        internal static MeshStructureConsumers Scan(string fbxPath, List<Split> splits, IEnumerable<(MeshMergeRecords.Part absorbed, MeshMergeRecords.Part kept)> merges)
         {
             var consumers = new MeshStructureConsumers(fbxPath, splits, merges);
             if (!consumers.roles.Values.Any(r => r == Role.SplitSource || r == Role.Absorbed)) return consumers;
@@ -130,22 +155,29 @@ namespace SashaRX.UnityMeshLab
 
         Role RoleOf(Mesh mesh) => IsFileMesh(mesh) && roles.TryGetValue(mesh.name, out var role) ? role : Role.None;
 
+        // The role of a component's mesh, for that component: of a mesh another node keeps in the
+        // file, only an object of a leaving node's name has it.
+        Role RoleOf(Component component, Mesh mesh)
+        {
+            var role = RoleOf(mesh);
+            return role != Role.None && onlyNodes.TryGetValue(mesh.name, out var names) && !names.Contains(component.name) ? Role.None : role;
+        }
+
         Role RoleOf(Renderer renderer)
-            => renderer is MeshRenderer && renderer.TryGetComponent<MeshFilter>(out var filter) ? RoleOf(filter.sharedMesh) : Role.None;
+            => renderer is MeshRenderer && renderer.TryGetComponent<MeshFilter>(out var filter) ? RoleOf(filter, filter.sharedMesh) : Role.None;
 
         void ScanRoot(GameObject gameObject, string prefab)
         {
             var root = new Root { scene = prefab == null ? gameObject : null, prefab = prefab };
             var transform = gameObject.transform;
             string Where(Component c) => prefab == null ? $"'{c.name}'" : $"'{c.name}' in '{prefab}'";
-            var shownKept = new HashSet<string>(gameObject.GetComponentsInChildren<MeshFilter>(true)
-                .Where(f => RoleOf(f.sharedMesh) == Role.Kept).Select(f => f.sharedMesh.name), StringComparer.Ordinal);
+            var shownKept = gameObject.GetComponentsInChildren<MeshFilter>(true).Where(f => RoleOf(f.sharedMesh) == Role.Kept).ToList();
             foreach (var filter in gameObject.GetComponentsInChildren<MeshFilter>(true))
             {
-                var role = RoleOf(filter.sharedMesh);
+                var role = RoleOf(filter, filter.sharedMesh);
                 if ((role != Role.SplitSource && role != Role.Absorbed) || Inherited(filter, filter.sharedMesh)) continue;
-                if (role == Role.Absorbed && !shownKept.Contains(keptOf[filter.sharedMesh.name]))
-                    refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows '{keptOf[filter.sharedMesh.name]}', the node that takes its faces in");
+                if (role == Role.Absorbed && !TakenIn(filter, shownKept))
+                    refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows '{keptOf[filter.sharedMesh.name]}', the node that takes its faces in, where the model has it");
                 root.uses.Add(new Use { path = PathOf(transform, filter), role = role, split = SplitOf(filter.sharedMesh, role) });
             }
             foreach (var collider in gameObject.GetComponentsInChildren<MeshCollider>(true))
@@ -157,7 +189,7 @@ namespace SashaRX.UnityMeshLab
 
         void ScanCollider(Root root, Transform transform, MeshCollider collider, Func<Component, string> where)
         {
-            var role = RoleOf(collider.sharedMesh);
+            var role = RoleOf(collider, collider.sharedMesh);
             if ((role != Role.SplitSource && role != Role.Absorbed) || Inherited(collider, collider.sharedMesh)) return;
             if (role == Role.Absorbed)
             {
@@ -179,6 +211,25 @@ namespace SashaRX.UnityMeshLab
                 .ToList()).ToList();
             if (levels.Exists(level => level.Exists(slot => slot.Item2 != Role.None)))
                 root.lods.Add(new LodSlots { path = PathOf(transform, group), levels = levels });
+        }
+
+        // An object of the kept mesh shows the merged-away object's faces where they are: it stands
+        // to it as the kept node stands to the merged-away node in the model.
+        bool TakenIn(MeshFilter absorbed, List<MeshFilter> shownKept)
+        {
+            string mesh = absorbed.sharedMesh.name;
+            var place = placeOf.TryGetValue(mesh, out var p) ? p : null;
+            return shownKept.Exists(kept => kept.sharedMesh.name == keptOf[mesh]
+                && (place == null || Close(kept.transform.worldToLocalMatrix * absorbed.transform.localToWorldMatrix, place.Value)));
+        }
+
+        static bool Close(Matrix4x4 a, Matrix4x4 b)
+        {
+            float scale = 1f;
+            for (int i = 0; i < 16; i++) scale = Mathf.Max(scale, Mathf.Abs(b[i]));
+            for (int i = 0; i < 16; i++)
+                if (Mathf.Abs(a[i] - b[i]) > 1e-4f * scale) return false;
+            return true;
         }
 
         static string PathOf(Transform root, Component component) => CollisionHierarchyAnalyzer.RelativePath(root, component.transform);

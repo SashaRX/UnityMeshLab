@@ -356,6 +356,23 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ASaveWithoutEveryPartOfASplitIsRefused()
+        {
+            var (path, instance) = Model();
+            var group = instance.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.1f, instance.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(group);
+            SplitCrate(ctx);
+            var left = ctx.MeshEntries.Where(e => e.renderer != null && e.renderer.name != "Crate_Metal")
+                .Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
+
+            using var plan = FbxStructureWrite.Plan(path, left, 0);
+
+            Assert.That(plan.refusals, Has.Some.Contains("'Crate_Metal'"), "the save would take the left-out submesh's faces out of the file");
+        }
+
+        [Test]
         public void TwoPartsOfOneNameAreRefused()
         {
             var plan = new FbxStructurePlan();
