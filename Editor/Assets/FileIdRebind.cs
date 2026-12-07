@@ -37,7 +37,10 @@ namespace SashaRX.UnityMeshLab
         /// gives those objects in a prefab or scene, following prefabs built on such a prefab. Answers
         /// the project paths of the files written; each is written whole or not at all.
         /// </summary>
-        internal static List<string> Apply(string guid, IReadOnlyDictionary<long, long> moved)
+        internal static List<string> Apply(string guid, IReadOnlyDictionary<long, long> moved) => Apply(guid, moved, null);
+
+        /// <summary>As above; a file that could not be written goes to <paramref name="failed"/> with the reason, and the others are still written.</summary>
+        internal static List<string> Apply(string guid, IReadOnlyDictionary<long, long> moved, List<string> failed)
         {
             var written = new List<string>();
             if (string.IsNullOrEmpty(guid) || moved == null || moved.Count == 0) return written;
@@ -56,8 +59,12 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (string file in changed.OrderBy(f => f, StringComparer.Ordinal))
             {
-                WholeFile.WriteAllText(file, texts[file]);
-                written.Add(file);
+                // One file that cannot be written (locked, read-only) leaves it as it was; the rest still follow.
+                try { WholeFile.WriteAllText(file, texts[file]); written.Add(file); }
+                catch (Exception ex) when (failed != null && (ex is IOException || ex is UnauthorizedAccessException))
+                {
+                    failed.Add($"'{file}' could not be rebound ({ex.Message}); its uses of the renamed objects are lost until it is");
+                }
             }
             return written;
         }

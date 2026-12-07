@@ -102,7 +102,7 @@ namespace SashaRX.UnityMeshLab
             importer.SaveAndReimport();
 
             var moved = MovedIds(modelPath, plan, oldIds, oldMeshes, outcome.warnings);
-            outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved));
+            outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings));
             foreach (string file in outcome.rebound) AssetDatabase.ImportAsset(file, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
             ReloadScenes(outcome.rebound);
             UvtLog.Info($"[FBX Rename] '{modelPath}': {string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"))}; " +
