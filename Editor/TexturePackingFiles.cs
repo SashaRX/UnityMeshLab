@@ -46,6 +46,8 @@ namespace SashaRX.UnityMeshLab
             private byte[] stagedHash;
             private long stagedLength;
             private FileIdentity stagedIdentity;
+            private FileIdentity installedIdentity;
+            private bool installedIdentityKnown;
             private DateTime installedModified;
             private DateTime installedCreated;
             private FileStream rollbackSource;
@@ -82,8 +84,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     using (var currentInput = new FileStream(Destination, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
                     {
-                        var identity = GetIdentity(currentInput);
-                        if (identity.volume != verifiedIdentity.volume || identity.low != verifiedIdentity.low || identity.high != verifiedIdentity.high)
+                        if (!SameIdentity(GetIdentity(currentInput), verifiedIdentity))
                             throw new IOException("Output replaced during export; save again to confirm overwrite: " + Destination);
                     }
                 }
@@ -170,7 +171,9 @@ namespace SashaRX.UnityMeshLab
                 {
                     using (var stream = new FileStream(Destination, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
                     {
-                        if (!SameIdentity(stagedIdentity, GetIdentity(stream)))
+                        installedIdentity = GetIdentity(stream);
+                        installedIdentityKnown = true;
+                        if (!SameAcrossRename(stagedIdentity, installedIdentity))
                             throw new IOException("Installed output replaced: " + Destination);
                     }
                 }
@@ -179,6 +182,17 @@ namespace SashaRX.UnityMeshLab
             internal void VerifyInstalled()
             {
                 if (!committed) return;
+                // A FAT index held only to its volume across the install's rename says little: the installed
+                // file's bytes stand for it.
+                if (Path.DirectorySeparatorChar == '\\' && !installedIdentity.renameStable)
+                {
+                    using (var installed = new FileStream(Destination, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                    {
+                        if (!SameIdentity(GetIdentity(installed), installedIdentity) || installed.Length != stagedLength ||
+                            !HashesEqual(stagedHash, ContentHash(installed, CancellationToken.None)))
+                            throw new IOException("Installed output changed during installation; batch will be restored: " + Destination);
+                    }
+                }
                 if (existed && !BackupMatchesVerifiedSource())
                     throw new IOException("Output changed during installation; batch will be restored: " + Destination);
             }
@@ -190,7 +204,7 @@ namespace SashaRX.UnityMeshLab
                     if (Path.DirectorySeparatorChar == '\\')
                     {
                         var identity = GetIdentity(original);
-                        if (!SameIdentity(identity, verifiedIdentity))
+                        if (!SameAcrossRename(identity, verifiedIdentity))
                             return false;
                     }
                     return original.Length == length && HashesEqual(contentHash, ContentHash(original, CancellationToken.None));
@@ -236,7 +250,9 @@ namespace SashaRX.UnityMeshLab
                     if (Path.DirectorySeparatorChar == '\\')
                     {
                         rollbackIdentity = GetIdentity(source);
-                        if (!SameIdentity(rollbackIdentity, stagedIdentity))
+                        // Taken right after the install's rename where it got that far: no rename since, a strict match.
+                        if (installedIdentityKnown ? !SameIdentity(rollbackIdentity, installedIdentity)
+                                                   : !SameAcrossRename(rollbackIdentity, stagedIdentity))
                             throw new IOException("Installed output was replaced; rollback will preserve it: " + Destination);
                     }
                     rollbackSource = source;
@@ -272,6 +288,13 @@ namespace SashaRX.UnityMeshLab
 
             private static bool SameIdentity(FileIdentity left, FileIdentity right)
                 => left.volume == right.volume && left.low == right.low && left.high == right.high;
+
+            // A FAT or exFAT file index can change when the file is renamed: across the save's own renames (the
+            // original to its backup name, the staged file to the output's) such an index is held only to its
+            // volume, and the length, times and content hash still guard the file. Checks with no rename between
+            // them take SameIdentity.
+            private static bool SameAcrossRename(FileIdentity left, FileIdentity right)
+                => left.renameStable && right.renameStable ? SameIdentity(left, right) : left.volume == right.volume;
 
             public void DiscardBackup() => Discard(backup);
         }
@@ -361,8 +384,17 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        [StructLayout(LayoutKind.Sequential)]
         internal struct FileIdentity
+        {
+            public ulong volume;
+            public ulong low;
+            public ulong high;
+            // False for the fallback's file index, which FAT and exFAT may change on a rename.
+            public bool renameStable;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct FileIdInformation
         {
             public ulong volume;
             public ulong low;
@@ -374,7 +406,8 @@ namespace SashaRX.UnityMeshLab
         // stand for it, which every Windows file system gives.
         internal static FileIdentity GetIdentity(FileStream input)
         {
-            if (GetFileInformationByHandleEx(input.SafeFileHandle, FileIdInfo, out var identity, 24)) return identity;
+            if (GetFileInformationByHandleEx(input.SafeFileHandle, FileIdInfo, out var id, 24))
+                return new FileIdentity { volume = id.volume, low = id.low, high = id.high, renameStable = true };
             int error = Marshal.GetLastWin32Error();
             if (error != ErrorInvalidParameter && error != ErrorNotSupported) throw new Win32Exception(error);
             if (!GetFileInformationByHandle(input.SafeFileHandle, out var info)) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -403,7 +436,7 @@ namespace SashaRX.UnityMeshLab
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int informationClass,
-            out FileIdentity information, uint size);
+            out FileIdInformation information, uint size);
 
         public static string ResolveDirectory(string path)
         {
