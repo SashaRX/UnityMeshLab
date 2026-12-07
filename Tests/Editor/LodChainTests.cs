@@ -1,0 +1,209 @@
+using System.Diagnostics;
+using System.Threading;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    /// <summary>
+    /// The LOD core's chain on the reference models: each level lighter than the one before
+    /// or saying why not, within its error measured on the surfaces, shape edges and seams kept
+    /// by policy, the same answer every run, and in time. Pure arrays: no scene, no Unity mesh;
+    /// needs the native plugin (meshoptConstraintVersion 2).
+    /// </summary>
+    public sealed class LodChainTests
+    {
+        [SetUp]
+        public void NativeReady()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+        }
+
+        static LodLevel[] Chain(LodSurface surface, int count, LodUv2Seams uv2 = LodUv2Seams.Keep)
+        {
+            var settings = LodChainSettings.Default(count);
+            settings.features.uv2Seams = uv2;
+            return LodChain.Run(surface, settings);
+        }
+
+        /// <summary>The error a level may show: its tolerance, or the allowance when it went past it for its ceiling.</summary>
+        static float Allowed(LodLevel level) => level.tolerance * (level.overTolerance ? 2 : 1) * 1.05f + 1e-5f;
+
+        [Test]
+        public void BarrierLevelsReachTheirCeilingsWithinTheError()
+        {
+            var surface = LodTestShapes.Barrier();
+            int source = surface.TriangleCount;
+            var levels = Chain(surface, 2);
+            Assert.That(levels[0].triangles, Is.LessThanOrEqualTo(Mathf.CeilToInt(source / 3f)), "LOD1 ≤ 1/3 (the old generator: 1564 → 1492)");
+            Assert.That(levels[1].triangles <= Mathf.CeilToInt(source / 9f) || levels[1].noLighter || levels[1].limit != LodLimit.Ceiling,
+                Is.True, "LOD2 ≤ 1/9, or the level says what holds it");
+            foreach (var level in levels) AssertSurface(surface, level);
+        }
+
+        [Test]
+        public void BoxReducesToTwelveTriangles()
+        {
+            var surface = LodTestShapes.Box();
+            var levels = Chain(surface, 2);
+            Assert.That(levels[0].triangles, Is.EqualTo(12));
+            Assert.That(levels[0].error, Is.LessThan(1e-4f));
+            Assert.That(levels[1].triangles, Is.EqualTo(12), "nothing lighter keeps a box a box");
+            Assert.That(levels[1].noLighter, Is.True, "and the level says so");
+        }
+
+        [Test]
+        public void NormalNoiseBelowTheShapeAngleDoesNotHoldTheBox()
+        {
+            var levels = Chain(LodTestShapes.Box(out _, top: LodTestShapes.BoxTop.NormalNoise), 1);
+            Assert.That(levels[0].triangles, Is.EqualTo(12));
+        }
+
+        [Test]
+        public void TextureSeamIsKept()
+        {
+            var surface = LodTestShapes.Box(out var half, top: LodTestShapes.BoxTop.TextureSeam);
+            var level = Chain(surface, 1)[0];
+            Assert.That(level.triangles, Is.GreaterThan(12), "the seam across the top stays");
+            AssertNoTriangleCrossesTheSeam(surface, level, half);
+            AssertSurface(surface, level);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void LightmapSeamIsKeptOnlyWhenTheLightmapIsKept(bool keep)
+        {
+            var surface = LodTestShapes.Box(out var half, top: LodTestShapes.BoxTop.LightmapSeam);
+            var level = Chain(surface, 1, keep ? LodUv2Seams.Keep : LodUv2Seams.Free)[0];
+            if (keep)
+            {
+                Assert.That(level.triangles, Is.GreaterThan(12));
+                AssertNoTriangleCrossesTheSeam(surface, level, half);
+            }
+            else Assert.That(level.triangles, Is.EqualTo(12), "Transfer rebuilds UV2: its seams hold nothing");
+        }
+
+        [Test]
+        public void CylinderOutlineStaysWithinTheError()
+        {
+            var surface = LodTestShapes.Cylinder();
+            var levels = Chain(surface, 2);
+            var source = surface.AllTriangles();
+            foreach (var level in levels)
+            {
+                float silhouette = LodMeasure.SilhouetteDeviation(surface.positions, source, level.mesh.Positions(surface), level.mesh.AllTriangles());
+                // The raster's own pixel (1.1 m / 256) is the measure's resolution.
+                Assert.That(silhouette, Is.LessThanOrEqualTo(Allowed(level) + 1.1f / 256 * 1.5f), $"LOD{level.lod}");
+                AssertSurface(surface, level);
+            }
+        }
+
+        [Test]
+        public void SphereChainIsMonotone()
+        {
+            var surface = LodTestShapes.Sphere();
+            var levels = Chain(surface, 3);
+            int previous = surface.TriangleCount;
+            foreach (var level in levels)
+            {
+                Assert.That(level.triangles, Is.LessThan(previous).Or.Matches<int>(_ => level.noLighter), $"LOD{level.lod}");
+                Assert.That(level.triangles, Is.LessThanOrEqualTo(previous));
+                AssertSurface(surface, level);
+                previous = level.triangles;
+            }
+            Assert.That(levels[2].triangles, Is.LessThan(levels[0].triangles), "the far level is clearly lighter than the near one");
+        }
+
+        [Test]
+        public void SameSourceGivesTheSameLevels()
+        {
+            var first = Chain(LodTestShapes.Barrier(), 2);
+            var second = Chain(LodTestShapes.Barrier(), 2);
+            for (int i = 0; i < first.Length; i++)
+            {
+                Assert.That(second[i].mesh.vertexSource, Is.EqualTo(first[i].mesh.vertexSource));
+                Assert.That(second[i].mesh.AllTriangles(), Is.EqualTo(first[i].mesh.AllTriangles()));
+                Assert.That(second[i].error, Is.EqualTo(first[i].error));
+            }
+        }
+
+        [Test]
+        public void EachLevelTakesAFewRunsAndTheBarrierIsQuick()
+        {
+            Chain(LodTestShapes.Barrier(), 2); // Warm the code paths.
+            var clock = Stopwatch.StartNew();
+            var levels = Chain(LodTestShapes.Barrier(), 2);
+            clock.Stop();
+            foreach (var level in levels) Assert.That(level.runs, Is.LessThanOrEqualTo(6), $"LOD{level.lod}");
+            Assert.That(clock.ElapsedMilliseconds, Is.LessThan(200), "1.5k triangles, two levels");
+        }
+
+        [Test]
+        public void HundredThousandTrianglesInSeconds()
+        {
+            var surface = LodTestShapes.Sphere(316, 160);
+            Assume.That(surface.TriangleCount, Is.GreaterThan(95000));
+            var clock = Stopwatch.StartNew();
+            var levels = Chain(surface, 3);
+            clock.Stop();
+            Assert.That(clock.Elapsed.TotalSeconds, Is.LessThan(10));
+            Assert.That(levels[0].triangles, Is.LessThan(surface.TriangleCount / 3 + 1));
+        }
+
+        [Test]
+        public void CancelStopsTheChain()
+        {
+            using (var cancel = new CancellationTokenSource())
+            {
+                cancel.Cancel();
+                Assert.Throws<System.OperationCanceledException>(() =>
+                    LodChain.Run(LodTestShapes.Barrier(), LodChainSettings.Default(2), cancel.Token));
+            }
+        }
+
+        [Test]
+        public void ToleranceFollowsTheScreen()
+        {
+            var settings = LodChainSettings.Default(3);
+            settings.objectSize = 2;
+            var tolerances = LodChain.Tolerances(LodTestShapes.Barrier(), settings);
+            // One pixel of 1080 where the object fills half the screen: 2 m / 540.
+            Assert.That(tolerances[0], Is.EqualTo(2f / 540).Within(1e-6f));
+            Assert.That(tolerances[1], Is.EqualTo(2 * tolerances[0]).Within(1e-6f), "half the height, twice the error");
+            Assert.That(tolerances[2], Is.GreaterThanOrEqualTo(tolerances[1]));
+            settings.diagonalError = .01f;
+            var surface = LodTestShapes.Box();
+            Assert.That(LodChain.Tolerances(surface, settings)[0], Is.EqualTo(.01f * surface.Diagonal).Within(1e-6f));
+        }
+
+        static void AssertSurface(LodSurface surface, LodLevel level)
+        {
+            var positions = level.mesh.Positions(surface);
+            var triangles = level.mesh.AllTriangles();
+            float hausdorff = LodMeasure.Hausdorff(surface.positions, surface.AllTriangles(), positions, triangles);
+            Assert.That(hausdorff, Is.LessThanOrEqualTo(Allowed(level)), $"LOD{level.lod}: Hausdorff within the error");
+            Assert.That(level.error, Is.LessThanOrEqualTo(Allowed(level)), $"LOD{level.lod}: its own measure within the error");
+            Assert.That(LodMeasure.CapShare(positions, triangles), Is.Zero, $"LOD{level.lod}: no flattened triangles");
+            Assert.That(level.triangles, Is.EqualTo(triangles.Length / 3));
+        }
+
+        /// <summary>No level triangle has vertices from both halves of the box's top (<paramref name="half"/>: 0, 1, or -1 off the top).</summary>
+        static void AssertNoTriangleCrossesTheSeam(LodSurface surface, LodLevel level, int[] half)
+        {
+            var positions = level.mesh.Positions(surface);
+            var source = level.mesh.vertexSource;
+            var triangles = level.mesh.AllTriangles();
+            for (int t = 0; t < triangles.Length; t += 3)
+            {
+                int left = 0, right = 0;
+                for (int k = 0; k < 3; k++)
+                {
+                    int side = half[source[triangles[t + k]]];
+                    if (side == 0) left++;
+                    else if (side == 1) right++;
+                }
+                Assert.That(left == 0 || right == 0, Is.True, $"triangle {t / 3} at {positions[triangles[t]]} crosses the seam");
+            }
+        }
+    }
+}
