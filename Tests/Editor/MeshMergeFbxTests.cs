@@ -75,10 +75,10 @@ namespace SashaRX.UnityMeshLab.Tests
         // The model imported readable, placed in the scene as a prefab instance with a LODGroup,
         // Crate and Bolt sharing a material, Other another.
         (string path, UvToolContext ctx, GameObject instance) Scene(bool instanced, bool boltShares = false, bool unpack = false, bool lightmapUvs = false,
-            bool otherSharesBolt = false, bool importMaterials = false)
+            bool otherSharesBolt = false, bool importMaterials = false, bool uv0 = false)
         {
             string path = folder + "/model.fbx";
-            WriteModel(Path.GetFullPath(path), instanced, boltShares, uv0: lightmapUvs, otherSharesBolt: otherSharesBolt, materials: importMaterials);
+            WriteModel(Path.GetFullPath(path), instanced, boltShares, uv0: lightmapUvs || uv0, otherSharesBolt: otherSharesBolt, materials: importMaterials);
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
             var importer = (ModelImporter)AssetImporter.GetAtPath(path);
             importer.isReadable = true;
@@ -242,6 +242,42 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreSame(other.GetComponent<MeshFilter>().sharedMesh, other.GetComponent<MeshCollider>().sharedMesh);
             }
             finally { PrefabUtility.UnloadPrefabContents(root); }
+        }
+
+        [Test]
+        public void PointsMatchOnlyWithTheirUvsWhenUvsAreGiven()
+        {
+            var square = new double[] { 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0 };
+            var uv = new double[] { 0, 0, 1, 0, 1, 1, 0, 1 };
+            // The same square turned a quarter: the same points, each with its neighbour's UV.
+            var turned = new double[] { 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0 };
+            Assert.IsTrue(FbxStructureWrite.SamePoints(square, turned), "the point set alone cannot tell");
+            Assert.IsTrue(FbxStructureWrite.SamePoints(square, square, uv, (double[])uv.Clone()));
+            Assert.IsFalse(FbxStructureWrite.SamePoints(square, turned, uv, uv), "the texture turned with the square");
+        }
+
+        [Test]
+        public void AMergeOfAnObjectTurnedInPlaceIsWrittenFromUnitysMesh()
+        {
+            var (path, ctx, instance) = Scene(false, uv0: true);
+            // Bolt turned a quarter about its own centre and face normal: its points stay where
+            // the file's node puts them, its texture does not.
+            var bolt = instance.GetComponentsInChildren<MeshFilter>().Single(f => f.name == "Bolt");
+            var mesh = bolt.sharedMesh;
+            var centre = bolt.transform.TransformPoint(mesh.bounds.center);
+            var normal = bolt.transform.TransformDirection(mesh.normals[0]);
+            Undo.RecordObject(bolt.transform, "turn");
+            bolt.transform.RotateAround(centre, normal, 90);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
+            Assert.IsEmpty(FbxStructureEdit.FindNodes(saved.Scene, "Bolt"), "the merge was saved");
+            var crate = FbxStructureEdit.FindNodes(saved.Scene, "Crate").Single().GetMesh();
+            Assert.AreEqual(4, crate.GetPolygonCount(), "the file's quads would put Bolt's texture back as it was: Unity's triangles are written");
         }
 
         [Test]

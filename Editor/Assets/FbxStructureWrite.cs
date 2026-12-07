@@ -339,7 +339,10 @@ namespace SashaRX.UnityMeshLab
                 }
                 return false;
             }
-            return plan.materials.Any(e => Foreign(e.materials, e.replaced)) || plan.lods.Any(l => Foreign(l.materials, l.replaced));
+            // A split part's own material is written through the same slot replacement.
+            bool ForeignPart(FbxStructurePlan.SplitPart part) => part.material != null && Foreign(new[] { part.material }, new[] { part.replaced });
+            return plan.materials.Any(e => Foreign(e.materials, e.replaced)) || plan.lods.Any(l => Foreign(l.materials, l.replaced))
+                || plan.splits.Any(split => split.parts.Any(ForeignPart));
         }
 
         static bool ImportsMaterials(string fbxPath)
@@ -1288,10 +1291,10 @@ namespace SashaRX.UnityMeshLab
                 return null;
             }
             var expected = FbxMeshData.FromTriangles(SourceOf(result, r, options), r.fit, r.reverse, null);
-            if (!SamePoints(FbxStructureEdit.ControlPoints(made), expected.controlPoints))
+            if (!SamePoints(FbxStructureEdit.ControlPoints(made), expected.controlPoints) || !SameCorners(made, expected))
             {
                 made.Destroy();
-                options.warnings.Add($"'{name}': the scene shows its faces elsewhere than the file's nodes put them (an object moved since); it is written from Unity's mesh");
+                options.warnings.Add($"'{name}': the scene shows its faces elsewhere than the file's nodes put them (an object moved or turned since); it is written from Unity's mesh");
                 return null;
             }
             return made;
@@ -1311,22 +1314,65 @@ namespace SashaRX.UnityMeshLab
 
         // Every point of each set lies within reach of a point of the other: the reach a thousandth
         // of a percent of the larger extent (an import round trip's float precision).
-        internal static bool SamePoints(double[] a, double[] b)
+        internal static bool SamePoints(double[] a, double[] b) => SamePoints(a, b, null, null);
+
+        // With uvs (2 per point), a point counts as covered only by one that also has its UV:
+        // a turned object can keep its point set while its texture turns with it.
+        internal static bool SamePoints(double[] a, double[] b, double[] aUv, double[] bUv)
         {
             if (a.Length == 0 || b.Length == 0) return a.Length == b.Length;
+            var reach = new Reach { point = ReachOf(a, b, 1e-9) };
+            if (aUv != null && bUv != null)
+            {
+                reach.uv = ReachOf(aUv, bUv, 1e-6);
+                reach.aUv = aUv;
+                reach.bUv = bUv;
+            }
+            if (!Covered(a, b, reach)) return false;
+            (reach.aUv, reach.bUv) = (reach.bUv, reach.aUv);
+            return Covered(b, a, reach);
+        }
+
+        sealed class Reach
+        {
+            public double point, uv;
+            public double[] aUv, bUv;
+        }
+
+        static double ReachOf(double[] a, double[] b, double least)
+        {
             double extent = 0;
             foreach (double v in a) extent = Math.Max(extent, Math.Abs(v));
             foreach (double v in b) extent = Math.Max(extent, Math.Abs(v));
-            double reach = Math.Max(extent * 1e-5, 1e-9);
-            return Covered(a, b, reach) && Covered(b, a, reach);
+            return Math.Max(extent * 1e-5, least);
         }
 
-        static bool Covered(double[] points, double[] by, double reach)
+        // Every corner of the copy has a corner of Unity's mesh at its point with its first UV,
+        // and the other way round. Without a UV set on either side the points alone decide.
+        static bool SameCorners(FbxMesh made, FbxMeshData expected)
+        {
+            var sets = FbxLayerChannels.UvElements(made);
+            if (sets.Count == 0 || expected.uvs.Count == 0) return true;
+            var topology = new FbxLayerChannels.Topology(made);
+            var uv = FbxLayerChannels.ReadUv(sets[0], topology);
+            var points = CornerPoints(FbxStructureEdit.ControlPoints(made), topology.cornerControlPoint);
+            return SamePoints(points, CornerPoints(expected.controlPoints, expected.polygonVertices), uv, expected.uvs[0]);
+        }
+
+        static double[] CornerPoints(double[] controlPoints, int[] cornerPoint)
+        {
+            var points = new double[cornerPoint.Length * 3];
+            for (int c = 0; c < cornerPoint.Length; c++)
+                Array.Copy(controlPoints, cornerPoint[c] * 3, points, c * 3, 3);
+            return points;
+        }
+
+        static bool Covered(double[] points, double[] by, Reach reach)
         {
             var cells = new Dictionary<(long, long, long), List<int>>();
             for (int i = 0; i < by.Length / 3; i++)
             {
-                var cell = Cell(by, i, reach);
+                var cell = Cell(by, i, reach.point);
                 if (!cells.TryGetValue(cell, out var list))
                 {
                     list = new List<int>();
@@ -1343,9 +1389,9 @@ namespace SashaRX.UnityMeshLab
             => ((long)Math.Floor(p[i * 3] / reach), (long)Math.Floor(p[i * 3 + 1] / reach), (long)Math.Floor(p[i * 3 + 2] / reach));
 
         // A point of `by` within reach of point i, looked for in the cells around its own.
-        static bool Near(double[] points, int i, double[] by, Dictionary<(long, long, long), List<int>> cells, double reach)
+        static bool Near(double[] points, int i, double[] by, Dictionary<(long, long, long), List<int>> cells, Reach reach)
         {
-            var (x, y, z) = Cell(points, i, reach);
+            var (x, y, z) = Cell(points, i, reach.point);
             for (long dx = -1; dx <= 1; dx++)
                 for (long dy = -1; dy <= 1; dy++)
                     for (long dz = -1; dz <= 1; dz++)
@@ -1354,10 +1400,13 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        static bool Within(double[] a, int i, double[] b, int j, double reach)
+        static bool Within(double[] a, int i, double[] b, int j, Reach reach)
         {
             double ex = a[i * 3] - b[j * 3], ey = a[i * 3 + 1] - b[j * 3 + 1], ez = a[i * 3 + 2] - b[j * 3 + 2];
-            return ex * ex + ey * ey + ez * ez <= reach * reach;
+            if (ex * ex + ey * ey + ez * ez > reach.point * reach.point) return false;
+            if (reach.aUv == null) return true;
+            double eu = reach.aUv[i * 2] - reach.bUv[j * 2], ev = reach.aUv[i * 2 + 1] - reach.bUv[j * 2 + 1];
+            return eu * eu + ev * ev <= reach.uv * reach.uv;
         }
 
         // ── Materials ──
