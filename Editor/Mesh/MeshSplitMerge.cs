@@ -141,7 +141,7 @@ namespace SashaRX.UnityMeshLab
                 split++;
             }
             UvtLog.Info($"Split {split} multi-material mesh(es).");
-            if (split > 0 && ctx.LodGroup != null) ctx.Refresh(ctx.LodGroup);
+            if (split > 0) ctx.RefreshShown();
             return split;
         }
 
@@ -149,7 +149,8 @@ namespace SashaRX.UnityMeshLab
         /// Merges every included group into its first renderer: the other renderers'
         /// geometry is brought into the first one's local space with every attribute,
         /// the first object keeps its components, references and static flags and is
-        /// renamed <c>{base}_LOD{n}</c>, the others leave the LODGroup and are destroyed.
+        /// renamed <c>{base}_LOD{n}</c> (in a model without a LODGroup it keeps its name), the
+        /// others leave the LODGroup and are destroyed.
         /// When the objects are nodes of the first one's FBX, the merge is a scene edit of the
         /// first node's mesh with a <see cref="MeshMergeRecords"/> entry: Overwrite FBX writes
         /// the merged geometry into that node and removes the other nodes from the file.
@@ -187,7 +188,8 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (parts.Count < 2) continue;
 
-                string name = MeshNaming.LodName(MeshNaming.StripLod(first.renderer.name), group.lodIndex);
+                // In a LODGroup the kept object is named for its LOD; a model without one keeps its name.
+                string name = ctx.LodGroup != null ? MeshNaming.LodName(MeshNaming.StripLod(first.renderer.name), group.lodIndex) : first.renderer.name;
                 var mergedMesh = Combine(parts, name);
                 Undo.RegisterCreatedObjectUndo(mergedMesh, undoLabel);
                 Undo.RecordObject(first.meshFilter, undoLabel);
@@ -236,7 +238,8 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Info($"Created merged object: {name} ({mergedMesh.vertexCount} verts)");
             }
             UvtLog.Info($"Merged {merged} group(s).");
-            if (merged > 0 && ctx.LodGroup != null)
+            if (merged > 0 && ctx.LodGroup == null) ctx.RefreshShown();
+            else if (merged > 0)
             {
                 ctx.Refresh(ctx.LodGroup);
                 ctx.LodGroup.RecalculateBounds();
