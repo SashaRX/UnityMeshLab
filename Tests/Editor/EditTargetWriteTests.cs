@@ -201,6 +201,26 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ObjectALodGroupShowsIsUsedByIt()
+        {
+            var root = new GameObject("Lods", typeof(LODGroup));
+            try
+            {
+                var shown = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                shown.transform.SetParent(root.transform, false);
+                var loose = new GameObject("Loose");
+                loose.transform.SetParent(root.transform, false);
+                var lodGroup = root.GetComponent<LODGroup>();
+                lodGroup.SetLODs(new[] { new LOD(.5f, new Renderer[] { shown.GetComponent<MeshRenderer>() }) });
+
+                Assert.IsTrue(CleanupTool.UsedBy(lodGroup, shown), "Fix Scene must not delete it from that level.");
+                Assert.IsFalse(CleanupTool.UsedBy(lodGroup, loose));
+                Assert.IsFalse(CleanupTool.UsedBy(null, shown));
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
         public void EditThatChangesNothingDoesNotSave()
         {
             var chain = EditTargetChain.Resolve(instance);

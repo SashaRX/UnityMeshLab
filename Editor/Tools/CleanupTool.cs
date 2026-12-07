@@ -1220,6 +1220,16 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>Whether <paramref name="lodGroup"/> shows a renderer on <paramref name="go"/> or under it.</summary>
+        internal static bool UsedBy(LODGroup lodGroup, GameObject go)
+        {
+            if (lodGroup == null || go == null) return false;
+            foreach (var lod in lodGroup.GetLODs())
+                foreach (var renderer in lod.renderers ?? Array.Empty<Renderer>())
+                    if (renderer != null && renderer.transform.IsChildOf(go.transform)) return true;
+            return false;
+        }
+
         static LODGroup Mapped(GameObject go) => go != null ? go.GetComponent<LODGroup>() : null;
 
         /// <summary>
@@ -1277,6 +1287,13 @@ namespace SashaRX.UnityMeshLab
                 if (issue.kind != SceneIssue.Kind.OrphanedLod) continue;
                 var go = At(issue);
                 if (go == null) continue;
+                // The scan read the instance's LODGroup; the level written to may use the object (an instance
+                // whose LODGroup override left a renderer out): never delete what that level's LODGroup holds.
+                if (UsedBy(lodGroup, go))
+                {
+                    UvtLog.Warn($"[Cleanup] '{go.name}' is used by the LODGroup of the level Fix Scene writes to: kept (only the instance left it out).");
+                    continue;
+                }
 
                 UvtLog.Info($"Removed orphaned object: {go.name}");
                 EditTargetWrite.Destroy(go);
