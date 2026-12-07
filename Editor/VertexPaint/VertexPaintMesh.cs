@@ -219,6 +219,11 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             if (refCenters.Count == 0) return;
+            AssignNearest(meshes, referenceLod, refCenters);
+        }
+
+        static void AssignNearest(List<VertexPaintMesh> meshes, int referenceLod, List<Vector3> refCenters)
+        {
             var grid = new CenterGrid(refCenters);
             foreach (var m in meshes)
             {
@@ -236,6 +241,7 @@ namespace SashaRX.UnityMeshLab
             readonly Dictionary<Vector3Int, List<int>> cells = new Dictionary<Vector3Int, List<int>>();
             readonly float cell;
             readonly int maxShell;
+            Vector3Int minCell, maxCell;
 
             public CenterGrid(List<Vector3> points)
             {
@@ -245,9 +251,12 @@ namespace SashaRX.UnityMeshLab
                 // About one point per cell on average along the largest axis's cube root.
                 cell = Mathf.Max(extent / Mathf.Max(1f, Mathf.Pow(points.Count, 1f / 3f)), 1e-4f);
                 maxShell = Mathf.CeilToInt(extent / cell) + 2;
+                minCell = maxCell = Key(points[0]);
                 for (int i = 0; i < points.Count; i++)
                 {
                     var key = Key(points[i]);
+                    minCell = Vector3Int.Min(minCell, key);
+                    maxCell = Vector3Int.Max(maxCell, key);
                     if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<int>();
                     list.Add(i);
                 }
@@ -260,7 +269,13 @@ namespace SashaRX.UnityMeshLab
                 var c = Key(p);
                 int best = 0;
                 float bestDistance = float.MaxValue;
-                for (int shell = 0; shell <= maxShell; shell++)
+                // A query outside the occupied cells needs that many more shells to reach them.
+                int outside = 0;
+                for (int a = 0; a < 3; a++)
+                    outside = Mathf.Max(outside, Mathf.Max(minCell[a] - c[a], c[a] - maxCell[a]));
+                // Far outside, the shells would cost more than looking at every centre.
+                int lastShell = outside > maxShell ? -1 : maxShell + outside;
+                for (int shell = 0; shell <= lastShell; shell++)
                 {
                     // A point in shell s is at least (s − 1)·cell away: stop once the best found is nearer.
                     float reach = (shell - 1) * cell;
@@ -277,6 +292,13 @@ namespace SashaRX.UnityMeshLab
                             if (d < bestDistance || (d == bestDistance && i < best)) { bestDistance = d; best = i; }
                         }
                     }
+                }
+                if (bestDistance < float.MaxValue) return best;
+                // Not reached by the shells: every centre, one by one.
+                for (int i = 0; i < points.Count; i++)
+                {
+                    float d = (points[i] - p).sqrMagnitude;
+                    if (d < bestDistance) { bestDistance = d; best = i; }
                 }
                 return best;
             }

@@ -197,6 +197,15 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void Element_OnAnotherLodFarOutsideTheFirstLodsPiecesTakesTheNearest()
+        {
+            var lod0 = Quads(2, lod: 0);          // pieces centred at x 0.5 and 2.5
+            var lod1 = Quads(1, shift: 20f, lod: 1); // a piece far past the second
+            Model(lod0, lod1);
+            Assert.AreEqual(1, lod1.ElementKey(0));
+        }
+
+        [Test]
         public void Submesh_IsTheIndexOverTheLast()
         {
             var mesh = Quads(3, submeshes: 3);
