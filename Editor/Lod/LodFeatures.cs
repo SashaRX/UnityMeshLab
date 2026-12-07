@@ -135,9 +135,10 @@ namespace SashaRX.UnityMeshLab
         /// runs (the vertex moves only along it), Lock at a corner when
         /// <paramref name="lockCorners"/>.
         /// </summary>
-        internal byte[] VertexFlags(bool lockCorners)
+        internal byte[] VertexFlags(bool lockCorners, bool keepShapeEdges = true)
         {
-            var protect = Holds.ShapeEdge | Holds.Uv0Seam | Holds.ColorSeam | Holds.MaterialBorder;
+            var protect = Holds.Uv0Seam | Holds.ColorSeam | Holds.MaterialBorder;
+            if (keepShapeEdges) protect |= Holds.ShapeEdge;
             if (settings.uv2Seams == LodUv2Seams.Keep) protect |= Holds.Uv2Seam;
             var flags = new byte[workSource.Length];
             for (int w = 0; w < flags.Length; w++)

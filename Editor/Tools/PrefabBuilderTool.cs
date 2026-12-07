@@ -49,10 +49,7 @@ namespace SashaRX.UnityMeshLab
         bool editInPrefabStage;
         int buildLodCount = 2;
         float[] buildLodRatios = { 0.5f, 0.25f, 0.125f, 0.0625f };
-        float buildTargetError = 0.2f;
-        float buildUv2Weight = 20f;
-        float buildNormalWeight = 1f;
-        bool buildLockBorder = false;
+        float buildPixelError = LodPipelineOps.CoreOptions.Default.pixelError;
         List<BuildValidator.Issue> buildIssues;
         Dictionary<BuildValidator.IssueGroup, bool> buildIssueFoldouts =
             new Dictionary<BuildValidator.IssueGroup, bool>();
@@ -833,10 +830,9 @@ namespace SashaRX.UnityMeshLab
                 buildLodRatios[i] = EditorGUILayout.Slider($"  LOD{i + 1} ratio", buildLodRatios[i], 0.001f, maxRatio);
             }
 
-            buildTargetError  = EditorGUILayout.Slider("Target Error", buildTargetError, 0.001f, 0.5f);
-            buildUv2Weight    = EditorGUILayout.Slider("UV2 Weight", buildUv2Weight, 0f, 500f);
-            buildNormalWeight = EditorGUILayout.Slider("Normal Weight", buildNormalWeight, 0f, 10f);
-            buildLockBorder   = EditorGUILayout.Toggle("Lock Border", buildLockBorder);
+            buildPixelError = UiFields.Slider("Pixel error", "How far a level may move the surface, in pixels of a 1080-pixel screen, " +
+                "at the height the level starts to show. Each ratio above is a ceiling: a level stops at its error and says what holds it.",
+                buildPixelError, .25f, 8);
 
             var preview = new System.Text.StringBuilder("scaleInLightmap: LOD0=inherit");
             for (int i = 1; i <= buildLodCount; i++)
@@ -863,12 +859,11 @@ namespace SashaRX.UnityMeshLab
             {
                 count = buildLodCount,
                 ratios = buildLodRatios,
-                targetError = buildTargetError,
-                uv2Weight = buildUv2Weight,
-                normalWeight = buildNormalWeight,
-                lockBorder = buildLockBorder,
-                progressiveScaleInLightmap = true
+                progressiveScaleInLightmap = true,
+                // The LOD core, as on the LOD Gen tab: the error from the screen, the ratios ceilings.
+                core = LodPipelineOps.CoreOptions.Default
             };
+            opts.core.pixelError = buildPixelError;
             var result = LodPipelineOps.Generate(ctx, startLod, opts);
             if (!result.ok)
             {
