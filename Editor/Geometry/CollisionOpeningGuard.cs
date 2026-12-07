@@ -45,18 +45,19 @@ namespace SashaRX.UnityMeshLab
         static readonly float[] Concavities = { .03f, .02f, .01f };
 
         /// <summary>
-        /// The settings to retry a decomposition with, each finer than the last for whichever
-        /// engine runs it: a lower V-HACD volume error, a lower CoACD concavity.
+        /// The settings to retry a decomposition with, each finer than the last for the engine
+        /// that runs it: a lower volume error for V-HACD, a lower concavity for CoACD. A step that
+        /// would change only what the other engine reads is no retry and is left out.
         /// </summary>
         internal static IEnumerable<CollisionMeshBuilder.ConvexDecompSettings> Finer(CollisionMeshBuilder.ConvexDecompSettings settings)
         {
+            bool coacd = settings.engine == CollisionMeshBuilder.ConvexEngine.CoACD;
             for (int i = 0; i < VolumeErrors.Length; i++)
             {
-                bool volume = VolumeErrors[i] < settings.minVolumePerHull;
-                bool concave = Concavities[i] < CollisionCoacd.Concavity(settings.concavity);
-                if (!volume && !concave) continue;
-                if (volume) settings.minVolumePerHull = VolumeErrors[i];
-                if (concave) settings.concavity = Concavities[i];
+                if (coacd ? !(Concavities[i] < CollisionCoacd.Concavity(settings.concavity))
+                          : !(VolumeErrors[i] < settings.minVolumePerHull)) continue;
+                if (coacd) settings.concavity = Concavities[i];
+                else settings.minVolumePerHull = VolumeErrors[i];
                 yield return settings;
             }
         }

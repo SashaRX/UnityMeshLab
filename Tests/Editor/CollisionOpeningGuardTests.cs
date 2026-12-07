@@ -82,17 +82,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void RetriesLowerTheVolumeErrorAndTheConcavityStepByStep()
+        public void RetriesLowerOnlyWhatTheEngineThatRunsReads()
         {
             var settings = CollisionMeshBuilder.ConvexDecompSettings.CoarseParts;
+            settings.engine = CollisionMeshBuilder.ConvexEngine.VHACD;
             var steps = CollisionOpeningGuard.Finer(settings).ToArray();
             CollectionAssert.AreEqual(new[] { 40f, 10f, 1f }, steps.Select(s => s.minVolumePerHull).ToArray());
-            CollectionAssert.AreEqual(new[] { .03f, .02f, .01f }, steps.Select(s => s.concavity).ToArray());
             settings.minVolumePerHull = 1;
+            Assert.IsEmpty(CollisionOpeningGuard.Finer(settings),
+                "V-HACD at the finest volume error: a lower concavity alone is no retry.");
+
+            settings.engine = CollisionMeshBuilder.ConvexEngine.CoACD;
             settings.concavity = .025f;
             steps = CollisionOpeningGuard.Finer(settings).ToArray();
             CollectionAssert.AreEqual(new[] { .02f, .01f }, steps.Select(s => s.concavity).ToArray(), "Only finer than the current.");
-            Assert.IsTrue(steps.All(s => Mathf.Approximately(s.minVolumePerHull, 1)));
+            settings.minVolumePerHull = 50;
+            settings.concavity = .01f;
+            Assert.IsEmpty(CollisionOpeningGuard.Finer(settings),
+                "CoACD at the finest concavity: a lower volume error alone is no retry.");
         }
 
         [Test]

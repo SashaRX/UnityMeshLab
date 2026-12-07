@@ -664,7 +664,7 @@ namespace SashaRX.UnityMeshLab
         /// The settings' engine on <paramref name="mesh"/>, split further while a hull stands in space
         /// <paramref name="model"/> leaves empty wider than the settings' largest closed gap.
         /// A coarser volume error (V-HACD) or concavity (CoACD) stops splitting early and bridges
-        /// the model's openings; each retry lowers both, and the result whose hulls lie closest
+        /// the model's openings; each retry lowers the one the engine that ran reads, and the result whose hulls lie closest
         /// to the model is kept.
         /// </summary>
         static ConvexDecompResult DecomposeKeepingOpenings(Mesh mesh, Mesh model, ConvexDecompSettings settings)
@@ -677,7 +677,10 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 float span = OpenSpan(result.hulls, surface);
-                foreach (var finerSettings in CollisionOpeningGuard.Finer(settings))
+                // Retry with the engine that ran: a part CoACD gave back to V-HACD goes to V-HACD again.
+                var ran = settings;
+                if (result.coacdParts == 0) ran.engine = ConvexEngine.VHACD;
+                foreach (var finerSettings in CollisionOpeningGuard.Finer(ran))
                 {
                     if (span <= limit) break;
                     // A failed run has already destroyed its own hulls; the result so far stands.
