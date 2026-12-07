@@ -118,7 +118,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The worst of two states, for a header that sums up its rows.</summary>
         internal static UiState Worst(UiState a, UiState b) => Rank(a) >= Rank(b) ? a : b;
 
-        static int Rank(UiState state) => state switch
+        /// <summary>How much a state asks for a look: what a list ordered by its State column goes by.</summary>
+        internal static int Rank(UiState state) => state switch
         {
             UiState.Error => 5,
             UiState.Warning => 4,

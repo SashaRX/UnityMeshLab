@@ -435,5 +435,45 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(0, first);
             Assert.AreEqual(0, last);
         }
+
+        [Test]
+        public void AClickOnAColumnTitleOrdersTheListThenTurnsItThenGivesItsOwnOrderBack()
+        {
+            var sort = default(UiSort);
+            Assert.IsFalse(sort.Active, "A list starts in its own order");
+            Assert.AreEqual(UiSort.Unsorted, sort.Mark("Seen"), "A title that orders says so before a click");
+
+            sort = sort.Clicked("Seen");
+            Assert.IsTrue(sort.By("Seen"));
+            Assert.AreEqual(UiSort.Ascending, sort.Mark("Seen"));
+            Assert.AreEqual(UiSort.Unsorted, sort.Mark("Tris"), "Only the column the list is ordered by is marked");
+            Assert.Less(sort.Order(1.CompareTo(2)), 0, "Ascending: the smaller first");
+
+            sort = sort.Clicked("Seen");
+            Assert.AreEqual(UiSort.Descending, sort.Mark("Seen"));
+            Assert.Greater(sort.Order(1.CompareTo(2)), 0, "Descending: the larger first");
+
+            sort = sort.Clicked("Seen");
+            Assert.IsFalse(sort.Active, "The third click gives the list's own order back");
+
+            sort = new UiSort { by = "Seen", descending = true }.Clicked("Tris");
+            Assert.IsTrue(sort.By("Tris"));
+            Assert.AreEqual(UiSort.Ascending, sort.Mark("Tris"), "Another column starts ascending");
+        }
+
+        [Test]
+        public void WhatAListIsOrderedByIsKeptWithATabsPreferences()
+        {
+            var kept = JsonUtility.FromJson<SortHolder>(JsonUtility.ToJson(new SortHolder { sort = new UiSort { by = "Tris", descending = true } }));
+            Assert.IsTrue(kept.sort.By("Tris"));
+            Assert.IsTrue(kept.sort.descending);
+            Assert.IsFalse(JsonUtility.FromJson<SortHolder>("{}").sort.Active, "Preferences saved before the list could be ordered: its own order");
+        }
+
+        [System.Serializable]
+        sealed class SortHolder
+        {
+            public UiSort sort;
+        }
     }
 }

@@ -22,7 +22,9 @@ namespace SashaRX.UnityMeshLab
         const int SceneBoxLimit = 4000;
         // The list's columns: the state in words, the share seen, the triangles, the row's two buttons.
         // Narrow enough for a row to fit the pane beside the settings in an 800 px window.
-        const float StateColumn = 104f, ShareColumn = 40f, CountColumn = 52f, RowActionsColumn = 2f * UiTheme.RowButtonWidth + 8f;
+        const float StateColumn = 104f, ShareColumn = 56f, CountColumn = 60f, RowActionsColumn = 2f * UiTheme.RowButtonWidth + 8f;
+        // The list's columns by their titles: what the list is ordered by is kept under them.
+        const string StateTitle = "State", ObjectTitle = "Object", SeenTitle = "Seen", TrisTitle = "Tris";
 
         [Serializable]
         sealed class State
@@ -35,6 +37,8 @@ namespace SashaRX.UnityMeshLab
             // The places that saw the selected object, marked in the Scene view.
             public bool showSeenFrom = true;
             public string filter = "";
+            // The column the list is ordered by; none: the hidden first, then by the share seen.
+            public UiSort sort;
             // How the listed objects are painted in the Scene view: off, their own colour over their meshes, or through walls
             // (the default: a never-seen object is behind a wall or under a floor, so a fill that walls hide shows nothing).
             public PaintMode paint = PaintMode.XRay;
@@ -785,15 +789,37 @@ namespace SashaRX.UnityMeshLab
                 if (filter.Length > 0 && r.target.path.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
                 listed.Add(r);
             }
-            // The hidden first, then by the share seen, the largest objects first within.
-            listed.Sort((a, b) =>
-            {
-                int c = a.state.CompareTo(b.state);
-                if (c != 0) return c;
-                c = a.Share.CompareTo(b.Share);
-                return c != 0 ? c : b.target.triangleCount.CompareTo(a.target.triangleCount);
-            });
+            UiSort sort = state.sort;
+            listed.Sort((a, b) => Compare(a, b, sort));
             listedSet.UnionWith(listed);
+        }
+
+        // The list's own order: the hidden first, then by the share seen, the largest objects first within.
+        static int OwnOrder(VisibilityResult a, VisibilityResult b)
+        {
+            int c = a.state.CompareTo(b.state);
+            if (c != 0) return c;
+            c = a.Share.CompareTo(b.Share);
+            return c != 0 ? c : b.target.triangleCount.CompareTo(a.target.triangleCount);
+        }
+
+        static int ByColumn(VisibilityResult a, VisibilityResult b, string column)
+        {
+            switch (column)
+            {
+                case StateTitle: return a.state.CompareTo(b.state);
+                case ObjectTitle: return string.Compare(a.target.name, b.target.name, StringComparison.OrdinalIgnoreCase);
+                case SeenTitle: return a.Share.CompareTo(b.Share);
+                case TrisTitle: return a.target.triangleCount.CompareTo(b.target.triangleCount);
+                default: return 0;
+            }
+        }
+
+        /// <summary>Two rows of the list by the column the user ordered it by; rows equal in it, and a list not ordered, by the list's own order.</summary>
+        internal static int Compare(VisibilityResult a, VisibilityResult b, UiSort sort)
+        {
+            int c = sort.Active ? sort.Order(ByColumn(a, b, sort.by)) : 0;
+            return c != 0 ? c : OwnOrder(a, b);
         }
 
         bool Shown(VisibilityState which)
@@ -809,7 +835,13 @@ namespace SashaRX.UnityMeshLab
         // Only the rows in view are drawn: a level lists thousands.
         void DrawList()
         {
-            UiList.Header(("State", StateColumn), ("Object", 0f), ("Seen", ShareColumn), ("Tris", CountColumn), (null, RowActionsColumn));
+            if (UiList.Header(ref state.sort, (StateTitle, StateColumn, true), (ObjectTitle, 0f, true), (SeenTitle, ShareColumn, true), (TrisTitle, CountColumn, true),
+                    (null, RowActionsColumn, false)))
+            {
+                listDirty = true;
+                SaveWindowPreferences();
+                Repaint();
+            }
             UiList.Rows(ref scroll, ref listViewHeight, listed, DrawRow);
         }
 
