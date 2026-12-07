@@ -2,15 +2,19 @@
 //
 // After the move every mesh of the model lies -P from where it lay against the model's root (P the
 // new pivot in the root's space). Whoever owns an instance's placement moves its root by +P:
-//   - a scene, for an instance that is no part of another prefab's instance there;
-//   - a prefab asset, for an instance it holds (its own root excepted: a variant of the model is
-//     placed by whoever uses it).
+//   - a scene, for an instance that is no part of another prefab's instance there, or a nested one
+//     whose transform the scene overrides (the fix of its prefab asset does not reach through that);
+//   - a prefab asset, for an instance it holds, alike (its own root excepted: a variant of the model
+//     is placed by whoever uses it).
+// Every instance is checked before the write: its mesh nodes show the model's meshes, placed as in
+// the model, and nothing added to it shows one of them; otherwise the write is refused.
 // What was added to an instance at that level (a child object, a box, sphere or capsule collider,
 // a LODGroup) stood against the old geometry; it takes the same -P in its node's space. What came
 // with a base (the model, a variant) is fixed in that base, once. MeshColliders follow their mesh.
 //
 // Scan before the write, Apply after it: scene objects with Undo, prefab assets saved.
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
@@ -20,8 +24,20 @@ namespace SashaRX.UnityMeshLab
 {
     internal sealed class PivotConsumers
     {
-        readonly List<Transform> scene = new List<Transform>();
-        readonly List<string> prefabs = new List<string>();
+        // An instance of the model: where it stands, as scanned before anything was saved, and whether its
+        // placement is this level's to move (an outermost instance, or one whose transform this level overrides).
+        struct Instance
+        {
+            public Transform root;
+            public string path;
+            public Vector3 position;
+            public Quaternion rotation;
+            public Vector3 scale;
+            public bool move;
+        }
+
+        readonly List<Instance> scene = new List<Instance>();
+        readonly List<KeyValuePair<string, List<Instance>>> prefabs = new List<KeyValuePair<string, List<Instance>>>();
         readonly List<string> refusals = new List<string>();
         GameObject model;
 
@@ -39,28 +55,81 @@ namespace SashaRX.UnityMeshLab
             foreach (var root in CollisionConsumers.LoadedSceneRoots())
                 foreach (var t in root.GetComponentsInChildren<Transform>(true))
                 {
-                    if (PrefabUtility.IsOutermostPrefabInstanceRoot(t.gameObject) && IsModel(t.gameObject, model))
+                    if (PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) && IsModel(t.gameObject, model))
                     {
-                        consumers.scene.Add(t);
-                        consumers.Check(t, null);
+                        consumers.scene.Add(Scanned(t, null));
+                        consumers.Check(t, null, meshes);
                     }
                     if (t.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null && meshes.Contains(filter.sharedMesh)
                         && !PrefabUtility.IsPartOfPrefabInstance(filter)) consumers.Unpacked++;
                 }
-            consumers.prefabs.AddRange(CollisionConsumers.DependentPrefabs(fbxPath));
-            foreach (string path in consumers.prefabs)
+            foreach (string path in CollisionConsumers.DependentPrefabs(fbxPath))
+            {
+                var found = new List<Instance>();
                 CollisionConsumers.WithContents(path, contents =>
                 {
                     foreach (var t in contents.GetComponentsInChildren<Transform>(true))
-                        if (PrefabUtility.IsOutermostPrefabInstanceRoot(t.gameObject) && IsModel(t.gameObject, model)) consumers.Check(t, path);
+                    {
+                        if (!PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) || !IsModel(t.gameObject, model)) continue;
+                        found.Add(Scanned(t, contents.transform));
+                        consumers.Check(t, path, meshes);
+                    }
                     return false;
                 });
+                if (found.Count > 0) consumers.prefabs.Add(new KeyValuePair<string, List<Instance>>(path, found));
+            }
             return consumers;
         }
 
-        void Check(Transform instanceRoot, string prefab)
+        // An instance as it stands now. A prefab's own root (a variant of the model) is placed by whoever uses it.
+        static Instance Scanned(Transform t, Transform contents) => new Instance
         {
-            string why = Mismatch(instanceRoot, model);
+            root = t,
+            path = contents != null ? PathBelow(contents, t) : null,
+            position = t.localPosition,
+            rotation = t.localRotation,
+            scale = t.localScale,
+            move = t != contents && (PrefabUtility.IsOutermostPrefabInstanceRoot(t.gameObject) || PlacementOverridden(t)),
+        };
+
+        // A nested instance whose position, rotation or scale this level overrides: the fix its prefab
+        // asset gets does not reach through the override, so it is moved here.
+        static bool PlacementOverridden(Transform t)
+        {
+            var outermost = PrefabUtility.GetOutermostPrefabInstanceRoot(t.gameObject);
+            var source = PrefabUtility.GetCorrespondingObjectFromSource(t);
+            if (outermost == null || source == null) return false;
+            var modifications = PrefabUtility.GetPropertyModifications(outermost);
+            return modifications != null && modifications.Any(m => m.target == source && m.propertyPath != null
+                && (m.propertyPath.StartsWith("m_LocalPosition", StringComparison.Ordinal)
+                    || m.propertyPath.StartsWith("m_LocalRotation", StringComparison.Ordinal)
+                    || m.propertyPath.StartsWith("m_LocalScale", StringComparison.Ordinal)));
+        }
+
+        static string PathBelow(Transform root, Transform t)
+        {
+            var indices = new List<int>();
+            for (var at = t; at != root; at = at.parent) indices.Add(at.GetSiblingIndex());
+            indices.Reverse();
+            return string.Join("/", indices);
+        }
+
+        static Transform FindBelow(Transform root, string path)
+        {
+            if (string.IsNullOrEmpty(path)) return root;
+            var at = root;
+            foreach (string part in path.Split('/'))
+            {
+                int index = int.Parse(part, System.Globalization.CultureInfo.InvariantCulture);
+                if (index >= at.childCount) return null;
+                at = at.GetChild(index);
+            }
+            return at;
+        }
+
+        void Check(Transform instanceRoot, string prefab, HashSet<Mesh> meshes)
+        {
+            string why = Mismatch(instanceRoot, model, meshes);
             if (why != null) refusals.Add((prefab != null ? $"in '{prefab}', " : "") + why);
         }
 
@@ -68,15 +137,21 @@ namespace SashaRX.UnityMeshLab
         /// Why moving <paramref name="instanceRoot"/> by the pivot would not keep its meshes in place, or
         /// null: a mesh node of the model shows another mesh than the model's (an edit not saved into the
         /// FBX), or stands against the root otherwise than in the model (a position, rotation or scale
-        /// override below the root), so the shift made from the model's placement would not cancel there.
+        /// override below the root), so the shift made from the model's placement would not cancel there;
+        /// or an object added to the instance shows one of the model's meshes, which moves with the file.
         /// </summary>
-        internal static string Mismatch(Transform instanceRoot, GameObject model)
+        internal static string Mismatch(Transform instanceRoot, GameObject model, HashSet<Mesh> meshes = null)
         {
             var modelRoot = model.transform;
             foreach (var filter in instanceRoot.GetComponentsInChildren<MeshFilter>(true))
             {
                 var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(filter);
-                if (source == null || !source.transform.IsChildOf(modelRoot)) continue;
+                if (source == null || !source.transform.IsChildOf(modelRoot))
+                {
+                    if (meshes != null && filter.sharedMesh != null && meshes.Contains(filter.sharedMesh))
+                        return $"'{instanceRoot.name}/{filter.name}' was added to the instance and shows the model's mesh '{filter.sharedMesh.name}', which moves with the file: remove it or use a copy of the mesh first";
+                    continue;
+                }
                 if (filter.sharedMesh != source.sharedMesh)
                     return $"'{instanceRoot.name}/{filter.name}' shows '{(filter.sharedMesh != null ? filter.sharedMesh.name : "no mesh")}' instead of the model's mesh (an edit not saved into the FBX): save it or revert it first";
                 var placed = instanceRoot.worldToLocalMatrix * filter.transform.localToWorldMatrix;
@@ -98,27 +173,29 @@ namespace SashaRX.UnityMeshLab
         internal (int scene, int prefabs, int added) Apply(Vector3 pivot)
         {
             int movedScene = 0, savedPrefabs = 0, added = 0;
-            foreach (var root in scene.Where(t => t != null))
+            foreach (var instance in scene.Where(i => i.root != null))
             {
-                Undo.RecordObject(root, "Move Pivot");
-                root.localPosition = PivotMove.MovedPosition(root.localPosition, root.localRotation, root.localScale, pivot);
-                PrefabUtility.RecordPrefabInstancePropertyModifications(root);
-                added += KeepAdded(root, root, pivot, true);
-                movedScene++;
+                if (instance.move)
+                {
+                    Undo.RecordObject(instance.root, "Move Pivot");
+                    Place(instance.root, instance, pivot);
+                    movedScene++;
+                }
+                added += KeepAdded(instance.root, instance.root, pivot, true);
             }
-            foreach (string path in prefabs)
+            foreach (var entry in prefabs)
             {
                 int addedHere = 0;
-                bool saved = CollisionConsumers.WithContents(path, contents =>
+                bool saved = CollisionConsumers.WithContents(entry.Key, contents =>
                 {
                     bool changed = false;
-                    foreach (var t in contents.GetComponentsInChildren<Transform>(true))
+                    foreach (var instance in entry.Value)
                     {
-                        if (!PrefabUtility.IsOutermostPrefabInstanceRoot(t.gameObject) || !IsModel(t.gameObject, model)) continue;
-                        if (t != contents.transform)
+                        var t = FindBelow(contents.transform, instance.path);
+                        if (t == null || !IsModel(t.gameObject, model)) continue;
+                        if (instance.move)
                         {
-                            t.localPosition = PivotMove.MovedPosition(t.localPosition, t.localRotation, t.localScale, pivot);
-                            PrefabUtility.RecordPrefabInstancePropertyModifications(t);
+                            Place(t, instance, pivot);
                             changed = true;
                         }
                         int kept = KeepAdded(t, t, pivot, false);
@@ -132,6 +209,13 @@ namespace SashaRX.UnityMeshLab
                 added += addedHere;
             }
             return (movedScene, savedPrefabs, added);
+        }
+
+        // The instance's root by the pivot, from where it stood when scanned: a base saved since has not moved it twice.
+        static void Place(Transform t, Instance scanned, Vector3 pivot)
+        {
+            t.localPosition = PivotMove.MovedPosition(scanned.position, scanned.rotation, scanned.scale, pivot);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(t);
         }
 
         // What was added to the instance under instanceRoot at this level, from node down: each
