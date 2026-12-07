@@ -2316,6 +2316,7 @@ namespace SashaRX.UnityMeshLab
             }
             ctx.HasRepack = ctx.HasTransfer = false;
             uv0Analyzed = uv0Welded = false;
+            ForgetStageOutcomes();
             uv0Reports.Clear();
             ctx.ClearAllCaches();
             canvas.ClearHoverState(false);

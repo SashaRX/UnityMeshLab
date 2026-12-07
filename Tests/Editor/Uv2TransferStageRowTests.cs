@@ -106,6 +106,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ResettingTheWorkingCopiesForgetsEveryStage()
+        {
+            var workflow = Workflow(new UvToolContext());
+            for (int n = 1; n <= 5; n++)
+            {
+                SetOutcome(workflow, n, "Success");
+                NoteSettings(workflow, n);
+            }
+            typeof(UvTransferWorkflow).GetMethod("ForgetStageOutcomes", Private).Invoke(workflow, null);
+            for (int n = 1; n <= 5; n++)
+                Assert.AreEqual(UiState.NotRun, Stage(workflow, n).State, "stage " + n);
+        }
+
+        [Test]
         public void AFailedOrSkippedStageSaysSo()
         {
             var workflow = Workflow(new UvToolContext());

@@ -565,6 +565,13 @@ namespace SashaRX.UnityMeshLab
             if (n == 4) ForgetTransferOutcome();
         }
 
+        /// <summary>The working copies are gone: no stage holds a result, whatever it did before.</summary>
+        void ForgetStageOutcomes()
+        {
+            for (int i = 0; i < stageOutcome.Length; i++) stageOutcome[i] = StageStatus.Idle;
+            System.Array.Clear(stageSettingsAtRun, 0, stageSettingsAtRun.Length);
+        }
+
         /// <summary>
         /// A new atlas leaves a Transfer made from the old one behind: held, it is out of date
         /// (a fingerprint no settings match), else not run.
