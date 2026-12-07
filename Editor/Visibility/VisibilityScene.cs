@@ -61,7 +61,10 @@ namespace SashaRX.UnityMeshLab
         // up to dropHeight from where the player already is, again from each place so reached (VisibilityScene.Climbed).
         // The level's unwalkable part stays out.
         public bool parkour = true;
-        public float climbHeight = 2f, jumpGap = 2f, dropHeight = 4f;
+        // Defaults from the game's controller (FPSControllerSettings_Generic, Player health): warp (mantle) up to 2.1 m; a jump
+        // of 4 m/s against gravity 10 m/s² stays 0.8 s in the air, 4.4 m at a 5.5 m/s sprint; a fall faster than 9 m/s (4 m)
+        // hurts.
+        public float climbHeight = 2.1f, jumpGap = 4f, dropHeight = 4f;
 
         public VisibilitySettings Clone()
         {
