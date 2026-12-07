@@ -49,6 +49,8 @@ namespace SashaRX.UnityMeshLab
             uint renderingLayerMask = src.renderingLayerMask;
             int rendererPriority = src.rendererPriority, lightmapIndex = src.lightmapIndex, realtimeLightmapIndex = src.realtimeLightmapIndex;
             var mesh = src as MeshRenderer;
+            // Read now: the source may be gone (a prefab's contents unloaded) when the action runs.
+            bool isMesh = mesh != null;
             var receiveGI = mesh != null ? mesh.receiveGI : default;
             float scaleInLightmap = mesh != null ? mesh.scaleInLightmap : 1f;
             bool stitchLightmapSeams = mesh != null && mesh.stitchLightmapSeams;
@@ -67,7 +69,7 @@ namespace SashaRX.UnityMeshLab
                 dst.rendererPriority = rendererPriority;
                 dst.lightmapIndex = lightmapIndex;
                 dst.realtimeLightmapIndex = realtimeLightmapIndex;
-                if (mesh != null && dst is MeshRenderer dstMr)
+                if (isMesh && dst is MeshRenderer dstMr)
                 {
                     dstMr.receiveGI = receiveGI;
                     dstMr.scaleInLightmap = scaleInLightmap;

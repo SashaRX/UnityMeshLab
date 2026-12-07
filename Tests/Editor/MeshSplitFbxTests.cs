@@ -374,6 +374,7 @@ namespace SashaRX.UnityMeshLab.Tests
             materials[metal] = steel;
             crate.sharedMaterials = materials;
             crate.receiveShadows = false;
+            crate.scaleInLightmap = 0.5f;
             PrefabUtility.SaveAsPrefabAsset(contents, variant);
             PrefabUtility.UnloadPrefabContents(contents);
             var group = instance.AddComponent<LODGroup>();
@@ -390,6 +391,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 var part = Renderer(root, "Crate_Metal");
                 Assert.AreEqual("Steel", part.sharedMaterial.name, "the variant's material for the metal submesh goes to that part");
                 Assert.IsFalse(part.receiveShadows, "with its renderer settings");
+                Assert.AreEqual(0.5f, part.scaleInLightmap, "MeshRenderer ones too, read before the variant's contents were unloaded");
                 Assert.AreEqual("Wood", Renderer(root, "Crate_Wood").sharedMaterial.name);
             });
         }
@@ -435,6 +437,24 @@ namespace SashaRX.UnityMeshLab.Tests
             using var plan = FbxStructureWrite.Plan(path, left, 0);
 
             Assert.That(plan.refusals, Has.Some.Contains("'Crate_Metal'"), "the save would take the left-out submesh's faces out of the file");
+        }
+
+        [Test]
+        public void APartWhoseMaterialWasClearedIsRefused()
+        {
+            var (path, instance) = Model();
+            var group = instance.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.1f, instance.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(group);
+            SplitCrate(ctx);
+            Renderer(instance, "Crate_Metal").sharedMaterial = null;
+            var all = ctx.MeshEntries.Where(e => e.renderer != null)
+                .Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
+
+            using var plan = FbxStructureWrite.Plan(path, all, 0);
+
+            Assert.That(plan.refusals, Has.Some.Contains("'Crate_Metal': the part has no material"), "the part would keep the source's material");
         }
 
         [Test]

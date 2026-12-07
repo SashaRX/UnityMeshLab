@@ -478,6 +478,9 @@ namespace SashaRX.UnityMeshLab
                 var materials = UvToolHub.OriginalPreviewMaterials(entry.renderer, forAssetWrite: true);
                 var now = WithoutStrayPreviews(materials, new[] { original }, entry.renderer.name);
                 if (now.Length > 0 && now[0] != original) { part.material = now[0]; part.replaced = original; }
+                // A cleared material has no slot to write: the part would keep the source's.
+                if (now.Length > 0 && now[0] == null && original != null)
+                    plan.refusals.Add($"'{record.name}': the part has no material; the FBX cannot hold an empty slot, so give it one first");
             }
             split.parts.Add(part);
         }
