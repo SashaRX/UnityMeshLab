@@ -946,16 +946,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Run xatlas ComputeCharts + PackCharts on a background thread while
-        /// the main thread polls a cancellable progress bar. xatlas itself
-        /// can't be interrupted mid-pack (no native cancel API), so a "cancel"
-        /// click here means: stop showing progress, wait for the in-flight
-        /// pack to finish (since xatlas state is a process-wide singleton —
-        /// can't safely abandon it), then return cancelled. The user gets
-        /// reactive UI feedback even when the pack is slow.
-        ///
-        /// Returns true if pack completed normally, false if user cancelled
-        /// (caller should clean up via xatlasDestroy and skip output read).
+        /// A pack's precision work, shells × side² (saturating): brute force's scan, and the
+        /// measure that spends internal oversample (<see cref="kHeuristicCostBudget"/>).
         /// </summary>
         static long ComputePackCost(int shellCount, uint internalRes)
         {
@@ -1179,40 +1171,27 @@ namespace SashaRX.UnityMeshLab
         static Task<bool> WaitNativePackAsync(
             int shellCount, uint internalRes, Action nativePack, bool pumpEditor)
         {
-            var packTask = Task.Run(nativePack);
+            // A cancel that came before the pack starts no native work.
+            if (UvProgress.CancelRequested) return Task.FromResult(false);
+            var wait = new NativePackWait(Task.Run(nativePack), shellCount, internalRes);
             // Keep the phase string compact — the strip already shows the
             // outer operation title ("Repack" / "Run Full Pipeline"). Detail
             // carries the live metrics (shells, elapsed).
             UvProgress.SetPhase("xatlas pack", fraction: -1f);
 
-            return pumpEditor ? PollNativePackInteractive(packTask, shellCount, internalRes)
-                : Task.FromResult(WaitNativePackSync(packTask, shellCount, internalRes));
+            return pumpEditor ? PollNativePackInteractive(wait) : Task.FromResult(WaitNativePackSync(wait));
         }
 
-        static bool WaitNativePackSync(Task packTask, int shellCount, uint internalRes)
+        static bool WaitNativePackSync(NativePackWait wait)
         {
             // Headless / sync path — block on the calling thread. Used by
             // tests and by sweep loops where the caller is already a sync
             // method that cannot await without leaking async machinery.
-            bool cancelled = false;
-            while (!packTask.IsCompleted)
-            {
-                UvProgress.Report(-1f, $"{shellCount} shells @ {internalRes}²");
-                if (UvProgress.CancelRequested) { cancelled = true; break; }
-                System.Threading.Thread.Sleep(80);
-            }
-            try { packTask.Wait(); }
-            catch (Exception ex)
-            {
-                UvtLog.Error(UvtLog.Category.Repack, $"[xatlas] Pack task failed: {ex.Message}");
-                return false;
-            }
-            if (cancelled)
-                UvtLog.Warn(UvtLog.Category.Repack, "[xatlas] Pack cancelled by user (xatlas finished its in-flight operation; result discarded)");
-            return !cancelled;
+            while (!wait.Tick()) System.Threading.Thread.Sleep(80);
+            return wait.Finish();
         }
 
-        static Task<bool> PollNativePackInteractive(Task packTask, int shellCount, uint internalRes)
+        static Task<bool> PollNativePackInteractive(NativePackWait wait)
         {
             // Interactive path — drive polling from EditorApplication.update so
             // the editor main thread is never blocked while xatlas's native
@@ -1220,33 +1199,14 @@ namespace SashaRX.UnityMeshLab
             // the main thread (Unity invokes update callbacks there), so
             // awaiters resume on main thread without SyncContext hops.
             var tcs = new TaskCompletionSource<bool>();
-            bool cancelledFlag = false;
             EditorApplication.CallbackFunction tick = null;
             tick = () =>
             {
                 try
                 {
-                    UvProgress.Report(-1f, $"{shellCount} shells @ {internalRes}²");
-
-                    if (!cancelledFlag && UvProgress.CancelRequested)
-                        cancelledFlag = true;
-
-                    if (packTask.IsCompleted)
-                    {
-                        EditorApplication.update -= tick;
-                        if (packTask.IsFaulted)
-                        {
-                            var ex = packTask.Exception?.GetBaseException();
-                            UvtLog.Error(UvtLog.Category.Repack, $"[xatlas] Pack task failed: {ex?.Message}");
-                            tcs.TrySetResult(false);
-                        }
-                        else
-                        {
-                            if (cancelledFlag)
-                                UvtLog.Warn(UvtLog.Category.Repack, "[xatlas] Pack cancelled by user (xatlas finished its in-flight operation; result discarded)");
-                            tcs.TrySetResult(!cancelledFlag);
-                        }
-                    }
+                    if (!wait.Tick()) return;
+                    EditorApplication.update -= tick;
+                    tcs.TrySetResult(wait.Finish());
                 }
                 catch (Exception ex)
                 {
@@ -1256,6 +1216,146 @@ namespace SashaRX.UnityMeshLab
             };
             EditorApplication.update += tick;
             return tcs.Task;
+        }
+
+        // No pack the cost budgets let through takes this long: one that does is stuck, as one
+        // with a chart far longer than its atlas once was, and is stopped like a cancelled one.
+        internal static double PackTimeLimitSeconds { get; set; } = 180;
+        // A stopped pack ends within one chart, row or face. One that has not ended this long
+        // after the request (a library without the stop, or work the stop does not reach) is left
+        // to finish on its own thread, so that Cancel frees the editor in any case.
+        internal static double StopGraceSeconds { get; set; } = 5;
+
+        // A native pack the editor stopped waiting for. It still uses the atlas: the session it
+        // holds ends when it does (EndNativeSession), and script reloads wait until then.
+        sealed class AbandonedPack
+        {
+            internal Task pack;
+            internal volatile bool sessionEnded;
+        }
+        static AbandonedPack s_abandonedPack;
+
+        /// <summary>
+        /// Destroys the atlas and frees the session. After a pack the editor stopped waiting for,
+        /// both wait, on that pack's thread, for it to end: the atlas is still in use there, and
+        /// no other atlas may be created meanwhile.
+        /// </summary>
+        internal static void EndNativeSession()
+        {
+            var abandoned = System.Threading.Interlocked.Exchange(ref s_abandonedPack, null);
+            if (abandoned != null && !abandoned.pack.IsCompleted)
+            {
+                abandoned.pack.ContinueWith(_ =>
+                {
+                    try { EndNativeSessionNow(); }
+                    finally { abandoned.sessionEnded = true; }
+                }, TaskScheduler.Default);
+                return;
+            }
+            try { EndNativeSessionNow(); }
+            finally { if (abandoned != null) abandoned.sessionEnded = true; }
+        }
+
+        static void EndNativeSessionNow()
+        {
+            try { XatlasNative.xatlasDestroy(); }
+            finally { ReleaseNativeSession(); }
+        }
+
+        /// <summary>
+        /// One native pack as the editor waits on it: progress, Cancel and the time limit turn
+        /// into a stop request, and a pack that does not stop within the grace is abandoned.
+        /// </summary>
+        sealed class NativePackWait
+        {
+            readonly Task pack;
+            readonly string detail;
+            readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+            bool cancelled, timedOut, stopRequested, stopUnavailable;
+            double stopRequestedAt;
+
+            internal NativePackWait(Task pack, int shellCount, uint internalRes)
+            {
+                this.pack = pack;
+                detail = $"{shellCount} shells @ {internalRes}²";
+            }
+
+            /// <summary>
+            /// Leaves <paramref name="running"/> to finish on its own. Script reloads stay locked
+            /// until its session has ended: a domain reload under the running native call would
+            /// leave the atlas and the session to nobody. Called on the main thread.
+            /// </summary>
+            static void Abandon(Task running)
+            {
+                var abandoned = new AbandonedPack { pack = running };
+                s_abandonedPack = abandoned;
+                EditorApplication.LockReloadAssemblies();
+                EditorApplication.CallbackFunction unlock = null;
+                unlock = () =>
+                {
+                    if (!abandoned.sessionEnded) return;
+                    EditorApplication.update -= unlock;
+                    EditorApplication.UnlockReloadAssemblies();
+                };
+                EditorApplication.update += unlock;
+            }
+
+            /// <summary>Looks at the pack once; true when the wait is over, the pack ended or abandoned.</summary>
+            internal bool Tick()
+            {
+                UvProgress.Report(-1f, detail);
+                // Read before completion: a Cancel that came while the pack ended drops its result.
+                cancelled |= UvProgress.CancelRequested;
+                if (pack.IsCompleted) return true;
+                double now = clock.Elapsed.TotalSeconds;
+                timedOut |= !cancelled && now > PackTimeLimitSeconds;
+                if (!cancelled && !timedOut) return false;
+                if (!stopRequested)
+                {
+                    stopRequested = true;
+                    stopRequestedAt = now;
+                    stopUnavailable = !XatlasNative.xatlasRequestStop();
+                }
+                return now - stopRequestedAt > StopGraceSeconds;
+            }
+
+            /// <summary>Whether the pack completed with output; logs why not.</summary>
+            internal bool Finish()
+            {
+                string reason = null;
+                if (timedOut) reason = $"stopped after the {PackTimeLimitSeconds:F0} s limit";
+                if (cancelled) reason = "cancelled by user";
+                if (!pack.IsCompleted)
+                {
+                    Abandon(pack);
+                    UvtLog.Warn(UvtLog.Category.Repack, $"[xatlas] Pack {reason}; it did not stop within {StopGraceSeconds:F0} s" +
+                        (stopUnavailable ? " (the loaded native library cannot stop a pack: restart the editor after updating Mesh Lab)" : "") +
+                        ", so it is left to finish on its own and its result discarded. Repacks wait for it until then.");
+                    return false;
+                }
+                if (pack.IsFaulted)
+                {
+                    UvtLog.Error(UvtLog.Category.Repack, $"[xatlas] Pack task failed: {pack.Exception?.GetBaseException().Message}");
+                    return false;
+                }
+                if (reason != null)
+                {
+                    UvtLog.Warn(UvtLog.Category.Repack, $"[xatlas] Pack {reason} after {clock.Elapsed.TotalSeconds:F1} s; result discarded.");
+                    return false;
+                }
+                switch (XatlasNative.xatlasPackStatus())
+                {
+                    case XatlasNative.PackStatus.AtlasTooLarge:
+                        UvtLog.Warn(UvtLog.Category.Repack, "[xatlas] Pack refused: its atlas grew past 4.3 billion pixels (a 65536 px square). " +
+                            "A chart far longer than the atlas it was fitted to does this; lower the texel density or the atlas resolution, or split the model's long faces.");
+                        return false;
+                    case XatlasNative.PackStatus.Stopped:
+                        UvtLog.Warn(UvtLog.Category.Repack, "[xatlas] Pack stopped; result discarded.");
+                        return false;
+                    default:
+                        return true;
+                }
+            }
         }
 
         /// <summary>
@@ -1533,8 +1633,7 @@ namespace SashaRX.UnityMeshLab
             }
             finally
             {
-                try { XatlasNative.xatlasDestroy(); }
-                finally { ReleaseNativeSession(); }
+                EndNativeSession();
             }
 
             return result;
@@ -2364,8 +2463,7 @@ namespace SashaRX.UnityMeshLab
             }
             finally
             {
-                try { XatlasNative.xatlasDestroy(); }
-                finally { ReleaseNativeSession(); }
+                EndNativeSession();
             }
 
             return results;
