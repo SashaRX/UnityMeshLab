@@ -95,6 +95,94 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ReadingTheNextRoomAheadGivesTheSameProbes()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var settings = Settings();
+            settings.Space.MaxCells = 1_500_000;
+            ProbeRunResult Run(bool ahead)
+            {
+                bool was = ProbeRun.ReadAhead;
+                ProbeRun.ReadAhead = ahead;
+                try
+                {
+                    using (var run = new ProbeRun(scene, new ProbeSceneRules(), settings, new[] { "Area_A", "Area_B" }, Lightmapping.Tetrahedralize))
+                    {
+                        Pump(run);
+                        Assert.IsNull(run.Error, run.Error);
+                        Assert.IsNotNull(run.Result);
+                        return run.Result;
+                    }
+                }
+                finally
+                {
+                    ProbeRun.ReadAhead = was;
+                }
+            }
+
+            var alone = Run(false);
+            var ahead = Run(true);
+            Assert.AreEqual(2, ahead.Rooms.Count);
+            CollectionAssert.AreEqual(alone.Candidates.Select(candidate => candidate.position).ToList(),
+                ahead.Candidates.Select(candidate => candidate.position).ToList());
+            CollectionAssert.AreEqual(alone.Layout.Points.Select(point => point.position).ToList(),
+                ahead.Layout.Points.Select(point => point.position).ToList());
+            CollectionAssert.AreEqual(alone.Edges, ahead.Edges);
+        }
+
+        [Test]
+        public void CancellingARoomByRoomRunWithTheNextRoomStartedEndsItCancelled()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var settings = Settings();
+            settings.Space.MaxCells = 1_500_000;
+            using (var run = new ProbeRun(scene, new ProbeSceneRules(), settings, new[] { "Area_A", "Area_B" }, Lightmapping.Tetrahedralize))
+            {
+                // Through both rooms' reading: the second room's worker is running when Cancel comes.
+                for (int i = 0; i < 4 && run.Advance(); i++) { }
+                run.Cancel();
+                Pump(run);
+
+                Assert.IsTrue(run.Finished);
+                Assert.IsTrue(run.Cancelled);
+                Assert.IsNull(run.Error);
+                // Room by room, a cancelled run may keep the rooms it finished as an interrupted result.
+                Assert.IsTrue(run.Result == null || run.Result.Interrupted, "a cancelled run gives no whole result");
+                Assert.IsFalse(run.Waiting);
+            }
+        }
+
+        [Test]
+        public void ClosingWhileTheNextRoomIsReadAheadHandsOverEveryWorker()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var settings = Settings();
+            settings.Space.MaxCells = 1_500_000;
+            var run = new ProbeRun(scene, new ProbeSceneRules(), settings, new[] { "Area_A", "Area_B" }, Lightmapping.Tetrahedralize);
+            // Up to the second pass's first room, then one step: its worker has just started (a voxel space takes far longer
+            // than a step) and the next room is about to be read.
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            while (run.Advance() && !(run.Room != null && run.Room.StartsWith("assembly", System.StringComparison.Ordinal)))
+                Assert.Less(watch.Elapsed.TotalSeconds, 300.0, "never reached the second pass: " + run.Stage);
+            Assert.IsTrue(run.Advance(), run.Error);
+
+            Assert.IsTrue(run.Waiting, "the room's worker started a step ago is in flight");
+            Assert.IsTrue(run.Leave(out var work, out var cancellation));
+            try
+            {
+                // A worker that reads the cancel ends as a cancelled task, and Wait throws for it.
+                try { work.Wait(60000); }
+                catch (System.AggregateException e) when (e.Flatten().InnerExceptions.All(x => x is System.OperationCanceledException)) { }
+                Assert.IsTrue(work.IsCompleted, "the handed-over worker reads the cancel and ends");
+            }
+            finally
+            {
+                cancellation.Dispose();
+            }
+            Assert.IsTrue(run.Cancelled);
+        }
+
+        [Test]
         public void CancelStopsTheRunWithoutAResult()
         {
             var scene = Spawn(ProbeTestGeometry.Rooms(World));
