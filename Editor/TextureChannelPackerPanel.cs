@@ -163,6 +163,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         const string ColumnsKey = "TexturePacker.Columns";
+        static GUIStyle dropStyle;
+        static GUIStyle DropStyle => dropStyle ??= new GUIStyle(EditorStyles.centeredGreyMiniLabel);
         static readonly string[] RgbInputs = { "Whole RGB image", "Separate R / G / B" };
 
         /// <summary>A load or an export is in flight: the tab keeps the panel while it is, and the hub shows it in its strip.</summary>
@@ -307,10 +309,12 @@ namespace SashaRX.UnityMeshLab
                 UiFields.Label(label, tooltip, UiTheme.SmallLabelWidth);
                 Rect rect = GUILayoutUtility.GetRect(UiTheme.ThumbnailSize, UiTheme.ThumbnailSize,
                     GUILayout.Width(UiTheme.ThumbnailSize), GUILayout.Height(UiTheme.ThumbnailSize));
-                GUI.Box(rect, GUIContent.none);
                 bool has = !string.IsNullOrEmpty(slot.path);
+                bool dragged = GUI.enabled && DragAndDrop.paths.Length > 0 && rect.Contains(Event.current.mousePosition);
+                EditorGUI.DrawRect(rect, dragged ? UiTheme.DropZoneHover : UiTheme.DropZone);
                 if (loaded.TryGetValue(slot.path, out var source))
                     EditorGUI.DrawTextureTransparent(rect, source.thumbnail, ScaleMode.ScaleToFit);
+                else if (!has) GUI.Label(rect, new GUIContent("Drop", "Drop a texture file here."), DropStyle);
                 HandleDrop(rect, output, slot);
                 using (new EditorGUILayout.VerticalScope())
                 {
