@@ -150,6 +150,9 @@ namespace SashaRX.UnityMeshLab
         /// geometry is brought into the first one's local space with every attribute,
         /// the first object keeps its components, references and static flags and is
         /// renamed <c>{base}_LOD{n}</c>, the others leave the LODGroup and are destroyed.
+        /// When the objects are nodes of the first one's FBX, the merge is a scene edit of the
+        /// first node's mesh with a <see cref="MeshMergeRecords"/> entry: Overwrite FBX writes
+        /// the merged geometry into that node and removes the other nodes from the file.
         /// Returns how many groups were merged.
         /// </summary>
         public static int MergeSameMaterial(UvToolContext ctx, IEnumerable<MergeGroup> groups, string undoLabel)
@@ -164,6 +167,8 @@ namespace SashaRX.UnityMeshLab
                 if (first.renderer == null || first.meshFilter == null) continue;
                 var firstMesh = first.originalMesh ?? first.fbxMesh;
                 if (firstMesh == null) continue;
+                // Read before anything is destroyed: which nodes of the first object's FBX the merge takes in.
+                var record = FileRecord(group);
                 var parts = new List<(Mesh mesh, Matrix4x4 toFirst)>();
                 var destroy = new List<GameObject>();
                 var absorbedEdits = new List<(Mesh edit, MeshFilter filter)>();
@@ -194,8 +199,21 @@ namespace SashaRX.UnityMeshLab
                 // Refresh restores the context before rebuilding entries. The merge is
                 // the new scene baseline, so restoration must keep it alive; a scene edit it
                 // absorbed is no longer this entry's (its link stays for the Undo that brings it back).
-                first.fbxMesh = first.originalMesh = mergedMesh;
-                first.sceneEditMesh = null;
+                // From an FBX, the merged mesh is the first renderer's scene edit of its imported
+                // mesh, which the FBX save writes as that node's geometry, and the record tells the
+                // save which nodes the merge removed; otherwise it stands on its own.
+                if (record != null)
+                {
+                    first.originalMesh = first.sceneEditMesh = mergedMesh;
+                    record.merged = mergedMesh;
+                    SceneEditRegistry.Register(first.meshFilter, first.fbxMesh, mergedMesh);
+                    MeshMergeRecords.Add(record);
+                }
+                else
+                {
+                    first.fbxMesh = first.originalMesh = mergedMesh;
+                    first.sceneEditMesh = null;
+                }
                 RemoveFromLodGroup(ctx.LodGroup, destroy, undoLabel);
                 foreach (var go in destroy)
                 {
@@ -228,6 +246,34 @@ namespace SashaRX.UnityMeshLab
                         UvtLog.Warn($"[Merge] LOD{li} has no renderers after merge.");
             }
             return merged;
+        }
+
+        /// <summary>
+        /// What the FBX save needs to write a merge into the first object's file: its node and
+        /// the nodes of the others, or why it cannot (a part from another file, or generated).
+        /// Null when the first object is not from an FBX: the merge then stays a scene object.
+        /// </summary>
+        internal static MeshMergeRecords.Record FileRecord(MergeGroup group)
+        {
+            var first = group.entries[0];
+            string fbxPath = first.fbxMesh != null ? AssetDatabase.GetAssetPath(first.fbxMesh) : null;
+            if (!SidecarStore.IsFbxPath(fbxPath)) return null;
+            var kept = MeshMergeRecords.PartOf(first, fbxPath);
+            if (kept == null) return null;
+            var record = new MeshMergeRecords.Record { fbxPath = fbxPath, kept = kept };
+            string file = System.IO.Path.GetFileName(fbxPath);
+            foreach (var e in group.entries)
+            {
+                if (e == first || e?.renderer == null || (e.originalMesh ?? e.fbxMesh) == null) continue;
+                var part = MeshMergeRecords.PartOf(e, fbxPath);
+                if (part == null)
+                    record.refusal ??= $"'{e.renderer.name}' was merged into '{first.renderer.name}' but is no node of '{file}', so the file cannot drop it";
+                else if (part.meshName == kept.meshName && part.nodeName == kept.nodeName)
+                    record.refusal ??= $"'{e.renderer.name}' and '{first.renderer.name}' are both the FBX node '{kept.nodeName}', so the file cannot drop one of them";
+                else if (!record.absorbed.Exists(p => p.meshName == part.meshName && p.nodeName == part.nodeName))
+                    record.absorbed.Add(part);
+            }
+            return record;
         }
 
         /// <summary>
@@ -419,7 +465,7 @@ namespace SashaRX.UnityMeshLab
 
         // A checker or shell-colour preview swaps the renderers' materials; read the
         // real ones, and never let a preview material survive on a new child.
-        static void RestorePreviews()
+        internal static void RestorePreviews()
         {
             if (CheckerTexturePreview.IsActive) CheckerTexturePreview.Restore();
             if (ShellColorModelPreview.IsActive) ShellColorModelPreview.Restore();

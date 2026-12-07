@@ -1,0 +1,94 @@
+// MeshMergeRecords.cs — which FBX nodes a Merge took in, for the save that writes it into the file.
+
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    /// <summary>
+    /// What a Merge Same-Material of FBX-backed renderers made, by its merged mesh: the file, the
+    /// node that kept its object and took the merged geometry, and the nodes whose objects the
+    /// merge removed. The merged mesh is the kept renderer's scene edit of its imported mesh
+    /// (<see cref="SceneEditRegistry"/>), so the FBX save writes it as that node's new geometry;
+    /// this record tells the save to remove the other nodes from the file as well, or why it
+    /// cannot (a part from another file or none). Records live as long as the editor session,
+    /// like the scene edits they describe; a record whose merged mesh is gone (Undo, a save that
+    /// released it) is dropped when room is needed.
+    /// </summary>
+    sealed class MeshMergeRecords : ScriptableSingleton<MeshMergeRecords>
+    {
+        internal const int Capacity = 256;
+
+        /// <summary>A node of the file as a renderer stands for it.</summary>
+        [Serializable]
+        internal sealed class Part
+        {
+            /// <summary>The FBX mesh the renderer showed, as Unity imported it.</summary>
+            public string meshName;
+            /// <summary>The model node the renderer is: its original prefab source's name, else its own.</summary>
+            public string nodeName;
+            /// <summary>The renderer is no prefab instance of the model: its node is known only by its current name.</summary>
+            public bool nameOnly;
+        }
+
+        [Serializable]
+        internal sealed class Record
+        {
+            public Mesh merged;
+            public string fbxPath;
+            public Part kept;
+            public List<Part> absorbed = new List<Part>();
+            /// <summary>Why the file cannot take this merge as an edit; null when it can.</summary>
+            public string refusal;
+        }
+
+        [SerializeField] List<Record> records = new List<Record>();
+
+        internal static int Count => instance.records.Count;
+
+        /// <summary>Records <paramref name="record"/> for its merged mesh, replacing an earlier record of that mesh.</summary>
+        internal static void Add(Record record)
+        {
+            if (record?.merged == null) return;
+            var records = instance.records;
+            records.RemoveAll(r => r.merged == record.merged);
+            if (records.Count >= Capacity)
+            {
+                int gone = records.FindIndex(r => r.merged == null);
+                if (gone >= 0) records.RemoveAt(gone);
+            }
+            records.Add(record);
+        }
+
+        /// <summary>The merge that made <paramref name="merged"/> from nodes of <paramref name="fbxPath"/>; null when there is none.</summary>
+        internal static Record Find(Mesh merged, string fbxPath)
+        {
+            if (merged == null || string.IsNullOrEmpty(fbxPath)) return null;
+            return instance.records.Find(r => r.merged == merged && string.Equals(r.fbxPath, fbxPath, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// The node of the FBX that <paramref name="entry"/>'s renderer stands for, when its mesh is
+        /// imported from <paramref name="fbxPath"/>; null otherwise (a generated mesh, another file).
+        /// </summary>
+        internal static Part PartOf(MeshEntry entry, string fbxPath)
+        {
+            var imported = entry?.fbxMesh;
+            if (imported == null || entry.renderer == null || string.IsNullOrEmpty(fbxPath) || !EditorUtility.IsPersistent(imported)
+                || !string.Equals(AssetDatabase.GetAssetPath(imported), fbxPath, StringComparison.OrdinalIgnoreCase))
+                return null;
+            // A prefab instance's child may be renamed, at any level of nested prefabs: its
+            // model node is its original source's name.
+            bool instanceOfModel = PrefabUtility.GetCorrespondingObjectFromSource(entry.renderer) != null;
+            var original = instanceOfModel ? PrefabUtility.GetCorrespondingObjectFromOriginalSource(entry.renderer) : null;
+            return new Part
+            {
+                meshName = imported.name,
+                nodeName = original != null ? original.name : entry.renderer.name,
+                nameOnly = original == null,
+            };
+        }
+    }
+}

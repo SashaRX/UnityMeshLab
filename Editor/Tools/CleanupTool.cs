@@ -152,6 +152,7 @@ namespace SashaRX.UnityMeshLab
         {
             ClearShownCheck();
             materialIssues = null;
+            modelMaterials = null;
             colliderIssues = null;
             sceneIssues = null;
             meshReport = null;
@@ -238,6 +239,7 @@ namespace SashaRX.UnityMeshLab
             EditorGUI.indentLevel++;
             DrawMaterialsSection();
             EditorGUI.indentLevel--;
+            DrawMaterialReplace();
         }
 
         void DrawMeshDataGroup()
@@ -381,6 +383,7 @@ namespace SashaRX.UnityMeshLab
         void ScanMaterials()
         {
             materialIssues = new List<MaterialIssue>();
+            ScanModelMaterials();
 
             // Build LOD0 material map: groupKey → Material[]
             var lod0Mats = new Dictionary<string, Material[]>();
@@ -2130,6 +2133,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     GUI.enabled = true;
                     GUI.backgroundColor = bgc;
+                    UiStatus.Note("Overwrite FBX writes a merge of FBX nodes into the file: the first object's node takes the merged geometry, the other nodes are removed.");
                 }
             }
         }

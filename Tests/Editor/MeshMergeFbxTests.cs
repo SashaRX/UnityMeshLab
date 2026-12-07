@@ -1,0 +1,202 @@
+// MeshMergeFbxTests.cs — Merge Same-Material of FBX nodes, saved into the FBX document: the
+// kept node takes the merged geometry, the merged-away nodes leave the file, the rest stays.
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Autodesk.Fbx;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    public class MeshMergeFbxTests
+    {
+        string folder;
+        readonly List<UnityEngine.Object> created = new List<UnityEngine.Object>();
+
+        [SetUp]
+        public void SetUp()
+        {
+            folder = "Assets/MeshLabMergeFbx_" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            foreach (var o in created) if (o) UnityEngine.Object.DestroyImmediate(o);
+            created.Clear();
+            AssetDatabase.DeleteAsset(folder);
+        }
+
+        // Three quad nodes: Crate at the origin, Bolt beside it, Other further away. With
+        // instanced, Other shows Crate's mesh.
+        static void WriteModel(string path, bool instanced)
+        {
+            using var manager = FbxManager.Create();
+            var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
+            manager.SetIOSettings(io);
+            var scene = FbxScene.Create(manager, "Merge");
+            FbxMesh Quad(string name, double size) => FbxStructureEdit.CreateMesh(scene, name, new FbxMeshData
+            {
+                controlPoints = new double[] { 0, 0, 0, size, 0, 0, size, size, 0, 0, size, 0 },
+                polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 },
+            });
+            var crate = Quad("Crate", 100);
+            void Node(string name, FbxMesh mesh, double x)
+            {
+                var node = FbxNode.Create(scene, name);
+                node.LclTranslation.Set(new FbxDouble3(x, 0, 0));
+                node.SetNodeAttribute(mesh);
+                scene.GetRootNode().AddChild(node);
+            }
+            Node("Crate", crate, 0);
+            Node("Bolt", Quad("Bolt", 30), 200);
+            Node("Other", instanced ? crate : Quad("Other", 50), 500);
+            using var exporter = FbxExporter.Create(manager, "Write");
+            int format = manager.GetIOPluginRegistry().FindWriterIDByDescription("FBX binary (*.fbx)");
+            Assert.IsTrue(exporter.Initialize(path, format, io) && exporter.Export(scene));
+        }
+
+        // The model imported readable, placed in the scene as a prefab instance with a LODGroup,
+        // Crate and Bolt sharing a material, Other another.
+        (string path, UvToolContext ctx, GameObject instance) Scene(bool instanced)
+        {
+            string path = folder + "/model.fbx";
+            WriteModel(Path.GetFullPath(path), instanced);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+            importer.isReadable = true;
+            importer.generateSecondaryUV = false;
+            importer.materialImportMode = ModelImporterMaterialImportMode.None;
+            importer.SaveAndReimport();
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            created.Add(instance);
+            var shared = new Material(Shader.Find("Standard")) { name = "Shared" };
+            var other = new Material(Shader.Find("Standard")) { name = "Other" };
+            created.Add(shared); created.Add(other);
+            var renderers = instance.GetComponentsInChildren<MeshRenderer>();
+            foreach (var r in renderers) r.sharedMaterial = r.name == "Other" ? other : shared;
+            var group = instance.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.1f, renderers.Cast<Renderer>().ToArray()) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(group);
+            ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
+            return (path, ctx, instance);
+        }
+
+        static Vector3[] WorldPoints(Mesh mesh, Transform transform)
+            => mesh.vertices.Select(transform.TransformPoint).Distinct(new Near()).OrderBy(v => v.x).ThenBy(v => v.y).ThenBy(v => v.z).ToArray();
+
+        sealed class Near : IEqualityComparer<Vector3>
+        {
+            public bool Equals(Vector3 a, Vector3 b) => (a - b).sqrMagnitude < 1e-8f;
+            public int GetHashCode(Vector3 v) => 0;
+        }
+
+        [Test]
+        public void MergeIsWrittenIntoTheKeptNodeAndTheMergedNodesLeaveTheFile()
+        {
+            var (path, ctx, instance) = Scene(false);
+            var report = MeshSplitMerge.Scan(ctx);
+            Assert.AreEqual(1, report.merge.Count);
+            CollectionAssert.AreEquivalent(new[] { "Crate", "Bolt" }, report.merge[0].entries.Select(e => e.renderer.name));
+            report.merge[0].entries.Sort((a, b) => a.renderer.name == "Crate" ? -1 : b.renderer.name == "Crate" ? 1 : 0);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+
+            var kept = instance.GetComponentsInChildren<MeshFilter>().Single(f => f.sharedMesh != null && !EditorUtility.IsPersistent(f.sharedMesh));
+            var merged = kept.sharedMesh;
+            var expected = WorldPoints(merged, kept.transform);
+            Assert.AreEqual(8, expected.Length, "both quads, in the kept object's space");
+            var entry = ctx.MeshEntries.Single(e => e.meshFilter == kept);
+            Assert.AreSame(merged, entry.sceneEditMesh, "the merge is the kept renderer's scene edit");
+            Assert.AreEqual(path, AssetDatabase.GetAssetPath(entry.fbxMesh), "of the mesh it imports");
+            var record = MeshMergeRecords.Find(merged, path);
+            Assert.IsNotNull(record);
+            Assert.IsNull(record.refusal);
+            Assert.AreEqual("Crate", record.kept.nodeName);
+            CollectionAssert.AreEqual(new[] { "Bolt" }, record.absorbed.Select(p => p.nodeName));
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            using (var saved = FbxSourceDocument.Load(Path.GetFullPath(path)))
+            {
+                Assert.IsEmpty(FbxStructureEdit.FindNodes(saved.Scene, "Bolt"), "the merged-away node left the file");
+                Assert.AreEqual(1, FbxStructureEdit.FindNodes(saved.Scene, "Crate").Count);
+                var other = FbxStructureEdit.FindNodes(saved.Scene, "Other").Single().GetMesh();
+                Assert.AreEqual(4, other.GetControlPointsCount(), "a node the merge did not take is left as it was");
+                Assert.AreEqual(2, saved.Meshes.Count, "the removed node's mesh went with it");
+            }
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            CollectionAssert.AreEquivalent(new[] { "Crate", "Other" }, model.GetComponentsInChildren<MeshRenderer>().Select(r => r.name));
+            Assert.IsTrue(EditorUtility.IsPersistent(kept.sharedMesh), "the kept renderer shows the written mesh");
+            Assert.AreEqual(path, AssetDatabase.GetAssetPath(kept.sharedMesh));
+            var actual = WorldPoints(kept.sharedMesh, kept.transform);
+            Assert.AreEqual(expected.Length, actual.Length);
+            for (int i = 0; i < expected.Length; i++)
+                Assert.That(Vector3.Distance(expected[i], actual[i]), Is.LessThan(1e-4f), $"point {i}: {expected[i]} vs {actual[i]}");
+        }
+
+        [Test]
+        public void AMergeOfAnInstancedMeshShownByAnotherNodeIsRefused()
+        {
+            var (path, ctx, _) = Scene(true);
+            var report = MeshSplitMerge.Scan(ctx);
+            report.merge[0].entries.Sort((a, b) => a.renderer.name == "Crate" ? -1 : b.renderer.name == "Crate" ? 1 : 0);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+            var group = ctx.MeshEntries.Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
+            using var plan = FbxStructureWrite.Plan(path, group, 0);
+            Assert.AreEqual(1, plan.merges.Count);
+            string output = Path.Combine(Path.GetTempPath(), "merge_" + Guid.NewGuid().ToString("N") + ".fbx");
+            var before = File.ReadAllBytes(path);
+            var error = Assert.Throws<FbxStructureRefusalException>(() => FbxChannelWrite.Write(path,
+                group.Select(p => p.e.PreviewCopy(p.Item2)).ToList(), FbxChannelWrite.Supported, output, null, plan));
+            StringAssert.Contains("'Other'", error.Message);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(path));
+            Assert.IsFalse(File.Exists(output));
+        }
+
+        [Test]
+        public void AMergeWithAnObjectFromNoFileIsRefusedWithTheReason()
+        {
+            var (path, ctx, instance) = Scene(false);
+            // Bolt shows a mesh of its own now, made in the scene: no node of the file.
+            var bolt = instance.GetComponentsInChildren<MeshFilter>().Single(f => f.name == "Bolt");
+            var loose = UnityEngine.Object.Instantiate(bolt.sharedMesh);
+            created.Add(loose);
+            bolt.sharedMesh = loose;
+            ctx.Refresh(ctx.LodGroup);
+            var report = MeshSplitMerge.Scan(ctx);
+            report.merge[0].entries.Sort((a, b) => a.renderer.name == "Crate" ? -1 : b.renderer.name == "Crate" ? 1 : 0);
+            var record = MeshSplitMerge.FileRecord(report.merge[0]);
+            Assert.IsNotNull(record);
+            StringAssert.Contains("'Bolt'", record.refusal);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+            var group = ctx.MeshEntries.Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
+            using var plan = FbxStructureWrite.Plan(path, group, 0);
+            Assert.That(plan.refusals, Has.Some.Contains("'Bolt'"));
+        }
+
+        [Test]
+        public void ReplaceMaterialSwapsEverySlotOfThatMaterialWithUndo()
+        {
+            var (_, ctx, instance) = Scene(false);
+            var shared = instance.GetComponentsInChildren<MeshRenderer>().First(r => r.name == "Crate").sharedMaterial;
+            var replacement = new Material(Shader.Find("Standard")) { name = "Replacement" };
+            created.Add(replacement);
+            CollectionAssert.AreEquivalent(new[] { "Shared", "Other" }, CleanupTool.ModelMaterials(ctx.MeshEntries).Select(m => m.name));
+            Undo.IncrementCurrentGroup();
+            Assert.AreEqual(2, CleanupTool.ReplaceMaterial(ctx.MeshEntries, shared, replacement, "test replace"));
+            var names = instance.GetComponentsInChildren<MeshRenderer>().ToDictionary(r => r.name, r => r.sharedMaterial.name);
+            Assert.AreEqual("Replacement", names["Crate"]);
+            Assert.AreEqual("Replacement", names["Bolt"]);
+            Assert.AreEqual("Other", names["Other"]);
+            Undo.PerformUndo();
+            Assert.AreSame(shared, instance.GetComponentsInChildren<MeshRenderer>().First(r => r.name == "Bolt").sharedMaterial);
+        }
+    }
+}
+#endif
