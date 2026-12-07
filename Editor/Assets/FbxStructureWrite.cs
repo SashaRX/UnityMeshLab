@@ -1398,104 +1398,147 @@ namespace SashaRX.UnityMeshLab
                 var keys = new FaceKeys(tag, readable);
                 if (!keys.SameChannels) return null;
                 var topology = new FbxLayerChannels.Topology(r.mesh);
-                // The result's faces, by their key.
-                var pool = new Dictionary<(int, long, long, long, long), List<int>>();
-                var resultFaces = new List<(int submesh, int[] vertices)>();
-                for (int s = 0; s < readable.subMeshCount; s++)
-                {
-                    var t = readable.GetTopology(s);
-                    if (t != MeshTopology.Triangles && t != MeshTopology.Quads) continue;
-                    int size = t == MeshTopology.Quads ? 4 : 3;
-                    var indices = readable.GetIndices(s);
-                    for (int f = 0; f + size <= indices.Length; f += size)
-                    {
-                        var face = new int[size];
-                        Array.Copy(indices, f, face, 0, size);
-                        var key = keys.ResultFace(s, face);
-                        if (!pool.TryGetValue(key, out var list)) pool[key] = list = new List<int>();
-                        list.Add(resultFaces.Count);
-                        resultFaces.Add((s, face));
-                    }
-                }
-                // The import's faces of each polygon of the file.
-                var polygonFaces = new Dictionary<int, List<(int, long, long, long, long)>>();
-                var split = new HashSet<int>();
-                for (int s = 0; s < tag.submeshCorners.Length && s < tag.submeshFaceSizes.Length; s++)
-                {
-                    int size = tag.submeshFaceSizes[s];
-                    var corners = tag.submeshCorners[s];
-                    for (int f = 0; f + size <= corners.Length; f += size)
-                    {
-                        var face = new int[size];
-                        Array.Copy(corners, f, face, 0, size);
-                        if (face.Any(c => c < 0 || c >= topology.CornerCount)) return null;
-                        int p = topology.cornerPolygon[face[0]];
-                        if (face.Any(c => topology.cornerPolygon[c] != p)) { split.Add(p); continue; }
-                        if (!polygonFaces.TryGetValue(p, out var list)) polygonFaces[p] = list = new List<(int, long, long, long, long)>();
-                        list.Add(keys.FileFace(s, face));
-                    }
-                }
+                var resultFaces = ResultFaces(readable, keys, out var pool);
+                var polygonFaces = ImportFaces(tag, topology, keys, out var split);
+                if (polygonFaces == null) return null;
                 var used = new bool[resultFaces.Count];
-                var kept = new List<int>();
-                for (int p = 0; p < topology.polygonSizes.Length; p++)
-                {
-                    // A polygon Unity shows no face of (one without area) stays as the file has it.
-                    if (!polygonFaces.TryGetValue(p, out var faces)) { if (!split.Contains(p)) kept.Add(p); continue; }
-                    if (split.Contains(p)) continue;
-                    var taken = new List<int>();
-                    foreach (var key in faces)
-                    {
-                        int at = pool.TryGetValue(key, out var list) ? list.FindIndex(i => !used[i]) : -1;
-                        if (at < 0) break;
-                        used[list[at]] = true;
-                        taken.Add(list[at]);
-                    }
-                    if (taken.Count == faces.Count) { kept.Add(p); continue; }
-                    foreach (int i in taken) used[i] = false;
-                }
+                var kept = Unchanged(topology, polygonFaces, split, pool, used);
                 var pieces = new List<FbxPolygonCopy.Piece>
                 {
                     new FbxPolygonCopy.Piece { mesh = r.mesh, polygons = kept, uvNames = options.uvSetNamesOf?.Invoke(r.mesh.GetName()), ngon = options.ngonCut?.Invoke(r.mesh) },
                 };
                 changedFaces = used.Count(u => !u);
-                if (changedFaces > 0)
-                {
-                    var source = SourceOf(result, r, options);
-                    // A file without normals has them calculated on import: the changed faces go in
-                    // without normals too, or the kept polygons would be given flat ones beside them.
-                    if (FbxLayerChannels.NormalElement(r.mesh) == null) source.normals = null;
-                    for (int s = 0; s < source.submeshTriangles.Length; s++)
-                    {
-                        if (source.submeshTriangles[s] == null) continue;
-                        var left = new List<int>();
-                        for (int i = 0; i < resultFaces.Count; i++)
-                            if (!used[i] && resultFaces[i].submesh == s) left.AddRange(resultFaces[i].vertices);
-                        source.submeshTriangles[s] = left.ToArray();
-                    }
-                    var changed = FbxMeshData.FromTriangles(source, r.fit, r.reverse, r.submeshMaterials);
-                    if (changed.polygonSizes.Length > 0)
-                    {
-                        temporary = FbxStructureEdit.CreateMesh(scene, r.mesh.GetName() + "__changed", changed);
-                        pieces.Add(new FbxPolygonCopy.Piece { mesh = temporary, uvNames = changed.uvNames });
-                    }
-                }
-                FbxMesh made;
-                try { made = FbxPolygonCopy.Build(scene, r.mesh.GetName(), pieces, FbxPolygonCopy.KeepMaterials, options.warnings); }
-                catch (System.IO.InvalidDataException error)
-                {
-                    options.warnings.Add($"{error.Message}; '{r.name}' is written from Unity's mesh");
-                    return null;
-                }
-                var expected = FbxMeshData.FromTriangles(SourceOf(result, r, options), r.fit, r.reverse, null);
-                if (SamePoints(FbxStructureEdit.ControlPoints(made), expected.controlPoints)) return made;
-                made.Destroy();
-                return null;
+                if (changedFaces > 0) temporary = ChangedFaces(scene, r, result, options, resultFaces, used, pieces);
+                return BuildKept(scene, r, result, options, pieces);
             }
             finally
             {
                 temporary?.Destroy();
                 if (copy) Object.DestroyImmediate(readable);
             }
+        }
+
+        // The result's faces, each with its key in the pool.
+        static List<(int submesh, int[] vertices)> ResultFaces(Mesh readable, FaceKeys keys, out Dictionary<(int, long, long, long, long), List<int>> pool)
+        {
+            pool = new Dictionary<(int, long, long, long, long), List<int>>();
+            var resultFaces = new List<(int submesh, int[] vertices)>();
+            for (int s = 0; s < readable.subMeshCount; s++)
+            {
+                var t = readable.GetTopology(s);
+                if (t != MeshTopology.Triangles && t != MeshTopology.Quads) continue;
+                int size = t == MeshTopology.Quads ? 4 : 3;
+                var indices = readable.GetIndices(s);
+                for (int f = 0; f + size <= indices.Length; f += size)
+                {
+                    var face = new int[size];
+                    Array.Copy(indices, f, face, 0, size);
+                    var key = keys.ResultFace(s, face);
+                    if (!pool.TryGetValue(key, out var list)) pool[key] = list = new List<int>();
+                    list.Add(resultFaces.Count);
+                    resultFaces.Add((s, face));
+                }
+            }
+            return resultFaces;
+        }
+
+        // The import's faces of each polygon of the file; a polygon whose faces mix corners of
+        // others is split. Null when the tags name corners the file does not have.
+        static Dictionary<int, List<(int, long, long, long, long)>> ImportFaces(FbxChannelWrite.Tagged tag, FbxLayerChannels.Topology topology, FaceKeys keys, out HashSet<int> split)
+        {
+            var polygonFaces = new Dictionary<int, List<(int, long, long, long, long)>>();
+            split = new HashSet<int>();
+            for (int s = 0; s < tag.submeshCorners.Length && s < tag.submeshFaceSizes.Length; s++)
+            {
+                int size = tag.submeshFaceSizes[s];
+                var corners = tag.submeshCorners[s];
+                for (int f = 0; f + size <= corners.Length; f += size)
+                {
+                    var face = new int[size];
+                    Array.Copy(corners, f, face, 0, size);
+                    if (face.Any(c => c < 0 || c >= topology.CornerCount)) return null;
+                    int p = topology.cornerPolygon[face[0]];
+                    if (face.Any(c => topology.cornerPolygon[c] != p))
+                    {
+                        split.Add(p);
+                        continue;
+                    }
+                    if (!polygonFaces.TryGetValue(p, out var list)) polygonFaces[p] = list = new List<(int, long, long, long, long)>();
+                    list.Add(keys.FileFace(s, face));
+                }
+            }
+            return polygonFaces;
+        }
+
+        // The file's polygons Unity still shows face for face; their faces are marked used.
+        static List<int> Unchanged(FbxLayerChannels.Topology topology, Dictionary<int, List<(int, long, long, long, long)>> polygonFaces,
+            HashSet<int> split, Dictionary<(int, long, long, long, long), List<int>> pool, bool[] used)
+        {
+            var kept = new List<int>();
+            for (int p = 0; p < topology.polygonSizes.Length; p++)
+            {
+                if (split.Contains(p)) continue;
+                // A polygon Unity shows no face of (one without area) stays as the file has it.
+                if (!polygonFaces.TryGetValue(p, out var faces) || AllTaken(faces, pool, used)) kept.Add(p);
+            }
+            return kept;
+        }
+
+        // Every face of a polygon matched to an unused face of the result (marked used), or none.
+        static bool AllTaken(List<(int, long, long, long, long)> faces, Dictionary<(int, long, long, long, long), List<int>> pool, bool[] used)
+        {
+            var taken = new List<int>();
+            foreach (var key in faces)
+            {
+                int at = pool.TryGetValue(key, out var list) ? list.FindIndex(i => !used[i]) : -1;
+                if (at < 0) break;
+                used[list[at]] = true;
+                taken.Add(list[at]);
+            }
+            if (taken.Count == faces.Count) return true;
+            foreach (int i in taken) used[i] = false;
+            return false;
+        }
+
+        // The kept polygons and the changed faces as one mesh, when it puts its points where
+        // Unity's mesh has them; otherwise null.
+        static FbxMesh BuildKept(FbxScene scene, Reference r, Mesh result, Options options, List<FbxPolygonCopy.Piece> pieces)
+        {
+            FbxMesh made;
+            try { made = FbxPolygonCopy.Build(scene, r.mesh.GetName(), pieces, FbxPolygonCopy.KeepMaterials, options.warnings); }
+            catch (System.IO.InvalidDataException error)
+            {
+                options.warnings.Add($"{error.Message}; '{r.name}' is written from Unity's mesh");
+                return null;
+            }
+            var expected = FbxMeshData.FromTriangles(SourceOf(result, r, options), r.fit, r.reverse, null);
+            if (SamePoints(FbxStructureEdit.ControlPoints(made), expected.controlPoints)) return made;
+            made.Destroy();
+            return null;
+        }
+
+        // The result's faces no polygon of the file kept, as a temporary mesh written from Unity's
+        // and added to the pieces; null when there are none.
+        static FbxMesh ChangedFaces(FbxScene scene, Reference r, Mesh result, Options options,
+            List<(int submesh, int[] vertices)> resultFaces, bool[] used, List<FbxPolygonCopy.Piece> pieces)
+        {
+            var source = SourceOf(result, r, options);
+            // A file without normals has them calculated on import: the changed faces go in
+            // without normals too, or the kept polygons would be given flat ones beside them.
+            if (FbxLayerChannels.NormalElement(r.mesh) == null) source.normals = null;
+            for (int s = 0; s < source.submeshTriangles.Length; s++)
+            {
+                if (source.submeshTriangles[s] == null) continue;
+                var left = new List<int>();
+                for (int i = 0; i < resultFaces.Count; i++)
+                    if (!used[i] && resultFaces[i].submesh == s) left.AddRange(resultFaces[i].vertices);
+                source.submeshTriangles[s] = left.ToArray();
+            }
+            var changed = FbxMeshData.FromTriangles(source, r.fit, r.reverse, r.submeshMaterials);
+            if (changed.polygonSizes.Length == 0) return null;
+            var temporary = FbxStructureEdit.CreateMesh(scene, r.mesh.GetName() + "__changed", changed);
+            pieces.Add(new FbxPolygonCopy.Piece { mesh = temporary, uvNames = changed.uvNames });
+            return temporary;
         }
 
         // A face's key: its submesh and, from the corner with the smallest, each corner's values
