@@ -251,6 +251,9 @@ namespace SashaRX.UnityMeshLab
                     if (role == Role.SplitSource) ScanInheritedSplit(root, transform, filter, Where);
                     else if (InstanceChanged(filter))
                         refusals.Add($"{Where(filter)} changes '{filter.sharedMesh.name}', which the merge takes into {KeptNames(filter)} (its place, object or renderer); the merged faces would lose that change, so revert it first");
+                    // The kept node of the same instance may be the one changed (moved, hidden, ...).
+                    else if (!TakenIn(filter, shownKept))
+                        refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', and its {KeptNames(filter)}, which takes those faces in, is changed there (its place, object or renderer); revert that change first");
                     continue;
                 }
                 if (role == Role.Absorbed && !TakenIn(filter, shownKept))

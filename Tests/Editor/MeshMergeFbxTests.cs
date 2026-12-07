@@ -473,12 +473,16 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AVariantThatMovesTheMergedAwayNodeRefusesTheSave()
+        public void AVariantThatMovesTheMergedAwayOrTheKeptNodeRefusesTheSave()
         {
             var (path, _, _) = Scene(false);
             var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
             go.transform.Find("Bolt").localPosition += new Vector3(5, 0, 0);
             PrefabUtility.SaveAsPrefabAsset(go, folder + "/MovedBolt.prefab");
+            UnityEngine.Object.DestroyImmediate(go);
+            go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            go.transform.Find("Crate").localPosition += new Vector3(5, 0, 0);
+            PrefabUtility.SaveAsPrefabAsset(go, folder + "/MovedCrate.prefab");
             UnityEngine.Object.DestroyImmediate(go);
             go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
             go.transform.position = new Vector3(10, 0, 0);
@@ -488,6 +492,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var consumers = MeshStructureConsumers.Scan(path, new List<MeshStructureConsumers.Split>(), new[] { (Node("Bolt"), Node("Crate")) });
 
             Assert.That(consumers.Refusals, Has.Some.Contains("'Bolt' in '" + folder + "/MovedBolt.prefab'"), "its faces would go back to the model's place");
+            Assert.That(consumers.Refusals, Has.Some.Contains("'Bolt' in '" + folder + "/MovedCrate.prefab'"), "its faces would move with the kept node");
             Assert.That(consumers.Refusals, Has.None.Contains("Placed.prefab"), "the variant's own root placement is no change to the node");
         }
 
