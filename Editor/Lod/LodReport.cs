@@ -27,7 +27,7 @@ namespace SashaRX.UnityMeshLab
             {
                 note += " " + Advice(level.limit);
                 if (level.alsoHeldBy != null)
-                    foreach (var also in level.alsoHeldBy) note += " " + Advice(also);
+                    note += string.Concat(System.Linq.Enumerable.Select(level.alsoHeldBy, also => " " + Advice(also)));
             }
             if (level.shapeEdges > 0) note += $" Shape edges kept: {level.shapeEdgesKept}/{level.shapeEdges}.";
             return note;
