@@ -1,6 +1,7 @@
 // LightProbesGroups.cs — the Groups step of the Light Probes tab: every LightProbeGroup of the open scene in one list, with its
 // probes, the rooms they stand in and the probes it shares with another group; each is shown in the Scene view and opened in
-// the draft to be edited and written back.
+// the draft to be edited and written back. Drawn through the shared layer: a note, the search, the list (UiList: only the rows
+// in view), and under it the rooms and remarks of the group a click on its name marked.
 
 using System;
 using System.Collections.Generic;
@@ -20,6 +21,15 @@ namespace SashaRX.UnityMeshLab
         int groupsVersion = -1;
         string groupFilter = "";
         LightProbeGroup focusedGroup;
+        // The copies among the active groups, found when the groups are read.
+        Dictionary<ProbeGroupInfo, List<int>> groupCopies = new Dictionary<ProbeGroupInfo, List<int>>();
+        Vector2 groupScroll;
+        float groupViewHeight;
+
+        // The list's columns: the group's colour and its switch, what it is in a few words, its three buttons.
+        const float GroupMarkColumn = UiTheme.SwatchSize + UiTheme.CheckWidth + 2f * UiTheme.RowGap;
+        const float GroupStateColumn = 2f * UiTheme.RowLabelWidth;
+        const float GroupActionsColumn = 2f * UiTheme.RowButtonWidth + UiTheme.RowWideButtonWidth + 3f * UiTheme.RowGap;
         // Read again like the room list: after hierarchy changes or a new Undo step, at most once per ZonesRereadSeconds while the
         // step is drawn.
         internal List<ProbeGroupInfo> Groups(double now)
@@ -28,6 +38,9 @@ namespace SashaRX.UnityMeshLab
             bool cached = groupInfos != null && groupsScene == scene;
             // A group's probes are edited with Undo (its own inspector, a Write): a new Undo step may have moved them.
             bool stale = groupsStale || groupsVersion != Undo.GetCurrentGroup();
+            // Read when the tab is laid out: a frame is drawn against one list.
+            if (cached && Event.current != null && Event.current.type != EventType.Layout)
+                return groupInfos;
             if (!ZonesNeedReading(cached, stale, now, groupsReadAt))
                 return groupInfos;
             // The rooms the groups are filed under are read as they are now, not as the room list last saw them.
@@ -39,79 +52,90 @@ namespace SashaRX.UnityMeshLab
             groupsScene = scene;
             var rooms = Zones().Select(pair => (pair.Key, pair.Value)).ToList();
             groupInfos = ProbeGroupsOverview.Read(scene, rooms);
+            groupCopies = ProbeGroupsOverview.Duplicates(groupInfos);
             SceneView.RepaintAll();
             return groupInfos;
         }
 
-        static Color GroupColor(int index) => Color.HSVToRGB(index * .61803398875f % 1f, .65f, 1f);
-
-        void DrawGroupsPanel(bool running)
+        void DrawGroupsPane(bool running)
         {
             var groups = Groups(EditorApplication.timeSinceStartup);
-            EditorGUILayout.LabelField("Every LightProbeGroup of the open scene. Show frames it, Select picks it in the Hierarchy, Edit opens it in the draft: "
-                + "edit it in the Scene view and Write puts the probes back into this group. While this step is shown the Scene view draws every active group "
-                + "in its own colour.", EditorStyles.wordWrappedMiniLabel);
-            DrawGroupsSummary(groups);
-            DrawDuplicates(groups, running);
+            UiStatus.Note("Every LightProbeGroup of the open scene. A click on a name marks the group in the Scene view and shows its rooms and remarks under the "
+                + "list; Edit opens it in the draft, where Write puts the probes back into it. While this step is shown the Scene view draws every active group in "
+                + "its own colour.");
+            if (groups.Count == 0)
+            {
+                if (UiEmptyState.Draw("No LightProbeGroup in the scene", "The Draft step's Write creates one.", "Refresh", "Read the groups again"))
+                    groupInfos = null;
+                return;
+            }
+            UiStatus.Note(GroupsSummary(groups));
+            DrawDuplicates(running);
             using (new EditorGUILayout.HorizontalScope())
             {
-                groupFilter = EditorGUILayout.TextField(groupFilter, EditorStyles.toolbarSearchField);
-                if (GUILayout.Button(new GUIContent("Refresh", "Read the groups again"), EditorStyles.miniButton, GUILayout.Width(60f)))
+                groupFilter = UiFields.Search(groupFilter);
+                if (UiActions.Row("Refresh", "Read the groups again", UiTheme.RowWideButtonWidth))
                 {
                     groupInfos = null;
                     SceneView.RepaintAll();
                 }
+                GUILayout.FlexibleSpace();
             }
-            if (groups.Count == 0)
-            {
-                EditorGUILayout.HelpBox("The scene has no LightProbeGroup. The draft's Write creates one.", MessageType.Info);
-                return;
-            }
+            var shown = new List<(ProbeGroupInfo info, int index)>();
             for (int i = 0; i < groups.Count; i++)
             {
                 if (groups[i].group != null && GroupShown(groups[i]))
-                    DrawGroupRow(groups[i], i, running);
+                    shown.Add((groups[i], i));
             }
+            if (shown.Count == 0)
+            {
+                UiEmptyState.Draw("No group matches", "Clear the search to see every group.");
+                return;
+            }
+            UiList.Header((null, GroupMarkColumn), ("Group", 0f), ("Probes", UiTheme.NumberWidth), ("State", GroupStateColumn), (null, GroupActionsColumn));
+            UiList.Rows(ref groupScroll, ref groupViewHeight, shown, row => DrawGroupRow(row.info, row.index, running));
+            DrawFocusedGroup(groups);
         }
 
-        static void DrawGroupsSummary(List<ProbeGroupInfo> groups)
+        static string GroupsSummary(List<ProbeGroupInfo> groups)
         {
             var on = groups.Where(info => info.active).ToList();
             int probes = on.Sum(info => info.Count);
             int shared = on.Sum(info => info.sharedWithOthers);
             string sharedText = shared > 0 ? $"; {shared} of them stand on top of another group's probe (closer than {ProbeGroupsOverview.DuplicateDistance:0.##} m)" : "";
-            EditorGUILayout.LabelField($"{MeshValidation.Plural(groups.Count, "group", "groups")}, on {on.Count}: {MeshValidation.Plural(probes, Probe, Probes)}{sharedText}",
-                EditorStyles.miniBoldLabel);
+            return $"{MeshValidation.Plural(groups.Count, "group", "groups")}, on {on.Count}: {MeshValidation.Plural(probes, Probe, Probes)}{sharedText}.";
         }
 
         // The copies of the active groups (a probe closer than the duplicate distance to an earlier one) and a button that takes
         // them out of their groups, Undo puts them back.
-        void DrawDuplicates(List<ProbeGroupInfo> groups, bool running)
+        void DrawDuplicates(bool running)
         {
-            var copies = ProbeGroupsOverview.Duplicates(groups);
-            int count = copies.Values.Sum(list => list.Count);
+            int count = groupCopies.Values.Sum(list => list.Count);
             if (count == 0)
                 return;
             using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.LabelField($"Duplicates: {MeshValidation.Plural(count, Probe, Probes)} stand on an earlier probe closer than "
-                    + $"{ProbeGroupsOverview.DuplicateDistance:0.##} m ({string.Join(", ", copies.Select(pair => $"{pair.Key.group.name} {pair.Value.Count}").Take(5))}"
-                    + $"{(copies.Count > 5 ? ", …" : "")}). They add nothing to the bake.", EditorStyles.wordWrappedMiniLabel);
-                using (new EditorGUI.DisabledScope(running))
-                {
-                    if (GUILayout.Button(new GUIContent("Remove Duplicates", "Take the copies out of their groups; Undo puts them back"), GUILayout.Width(130f))
-                        && EditorUtility.DisplayDialog("Remove duplicate probes", $"{MeshValidation.Plural(count, Probe, Probes)} are taken out of "
-                            + $"{copies.Count} groups; the first probe of each place stays. Undo puts them back.", "Remove", "Cancel"))
-                    {
-                        // Read afresh: the cached list may be a second and a half old (a group just switched off).
-                        int removed = ProbeGroupsOverview.RemoveDuplicates(ProbeGroupsOverview.Read(SceneManager.GetActiveScene(),
-                            Zones().Select(pair => (pair.Key, pair.Value)).ToList()));
-                        SetStatus($"Duplicates taken out of the groups: {removed}. Undo puts them back.", false);
-                        groupInfos = null;
-                        SceneView.RepaintAll();
-                    }
-                }
+                UiStatus.Line(UiState.Warning, $"Duplicates: {MeshValidation.Plural(count, Probe, Probes)} stand on an earlier probe closer than "
+                    + $"{ProbeGroupsOverview.DuplicateDistance:0.##} m ({string.Join(", ", groupCopies.Select(pair => $"{pair.Key.group.name} {pair.Value.Count}").Take(5))}"
+                    + $"{(groupCopies.Count > 5 ? ", …" : "")}). They add nothing to the bake.");
+                if (UiActions.Button("Remove Duplicates", "Take the copies out of their groups; Undo puts them back", UiRole.Danger,
+                        running ? RunningReason : null, GUILayout.ExpandWidth(false)))
+                    Later(() => RemoveDuplicates(count, groupCopies.Count));
             }
+        }
+
+        // Asked once the frame is drawn: a dialog never opens in the middle of a row.
+        void RemoveDuplicates(int count, int inGroups)
+        {
+            if (!EditorUtility.DisplayDialog("Remove duplicate probes", $"{MeshValidation.Plural(count, Probe, Probes)} are taken out of "
+                    + $"{inGroups} groups; the first probe of each place stays. Undo puts them back.", "Remove", "Cancel"))
+                return;
+            // Read afresh: the cached list may be a second and a half old (a group just switched off).
+            int removed = ProbeGroupsOverview.RemoveDuplicates(ProbeGroupsOverview.Read(SceneManager.GetActiveScene(),
+                Zones().Select(pair => (pair.Key, pair.Value)).ToList()));
+            SetStatus($"Duplicates taken out of the groups: {removed}. Undo puts them back.", false);
+            groupInfos = null;
+            SceneView.RepaintAll();
         }
 
         // The filter matches the group's path or a room it stands in.
@@ -122,24 +146,52 @@ namespace SashaRX.UnityMeshLab
         void DrawGroupRow(ProbeGroupInfo info, int index, bool running)
         {
             bool focused = info.group == focusedGroup;
-            using (new EditorGUILayout.VerticalScope(focused ? EditorStyles.helpBox : GUIStyle.none))
+            using (UiList.Row())
             {
-                using (new EditorGUILayout.HorizontalScope())
+                UiStatus.Swatch(info.active ? ProbePalette.Group(index) : ProbePalette.GroupOff, "",
+                    info.active ? "The group's colour in the Scene view while this step is shown" : "Off: not drawn in the Scene view");
+                DrawGroupSwitch(info);
+                if (GUILayout.Button(new GUIContent(info.group.name, info.path + "\nClick: mark it in the Scene view and show its rooms and remarks under the list"),
+                        focused ? EditorStyles.boldLabel : EditorStyles.label, GUILayout.MinWidth(UiTheme.NumberWidth), GUILayout.ExpandWidth(true)))
                 {
-                    var swatch = GUILayoutUtility.GetRect(12f, 16f, GUILayout.Width(12f));
-                    EditorGUI.DrawRect(new Rect(swatch.x, swatch.y + 4f, 10f, 10f), info.active ? GroupColor(index) : Color.gray);
-                    DrawGroupSwitch(info);
-                    if (GUILayout.Button(new GUIContent($"{info.group.name}  ({info.Count})", info.path), focused ? EditorStyles.boldLabel : EditorStyles.label,
-                            GUILayout.MinWidth(80f)))
-                    {
-                        focusedGroup = focused ? null : info.group;
-                        SceneView.RepaintAll();
-                    }
-                    GUILayout.FlexibleSpace();
-                    DrawGroupButtons(info, running);
+                    focusedGroup = focused ? null : info.group;
+                    SceneView.RepaintAll();
                 }
-                DrawGroupNotes(info);
+                GUILayout.Label(info.Count.ToString("N0"), GUILayout.Width(UiTheme.NumberWidth));
+                var (state, words, why) = GroupState(info);
+                UiStatus.Text(state, words, GroupStateColumn, why);
+                DrawGroupButtons(info, running);
             }
+        }
+
+        // A group in a few words, in the colour of its state; the tooltip says it in full.
+        static (UiState state, string words, string why) GroupState(ProbeGroupInfo info)
+        {
+            if (!info.active)
+                return (UiState.Skipped, "off", "Off: not baked, not compared with the others.");
+            if (info.sharedWithOthers > 0)
+                return (UiState.Warning, $"{info.sharedWithOthers} on another group's", SharedText(info));
+            if (info.duplicatesInside > 0)
+                return (UiState.Warning, $"{info.duplicatesInside} twins of its own", TwinsText(info));
+            if (info.Count == 0)
+                return (UiState.NotRun, "no probes", "The group holds no probe.");
+            return (UiState.Ok, "baked with the scene", "On: a bake reads its probes.");
+        }
+
+        static string SharedText(ProbeGroupInfo info) =>
+            $"{info.sharedWithOthers} of its probes stand on top of probes of {string.Join(", ", info.overlapsWith)}: two sets in one place. "
+            + "Switch one group off or remove the copies.";
+
+        static string TwinsText(ProbeGroupInfo info) =>
+            $"{info.duplicatesInside} of its probes have a twin of its own closer than {ProbeGroupsOverview.DuplicateDistance:0.##} m.";
+
+        // Under the list: the group a click on its name marked, with where it is, the rooms it stands in and what is wrong with it.
+        void DrawFocusedGroup(List<ProbeGroupInfo> groups)
+        {
+            var info = groups.FirstOrDefault(found => found.group != null && found.group == focusedGroup);
+            if (info == null)
+                return;
+            UiSection.Draw($"{info.group.name}: {MeshValidation.Plural(info.Count, Probe, Probes)}", () => DrawGroupNotes(info), info.path);
         }
 
         // On is what a bake reads: the component and its GameObject. A parent that is off keeps the group off whatever the switch.
@@ -150,8 +202,8 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUI.DisabledScope(parentOff))
             {
                 bool on = ProbeGroupsOverview.IsActive(group);
-                bool chosen = EditorGUILayout.Toggle(new GUIContent("", parentOff ? "A parent of the group is off: switch it on in the Hierarchy" : "Baked with the scene"),
-                    on, GUILayout.Width(16f));
+                bool chosen = GUILayout.Toggle(on, new GUIContent("", parentOff ? "A parent of the group is off: switch it on in the Hierarchy" : "Baked with the scene"),
+                    GUILayout.Width(UiTheme.CheckWidth));
                 if (chosen != on)
                     SetGroupActive(group, chosen);
             }
@@ -180,25 +232,28 @@ namespace SashaRX.UnityMeshLab
 
         void DrawGroupButtons(ProbeGroupInfo info, bool running)
         {
-            using (new EditorGUI.DisabledScope(info.Count == 0))
+            if (UiActions.Row("Show", "Frame the group's probes in the Scene view", UiTheme.RowButtonWidth, UiRole.Neutral,
+                    info.Count == 0 ? "The group holds no probe." : null))
             {
-                if (GUILayout.Button(new GUIContent("Show", "Frame the group's probes in the Scene view"), EditorStyles.miniButtonLeft, GUILayout.Width(44f)))
-                {
-                    focusedGroup = info.group;
-                    FrameAll(info.positions);
-                }
+                focusedGroup = info.group;
+                FrameAll(info.positions);
             }
-            if (GUILayout.Button(new GUIContent("Select", "Select the group in the Hierarchy"), EditorStyles.miniButtonMid, GUILayout.Width(48f)))
+            if (UiActions.Row("Select", "Select the group in the Hierarchy", UiTheme.RowWideButtonWidth))
             {
                 Selection.activeGameObject = info.group.gameObject;
                 EditorGUIUtility.PingObject(info.group.gameObject);
             }
-            using (new EditorGUI.DisabledScope(running || draft == null || TargetError(info.group) != null))
-            {
-                if (GUILayout.Button(new GUIContent("Edit", "Open the group in the draft (it replaces the draft's probes) and edit it in the Scene view; "
-                        + "Write puts the probes back into this group"), EditorStyles.miniButtonRight, GUILayout.Width(40f)))
-                    EditGroup(info, EditorUtility.DisplayDialog);
-            }
+            if (UiActions.Row("Edit", "Open the group in the draft (it replaces the draft's probes) and edit it in the Scene view; "
+                    + "Write puts the probes back into this group", UiTheme.RowButtonWidth, UiRole.Neutral, EditBlockedBy(info, running)))
+                Later(() => EditGroup(info, EditorUtility.DisplayDialog));
+        }
+
+        // Why the group cannot be opened in the draft now; null when it can.
+        string EditBlockedBy(ProbeGroupInfo info, bool running)
+        {
+            if (running)
+                return RunningReason;
+            return draft == null ? "The draft of this scene is not ready yet." : TargetError(info.group);
         }
 
         static void DrawGroupNotes(ProbeGroupInfo info)
@@ -208,15 +263,14 @@ namespace SashaRX.UnityMeshLab
                 rooms += $", +{info.rooms.Count - 4} more";
             if (info.outsideRooms > 0 && info.rooms.Count > 0)
                 rooms += $"; outside rooms {info.outsideRooms}";
-            EditorGUILayout.LabelField(new GUIContent("Rooms: " + rooms, info.path), EditorStyles.miniLabel);
+            UiStatus.Note(info.path);
+            UiStatus.Note("Rooms: " + rooms);
             if (!info.active)
-                EditorGUILayout.LabelField("Off: not baked, not compared with the others.", EditorStyles.miniLabel);
+                UiStatus.Note("Off: not baked, not compared with the others.");
             if (info.sharedWithOthers > 0)
-                EditorGUILayout.HelpBox($"{info.sharedWithOthers} of its probes stand on top of probes of {string.Join(", ", info.overlapsWith)}: two sets in one place. "
-                    + "Switch one group off or remove the copies.", MessageType.Warning);
+                UiStatus.Line(UiState.Warning, SharedText(info));
             if (info.duplicatesInside > 0)
-                EditorGUILayout.LabelField($"{info.duplicatesInside} of its probes have a twin of its own closer than {ProbeGroupsOverview.DuplicateDistance:0.##} m.",
-                    EditorStyles.miniLabel);
+                UiStatus.Line(UiState.Warning, TwinsText(info));
         }
 
         internal void EditGroup(ProbeGroupInfo info, Func<string, string, string, string, bool> confirm)
@@ -247,14 +301,14 @@ namespace SashaRX.UnityMeshLab
             {
                 var info = groupInfos[i];
                 if (info.group != null && info.active)
-                    DrawGroupMarks(info, GroupColor(i));
+                    DrawGroupMarks(info, ProbePalette.Group(i));
             }
         }
 
         void DrawGroupMarks(ProbeGroupInfo info, Color color)
         {
             bool focused = info.group == focusedGroup;
-            Handles.color = focusedGroup == null || focused ? color : new Color(color.r, color.g, color.b, .25f);
+            Handles.color = focusedGroup == null || focused ? color : ProbePalette.Dimmed(color);
             float scale = focused ? .1f : .06f;
             foreach (var position in info.positions)
                 Handles.SphereHandleCap(0, position, Quaternion.identity, HandleUtility.GetHandleSize(position) * scale, EventType.Repaint);

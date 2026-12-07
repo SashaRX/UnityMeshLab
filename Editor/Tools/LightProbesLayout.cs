@@ -75,22 +75,19 @@ namespace SashaRX.UnityMeshLab
                 UiColumns.Draw(ColumnsKey, ref scroll, DrawBakedSettings, DrawBakedPane, width);
                 return;
             }
+            if (step == Step.Groups)
+            {
+                DrawGroupsPane(running);
+                return;
+            }
             if (step == Step.Draft)
             {
                 UiColumns.Draw(ColumnsKey, ref scroll, () => DrawDraftSettings(running), DrawDraftPane, width);
                 return;
             }
-            // The steps not yet on the two columns: one scrolling pane, as they were.
+            // Areas is not on the layer yet: one scrolling pane, as it was.
             scroll = EditorGUILayout.BeginScrollView(scroll);
-            switch (step)
-            {
-                case Step.Areas:
-                    DrawAreas(running);
-                    break;
-                default:
-                    DrawGroupsPanel(running);
-                    break;
-            }
+            DrawAreas(running);
             EditorGUILayout.EndScrollView();
         }
 
