@@ -442,8 +442,8 @@ namespace SashaRX.UnityMeshLab
         const string CalculateTooltip = "Reads the open scenes, then judges every object on a worker: the editor stays usable while it runs.";
         static readonly GUIContent AboutLabel = new GUIContent("Finds the objects the player never sees.  (?)",
             "Eyes stand over the places the player walks (the NavMesh), and each object (a LODGroup or a renderer) is seen when a straight " +
-            "line from a point on its surface reaches an eye. Glass, transparent and cutout materials and open doors do not block the view " +
-            "by default, so a mistake leans to \"visible\". Nothing changes in the scene until you turn renderers off in the result (with Undo).");
+            "line from a point on its surface reaches an eye. Glass, transparent materials and open doors do not block the view, and cutout " +
+            "ones (foliage, fences) let it through their holes, so a mistake leans to \"visible\". Nothing changes in the scene until you turn renderers off in the result (with Undo).");
         Vector2 settingsScroll;
 
         public void OnDrawWindowContent() => UiColumns.Draw("Visibility.Columns", ref settingsScroll, DrawSettingsColumn, DrawResultPane);
@@ -561,7 +561,7 @@ namespace SashaRX.UnityMeshLab
         static string BlockersSummary(VisibilitySettings s)
         {
             var on = new List<string>();
-            if (s.cutoutOccludes) on.Add("cutout blocks");
+            if (s.cutoutOccludes) on.Add("cutout blocks but its holes");
             if (s.terrainOccludes) on.Add("terrain blocks");
             if (s.glassClear) on.Add("glass clear");
             if (s.doorsOpen) on.Add("doors open");
@@ -571,7 +571,10 @@ namespace SashaRX.UnityMeshLab
         static void DrawBlockers(VisibilitySettings s)
         {
             s.cutoutOccludes = UiFields.Check("Cutout blocks the view",
-                "Alpha-cutout materials (foliage, fences) block lines of sight. Transparent ones never do.", s.cutoutOccludes);
+                "Alpha-cutout materials (foliage, fences, grates) block lines of sight except through their holes: where the alpha of " +
+                "their texture (the shader's main texture) times their colour's is under their cutoff, as the GPU clips them. A material " +
+                "is cutout in the alpha-test queue, or with alpha clipping turned on (_AlphaClip, _ALPHATEST_ON, a TransparentCutout " +
+                "tag) whatever its queue, so a custom shader is read too. Off: they never block. Transparent ones never do.", s.cutoutOccludes);
             s.terrainOccludes = UiFields.Check("Terrain blocks the view", "The terrains' heightmaps, at most 512 quads a side.", s.terrainOccludes);
             s.glassClear = UiFields.Check("Glass does not block",
                 "Windows: a material that is glass by Project Settings ▸ Mesh Lab ▸ Light Probes: Scene (glass words, transparent queue), " +

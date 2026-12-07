@@ -32,8 +32,9 @@ namespace SashaRX.UnityMeshLab
         public float mostlyHiddenShare = .1f;
         // A face seen from behind counts (double-sided materials, foliage).
         public bool backFaces;
-        // Alpha-cutout materials (render queue 2450–2999) block the view; transparent ones (3000+) never do.
-        public bool cutoutOccludes;
+        // Alpha-cutout materials (VisibilityCutout.IsCutout: the alpha-test queue, a clip switch or keyword) block the view
+        // but where their texture's alpha is under the cutoff; off, they never block. Transparent ones (3000+) never do.
+        public bool cutoutOccludes = true;
         public bool terrainOccludes = true;
         public bool staticOnly;
         public int layers = ~0;
@@ -104,6 +105,8 @@ namespace SashaRX.UnityMeshLab
         public Vector3[] vertices;
         // Triangles that block the view, indices into vertices.
         public int[] occluders;
+        // The holes of the blocking triangles drawn with a cutout material, per triangle of occluders; null: none has any.
+        public TriangleAlphaClip clip;
         public List<VisibilityTarget> targets = new List<VisibilityTarget>();
         // Where the player stands (on the NavMesh); the eyes are above.
         public Vector3[] ground = Array.Empty<Vector3>();
@@ -127,6 +130,7 @@ namespace SashaRX.UnityMeshLab
         {
             vertices = Array.Empty<Vector3>();
             occluders = Array.Empty<int>();
+            clip = null;
             foreach (var target in targets) target.triangles = Array.Empty<int>();
             floor = null;
         }
@@ -188,7 +192,7 @@ namespace SashaRX.UnityMeshLab
             internal IEnumerator<float> Objects()
             {
                 var verts = new List<Vector3>(1 << 16);
-                var occluders = new List<int>(1 << 16);
+                var occluders = new Blocking();
                 var unreadable = new List<string>();
                 try
                 {
@@ -205,7 +209,7 @@ namespace SashaRX.UnityMeshLab
 
                         for (int t = 0; t < terrains.Count; t++)
                         {
-                            if (TerrainBlocks(terrains[t])) AddTerrain(terrains[t], verts, occluders);
+                            if (TerrainBlocks(terrains[t])) AddTerrain(terrains[t], verts, occluders.indices);
                             yield return (objects.Count + t + 1) / steps;
                         }
                     }
@@ -218,11 +222,12 @@ namespace SashaRX.UnityMeshLab
 
                 AddNotes(scene, unreadable, reader);
                 scene.vertices = verts.ToArray();
-                scene.occluders = occluders.ToArray();
+                scene.occluders = occluders.indices.ToArray();
+                scene.clip = occluders.Clip(reader.cutout, verts.Count);
                 if (scene.targets.Count == 0) Error = "No renderers to judge in the open scenes (check Layers and Static only).";
             }
 
-            void AddObject(Listed listed, List<Vector3> verts, List<int> occluders, List<string> unreadable)
+            void AddObject(Listed listed, List<Vector3> verts, Blocking occluders, List<string> unreadable)
             {
                 var go = listed.gameObject;
                 if (go == null) return;
@@ -281,6 +286,14 @@ namespace SashaRX.UnityMeshLab
                 scene.notes.Add($"{reader.doors.Count} door(s) taken as open, they do not block the view: " + Sample(reader.doors));
             if (reader.glass.Count > 0)
                 scene.notes.Add($"{reader.glass.Count} material(s) taken as glass, they do not block the view: " + Sample(reader.glass));
+            var cutout = reader.cutout;
+            if (cutout.cutout.Count > 0)
+                scene.notes.Add(reader.settings.cutoutOccludes
+                    ? $"{cutout.cutout.Count} cutout material(s), the view passes through their holes: " + Sample(cutout.cutout)
+                    : $"{cutout.cutout.Count} cutout material(s) taken as see-through (Cutout blocks the view is off): " + Sample(cutout.cutout));
+            if (cutout.unread.Count > 0)
+                scene.notes.Add($"{cutout.unread.Count} cutout material(s) let the view through, their holes cannot be read (a texture " +
+                    "that cannot be read, an atlas cell picked per object): " + Sample(cutout.unread));
         }
 
         // An object of the open scenes as a run takes it: a LODGroup (every LOD's renderers, judged by its first LOD with any)
@@ -386,6 +399,8 @@ namespace SashaRX.UnityMeshLab
             readonly ProbeSceneRules rules = MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules();
             readonly Dictionary<Transform, bool> open = new Dictionary<Transform, bool>();
             readonly Dictionary<Material, bool> clear = new Dictionary<Material, bool>();
+            // The cutout materials' masks, read as they are met.
+            public readonly VisibilityCutout cutout = new VisibilityCutout();
             // Names for the notes: the doors' objects, the glass materials.
             public readonly SortedSet<string> doors = new SortedSet<string>(StringComparer.Ordinal), glass = new SortedSet<string>(StringComparer.Ordinal);
 
@@ -419,20 +434,24 @@ namespace SashaRX.UnityMeshLab
                 return false;
             }
 
-            public bool Blocks(Material material)
+            /// <summary>
+            /// How the material's triangles block the view: VisibilityCutout.Solid, VisibilityCutout.Clear, or the mask of a
+            /// cutout material (an index into cutout's masks).
+            /// </summary>
+            public int Surface(Material material)
             {
-                if (material == null) return true;
+                if (material == null) return VisibilityCutout.Solid;
                 if (!clear.TryGetValue(material, out bool isGlass))
                 {
                     isGlass = settings.glassClear && (rules.IsGlass(material) || SetUpTransparent(material));
                     clear[material] = isGlass;
                     if (isGlass) glass.Add(material.name);
                 }
-                if (isGlass) return false;
-                int queue = material.renderQueue;
-                if (queue >= (int)RenderQueue.Transparent) return false;
-                if (queue >= (int)RenderQueue.AlphaTest) return settings.cutoutOccludes;
-                return true;
+                if (isGlass || material.renderQueue >= (int)RenderQueue.Transparent) return VisibilityCutout.Clear;
+                if (!VisibilityCutout.IsCutout(material)) return VisibilityCutout.Solid;
+                if (settings.cutoutOccludes) return cutout.Mask(material);
+                cutout.cutout.Add(material.name);
+                return VisibilityCutout.Clear;
             }
 
             // A material the pipeline draws as transparent whatever queue it was given: URP's _Surface 1, HDRP's _SurfaceType 1,
@@ -465,9 +484,43 @@ namespace SashaRX.UnityMeshLab
         // Static only chooses what is judged; a moving object still blocks the view.
         static bool Judged(GameObject go, VisibilitySettings settings) => !settings.staticOnly || go.isStatic;
 
+        // The blocking triangles as they are read: their vertex indices, the mask of each (VisibilityCutout.Solid for none),
+        // and the UVs of the vertices of a cutout material's triangles (zero elsewhere).
+        sealed class Blocking
+        {
+            public readonly List<int> indices = new List<int>(1 << 16);
+            readonly List<int> maskOf = new List<int>(1 << 14);
+            readonly List<Vector2> uvs = new List<Vector2>();
+
+            public void Add(int a, int b, int c, int mask)
+            {
+                // Triangles added without a mask (a terrain's) are solid.
+                while (maskOf.Count < indices.Count / 3) maskOf.Add(VisibilityCutout.Solid);
+                indices.Add(a); indices.Add(b); indices.Add(c);
+                maskOf.Add(mask);
+            }
+
+            /// <summary>The UVs of vertices [first, first + uv.Length).</summary>
+            public void SetUvs(int first, Vector2[] uv)
+            {
+                while (uvs.Count < first) uvs.Add(Vector2.zero);
+                for (int i = 0; i < uv.Length; i++)
+                    if (first + i < uvs.Count) uvs[first + i] = uv[i];
+                    else uvs.Add(uv[i]);
+            }
+
+            public TriangleAlphaClip Clip(VisibilityCutout cutout, int vertexCount)
+            {
+                if (cutout.MaskCount == 0) return null;
+                while (maskOf.Count < indices.Count / 3) maskOf.Add(VisibilityCutout.Solid);
+                while (uvs.Count < vertexCount) uvs.Add(Vector2.zero);
+                return cutout.Clip(maskOf.ToArray(), uvs.ToArray());
+            }
+        }
+
         // An object that is not judged only adds its blocking triangles.
         static void AddTarget(VisibilityScene scene, VisibilityTarget target, Renderer[] judged, bool isTarget, Reader reader,
-            List<Vector3> verts, List<int> occluders, List<string> unreadable, ref Mesh baked)
+            List<Vector3> verts, Blocking occluders, List<string> unreadable, ref Mesh baked)
         {
             target.judged = judged;
             var own = new List<int>();
@@ -477,42 +530,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var r in judged)
             {
                 // Destroyed since the objects were listed: a read in steps lets the editor change the scene between two.
-                if (r == null) continue;
-                Vector3[] local;
-                int[][] submeshes;
-                Matrix4x4 matrix = r.transform.localToWorldMatrix;
-                try
-                {
-                    (local, submeshes) = ReadRenderer(r, ref baked);
-                }
-                catch (InvalidOperationException)
-                {
-                    unreadable.Add(r.name);
-                    continue;
-                }
-                if (local.Length == 0) continue;
-
-                // A mirrored transform flips the winding (Unity renders it the other way round): the faces' order is swapped
-                // back so the sampled normals face out. BakeMesh's scale keeps the sign of the renderer's own scale.
-                bool mirrored = r.transform.localToWorldMatrix.determinant < 0f;
-                int first = verts.Count;
-                foreach (var v in local) verts.Add(matrix.MultiplyPoint3x4(v));
-                var materials = r.sharedMaterials;
-                bool open = reader.Open(r.transform);
-                for (int s = 0; s < submeshes.Length; s++)
-                {
-                    var tris = submeshes[s];
-                    if (tris.Length < 3) continue;
-                    bool blocks = !open && SubmeshBlocks(materials, s, submeshes.Length, reader);
-                    if (!blocks) seeThrough = true;
-                    for (int i = 0; i + 2 < tris.Length; i += 3)
-                    {
-                        int a = first + tris[i], b = first + tris[i + 1], c = first + tris[i + 2];
-                        if (mirrored) (b, c) = (c, b);
-                        own.Add(a); own.Add(b); own.Add(c);
-                        if (blocks) { occluders.Add(a); occluders.Add(b); occluders.Add(c); }
-                    }
-                }
+                if (r == null || !AddRenderer(r, reader, verts, occluders, own, unreadable, ref baked, ref seeThrough)) continue;
                 if (!any) { bounds = r.bounds; any = true; }
                 else bounds.Encapsulate(r.bounds);
             }
@@ -524,6 +542,48 @@ namespace SashaRX.UnityMeshLab
             target.vertexEnd = verts.Count;
             target.seeThrough = seeThrough;
             scene.targets.Add(target);
+        }
+
+        // One renderer's vertices in world space, its triangles into own and the blocking ones with their masks; false when
+        // it has none or its mesh cannot be read. seeThrough is set when a submesh does not block.
+        static bool AddRenderer(Renderer r, Reader reader, List<Vector3> verts, Blocking occluders, List<int> own,
+            List<string> unreadable, ref Mesh baked, ref bool seeThrough)
+        {
+            Vector3[] local;
+            int[][] submeshes;
+            try
+            {
+                (local, submeshes) = ReadRenderer(r, ref baked);
+            }
+            catch (InvalidOperationException)
+            {
+                unreadable.Add(r.name);
+                return false;
+            }
+            if (local.Length == 0) return false;
+
+            // A mirrored transform flips the winding (Unity renders it the other way round): the faces' order is swapped
+            // back so the sampled normals face out. BakeMesh's scale keeps the sign of the renderer's own scale.
+            Matrix4x4 matrix = r.transform.localToWorldMatrix;
+            bool mirrored = matrix.determinant < 0f;
+            int first = verts.Count;
+            foreach (var v in local) verts.Add(matrix.MultiplyPoint3x4(v));
+            var materials = r.sharedMaterials;
+            bool open = reader.Open(r.transform);
+            // The UVs are read for the first cutout submesh; without them its holes are not known, and its cutout triangles let
+            // the view through, as with cutout off.
+            int uvs = 0;
+            for (int s = 0; s < submeshes.Length; s++)
+            {
+                var tris = submeshes[s];
+                if (tris.Length < 3) continue;
+                var surfaces = open ? ClearOnly : SubmeshSurfaces(materials, s, submeshes.Length, reader);
+                if (surfaces[0] >= 0 && uvs == 0) uvs = ReadUvs(r, baked, first, local.Length, occluders) ? 1 : -1;
+                if (surfaces[0] >= 0 && uvs < 0) surfaces = ClearOnly;
+                if (surfaces[0] == VisibilityCutout.Clear) seeThrough = true;
+                AddSubmesh(tris, first, mirrored, surfaces, own, occluders);
+            }
+            return true;
         }
 
         /// <summary>
@@ -547,15 +607,49 @@ namespace SashaRX.UnityMeshLab
             return (baked.vertices, submeshes);
         }
 
-        // Materials past the last submesh draw it again (Unity's multi-pass): the last submesh blocks if any of them does.
-        static bool SubmeshBlocks(Material[] materials, int submesh, int submeshCount, Reader reader)
+        static readonly int[] ClearOnly = { VisibilityCutout.Clear };
+
+        // A submesh's triangles into the object's own and, for each surface but Clear, the blocking ones with its mask: a
+        // submesh drawn by two cutout materials blocks where either draws it.
+        static void AddSubmesh(int[] tris, int first, bool mirrored, int[] surfaces, List<int> own, Blocking occluders)
         {
-            if (materials.Length == 0) return true;
-            if (submesh >= materials.Length) return reader.Blocks(materials[materials.Length - 1]);
-            if (submesh < submeshCount - 1) return reader.Blocks(materials[submesh]);
+            for (int i = 0; i + 2 < tris.Length; i += 3)
+            {
+                int a = first + tris[i], b = first + tris[i + 1], c = first + tris[i + 2];
+                if (mirrored) (b, c) = (c, b);
+                own.Add(a); own.Add(b); own.Add(c);
+                foreach (int surface in surfaces)
+                    if (surface != VisibilityCutout.Clear) occluders.Add(a, b, c, surface);
+            }
+        }
+
+        // The renderer's first UV channel for its vertices from first on (a skinned one's from its baked pose); false when
+        // it has none.
+        static bool ReadUvs(Renderer r, Mesh baked, int first, int count, Blocking occluders)
+        {
+            Vector2[] uv;
+            if (r is SkinnedMeshRenderer) uv = baked != null ? baked.uv : Array.Empty<Vector2>();
+            else uv = ProbeMeshReader.ReadUv0(r.GetComponent<MeshFilter>().sharedMesh);
+            if (uv.Length != count) return false;
+            occluders.SetUvs(first, uv);
+            return true;
+        }
+
+        // How a submesh blocks: Solid, Clear, or its masks. Materials past the last submesh draw it again (Unity's
+        // multi-pass): the last submesh blocks where any of them draws it (Solid if one is, else each mask, else Clear).
+        static int[] SubmeshSurfaces(Material[] materials, int submesh, int submeshCount, Reader reader)
+        {
+            if (materials.Length == 0) return new[] { VisibilityCutout.Solid };
+            if (submesh >= materials.Length) return new[] { reader.Surface(materials[materials.Length - 1]) };
+            if (submesh < submeshCount - 1) return new[] { reader.Surface(materials[submesh]) };
+            var masks = new List<int>();
             for (int m = submesh; m < materials.Length; m++)
-                if (reader.Blocks(materials[m])) return true;
-            return false;
+            {
+                int next = reader.Surface(materials[m]);
+                if (next == VisibilityCutout.Solid) return new[] { next };
+                if (next >= 0 && !masks.Contains(next)) masks.Add(next);
+            }
+            return masks.Count > 0 ? masks.ToArray() : ClearOnly;
         }
 
         // The heightmap at most TerrainGridMax quads a side; each vertex takes the lowest height of every quad it is a corner

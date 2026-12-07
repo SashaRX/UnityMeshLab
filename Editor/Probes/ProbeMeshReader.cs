@@ -70,6 +70,34 @@ namespace SashaRX.UnityMeshLab
                 $"{mesh.vertexCount} vertices, {vertices.Length} read. A calculation without it would miss a wall or an object.");
         }
 
+        /// <summary>
+        /// The mesh's first UV channel, one per vertex (a cutout material's mask is read at it); empty when the mesh has none or
+        /// it cannot be read. Not kept in the session: a run reads it only for its cutout materials.
+        /// </summary>
+        public static Vector2[] ReadUv0(Mesh mesh)
+        {
+            if (mesh == null || mesh.vertexCount == 0 || !mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord0))
+                return Array.Empty<Vector2>();
+            if (mesh.isReadable)
+            {
+                var uv = mesh.uv;
+                if (uv.Length == mesh.vertexCount) return uv;
+            }
+            try
+            {
+                using var array = MeshUtility.AcquireReadOnlyMeshData(mesh);
+                var data = array[0];
+                if (data.vertexCount != mesh.vertexCount) return Array.Empty<Vector2>();
+                using var read = new NativeArray<Vector2>(data.vertexCount, Allocator.Temp);
+                data.GetUVs(0, read);
+                return read.ToArray();
+            }
+            catch (InvalidOperationException)
+            {
+                return Array.Empty<Vector2>();
+            }
+        }
+
         // All triangles of the mesh as one index list (colliders).
         public static (Vector3[] vertices, int[] indices) ReadFlat(Mesh mesh)
         {
