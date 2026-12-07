@@ -576,8 +576,11 @@ namespace SashaRX.UnityMeshLab
         // The open places Classify read as inside a room, for ProbeRoomFinder: origin is the centre of the column (0, 0).
         public List<ProbeRoomCell> RoomCells(out Vector3 origin)
         {
-            origin = ColumnCenter(0);
             var cells = new List<ProbeRoomCell>();
+            origin = default;
+            if (SizeX == 0 || SizeZ == 0)
+                return cells;
+            origin = ColumnCenter(0);
             var columnOf = ColumnOfSpans();
             for (int i = 0; i < Spans.Length; i++)
             {
