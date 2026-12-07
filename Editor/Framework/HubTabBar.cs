@@ -47,12 +47,6 @@ namespace SashaRX.UnityMeshLab
         internal const float GlintPart = .3f;
 
         /// <summary>
-        /// Seconds between two repaints of the row while a tab is at work: often enough for the pulse to read as
-        /// one, seldom enough to cost the work nothing. With no tab at work the row is not repainted for it.
-        /// </summary>
-        internal const double AnimationInterval = .1;
-
-        /// <summary>
         /// How bright the tint of a tab at work is at <paramref name="time"/>, from 0 (dim) to 1 (bright) and
         /// back in <see cref="PulseSeconds"/>: the work is alive even while its percentage stands still.
         /// </summary>
@@ -76,9 +70,6 @@ namespace SashaRX.UnityMeshLab
             float left = Mathf.Max(track.x, start), right = Mathf.Min(track.xMax, start + length);
             return new Rect(left, track.y, Mathf.Max(0f, right - left), track.height);
         }
-
-        /// <summary>The row was last repainted for its tabs at work at <paramref name="last"/>: it is time for the next one.</summary>
-        internal static bool AnimationDue(double now, double last) => now < last || now - last >= AnimationInterval;
 
         /// <summary>What a tab's tooltip says while its work is in flight.</summary>
         internal static string ProgressTooltip(string tab, float fraction) =>

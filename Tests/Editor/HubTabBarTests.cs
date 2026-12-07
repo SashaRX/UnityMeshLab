@@ -106,16 +106,6 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void TheRowIsRepaintedForATabAtWorkAFewTimesASecond()
-        {
-            Assert.IsFalse(HubTabBar.AnimationDue(10d, 10d));
-            Assert.IsFalse(HubTabBar.AnimationDue(10d + HubTabBar.AnimationInterval / 2d, 10d));
-            Assert.IsTrue(HubTabBar.AnimationDue(10d + HubTabBar.AnimationInterval * 1.5d, 10d));
-            Assert.IsTrue(HubTabBar.AnimationDue(1d, 10d), "The clock started again, as after a script reload");
-            Assert.That(HubTabBar.AnimationInterval, Is.InRange(.03d, .25d));
-        }
-
-        [Test]
         public void TheDonePartOfATabAtWorkIsTinted()
         {
             var tab = new Rect(100f, 0f, 80f, 22f);
