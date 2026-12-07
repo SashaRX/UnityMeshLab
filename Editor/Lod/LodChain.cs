@@ -51,6 +51,12 @@ namespace SashaRX.UnityMeshLab
         public int freeShapeEdgesFrom;
         public LodRegularize regularize;
         public float normalWeight;
+        /// <summary>The kept vertices move to where they fit the source best (meshopt_simplifyWithUpdate).</summary>
+        public bool update;
+        /// <summary>Fold lines between opposite-facing triangles are kept.</summary>
+        public bool preserveFolds;
+        /// <summary>The normals' cost is clamped to the error's scale.</summary>
+        public bool clampAttributes;
 
         internal static LodChainSettings Default(int count, int firstLod = 1)
         {
@@ -66,7 +72,8 @@ namespace SashaRX.UnityMeshLab
                 firstLod = firstLod, ratios = ratios, entryHeights = heights,
                 pixelError = 1, screenHeight = 1080, allowance = 2,
                 features = LodFeatures.Settings.Default, prune = true, freeShapeEdgesFrom = 2,
-                regularize = LodRegularize.Off, normalWeight = 1
+                regularize = LodRegularize.Off, normalWeight = 1,
+                update = true, preserveFolds = true, clampAttributes = true
             };
         }
     }
@@ -147,7 +154,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     ceiling = ceiling, error = tolerances[i],
                     lockCorners = lod <= 1, prune = settings.prune && lod >= 2,
-                    regularize = settings.regularize, normalWeight = settings.normalWeight
+                    regularize = settings.regularize, normalWeight = settings.normalWeight,
+                    update = settings.update, preserveFolds = settings.preserveFolds, clampAttributes = settings.clampAttributes
                 };
                 int runsBefore = search.Runs;
                 bool mayFree = settings.freeShapeEdgesFrom > 0 && lod >= settings.freeShapeEdgesFrom;
@@ -329,7 +337,7 @@ namespace SashaRX.UnityMeshLab
 
             float Measure(LodReducer.Outcome outcome)
             {
-                var mesh = reducer.Mesh(outcome.indices);
+                var mesh = reducer.Mesh(outcome);
                 return distance.Measure(mesh.Positions(reducer.Surface), mesh.AllTriangles());
             }
 
@@ -337,7 +345,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var level = new LodLevel
                 {
-                    mesh = reducer.Mesh(run.outcome.indices),
+                    mesh = reducer.Mesh(run.outcome),
                     ceiling = ceiling, triangles = run.outcome.triangles, error = run.measured,
                     limit = limit, overTolerance = run.measured > tolerance * Slack, shapeEdges = features.shapeEdges.Count
                 };

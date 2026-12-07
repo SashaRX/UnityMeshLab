@@ -95,7 +95,7 @@ namespace SashaRX.UnityMeshLab
                 name = name,
                 indexFormat = count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16
             };
-            result.SetVertices(Pick(positions, source));
+            result.SetVertices(level.positions != null ? level.positions : Pick(positions, source));
             if (level.normals != null) result.SetNormals(level.normals);
             else if (normals != null) result.SetNormals(Pick(normals, source));
             if (tangents != null) result.SetTangents(Pick(tangents, source));

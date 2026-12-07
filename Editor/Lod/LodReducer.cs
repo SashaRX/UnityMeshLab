@@ -17,7 +17,7 @@ namespace SashaRX.UnityMeshLab
     internal sealed class LodReducer
     {
         /// <summary>The native plugin's version of the constrained call that this code needs.</summary>
-        internal const int RequiredNativeVersion = 2;
+        internal const int RequiredNativeVersion = 3;
 
         internal struct Pass
         {
@@ -27,6 +27,12 @@ namespace SashaRX.UnityMeshLab
             public bool prune;
             public LodRegularize regularize;
             public float normalWeight;
+            /// <summary>Move the kept vertices (and their normals) to where they fit the source best.</summary>
+            public bool update;
+            /// <summary>Keep fold lines between opposite-facing triangles (thin walls, signs).</summary>
+            public bool preserveFolds;
+            /// <summary>The normals' cost clamped to the error's scale: a bent normal cannot hold a level where the surface is flat.</summary>
+            public bool clampAttributes;
         }
 
         internal struct Outcome
@@ -36,10 +42,13 @@ namespace SashaRX.UnityMeshLab
             public int triangles;
             /// <summary>meshoptimizer's own estimate of the distance from the source, in the mesh's units.</summary>
             public float error;
+            /// <summary>With <see cref="Pass.update"/>: every reduction vertex's position and normal after the run; else null.</summary>
+            public Vector3[] positions, normals;
         }
 
         readonly LodFeatures features;
         readonly byte[] positions;
+        readonly float[] packedPositions;
         readonly float[] attributes;
         readonly int attributeCount;
         readonly float extent;
@@ -59,6 +68,7 @@ namespace SashaRX.UnityMeshLab
                 var p = surface.positions[work[w]];
                 packed[w * 3] = p.x; packed[w * 3 + 1] = p.y; packed[w * 3 + 2] = p.z;
             }
+            packedPositions = packed;
             positions = new byte[packed.Length * 4];
             Buffer.BlockCopy(packed, 0, positions, 0, positions.Length);
             if (features.workNormals != null)
@@ -95,6 +105,8 @@ namespace SashaRX.UnityMeshLab
             if (pass.prune) options |= MeshoptNative.SimplifyPrune;
             if (pass.regularize == LodRegularize.Light) options |= MeshoptNative.SimplifyRegularizeLight;
             else if (pass.regularize == LodRegularize.Full) options |= MeshoptNative.SimplifyRegularize;
+            if (pass.preserveFolds) options |= MeshoptNative.SimplifyPreserveFolds;
+            if (pass.clampAttributes && attributeCount > 0) options |= MeshoptNative.SimplifyErrorClamped;
             float[] weights = null;
             if (attributeCount > 0)
             {
@@ -106,6 +118,7 @@ namespace SashaRX.UnityMeshLab
             int triangles = input.Length / 3;
             // The native side takes the target as a share and rounds it down to whole triangles.
             float ratio = Mathf.Clamp01((Mathf.Clamp(pass.ceiling, 1, triangles) + .5f) / triangles);
+            if (pass.update) return Updated(input, flags, weights, ratio, pass.error, options);
             int status = MeshoptNative.meshoptSimplifyConstrained(
                 positions, (uint)features.workSource.Length, 12u,
                 input, (uint)input.Length,
@@ -120,12 +133,43 @@ namespace SashaRX.UnityMeshLab
             return new Outcome { indices = output, triangles = (int)count / 3, error = error };
         }
 
+        /// <summary>The run through meshopt_simplifyWithUpdate, on copies: the kept vertices moved, the source untouched.</summary>
+        Outcome Updated(uint[] input, byte[] flags, float[] weights, float ratio, float error, uint options)
+        {
+            var indices = (uint[])input.Clone();
+            var moved = (float[])packedPositions.Clone();
+            var bent = weights != null ? (float[])attributes.Clone() : null;
+            int status = MeshoptNative.meshoptSimplifyConstrainedUpdate(
+                moved, (uint)features.workSource.Length, indices, (uint)indices.Length,
+                bent, weights, (uint)(weights?.Length ?? 0), flags,
+                ratio, error, options, out uint count, out float result);
+            runs++;
+            if (status != 0) throw new InvalidOperationException($"meshoptimizer refused the reduction (status {status}).");
+            Array.Resize(ref indices, (int)count);
+            var outcome = new Outcome { indices = indices, triangles = (int)count / 3, error = result,
+                positions = new Vector3[features.workSource.Length] };
+            for (int w = 0; w < outcome.positions.Length; w++)
+                outcome.positions[w] = new Vector3(moved[w * 3], moved[w * 3 + 1], moved[w * 3 + 2]);
+            if (bent != null)
+            {
+                outcome.normals = new Vector3[features.workSource.Length];
+                for (int w = 0; w < outcome.normals.Length; w++)
+                {
+                    var n = new Vector3(bent[w * 3], bent[w * 3 + 1], bent[w * 3 + 2]);
+                    outcome.normals[w] = n.sqrMagnitude > 1e-12f ? n.normalized : features.workNormals[w];
+                }
+            }
+            return outcome;
+        }
+
         /// <summary>
         /// An outcome as a mesh of its own: the reduction vertices its triangles use, in the
         /// order of first use, each with its source vertex and normal, and the triangles over
         /// them one list per submesh. The same input gives the same lists.
         /// </summary>
-        internal LodMesh Mesh(uint[] indices)
+        internal LodMesh Mesh(Outcome outcome) => Mesh(outcome.indices, outcome.positions, outcome.normals);
+
+        internal LodMesh Mesh(uint[] indices, Vector3[] movedPositions = null, Vector3[] movedNormals = null)
         {
             int submeshes = features.surface.submeshes.Length;
             var compact = new Dictionary<uint, int>();
@@ -151,12 +195,15 @@ namespace SashaRX.UnityMeshLab
             {
                 vertexSource = new int[source.Count],
                 normals = features.workNormals != null ? new Vector3[source.Count] : null,
+                positions = movedPositions != null ? new Vector3[source.Count] : null,
                 submeshes = new int[submeshes][]
             };
+            var normals = movedNormals ?? features.workNormals;
             for (int v = 0; v < source.Count; v++)
             {
                 mesh.vertexSource[v] = features.workSource[source[v]];
-                if (mesh.normals != null) mesh.normals[v] = features.workNormals[source[v]];
+                if (mesh.normals != null) mesh.normals[v] = normals[source[v]];
+                if (mesh.positions != null) mesh.positions[v] = movedPositions[source[v]];
             }
             for (int s = 0; s < submeshes; s++) mesh.submeshes[s] = lists[s].ToArray();
             return mesh;
@@ -172,10 +219,13 @@ namespace SashaRX.UnityMeshLab
     {
         public int[] vertexSource;
         public Vector3[] normals;
+        /// <summary>The vertices' own positions where the reduction moved them; null: the source vertices'.</summary>
+        public Vector3[] positions;
         public int[][] submeshes;
 
         internal Vector3[] Positions(LodSurface source)
         {
+            if (this.positions != null) return (Vector3[])this.positions.Clone();
             var positions = new Vector3[vertexSource.Length];
             for (int v = 0; v < positions.Length; v++) positions[v] = source.positions[vertexSource[v]];
             return positions;
