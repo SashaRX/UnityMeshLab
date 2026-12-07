@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // Three quad nodes: Crate at the origin, Bolt beside it, Other further away. With
         // instanced, Other shows Crate's mesh; with boltShares, Bolt does.
-        static void WriteModel(string path, bool instanced, bool boltShares, bool uv0 = false)
+        static void WriteModel(string path, bool instanced, bool boltShares, bool uv0 = false, bool otherSharesBolt = false, bool materials = false)
         {
             using var manager = FbxManager.Create();
             var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
@@ -49,19 +49,24 @@ namespace SashaRX.UnityMeshLab.Tests
                 };
                 // A UV1 is written only after a UV0.
                 if (uv0) { data.uvNames.Add("map1"); data.uvs.Add(new double[] { 0, 0, 1, 0, 1, 1, 0, 1 }); }
+                if (materials) data.polygonMaterials = new[] { 0 };
                 return FbxStructureEdit.CreateMesh(scene, name, data);
             }
             var crate = Quad("Crate", 100);
+            var sharedMaterial = FbxSurfacePhong.Create(scene, "Shared");
+            var otherMaterial = FbxSurfacePhong.Create(scene, "OtherMat");
             void Node(string name, FbxMesh mesh, double x)
             {
                 var node = FbxNode.Create(scene, name);
                 node.LclTranslation.Set(new FbxDouble3(x, 0, 0));
                 node.SetNodeAttribute(mesh);
+                if (materials) node.AddMaterial(name == "Other" ? otherMaterial : sharedMaterial);
                 scene.GetRootNode().AddChild(node);
             }
+            var bolt = boltShares ? crate : Quad("Bolt", 30);
             Node("Crate", crate, 0);
-            Node("Bolt", boltShares ? crate : Quad("Bolt", 30), 200);
-            Node("Other", instanced ? crate : Quad("Other", 50), 500);
+            Node("Bolt", bolt, 200);
+            Node("Other", instanced ? crate : otherSharesBolt ? bolt : Quad("Other", 50), 500);
             using var exporter = FbxExporter.Create(manager, "Write");
             int format = manager.GetIOPluginRegistry().FindWriterIDByDescription("FBX binary (*.fbx)");
             Assert.IsTrue(exporter.Initialize(path, format, io) && exporter.Export(scene));
@@ -69,15 +74,16 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // The model imported readable, placed in the scene as a prefab instance with a LODGroup,
         // Crate and Bolt sharing a material, Other another.
-        (string path, UvToolContext ctx, GameObject instance) Scene(bool instanced, bool boltShares = false, bool unpack = false, bool lightmapUvs = false)
+        (string path, UvToolContext ctx, GameObject instance) Scene(bool instanced, bool boltShares = false, bool unpack = false, bool lightmapUvs = false,
+            bool otherSharesBolt = false, bool importMaterials = false)
         {
             string path = folder + "/model.fbx";
-            WriteModel(Path.GetFullPath(path), instanced, boltShares, uv0: lightmapUvs);
+            WriteModel(Path.GetFullPath(path), instanced, boltShares, uv0: lightmapUvs, otherSharesBolt: otherSharesBolt, materials: importMaterials);
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
             var importer = (ModelImporter)AssetImporter.GetAtPath(path);
             importer.isReadable = true;
             importer.generateSecondaryUV = lightmapUvs;
-            importer.materialImportMode = ModelImporterMaterialImportMode.None;
+            importer.materialImportMode = importMaterials ? ModelImporterMaterialImportMode.ImportViaMaterialDescription : ModelImporterMaterialImportMode.None;
             importer.SaveAndReimport();
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
             created.Add(instance);
@@ -87,7 +93,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var other = new Material(Shader.Find("Standard")) { name = "Other" };
             created.Add(shared); created.Add(other);
             var renderers = instance.GetComponentsInChildren<MeshRenderer>();
-            foreach (var r in renderers)
+            // With the model's materials imported, the objects keep them.
+            foreach (var r in importMaterials ? new MeshRenderer[0] : renderers)
             {
                 r.sharedMaterial = r.name == "Other" ? other : shared;
                 // An override of the instance: Undo goes back to it, not to the model's material.
@@ -243,6 +250,72 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(2, written.Meshes.Count);
             }
             finally { if (File.Exists(output)) File.Delete(output); }
+        }
+
+        [Test]
+        public void SavingAgainAfterAnUndoOfAnUnpackedMergeLeavesTheNodeThatSharedTheGoneNodesMesh()
+        {
+            // Bolt and Other show one mesh; merging Bolt into Crate removes Bolt, Other stays.
+            var (path, ctx, instance) = Scene(false, unpack: true, otherSharesBolt: true);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+            var kept = instance.GetComponentsInChildren<MeshFilter>().Single(f => f.name.StartsWith("Crate", StringComparison.Ordinal));
+            var merged = kept.sharedMesh;
+            Undo.FlushUndoRecordObjects();
+            Undo.IncrementCurrentGroup();
+            int saveGroup = Undo.GetCurrentGroup();
+            ctx.Assets.ExportFbxPublic(true);
+            Undo.FlushUndoRecordObjects();
+            Undo.CollapseUndoOperations(saveGroup);
+            using (var saved = FbxSourceDocument.Load(Path.GetFullPath(path)))
+            {
+                Assert.IsEmpty(FbxStructureEdit.FindNodes(saved.Scene, "Bolt"), "the first save removed Bolt");
+                Assert.AreEqual(1, FbxStructureEdit.FindNodes(saved.Scene, "Other").Count);
+            }
+            Undo.PerformUndo();
+            Assert.AreEqual(merged.GetInstanceID(), kept.sharedMesh.GetInstanceID(), "the Undo of the save brings the merge back as a scene edit");
+            ctx.Refresh(ctx.LodGroup);
+            var group = ctx.MeshEntries.Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
+            using var plan = FbxStructureWrite.Plan(path, group, 0);
+            Assert.AreEqual(1, plan.merges.Count);
+            Assert.IsEmpty(plan.refusals);
+            string output = Path.Combine(Path.GetTempPath(), "merge_" + Guid.NewGuid().ToString("N") + ".fbx");
+            try
+            {
+                Assert.IsTrue(FbxChannelWrite.Write(path, group.Select(p => p.e.PreviewCopy(p.Item2)).ToList(), FbxChannelWrite.Supported, output, null, plan));
+                using var written = FbxSourceDocument.Load(output);
+                Assert.AreEqual(1, FbxStructureEdit.FindNodes(written.Scene, "Other").Count, "the node left showing the gone node's mesh is not taken for it");
+                Assert.AreEqual(1, FbxStructureEdit.FindNodes(written.Scene, "Crate").Count);
+            }
+            finally { if (File.Exists(output)) File.Delete(output); }
+        }
+
+        [Test]
+        public void AMaterialReplacedOnAMergeOfAnUnpackedSharedMeshGoesToTheKeptNode()
+        {
+            // Crate and Bolt show one mesh; both take another material, then are merged.
+            var (path, ctx, instance) = Scene(false, boltShares: true, unpack: true, importMaterials: true);
+            var painted = new Material(Shader.Find("Standard")) { name = "Painted" };
+            AssetDatabase.CreateAsset(painted, folder + "/Painted.mat");
+            foreach (var r in instance.GetComponentsInChildren<MeshRenderer>().Where(r => r.name != "Other")) r.sharedMaterial = painted;
+            ctx.Refresh(ctx.LodGroup);
+            var report = MeshSplitMerge.Scan(ctx);
+            Assert.AreEqual(1, report.merge.Count);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+            var group = ctx.MeshEntries.Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
+            using var plan = FbxStructureWrite.Plan(path, group, 0);
+            Assert.IsEmpty(plan.refusals);
+            Assert.AreEqual(1, plan.merges.Count);
+            var edit = plan.materials.Single();
+            Assert.AreEqual("Crate", edit.nodeName, "the node the merge kept, not the renamed object");
+            ctx.Assets.ExportFbxPublic(true);
+            using var written = FbxSourceDocument.Load(Path.GetFullPath(path));
+            Assert.IsEmpty(FbxStructureEdit.FindNodes(written.Scene, "Bolt"));
+            var crate = FbxStructureEdit.FindNodes(written.Scene, "Crate").Single();
+            Assert.AreEqual(1, crate.GetMaterialCount());
+            Assert.AreEqual("Painted", crate.GetMaterial(0).GetName());
         }
 
         [Test]

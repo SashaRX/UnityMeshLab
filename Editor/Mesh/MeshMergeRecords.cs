@@ -96,12 +96,23 @@ namespace SashaRX.UnityMeshLab
             // model node is its original source's name.
             bool instanceOfModel = PrefabUtility.GetCorrespondingObjectFromSource(entry.renderer) != null;
             var original = instanceOfModel ? PrefabUtility.GetCorrespondingObjectFromOriginalSource(entry.renderer) : null;
-            return new Part
-            {
-                meshName = imported.name,
-                nodeName = original != null ? original.name : entry.renderer.name,
-                nameOnly = original == null,
-            };
+            if (original != null) return new Part { meshName = imported.name, nodeName = original.name };
+            return UnpackedPart(imported, entry.renderer.name, fbxPath);
+        }
+
+        // An object no prefab instance of the model is known by its name only. Its mesh shown by
+        // one node of the model is that node, whatever the object is called; among several, the
+        // one of its name; none of its name: which node it is cannot be told (null).
+        static Part UnpackedPart(Mesh imported, string objectName, string fbxPath)
+        {
+            var root = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
+            var nodes = new List<string>();
+            if (root != null)
+                foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
+                    if (filter.sharedMesh == imported) nodes.Add(filter.name);
+            if (nodes.Count == 1) return new Part { meshName = imported.name, nodeName = nodes[0] };
+            if (nodes.Count > 1 && !nodes.Contains(objectName)) return null;
+            return new Part { meshName = imported.name, nodeName = objectName, nameOnly = true };
         }
     }
 }
