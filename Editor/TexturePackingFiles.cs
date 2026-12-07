@@ -169,7 +169,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     using (var stream = new FileStream(Destination, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
                     {
-                        if (!SameIdentity(stagedIdentity, GetIdentity(stream)))
+                        if (!SameAcrossRename(stagedIdentity, GetIdentity(stream)))
                             throw new IOException("Installed output replaced: " + Destination);
                     }
                 }
@@ -189,7 +189,7 @@ namespace SashaRX.UnityMeshLab
                     if (Path.DirectorySeparatorChar == '\\')
                     {
                         var identity = GetIdentity(original);
-                        if (!SameIdentity(identity, verifiedIdentity))
+                        if (!SameAcrossRename(identity, verifiedIdentity))
                             return false;
                     }
                     return original.Length == length && HashesEqual(contentHash, ContentHash(original, CancellationToken.None));
@@ -235,7 +235,7 @@ namespace SashaRX.UnityMeshLab
                     if (Path.DirectorySeparatorChar == '\\')
                     {
                         rollbackIdentity = GetIdentity(source);
-                        if (!SameIdentity(rollbackIdentity, stagedIdentity))
+                        if (!SameAcrossRename(rollbackIdentity, stagedIdentity))
                             throw new IOException("Installed output was replaced; rollback will preserve it: " + Destination);
                     }
                     rollbackSource = source;
@@ -269,12 +269,15 @@ namespace SashaRX.UnityMeshLab
                 committed = false;
             }
 
-            // A FAT or exFAT file index can change when the file is renamed, and every check here spans a rename
-            // (the original to its backup name, the staged file to the output's): there only the volume is held to,
-            // the length, times and content hash still guard the file.
             private static bool SameIdentity(FileIdentity left, FileIdentity right)
-                => left.volume == right.volume &&
-                   (!left.renameStable || !right.renameStable || (left.low == right.low && left.high == right.high));
+                => left.volume == right.volume && left.low == right.low && left.high == right.high;
+
+            // A FAT or exFAT file index can change when the file is renamed: across the save's own renames (the
+            // original to its backup name, the staged file to the output's) such an index is held only to its
+            // volume, and the length, times and content hash still guard the file. Checks with no rename between
+            // them take SameIdentity.
+            private static bool SameAcrossRename(FileIdentity left, FileIdentity right)
+                => left.renameStable && right.renameStable ? SameIdentity(left, right) : left.volume == right.volume;
 
             public void DiscardBackup() => Discard(backup);
         }
