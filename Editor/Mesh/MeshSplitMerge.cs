@@ -542,14 +542,15 @@ namespace SashaRX.UnityMeshLab
             KeepHidden(part, imported, undoLabel);
         }
 
-        // Every reference to an adopted part in the model instances holding the nodes (the copied
-        // components, the moved children, the nodes' own renderers, the other objects) goes to the node.
-        static void RemapAdopted(IEnumerable<MeshRenderer> nodes, Dictionary<Object, Object> map, string undoLabel)
+        // Every reference to an adopted part in the loaded scenes (the copied components, the moved
+        // children, the nodes' own renderers, any other object) goes to the node. Transforms are left
+        // alone: their references are the hierarchy, which the parts leave by being destroyed.
+        static void RemapAdopted(Dictionary<Object, Object> map, string undoLabel)
         {
-            var roots = nodes.Select(n => PrefabUtility.GetOutermostPrefabInstanceRoot(n) ?? n.transform.root.gameObject).Distinct().ToList();
-            foreach (var root in roots)
+            if (map.Count == 0) return;
+            foreach (var root in CollisionConsumers.LoadedSceneRoots())
                 foreach (var component in root.GetComponentsInChildren<Component>(true))
-                    if (component != null && !map.ContainsKey(component.gameObject)) Remap(component, map, undoLabel);
+                    if (component != null && !(component is Transform) && !map.ContainsKey(component.gameObject)) Remap(component, map, undoLabel);
         }
 
         // The part's layer, tag and static flags (Split copies the node's onto the parts; the user
@@ -635,7 +636,6 @@ namespace SashaRX.UnityMeshLab
             const string undoLabel = "Adopt Written Split";
             var fileMeshes = AssetDatabase.LoadAllAssetsAtPath(fbxPath).OfType<Mesh>().ToList();
             var map = new Dictionary<Object, Object>();
-            var nodes = new List<MeshRenderer>();
             int adopted = 0;
             foreach (var entry in ctx.MeshEntries.ToList())
             {
@@ -652,7 +652,6 @@ namespace SashaRX.UnityMeshLab
                     if (!materials.SequenceEqual(imported.sharedMaterials)) imported.sharedMaterials = materials;
                     PrefabUtility.RecordPrefabInstancePropertyModifications(imported);
                     CarryAdded(part, imported, undoLabel, map);
-                    nodes.Add(imported);
                     adopted++;
                     continue;
                 }
@@ -666,7 +665,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 adopted++;
             }
-            RemapAdopted(nodes, map, undoLabel);
+            RemapAdopted(map, undoLabel);
             // The parts go only now: until every reference is remapped, one may still point at them.
             foreach (var part in map.Keys.OfType<GameObject>().ToList()) Undo.DestroyObjectImmediate(part);
             if (adopted > 0) UvtLog.Info($"[Split] {adopted} part(s) show the nodes written into '{System.IO.Path.GetFileName(fbxPath)}'.");

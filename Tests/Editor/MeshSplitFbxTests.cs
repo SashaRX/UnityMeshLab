@@ -150,6 +150,10 @@ namespace SashaRX.UnityMeshLab.Tests
             metalPart.transform.localPosition += new Vector3(0, 2, 0);
             metalPart.layer = 2;
             metalPart.GetComponent<MeshRenderer>().probeAnchor = metalPart.transform;
+            // An object outside the model's instance points at the part too.
+            var outside = new GameObject("Outside");
+            created.Add(outside);
+            outside.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new Renderer[] { metalPart.GetComponent<MeshRenderer>() }) });
             GameObjectUtility.SetStaticEditorFlags(metalPart, StaticEditorFlags.BatchingStatic);
             var placed = metalPart.transform.position;
 
@@ -195,6 +199,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2, metal.gameObject.layer, "the part's layer goes to the node, its collider with it");
             Assert.AreEqual(StaticEditorFlags.BatchingStatic, GameObjectUtility.GetStaticEditorFlags(metal.gameObject), "so do its static flags");
             Assert.AreSame(metal.transform, metal.probeAnchor, "a part anchored to itself leaves its node anchored to itself");
+            Assert.AreSame(metal, outside.GetComponent<LODGroup>().GetLODs()[0].renderers.Single(), "an object outside the instance points at the node now");
+            Assert.AreEqual(1, instance.GetComponentsInChildren<Transform>(true).Count(t => t.name == "Crate_Metal"), "the hierarchy holds the node once, the part gone");
         }
 
         [Test]
@@ -475,6 +481,10 @@ namespace SashaRX.UnityMeshLab.Tests
             var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
             PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
             Renderer(go, "Crate").enabled = false;
+            // And its metal slot emptied on purpose.
+            var emptied = Renderer(go, "Crate").sharedMaterials;
+            emptied[Array.FindIndex(emptied, m => m != null && m.name == "Metal")] = null;
+            Renderer(go, "Crate").sharedMaterials = emptied;
             string copy = folder + "/Hidden.prefab";
             PrefabUtility.SaveAsPrefabAsset(go, copy);
             UnityEngine.Object.DestroyImmediate(go);
@@ -491,6 +501,8 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 foreach (var name in new[] { "Crate_Wood", "Crate_Metal" })
                     Assert.IsFalse(Renderer(root, name).enabled, $"{name} is hidden as the object it replaced was");
+                Assert.IsNull(Renderer(root, "Crate_Metal").sharedMaterial, "the emptied slot stays empty on its part");
+                Assert.AreEqual("Wood", Renderer(root, "Crate_Wood").sharedMaterial.name);
             });
         }
 

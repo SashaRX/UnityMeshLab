@@ -541,7 +541,8 @@ namespace SashaRX.UnityMeshLab
                     // A hidden object stays hidden.
                     renderer.enabled = source.enabled;
                 }
-                renderer.sharedMaterial = submesh < materials.Length && materials[submesh] != null ? materials[submesh] : ModelMaterial(model, name);
+                // The object's own slot, an empty one too; the model's material only where it has none.
+                renderer.sharedMaterial = submesh < materials.Length ? materials[submesh] : ModelMaterial(model, name);
                 created.Add(renderer);
             }
             if (created.Count > 0) RemoveRendering(node.gameObject, undo, keepObject: true);
