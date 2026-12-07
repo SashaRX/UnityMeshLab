@@ -1339,7 +1339,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>Moves each root's mesh to an LOD0 child (restructures the hierarchy); returns the roots moved.</summary>
-        static HashSet<GameObject> MoveRootMeshes(IEnumerable<GameObject> targets, LODGroup lodGroup)
+        internal static HashSet<GameObject> MoveRootMeshes(IEnumerable<GameObject> targets, LODGroup lodGroup)
         {
             var moved = new HashSet<GameObject>();
             if (lodGroup == null) return moved;
@@ -1348,6 +1348,14 @@ namespace SashaRX.UnityMeshLab
                 if (LodHierarchy.RootRendererIsLod0(go, lodGroup.GetLODs()))
                 {
                     UvtLog.Info($"Skipped root mesh move for '{go.name}': root renderer is already used as LOD0.");
+                    continue;
+                }
+                // The instance may hold a root mesh its prefab does not (an added override): the level
+                // written to has nothing to move then, and its LODGroup is not rebuilt for it.
+                var rootMf = go.GetComponent<MeshFilter>();
+                if (rootMf == null || rootMf.sharedMesh == null)
+                {
+                    UvtLog.Warn($"Skipped root mesh move for '{go.name}': the level written to has no mesh on its root.");
                     continue;
                 }
                 int lodCount = LodHierarchy.MoveRootMeshToChild(go);

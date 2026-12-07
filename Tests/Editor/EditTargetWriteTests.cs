@@ -243,6 +243,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void RootWithoutAMeshAtTheLevelWrittenToIsNotCountedMoved()
+        {
+            // The instance added a root mesh its prefab lacks: the prefab's root has nothing to move, and
+            // its LODGroup must not be rebuilt for it.
+            var root = new GameObject("Lods", typeof(LODGroup));
+            try
+            {
+                var lod0 = GameObject.CreatePrimitive(PrimitiveType.Cube); lod0.name = "Body_LOD0"; lod0.transform.SetParent(root.transform, false);
+                var lodGroup = root.GetComponent<LODGroup>();
+                lodGroup.SetLODs(new[] { new LOD(.5f, new Renderer[] { lod0.GetComponent<MeshRenderer>() }) });
+
+                var moved = CleanupTool.MoveRootMeshes(new[] { root }, lodGroup);
+                Assert.AreEqual(0, moved.Count);
+                Assert.AreEqual(1, root.transform.childCount, "Nothing was added to the root.");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
         public void VariantLevelKeepsARenameOfAnInheritedObject()
         {
             var chain = EditTargetChain.Resolve(instance);
