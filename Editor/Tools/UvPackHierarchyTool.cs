@@ -3,21 +3,17 @@
 // under the selected root, clones the mesh and runs XatlasRepack.RepackSingle
 // to write a fresh unique UV1 atlas. Apply swaps the clone into the scene;
 // the shared footer saves the packed result directly through the channel writer.
-// The pack runs mesh by mesh with the native pack awaited (RepackSingleAsync), so
-// the editor stays live; the strip shows it with Cancel, and it goes on when the
-// tab is left.
 
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 using UnityEngine;
 using UnityEditor;
 
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("uv1_hierarchy", MeshLabLibraries.Uv, MeshLabLibraries.Assets)]
-    public class UvPackHierarchyTool : IUvTool, IUvToolFbxExport, IUvToolBusy, IUvToolBackground
+    public class UvPackHierarchyTool : IUvTool, IUvToolFbxExport
     {
         UvToolContext ctx;
         UvCanvasView canvas;
@@ -67,42 +63,12 @@ namespace SashaRX.UnityMeshLab
 
         bool packedAppliedToScene => appliedBackups.Count > 0;
 
-        // The pack in flight: meshes done of all, and a stamp DestroyPackedMeshes moves on, so
-        // a pack whose results were dropped meanwhile throws its clone away and stops.
-        bool packing;
-        int packDone, packTotal;
-        int packStamp;
-        bool shown;
-        readonly List<Action> whenIdle = new List<Action>();
-
-        bool IUvToolBusy.Busy => packing;
-
-        void IUvToolBusy.WhenIdle(Action action)
-        {
-            if (packing) whenIdle.Add(action);
-            else action();
-        }
-
-        bool IUvToolBackground.Working => packing;
-        float IUvToolBackground.WorkProgress => packing && packTotal > 0 ? (float)packDone / packTotal : -1f;
-
-        void IUvToolBackground.OnWindowClosing()
-        {
-            if (packing) UvProgress.RequestCancel();
-            ((IUvToolBusy)this).WhenIdle(() =>
-            {
-                RestoreScene();
-                DestroyPackedMeshes();
-            });
-        }
-
         // ── Lifecycle ──
 
         public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
         {
             this.ctx = ctx;
             this.canvas = canvas;
-            shown = true;
             var ps = MeshLabProjectSettings.Instance;
             resolution = ps.atlasResolution > 0 ? ps.atlasResolution : 1024;
             shellPadding = ps.shellPaddingPx;
@@ -112,12 +78,8 @@ namespace SashaRX.UnityMeshLab
 
         public void OnDeactivate()
         {
-            shown = false;
             EditorApplication.hierarchyChanged -= OnEditorHierarchyChanged;
-            // The scene gets its own meshes back at once; a pack in flight goes on behind
-            // the tab shown, and what it packs waits for the return.
             RestoreScene();
-            if (packing) return;
             DestroyPackedMeshes();
             hierarchyEntries.Clear();
             hierarchyRoot = null;
@@ -318,14 +280,10 @@ namespace SashaRX.UnityMeshLab
             var bgc = GUI.backgroundColor;
             EditorGUILayout.BeginHorizontal();
             GUI.backgroundColor = new Color(.4f, .8f, .4f);
-            string blocked = packing ? "Packing…" : UiJob.BusyReason;
-            using (new EditorGUI.DisabledScope(blocked != null))
-            {
-                if (GUILayout.Button(new GUIContent(packing ? $"Packing {packDone} / {packTotal}…" : "Pack UV1", blocked), GUILayout.Height(28)))
-                    _ = ExecutePack();
-            }
+            if (GUILayout.Button("Pack UV1", GUILayout.Height(28)))
+                ExecutePack();
             GUI.backgroundColor = new Color(.9f, .3f, .3f);
-            using (new EditorGUI.DisabledScope(packing || packedMeshes.Count == 0))
+            using (new EditorGUI.DisabledScope(packedMeshes.Count == 0))
             {
                 if (GUILayout.Button("Clear", GUILayout.Height(28)))
                 {
@@ -381,10 +339,8 @@ namespace SashaRX.UnityMeshLab
 
         // ── Pack ──
 
-        // Its own catch logs any failure, so the caller lets the task go.
-        async Task ExecutePack()
+        void ExecutePack()
         {
-            if (packing || UiJob.BusyReason != null) return;
             RestoreScene();
             DestroyPackedMeshes();
 
@@ -406,99 +362,34 @@ namespace SashaRX.UnityMeshLab
                 bruteForce    = false,
             };
 
-            var sources = new List<Mesh>();
+            int ok = 0, fail = 0;
             foreach (var e in entries)
             {
                 var src = e.fbxMesh ?? e.originalMesh;
-                if (src != null && !sources.Contains(src)) sources.Add(src); // dedup shared sub-asset
-            }
+                if (src == null) continue;
+                if (packedMeshes.ContainsKey(src)) continue; // dedup shared sub-asset
 
-            int stamp = packStamp;
-            int ok = 0, fail = 0;
-            bool cancelled = false;
-            packing = true;
-            packDone = 0;
-            packTotal = sources.Count;
-            // A script reload would drop the awaited pack and the clones it holds.
-            EditorApplication.LockReloadAssemblies();
-            UvProgress.Begin($"Pack UV1 ({sources.Count} mesh{(sources.Count == 1 ? "" : "es")})", cancelable: true);
-            try
-            {
-                foreach (var src in sources)
-                {
-                    if (UvProgress.CancelRequested) { cancelled = true; break; }
-                    if (src == null) { packDone++; continue; }
-                    UvProgress.Report((float)packDone / packTotal, src.name);
+                var clone = UnityEngine.Object.Instantiate(src);
+                clone.name = src.name;
+                clone.hideFlags = HideFlags.HideAndDontSave;
 
-                    var clone = UnityEngine.Object.Instantiate(src);
-                    clone.name = src.name;
-                    clone.hideFlags = HideFlags.HideAndDontSave;
-
-                    RepackResult res;
-                    try { res = await XatlasRepack.RepackSingleAsync(clone, opts); }
-                    catch
-                    {
-                        UnityEngine.Object.DestroyImmediate(clone);
-                        throw;
-                    }
-                    packDone++;
-                    // Clear, a change of the model or the window closing dropped the results meanwhile.
-                    if (stamp != packStamp)
-                    {
-                        UnityEngine.Object.DestroyImmediate(clone);
-                        cancelled = true;
-                        break;
-                    }
-                    // A pack stopped by Cancel is no result.
-                    if (UvProgress.CancelRequested && !res.ok)
-                    {
-                        UnityEngine.Object.DestroyImmediate(clone);
-                        cancelled = true;
-                        break;
-                    }
-                    packedMeshes[src] = clone;
-                    packedResults[src] = res;
-                    if (res.ok) ok++; else
-                    {
-                        fail++;
-                        UvtLog.Warn($"[UV1] Pack failed for '{src.name}': {res.error}");
-                    }
-                    requestRepaint?.Invoke();
-                }
-            }
-            catch (Exception ex)
-            {
-                UvtLog.Error("[UV1] Pack failed: " + ex.Message);
-                if (UvProgress.IsActive) UvProgress.Fail(ex.Message);
-            }
-            finally
-            {
-                if (UvProgress.IsActive)
+                var res = XatlasRepack.RepackSingle(clone, opts);
+                packedMeshes[src] = clone;
+                packedResults[src] = res;
+                if (res.ok) ok++; else
                 {
-                    if (cancelled || UvProgress.CancelRequested) UvProgress.Cancel();
-                    else UvProgress.End();
-                }
-                packing = false;
-                EditorApplication.UnlockReloadAssemblies();
-                var waiting = whenIdle.ToArray();
-                whenIdle.Clear();
-                foreach (var action in waiting)
-                {
-                    try { action(); }
-                    catch (Exception ex) { UvtLog.Error("[UV1] Cleanup after the pack failed: " + ex.Message); }
+                    fail++;
+                    UvtLog.Warn($"[UV1] Pack failed for '{src.name}': {res.error}");
                 }
             }
 
-            UvtLog.Info(cancelled
-                ? $"[UV1] Pack cancelled after {ok + fail} of {sources.Count} mesh(es): packed {ok}, failed {fail}."
-                : $"[UV1] Packed {ok} mesh(es), failed {fail}.");
+            UvtLog.Info($"[UV1] Packed {ok} mesh(es), failed {fail}.");
 
             // Auto-select the first packed renderer so the shared UV canvas
             // populates via UvToolHub.OnSelectionChange → ctx.RefreshStandalone.
             // Without this, a parent GameObject selected as root leaves ctx
             // empty (Refresh(null) path) and the canvas shows "No meshes".
-            // Not while another tab is shown: the selection is the user's there.
-            if (ok > 0 && shown && stamp == packStamp)
+            if (ok > 0)
             {
                 foreach (var e in entries)
                 {
@@ -581,7 +472,6 @@ namespace SashaRX.UnityMeshLab
             // user walked away without Restore), swap it back before destroy
             // to avoid leaving missing-mesh refs in the scene.
             RestoreScene();
-            packStamp++;
             foreach (var m in packedMeshes.Values)
                 if (m != null) UnityEngine.Object.DestroyImmediate(m);
             packedMeshes.Clear();
