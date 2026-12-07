@@ -254,7 +254,7 @@ namespace SashaRX.UnityMeshLab
         static bool IsNativeLoadFailure(Exception e) => e is DllNotFoundException ||
             e is EntryPointNotFoundException || e is BadImageFormatException;
 
-        static bool ValidateSource(Mesh mesh, out string error)
+        internal static bool ValidateSource(Mesh mesh, out string error)
         {
             error = null;
             var vertices = mesh.vertices;
