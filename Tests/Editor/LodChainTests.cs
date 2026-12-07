@@ -242,6 +242,19 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(LodReport.Note(levels[1]), Does.Contain("texture (UV0) seams"));
         }
 
+        [Test]
+        public void TangentIsTurnedSquareToTheLevelsNormalWithItsHandedness()
+        {
+            var normal = new Vector3(.3f, 1, 0).normalized;
+            var tangent = LodMesh.Orthogonal(new Vector4(1, 0, 0, -1), normal);
+            Assert.That(Vector3.Dot(new Vector3(tangent.x, tangent.y, tangent.z), normal), Is.EqualTo(0).Within(1e-5f));
+            Assert.That(new Vector3(tangent.x, tangent.y, tangent.z).magnitude, Is.EqualTo(1).Within(1e-5f));
+            Assert.That(tangent.w, Is.EqualTo(-1));
+            Assert.That(tangent.x, Is.GreaterThan(.9f), "the nearest square direction");
+            var along = LodMesh.Orthogonal(new Vector4(0, 1, 0, 1), Vector3.up);
+            Assert.That(Vector3.Dot(new Vector3(along.x, along.y, along.z), Vector3.up), Is.EqualTo(0).Within(1e-5f));
+        }
+
         static void AssertSurface(LodSurface surface, LodLevel level)
         {
             var positions = level.mesh.Positions(surface);

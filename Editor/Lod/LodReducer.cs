@@ -233,6 +233,22 @@ namespace SashaRX.UnityMeshLab
 
         internal int[] AllTriangles() => LodMeasure.Flatten(submeshes);
 
+        /// <summary>
+        /// <paramref name="tangent"/> made square to <paramref name="normal"/> (Gram-Schmidt), its
+        /// handedness kept; a tangent along the normal becomes any direction square to it.
+        /// </summary>
+        internal static Vector4 Orthogonal(Vector4 tangent, Vector3 normal)
+        {
+            if (normal.sqrMagnitude < 1e-12f) return tangent;
+            normal = normal.normalized;
+            var t = new Vector3(tangent.x, tangent.y, tangent.z);
+            t -= normal * Vector3.Dot(normal, t);
+            if (t.sqrMagnitude < 1e-12f)
+                t = Vector3.Cross(normal, Mathf.Abs(normal.y) < .9f ? Vector3.up : Vector3.right);
+            t = t.normalized;
+            return new Vector4(t.x, t.y, t.z, tangent.w < 0 ? -1 : 1);
+        }
+
         /// <summary>The level as a surface of its own, its channels taken from the source.</summary>
         internal LodSurface Surface(LodSurface source)
         {

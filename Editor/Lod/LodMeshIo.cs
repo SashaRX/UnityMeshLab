@@ -98,7 +98,15 @@ namespace SashaRX.UnityMeshLab
             result.SetVertices(level.positions != null ? level.positions : Pick(positions, source));
             if (level.normals != null) result.SetNormals(level.normals);
             else if (normals != null) result.SetNormals(Pick(normals, source));
-            if (tangents != null) result.SetTangents(Pick(tangents, source));
+            if (tangents != null)
+            {
+                // The level's normals are averaged where wedges merged, and moved where the reduction
+                // updated them: each tangent is turned back square to its vertex's normal.
+                var picked = Pick(tangents, source);
+                if (level.normals != null)
+                    for (int i = 0; i < count; i++) picked[i] = LodMesh.Orthogonal(picked[i], level.normals[i]);
+                result.SetTangents(picked);
+            }
             if (colors != null)
             {
                 var picked = Pick(colors, source);
