@@ -70,6 +70,30 @@ namespace SashaRX.UnityMeshLab
             return value;
         }
 
+        /// <summary>A whole number applied on Enter or when the field loses focus, for a count that starts work when it changes.</summary>
+        internal static int DelayedInt(string label, string tooltip, int value)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = EditorGUILayout.DelayedIntField(value, GUILayout.Width(UiTheme.NumberWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
+        /// <summary>A point or a rotation: x, y and z in a wide field.</summary>
+        internal static Vector3 Vector(string label, string tooltip, Vector3 value)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = EditorGUILayout.Vector3Field(GUIContent.none, value, GUILayout.Width(FieldWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
         internal static bool Check(string label, string tooltip, bool value)
         {
             using (new EditorGUILayout.HorizontalScope())
