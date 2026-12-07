@@ -812,6 +812,8 @@ namespace SashaRX.UnityMeshLab
             public readonly Dictionary<string, Material> materialRemaps = new Dictionary<string, Material>(StringComparer.Ordinal);
             /// <summary>Set by <see cref="Apply"/>: a mesh's UV set names as the file stores them.</summary>
             internal Func<string, List<string>> uvSetNamesOf;
+            /// <summary>Set by <see cref="Apply"/>: how Unity's import cut a mesh's polygons of more than four corners (null when unknown).</summary>
+            internal Func<FbxMesh, Func<int, IReadOnlyList<int[]>>> ngonCut;
             /// <summary>Set by <see cref="Apply"/>: the names of the materials the file had before the save.</summary>
             internal HashSet<string> sceneMaterials = new HashSet<string>(StringComparer.Ordinal);
 
@@ -869,6 +871,13 @@ namespace SashaRX.UnityMeshLab
             if (plan.refusals.Count > 0) throw new FbxStructureRefusalException(plan.refusals[0]);
             var scene = document.Scene;
             options.uvSetNamesOf = document.UvSetNames;
+            options.ngonCut = mesh =>
+            {
+                foreach (var tag in tagged.Values)
+                    if (!tag.ambiguous && tag.ordinal < document.Meshes.Count && document.Meshes[tag.ordinal] == mesh)
+                        return FbxPolygonCopy.UnityCut(mesh, tag.TriangleCorners());
+                return null;
+            };
             options.sceneMaterials = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < scene.GetMaterialCount(); i++)
             {
@@ -1156,7 +1165,7 @@ namespace SashaRX.UnityMeshLab
             var piece = new FbxPolygonCopy.Piece
             {
                 mesh = r.mesh, polygons = FbxPolygonCopy.PolygonsOfMaterial(r.mesh, slot),
-                uvNames = options.uvSetNamesOf?.Invoke(r.mesh.GetName()),
+                uvNames = options.uvSetNamesOf?.Invoke(r.mesh.GetName()), ngon = options.ngonCut?.Invoke(r.mesh),
             };
             return Exact(scene, part.name, new List<FbxPolygonCopy.Piece> { piece }, partSlot, part.mesh, r, options);
         }
@@ -1166,7 +1175,10 @@ namespace SashaRX.UnityMeshLab
         static FbxMesh ExactMerge(FbxScene scene, Reference r, FbxStructurePlan.Merge merge,
             List<(FbxStructurePlan.Merge merge, FbxNode node)> removals, Mesh result, Options options)
         {
-            var pieces = new List<FbxPolygonCopy.Piece> { new FbxPolygonCopy.Piece { mesh = r.mesh, uvNames = options.uvSetNamesOf?.Invoke(r.mesh.GetName()) } };
+            var pieces = new List<FbxPolygonCopy.Piece>
+            {
+                new FbxPolygonCopy.Piece { mesh = r.mesh, uvNames = options.uvSetNamesOf?.Invoke(r.mesh.GetName()), ngon = options.ngonCut?.Invoke(r.mesh) },
+            };
             FbxPolygonCopy.Affine toKept;
             try { toKept = FbxPolygonCopy.Affine.Placement(r.node).Inverse(); }
             catch (System.IO.InvalidDataException error)
@@ -1181,7 +1193,7 @@ namespace SashaRX.UnityMeshLab
                 pieces.Add(new FbxPolygonCopy.Piece
                 {
                     mesh = mesh, place = FbxPolygonCopy.Affine.Then(FbxPolygonCopy.Affine.Placement(node), toKept),
-                    uvNames = options.uvSetNamesOf?.Invoke(mesh.GetName()),
+                    uvNames = options.uvSetNamesOf?.Invoke(mesh.GetName()), ngon = options.ngonCut?.Invoke(mesh),
                 });
             }
             int material = r.submeshMaterials != null && r.submeshMaterials.Length > 0 ? r.submeshMaterials[0] : -1;

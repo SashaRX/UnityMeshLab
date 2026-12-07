@@ -1,6 +1,7 @@
 // FbxPolygonCopy.cs — a new FBX mesh made of polygons of the file's own meshes, value for
-// value: the polygons in their order with their corner counts (quads and n-gons stay), the
-// corners in their winding, the control points renumbered in the order the copy first uses
+// value: the polygons in their order with their corner counts (triangles and quads stay; a
+// polygon of more than four corners is cut into the triangles Unity's import cut it into, the
+// one change of topology a save makes), the corners in their winding, the control points renumbered in the order the copy first uses
 // them, and every layer element (normals, tangents, binormals, colours, every UV set) copied
 // with the source's values: an indexed element keeps its indices shared as they were,
 // gathered and never welded by value. What a Split by Material and a Merge Same-Material
@@ -37,6 +38,11 @@ namespace SashaRX.UnityMeshLab
             public Affine place;
             /// <summary>The source's UV set names in Unity order; null when they are unknown.</summary>
             public IReadOnlyList<string> uvNames;
+            /// <summary>
+            /// The triangles (source corners) a polygon of more than four corners becomes, as Unity's
+            /// import cut it; null or an empty list cuts it as a fan from its first corner.
+            /// </summary>
+            public Func<int, IReadOnlyList<int[]>> ngon;
         }
 
         /// <summary>An affine map of doubles: x' = L x + t, L row by row.</summary>
@@ -195,15 +201,15 @@ namespace SashaRX.UnityMeshLab
             for (int r = 0; r < reads.Count; r++)
             {
                 var read = reads[r];
-                foreach (int p in read.polygons)
+                foreach (var (p, face) in Faces(read))
                 {
-                    int size = read.topology.polygonSizes[p], start = read.polygonStart[p];
+                    int size = face.Length;
                     sizes.Add(size);
                     polygonSource.Add((r, p));
                     for (int k = 0; k < size; k++)
                     {
                         // A mirroring map reverses the winding: the first corner stays, the others run back.
-                        int corner = start + (read.mirrored && k > 0 ? size - k : k);
+                        int corner = face[read.mirrored && k > 0 ? size - k : k];
                         int sourcePoint = read.topology.cornerControlPoint[corner];
                         if (!pointOf.TryGetValue((r, sourcePoint), out int point))
                         {
@@ -246,6 +252,58 @@ namespace SashaRX.UnityMeshLab
             return mesh;
         }
 
+        // The faces a piece puts in the new mesh, each with its source polygon: a triangle or a quad
+        // as it is, a larger polygon cut into triangles (Unity's cut, or a fan).
+        static IEnumerable<(int polygon, int[] corners)> Faces(Read read)
+        {
+            foreach (int p in read.polygons)
+            {
+                int size = read.topology.polygonSizes[p], start = read.polygonStart[p];
+                if (size <= 4)
+                {
+                    yield return (p, Enumerable.Range(start, size).ToArray());
+                    continue;
+                }
+                var cut = read.piece.ngon?.Invoke(p);
+                if (cut == null || cut.Count == 0)
+                {
+                    for (int k = 1; k + 1 < size; k++) yield return (p, new[] { start, start + k, start + k + 1 });
+                    continue;
+                }
+                foreach (var triangle in cut) yield return (p, Oriented(triangle, start, size));
+            }
+        }
+
+        // A triangle of a polygon's corners in the polygon's own winding.
+        static int[] Oriented(int[] triangle, int start, int size)
+        {
+            int a = triangle[0] - start, b = triangle[1] - start, c = triangle[2] - start;
+            return (b - a + size) % size < (c - a + size) % size ? triangle : new[] { triangle[0], triangle[2], triangle[1] };
+        }
+
+        /// <summary>
+        /// How Unity's import cut each polygon of more than four corners into triangles: the import's
+        /// triangles (<paramref name="triangleCorners"/>, FBX corners three by three) whose corners all
+        /// belong to that polygon.
+        /// </summary>
+        internal static Func<int, IReadOnlyList<int[]>> UnityCut(FbxMesh mesh, int[] triangleCorners)
+        {
+            if (triangleCorners == null) return null;
+            var topology = new FbxLayerChannels.Topology(mesh);
+            var byPolygon = new Dictionary<int, List<int[]>>();
+            for (int t = 0; t + 2 < triangleCorners.Length; t += 3)
+            {
+                int a = triangleCorners[t], b = triangleCorners[t + 1], c = triangleCorners[t + 2];
+                if (a < 0 || b < 0 || c < 0 || a >= topology.CornerCount || b >= topology.CornerCount || c >= topology.CornerCount) continue;
+                int p = topology.cornerPolygon[a];
+                if (topology.polygonSizes[p] <= 4 || topology.cornerPolygon[b] != p || topology.cornerPolygon[c] != p) continue;
+                if (!byPolygon.TryGetValue(p, out var list)) byPolygon[p] = list = new List<int[]>();
+                list.Add(new[] { a, b, c });
+            }
+            // A cut is used only when it covers the polygon: n - 2 triangles.
+            return p => byPolygon.TryGetValue(p, out var list) && list.Count == topology.polygonSizes[p] - 2 ? list : null;
+        }
+
         /// <summary>The polygons of <paramref name="mesh"/> on node material <paramref name="material"/>, in order.</summary>
         internal static List<int> PolygonsOfMaterial(FbxMesh mesh, int material)
         {
@@ -256,7 +314,7 @@ namespace SashaRX.UnityMeshLab
             return result;
         }
 
-        /// <summary>The triangles the pieces' polygons make: a polygon of n corners makes n - 2.</summary>
+        /// <summary>The triangles the polygons make: a polygon of n corners makes n - 2.</summary>
         internal static int Triangles(FbxMesh mesh, IEnumerable<int> polygons)
             => polygons.Sum(p => Math.Max(0, mesh.GetPolygonSize(p) - 2));
 
