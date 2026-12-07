@@ -230,12 +230,13 @@ namespace SashaRX.UnityMeshLab
         // whole under no room (it still blocks), and each room it reaches is filed the part of it in each of its boxes.
         private const float ShareInset = .5f;
 
-        // Whether a piece filed under a room reaches into another room's boxes past the walls.
+        // Whether a piece reaches into another room's boxes than the one it is filed under (-1: none), past the walls.
         private bool ReachesOtherRoom(int source, int filedRoom, Vector3 a, Vector3 b, Vector3 c)
         {
-            if (_areaBoxes == null || filedRoom < 0)
+            if (_areaBoxes == null)
                 return false;
-            // A piece inside one of its own room's boxes is that room's, whatever other box holds it too.
+            // A piece inside one of its own room's boxes is that room's, whatever other box holds it too. A piece whose middle
+            // is in no room (a slab under a U, its middle between the arms) is shared out to every room it reaches.
             var bounds = new Bounds(a, Vector3.zero);
             bounds.Encapsulate(b);
             bounds.Encapsulate(c);

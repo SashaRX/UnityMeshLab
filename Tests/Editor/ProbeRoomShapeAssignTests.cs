@@ -138,6 +138,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ASlabWhoseMiddlesAreInNoRoomStillGivesTheRoomItsFloor()
+        {
+            // A U: arms [0, 3] and [9, 12] along z [0, 10], a base [0, 12] × [10, 13]; one 12 × 13 slab in two triangles whose
+            // middles fall between the arms, in no room.
+            var u = new List<(string room, Bounds box)> { ("U", Box(0f, 0f, 3f, 10f)), ("U", Box(9f, 0f, 12f, 10f)), ("U", Box(0f, 10f, 12f, 13f)) };
+            var snapshot = Mesh(new[] { new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 13f), new Vector3(12f, 0f, 0f), new Vector3(12f, 0f, 13f) },
+                new[] { 0, 1, 2, 2, 1, 3 });
+            snapshot.AssignAreas(u);
+            var triangles = Build(snapshot);
+            float inU = triangles.Where(triangle => AreaOf(snapshot, triangle) == "U").Sum(triangle => triangle.Area);
+            TestContext.WriteLine($"Slab 156 m² under a U of 3 boxes: {inU:0.0} m² filed under the U.");
+            Assert.Greater(inU, 3f * 10f * 2f + 12f * 3f, "Every place of the U has its floor.");
+            Assert.AreEqual(156f, triangles.Where(triangle => AreaOf(snapshot, triangle) == null).Sum(triangle => triangle.Area), .01f);
+        }
+
+        [Test]
         public void ASmallPieceIsNotSharedOut()
         {
             var snapshot = Pieces(new[] { new Vector3(3f, 0f, 3f), new Vector3(9f, 0f, 9f) });
