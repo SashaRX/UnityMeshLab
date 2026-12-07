@@ -397,6 +397,37 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AVariantsSwitchedOffSplitNodeKeepsItsPartsOffAndTheirProbeAnchor()
+        {
+            var (path, instance) = Model();
+            string variant = PrefabOf(path, false, "Variant");
+            var contents = PrefabUtility.LoadPrefabContents(variant);
+            var crate = Renderer(contents, "Crate");
+            crate.probeAnchor = contents.transform.Find("Other");
+            crate.gameObject.SetActive(false);
+            PrefabUtility.SaveAsPrefabAsset(contents, variant);
+            PrefabUtility.UnloadPrefabContents(contents);
+            var group = instance.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.1f, instance.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(group);
+            ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
+            SplitCrate(ctx);
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            InPrefab(variant, root =>
+            {
+                foreach (string name in new[] { "Crate_Metal", "Crate_Wood" })
+                {
+                    var part = root.GetComponentsInChildren<MeshRenderer>(true).Single(r => r.name == name);
+                    Assert.IsFalse(part.gameObject.activeInHierarchy, $"{name}: the variant switched the split node off, so its part stays off");
+                    Assert.AreEqual(root.transform.Find("Other"), part.probeAnchor, $"{name}: the anchor is the variant's own Other, found again");
+                }
+            });
+        }
+
+        [Test]
         public void AHiddenCopyOfTheSplitNodeStaysHidden()
         {
             var (path, instance) = Model();

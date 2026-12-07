@@ -64,6 +64,10 @@ namespace SashaRX.UnityMeshLab
             public Material[] materials;
             public Action<Renderer> rendererSettings;
             public bool rendererEnabled = true;
+            /// <summary>The object switched off by the instance: its parts are too.</summary>
+            public bool active = true;
+            /// <summary>The renderer's probe anchor inside the root, by path (the scan's prefab contents are gone by then).</summary>
+            public string anchorPath;
             /// <summary>Gives a collider the MeshCollider's settings, read at the scan: the import may take its object away.</summary>
             public Action<MeshCollider> settings;
         }
@@ -225,11 +229,13 @@ namespace SashaRX.UnityMeshLab
             // (An instance root's own placement is the instance's, not the node's.)
             if (PrefabUtility.GetOutermostPrefabInstanceRoot(filter) != filter.gameObject && Overridden(filter.transform))
                 UvtLog.Warn($"[FBX Export] {where(filter)} places the split node itself; its parts take the model's placement after the save, so place them again there");
-            if (!filter.TryGetComponent<MeshRenderer>(out var renderer) || !Overridden(renderer)) return;
+            if (!filter.TryGetComponent<MeshRenderer>(out var renderer) || (!Overridden(renderer) && filter.gameObject.activeSelf)) return;
+            var anchor = renderer.probeAnchor;
             root.uses.Add(new Use
             {
                 path = PathOf(transform, filter), role = Role.SplitSource, split = SplitOf(filter, filter.sharedMesh, Role.SplitSource), mesh = filter.sharedMesh.name,
                 inherited = true, materials = renderer.sharedMaterials, rendererSettings = RendererSettings.Capture(renderer), rendererEnabled = renderer.enabled,
+                active = filter.gameObject.activeSelf, anchorPath = anchor != null && anchor.IsChildOf(transform) ? PathOf(transform, anchor) : null,
             });
         }
 
@@ -471,15 +477,29 @@ namespace SashaRX.UnityMeshLab
             {
                 int part = split.parts.FindIndex(p => p.name == renderer.name);
                 if (part < 0) continue;
-                if (undo) Undo.RecordObject(renderer, UndoLabel);
-                use.rendererSettings(renderer);
-                renderer.enabled = use.rendererEnabled;
-                int submesh = split.parts[part].submesh;
-                if (submesh < use.materials.Length && use.materials[submesh] != null) renderer.sharedMaterial = use.materials[submesh];
-                if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+                CarryOnto(renderer, use, split.parts[part].submesh, root, undo);
                 changed = true;
             }
             return changed;
+        }
+
+        static void CarryOnto(Renderer renderer, Use use, int submesh, Transform root, bool undo)
+        {
+            if (undo) Undo.RecordObject(renderer, UndoLabel);
+            use.rendererSettings(renderer);
+            if (use.anchorPath != null) renderer.probeAnchor = CollisionHierarchyAnalyzer.Find(root, use.anchorPath);
+            renderer.enabled = use.rendererEnabled;
+            if (submesh < use.materials.Length && use.materials[submesh] != null) renderer.sharedMaterial = use.materials[submesh];
+            if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+            if (!use.active) SwitchOff(renderer.gameObject, undo);
+        }
+
+        static void SwitchOff(GameObject gameObject, bool undo)
+        {
+            if (!gameObject.activeSelf) return;
+            if (undo) Undo.RecordObject(gameObject, UndoLabel);
+            gameObject.SetActive(false);
+            if (PrefabUtility.IsPartOfPrefabInstance(gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(gameObject);
         }
 
         static Mesh FileMesh(List<Mesh> meshes, string name)
