@@ -207,6 +207,7 @@ namespace SashaRX.UnityMeshLab
             float walkOff = 1f, float walkHeight = -1f)
         {
             float height = walkHeight < 0f ? settings.MeasureHeight : walkHeight;
+            var wallFilter = walls == null ? null : new ProbeSourceFilter(walls);
             var places = new List<(int span, string reason)>();
             float size = surface.ColumnSize;
             int run = Mathf.Max(1, Mathf.CeilToInt(settings.MinCornerFace / size - 1e-3f));
@@ -272,7 +273,7 @@ namespace SashaRX.UnityMeshLab
                     if (geometry == null)
                         return true;
                     var from = surface.ColumnCenter(cz * surface.SizeX + cx) + Vector3.up * (floor + settings.MeasureHeight);
-                    if (!geometry.Ray(from, new Vector3(dx, 0f, dz), size * 2f, out var hit, walls))
+                    if (!geometry.Ray(from, new Vector3(dx, 0f, dz), size * 2f, out var hit, wallFilter))
                         return false;
                     face = dx != 0 ? hit.point.x : hit.point.z;
                     return true;
