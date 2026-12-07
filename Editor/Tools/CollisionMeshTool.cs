@@ -33,8 +33,15 @@ namespace SashaRX.UnityMeshLab
 
         static readonly GUIContent[] EngineOptions =
         {
-            new GUIContent("CoACD", "Cuts the model by planes where it is concave: hulls follow the shape and keep its openings. A part that is not closed (open edges, holes) is decomposed by V-HACD instead; the result says how many."),
+            new GUIContent("CoACD", "Cuts the model by planes where it is concave: hulls follow the shape and keep its openings. A part still not closed after the open-mesh setting below (open edges, holes) is decomposed by V-HACD instead; the result says how many."),
             new GUIContent("V-HACD", "Voxelises the model and splits the voxels: takes any mesh, but small openings may be filled."),
+        };
+
+        static readonly GUIContent[] OpenMeshOptions =
+        {
+            new GUIContent("Close Holes", "A part that is not closed (no underside, a hole) gets a flat cap on each hole first, so CoACD takes it and the missing underside is not read as an opening. A hole a flat cap cannot close leaves the part to V-HACD."),
+            new GUIContent("Remesh", "Close Holes, and a part the caps cannot close is voxel-remeshed into a closed solid on cells a third of Keep Openings Wider Than, so the openings kept stay open. Slower."),
+            new GUIContent("Leave Open", "A part that is not closed is decomposed as it is: CoACD gives it to V-HACD."),
         };
 
         // ── Simplified settings ──
@@ -45,6 +52,7 @@ namespace SashaRX.UnityMeshLab
         // ── Convex decomposition settings: the Structural preset to start with ──
         CollisionMeshBuilder.ConvexEngine convexEngine = CollisionMeshBuilder.ConvexEngine.CoACD;
         float convexConcavity       = CollisionCoacd.DefaultConcavity;
+        CollisionMeshBuilder.OpenMeshes convexOpenMeshes = CollisionMeshBuilder.OpenMeshes.CloseHoles;
         int   convexMaxHulls        = 8;
         int   convexResolution      = 100000;
         int   convexMaxVertsPerHull = 16;
@@ -257,6 +265,7 @@ namespace SashaRX.UnityMeshLab
                 "Most hulls per source mesh, shared between its part groups. Fewer hulls than groups: the nearest groups share a hull. More hulls keep more detail and cost more at run time.",
                 convexMaxHulls, 1, 64);
             convexEngine = (CollisionMeshBuilder.ConvexEngine)UiActions.Segments((int)convexEngine, EngineOptions);
+            convexOpenMeshes = (CollisionMeshBuilder.OpenMeshes)UiActions.Segments((int)convexOpenMeshes, OpenMeshOptions);
             convexMaxClosedGap = Mathf.Max(0, UiFields.Float("Keep Openings Wider Than",
                 "Model units (metres for a model at scale). A doorway, a window or a cavity wider than this is not closed by a box, a profile, an element's replacement or a hull: hulls that bridge it are split further. With too few Max Hulls the result says which opening stays closed. 0 turns the limit off.",
                 convexMaxClosedGap));
@@ -441,6 +450,7 @@ namespace SashaRX.UnityMeshLab
         void ApplyConvexPreset(CollisionMeshBuilder.ConvexDecompSettings settings)
         {
             convexEngine = settings.engine;
+            convexOpenMeshes = settings.openMeshes;
             convexConcavity = CollisionCoacd.Concavity(settings.concavity);
             convexMaxHulls = settings.maxHulls;
             convexResolution = settings.resolution;
@@ -605,6 +615,7 @@ namespace SashaRX.UnityMeshLab
         CollisionMeshBuilder.ConvexDecompSettings ConvexSettings() => new CollisionMeshBuilder.ConvexDecompSettings
         {
             engine            = convexEngine,
+            openMeshes        = convexOpenMeshes,
             concavity         = convexConcavity,
             maxHulls          = convexMaxHulls,
             resolution        = convexResolution,
@@ -683,6 +694,8 @@ namespace SashaRX.UnityMeshLab
             node.vhacdParts = result.vhacdParts;
             node.notClosedParts = result.notClosedParts;
             node.overBudgetParts = result.overBudgetParts;
+            node.cappedParts = result.cappedParts;
+            node.remeshedParts = result.remeshedParts;
             node.coacdUnavailable = result.coacdUnavailable;
             node.closedAtHullLimit = result.closedAtHullLimit;
             if (result.shapeReports != null)

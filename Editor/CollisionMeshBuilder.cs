@@ -100,9 +100,18 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         public enum ConvexEngine { CoACD, VHACD }
 
+        /// <summary>
+        /// What happens to a part that is not closed before it is decomposed: its holes closed
+        /// by flat caps; or caps and, where a cap cannot close a hole, a voxel remesh into a
+        /// closed solid; or left open (CoACD then gives it to V-HACD).
+        /// </summary>
+        public enum OpenMeshes { CloseHoles, Remesh, Leave }
+
         public struct ConvexDecompSettings
         {
             public ConvexEngine engine;
+            /// <summary>A part that is not closed: caps, caps and remesh, or left open (<see cref="CollisionOpenRepair"/>).</summary>
+            public OpenMeshes openMeshes;
             /// <summary>CoACD: the largest concavity a hull may keep, relative to the part's size; 0 = 0.05.</summary>
             public float concavity;
             public int   maxHulls;
@@ -223,6 +232,8 @@ namespace SashaRX.UnityMeshLab
             public int coacdParts, vhacdParts;
             /// <summary>Parts CoACD could not take (not closed) and V-HACD decomposed instead.</summary>
             public int notClosedParts;
+            /// <summary>Parts that were not closed and were made closed: by caps on their holes, by a remesh.</summary>
+            public int cappedParts, remeshedParts;
             /// <summary>Parts CoACD split into more hulls than the budget (pieces apart it cannot join): V-HACD took them.</summary>
             public int overBudgetParts;
             /// <summary>CoACD was asked for but the native plugin is a build without it: V-HACD ran.</summary>
@@ -631,6 +642,8 @@ namespace SashaRX.UnityMeshLab
                     result.vhacdParts += output.vhacdParts;
                     result.notClosedParts += output.notClosedParts;
                     result.overBudgetParts += output.overBudgetParts;
+                    result.cappedParts += output.cappedParts;
+                    result.remeshedParts += output.remeshedParts;
                     result.coacdUnavailable |= output.coacdUnavailable;
                     if (output.closedOpening > result.closedOpening)
                     {
@@ -677,6 +690,8 @@ namespace SashaRX.UnityMeshLab
         {
             finer.notClosedParts = first.notClosedParts;
             finer.overBudgetParts = first.overBudgetParts;
+            finer.cappedParts = first.cappedParts;
+            finer.remeshedParts = first.remeshedParts;
             finer.coacdUnavailable = first.coacdUnavailable;
             return finer;
         }
@@ -690,10 +705,54 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         static ConvexDecompResult DecomposeKeepingOpenings(Mesh mesh, Mesh model, ConvexDecompSettings settings)
         {
+            // A part that is not closed is closed first (caps, or a remesh when asked), so CoACD takes
+            // it and the opening guard measures against a surface without a missing underside.
+            ExtractMeshData(mesh, out var meshPositions, out var meshIndices);
+            var repair = CollisionOpenRepair.Repair(meshPositions, meshIndices, settings.openMeshes, settings.maxClosedGap);
+            var repairedMesh = repair.outcome == CollisionOpenRepair.Outcome.Capped || repair.outcome == CollisionOpenRepair.Outcome.Remeshed
+                ? RepairedMesh(mesh.name, repair) : null;
+            try
+            {
+                // The part is the model: its repair is the guard's surface too, never remeshed twice.
+                TriangleBvh surface = null;
+                if (ReferenceEquals(mesh, model) && settings.maxClosedGap > 0)
+                    surface = repairedMesh != null ? new TriangleBvh(repair.positions, repair.indices) : new TriangleBvh(meshPositions, meshIndices);
+                var result = DecomposeGuarded(repairedMesh != null ? repairedMesh : mesh, model, settings, surface);
+                result.cappedParts = repair.outcome == CollisionOpenRepair.Outcome.Capped ? 1 : 0;
+                result.remeshedParts = repair.outcome == CollisionOpenRepair.Outcome.Remeshed ? 1 : 0;
+                return result;
+            }
+            finally { if (repairedMesh != null) UnityEngine.Object.DestroyImmediate(repairedMesh); }
+        }
+
+        static Mesh RepairedMesh(string name, CollisionOpenRepair.Repaired repair)
+        {
+            var mesh = new Mesh { name = name };
+            mesh.indexFormat = repair.positions.Length > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+            mesh.SetVertices(repair.positions);
+            mesh.SetTriangles(repair.indices, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        /// <summary>
+        /// The surface the opening guard measures against: the model, closed as the part was, so a
+        /// cap over a missing underside is model surface and not an opening.
+        /// </summary>
+        static TriangleBvh GuardSurface(Mesh model, ConvexDecompSettings settings)
+        {
+            ExtractMeshData(model, out var positions, out var indices);
+            var repair = CollisionOpenRepair.Repair(positions, indices, settings.openMeshes, settings.maxClosedGap);
+            return repair.outcome == CollisionOpenRepair.Outcome.Open
+                ? new TriangleBvh(positions, indices)
+                : new TriangleBvh(repair.positions, repair.indices);
+        }
+
+        static ConvexDecompResult DecomposeGuarded(Mesh mesh, Mesh model, ConvexDecompSettings settings, TriangleBvh surface)
+        {
             var result = BuildConvexDecompositionReadable(mesh, settings);
             if (!result.ok || !(settings.maxClosedGap > 0)) return result;
-            ExtractMeshData(model, out var positions, out var indices);
-            var surface = new TriangleBvh(positions, indices);
+            surface ??= GuardSurface(model, settings);
             float limit = settings.maxClosedGap * .5f;
             try
             {

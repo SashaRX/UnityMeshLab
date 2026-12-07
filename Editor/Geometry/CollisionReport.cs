@@ -27,6 +27,8 @@ namespace SashaRX.UnityMeshLab
             internal int coacdParts, vhacdParts, notClosedParts;
             /// <summary>Convex: parts CoACD split into more hulls than Max Hulls allows (pieces apart from each other it cannot join).</summary>
             internal int overBudgetParts;
+            /// <summary>Convex: parts that were not closed, closed by caps on their holes or by a remesh.</summary>
+            internal int cappedParts, remeshedParts;
             internal bool coacdUnavailable;
             /// <summary>Simplified: the error asked for, model units.</summary>
             internal float requestedError;
@@ -61,6 +63,8 @@ namespace SashaRX.UnityMeshLab
                           (node.built == Built.Simplified ? Invariant($"; asked for {node.requestedError:0.####}") : ""));
             if (node.mergedGroups > 0)
                 lines.Add($"{node.partGroups} part groups; {node.mergedGroups} joined to their nearest to fit Max Hulls");
+            string repaired = Repaired(node);
+            if (repaired != null) lines.Add(repaired);
             string engines = Engines(node);
             if (engines != null) lines.Add(engines);
             if (node.closedOpening > 0)
@@ -77,6 +81,17 @@ namespace SashaRX.UnityMeshLab
             if (node.notClosedParts > 0) line += $"; V-HACD: {Parts(node.notClosedParts)} not closed (open edges or holes)";
             if (node.overBudgetParts > 0) line += $"; V-HACD: {Parts(node.overBudgetParts)} of pieces apart, more than Max Hulls";
             return line;
+        }
+
+        /// <summary>The parts that were not closed and were made closed before the decomposition.</summary>
+        internal static string Repaired(Node node)
+        {
+            var said = new List<string>();
+            if (node.cappedParts > 0) said.Add($"holes closed by flat caps in {Parts(node.cappedParts)}");
+            if (node.remeshedParts > 0) said.Add($"{Parts(node.remeshedParts)} remeshed into a closed solid");
+            if (said.Count == 0) return null;
+            string line = string.Join("; ", said);
+            return char.ToUpperInvariant(line[0]) + line.Substring(1);
         }
 
         static string Parts(int count) => count == 1 ? "1 part" : $"{count} parts";
