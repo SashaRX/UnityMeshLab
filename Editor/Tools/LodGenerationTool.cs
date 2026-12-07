@@ -514,27 +514,10 @@ namespace SashaRX.UnityMeshLab
 
         void StartGenerate()
         {
-            if (Context?.LodGroup == null || !ConfirmPrefabUnpack()) return;
+            if (Context?.LodGroup == null) return;
             var job = GenerateJob(baselineStartLod);
             if (job != null) Run(job);
             Repaint();
-        }
-
-        /// <summary>
-        /// Generate adds objects under the LODGroup, which a prefab instance does not take, so it
-        /// unpacks the outermost instance completely. That loses the link of the whole instance
-        /// (a level or a set the model is nested in), so the user is asked first.
-        /// </summary>
-        bool ConfirmPrefabUnpack()
-        {
-            var root = Context.LodGroup ? Context.LodGroup.gameObject : null;
-            if (root == null || !PrefabUtility.IsPartOfPrefabInstance(root)) return true;
-            var outer = PrefabUtility.GetOutermostPrefabInstanceRoot(root);
-            if (outer == null) return true;
-            return EditorUtility.DisplayDialog("Unpack the prefab instance?",
-                $"'{root.name}' is part of the prefab instance '{outer.name}'. Generated LODs are new objects under it, which a prefab instance does not take: " +
-                $"'{outer.name}' is unpacked completely first and loses its link to the prefab, with everything nested in it.\n\n" +
-                "Undo restores the instance together with the generation.", "Unpack and generate", "Cancel");
         }
 
         /// <summary>
