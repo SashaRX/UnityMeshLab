@@ -991,18 +991,18 @@ namespace SashaRX.UnityMeshLab
         // ── Merge ──
 
         // The node a renderer stands for: among its mesh's nodes the one of its node's name, else,
-        // for a renderer known only by its name, the mesh's only node. A mesh the import does not
-        // tell apart is found by its node's name. Null when the file no longer has the node;
-        // refused when which node it is cannot be told.
+        // for a renderer known only by its name, the mesh's only node. Null when the file no
+        // longer has a node of its name; refused when which node it is cannot be told.
         static FbxNode MeshNodeOf(FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged,
             MeshMergeRecords.Part part, FbxNode except)
         {
             if (!tagged.TryGetValue(part.meshName, out var tag))
             {
-                // Untagged: the node of that name, when the file has one; none is a node already gone.
-                var byName = FbxStructureEdit.FindNodes(document.Scene, part.nodeName).Where(n => n.GetMesh() != null && n != except).ToList();
-                if (byName.Count <= 1) return byName.FirstOrDefault();
-                throw new FbxStructureRefusalException($"'{part.nodeName}': its mesh '{part.meshName}' cannot be told apart in the import, and several nodes have its name");
+                // Its mesh is not in the import: a node already gone when no node has its name; a
+                // node of that name may show another mesh, so it is never taken by its name alone.
+                if (!FbxStructureEdit.FindNodes(document.Scene, part.nodeName).Exists(n => n != except)) return null;
+                throw new FbxStructureRefusalException(
+                    $"'{part.nodeName}': its mesh '{part.meshName}' is not in the FBX's import, but a node of that name is; whether it is the merged-away node cannot be told");
             }
             if (tag.ambiguous)
                 throw new FbxStructureRefusalException($"'{part.nodeName}': several meshes of the FBX import as '{part.meshName}'; which one it shows cannot be told");

@@ -179,6 +179,32 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACleanupEditOfTheMergesWorkingCopyCarriesTheMerge()
+        {
+            var (path, ctx, instance) = Scene(false);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+            var entry = ctx.MeshEntries.Single(IsCrate);
+            var merged = entry.sceneEditMesh;
+            // A pipeline working copy of the merge, then a Cleanup edit of it.
+            var working = UnityEngine.Object.Instantiate(merged);
+            working.name = merged.name;
+            created.Add(working);
+            entry.originalMesh = working;
+            entry.meshFilter.sharedMesh = working;
+            Assert.IsTrue(MeshHygieneUtility.PrepareWritable(entry, "test edit", out var edit));
+            Assert.AreNotSame(merged, edit);
+            Assert.AreSame(edit, entry.sceneEditMesh);
+            var record = MeshMergeRecords.Find(edit, path);
+            Assert.IsNotNull(record, "the edit is still the merge");
+            CollectionAssert.AreEqual(new[] { "Bolt" }, record.absorbed.Select(p => p.nodeName));
+            var group = ctx.MeshEntries.Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
+            using var plan = FbxStructureWrite.Plan(path, group, 0);
+            Assert.AreEqual(1, plan.merges.Count);
+        }
+
+        [Test]
         public void SavingAgainAfterAnUndoOfTheSaveSkipsANodeAlreadyGoneWhoseMeshLivesOn()
         {
             var (path, ctx, instance) = Scene(false, boltShares: true);

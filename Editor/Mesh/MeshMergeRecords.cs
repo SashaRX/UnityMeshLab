@@ -62,6 +62,19 @@ namespace SashaRX.UnityMeshLab
             records.Add(record);
         }
 
+        /// <summary>
+        /// <paramref name="to"/> replaces <paramref name="from"/> as the renderer's scene edit (a
+        /// Cleanup edit of a merge's working copy, a copy of a shared edit): it carries the merge
+        /// that made <paramref name="from"/>, which keeps its record for the Undo that brings it back.
+        /// </summary>
+        internal static void Carry(Mesh from, Mesh to)
+        {
+            if (from == null || to == null || from == to) return;
+            var earlier = instance.records.Find(r => r.merged == from);
+            if (earlier == null) return;
+            Add(new Record { merged = to, fbxPath = earlier.fbxPath, kept = earlier.kept, absorbed = new List<Part>(earlier.absorbed), refusal = earlier.refusal });
+        }
+
         /// <summary>The merge that made <paramref name="merged"/> from nodes of <paramref name="fbxPath"/>; null when there is none.</summary>
         internal static Record Find(Mesh merged, string fbxPath)
         {

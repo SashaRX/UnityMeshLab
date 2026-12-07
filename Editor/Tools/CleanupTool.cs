@@ -1033,6 +1033,7 @@ namespace SashaRX.UnityMeshLab
                                     Undo.RecordObject(mf, "Strip Collider Attributes");
                                     var source = SceneEditRegistry.TryGetImported(mf, mf.sharedMesh, out var imported)
                                         ? imported : mf.sharedMesh;
+                                    MeshMergeRecords.Carry(mf.sharedMesh, clone);
                                     mf.sharedMesh = clone;
                                     SceneEditRegistry.Register(mf, source, clone);
                                     PrefabUtility.RecordPrefabInstancePropertyModifications(mf);
