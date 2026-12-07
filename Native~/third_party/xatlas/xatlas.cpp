@@ -3126,7 +3126,13 @@ public:
 		for (uint32_t i = 0; i < m_workers.size(); i++) {
 			Worker &worker = m_workers[i];
 			XA_DEBUG_ASSERT(worker.thread);
-			worker.wakeup = true;
+			{
+				// Mesh Lab: set the flag under the worker's mutex. Without it a worker that has
+				// just found the flag clear and is about to sleep misses this notify, sleeps on,
+				// and the join below never returns (see MESHLAB_PATCHES.md).
+				std::lock_guard<std::mutex> lock(worker.mutex);
+				worker.wakeup = true;
+			}
 			worker.cv.notify_one();
 			if (worker.thread->joinable())
 				worker.thread->join();

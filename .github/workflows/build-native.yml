@@ -49,7 +49,10 @@ jobs:
       - name: Build
         run: cmake --build build --config Release
 
+      # Each test also times out after 5 minutes (Native~/CMakeLists.txt); this bounds the
+      # whole step should ctest itself stall.
       - name: Test remesh bridge
+        timeout-minutes: 20
         run: ctest --test-dir build -C Release --output-on-failure
 
       - name: Upload artifact
