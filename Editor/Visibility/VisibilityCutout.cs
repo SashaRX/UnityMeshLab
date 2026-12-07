@@ -24,8 +24,7 @@ namespace SashaRX.UnityMeshLab
         internal static readonly string[] TextureNames = { "_BaseMap", "_MainTex", "_BaseColorMap", "_AlbedoMap", "_Albedo", "_DiffuseMap" };
         internal static readonly string[] ColorNames = { "_BaseColor", "_Color", "_MainColor", "_TintColor", "_BaseLayerTint" };
         internal static readonly string[] CutoffNames = { "_AlphaClipThreshold", "_Cutoff", "_AlphaCutoff", "_ClipThreshold", "_AlphaTestRef" };
-        // Switches a material turns alpha clipping on with: a float above .5 or the keyword.
-        internal static readonly string[] ClipSwitches = { "_AlphaClip", "_AlphaTest", "_AlphaCutoffEnable", "_UseAlphaClip", "_ALPHATEST" };
+        // Keywords a material turns alpha clipping on with.
         internal static readonly string[] ClipKeywords = { "_ALPHATEST_ON", "_ALPHACLIP_ON", "_ALPHA_CLIP", "_ALPHATEST", "_CUTOUT", "_CUTOUT_ON", "ALPHA_CUTOUT" };
         // A shader whose texture has no tiling of its own ([NoScaleOffset]) tiles its UV by vectors instead, each multiplying
         // the scale and adding to the offset: (scale x, y, offset z, w) vectors, scale-only (x, y) and offset-only (x, y) ones.
@@ -53,33 +52,14 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Whether the material clips its alpha: a clip keyword on (a custom shader in the opaque queue whose inspector turns
         /// it on), drawn in the alpha-test queue (up to the transparent one), or tagged TransparentCutout. A clip switch
-        /// counts only for a shader that declares no clip keyword: with one, a switch left at 1 without the keyword clips
-        /// nothing.
+        /// (_AlphaClip) alone does not count: the pipelines' inspectors set the keyword with it, and a custom shader's switch
+        /// left at 1 without the keyword clips nothing.
         /// </summary>
         internal static bool IsCutout(Material material)
         {
             if (material == null) return false;
-            if (material.shader != null)
-            {
-                var space = material.shader.keywordSpace;
-                bool declared = false;
-                foreach (var name in ClipKeywords)
-                {
-                    var keyword = space.FindKeyword(name);
-                    if (!keyword.isValid) continue;
-                    declared = true;
-                    if (material.IsKeywordEnabled(keyword)) return true;
-                }
-                if (declared) return QueuedOrTagged(material);
-            }
-            if (QueuedOrTagged(material)) return true;
-            foreach (var name in ClipSwitches)
-                if (material.HasProperty(name) && material.GetFloat(name) > .5f) return true;
-            return false;
-        }
-
-        static bool QueuedOrTagged(Material material)
-        {
+            foreach (var keyword in ClipKeywords)
+                if (material.IsKeywordEnabled(keyword)) return true;
             int queue = material.renderQueue;
             if (queue >= (int)RenderQueue.AlphaTest && queue < (int)RenderQueue.Transparent) return true;
             return string.Equals(material.GetTag("RenderType", false, ""), "TransparentCutout", StringComparison.OrdinalIgnoreCase);

@@ -179,8 +179,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void TheClipKeywordMakesAMaterialCutoutInTheOpaqueQueue()
         {
             var shader = Shader.Find("Standard");
-            if (shader == null || !shader.keywordSpace.FindKeyword("_ALPHATEST_ON").isValid)
-                Assert.Ignore("The built-in Standard shader with _ALPHATEST_ON is not in this editor.");
+            if (shader == null) Assert.Ignore("The built-in Standard shader is not in this editor.");
             var material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
             try
             {
