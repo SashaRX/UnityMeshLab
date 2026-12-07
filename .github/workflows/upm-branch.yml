@@ -1,0 +1,168 @@
+name: UPM Branch
+
+# The `upm` branch is the package as a Unity project installs it: main's files
+# that a project compiles, imports or reads (Tools~/upm_package.sh), about a
+# fifth of the repository. Unity installs a git URL by a shallow clone of one
+# commit and copies its whole tree into Library/PackageCache, so installing main
+# downloads the documentation images, research data, tools, native sources and
+# tests too; `#upm` downloads only the package.
+#
+# Commits are appended to `upm`, never rewritten: a project's packages-lock.json
+# holds the commit it installed, and that commit has to stay reachable.
+#
+# Main is published once nothing that writes to it is still on its way: Auto
+# Version Bump (a push touching Editor/, Plugins/ or Native~/ gets a new version
+# commit) and Build Native Libraries (a push touching Native~/ gets the rebuilt
+# binaries in Plugins/). Their commits are pushed with the workflow token, which
+# starts no workflow, so their ends start this one (workflow_run), and a run that
+# finds either of them still running or queued on main leaves the publishing to
+# that run's end. Every run publishes main as it is when it runs, never the
+# commit that started it. A tag v* gets its own tag upm/v* (a commit beside the
+# branch, so a release can be pinned as `#upm/v1.2.3`).
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_run:
+    workflows: ['Auto Version Bump', 'Build Native Libraries']
+    types: [completed]
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Package contents
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      # Fails when a new top-level entry is neither shipped nor kept on main.
+      - name: Every top-level entry shipped or kept on main
+        run: bash "Tools~/upm_package.sh" > /dev/null
+
+  publish:
+    name: Publish to upm
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    # One run at a time per destination. A queued run replaces an older queued
+    # one, which is fine for main (each publishes main as it is) and keeps the
+    # tags out of that: each tag has its own group.
+    concurrency:
+      group: upm-branch-publish-${{ github.ref_type == 'tag' && github.ref || 'main' }}
+      cancel-in-progress: false
+    steps:
+      - name: Leave it to a bump or native build still on its way
+        id: gate
+        if: github.ref_type != 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          pending() {
+            local workflow="$1" status count total=0
+            for status in requested queued waiting pending in_progress; do
+              count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/runs?branch=main&event=push&status=${status}&per_page=1" --jq '.total_count' 2>/dev/null) || count=0
+              total=$((total + ${count:-0}))
+            done
+            echo "$total"
+          }
+          skip=false
+          for workflow in version-bump.yml build-native.yml; do
+            if [ "$(pending "$workflow")" -gt 0 ]; then
+              echo "::notice::${workflow} is running or queued on main; its end publishes main."
+              skip=true
+            fi
+          done
+          # Native~/ newer than the binaries in Plugins/: a native build on main
+          # that failed or was cancelled after Native~/ last changed leaves the
+          # C# bridge and the binaries apart, so nothing is published until one
+          # succeeds (its end starts this workflow again). Binaries built on a PR
+          # branch and merged with it start no build on main and pass.
+          if [ "$skip" = false ]; then
+            last=none
+            since=$(gh api "repos/${GITHUB_REPOSITORY}/commits?sha=main&path=Native~&per_page=1" --jq '.[0].commit.committer.date // ""' 2>/dev/null) || since=""
+            if [ -n "$since" ]; then
+              last=$(gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/workflows/build-native.yml/runs" \
+                -f branch=main -f status=completed -f created=">=${since}" -F per_page=1 \
+                --jq '.workflow_runs[0].conclusion // "none"' 2>/dev/null) || last=none
+            fi
+            case "$last" in
+              success|skipped|none) ;;
+              *)
+                echo "::warning::The last native build on main since Native~/ changed ended '${last}': Plugins/ may not match Native~/. Nothing is published until a native build on main succeeds."
+                skip=true
+                ;;
+            esac
+          fi
+          # The runs this push starts may not be listed yet when this one asks:
+          # a push touching what they watch is left to them as well.
+          if [ "$EVENT" = push ] && [ "$skip" = false ]; then
+            case "$MESSAGE" in
+              *"Bump version"*) watched='^Native~/|^\.github/workflows/build-native\.yml$' ;;
+              *) watched='^(Editor|Plugins|Native~)/|^\.github/workflows/build-native\.yml$' ;;
+            esac
+            if FILES=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${AFTER}" --jq '.files[].filename' 2>/dev/null) \
+              && grep -q -E "$watched" <<< "$FILES"; then
+              echo "::notice::This push starts a version bump or a native build; its end publishes main."
+              skip=true
+            fi
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: steps.gate.outputs.skip != 'true'
+        with:
+          # A tag is published as it is; anything else publishes main as it is
+          # now (after a bump or a native build, with their commits).
+          ref: ${{ github.ref_type == 'tag' && github.ref || 'main' }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Commit the package to upm
+        if: steps.gate.outputs.skip != 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TREE=$(bash "Tools~/upm_package.sh")
+          VERSION=$(jq -r '.version' package.json)
+          SOURCE=$(git rev-parse HEAD)
+          REMOTE="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          export GIT_AUTHOR_NAME="github-actions[bot]" GIT_COMMITTER_NAME="github-actions[bot]"
+          export GIT_AUTHOR_EMAIL="github-actions[bot]@users.noreply.github.com" GIT_COMMITTER_EMAIL="github-actions[bot]@users.noreply.github.com"
+
+          PARENT=""
+          if git fetch -q --depth=1 "$REMOTE" refs/heads/upm 2>/dev/null; then
+            PARENT=$(git rev-parse FETCH_HEAD)
+          fi
+
+          if [ -n "$PARENT" ] && [ "$(git rev-parse "${PARENT}^{tree}")" = "$TREE" ]; then
+            COMMIT="$PARENT"
+            echo "upm already holds this package (${PARENT})."
+          else
+            COMMIT=$(git commit-tree "$TREE" ${PARENT:+-p "$PARENT"} \
+              -m "Mesh Lab ${VERSION}" \
+              -m "The package from ${SOURCE} (${REF_NAME}), built by Tools~/upm_package.sh.")
+          fi
+
+          if [ "$REF_TYPE" = tag ]; then
+            git push "$REMOTE" "${COMMIT}:refs/tags/upm/${REF_NAME}"
+            echo "### upm/${REF_NAME}: Mesh Lab ${VERSION} (${COMMIT})" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$COMMIT" != "$PARENT" ]; then
+            git push "$REMOTE" "${COMMIT}:refs/heads/upm"
+            echo "### upm: Mesh Lab ${VERSION} (${COMMIT}) from main ${SOURCE}" >> "$GITHUB_STEP_SUMMARY"
+          fi
