@@ -182,6 +182,8 @@ namespace SashaRX.UnityMeshLab
             ProbeCandidateSettings settings, List<ProbeCandidate> candidates, CancellationToken cancel)
         {
             var grid = space.Grid;
+            // One filter for the pass: its table over the sources is built once, not per corner.
+            var walls = ShellWallFilter(sources, settings);
             var directions = new Dictionary<int, Vector3>();
             for (int index = 0; index < grid.Count; index++)
             {
@@ -269,7 +271,7 @@ namespace SashaRX.UnityMeshLab
                     int representative = part.OrderBy(index => (grid.Center(index) - centroid).sqrMagnitude).ThenBy(index => index).First();
                     var surfaces = part.SelectMany(index => corners[index]).ToList();
                     var found = grid.Center(representative);
-                    var end = OtherEnd(space, geometry, sources, found, purpose, surfaces, settings);
+                    var end = OtherEnd(space, geometry, sources, walls, found, purpose, surfaces, settings);
                     if (end != null)
                         otherEnds.Add(end);
                     bool known = LocalFloorAndCeiling(space, found, out float floor, out float ceiling);
@@ -278,7 +280,7 @@ namespace SashaRX.UnityMeshLab
                         return;
                     // And two walls around it within the offset and the tolerance, of the shell or of large furniture (the floor by
                     // a bed or a dresser): a skirting board in front of a wall does not hide it, the legs and seat of a chair are no walls.
-                    var shellWalls = ShellWalls(geometry, sources, grid.Rotation, found, settings.Offset + settings.CornerShellTolerance + grid.CellSize, settings,
+                    var shellWalls = ShellWalls(geometry, walls, grid.Rotation, found, settings.Offset + settings.CornerShellTolerance + grid.CellSize, settings,
                         purpose == ProbeCandidatePurpose.CornerLow ? 1f : 0f);
                     var corner = new ProbeCandidate
                     {
@@ -304,11 +306,10 @@ namespace SashaRX.UnityMeshLab
         // does not hide it, chair legs are not walls. Voxel directions cannot tell this: by a skirting board the nearest surface
         // is its top edge, slanted. From a low corner (`up` = 1) also 0.3 and 0.6 m higher: a modular wall mesh often starts
         // above the skirting. Never down from a high corner: furniture below the ceiling would pass for a wall.
-        private static List<Vector3> ShellWalls(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Quaternion axes, Vector3 point, float reach, ProbeCandidateSettings settings,
+        private static List<Vector3> ShellWalls(ProbeGeometryIndex geometry, ProbeSourceFilter walls, Quaternion axes, Vector3 point, float reach, ProbeCandidateSettings settings,
             float up = 0f)
         {
             var normals = new List<Vector3>();
-            var walls = new ProbeSourceFilter(source => sources[source].kind != ProbeGeometryClass.Furniture || IsLarge(sources[source], settings));
             for (int i = 0; i < (up > 0f ? 48 : 16); i++)
             {
                 var origin = point + Vector3.up * (up * (i / 16) * .3f);
@@ -328,6 +329,10 @@ namespace SashaRX.UnityMeshLab
             return Spread(normals, settings.FeatureAngle);
         }
 
+        // The sources ShellWalls stops at: the shell and large furniture. Built once for a pass (needs MeasureFurniture first).
+        private static ProbeSourceFilter ShellWallFilter(IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings) =>
+            new ProbeSourceFilter(source => sources[source].kind != ProbeGeometryClass.Furniture || IsLarge(sources[source], settings));
+
         // The furniture group right above a floor point, within `UnderFurnitureCover`; null when nothing covers it.
         private static string UnderFurniture(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Vector3 point, ProbeCandidateSettings settings) =>
             geometry.Ray(point, Vector3.up, settings.UnderFurnitureCover, out var hit, source => sources[source].kind == ProbeGeometryClass.Furniture)
@@ -337,7 +342,7 @@ namespace SashaRX.UnityMeshLab
         // spec §6: an inner corner has a low and a high support. When only one end shows up in the voxels (the ceiling corner
         // over a sideboard is a corner of air, the floor one hides under it), the other is put at the local ceiling or floor
         // in the same plan position, if at least two walls of the shell are still there (rays within a few offsets).
-        private static ProbeCandidate OtherEnd(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Vector3 found, ProbeCandidatePurpose purpose, List<Vector3> surfaces,
+        private static ProbeCandidate OtherEnd(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeSourceFilter shellWalls, Vector3 found, ProbeCandidatePurpose purpose, List<Vector3> surfaces,
             ProbeCandidateSettings settings)
         {
             if (purpose != ProbeCandidatePurpose.CornerLow && purpose != ProbeCandidatePurpose.CornerHigh)
@@ -350,7 +355,7 @@ namespace SashaRX.UnityMeshLab
             if (!up && UnderFurniture(geometry, sources, start, settings) != null)
                 return null;
             // Walls of the shell, not furniture: under a chair seat the legs would pass for walls.
-            var standing = ShellWalls(geometry, sources, space.Grid.Rotation, start, settings.Offset * 3f, settings, up ? 0f : 1f);
+            var standing = ShellWalls(geometry, shellWalls, space.Grid.Rotation, start, settings.Offset * 3f, settings, up ? 0f : 1f);
             if (standing.Count < 2)
                 return null;
             var bounds = standing.Append(new Vector3(0f, up ? -1f : 1f, 0f)).ToList();
