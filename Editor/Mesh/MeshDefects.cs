@@ -1,0 +1,372 @@
+// MeshDefects.cs — the mesh defects Cleanup's check table reports beside its own rows:
+// values that are not numbers, normals and tangents that are not unit length, edges that
+// do not join exactly two faces, faces wound against their neighbours, faces with area that
+// have none in a UV channel, bone weights that do not add up, and a placement or a size
+// that points to an import error. Every helper reads plain arrays (no Unity object), so a
+// test or a worker can run it; edges are compared by vertex position, so a UV or normal seam
+// is no edge of its own.
+
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal static class MeshDefects
+    {
+        /// <summary>How far a normal's or a tangent's length may be from one (import rounding).</summary>
+        internal const float UnitTolerance = 1e-3f;
+
+        /// <summary>A face's doubled area in a UV channel at most this is none (a 16k texel is about 4e-9).</summary>
+        internal const double ZeroUvArea = 1e-12;
+
+        /// <summary>How far a vertex's bone weights may add up away from one.</summary>
+        internal const float WeightTolerance = 1e-3f;
+
+        /// <summary>The influences per vertex Unity's default skin quality takes; more are dropped.</summary>
+        internal const int MaxInfluences = 4;
+
+        /// <summary>A model larger than this (metres, its longest side) is most likely imported in the wrong units.</summary>
+        internal const float LargestSize = 1000f;
+
+        /// <summary>A model smaller than this (metres, its longest side) is most likely imported in the wrong units.</summary>
+        internal const float SmallestSize = 0.001f;
+
+        // ── Values ──
+
+        internal static bool Finite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+        internal static bool Finite(Vector2 v) => Finite(v.x) && Finite(v.y);
+        internal static bool Finite(Vector3 v) => Finite(v.x) && Finite(v.y) && Finite(v.z);
+        internal static bool Finite(Vector4 v) => Finite(v.x) && Finite(v.y) && Finite(v.z) && Finite(v.w);
+
+        /// <summary>
+        /// Marks in <paramref name="bad"/> the vertices whose value in one stream is NaN or
+        /// infinite; true when the stream has any.
+        /// </summary>
+        internal static bool MarkNonFinite<T>(IReadOnlyList<T> values, Func<T, bool> finite, bool[] bad)
+        {
+            if (values == null) return false;
+            bool any = false;
+            for (int i = 0; i < values.Count && i < bad.Length; ++i)
+                if (!finite(values[i])) { bad[i] = true; any = true; }
+            return any;
+        }
+
+        // ── Normals and tangents ──
+
+        /// <summary>Whether a normal (or a tangent's direction) is zero, not a number or infinite: it has no direction.</summary>
+        internal static bool NoDirection(Vector3 v) => !Finite(v) || v.sqrMagnitude < 1e-12f;
+
+        /// <summary>Whether a direction that has one is longer or shorter than one.</summary>
+        internal static bool NotUnit(Vector3 v) => !NoDirection(v) && Mathf.Abs(v.magnitude - 1f) > UnitTolerance;
+
+        /// <summary>Whether a tangent's sign (w) is something other than +1 or −1.</summary>
+        internal static bool BadSign(float w) => !Finite(w) || Mathf.Abs(Mathf.Abs(w) - 1f) > UnitTolerance;
+
+        /// <summary>What <see cref="NormalFindings"/> found on one mesh.</summary>
+        internal struct NormalReport
+        {
+            /// <summary>Vertices whose normal has no direction.</summary>
+            public int zeroNormals;
+            /// <summary>Vertices whose normal has a direction but not unit length.</summary>
+            public int unnormalized;
+            /// <summary>Vertices whose tangent has no direction (left as they are: the normal map decides it).</summary>
+            public int zeroTangents;
+            /// <summary>Vertices whose tangent is not unit length or whose sign is not ±1.</summary>
+            public int badTangents;
+            /// <summary>Normals without direction that a face with area gives one, and every other fixable vertex.</summary>
+            public int fixable;
+            public bool[] vertices;
+
+            public int Count => vertices == null ? 0 : CountTrue(vertices);
+        }
+
+        /// <summary>
+        /// The normals and tangents that are not unit length, by vertex. A normal without
+        /// direction is fixable when a face with area uses its vertex; a tangent without
+        /// direction is reported and left.
+        /// </summary>
+        internal static NormalReport NormalFindings(Vector3[] positions, int[] triangles, Vector3[] normals, Vector4[] tangents)
+        {
+            int n = positions.Length;
+            var report = new NormalReport { vertices = new bool[n] };
+            bool hasNormals = normals != null && normals.Length == n;
+            bool hasTangents = tangents != null && tangents.Length == n;
+            Vector3[] faceNormals = null;
+            for (int i = 0; i < n; ++i)
+            {
+                bool fixable = false;
+                if (hasNormals)
+                {
+                    var v = normals[i];
+                    if (NoDirection(v))
+                    {
+                        report.zeroNormals++;
+                        report.vertices[i] = true;
+                        faceNormals ??= AccumulatedFaceNormals(positions, triangles);
+                        fixable |= !NoDirection(faceNormals[i]);
+                    }
+                    else if (NotUnit(v)) { report.unnormalized++; report.vertices[i] = true; fixable = true; }
+                }
+                if (hasTangents)
+                {
+                    var t = tangents[i];
+                    var d = new Vector3(t.x, t.y, t.z);
+                    if (NoDirection(d)) { report.zeroTangents++; report.vertices[i] = true; }
+                    else if (NotUnit(d) || BadSign(t.w)) { report.badTangents++; report.vertices[i] = true; fixable = true; }
+                }
+                if (fixable) report.fixable++;
+            }
+            return report;
+        }
+
+        /// <summary>
+        /// Fixes what <see cref="NormalFindings"/> calls fixable, in place: a normal is scaled to
+        /// unit length, a normal without direction takes the area-weighted normal of its faces,
+        /// a tangent's direction is scaled to unit length and its sign set to ±1. Returns the
+        /// vertices changed.
+        /// </summary>
+        internal static int FixNormals(Vector3[] positions, int[] triangles, Vector3[] normals, Vector4[] tangents)
+        {
+            int n = positions.Length;
+            int changed = 0;
+            bool hasNormals = normals != null && normals.Length == n;
+            bool hasTangents = tangents != null && tangents.Length == n;
+            Vector3[] faceNormals = null;
+            for (int i = 0; i < n; ++i)
+            {
+                bool touched = false;
+                if (hasNormals)
+                {
+                    var v = normals[i];
+                    if (NoDirection(v))
+                    {
+                        faceNormals ??= AccumulatedFaceNormals(positions, triangles);
+                        if (!NoDirection(faceNormals[i])) { normals[i] = Unit(faceNormals[i]); touched = true; }
+                    }
+                    else if (NotUnit(v)) { normals[i] = Unit(v); touched = true; }
+                }
+                if (hasTangents)
+                {
+                    var t = tangents[i];
+                    var d = new Vector3(t.x, t.y, t.z);
+                    if (!NoDirection(d) && (NotUnit(d) || BadSign(t.w)))
+                    {
+                        d = Unit(d);
+                        float w = Finite(t.w) && t.w < 0f ? -1f : 1f;
+                        tangents[i] = new Vector4(d.x, d.y, d.z, w);
+                        touched = true;
+                    }
+                }
+                if (touched) changed++;
+            }
+            return changed;
+        }
+
+        // A direction scaled to unit length in double: Unity's normalized returns zero under a
+        // length of 1e-5, which a small face's normal (2 mm sides: 4e-6) is.
+        internal static Vector3 Unit(Vector3 v)
+        {
+            double length = System.Math.Sqrt((double)v.x * v.x + (double)v.y * v.y + (double)v.z * v.z);
+            return new Vector3((float)(v.x / length), (float)(v.y / length), (float)(v.z / length));
+        }
+
+        // Each vertex's sum of the (area-weighted) normals of the faces that use it.
+        static Vector3[] AccumulatedFaceNormals(Vector3[] positions, int[] triangles)
+        {
+            var sum = new Vector3[positions.Length];
+            for (int t = 0; t + 2 < triangles.Length; t += 3)
+            {
+                int a = triangles[t], b = triangles[t + 1], c = triangles[t + 2];
+                if (!InRange(a, positions) || !InRange(b, positions) || !InRange(c, positions)) continue;
+                var face = Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]);
+                if (!Finite(face)) continue;
+                sum[a] += face; sum[b] += face; sum[c] += face;
+            }
+            return sum;
+        }
+
+        // ── Edges and winding ──
+
+        /// <summary>What <see cref="Edges"/> found on one mesh.</summary>
+        internal sealed class EdgeReport
+        {
+            /// <summary>Edges more than two faces share, each as two vertices of one of its faces.</summary>
+            public readonly List<(int a, int b)> nonManifold = new List<(int a, int b)>();
+            /// <summary>Edges of one face only: the rim of a hole or of an open surface.</summary>
+            public readonly List<(int a, int b)> open = new List<(int a, int b)>();
+            /// <summary>Per face: wound against its neighbours (the smaller side of its piece).</summary>
+            public bool[] flipped;
+            public int FlippedCount => flipped == null ? 0 : CountTrue(flipped);
+        }
+
+        struct EdgeFaces
+        {
+            public int count;
+            public int f0, f1;
+            public bool forward0, forward1;   // the face runs the edge from its smaller slot to its larger
+            public int va, vb;                // the first face's own vertices on the edge
+        }
+
+        /// <summary>
+        /// The edges by position that do not join exactly two faces, and the faces wound
+        /// against their neighbours: across an edge two faces should run it in opposite
+        /// directions. Each piece of faces joined by such edges is wound one way from one of
+        /// its faces, and the smaller side is marked; a piece that cannot be wound one way
+        /// (a Möbius strip) marks nothing. Faces with a repeated position are left out.
+        /// </summary>
+        internal static EdgeReport Edges(Vector3[] positions, int[] triangles)
+        {
+            var report = new EdgeReport();
+            int faceCount = triangles.Length / 3;
+            report.flipped = new bool[faceCount];
+            var slots = MeshGeometry.WeldPositions(positions, out _);
+            var edges = new Dictionary<long, EdgeFaces>(triangles.Length);
+            var valid = new bool[faceCount];
+            for (int f = 0; f < faceCount; ++f)
+            {
+                int i0 = triangles[f * 3], i1 = triangles[f * 3 + 1], i2 = triangles[f * 3 + 2];
+                if (!InRange(i0, positions) || !InRange(i1, positions) || !InRange(i2, positions)) continue;
+                int a = slots[i0], b = slots[i1], c = slots[i2];
+                if (a == b || b == c || a == c) continue;
+                valid[f] = true;
+                AddEdge(edges, f, a, b, i0, i1);
+                AddEdge(edges, f, b, c, i1, i2);
+                AddEdge(edges, f, c, a, i2, i0);
+            }
+
+            // Neighbours across edges of exactly two faces: same = they run it the same way.
+            var links = new List<(int other, bool same)>[faceCount];
+            foreach (var e in edges.Values)
+            {
+                if (e.count == 1) { report.open.Add((e.va, e.vb)); continue; }
+                if (e.count > 2) { report.nonManifold.Add((e.va, e.vb)); continue; }
+                if (e.f0 == e.f1) continue;
+                bool same = e.forward0 == e.forward1;
+                (links[e.f0] ??= new List<(int, bool)>()).Add((e.f1, same));
+                (links[e.f1] ??= new List<(int, bool)>()).Add((e.f0, same));
+            }
+
+            // Each piece wound from its first face: side 1 faces run against it.
+            var side = new sbyte[faceCount];
+            for (int f = 0; f < faceCount; ++f) side[f] = -1;
+            var piece = new List<int>();
+            var stack = new Stack<int>();
+            for (int seed = 0; seed < faceCount; ++seed)
+            {
+                if (!valid[seed] || side[seed] >= 0) continue;
+                piece.Clear();
+                side[seed] = 0;
+                stack.Push(seed);
+                bool orientable = true;
+                int against = 0;
+                while (stack.Count > 0)
+                {
+                    int f = stack.Pop();
+                    piece.Add(f);
+                    if (side[f] == 1) against++;
+                    if (links[f] == null) continue;
+                    foreach (var (other, same) in links[f])
+                    {
+                        sbyte want = (sbyte)(same ? 1 - side[f] : side[f]);
+                        if (side[other] < 0) { side[other] = want; stack.Push(other); }
+                        else if (side[other] != want) orientable = false;
+                    }
+                }
+                if (!orientable || against == 0) continue;
+                // The smaller side is the one wound wrong; on a tie, the side away from the first face.
+                sbyte wrong = (sbyte)(against * 2 <= piece.Count ? 1 : 0);
+                foreach (int f in piece) report.flipped[f] = side[f] == wrong;
+            }
+            return report;
+        }
+
+        static void AddEdge(Dictionary<long, EdgeFaces> edges, int face, int a, int b, int va, int vb)
+        {
+            bool forward = a < b;
+            long key = forward ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+            edges.TryGetValue(key, out var e);
+            if (e.count == 0) { e.f0 = face; e.forward0 = forward; e.va = va; e.vb = vb; }
+            else if (e.count == 1) { e.f1 = face; e.forward1 = forward; }
+            e.count++;
+            edges[key] = e;
+        }
+
+        // ── UV area ──
+
+        /// <summary>
+        /// The faces (in triangle order) that have area in 3D and none in <paramref name="uv"/>:
+        /// all three corners on one point or one line of the layout. A face with no area in 3D
+        /// is the degenerate check's, and one with a UV that is not a number is the NaN check's.
+        /// </summary>
+        internal static bool[] ZeroUvAreaFaces(Vector3[] positions, int[] triangles, IReadOnlyList<Vector2> uv)
+        {
+            var mask = new bool[triangles.Length / 3];
+            if (uv == null || uv.Count != positions.Length) return mask;
+            var degenerate = MeshValidation.DegenerateFaceMask(positions, triangles);
+            for (int f = 0; f < mask.Length; ++f)
+            {
+                if (degenerate[f]) continue;
+                int i0 = triangles[f * 3], i1 = triangles[f * 3 + 1], i2 = triangles[f * 3 + 2];
+                Vector2 a = uv[i0], b = uv[i1], c = uv[i2];
+                if (!Finite(a) || !Finite(b) || !Finite(c)) continue;
+                double area = Math.Abs(((double)b.x - a.x) * ((double)c.y - a.y) - ((double)c.x - a.x) * ((double)b.y - a.y));
+                mask[f] = area <= ZeroUvArea;
+            }
+            return mask;
+        }
+
+        // ── Bone weights ──
+
+        /// <summary>
+        /// The vertices whose weights do not add up to one, and those with more than
+        /// <see cref="MaxInfluences"/> influences, from <c>Mesh.GetBonesPerVertex</c> and
+        /// <c>Mesh.GetAllBoneWeights</c>. A vertex with no influence at all is not counted:
+        /// a mesh skinned in part leaves the rest to its root.
+        /// </summary>
+        internal static (bool[] unnormalized, bool[] overLimit) BoneWeights(IReadOnlyList<byte> bonesPerVertex, IReadOnlyList<BoneWeight1> weights)
+        {
+            int n = bonesPerVertex?.Count ?? 0;
+            var unnormalized = new bool[n];
+            var over = new bool[n];
+            int at = 0;
+            for (int v = 0; v < n; ++v)
+            {
+                int count = bonesPerVertex[v];
+                float sum = 0f;
+                for (int k = 0; k < count && at + k < weights.Count; ++k) sum += weights[at + k].weight;
+                at += count;
+                if (count == 0) continue;
+                unnormalized[v] = !Finite(sum) || Mathf.Abs(sum - 1f) > WeightTolerance;
+                over[v] = count > MaxInfluences;
+            }
+            return (unnormalized, over);
+        }
+
+        // ── Placement and size ──
+
+        /// <summary>Whether a scale mirrors what it scales (an odd number of negative axes): normals and the bake turn inside out.</summary>
+        internal static bool Mirrors(Vector3 lossyScale) => lossyScale.x * lossyScale.y * lossyScale.z < 0f;
+
+        /// <summary>The longest side of a mesh's bounds at a scale, in metres.</summary>
+        internal static float Size(Bounds localBounds, Vector3 lossyScale)
+        {
+            var s = Vector3.Scale(localBounds.size, new Vector3(Mathf.Abs(lossyScale.x), Mathf.Abs(lossyScale.y), Mathf.Abs(lossyScale.z)));
+            return Mathf.Max(s.x, Mathf.Max(s.y, s.z));
+        }
+
+        /// <summary>Whether a size points to an import in the wrong units; a mesh with no extent (a point) is not judged.</summary>
+        internal static bool SuspiciousSize(float size) => Finite(size) && size > 0f && (size > LargestSize || size < SmallestSize);
+
+        // ── ──
+
+        internal static int CountTrue(bool[] mask)
+        {
+            int n = 0;
+            foreach (bool b in mask) if (b) n++;
+            return n;
+        }
+
+        static bool InRange(int index, Vector3[] positions) => index >= 0 && index < positions.Length;
+    }
+}

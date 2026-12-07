@@ -5,6 +5,14 @@
 //   UiList.Rows(ref scroll, ref viewHeight, listed, DrawRow);
 //
 // A row draws itself inside UiList.Row(); its buttons are UiActions.Row.
+//
+// A list of more than a few rows is ordered by its columns: the header takes the
+// tab's UiSort, a title that orders is a button with ↕ after it, ▲ or ▼ while the
+// list is ordered by it (a click: ascending, again: descending, a third: the
+// list's own order back), and the tab compares two rows through UiSort.Order.
+//
+//   if (UiList.Header(ref state.sort, ("State", StateColumn, true), ("Object", 0f, true), (null, ActionsColumn, false)))
+//       listDirty = true;
 using System;
 using System.Collections.Generic;
 using UnityEditor;
@@ -12,10 +20,60 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
+    /// <summary>
+    /// What a list is ordered by: a column, named by its title (a list has other columns in a narrow pane than in a wide
+    /// one), and the direction. The default is the list's own order. A tab keeps it with its preferences.
+    /// </summary>
+    [Serializable]
+    internal struct UiSort
+    {
+        internal const string Unsorted = "↕", Ascending = "▲", Descending = "▼";
+
+        /// <summary>The title of the column the list is ordered by; empty: the list's own order.</summary>
+        public string by;
+        public bool descending;
+
+        internal bool Active => !string.IsNullOrEmpty(by);
+
+        internal bool By(string title) => Active && by == title;
+
+        /// <summary>A click on a column's title: ascending by it, a second click descending, a third the list's own order.</summary>
+        internal UiSort Clicked(string title)
+        {
+            if (!By(title)) return new UiSort { by = title };
+            return descending ? default : new UiSort { by = title, descending = true };
+        }
+
+        /// <summary>A comparison of two rows by the column, turned for the direction.</summary>
+        internal int Order(int comparison) => descending ? -comparison : comparison;
+
+        /// <summary>What stands after a title that orders: ▲ or ▼ while the list is ordered by it, ↕ otherwise.</summary>
+        internal string Mark(string title)
+        {
+            if (!By(title)) return Unsorted;
+            return descending ? Descending : Ascending;
+        }
+    }
+
     internal static class UiList
     {
         // Rows drawn past the view's edge, so a partly scrolled row is never missing.
         const int Margin = 2;
+
+        const string SortHelp = "Click: order the list by this column. Again: the other way round. A third time: the list's own order.";
+
+        static GUIStyle sortStyle;
+
+        // A title that orders the list is a button of the header's toolbar, its text at the left as a plain title's.
+        static GUIStyle SortStyle
+        {
+            get
+            {
+                if (sortStyle == null)
+                    sortStyle = new GUIStyle(EditorStyles.toolbarButton) { alignment = TextAnchor.MiddleLeft, fontSize = EditorStyles.miniLabel.fontSize };
+                return sortStyle;
+            }
+        }
 
         /// <summary>The titles over the columns; a width of 0 takes the rest of the row.</summary>
         internal static void Header(params (string title, float width)[] columns)
@@ -31,6 +89,28 @@ namespace SashaRX.UnityMeshLab
                 // The rows end at the list's scrollbar: the titles stay over their columns.
                 GUILayout.Space(GUI.skin.verticalScrollbar.fixedWidth);
             }
+        }
+
+        /// <summary>
+        /// The titles over the columns of a list the user orders: a column that <c>sorts</c> has a button for its title,
+        /// with what the list is ordered by marked after it. True when a click changed <paramref name="sort"/>: the tab
+        /// orders its rows again.
+        /// </summary>
+        internal static bool Header(ref UiSort sort, params (string title, float width, bool sorts)[] columns)
+        {
+            UiSort before = sort;
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                foreach (var (title, width, sorts) in columns)
+                {
+                    GUILayoutOption wide = width > 0f ? GUILayout.Width(width) : GUILayout.ExpandWidth(true);
+                    if (title == null) GUILayout.Space(width);
+                    else if (!sorts) GUILayout.Label(title, EditorStyles.miniLabel, wide);
+                    else if (GUILayout.Button(new GUIContent(title + " " + sort.Mark(title), SortHelp), SortStyle, wide)) sort = sort.Clicked(title);
+                }
+                GUILayout.Space(GUI.skin.verticalScrollbar.fixedWidth);
+            }
+            return sort.by != before.by || sort.descending != before.descending;
         }
 
         /// <summary>The scope of one row, at the list's row height.</summary>
