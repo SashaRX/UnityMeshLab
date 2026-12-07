@@ -26,6 +26,9 @@ namespace SashaRX.UnityMeshLab
 
         // ── Settings ──
         int generateLodCount = 2;
+        // The LOD core (Editor/Lod) reduces by default; the older reducer stays behind a switch until it goes.
+        bool generateLegacy;
+        LodPipelineOps.CoreOptions core = LodPipelineOps.CoreOptions.Default;
         float[] generateLodRatios = { 1f/3, 1f/9, 1f/27, 1f/81 };
         bool generateBudgetPriority = true;
         bool generateCorrectAttributes = true;
@@ -92,6 +95,8 @@ namespace SashaRX.UnityMeshLab
             public int removedParts, removedPartTris;
             public float removedPartAreaFraction, removedPartMaxPixels;
             public bool budgetPriority, qualityLimitsExceeded;
+            /// <summary>The core's account of the level; null when the legacy reducer made it.</summary>
+            public LodLevel core;
         }
 
         public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
@@ -152,6 +157,12 @@ namespace SashaRX.UnityMeshLab
             public bool showHardEdgeSettings;
             public bool showFarSettings;
             public bool showPartSettings;
+            public bool generateLegacy;
+            /// <summary>The core's settings were stored: an older store has none and takes the defaults.</summary>
+            public bool coreSaved;
+            public float coreShapeAngle, corePixelError, coreAllowance;
+            public int coreScreenHeight, coreFreeShapeEdgesFrom;
+            public LodUv2Seams coreUv2Seams;
         }
 
         /// <summary>
@@ -205,6 +216,21 @@ namespace SashaRX.UnityMeshLab
             showHardEdgeSettings = saved.showHardEdgeSettings;
             showFarSettings = saved.showFarSettings;
             showPartSettings = saved.showPartSettings;
+            generateLegacy = saved.generateLegacy;
+            if (saved.coreSaved) core = RestoredCore(saved);
+        }
+
+        static LodPipelineOps.CoreOptions RestoredCore(SavedSettings saved)
+        {
+            var defaults = LodPipelineOps.CoreOptions.Default;
+            var restored = defaults;
+            restored.shapeAngle = MeshLabWindowPreferences.Clamp(saved.coreShapeAngle, 5, 90, defaults.shapeAngle);
+            restored.pixelError = MeshLabWindowPreferences.Clamp(saved.corePixelError, .25f, 8, defaults.pixelError);
+            restored.allowance = MeshLabWindowPreferences.Clamp(saved.coreAllowance, 1, 4, defaults.allowance);
+            restored.screenHeight = Mathf.Clamp(saved.coreScreenHeight, 240, 4320);
+            restored.freeShapeEdgesFrom = Mathf.Clamp(saved.coreFreeShapeEdgesFrom, 0, 8);
+            restored.uv2Seams = MeshLabWindowPreferences.ValidEnum(saved.coreUv2Seams, defaults.uv2Seams);
+            return restored;
         }
 
         /// <summary>Ratios as the sliders can leave them: the count the tab uses, each in (0, 1].</summary>
@@ -261,6 +287,11 @@ namespace SashaRX.UnityMeshLab
                 showHardEdgeSettings = showHardEdgeSettings,
                 showFarSettings = showFarSettings,
                 showPartSettings = showPartSettings,
+                generateLegacy = generateLegacy,
+                coreSaved = true,
+                coreShapeAngle = core.shapeAngle, corePixelError = core.pixelError, coreAllowance = core.allowance,
+                coreScreenHeight = core.screenHeight, coreFreeShapeEdgesFrom = core.freeShapeEdgesFrom,
+                coreUv2Seams = core.uv2Seams,
             });
         }
 
@@ -562,6 +593,13 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.LabelField(generateBudgetPriority ? "      budget first; errors reported after reduction" : "      actual depends on error / attribute limits", EditorStyles.miniLabel);
             }
 
+            DrawReducerChoice();
+            if (!generateLegacy)
+            {
+                DrawCoreSettings();
+                DrawGenerateButton(startLod);
+                return;
+            }
             generateReductionMode = (LodReductionMode)EditorGUILayout.Popup("Reduction", (int)generateReductionMode,
                 new[] { "Triangles", "Full loops from source", "Full loops + triangles" });
             if (generateReductionMode != LodReductionMode.FullLoops)
@@ -639,6 +677,11 @@ namespace SashaRX.UnityMeshLab
                 DrawSmallPartsSettings();
                 EditorGUI.indentLevel--;
             }
+            DrawGenerateButton(startLod);
+        }
+
+        void DrawGenerateButton(int startLod)
+        {
             EditorGUILayout.Space(6);
             var bg = GUI.backgroundColor;
             GUI.backgroundColor = new Color(.7f, .4f, .95f);
@@ -647,6 +690,45 @@ namespace SashaRX.UnityMeshLab
                 if (GUILayout.Button($"Generate LOD{startLod}–LOD{startLod + generateLodCount - 1}", GUILayout.Height(30)) && ConfirmPrefabUnpack())
                     ExecGenerateLods(startLod);
             GUI.backgroundColor = bg;
+        }
+
+        static readonly string[] ReducerNames = { "Core: shape edges, screen error", "Legacy reducer" };
+
+        void DrawReducerChoice()
+        {
+            generateLegacy = UiFields.Popup("Reducer", "Core: each level as light as an error of about a pixel at the height it starts to show allows, " +
+                "shape edges and texture seams held, the triangle ratio a ceiling. Legacy: the older reducer and its settings, until it is removed.",
+                generateLegacy ? 1 : 0, ReducerNames) == 1;
+        }
+
+        /// <summary>The core's settings: the error in pixels, what counts as a shape edge, lightmap seams; the rest under Fine-tuning.</summary>
+        void DrawCoreSettings()
+        {
+            UiSection.Draw("Reduction", () =>
+            {
+                core.pixelError = UiFields.Slider("Pixel error", "How far a level may move the surface, in pixels of the screen below, " +
+                    "at the height the level starts to show. One pixel is not seen; more makes far levels lighter.", core.pixelError, .25f, 8);
+                core.shapeAngle = UiFields.Slider("Shape angle", "Faces meeting at more than this angle (degrees) make a shape edge, " +
+                    "which levels keep while it is larger than the error.", core.shapeAngle, 5, 90);
+                core.uv2Seams = UiFields.Choice("UV2 seams", "Keep: lightmap seams hold like texture seams, the level's UV2 stays the source's. " +
+                    "Free: levels go lighter across them; run UV2 Transfer for each level before baking.", core.uv2Seams);
+                var defaults = LodPipelineOps.CoreOptions.Default;
+                bool isDefault = core.screenHeight == defaults.screenHeight && Mathf.Approximately(core.allowance, defaults.allowance) &&
+                    core.freeShapeEdgesFrom == defaults.freeShapeEdgesFrom;
+                if (UiSection.Tuning("LodGen.CoreTuning", isDefault, () =>
+                    {
+                        core.screenHeight = defaults.screenHeight; core.allowance = defaults.allowance;
+                        core.freeShapeEdgesFrom = defaults.freeShapeEdgesFrom;
+                    }))
+                {
+                    core.screenHeight = UiFields.Int("Screen height", "The screen the pixel error is counted on, in pixels.", core.screenHeight);
+                    core.screenHeight = Mathf.Clamp(core.screenHeight, 240, 4320);
+                    core.allowance = UiFields.Slider("Allowance", "How far past its error a level may go to reach its triangle ratio " +
+                        "(2: twice). A level that needs more stops at its error and says what holds it.", core.allowance, 1, 4);
+                    core.freeShapeEdgesFrom = UiFields.IntSlider("Free shape edges from", "From this LOD on, shape edges go where they alone " +
+                        "hold a level above its ratio; its error still bounds the shape. 0: never.", core.freeShapeEdgesFrom, 0, 8);
+                }
+            }, "How the levels are reduced: every level from the source, its error from the screen, its ratio a ceiling.");
         }
 
         /// <summary>
@@ -677,6 +759,7 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.LabelField("Generated", EditorStyles.boldLabel);
                 foreach (var r in lastResults)
                 {
+                    if (r.core != null) { DrawCoreResult(r); continue; }
                     float pct = r.actualRatio * 100f;
                     string warn = r.targetNotReached ? " ⚠" : "";
                     EditorGUILayout.LabelField(
@@ -742,6 +825,29 @@ namespace SashaRX.UnityMeshLab
 
 
         /// <summary>
+        /// A core level's account: its state, triangles against its ceiling, and the note that
+        /// says what held it where it stopped above its ceiling.
+        /// </summary>
+        static void DrawCoreResult(GeneratedLodInfo r)
+        {
+            var level = r.core;
+            UiStatus.Line(CoreState(level), $"LOD{r.lodLevel}: {r.meshName}: {level.triangles:N0} tris ({r.actualRatio:P0} of the source)",
+                $"Ceiling {level.ceiling:N0} tris; {level.runs} runs, {level.milliseconds:0} ms.");
+            if (!string.IsNullOrEmpty(r.reductionNote)) UiStatus.Note(r.reductionNote);
+        }
+
+        /// <summary>
+        /// A core level's state: Error when it is the source's surface, Warning when it stopped
+        /// above its ceiling, went past its error or is no lighter than the level before.
+        /// </summary>
+        internal static UiState CoreState(LodLevel level)
+        {
+            if (level.unreduced) return UiState.Error;
+            if (level.triangles > level.ceiling || level.noLighter || level.overTolerance) return UiState.Warning;
+            return UiState.Ok;
+        }
+
+        /// <summary>
         /// A level asked to be well below its source that kept nearly all of it: the reducer
         /// returned the source, or was held to it. A target of 90% or more is not such a level.
         /// </summary>
@@ -758,10 +864,13 @@ namespace SashaRX.UnityMeshLab
         {
             if (ctx.LodGroup == null) return;
             lastGenerationError = null;
-            // Refuse missing / changed source topology before replacing generated objects.
-            if (!LodPipelineOps.TryPrepareSources(ctx, generateReductionMode, out var sources, out lastGenerationError))
+            // Refuse missing / changed source topology before replacing generated objects. The core reads the
+            // triangles alone and prepares nothing.
+            Dictionary<Mesh, LodSourceTopology> sources = null;
+            Dictionary<Mesh, LodSmallParts.Analysis> parts = null;
+            if (generateLegacy && !LodPipelineOps.TryPrepareSources(ctx, generateReductionMode, out sources, out lastGenerationError))
             { UvtLog.Warn($"[GenerateLOD] {lastGenerationError}"); requestRepaint?.Invoke(); return; }
-            if (!LodPipelineOps.TryPrepareParts(ctx,PartSettings(),out var parts,out lastGenerationError))
+            if (generateLegacy && !LodPipelineOps.TryPrepareParts(ctx,PartSettings(),out parts,out lastGenerationError))
             { UvtLog.Warn($"[GenerateLOD] {lastGenerationError}"); requestRepaint?.Invoke(); return; }
             if (generatedObjects.Count > 0)
             {
@@ -810,7 +919,8 @@ namespace SashaRX.UnityMeshLab
                     allowedColorError = info.allowedColorError, targetError = info.targetError,
                     removedParts = info.removedParts, removedPartTris = info.removedPartTris,
                     removedPartAreaFraction = info.removedPartAreaFraction, removedPartMaxPixels = info.removedPartMaxPixels,
-                    budgetPriority = info.budgetPriority, qualityLimitsExceeded = info.qualityLimitsExceeded
+                    budgetPriority = info.budgetPriority, qualityLimitsExceeded = info.qualityLimitsExceeded,
+                    core = info.core
                 });
             }
             requestRepaint?.Invoke();
@@ -818,6 +928,15 @@ namespace SashaRX.UnityMeshLab
 
         LodPipelineOps.Options BuildGenerationOptions(int startLod)
         {
+            if (!generateLegacy)
+            {
+                var coreOptions = core;
+                coreOptions.enabled = true;
+                return new LodPipelineOps.Options
+                {
+                    count = generateLodCount, ratios = generateLodRatios, firstGeneratedLod = startLod, core = coreOptions
+                };
+            }
             var opts = new LodPipelineOps.Options
             {
                 count = generateLodCount,

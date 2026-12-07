@@ -38,9 +38,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void GenerationOptions_DefaultIsTheCore()
+        {
+            var tool = new LodGenerationTool();
+            var build = typeof(LodGenerationTool).GetMethod("BuildGenerationOptions",BindingFlags.NonPublic|BindingFlags.Instance);
+            var options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
+            Assert.That(options.core.enabled, Is.True);
+            Assert.That(options.core.IsValid, Is.True);
+            Assert.That(options.core.pixelError, Is.EqualTo(1));
+            Assert.That(options.core.freeShapeEdgesFrom, Is.EqualTo(2));
+            Assert.That(options.count, Is.EqualTo(2));
+            CollectionAssert.AreEqual(new[] {1f/3,1f/9,1f/27,1f/81}, options.ratios);
+            SetField(tool, "generateLegacy", true);
+            options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
+            Assert.That(options.core.enabled, Is.False, "Legacy reducer: the core is off");
+        }
+
+        [Test]
         public void GenerationOptions_DefaultFarProfileAndToggleReachThePipeline()
         {
             var tool = new LodGenerationTool();
+            SetField(tool, "generateLegacy", true); // The legacy reducer's settings, until it goes.
             var build = typeof(LodGenerationTool).GetMethod("BuildGenerationOptions",BindingFlags.NonPublic|BindingFlags.Instance);
             var options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
             var near = LodPipelineOps.ForLevel(options,0); var far = LodPipelineOps.ForLevel(options,1);
@@ -57,6 +75,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void ScreenFootprintsFollowAbsoluteLodNumbersAndIgnoreFarQualityToggle()
         {
             var tool = new LodGenerationTool();
+            SetField(tool, "generateLegacy", true); // The legacy reducer's settings, until it goes.
             var build = typeof(LodGenerationTool).GetMethod("BuildGenerationOptions",BindingFlags.NonPublic|BindingFlags.Instance);
             SetField(tool,"generateRelaxFarLods",false);
             SetField(tool,"generateFarScreenPixels",64);
@@ -73,6 +92,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void FarScreenBudgetDefaultsOnlyToLod2AndCanBeDisabled()
         {
             var tool = new LodGenerationTool();
+            SetField(tool, "generateLegacy", true); // The legacy reducer's settings, until it goes.
             var build = typeof(LodGenerationTool).GetMethod("BuildGenerationOptions",BindingFlags.NonPublic|BindingFlags.Instance);
             var options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
             Assert.That(LodPipelineOps.ForLevel(options,0).screenBudget,Is.False);
@@ -91,6 +111,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void GenerationOptions_DefaultBudgetAndThreefoldRatiosReachPipeline()
         {
             var tool = new LodGenerationTool();
+            SetField(tool, "generateLegacy", true); // The legacy reducer's settings, until it goes.
             var build = typeof(LodGenerationTool).GetMethod("BuildGenerationOptions",BindingFlags.NonPublic|BindingFlags.Instance);
             var options = (LodPipelineOps.Options)build.Invoke(tool,new object[] {1});
             Assert.That(options.prioritizeTriangleBudget,Is.True);
@@ -414,6 +435,8 @@ namespace SashaRX.UnityMeshLab.Tests
             context.Refresh(group);
             var tool = new LodGenerationTool();
             tool.OnActivate(context, null);
+            // These runs check the legacy reducer's counts and flows, until it goes; the core has LodCoreGenerateTests.
+            SetField(tool, "generateLegacy", true);
             return (tool, context);
         }
 

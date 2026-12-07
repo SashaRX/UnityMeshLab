@@ -62,14 +62,17 @@ namespace SashaRX.UnityMeshLab
             /// <summary>How far past its error a level may go to reach its ceiling (2: twice).</summary>
             public float allowance;
             public LodUv2Seams uv2Seams;
+            /// <summary>The first LOD whose shape edges may go when they alone hold it above its ceiling (0: never).</summary>
+            public int freeShapeEdgesFrom;
 
             internal static CoreOptions Default => new CoreOptions
             {
                 enabled = true, shapeAngle = LodFeatures.Settings.Default.shapeAngle,
-                pixelError = 1, screenHeight = 1080, allowance = 2, uv2Seams = LodUv2Seams.Keep
+                pixelError = 1, screenHeight = 1080, allowance = 2, uv2Seams = LodUv2Seams.Keep,
+                freeShapeEdgesFrom = 2
             };
 
-            internal bool IsValid => shapeAngle > 0 && shapeAngle < 180 && allowance >= 1 &&
+            internal bool IsValid => shapeAngle > 0 && shapeAngle < 180 && allowance >= 1 && freeShapeEdgesFrom >= 0 &&
                 (diagonalError > 0 || (pixelError > 0 && screenHeight > 0));
 
             internal LodChainSettings Chain(float[] ratios, float[] entryHeights, int firstLod, float objectSize)
@@ -84,6 +87,7 @@ namespace SashaRX.UnityMeshLab
                 settings.allowance = allowance;
                 settings.features.shapeAngle = shapeAngle;
                 settings.features.uv2Seams = uv2Seams;
+                settings.freeShapeEdgesFrom = freeShapeEdgesFrom;
                 return settings;
             }
         }
@@ -422,7 +426,7 @@ namespace SashaRX.UnityMeshLab
                             {
                                 r = CoreResult(coreChains[sourceIdx].source, coreLevel, srcMesh.name);
                                 loop = null;
-                                reductionNote = CoreNote(coreLevel);
+                                reductionNote = LodReport.Note(coreLevel);
                                 // Lightmap seams were let go: the kept vertices carry their own source UV2, right
                                 // within a chart and not across a collapsed seam, until Transfer rebuilds it.
                                 if (opts.core.uv2Seams == LodUv2Seams.Free && coreChains[sourceIdx].source.Surface.uv2 != null)
@@ -758,36 +762,6 @@ namespace SashaRX.UnityMeshLab
                 originalTriCount = level.sourceTriangles, simplifiedTriCount = level.triangles,
                 resultError = level.error, draftUv = MeshUvState.IsDraft(mesh)
             };
-        }
-
-        /// <summary>A level's account in words: what it reached, its error, and what held it where it did not reach its ceiling.</summary>
-        internal static string CoreNote(LodLevel level)
-        {
-            string error = level.pixel > 0
-                ? $"error {level.error * 1000:0.##} mm ({level.ErrorPixels:0.##} px, allowed {level.tolerance / level.pixel:0.##} px)"
-                : $"error {level.error * 1000:0.##} mm (allowed {level.tolerance * 1000:0.##} mm)";
-            string note = $"{level.triangles:N0} of {level.ceiling:N0} tris, {error}.";
-            if (level.triangles > level.ceiling || level.noLighter) note += $" Held by {CoreLimitName(level.limit)}.";
-            if (level.unreduced) note += " No reduction stayed within the error as measured: the level keeps the source's surface.";
-            else if (level.overTolerance) note += " Went past its error to reach the ceiling.";
-            if (level.noLighter) note += " No lighter than the level before: that one stands at the shape's minimum for this error.";
-            if (level.shapeEdges > 0) note += $" Shape edges kept: {level.shapeEdgesKept}/{level.shapeEdges}.";
-            return note;
-        }
-
-        internal static string CoreLimitName(LodLimit limit)
-        {
-            switch (limit)
-            {
-                case LodLimit.Ceiling: return "its triangle ceiling";
-                case LodLimit.Tolerance: return "the surface: fewer triangles would move it past the error";
-                case LodLimit.ShapeEdge: return "shape edges";
-                case LodLimit.Uv0Seam: return "texture (UV0) seams";
-                case LodLimit.Uv2Seam: return "lightmap (UV2) seams";
-                case LodLimit.ColorSeam: return "vertex colour seams";
-                case LodLimit.MaterialBorder: return "material borders";
-                default: return limit.ToString();
-            }
         }
 
         /// <summary>
