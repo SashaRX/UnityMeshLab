@@ -222,12 +222,12 @@ namespace SashaRX.UnityMeshLab
             return role != Role.None && onlyNodes.TryGetValue(mesh.name, out var names) && !names.Contains(component.name) ? Role.None : role;
         }
 
+        Role RoleOf(Renderer renderer)
+            => renderer is MeshRenderer && renderer.TryGetComponent<MeshFilter>(out var filter) ? RoleOf(filter, filter.sharedMesh) : Role.None;
+
         // An object of a merge's kept mesh that is not itself a node merged away (one of the same mesh).
         bool ShowsKept(MeshFilter filter)
             => IsFileMesh(filter.sharedMesh) && keptMeshes.Contains(filter.sharedMesh.name) && RoleOf(filter, filter.sharedMesh) != Role.Absorbed;
-
-        Role RoleOf(Renderer renderer)
-            => renderer is MeshRenderer && renderer.TryGetComponent<MeshFilter>(out var filter) ? RoleOf(filter, filter.sharedMesh) : Role.None;
 
         void ScanRoot(GameObject gameObject, string prefab)
         {
