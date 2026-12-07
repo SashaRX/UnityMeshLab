@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void EveryTabHasItsOwnColour()
         {
             var ids = ToolIds().ToList();
-            Assert.That(ids.Count, Is.GreaterThanOrEqualTo(14), "The package's tabs are found");
+            Assert.That(ids.Count, Is.GreaterThanOrEqualTo(13), "The package's tabs are found (13 since UV1 Hierarchy went)");
             foreach (string id in ids)
                 Assert.IsTrue(UiTheme.HasTabAccent(id), $"The tab '{id}' has no colour in UiTheme.TabAccent");
             var colours = ids.Select(UiTheme.TabAccent).Distinct().ToList();

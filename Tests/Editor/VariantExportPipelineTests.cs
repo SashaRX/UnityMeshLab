@@ -111,10 +111,14 @@ namespace SashaRX.UnityMeshLab.Tests
             public NestedPrefabs()
             {
                 AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
+                // An asset's main object takes the file's name: both meshes are "Body", as the file's mesh and the
+                // variant's are, so each sits in a folder of its own.
+                AssetDatabase.CreateFolder(folder, "Old");
+                AssetDatabase.CreateFolder(folder, "New");
                 oldMesh = new Mesh { name = "Body", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 2, 1 } };
-                AssetDatabase.CreateAsset(oldMesh, folder + "/Old.asset");
+                AssetDatabase.CreateAsset(oldMesh, folder + "/Old/Body.asset");
                 newMesh = new Mesh { name = "Body", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 2, 1 } };
-                newMeshPath = folder + "/New.asset";
+                newMeshPath = folder + "/New/Body.asset";
                 AssetDatabase.CreateAsset(newMesh, newMeshPath);
 
                 var innerGo = new GameObject("BusStop");
