@@ -637,8 +637,8 @@ namespace SashaRX.UnityMeshLab.Tests
             KeepCrateFirst(report);
             Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
             var entry = ctx.MeshEntries.Single(e => e.renderer.name.StartsWith("Other", StringComparison.Ordinal));
-            var repacked = UnityEngine.Object.Instantiate(entry.sceneEditMesh);
-            repacked.name = entry.sceneEditMesh.name;
+            var repacked = UnityEngine.Object.Instantiate(entry.Baseline);
+            repacked.name = entry.Baseline.name;
             repacked.SetUVs(1, repacked.vertices.Select(v => new Vector2(Mathf.Repeat(v.x * .01f, 1), Mathf.Repeat(v.y * .01f, 1))).ToList());
             created.Add(repacked);
             entry.repackedMesh = repacked;
