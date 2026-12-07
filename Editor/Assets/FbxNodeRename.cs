@@ -1,0 +1,441 @@
+// FbxNodeRename.cs — renames objects and dummies (nodes) of a model's FBX, and keeps what uses
+// the model in step: the meshes keep their IDs through the importer's name table, the scenes and
+// prefabs that override or extend the model's objects are rebound to the objects' new IDs (Unity
+// numbers a model's objects by their place in its hierarchy, so a rename moves a node and all
+// below it), and the sidecar's names and paths follow. The one rename every tool uses (Prefab
+// Builder among them): never rename a node in a tool's own FBX write.
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Fbx;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal static class FbxNodeRename
+    {
+        const int MeshClass = 43;
+
+        /// <summary>A node to rename: its path below the model root, as <see cref="CollisionHierarchyAnalyzer.RelativePath"/> writes it, and its new name.</summary>
+        internal readonly struct Change
+        {
+            internal readonly string path;
+            internal readonly string name;
+            internal Change(string path, string name) { this.path = path; this.name = name; }
+        }
+
+        /// <summary>What a rename did: the refusal when it did not happen, else the files rebound to the moved objects and what could not follow.</summary>
+        internal sealed class Outcome
+        {
+            internal string refusal;
+            internal int renamed;
+            internal readonly List<string> rebound = new List<string>();
+            internal readonly List<string> warnings = new List<string>();
+            internal bool Done => refusal == null;
+        }
+
+        // A node of the model as the rename changes it.
+        sealed class Node
+        {
+            internal Transform transform;
+            internal string oldPath, newPath, oldName, newName;
+        }
+
+        // The model, its nodes old and new, and the meshes that take a node's new name.
+        sealed class Plan
+        {
+            internal string modelPath;
+            internal GameObject model;
+            internal readonly List<Node> nodes = new List<Node>();
+            internal readonly List<Node> changed = new List<Node>();
+            internal readonly Dictionary<string, string> meshNames = new Dictionary<string, string>(StringComparer.Ordinal);
+            internal readonly Dictionary<string, string> paths = new Dictionary<string, string>(StringComparer.Ordinal);
+        }
+
+        /// <summary>Why <paramref name="name"/> cannot name a node; null when it can.</summary>
+        internal static string NameProblem(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return "a name cannot be empty";
+            if (name.Trim() != name) return $"'{name}' begins or ends with a space";
+            if (name.IndexOf('/') >= 0) return $"'{name}' holds '/', which Unity reads as a path";
+            if (name.Any(char.IsControl)) return $"'{name}' holds a control character";
+            return null;
+        }
+
+        /// <summary>Why <paramref name="changes"/> cannot be made to the model at <paramref name="modelPath"/>; null when they can.</summary>
+        internal static string Refusal(string modelPath, IReadOnlyList<Change> changes)
+        {
+            MakePlan(modelPath, changes, out string refusal);
+            return refusal ?? OpenWorkRefusal(modelPath);
+        }
+
+        /// <summary>
+        /// Renames the nodes of the model at <paramref name="modelPath"/> that <paramref name="changes"/>
+        /// name, in its FBX, and rebinds the project's uses of the model to the renamed objects.
+        /// </summary>
+        internal static Outcome Apply(string modelPath, IReadOnlyList<Change> changes)
+        {
+            var outcome = new Outcome();
+            var plan = MakePlan(modelPath, changes, out outcome.refusal);
+            outcome.refusal ??= OpenWorkRefusal(modelPath);
+            if (!outcome.Done || plan.changed.Count == 0) return outcome;
+
+            var oldIds = ObjectIds(plan);
+            var oldMeshes = MeshIds(modelPath);
+            try { WriteFile(plan); }
+            catch (Exception ex) when (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
+            {
+                outcome.refusal = ex.Message;
+                return outcome;
+            }
+            outcome.renamed = plan.changed.Count;
+            RenameInSidecar(plan);
+            var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
+            KeepMeshIds(importer, plan, oldMeshes);
+            importer.SaveAndReimport();
+
+            var moved = MovedIds(modelPath, plan, oldIds, oldMeshes, outcome.warnings);
+            outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved));
+            foreach (string file in outcome.rebound) AssetDatabase.ImportAsset(file, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+            ReloadScenes(outcome.rebound);
+            UvtLog.Info($"[FBX Rename] '{modelPath}': {string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"))}; " +
+                $"{outcome.rebound.Count} scene/prefab file(s) rebound");
+            foreach (string warning in outcome.warnings) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
+            return outcome;
+        }
+
+        // ── Plan ──
+
+        static Plan MakePlan(string modelPath, IReadOnlyList<Change> changes, out string refusal)
+        {
+            var plan = new Plan { modelPath = modelPath };
+            refusal = ModelRefusal(modelPath, changes);
+            if (refusal != null) return plan;
+            plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            var names = new Dictionary<Transform, string>();
+            foreach (var change in changes)
+            {
+                refusal = ChangeRefusal(plan.model.transform, change, names);
+                if (refusal != null) return plan;
+            }
+            foreach (var t in plan.model.GetComponentsInChildren<Transform>(true))
+            {
+                if (t == plan.model.transform) continue;
+                var node = new Node
+                {
+                    transform = t, oldName = t.name, newName = names.TryGetValue(t, out string n) ? n : t.name,
+                    oldPath = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, t),
+                    newPath = NewPath(plan.model.transform, t, names),
+                };
+                plan.nodes.Add(node);
+                plan.paths[node.oldPath] = node.newPath;
+                if (node.newName == node.oldName) continue;
+                plan.changed.Add(node);
+                if (t.GetComponent<MeshFilter>() != null || t.GetComponent<SkinnedMeshRenderer>() != null) plan.meshNames[node.oldName] = node.newName;
+            }
+            refusal = SiblingRefusal(names);
+            return plan;
+        }
+
+        static string ModelRefusal(string modelPath, IReadOnlyList<Change> changes)
+        {
+            if (changes == null || changes.Count == 0) return "no node to rename";
+            if (string.IsNullOrEmpty(modelPath) || !modelPath.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase))
+                return $"'{modelPath}' is not an FBX";
+            if (!(AssetImporter.GetAtPath(modelPath) is ModelImporter) || AssetDatabase.LoadAssetAtPath<GameObject>(modelPath) == null)
+                return $"'{modelPath}' is not an imported model";
+            if (!modelPath.StartsWith("Assets/", StringComparison.Ordinal)) return $"'{modelPath}' is not in the project's Assets folder";
+            if (!FileIdRebind.ProjectIsText)
+                return "the project does not save its assets as text (Project Settings > Editor > Asset Serialization: Force Text), " +
+                    "so the scenes and prefabs that use the model could not follow the rename";
+            return null;
+        }
+
+        static string ChangeRefusal(Transform root, Change change, Dictionary<Transform, string> names)
+        {
+            if (string.IsNullOrEmpty(change.path) || change.path == ".")
+                return "the model's root takes the file's name; rename the file instead";
+            var node = CollisionHierarchyAnalyzer.Find(root, change.path);
+            if (node == null) return $"'{CollisionHierarchyAnalyzer.NodeName(change.path)}' is not a node of the model";
+            if (names.ContainsKey(node)) return $"'{node.name}' is renamed twice";
+            string problem = NameProblem(change.name);
+            if (problem != null) return problem;
+            names[node] = change.name;
+            return null;
+        }
+
+        // Two children of one parent named alike could not be told apart by their path.
+        static string SiblingRefusal(Dictionary<Transform, string> names)
+        {
+            foreach (var parent in names.Keys.Select(t => t.parent).Distinct())
+            {
+                var clash = parent.Cast<Transform>()
+                    .GroupBy(c => names.TryGetValue(c, out string n) ? n : c.name, StringComparer.Ordinal)
+                    .FirstOrDefault(g => g.Count() > 1 && g.Any(names.ContainsKey));
+                if (clash != null) return $"'{parent.name}' would have two children named '{clash.Key}'";
+            }
+            return null;
+        }
+
+        static string NewPath(Transform root, Transform node, Dictionary<Transform, string> names)
+        {
+            var parts = new List<string>();
+            for (; node != null && node != root; node = node.parent)
+            {
+                string name = names.TryGetValue(node, out string n) ? n : node.name;
+                int ordinal = 0;
+                for (int i = 0; i < node.GetSiblingIndex(); i++)
+                {
+                    var sibling = node.parent.GetChild(i);
+                    if ((names.TryGetValue(sibling, out string s) ? s : sibling.name) == name) ordinal++;
+                }
+                parts.Add(CollisionHierarchyAnalyzer.PathPart(name, ordinal));
+            }
+            parts.Reverse();
+            return string.Join("/", parts);
+        }
+
+        // A scene or prefab that holds the model and is open with unsaved changes would lose its
+        // overrides of the renamed objects: its file is rebound, but what is open is not.
+        static string OpenWorkRefusal(string modelPath)
+        {
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (!scene.isLoaded || !(scene.isDirty || string.IsNullOrEmpty(scene.path)) || !HoldsModel(scene, modelPath)) continue;
+                return string.IsNullOrEmpty(scene.path)
+                    ? "an unsaved scene holds the model; save it first"
+                    : $"the scene '{scene.name}' holds the model and has unsaved changes; save it first";
+            }
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null && AssetDatabase.GetDependencies(stage.assetPath, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase))
+                return $"the prefab '{System.IO.Path.GetFileNameWithoutExtension(stage.assetPath)}' that uses the model is open; close it first";
+            return null;
+        }
+
+        static bool HoldsModel(Scene scene, string modelPath)
+        {
+            foreach (var root in scene.GetRootGameObjects())
+                foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                {
+                    if (!PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject)) continue;
+                    string asset = AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromSource(t.gameObject));
+                    if (string.Equals(asset, modelPath, StringComparison.OrdinalIgnoreCase)) return true;
+                    if (!string.IsNullOrEmpty(asset) && AssetDatabase.GetDependencies(asset, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase)) return true;
+                }
+            return false;
+        }
+
+        // ── IDs ──
+
+        // Each object of the model by its node's new path and its kind, with its ID now.
+        static Dictionary<(string path, string kind), long> ObjectIds(Plan plan)
+        {
+            var ids = new Dictionary<(string, string), long>();
+            foreach (var node in plan.nodes)
+                foreach (var (kind, obj) in Objects(node.transform))
+                    if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) ids[(node.newPath, kind)] = id;
+            return ids;
+        }
+
+        // A node's GameObject and components, each by its type and its place among the components of that type.
+        static IEnumerable<(string kind, UnityEngine.Object obj)> Objects(Transform node)
+        {
+            yield return ("GameObject", node.gameObject);
+            var seen = new Dictionary<Type, int>();
+            foreach (var component in node.GetComponents<Component>())
+            {
+                if (component == null) continue;
+                var type = component.GetType();
+                seen.TryGetValue(type, out int index);
+                seen[type] = index + 1;
+                yield return ($"{type.FullName}#{index}", component);
+            }
+        }
+
+        static Dictionary<string, long> MeshIds(string modelPath)
+        {
+            var ids = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (var mesh in AssetDatabase.LoadAllAssetsAtPath(modelPath).OfType<Mesh>())
+                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out _, out long id)) ids[mesh.name] = id;
+            return ids;
+        }
+
+        // The model's objects whose IDs the import changed, old ID to new.
+        static Dictionary<long, long> MovedIds(string modelPath, Plan plan, Dictionary<(string path, string kind), long> oldIds,
+            Dictionary<string, long> oldMeshes, List<string> warnings)
+        {
+            var moved = new Dictionary<long, long>();
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            var now = new Dictionary<(string, string), long>();
+            foreach (var t in model.GetComponentsInChildren<Transform>(true))
+            {
+                if (t == model.transform) continue;
+                string path = CollisionHierarchyAnalyzer.RelativePath(model.transform, t);
+                foreach (var (kind, obj) in Objects(t))
+                    if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) now[(path, kind)] = id;
+            }
+            foreach (var pair in oldIds)
+            {
+                if (!now.TryGetValue(pair.Key, out long id))
+                {
+                    warnings.Add($"'{CollisionHierarchyAnalyzer.NodeName(pair.Key.path)}' ({pair.Key.kind.Split('#')[0]}) is not in the import any more; what used it is left as it was");
+                    continue;
+                }
+                if (id != pair.Value) moved[pair.Value] = id;
+            }
+            var meshes = MeshIds(modelPath);
+            foreach (var pair in oldMeshes)
+            {
+                string name = plan.meshNames.TryGetValue(pair.Key, out string renamed) ? renamed : pair.Key;
+                if (meshes.TryGetValue(name, out long id) && id != pair.Value) moved[pair.Value] = id;
+            }
+            return moved;
+        }
+
+        // The importer gives a mesh the ID its name table holds for the mesh's name: the renamed
+        // meshes keep theirs, and everything that uses one (also in binary assets) keeps it.
+        static void KeepMeshIds(ModelImporter importer, Plan plan, Dictionary<string, long> oldMeshes)
+        {
+            var table = new SerializedObject(importer).FindProperty("m_InternalIDToNameTable");
+            if (table == null) return;
+            foreach (var pair in plan.meshNames)
+            {
+                if (!oldMeshes.TryGetValue(pair.Key, out long id)) continue;
+                for (int i = table.arraySize - 1; i >= 0; i--)
+                {
+                    var entry = table.GetArrayElementAtIndex(i);
+                    var key = entry.FindPropertyRelative("first");
+                    if (key.FindPropertyRelative("first").intValue == MeshClass &&
+                        (key.FindPropertyRelative("second").longValue == id || entry.FindPropertyRelative("second").stringValue == pair.Value))
+                        table.DeleteArrayElementAtIndex(i);
+                }
+                table.arraySize++;
+                var added = table.GetArrayElementAtIndex(table.arraySize - 1);
+                added.FindPropertyRelative("first").FindPropertyRelative("first").intValue = MeshClass;
+                added.FindPropertyRelative("first").FindPropertyRelative("second").longValue = id;
+                added.FindPropertyRelative("second").stringValue = pair.Value;
+            }
+            table.serializedObject.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        // ── The file ──
+
+        static void WriteFile(Plan plan)
+        {
+            var importer = (ModelImporter)AssetImporter.GetAtPath(plan.modelPath);
+            using var document = FbxSourceDocument.Load(AssetFilePath.Physical(plan.modelPath));
+            var root = ImportRoot(document.Scene, importer.preserveHierarchy);
+            // Every node is found before any is renamed: a path names the nodes above it by their old names.
+            var found = plan.changed.Select(n => (node: n, fbx: FbxNodeAt(root, n.oldPath)
+                ?? throw new FbxStructureRefusalException($"'{n.oldName}' was not found in the FBX at the place the import shows it"))).ToList();
+            foreach (var (node, fbx) in found)
+            {
+                var mesh = fbx.GetMesh();
+                // The mesh takes the new name only where it is this node's own and named after it.
+                if (mesh != null && mesh.GetName() == node.oldName && mesh.GetNodeCount() == 1) mesh.SetName(node.newName);
+                fbx.SetName(node.newName);
+            }
+            document.SaveAtomic(AssetFilePath.Physical(plan.modelPath));
+        }
+
+        // Unity imports the FBX's only top-level node as the model root, unless the importer keeps the hierarchy.
+        static FbxNode ImportRoot(FbxScene scene, bool preserveHierarchy)
+        {
+            var root = scene.GetRootNode();
+            return !preserveHierarchy && root.GetChildCount() == 1 ? root.GetChild(0) : root;
+        }
+
+        static FbxNode FbxNodeAt(FbxNode root, string path)
+        {
+            var node = root;
+            foreach (string part in path.Split('/'))
+            {
+                FbxNode next = null;
+                var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+                for (int i = 0; i < node.GetChildCount() && next == null; i++)
+                {
+                    var child = node.GetChild(i);
+                    seen.TryGetValue(child.GetName(), out int ordinal);
+                    seen[child.GetName()] = ordinal + 1;
+                    if (CollisionHierarchyAnalyzer.PathPart(child.GetName(), ordinal) == part) next = child;
+                }
+                if (next == null) return null;
+                node = next;
+            }
+            return node;
+        }
+
+        // ── Sidecar ──
+
+        // The sidecar names meshes by name and nodes by path: both follow, before the import reads them.
+        static void RenameInSidecar(Plan plan)
+        {
+            var data = SidecarStore.Load(plan.modelPath);
+            if (data == null) return;
+            bool changed = false;
+            foreach (var entry in data.entries)
+                changed |= Rename(ref entry.meshName, plan.meshNames);
+            foreach (var entry in data.collisionEntries)
+            {
+                string source = entry.sourceMeshName;
+                if (Rename(ref entry.sourceMeshName, plan.meshNames) && MeshNaming.GroupKey(source) == entry.meshGroupKey)
+                    entry.meshGroupKey = MeshNaming.GroupKey(entry.sourceMeshName);
+                changed |= entry.sourceMeshName != source;
+                changed |= Rename(ref entry.sourceHierarchyPath, plan.paths);
+                changed |= RenameDocumentPath(ref entry.sourceDocumentHierarchyPath, plan);
+            }
+            for (int i = 0; i < (data.collisionAtRoot?.Count ?? 0); i++)
+            {
+                string path = data.collisionAtRoot[i];
+                if (Rename(ref path, plan.paths)) { data.collisionAtRoot[i] = path; changed = true; }
+            }
+            if (changed) SidecarStore.Save(data);
+        }
+
+        static bool Rename(ref string value, Dictionary<string, string> map)
+        {
+            if (value == null || !map.TryGetValue(value, out string renamed) || renamed == value) return false;
+            value = renamed;
+            return true;
+        }
+
+        // A document path may begin with the top-level node the import leaves out.
+        static bool RenameDocumentPath(ref string path, Plan plan)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            if (Rename(ref path, plan.paths)) return true;
+            int slash = path.IndexOf('/');
+            if (slash < 0) return false;
+            string rest = path.Substring(slash + 1);
+            if (!Rename(ref rest, plan.paths)) return false;
+            path = path.Substring(0, slash + 1) + rest;
+            return true;
+        }
+
+        // ── Open scenes ──
+
+        // A loaded scene whose file was rebound is opened again from that file (it had no unsaved changes).
+        static void ReloadScenes(List<string> rebound)
+        {
+            var files = new HashSet<string>(rebound, StringComparer.OrdinalIgnoreCase);
+            for (int i = SceneManager.sceneCount - 1; i >= 0; i--)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (!scene.isLoaded || !files.Contains(scene.path)) continue;
+                string path = scene.path;
+                bool active = SceneManager.GetActiveScene() == scene;
+                if (SceneManager.sceneCount == 1) { EditorSceneManager.OpenScene(path, OpenSceneMode.Single); continue; }
+                EditorSceneManager.CloseScene(scene, true);
+                var opened = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+                if (active) SceneManager.SetActiveScene(opened);
+            }
+        }
+    }
+}
+#endif
