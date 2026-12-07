@@ -213,9 +213,7 @@ namespace SashaRX.UnityMeshLab
                 float normalOffset = 0.001f * extent;
                 float minHitDist = 0.003f * extent;
                 float maxDist = settings.maxRadius > 0 ? settings.maxRadius : float.MaxValue;
-                float groundY = settings.groundPlane
-                    ? combinedBounds.min.y - settings.groundOffset
-                    : float.NegativeInfinity;
+                float groundY = settings.GroundY(combinedBounds);
 
                 // Upload the tree once (GpuBvh owns the buffers) and the directions
                 gpuBvh = GpuBvh.TryCreate(bvh, faceNormals);
