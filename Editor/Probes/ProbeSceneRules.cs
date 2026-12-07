@@ -13,7 +13,7 @@ namespace SashaRX.UnityMeshLab
     {
         // The project's rules, kept by Project Settings (MeshLabProjectSettings, in the main editor assembly, which sets this
         // on load): the probes and Visibility read them through Project, never through the settings themselves.
-        internal static Func<ProbeSceneRules> ProjectSource;
+        internal static Func<ProbeSceneRules> ProjectSource { get; set; }
 
         /// <summary>The project's rules; the defaults where it has none.</summary>
         internal static ProbeSceneRules Project => ProjectSource?.Invoke() ?? new ProbeSceneRules();
