@@ -1,0 +1,401 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    /// <summary>What stopped a level where it stands.</summary>
+    internal enum LodLimit
+    {
+        /// <summary>The level reached its triangle ceiling within the error it is allowed.</summary>
+        Ceiling,
+        /// <summary>The surface itself: fewer triangles would move it further than the error allows.</summary>
+        Tolerance,
+        ShapeEdge,
+        Uv0Seam,
+        Uv2Seam,
+        ColorSeam,
+        MaterialBorder
+    }
+
+    /// <summary>The settings of a chain of generated levels.</summary>
+    internal struct LodChainSettings
+    {
+        /// <summary>The absolute LOD number of the first generated level.</summary>
+        public int firstLod;
+        /// <summary>Per generated level: its triangle ceiling as a share of the source's triangles.</summary>
+        public float[] ratios;
+        /// <summary>
+        /// Per generated level: the share of the screen's height the object fills when the
+        /// level starts to show (the transition height of the level before it).
+        /// </summary>
+        public float[] entryHeights;
+        /// <summary>The object's size on screen terms (the LODGroup's size), in the mesh's units.</summary>
+        public float objectSize;
+        /// <summary>The error a level may make, in pixels of a screen <see cref="screenHeight"/> pixels high.</summary>
+        public float pixelError;
+        public int screenHeight;
+        /// <summary>When above zero, the error as a share of the mesh's diagonal instead of pixels.</summary>
+        public float diagonalError;
+        /// <summary>How far past its error a level may go to reach its ceiling (2: twice).</summary>
+        public float allowance;
+        public LodFeatures.Settings features;
+        public bool prune;
+        /// <summary>
+        /// The first LOD number whose shape edges may go when they alone hold the level above its
+        /// ceiling (0: never). Far off a shape edge is a pixel's shading; the level's error is
+        /// still measured on the surfaces, so its silhouette stays within the error.
+        /// </summary>
+        public int freeShapeEdgesFrom;
+        public LodRegularize regularize;
+        public float normalWeight;
+        /// <summary>The kept vertices move to where they fit the source best (meshopt_simplifyWithUpdate).</summary>
+        public bool update;
+        /// <summary>Fold lines between opposite-facing triangles are kept.</summary>
+        public bool preserveFolds;
+        /// <summary>The normals' cost is clamped to the error's scale.</summary>
+        public bool clampAttributes;
+
+        internal static LodChainSettings Default(int count, int firstLod = 1)
+        {
+            var ratios = new float[count];
+            var heights = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                ratios[i] = Mathf.Pow(1f / 3, firstLod + i);
+                heights[i] = .5f * Mathf.Pow(.5f, firstLod + i - 1);
+            }
+            return new LodChainSettings
+            {
+                firstLod = firstLod, ratios = ratios, entryHeights = heights,
+                pixelError = 1, screenHeight = 1080, allowance = 2,
+                features = LodFeatures.Settings.Default, prune = true, freeShapeEdgesFrom = 2,
+                regularize = LodRegularize.Off, normalWeight = 1,
+                update = true, preserveFolds = true, clampAttributes = true
+            };
+        }
+    }
+
+    /// <summary>One generated level.</summary>
+    internal sealed class LodLevel
+    {
+        public int lod;
+        /// <summary>The level's vertices and triangles.</summary>
+        public LodMesh mesh;
+        public int sourceTriangles, ceiling, triangles;
+        /// <summary>The error the level may make and the one it made (measured on the surfaces), in the mesh's units.</summary>
+        public float tolerance, error;
+        /// <summary>One pixel at the level's entry height, in the mesh's units; zero when the error is not set in pixels.</summary>
+        public float pixel;
+        public LodLimit limit;
+        /// <summary>The level went past its error (up to the allowance) to reach its ceiling.</summary>
+        public bool overTolerance;
+        /// <summary>The level has as many triangles as the one before: that one already stands at the shape's minimum for this error.</summary>
+        public bool noLighter;
+        public int shapeEdges, shapeEdgesKept, runs;
+        /// <summary>No reduction stayed within the error as measured: the level is the source's surface.</summary>
+        public bool unreduced;
+        /// <summary>The level's shape edges were let go: kept, they held it above its ceiling.</summary>
+        public bool shapeEdgesFreed;
+        public double milliseconds;
+
+        internal float ErrorPixels => pixel > 0 ? error / pixel : 0;
+    }
+
+    /// <summary>
+    /// The levels of a chain from one source: each reduced from the source with an error that
+    /// grows with the level's distance and a triangle ceiling that falls, every level lighter
+    /// than the one before. A level that cannot reach its ceiling within its error (and the
+    /// allowance) stops at the error and says what holds it. Pure data: runs on a worker.
+    /// </summary>
+    internal static class LodChain
+    {
+        internal static float[] Tolerances(LodSurface surface, LodChainSettings settings)
+        {
+            int count = settings.ratios.Length;
+            var tolerances = new float[count];
+            for (int i = 0; i < count; i++)
+                tolerances[i] = settings.diagonalError > 0
+                    ? settings.diagonalError * surface.Diagonal
+                    : settings.pixelError * Pixel(settings, i);
+            for (int i = 1; i < count; i++) tolerances[i] = Mathf.Max(tolerances[i], tolerances[i - 1]);
+            return tolerances;
+        }
+
+        static float Pixel(LodChainSettings settings, int level)
+        {
+            float entry = settings.entryHeights != null && level < settings.entryHeights.Length ? settings.entryHeights[level] : 0;
+            if (entry <= 0 || settings.screenHeight <= 0 || settings.objectSize <= 0) return 0;
+            return settings.objectSize / (entry * settings.screenHeight);
+        }
+
+        internal static LodLevel[] Run(LodSurface surface, LodChainSettings settings, CancellationToken cancel = default) =>
+            Run(new LodFeatures(surface, settings.features, cancel), settings, cancel);
+
+        internal static LodLevel[] Run(LodFeatures features, LodChainSettings settings, CancellationToken cancel = default)
+        {
+            var surface = features.surface;
+            if (settings.objectSize <= 0) settings.objectSize = surface.Size;
+            var tolerances = Tolerances(surface, settings);
+            var levels = new LodLevel[settings.ratios.Length];
+            var search = new Search(features, new LodDistance(surface.positions, surface.AllTriangles()), cancel);
+            int sourceTriangles = surface.TriangleCount;
+            int previous = sourceTriangles;
+            for (int i = 0; i < levels.Length; i++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var clock = Stopwatch.StartNew();
+                int lod = settings.firstLod + i;
+                int ceiling = Mathf.Max(1, Mathf.FloorToInt(sourceTriangles * settings.ratios[i]));
+                ceiling = Mathf.Min(ceiling, Mathf.Max(1, previous - 1));
+                var pass = new LodReducer.Pass
+                {
+                    ceiling = ceiling, error = tolerances[i],
+                    lockCorners = lod <= 1, prune = settings.prune && lod >= 2,
+                    regularize = settings.regularize, normalWeight = settings.normalWeight,
+                    update = settings.update, preserveFolds = settings.preserveFolds, clampAttributes = settings.clampAttributes
+                };
+                int runsBefore = search.Runs;
+                bool mayFree = settings.freeShapeEdgesFrom > 0 && lod >= settings.freeShapeEdgesFrom;
+                var level = search.Level(pass, settings.allowance, previous, mayFree);
+                float allowed = tolerances[i] * Mathf.Max(1, settings.allowance) * Slack;
+                // A level never heavier than the one before, nor past its allowance as measured:
+                // the level before stands in (its error is within this one's), else a verified run.
+                if (i > 0 && (level.triangles > previous || level.error > allowed))
+                    level = Repeat(levels[i - 1], ceiling, level.limit);
+                else if (level.error > allowed)
+                    level = search.Verified(pass, allowed);
+                level.lod = lod;
+                level.sourceTriangles = sourceTriangles;
+                level.tolerance = tolerances[i];
+                level.pixel = settings.diagonalError > 0 ? 0 : Pixel(settings, i);
+                level.runs = search.Runs - runsBefore;
+                level.milliseconds = clock.Elapsed.TotalMilliseconds;
+                level.noLighter = i > 0 && level.triangles >= previous;
+                level.overTolerance = level.error > tolerances[i] * Slack;
+                levels[i] = level;
+                previous = level.triangles;
+            }
+            return levels;
+        }
+
+        /// <summary>The level before, standing in for a level that could not be lighter within its allowance.</summary>
+        static LodLevel Repeat(LodLevel before, int ceiling, LodLimit limit) => new LodLevel
+        {
+            mesh = before.mesh, ceiling = ceiling, triangles = before.triangles, error = before.error,
+            limit = limit, shapeEdges = before.shapeEdges, shapeEdgesKept = before.shapeEdgesKept,
+            unreduced = before.unreduced, shapeEdgesFreed = before.shapeEdgesFreed
+        };
+
+        /// <summary>How far past its limit a measured error may be: sampling and float noise.</summary>
+        const float Slack = 1.02f;
+        /// <summary>Runs for one limit at most.</summary>
+        const int Attempts = 3;
+        /// <summary>Runs for one level at most, over all its limits.</summary>
+        const int LevelRuns = 6;
+        /// <summary>Runs for a level again without its shape edges at most.</summary>
+        const int FreedRuns = 3;
+
+        /// <summary>
+        /// The runs of a chain. meshoptimizer's error is an estimate (it runs short along a
+        /// curved border): each outcome is measured on the surfaces, and the next run's error
+        /// scaled by what the last measurement showed; the scale carries on to the next limit
+        /// and level, so a chain soon runs once a limit.
+        /// </summary>
+        sealed class Search
+        {
+            readonly LodFeatures features;
+            readonly LodReducer reducer;
+            readonly LodDistance distance;
+            readonly CancellationToken cancel;
+            /// <summary>meshoptimizer's error for a measured limit of one.</summary>
+            float scale = 1;
+
+            internal Search(LodFeatures features, LodDistance distance, CancellationToken cancel)
+            {
+                this.features = features;
+                reducer = new LodReducer(features);
+                this.distance = distance;
+                this.cancel = cancel;
+            }
+
+            internal int Runs => reducer.Runs;
+
+            /// <summary>
+            /// One level: as light as its error allows; when that misses the ceiling, the
+            /// ceiling within the allowance; when the level would be no lighter than the one
+            /// before, one triangle fewer within the allowance; otherwise the level at its
+            /// error, with what holds it. When shape edges hold it above its ceiling and
+            /// <paramref name="mayFree"/>, the same again without them (three runs more at most), taken
+            /// when lighter.
+            /// </summary>
+            internal LodLevel Level(LodReducer.Pass pass, float allowance, int previous, bool mayFree = false)
+            {
+                var level = Strict(pass, allowance, previous, features.VertexFlags(pass.lockCorners), false, LevelRuns);
+                if (!mayFree || level.triangles <= pass.ceiling || level.limit != LodLimit.ShapeEdge) return level;
+                var freed = Strict(pass, allowance, previous, features.VertexFlags(pass.lockCorners, keepShapeEdges: false), true, FreedRuns);
+                if (freed.triangles >= level.triangles || freed.error > pass.error * Mathf.Max(1, allowance) * Slack)
+                {
+                    // Without its shape edges the level is no lighter: what held it then holds it still.
+                    if (freed.limit != LodLimit.Tolerance && freed.limit != LodLimit.Ceiling) level.limit = freed.limit;
+                    return level;
+                }
+                freed.shapeEdgesFreed = true;
+                return freed;
+            }
+
+            LodLevel Strict(LodReducer.Pass pass, float allowance, int previous, byte[] flags, bool shapeEdgesFree, int budget)
+            {
+                var free = Within(pass, flags, 1, pass.error, ref budget);
+                if (free.within && free.outcome.triangles <= pass.ceiling)
+                    return Finish(free, pass.ceiling, LodLimit.Tolerance, pass.error);
+                // More error took nothing more away: the protected edges and seams hold the level, not the error.
+                if (allowance > 1 && !free.saturated && budget > 0)
+                {
+                    float widest = pass.error * allowance;
+                    var reached = Within(pass, flags, pass.ceiling, widest, ref budget);
+                    if (reached.within && reached.outcome.triangles <= pass.ceiling)
+                        return Finish(reached, pass.ceiling, LodLimit.Ceiling, pass.error);
+                    if (free.outcome.triangles >= previous && previous > 1 && budget > 0)
+                    {
+                        var lighter = Within(pass, flags, previous - 1, widest, ref budget);
+                        if (lighter.within && lighter.outcome.triangles < previous)
+                            return Finish(lighter, pass.ceiling, Holding(features, free.outcome.indices, shapeEdgesFree), pass.error);
+                    }
+                }
+                return Finish(free, pass.ceiling, Holding(features, free.outcome.indices, shapeEdgesFree), pass.error);
+            }
+
+            /// <summary>
+            /// The first level within <paramref name="allowed"/> as measured: runs at a quarter of
+            /// the error and less until one is; the source itself when none is.
+            /// </summary>
+            internal LodLevel Verified(LodReducer.Pass pass, float allowed)
+            {
+                var flags = features.VertexFlags(pass.lockCorners);
+                pass.ceiling = 1;
+                float error = pass.error;
+                for (int attempt = 0; attempt < Attempts; attempt++)
+                {
+                    error *= .25f;
+                    pass.error = error;
+                    var run = new Try { outcome = reducer.Run(pass, flags, cancel) };
+                    run.measured = Measure(run.outcome);
+                    if (run.measured <= allowed) return Finish(run, pass.ceiling, Holding(features, run.outcome.indices), allowed);
+                }
+                var source = new Try { outcome = new LodReducer.Outcome { indices = features.workIndices, triangles = features.workIndices.Length / 3 } };
+                var level = Finish(source, pass.ceiling, LodLimit.Tolerance, allowed);
+                level.unreduced = true;
+                return level;
+            }
+
+            struct Try
+            {
+                public LodReducer.Outcome outcome;
+                public float measured;
+                public bool within;
+                /// <summary>A run with more error made the level no lighter.</summary>
+                public bool saturated;
+            }
+
+            /// <summary>
+            /// The lightest run down to <paramref name="target"/> triangles whose measured error
+            /// stays within <paramref name="limit"/>: past it, the error is scaled down by how
+            /// far (the last time to half); well within it and short of the target, up once.
+            /// None within: the last run, marked so.
+            /// </summary>
+            Try Within(LodReducer.Pass pass, byte[] flags, int target, float limit, ref int budget)
+            {
+                pass.ceiling = target;
+                float error = limit * scale;
+                Try best = default, last = default;
+                int attempts = Mathf.Min(Attempts, budget);
+                for (int attempt = 0; attempt < attempts; attempt++)
+                {
+                    budget--;
+                    pass.error = error;
+                    last.outcome = reducer.Run(pass, flags, cancel);
+                    last.measured = Measure(last.outcome);
+                    last.within = last.measured <= limit * Slack;
+                    if (last.within)
+                    {
+                        if (best.within && last.outcome.triangles >= best.outcome.triangles) { best.saturated = true; break; }
+                        best = last; scale = error / limit;
+                        if (last.outcome.triangles <= target || last.measured > limit * .8f || last.outcome.error <= 0) break;
+                        error *= Mathf.Min(2, limit / Mathf.Max(last.measured, 1e-9f) * .95f);
+                    }
+                    else
+                    {
+                        error *= Mathf.Clamp(limit / last.measured * .9f, .1f, .9f);
+                        if (attempt == attempts - 2 && !best.within) error *= .5f;
+                    }
+                }
+                return best.within ? best : last;
+            }
+
+            float Measure(LodReducer.Outcome outcome)
+            {
+                var mesh = reducer.Mesh(outcome);
+                return distance.Measure(mesh.Positions(reducer.Surface), mesh.AllTriangles());
+            }
+
+            LodLevel Finish(Try run, int ceiling, LodLimit limit, float tolerance)
+            {
+                var level = new LodLevel
+                {
+                    mesh = reducer.Mesh(run.outcome),
+                    ceiling = ceiling, triangles = run.outcome.triangles, error = run.measured,
+                    limit = limit, overTolerance = run.measured > tolerance * Slack, shapeEdges = features.shapeEdges.Count
+                };
+                level.shapeEdgesKept = KeptShapeEdges(features, run.outcome.indices);
+                return level;
+            }
+        }
+
+        /// <summary>
+        /// What holds a level that stopped at its error: the kind of protected vertex most of
+        /// the kept vertices are, or the surface itself when most are free.
+        /// </summary>
+        internal static LodLimit Holding(LodFeatures features, uint[] indices, bool shapeEdgesFree = false)
+        {
+            var kept = new HashSet<int>();
+            foreach (uint index in indices) kept.Add(features.workSlot[index]);
+            int shape = 0, uv0 = 0, uv2 = 0, color = 0, material = 0, free = 0;
+            bool uv2Held = features.settings.uv2Seams == LodUv2Seams.Keep;
+            foreach (int slot in kept)
+            {
+                var hold = features.slotHold[slot];
+                if ((hold & LodFeatures.Holds.MaterialBorder) != 0) material++;
+                else if (!shapeEdgesFree && (hold & LodFeatures.Holds.ShapeEdge) != 0) shape++;
+                else if ((hold & LodFeatures.Holds.Uv0Seam) != 0) uv0++;
+                else if (uv2Held && (hold & LodFeatures.Holds.Uv2Seam) != 0) uv2++;
+                else if ((hold & LodFeatures.Holds.ColorSeam) != 0) color++;
+                else free++;
+            }
+            var counts = new[] { (free, LodLimit.Tolerance), (shape, LodLimit.ShapeEdge), (uv0, LodLimit.Uv0Seam),
+                (uv2, LodLimit.Uv2Seam), (color, LodLimit.ColorSeam), (material, LodLimit.MaterialBorder) };
+            var most = counts[0];
+            foreach (var entry in counts) if (entry.Item1 > most.Item1) most = entry;
+            return most.Item2;
+        }
+
+        /// <summary>The source's shape edges the level keeps whole: both ends and the edge between them.</summary>
+        static int KeptShapeEdges(LodFeatures features, uint[] indices)
+        {
+            var edges = new HashSet<long>(LodFeatures.EdgeKeys.Instance);
+            for (int i = 0; i + 2 < indices.Length; i += 3)
+                for (int k = 0; k < 3; k++)
+                {
+                    int a = features.workSlot[indices[i + k]], b = features.workSlot[indices[i + (k + 1) % 3]];
+                    if (a == b) continue;
+                    edges.Add(a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a);
+                }
+            int kept = 0;
+            foreach (var (a, b) in features.shapeEdges)
+                if (edges.Contains(((long)a << 32) | (uint)b)) kept++;
+            return kept;
+        }
+    }
+}

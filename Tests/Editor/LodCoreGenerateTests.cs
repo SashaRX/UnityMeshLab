@@ -1,0 +1,169 @@
+using System.Collections.Generic;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+using Object = UnityEngine.Object;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    /// <summary>
+    /// <see cref="LodPipelineOps.Generate"/> with the LOD core on the reference barrier in a
+    /// LODGroup: the levels are named and grouped as before, LOD1 is a third of the source
+    /// or lighter, each level reports its error and what holds it, the channels the level
+    /// copies come from its source vertices, and a cancelled run leaves no mesh behind.
+    /// </summary>
+    public sealed class LodCoreGenerateTests
+    {
+        GameObject root;
+        readonly List<Mesh> owned = new List<Mesh>();
+
+        [SetUp]
+        public void SetUp()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            root = new GameObject("Barrier");
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (root) Object.DestroyImmediate(root);
+            foreach (var mesh in owned) if (mesh) Object.DestroyImmediate(mesh);
+            owned.Clear();
+        }
+
+        UvToolContext CreateBarrier()
+        {
+            var child = new GameObject("Barrier_LOD0");
+            child.transform.SetParent(root.transform, false);
+            var mesh = ToMesh(LodTestShapes.Barrier());
+            mesh.name = "Barrier";
+            owned.Add(mesh);
+            child.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = child.AddComponent<MeshRenderer>();
+            var group = root.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.5f, new Renderer[] { renderer }) });
+            group.RecalculateBounds();
+            var context = new UvToolContext();
+            context.Refresh(group);
+            return context;
+        }
+
+        static LodPipelineOps.Options CoreOptions(int count)
+        {
+            var ratios = new float[count];
+            for (int i = 0; i < count; i++) ratios[i] = Mathf.Pow(1f / 3, i + 1);
+            return new LodPipelineOps.Options { count = count, ratios = ratios, core = LodPipelineOps.CoreOptions.Default };
+        }
+
+        [Test]
+        public void BarrierChainIsNamedGroupedAndLight()
+        {
+            var context = CreateBarrier();
+            int source = LodMeshData.TriangleCount(context.MeshEntries[0].originalMesh);
+
+            var result = LodPipelineOps.Generate(context, 1, CoreOptions(2));
+            foreach (var go in result.generatedObjects) owned.Add(go.GetComponent<MeshFilter>().sharedMesh);
+
+            Assert.That(result.ok, Is.True, result.error);
+            Assert.That(result.perLod, Has.Count.EqualTo(2));
+            var lods = context.LodGroup.GetLODs();
+            Assert.That(lods, Has.Length.EqualTo(3));
+            for (int i = 1; i < lods.Length; i++)
+            {
+                Assert.That(lods[i].screenRelativeTransitionHeight, Is.LessThan(lods[i - 1].screenRelativeTransitionHeight));
+                var mesh = lods[i].renderers[0].GetComponent<MeshFilter>().sharedMesh;
+                Assert.That(mesh.name, Is.EqualTo("Barrier_LOD" + i));
+                Assert.That(mesh.uv2, Has.Length.EqualTo(mesh.vertexCount), "the shared lightmap UVs are copied");
+                Assert.That(mesh.normals, Has.Length.EqualTo(mesh.vertexCount));
+            }
+            var lod1 = result.perLod[0];
+            Assert.That(lod1.simplifiedTris, Is.LessThanOrEqualTo(Mathf.CeilToInt(source / 3f)), "1564 → 1492 before the core");
+            Assert.That(lod1.core, Is.Not.Null);
+            Assert.That(lod1.core.error, Is.LessThanOrEqualTo(lod1.core.tolerance * 2.1f));
+            Assert.That(lod1.reductionNote, Does.Contain("error"));
+            Assert.That(result.perLod[1].simplifiedTris, Is.LessThanOrEqualTo(lod1.simplifiedTris));
+        }
+
+        [Test]
+        public void ErrorFollowsTheGroupSizeInTheMeshUnits()
+        {
+            var context = CreateBarrier();
+            root.transform.localScale = Vector3.one * 2;
+            float size = LodPipelineOps.CoreObjectSize(context.LodGroup, context.MeshEntries[0].renderer);
+            Assert.That(size, Is.EqualTo(context.LodGroup.size).Within(1e-4f), "group and renderer scaled alike: the mesh's own units");
+            context.MeshEntries[0].renderer.transform.localScale = Vector3.one * .5f;
+            size = LodPipelineOps.CoreObjectSize(context.LodGroup, context.MeshEntries[0].renderer);
+            Assert.That(size, Is.EqualTo(context.LodGroup.size * 2).Within(1e-4f), "a renderer scaled down sees the group twice as large");
+        }
+
+        [Test]
+        public void CancelledRunLeavesNoMeshAndTheGroupAsItWas()
+        {
+            var context = CreateBarrier();
+            var before = context.LodGroup.GetLODs();
+            var created = new List<Mesh>();
+            bool CancelAfterFirstMesh()
+            {
+                foreach (var mesh in context.GeneratedLodMeshes.Values) if (!created.Contains(mesh)) created.Add(mesh);
+                return created.Count >= 1;
+            }
+
+            var result = LodPipelineOps.Generate(context, 1, CoreOptions(2), cancelled: CancelAfterFirstMesh);
+
+            Assert.That(result.ok, Is.False);
+            Assert.That(result.cancelled, Is.True);
+            Assert.That(created, Is.Not.Empty);
+            foreach (var mesh in created) Assert.That(mesh == null, Is.True, "a cancelled level's mesh is destroyed");
+            Assert.That(context.LodGroup.GetLODs(), Has.Length.EqualTo(before.Length));
+            Assert.That(root.transform.childCount, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void TabGeneratesWithTheCoreByDefaultAndReportsEachLevel()
+        {
+            var context = CreateBarrier();
+            var tool = new LodGenerationTool();
+            tool.OnActivate(context, null);
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            typeof(LodGenerationTool).GetMethod("ExecGenerateLods", flags).Invoke(tool, new object[] { 1 });
+            foreach (var go in context.GeneratedLodObjects) owned.Add(go.GetComponent<MeshFilter>().sharedMesh);
+
+            Assert.That(typeof(LodGenerationTool).GetField("lastGenerationError", flags).GetValue(tool), Is.Null);
+            var results = (System.Collections.IList)typeof(LodGenerationTool).GetField("lastResults", flags).GetValue(tool);
+            Assert.That(results, Has.Count.EqualTo(2));
+            foreach (var result in results)
+            {
+                var level = (LodLevel)result.GetType().GetField("core").GetValue(result);
+                Assert.That(level, Is.Not.Null, "the core made the level");
+                Assert.That(LodGenerationTool.CoreState(level), Is.Not.EqualTo(UiState.Error));
+            }
+        }
+
+        [Test]
+        public void InvalidCoreSettingsAreRefused()
+        {
+            var context = CreateBarrier();
+            var options = CoreOptions(1);
+            options.core.shapeAngle = 0;
+            var result = LodPipelineOps.Generate(context, 1, options);
+            Assert.That(result.ok, Is.False);
+            Assert.That(result.error, Does.Contain("core"));
+        }
+
+        internal static Mesh ToMesh(LodSurface surface)
+        {
+            var mesh = new Mesh { indexFormat = surface.positions.Length > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
+            mesh.vertices = surface.positions;
+            if (surface.normals != null) mesh.normals = surface.normals;
+            if (surface.uv0 != null) mesh.uv = surface.uv0;
+            if (surface.uv2 != null) mesh.uv2 = surface.uv2;
+            if (surface.colors != null) mesh.colors = surface.colors;
+            mesh.subMeshCount = surface.submeshes.Length;
+            for (int s = 0; s < surface.submeshes.Length; s++) mesh.SetTriangles(surface.submeshes[s], s);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+    }
+}

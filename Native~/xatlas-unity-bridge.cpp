@@ -504,13 +504,15 @@ EXPORT int meshoptSimplify(
 // 1: Lock/Protect flags with LockBorder, Sparse, ErrorAbsolute, Prune and Permissive.
 // 2: also Regularize and RegularizeLight (meshoptimizer v1.3). Managed code that passes
 //    them asks for 2 first, so an older plugin refuses the call instead of asserting.
-EXPORT int meshoptConstraintVersion() { return 2; }
+// 3: also PreserveFolds and ErrorClamped, and meshoptSimplifyConstrainedUpdate
+//    (meshopt_simplifyWithUpdate: the kept vertices moved to where they fit best).
+EXPORT int meshoptConstraintVersion() { return 3; }
 
 // The options the constrained call accepts, by meshoptimizer's own names.
 static const uint32_t ConstrainedOptions =
     meshopt_SimplifyLockBorder | meshopt_SimplifySparse | meshopt_SimplifyErrorAbsolute |
     meshopt_SimplifyPrune | meshopt_SimplifyRegularize | meshopt_SimplifyPermissive |
-    meshopt_SimplifyRegularizeLight;
+    meshopt_SimplifyRegularizeLight | meshopt_SimplifyPreserveFolds | meshopt_SimplifyErrorClamped;
 
 // One Lock/Protect byte per render vertex; positional wedges are tagged together
 // by the caller. Locks still apply when all attribute costs are zero.
@@ -562,4 +564,43 @@ EXPORT int meshoptFilterFaces(
         if (indices[i] >= vertexCount) return -1;
     return int(meshopt_filterIndexBuffer(output, indices, indexCount,
         positions, vertexCount, sizeof(float) * 3, sizeof(float) * 3));
+}
+
+// meshopt_simplifyWithUpdate with the constrained call's checks: positions (float3, tightly
+// packed), attributes (attributeCount floats a vertex) and indices are updated in place.
+// The kept vertices move to where they fit the source best; a Locked vertex stays put.
+EXPORT int meshoptSimplifyConstrainedUpdate(
+    float* positions, uint32_t vertexCount,
+    uint32_t* indices, uint32_t indexCount,
+    float* attributes, const float* weights, uint32_t attributeCount,
+    const unsigned char* locks,
+    float ratio, float error, uint32_t options,
+    uint32_t* outputCount, float* outputError)
+{
+    if (!positions || !indices || !outputCount || !locks) return 1;
+    if (indexCount % 3 != 0) return 3;
+    if (attributeCount > 16 || (attributeCount && (!attributes || !weights))) return 4;
+    for (uint32_t i = 0; i < vertexCount; ++i)
+        if (locks[i] & ~(meshopt_SimplifyVertex_Lock | meshopt_SimplifyVertex_Protect)) return 5;
+    for (uint32_t i = 0; i < indexCount; ++i)
+        if (indices[i] >= vertexCount) return 6;
+    if (!(ratio >= 0 && ratio <= 1) || !(error >= 0) || !std::isfinite(error) || (options & ~ConstrainedOptions)) return 7;
+    for (size_t i = 0; i < size_t(vertexCount) * 3; ++i) if (!std::isfinite(positions[i])) return 7;
+    for (size_t i = 0; i < size_t(vertexCount) * attributeCount; ++i) if (!std::isfinite(attributes[i])) return 7;
+    for (uint32_t k = 0; k < attributeCount; ++k)
+        if (!(weights[k] >= 0) || !std::isfinite(weights[k])) return 7;
+    if (vertexCount == 0 || indexCount == 0) {
+        *outputCount = 0;
+        if (outputError) *outputError = 0.0f;
+        return 0;
+    }
+    size_t target = (size_t(indexCount * ratio) / 3) * 3;
+    if (target < 3) target = 3;
+    float resultError = 0.0f;
+    size_t count = meshopt_simplifyWithUpdate(indices, indexCount, positions, vertexCount, 12,
+        attributeCount ? attributes : nullptr, attributeCount * 4, attributeCount ? weights : nullptr, attributeCount,
+        locks, target, error, options, &resultError);
+    *outputCount = uint32_t(count);
+    if (outputError) *outputError = resultError;
+    return 0;
 }

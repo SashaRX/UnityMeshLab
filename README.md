@@ -11,7 +11,7 @@ Open the window with **Tools → Mesh Lab → Open Mesh Lab**. The toolbar selec
 | Tab | Purpose |
 |-----|---------|
 | **UV2 Transfer** | Build a UV2 lightmap layout by repacking the UV0 shells of LOD0, then transfer it to the other LODs (or only build it, for meshes without a LODGroup); export to FBX or the sidecar |
-| **LOD Gen** | Generate LOD meshes with meshoptimizer simplification, UV2 preserved; create the LODGroup |
+| **LOD Gen** | Generate LOD meshes from a screen error with meshoptimizer, shape edges and UV2 seams kept; create the LODGroup |
 | **Remesh & Bake** | Experimental: voxel remesh → simplify → new UV0 → bake materials or the lit scene onto a fresh low-poly model, saved as FBX / mesh + material + prefab + maps |
 | **Foliage Normals** | Build a smooth voxel envelope with uniform proxy triangles, or use a sphere/open hemisphere, then transfer normals to selected leaf cards; preview, Undo apply and separate mesh assets |
 | **Collision** | Collision meshes from any LOD: one simplified non-convex mesh, or a convex decomposition (CoACD, V-HACD for parts that are not closed) |
@@ -77,8 +77,8 @@ A model without LODs (an interior part, a prop) needs no LODGroup. Select a mesh
 
 ## LOD Generation
 
-* Generate LOD meshes from LOD0 with meshoptimizer simplification
-* Configurable target ratios, error thresholds and attribute weights (UV2, normals)
+* Generate LOD meshes from LOD0 with the LOD core (meshoptimizer): each level as light as an error of about a pixel at the height it starts to show allows, shape edges and texture / lightmap seams kept, the triangle ratio a ceiling
+* Each level reports its triangles, its measured error and what held it; see [how the generator works](Documentation~/LOD_GENERATOR.md)
 * Detects LOD siblings (as siblings or children) and creates the LODGroup; a root that already carries a mesh is moved into a `_LOD0` child
 * Generated LODs are saved as `.asset` files and optionally added to the LODGroup
 
