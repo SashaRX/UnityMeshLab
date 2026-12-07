@@ -43,6 +43,8 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var body = Quad("Body", Color.blue);
             var entry = Entry("Body", body);
+            // A mesh made in memory is dirty from the start: only a new change counts.
+            int dirtyCount = EditorUtility.GetDirtyCount(body);
             var meshes = new List<Mesh>();
 
             var copies = VariantExportPipeline.PaintedCopies(new[] { entry }, Color.red, meshes);
@@ -58,7 +60,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 "Without the mark a Read/Write-disabled import counts as unedited and nothing is written.");
             CollectionAssert.AreEqual(Enumerable.Repeat((Color32)Color.red, 4).ToArray(), copy.originalMesh.colors32);
             CollectionAssert.AreEqual(Enumerable.Repeat((Color32)Color.blue, 4).ToArray(), body.colors32, "The scene mesh keeps its colours.");
-            Assert.IsFalse(EditorUtility.IsDirty(body));
+            Assert.AreEqual(dirtyCount, EditorUtility.GetDirtyCount(body), "The scene mesh is not changed.");
             Assert.AreEqual(FbxExportIntent.None, entry.writtenChannels, "The scene entry is left as it was.");
             Assert.AreSame(body, entry.originalMesh);
         }

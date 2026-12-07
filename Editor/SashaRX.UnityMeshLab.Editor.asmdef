@@ -2,6 +2,9 @@
   "name": "SashaRX.UnityMeshLab.Editor",
   "rootNamespace": "SashaRX.UnityMeshLab",
   "references": [
+    "SashaRX.UnityMeshLab.Core",
+    "SashaRX.UnityMeshLab.Probes",
+    "SashaRX.UnityMeshLab.Visibility",
     "Unity.Formats.Fbx.Editor",
     "Autodesk.Fbx"
   ],

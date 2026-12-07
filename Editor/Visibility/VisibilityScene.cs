@@ -396,7 +396,7 @@ namespace SashaRX.UnityMeshLab
         sealed class Reader
         {
             public readonly VisibilitySettings settings;
-            readonly ProbeSceneRules rules = MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules();
+            readonly ProbeSceneRules rules = ProbeSceneRules.Project;
             readonly Dictionary<Transform, bool> open = new Dictionary<Transform, bool>();
             readonly Dictionary<Material, bool> clear = new Dictionary<Material, bool>();
             // The cutout materials' masks, read as they are met.
@@ -597,10 +597,10 @@ namespace SashaRX.UnityMeshLab
                 return ProbeMeshReader.Read(r.GetComponent<MeshFilter>().sharedMesh);
             // The pose as it stands in the editor. useScale: true compensates the renderer's scale (Unity 6: "the baked Mesh is
             // the same size as the original"), so the vertices are in the renderer's local space and the full localToWorld
-            // matrix (parent scale and mirroring included) places them, as for a MeshRenderer. BakePosed: in edit mode a plain
+            // matrix (parent scale and mirroring included) places them, as for a MeshRenderer. SkinnedMeshPose.Bake: in edit mode a plain
             // BakeMesh can return the last evaluated pose, not the bones' current one.
             if (baked == null) baked = new Mesh { hideFlags = HideFlags.HideAndDontSave };
-            RemeshSource.BakePosed(skinned, baked);
+            SkinnedMeshPose.Bake(skinned, baked);
             var submeshes = new int[baked.subMeshCount][];
             for (int s = 0; s < submeshes.Length; s++)
                 submeshes[s] = baked.GetTopology(s) == MeshTopology.Triangles ? baked.GetTriangles(s) : Array.Empty<int>();
@@ -716,7 +716,7 @@ namespace SashaRX.UnityMeshLab
                     scene.notes.Add("Places read from Unity's baked NavMesh of the open scenes.");
             }
 
-            var rules = MeshLabProjectSettings.Instance.probeScene ?? new ProbeSceneRules();
+            var rules = ProbeSceneRules.Project;
             // The lowest pose the player takes: a passage only crouched through is walked too.
             float pose = settings.crouchEyeHeight > .05f ? Mathf.Min(settings.eyeHeight, settings.crouchEyeHeight) : settings.eyeHeight;
             var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, pose) };

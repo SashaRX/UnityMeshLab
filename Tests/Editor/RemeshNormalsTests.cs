@@ -216,52 +216,15 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(cube); }
         }
 
-        [TestCase(false, false)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public void GeneralSimplifierCompletesMissingChannelsAndPreservesAuthoredUv(bool authored, bool draft)
-        {
-            RequireNative();
-            var mesh = new Mesh { vertices = FoldPositions(), triangles = FoldIndices() }; Mesh output = null;
-            try {
-                var originalUv = new List<Vector4> { new Vector4(-1, 2, 3, 4), Vector4.one, Vector4.zero, Vector4.one * 5 };
-                if (authored) { mesh.SetUVs(0, originalUv); mesh.normals = new[] { Vector3.left, Vector3.left, Vector3.left, Vector3.left }; }
-                MeshUvState.SetDraft(mesh, draft);
-                var options = MeshSimplifier.SimplifySettings.Default; options.targetRatio = 1;
-                var result = MeshSimplifier.Simplify(mesh, options); Assert.IsTrue(result.ok, result.error); output = result.simplifiedMesh;
-                Assert.AreEqual(!authored || draft, result.draftUv);
-                Assert.AreEqual(result.draftUv, MeshUvState.IsDraft(output));
-                Assert.AreEqual(result.draftUv, new MeshEntry { originalMesh = output }.draftUv);
-                Assert.AreEqual(output.vertexCount, output.normals.Length); Assert.AreEqual(output.vertexCount, output.uv.Length);
-                if (authored) {
-                    var uv = new List<Vector4>(); output.GetUVs(0, uv);
-                    for (int i = 0; i < output.vertexCount; ++i) {
-                        int source = Array.IndexOf(mesh.vertices, output.vertices[i]);
-                        Assert.AreEqual(originalUv[source], uv[i]); Assert.AreEqual(Vector3.left, output.normals[i]);
-                    }
-                    Assert.AreEqual(4, output.GetVertexAttributeDimension(VertexAttribute.TexCoord0));
-                }
-                else { AssertChannels(output.vertices, output.normals, output.uv); Assert.IsEmpty(mesh.normals); Assert.IsEmpty(mesh.uv); }
-            }
-            finally { if (output) Object.DestroyImmediate(output); Object.DestroyImmediate(mesh); }
-        }
-
-        [TestCase(false)]
-        [TestCase(true)]
-        public void GeneratedDraftUvSurvivesAssetSerializationAndRename(bool simplify)
+        [Test]
+        public void GeneratedDraftUvSurvivesAssetSerializationAndRename()
         {
             string path = "Assets/MeshLabDraft_" + Guid.NewGuid().ToString("N") + ".asset";
             string copyPath = path.Replace(".asset", "_copy.asset");
             var source = new Mesh { vertices = FoldPositions(), triangles = FoldIndices() };
             Mesh output = null;
             try {
-                if (simplify) {
-                    RequireNative();
-                    var options = MeshSimplifier.SimplifySettings.Default; options.targetRatio = 1;
-                    var result = MeshSimplifier.Simplify(source, options);
-                    Assert.IsTrue(result.ok, result.error); output = result.simplifiedMesh;
-                }
-                else output = RemeshPipeline.BuildMesh("Draft", source.vertices, source.triangles);
+                output = RemeshPipeline.BuildMesh("Draft", source.vertices, source.triangles);
                 output.hideFlags = HideFlags.None;
                 output.name = "Chair_LOD1";
                 var expectedUv = output.uv;

@@ -192,7 +192,7 @@ public static class XatlasDefaultsBenchmark
             var bust = await Bust(Path.Combine(directory, "bust-input.bin"));
             // Suppress verbose diagnostic formatting during timing without changing
             // the user's saved logger preferences. Explicit quality scans still run.
-            var levelCache = EditorAssembly.GetType("SashaRX.UnityMeshLab.UvtLog").GetField("_cachedLevel", Members);
+            var levelCache = typeof(UvtLog).GetField("_cachedLevel", Members);
             levelCache.SetValue(null, Enum.ToObject(levelCache.FieldType.GetGenericArguments()[0], 0));
             var fixtures = new[] { bust, Wave(), Cylinder(), Torus(), Cube() };
             string filter = Environment.GetEnvironmentVariable("MESHLAB_XATLAS_CASES");

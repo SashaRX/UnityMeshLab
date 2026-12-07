@@ -14,7 +14,7 @@ namespace SashaRX.UnityMeshLab.Tests
         static readonly Type[] ToolTypes = {
             typeof(LightmapTransferTool), typeof(CleanupTool), typeof(CollisionMeshTool),
             typeof(VertexColorBakingTool), typeof(LodGenerationTool), typeof(PrefabBuilderTool),
-            typeof(UvPackHierarchyTool), typeof(RemeshBakeTool), typeof(DiagnosticsTool)
+            typeof(RemeshBakeTool), typeof(DiagnosticsTool)
         };
 
         [TestCase(MeshLabLibraries.View)]
@@ -53,7 +53,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var registry = new MeshLabModuleRegistry(disabledLibraries: new[] { MeshLabLibraries.Simplification });
             var remaining = registry.CreateTools(ToolTypes, null);
-            CollectionAssert.AreEquivalent(new[] { "collision_mesh", "uv1_hierarchy", "vertex_color_baking" }, remaining.Select(t => t.ToolId));
+            CollectionAssert.AreEquivalent(new[] { "collision_mesh", "vertex_color_baking" }, remaining.Select(t => t.ToolId));
             StringAssert.Contains("meshoptimizer", registry.ToolUnavailableReason(typeof(LodGenerationTool)));
             StringAssert.Contains("meshoptimizer", registry.ToolUnavailableReason(typeof(DiagnosticsTool)));
             CollectionAssert.Contains(registry.RequiredLibraries(typeof(DiagnosticsTool)).ToArray(), MeshLabLibraries.Simplification,

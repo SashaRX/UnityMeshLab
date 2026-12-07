@@ -252,14 +252,8 @@ namespace SashaRX.UnityMeshLab.Tests
         public void GenerationBaseline_PreservesAuthoredLodsWhenGeneratedLevelsExist()
         {
             var source = CreateGrid();
-            var authored = Simplify(source, new MeshSimplifier.SimplifySettings
-            {
-                targetRatio = 0.5f, targetError = 0.2f, uvChannel = 1
-            }).simplifiedMesh;
-            var generated = Simplify(source, new MeshSimplifier.SimplifySettings
-            {
-                targetRatio = 0.25f, targetError = 0.2f, uvChannel = 1
-            }).simplifiedMesh;
+            var authored = FirstTriangles(source, 0.5f);
+            var generated = FirstTriangles(source, 0.25f);
             var group = root.AddComponent<LODGroup>();
             var renderers = new Renderer[3];
             var lodMeshes = new[] { source, authored, generated };
@@ -304,12 +298,15 @@ namespace SashaRX.UnityMeshLab.Tests
             return (tool, context);
         }
 
-        MeshSimplifier.SimplifyResult Simplify(Mesh source, MeshSimplifier.SimplifySettings settings)
+        // A lighter level by hand: the source's first share of triangles (the baseline counts triangles only).
+        Mesh FirstTriangles(Mesh source, float share)
         {
-            var result = MeshSimplifier.Simplify(source, settings);
-            Assert.That(result.ok, Is.True, result.error);
-            meshes.Add(result.simplifiedMesh);
-            return result;
+            var copy = Object.Instantiate(source);
+            var triangles = source.triangles;
+            int keep = Mathf.RoundToInt(triangles.Length / 3 * share) * 3;
+            copy.triangles = triangles[..keep];
+            meshes.Add(copy);
+            return copy;
         }
 
         Mesh CreateGrid()
@@ -371,8 +368,9 @@ namespace SashaRX.UnityMeshLab.Tests
         static void Generate(LodGenerationTool tool, int startLod)
         {
             Undo.IncrementCurrentGroup();
-            typeof(LodGenerationTool).GetMethod("ExecGenerateLods", BindingFlags.NonPublic | BindingFlags.Instance)
-                .Invoke(tool, new object[] { startLod });
+            var job = tool.GenerateJob(startLod);
+            Assert.That(job, Is.Not.Null);
+            Assert.That(LodCoreGenerateTests.RunToEnd(job), Is.EqualTo(UiJobOutcome.Done));
         }
 
         GameObject CreateChild(string name)

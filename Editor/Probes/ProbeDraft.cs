@@ -290,7 +290,7 @@ namespace SashaRX.UnityMeshLab
             Undo.FlushUndoRecordObjects();
             Undo.CollapseUndoOperations(undo);
             written = target;
-            return $"{MeshValidation.Plural(probes.Count, "probe", "probes")} written to {target.name} (one Undo step). "
+            return $"{probes.Count} {(probes.Count == 1 ? "probe" : "probes")} written to {target.name} (one Undo step). "
                 + $"Largest difference of a coordinate read back: {(worst * 1000f).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} mm. "
                 + "The probes are not baked yet.";
         }

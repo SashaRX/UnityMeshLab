@@ -229,7 +229,7 @@ namespace SashaRX.UnityMeshLab
                 ownedSourceMeshes.Add(posed);
                 // The same posed bake as the capture, so the preview shows the pose the
                 // remesh will see; Get3DContent applies the renderer matrix once.
-                RemeshSource.BakePosed(skin, posed);
+                SkinnedMeshPose.Bake(skin, posed);
                 CopySkinAttributes(skin.sharedMesh, posed);
                 return posed;
             }

@@ -511,7 +511,6 @@ The hub's `All` save adds or replaces geometry in the same document
 
 | Tool | Intent it produces |
 |---|---|
-| `UvPackHierarchyTool` (atlas pack) | `UV2` |
 | `LightmapTransferTool` UV2 transfer | `UV2` |
 | `VertexColorBakingTool` (AO bake to vcolor) | `VertexColors` |
 | `VertexColorBakingTool` (AO bake to UV channel N) | `VertexColors \| UV<N>` |
@@ -590,7 +589,6 @@ texture outputs through their texture controls.
 |---|---|---|
 | UV Transfer, LOD Gen, Cleanup | Current included context entries | Shared document save, including UVs, geometry, LODs and collision |
 | Prefab Builder | Same context, freshly validated | Same complete document save |
-| UV1 Hierarchy | Successful packed copies; checked source files | Shared UV1 channel save; Apply is optional |
 | Vertex Color Baking | Computed AO/channel copies or painted solid-color meshes | Shared selected-channel save; Apply is optional |
 | Collision | Generated collision grouped by source FBX, plus context entries | Sidecar capture followed by shared document save |
 | Foliage | Captured normals/tangents and selected submesh masks | Shared channel writer with shading-selection adapter |

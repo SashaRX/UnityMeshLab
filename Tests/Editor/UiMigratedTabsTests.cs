@@ -33,6 +33,7 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/PrepareTool.cs",
             "Editor/Tools/VertexColorBakingTool.cs",
             "Editor/Tools/TextureAoBakePanel.cs",
+            "Editor/Tools/LodGenerationTool.cs",
             // Texture Packer: the tab and the panel it shows.
             "Editor/Tools/TextureChannelPackerTool.cs",
             "Editor/TextureChannelPackerPanel.cs",

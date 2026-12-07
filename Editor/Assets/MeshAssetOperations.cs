@@ -465,7 +465,7 @@ namespace SashaRX.UnityMeshLab
         // FbxExportIntent for vcolor + optional AO-UV and delegates.
         // Public wrappers (ExportVertexColorsToFbx*) keep their
         // signatures so external callers (VariantExportPipeline,
-        // VertexColorBakingTool, UvPackHierarchyTool) are unaffected.
+        // VertexColorBakingTool) are unaffected.
         bool ExportVertexColorsToFbxCore(
             string sourceFbxPath,
             IEnumerable<MeshEntry> entries,

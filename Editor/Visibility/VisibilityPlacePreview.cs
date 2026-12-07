@@ -65,7 +65,8 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (now < settleAt) return changed;
                 // Read on the next step, with the strip taken by another job; its answer comes with a later one.
-                return Read(settings, walkKey) | changed;
+                bool started = Read(settings, walkKey);
+                return started || changed;
             }
             if (Walking != null) Relay(settings);
             return changed;

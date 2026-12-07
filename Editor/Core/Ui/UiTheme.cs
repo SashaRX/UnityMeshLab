@@ -251,7 +251,6 @@ namespace SashaRX.UnityMeshLab
             "lod_generation" => new Color(.55f, .82f, .60f),
             "remesh_bake" => new Color(.96f, .66f, .43f),
             "collision_mesh" => new Color(.91f, .54f, .57f),
-            "uv1_hierarchy" => new Color(.67f, .59f, .91f),
             "prefab_builder" => new Color(.45f, .81f, .79f),
             "cleanup" => new Color(.85f, .80f, .50f),
             "vertex_color_baking" => new Color(.87f, .58f, .80f),

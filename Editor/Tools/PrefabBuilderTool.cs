@@ -11,7 +11,7 @@ using UnityEditor.SceneManagement;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("prefab_builder", MeshLabLibraries.Simplification, MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets, MeshLabLibraries.Collision)]
-    public class PrefabBuilderTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolAssetLifecycle
+    public class PrefabBuilderTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolAssetLifecycle, IUvToolBusy
     {
         UvToolContext ctx;
         UvCanvasView canvas;
@@ -50,6 +50,7 @@ namespace SashaRX.UnityMeshLab
         int buildLodCount = 2;
         float[] buildLodRatios = { 0.5f, 0.25f, 0.125f, 0.0625f };
         float buildPixelError = LodPipelineOps.CoreOptions.Default.pixelError;
+        const float RegenerateButtonWidth = 22f;
         List<BuildValidator.Issue> buildIssues;
         Dictionary<BuildValidator.IssueGroup, bool> buildIssueFoldouts =
             new Dictionary<BuildValidator.IssueGroup, bool>();
@@ -999,17 +1000,12 @@ namespace SashaRX.UnityMeshLab
                     EditorStyles.miniLabel, GUILayout.Width(80));
 
                 // Per-row Regenerate button (LOD >= 1 only — LOD0 is the source).
-                if (li > 0)
+                if (li > 0 && UiActions.Row("\u21BB", "Make this LOD's meshes again from LOD0 with the LOD core (Pixel error below), " +
+                            "in the background; the objects stay.", RegenerateButtonWidth, UiRole.Neutral, UiJob.BusyReason))
                 {
-                    GUI.backgroundColor = new Color(.6f, .75f, .9f);
-                    if (GUILayout.Button(new GUIContent("\u21BB",
-                            "Regenerate this LOD mesh from LOD0 via mesh simplifier."),
-                            GUILayout.Width(22), GUILayout.Height(18)))
-                    {
-                        RegenerateLod(li);
-                        return; // UI invalidated
-                    }
-                    GUI.backgroundColor = Color.white;
+                    // After this GUI event: the job changes the meshes the rows show.
+                    int level = li;
+                    AfterThisEvent(() => RegenerateLod(level));
                 }
 
                 // Remove LOD button
@@ -1121,105 +1117,65 @@ namespace SashaRX.UnityMeshLab
             UvtLog.Info($"Removed LOD{lodIndex}");
         }
 
-        // Regenerate a single LOD's meshes from the matching LOD0 source via
-        // mesh simplifier. Preserves existing LOD renderer GameObjects — we
-        // just swap mf.sharedMesh — so prefab-instance structure stays
-        // intact. Matches sources by stripped group key (UvToolContext.
-        // ExtractGroupKey), so LOD0 'Wall' pairs with LODN 'Wall_LOD2', etc.
+        // Make one level's meshes again from the LOD0 meshes of the same name key (LOD0 'Wall'
+        // pairs with LODN 'Wall_LOD2'), by the LOD core, as a job: the renderer objects stay, so a
+        // prefab instance keeps its structure; only their meshes change, in one Undo step.
+        // The regenerate job in flight: the hub keeps the context still while it runs, and when
+        // the window closes it asks the job to stop and waits for it through WhenIdle.
+        UiJob regenJob;
+        readonly List<System.Action> whenRegenIdle = new List<System.Action>();
+
+        bool IUvToolBusy.Busy => regenJob != null && regenJob.IsRunning;
+
+        void IUvToolBusy.WhenIdle(System.Action action)
+        {
+            if (action == null) return;
+            if (regenJob != null && regenJob.IsRunning) whenRegenIdle.Add(action);
+            else action();
+        }
+
+        void RegenJobEnded(UiJob ended)
+        {
+            if (!ReferenceEquals(regenJob, ended)) return;
+            regenJob = null;
+            var waiting = whenRegenIdle.ToArray();
+            whenRegenIdle.Clear();
+            foreach (var action in waiting)
+            {
+                try { action(); }
+                catch (System.Exception ex) { UvtLog.Warn("[LOD] After regenerate: " + ex.Message); }
+            }
+        }
+
+        // EditorApplication.delayCall is a static delegate field: set from a static method.
+        static void AfterThisEvent(EditorApplication.CallbackFunction call) => EditorApplication.delayCall += call;
+
         void RegenerateLod(int lodIndex)
         {
-            if (ctx.LodGroup == null) return;
-            if (lodIndex <= 0)
-            {
-                UvtLog.Warn("[LOD] Can't regenerate LOD0 — it is the source.");
-                return;
-            }
-            var lods = ctx.LodGroup.GetLODs();
-            if (lodIndex >= lods.Length)
-            {
-                UvtLog.Warn($"[LOD] Invalid LOD index {lodIndex}.");
-                return;
-            }
-
-            var lod0 = lods[0].renderers ?? new Renderer[0];
-            var lodN = lods[lodIndex].renderers ?? new Renderer[0];
-            if (lod0.Length == 0 || lodN.Length == 0)
-            {
-                UvtLog.Warn($"[LOD] Regenerate LOD{lodIndex}: empty source or target.");
-                return;
-            }
-
-            // Index LOD0 source meshes by stripped base name.
-            var sourceByKey = new System.Collections.Generic.Dictionary<string, Mesh>();
-            foreach (var r in lod0)
-            {
-                if (r == null) continue;
-                var mf = r.GetComponent<MeshFilter>();
-                if (mf == null || mf.sharedMesh == null) continue;
-                var key = UvToolContext.ExtractGroupKey(r.name);
-                if (!string.IsNullOrEmpty(key))
-                    sourceByKey[key] = mf.sharedMesh;
-            }
-
-            if (sourceByKey.Count == 0)
-            {
-                UvtLog.Warn($"[LOD] Regenerate LOD{lodIndex}: no LOD0 source meshes found.");
-                return;
-            }
-
-            // Ratio: 0.5^lodIndex against LOD0. Reasonable default for most
-            // pipelines; user can tweak via LodGen tab for finer control.
+            if (ctx.LodGroup == null || (regenJob != null && regenJob.IsRunning)) return;
+            // The level's ceiling: half the triangles of the level before, as before the core.
             float ratio = Mathf.Clamp(Mathf.Pow(0.5f, lodIndex), 0.05f, 0.95f);
-            var settings = new MeshSimplifier.SimplifySettings
+            var core = LodPipelineOps.CoreOptions.Default;
+            core.pixelError = buildPixelError;
+            var group = ctx.LodGroup;
+            var job = LodPipelineOps.RegenerateLevelJob(group, lodIndex, ratio, core, (outcome, replaced, failed) =>
             {
-                targetRatio  = ratio,
-                targetError  = 0.1f,
-                uv2Weight    = 0.5f,
-                normalWeight = 0.5f,
-                lockBorder   = true,
-                uvChannel    = 1,
-            };
-
-            int regenerated = 0;
-            try
-            {
-                foreach (var r in lodN)
+                if (outcome == UiJobOutcome.Done && replaced > 0 && group != null)
                 {
-                    if (r == null) continue;
-                    var mf = r.GetComponent<MeshFilter>();
-                    if (mf == null) continue;
-                    var key = UvToolContext.ExtractGroupKey(r.name);
-                    if (string.IsNullOrEmpty(key)) continue;
-                    if (!sourceByKey.TryGetValue(key, out var sourceMesh)) continue;
-
-                    var res = MeshSimplifier.Simplify(sourceMesh, settings);
-                    if (!res.ok)
-                    {
-                        UvtLog.Warn($"[LOD] Simplify failed for '{sourceMesh.name}': {res.error}");
-                        continue;
-                    }
-                    res.simplifiedMesh.name = sourceMesh.name + "_LOD" + lodIndex;
-
-                    Undo.RecordObject(mf, "Regenerate LOD");
-                    mf.sharedMesh = res.simplifiedMesh;
-                    regenerated++;
+                    UvtLog.Info($"[LOD] Regenerated LOD{lodIndex}: {replaced} mesh(es), ceiling {ratio:P0}.");
+                    // Only the group the tab still shows is refreshed: another one may be in the context now.
+                    if (ctx != null && ctx.LodGroup == group) ctx.Refresh(group);
                 }
-            }
-            finally
-            {
-                EditorUtility.ClearProgressBar();
-            }
-
-            if (regenerated > 0)
-            {
-                UvtLog.Info($"[LOD] Regenerated LOD{lodIndex}: {regenerated} mesh(es), ratio={ratio:P0}");
-                ctx.LodGroup.RecalculateBounds();
-                ctx.Refresh(ctx.LodGroup);
+                else if (outcome == UiJobOutcome.Failed) UvtLog.Error($"[LOD] Regenerate LOD{lodIndex}: {failed?.Message}");
                 requestRepaint?.Invoke();
-            }
-            else
+            }, out string error);
+            if (job == null) { UvtLog.Warn($"[LOD] {error}"); return; }
+            job.Then((outcome, failed) => RegenJobEnded(job));
+            regenJob = job;
+            if (!job.Start())
             {
-                UvtLog.Warn($"[LOD] Regenerate LOD{lodIndex}: nothing matched (check that LODN renderer names share a base with LOD0).");
+                regenJob = null;
+                UvtLog.Warn($"[LOD] Regenerate LOD{lodIndex}: {UiJob.BusyReason}");
             }
         }
 

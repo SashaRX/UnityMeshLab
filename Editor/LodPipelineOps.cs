@@ -92,26 +92,341 @@ namespace SashaRX.UnityMeshLab
             public List<GameObject> generatedObjects = new List<GameObject>();
         }
 
+        /// <summary>
+        /// Generates in one call, holding the editor: a test, or a caller that runs no job. A tab
+        /// runs the same <see cref="Run"/> as a <see cref="UiJob"/> (<see cref="Job"/>).
+        /// </summary>
         internal static Result Generate(UvToolContext ctx, int startLod, Options opts, System.Func<bool> cancelled = null, bool replaceGenerated = false)
         {
-            var result = new Result();
-            if (ctx?.LodGroup == null) { result.error = "No LODGroup"; return result; }
-            if (opts.ratios == null || opts.count <= 0) { result.error = "No ratios"; return result; }
-            if (opts.count > opts.ratios.Length) { result.error = "Missing LOD ratios"; return result; }
-            if (!opts.core.IsValid) { result.error = "Invalid LOD core settings"; return result; }
-            if (!LodReducer.NativeReady(out string nativeReason)) { result.error = nativeReason; return result; }
-            opts.firstGeneratedLod = startLod;
-
-            var lgGo = ctx.LodGroup.gameObject;
-            var sourceMeshes = new List<(MeshEntry entry, Mesh mesh)>();
-            foreach (var e in ctx.MeshEntries)
+            var run = Run.Plan(ctx, startLod, opts, replaceGenerated, out string error);
+            if (run == null) return new Result { error = error };
+            UvProgress.Begin($"Generate LODs ({opts.count} levels)", cancelable: true);
+            try
             {
-                if (!e.include || e.lodIndex != ctx.SourceLodIndex) continue;
-                Mesh src = e.repackedMesh ?? e.originalMesh;
-                if (src != null) sourceMeshes.Add((e, src));
+                using (var read = run.Read())
+                    while (read.MoveNext()) CheckGenerationCancellation(cancelled);
+                ReduceWaiting(run, cancelled);
             }
-            if (sourceMeshes.Count == 0) { result.error = "No source meshes found"; return result; }
+            catch (System.OperationCanceledException)
+            {
+                UvProgress.Cancel();
+                return new Result { error = CancellationMessage, cancelled = true };
+            }
+            catch (System.Exception failed)
+            {
+                UvProgress.Fail(failed.Message);
+                return new Result { error = failed.Message };
+            }
+            return run.Commit(cancelled, ownProgress: true);
+        }
 
+        /// <summary>
+        /// Generation as a job: the sources read a mesh a step, the levels made on a worker (Cancel
+        /// stops them at the next run), the objects and the LODGroup written in one Undo step at
+        /// the end. Null with <paramref name="error"/> when there is nothing to generate.
+        /// <paramref name="done"/> gets the result, or null when the job was cancelled or failed
+        /// before it.
+        /// </summary>
+        internal static UiJob Job(UvToolContext ctx, int startLod, Options opts, bool replaceGenerated,
+            System.Action<UiJobOutcome, Result, System.Exception> done, out string error)
+        {
+            var run = Run.Plan(ctx, startLod, opts, replaceGenerated, out error);
+            if (run == null) return null;
+            Result result = null;
+            return new UiJob($"Generate LODs ({opts.count} levels)")
+                .InSlices("Reading meshes", run.Read)
+                .OnWorker("Reducing", worker => run.Reduce(worker.Token, (fraction, words) => worker.Report(fraction, words)))
+                .AtOnce("Writing levels", () =>
+                {
+                    result = run.Commit(null, ownProgress: false);
+                    if (!result.ok && !result.cancelled) throw new System.InvalidOperationException(result.error);
+                })
+                .Then((outcome, failed) => done?.Invoke(outcome, result, failed));
+        }
+
+        /// <summary>
+        /// One level made again in place, as a job: each renderer of <paramref name="lodIndex"/>
+        /// takes a new mesh from the source mesh of the same name key in LOD0, made by the LOD core
+        /// with <paramref name="ratio"/> as its ceiling and its error set at the height the level
+        /// starts to show. The objects stay; only their meshes change, in one Undo step at the end.
+        /// Null with <paramref name="error"/> when nothing matches.
+        /// </summary>
+        internal static UiJob RegenerateLevelJob(LODGroup group, int lodIndex, float ratio, CoreOptions core,
+            System.Action<UiJobOutcome, int, System.Exception> done, out string error)
+        {
+            error = null;
+            if (group == null) { error = "No LODGroup"; return null; }
+            var lods = group.GetLODs();
+            if (lodIndex <= 0 || lodIndex >= lods.Length) { error = $"LOD{lodIndex} cannot be made again: LOD0 is the source."; return null; }
+            if (!core.IsValid) { error = "Invalid LOD core settings"; return null; }
+            if (!LodReducer.NativeReady(out string nativeReason)) { error = nativeReason; return null; }
+            var sourceByKey = new Dictionary<string, Mesh>();
+            foreach (var r in lods[0].renderers ?? System.Array.Empty<Renderer>())
+            {
+                var mf = r != null ? r.GetComponent<MeshFilter>() : null;
+                if (mf == null || mf.sharedMesh == null) continue;
+                string key = MeshNaming.GroupKey(r.name);
+                if (!string.IsNullOrEmpty(key)) sourceByKey[key] = mf.sharedMesh;
+            }
+            var targets = new List<(MeshFilter filter, CoreChain chain)>();
+            var chains = new List<CoreChain>();
+            foreach (var r in lods[lodIndex].renderers ?? System.Array.Empty<Renderer>())
+            {
+                var mf = r != null ? r.GetComponent<MeshFilter>() : null;
+                string key = r != null ? MeshNaming.GroupKey(r.name) : null;
+                if (mf == null || string.IsNullOrEmpty(key) || !sourceByKey.TryGetValue(key, out var source)) continue;
+                float size = CoreObjectSize(group, r);
+                var chain = chains.Find(c => c.mesh == source && Mathf.Approximately(c.size, size));
+                if (chain == null)
+                {
+                    chain = new CoreChain { mesh = source, size = size };
+                    chains.Add(chain);
+                }
+                targets.Add((mf, chain));
+            }
+            if (targets.Count == 0) { error = $"LOD{lodIndex}: no renderer shares a name with a LOD0 mesh (Wall_LOD2 takes Wall_LOD0's)."; return null; }
+            float entryHeight = lods[lodIndex - 1].screenRelativeTransitionHeight;
+            int replaced = 0;
+            return new UiJob($"Regenerate LOD{lodIndex}")
+                .InSlices("Reading meshes", () => ReadChains(chains))
+                .OnWorker("Reducing", worker =>
+                {
+                    for (int i = 0; i < chains.Count; i++)
+                    {
+                        worker.ThrowIfCancelled();
+                        worker.Report((float)i / chains.Count);
+                        var settings = core.Chain(new[] { ratio }, new[] { entryHeight }, lodIndex, chains[i].size);
+                        chains[i].levels = LodChain.Run(chains[i].source.Surface, settings, worker.Token);
+                    }
+                })
+                .AtOnce("Writing meshes", () =>
+                {
+                    // The level may have changed while it was made (a renderer moved to another level,
+                    // levels removed): its meshes are written only where the job found them.
+                    RefuseChangedLevel(group, lodIndex, entryHeight, targets);
+                    Undo.IncrementCurrentGroup();
+                    int undoGroup = Undo.GetCurrentGroup();
+                    Undo.SetCurrentGroupName($"Regenerate LOD{lodIndex}");
+                    try
+                    {
+                        foreach (var (filter, chain) in targets)
+                        {
+                            if (filter == null || chain.mesh == null) continue;
+                            var mesh = chain.source.Build(chain.levels[0].mesh, MeshNaming.StripPipelineSuffixes(chain.mesh.name) + "_LOD" + lodIndex);
+                            // Undo owns the mesh before the filter shows it: undone, it goes with the change.
+                            Undo.RegisterCreatedObjectUndo(mesh, "Regenerate LOD Mesh");
+                            Undo.RecordObject(filter, "Regenerate LOD");
+                            filter.sharedMesh = mesh;
+                            UvtLog.Info($"[LOD] {mesh.name}: {chain.levels[0].sourceTriangles:N0} → {chain.levels[0].triangles:N0} tris. {LodReport.Note(chain.levels[0])}");
+                            replaced++;
+                        }
+                        if (group != null)
+                        {
+                            // The bounds go back with the meshes on Undo.
+                            Undo.RecordObject(group, "Regenerate LOD");
+                            group.RecalculateBounds();
+                        }
+                        Undo.CollapseUndoOperations(undoGroup);
+                    }
+                    catch
+                    {
+                        // Half a level is no level: the meshes made so far go with the undone step.
+                        Undo.RevertAllDownToGroup(undoGroup);
+                        replaced = 0;
+                        throw;
+                    }
+                })
+                .Then((outcome, failed) => done?.Invoke(outcome, replaced, failed));
+        }
+
+        static void RefuseChangedLevel(LODGroup group, int lodIndex, float entryHeight, List<(MeshFilter filter, CoreChain chain)> targets)
+        {
+            const string changed = "The LODGroup changed while the level was made: regenerate again.";
+            if (group == null) throw new System.InvalidOperationException(changed);
+            var lods = group.GetLODs();
+            if (lodIndex >= lods.Length || !Mathf.Approximately(lods[lodIndex - 1].screenRelativeTransitionHeight, entryHeight))
+                throw new System.InvalidOperationException(changed);
+            var level = lods[lodIndex].renderers ?? System.Array.Empty<Renderer>();
+            foreach (var (filter, _) in targets)
+            {
+                if (filter == null) continue;
+                var renderer = filter.GetComponent<Renderer>();
+                if (renderer == null || System.Array.IndexOf(level, renderer) < 0) throw new System.InvalidOperationException(changed);
+            }
+        }
+
+        static IEnumerator<float> ReadChains(List<CoreChain> chains)
+        {
+            for (int i = 0; i < chains.Count; i++)
+            {
+                if (chains[i].mesh == null) throw new System.InvalidOperationException("A source mesh was destroyed before it was read.");
+                chains[i].source = new LodMeshSource(chains[i].mesh);
+                yield return (i + 1f) / chains.Count;
+            }
+        }
+
+        // The worker part of a one-call generation: the main thread waits, reporting and turning a
+        // cancel request into the run's token, so Cancel stops it at its next run.
+        static void ReduceWaiting(Run run, System.Func<bool> cancelled)
+        {
+            using (var cancel = new System.Threading.CancellationTokenSource())
+            {
+                float fraction = -1;
+                string words = null;
+                var work = System.Threading.Tasks.Task.Run(() => run.Reduce(cancel.Token, (f, w) => { fraction = f; words = w; }));
+                try
+                {
+                    while (!work.Wait(50))
+                    {
+                        UvProgress.Report(fraction, words);
+                        if (UvProgress.CancelRequested || cancelled?.Invoke() == true) cancel.Cancel();
+                    }
+                }
+                catch (System.AggregateException failed)
+                {
+                    // Waited for to the end: the worker is over before the token is disposed.
+                    if (failed.InnerException is System.OperationCanceledException) CheckGenerationCancellation(() => true);
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failed.InnerException ?? failed).Throw();
+                }
+            }
+        }
+
+        /// <summary>One source's levels from the LOD core, with the source read once to build them.</summary>
+        internal sealed class CoreChain
+        {
+            public Mesh mesh;
+            public float size;
+            public LodMeshSource source;
+            public LodLevel[] levels;
+        }
+
+        /// <summary>
+        /// One generation in three stages. <see cref="Plan"/> (main thread) checks the settings and
+        /// works out, from the LODGroup as it is and the objects a previous run made, the heights
+        /// the group will end with; it changes nothing. <see cref="Read"/> (main thread, a mesh a
+        /// step) reads each source once. <see cref="Reduce"/> (any thread, no Unity object) makes
+        /// the levels. <see cref="Commit"/> (main thread, one call) makes the meshes and objects
+        /// and rebuilds the LODGroup in one Undo step, and refuses a group that changed meanwhile.
+        /// Nothing is made before Commit, so a run stopped earlier leaves nothing behind.
+        /// </summary>
+        internal sealed class Run
+        {
+            readonly UvToolContext ctx;
+            readonly int startLod;
+            readonly Options opts;
+            readonly bool replaceGenerated;
+            readonly List<(MeshEntry entry, Mesh mesh)> sourceMeshes;
+            readonly float[] plannedHeights;
+            readonly CoreChain[] chains;
+            readonly List<CoreChain> unique = new List<CoreChain>();
+
+            Run(UvToolContext ctx, int startLod, Options opts, bool replaceGenerated,
+                List<(MeshEntry entry, Mesh mesh)> sourceMeshes, float[] plannedHeights)
+            {
+                this.ctx = ctx;
+                this.startLod = startLod;
+                this.opts = opts;
+                this.replaceGenerated = replaceGenerated;
+                this.sourceMeshes = sourceMeshes;
+                this.plannedHeights = plannedHeights;
+                chains = new CoreChain[sourceMeshes.Count];
+                for (int i = 0; i < sourceMeshes.Count; i++)
+                {
+                    var (entry, mesh) = sourceMeshes[i];
+                    float size = CoreObjectSize(ctx.LodGroup, entry.renderer);
+                    var chain = unique.Find(c => c.mesh == mesh && Mathf.Approximately(c.size, size));
+                    if (chain == null)
+                    {
+                        chain = new CoreChain { mesh = mesh, size = size };
+                        unique.Add(chain);
+                    }
+                    chains[i] = chain;
+                }
+            }
+
+            internal static Run Plan(UvToolContext ctx, int startLod, Options opts, bool replaceGenerated, out string error)
+            {
+                error = null;
+                if (ctx?.LodGroup == null) { error = "No LODGroup"; return null; }
+                if (opts.ratios == null || opts.count <= 0) { error = "No ratios"; return null; }
+                if (opts.count > opts.ratios.Length) { error = "Missing LOD ratios"; return null; }
+                if (!opts.core.IsValid) { error = "Invalid LOD core settings"; return null; }
+                if (!LodReducer.NativeReady(out string nativeReason)) { error = nativeReason; return null; }
+                opts.firstGeneratedLod = startLod;
+                // The run keeps its own ratios: the tab's array can change while the job runs,
+                // and the levels it writes are worded by the ratios they were made with.
+                opts.ratios = (float[])opts.ratios.Clone();
+                var sources = new List<(MeshEntry entry, Mesh mesh)>();
+                foreach (var e in ctx.MeshEntries)
+                {
+                    if (!e.include || e.lodIndex != ctx.SourceLodIndex) continue;
+                    Mesh src = e.repackedMesh ?? e.originalMesh;
+                    if (src == null) continue;
+                    // A source with no faces has no levels to make: refused, not written as empty levels.
+                    if (TriangleIndexCount(src) == 0) { error = $"Source mesh '{src.name}' has no faces"; return null; }
+                    sources.Add((e, src));
+                }
+                if (sources.Count == 0) { error = "No source meshes found"; return null; }
+                var lods = LodsBeforeGeneration(ctx.LodGroup.GetLODs(), replaceGenerated ? ctx.GeneratedLodObjects : null, out float cull);
+                LodGroupUtility.NormalizeSingleLodTransitionForGeneration(lods, startLod);
+                try { RefuseForeignRenderers(lods, startLod, opts.count); }
+                catch (System.InvalidOperationException refused) { error = refused.Message; return null; }
+                return new Run(ctx, startLod, opts, replaceGenerated, sources, PlannedTransitions(lods, cull, startLod, opts.count));
+            }
+
+            /// <summary>Main thread: each source read once, a mesh a step; yields the share read.</summary>
+            internal IEnumerator<float> Read()
+            {
+                for (int i = 0; i < unique.Count; i++)
+                {
+                    var chain = unique[i];
+                    if (chain.mesh == null) throw new System.InvalidOperationException("A source mesh was destroyed before it was read.");
+                    UvProgress.Report((float)i / unique.Count, $"Reading {chain.mesh.name}");
+                    chain.source = new LodMeshSource(chain.mesh);
+                    yield return (i + 1f) / unique.Count;
+                }
+            }
+
+            /// <summary>Any thread: the levels of every source read. Throws when <paramref name="token"/> is cancelled.</summary>
+            internal void Reduce(System.Threading.CancellationToken token, System.Action<float, string> report)
+            {
+                var ratios = new float[opts.count];
+                var heights = new float[opts.count];
+                for (int i = 0; i < opts.count; i++)
+                {
+                    ratios[i] = opts.ratios[i];
+                    heights[i] = EntryHeight(plannedHeights, startLod + i);
+                }
+                for (int i = 0; i < unique.Count; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var chain = unique[i];
+                    if (chain.source == null) throw new System.InvalidOperationException("Reduce before Read.");
+                    report?.Invoke((float)i / unique.Count, $"LOD core: {chain.source.Surface.TriangleCount:N0} tris, source {i + 1} of {unique.Count}");
+                    var settings = opts.core.Chain(ratios, heights, startLod, chain.size);
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    chain.levels = LodChain.Run(chain.source.Surface, settings, token);
+                    UvtLog.Info($"[LodPipelineOps] LOD core: source {i + 1} ({chain.source.Surface.TriangleCount:N0} tris) → " +
+                        string.Join(" / ", System.Array.ConvertAll(chain.levels, l => l.triangles.ToString("N0"))) + $" in {clock.ElapsedMilliseconds} ms");
+                }
+                report?.Invoke(1, null);
+            }
+
+            /// <summary>
+            /// Main thread, one call: the levels' meshes and objects, the LODGroup rebuilt, in one
+            /// Undo step. Anything that fails or is cancelled on the way is undone and every mesh it
+            /// made destroyed. With <paramref name="ownProgress"/> the run ends the progress it began.
+            /// </summary>
+            internal Result Commit(System.Func<bool> cancelled, bool ownProgress)
+            {
+            var result = new Result();
+            foreach (var chain in unique)
+                if (chain.levels == null) { result.error = "The levels were not made."; return result; }
+            foreach (var (_, mesh) in sourceMeshes)
+                if (mesh == null)
+                { result.error = "A source mesh was destroyed while its levels were made: generate again."; return result; }
+            if (ctx.LodGroup == null) { result.error = "The LODGroup was removed while its levels were made."; return result; }
+            var lgGo = ctx.LodGroup.gameObject;
             var previousObjects = new List<GameObject>(ctx.GeneratedLodObjects);
             var previousOwnership = new Dictionary<GameObject,Mesh>(ctx.GeneratedLodMeshes);
             var previousEntries = new List<MeshEntry>(ctx.MeshEntries);
@@ -120,7 +435,6 @@ namespace SashaRX.UnityMeshLab
             Undo.SetCurrentGroupName("Generate LODs");
             bool committed = false;
             var pendingMeshes = new List<Mesh>();
-            UvProgress.Begin($"Generate LODs ({opts.count} levels)", cancelable: true);
             try
             {
                 CheckGenerationCancellation(cancelled);
@@ -141,10 +455,11 @@ namespace SashaRX.UnityMeshLab
                 float cullHeight = existingLods > 0 ? newLods[existingLods - 1].screenRelativeTransitionHeight : 0;
                 LodGroupUtility.NormalizeSingleLodTransitionForGeneration(newLods, startLod);
                 RefuseForeignRenderers(newLods, startLod, opts.count);
-                // The heights the group ends with, known before any level is made: a level's
-                // size on screen where it starts to show is the height of the level before it.
-                var plannedHeights = PlannedTransitions(newLods, cullHeight, startLod, opts.count);
-                var coreChains = CoreChains(ctx, sourceMeshes, opts, startLod, plannedHeights, cancelled);
+                // The heights the levels' errors were worked out with (Plan): the group must still end with them,
+                // or a level would show at another size than its error was set for.
+                var heightsNow = PlannedTransitions(newLods, cullHeight, startLod, opts.count);
+                if (!SameHeights(heightsNow, plannedHeights))
+                    throw new System.InvalidOperationException("The LODGroup changed while its levels were made: generate again.");
                 for (int lodIdx = 0; lodIdx < opts.count; lodIdx++)
                 {
                     CheckGenerationCancellation(cancelled);
@@ -159,7 +474,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         var (entry, srcMesh) = sourceMeshes[sourceIdx];
                         CheckGenerationCancellation(cancelled);
-                        var chain = coreChains[sourceIdx];
+                        var chain = chains[sourceIdx];
                         var coreLevel = chain.levels[lodIdx];
                         string baseName = MeshNaming.StripPipelineSuffixes(entry.fbxMesh != null ? entry.fbxMesh.name : srcMesh.name);
                         string meshName = baseName + "_LOD" + lodLevel;
@@ -288,9 +603,12 @@ namespace SashaRX.UnityMeshLab
                     ctx.LodGroup = lgGo.GetComponent<LODGroup>();
                     ctx.ClearAllCaches();
                 }
-                if (UvProgress.CancelRequested) UvProgress.Cancel();
-                else if (!committed) UvProgress.Fail(result.error);
-                else UvProgress.End();
+                if (ownProgress)
+                {
+                    if (UvProgress.CancelRequested) UvProgress.Cancel();
+                    else if (!committed) UvProgress.Fail(result.error);
+                    else UvProgress.End();
+                }
             }
 
             foreach (var (entry, srcMesh) in sourceMeshes)
@@ -317,71 +635,65 @@ namespace SashaRX.UnityMeshLab
             Undo.CollapseUndoOperations(generationUndoGroup);
             result.ok = true;
             return result;
-        }
-
-        /// <summary>One source's levels from the LOD core, with the source read once to build them.</summary>
-        internal sealed class CoreChain
-        {
-            public LodMeshSource source;
-            public LodLevel[] levels;
-        }
-
-        static CoreChain[] CoreChains(UvToolContext ctx, List<(MeshEntry entry, Mesh mesh)> sources, Options opts, int startLod,
-            float[] plannedHeights, System.Func<bool> cancelled)
-        {
-            var ratios = new float[opts.count];
-            var heights = new float[opts.count];
-            for (int i = 0; i < opts.count; i++)
-            {
-                ratios[i] = opts.ratios[i];
-                heights[i] = EntryHeight(plannedHeights, startLod + i);
             }
-            var chains = new CoreChain[sources.Count];
-            var byMesh = new Dictionary<(Mesh, float), CoreChain>();
-            for (int i = 0; i < sources.Count; i++)
+
+            static long TriangleIndexCount(Mesh mesh)
             {
-                CheckGenerationCancellation(cancelled);
-                var (entry, mesh) = sources[i];
-                float size = CoreObjectSize(ctx.LodGroup, entry.renderer);
-                if (byMesh.TryGetValue((mesh, size), out chains[i])) continue;
-                UvProgress.Report(0, $"LOD core: {mesh.name}");
-                var source = new LodMeshSource(mesh);
-                var settings = opts.core.Chain(ratios, heights, startLod, size);
-                var clock = System.Diagnostics.Stopwatch.StartNew();
-                var levels = RunCancellable(source.Surface, settings, mesh.name, cancelled);
-                UvtLog.Info($"[LodPipelineOps] LOD core: {mesh.name} ({source.Surface.TriangleCount:N0} tris) → " +
-                    string.Join(" / ", System.Array.ConvertAll(levels, l => l.triangles.ToString("N0"))) + $" in {clock.ElapsedMilliseconds} ms");
-                chains[i] = byMesh[(mesh, size)] = new CoreChain { source = source, levels = levels };
+                long count = 0;
+                for (int s = 0; s < mesh.subMeshCount; s++)
+                {
+                    // Quads are faces too: the source read splits them into triangles.
+                    var topology = mesh.GetTopology(s);
+                    if (topology == MeshTopology.Triangles || topology == MeshTopology.Quads) count += mesh.GetIndexCount(s);
+                }
+                return count;
             }
-            return chains;
+
+            static bool SameHeights(float[] a, float[] b)
+            {
+                if (a.Length != b.Length) return false;
+                for (int i = 0; i < a.Length; i++)
+                    if (!Mathf.Approximately(a[i], b[i])) return false;
+                return true;
+            }
         }
 
         /// <summary>
-        /// A chain on a worker (it touches no Unity object), the main thread meanwhile reporting
-        /// progress and turning a cancel request into the chain's token, so Cancel stops it at
-        /// its next run instead of after every level.
+        /// The levels a run appends to, without touching the group: <paramref name="lods"/> with
+        /// the renderers of <paramref name="generated"/> (null: none) taken out as
+        /// <see cref="LodGroupUtility.ClearGeneratedLods"/> takes them, then emptied slots dropped as
+        /// <see cref="UvToolContext.CompactLodArray"/> drops them. <paramref name="cull"/>: the last
+        /// height left, where the model is culled.
         /// </summary>
-        static LodLevel[] RunCancellable(LodSurface surface, LodChainSettings settings, string name, System.Func<bool> cancelled)
+        internal static List<LOD> LodsBeforeGeneration(LOD[] lods, IEnumerable<GameObject> generated, out float cull)
         {
-            using (var cancel = new System.Threading.CancellationTokenSource())
+            var generatedSet = new HashSet<GameObject>();
+            if (generated != null)
+                foreach (var go in generated)
+                    if (go != null) generatedSet.Add(go);
+            var heights = new float[lods.Length];
+            var kept = new bool[lods.Length];
+            var remaining = new List<Renderer>[lods.Length];
+            for (int i = 0; i < lods.Length; i++)
             {
-                var chain = System.Threading.Tasks.Task.Run(() => LodChain.Run(surface, settings, cancel.Token));
-                try
-                {
-                    while (!chain.Wait(50))
-                    {
-                        UvProgress.Report(-1, $"LOD core: {name}");
-                        if (UvProgress.CancelRequested || cancelled?.Invoke() == true) cancel.Cancel();
-                    }
-                }
-                catch (System.AggregateException failed)
-                {
-                    // Waited for to the end: the worker is over before the token is disposed.
-                    if (failed.InnerException is System.OperationCanceledException) CheckGenerationCancellation(() => true);
-                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failed.InnerException ?? failed).Throw();
-                }
-                return chain.Result;
+                heights[i] = lods[i].screenRelativeTransitionHeight;
+                remaining[i] = new List<Renderer>();
+                if (lods[i].renderers != null)
+                    foreach (var renderer in lods[i].renderers)
+                        if (renderer != null && !generatedSet.Contains(renderer.gameObject)) remaining[i].Add(renderer);
+                kept[i] = remaining[i].Count > 0;
             }
+            // Clearing changes the heights only when it had something to take out.
+            var keptHeights = generatedSet.Count > 0 ? LodGroupUtility.TransitionsAfterRemoval(heights, kept) : null;
+            var result = new List<LOD>();
+            for (int i = 0; i < lods.Length; i++)
+            {
+                if (!kept[i]) continue;
+                float height = keptHeights != null ? keptHeights[result.Count] : heights[i];
+                result.Add(new LOD(height, remaining[i].ToArray()));
+            }
+            cull = result.Count > 0 ? result[result.Count - 1].screenRelativeTransitionHeight : 0;
+            return result;
         }
 
         /// <summary>
