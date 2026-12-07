@@ -238,6 +238,9 @@ namespace SashaRX.UnityMeshLab
 
         // Generation settings (for UI restore and re-generation)
         public float targetRatio;
+        // Simplified mode since the shape-edge simplifier: the largest error as a fraction
+        // of the bounds diagonal (targetRatio 0). Older entries hold meshoptimizer's
+        // relative error; both are records only, the geometry above is what is used.
         public float targetError;
         public int maxHulls;
         public int resolution;

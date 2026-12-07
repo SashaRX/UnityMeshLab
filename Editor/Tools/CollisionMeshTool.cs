@@ -27,8 +27,9 @@ namespace SashaRX.UnityMeshLab
         CollisionMode mode = CollisionMode.Simplified;
 
         // ── Simplified settings ──
-        float simplifyTargetRatio = 0.05f;
-        float simplifyTargetError = 0.5f;
+        // Fraction of the bounds diagonal, and the turn in degrees that makes a shape edge.
+        float simplifyMaxError = CollisionSimplifier.DefaultMaxError;
+        float simplifyFeatureAngle = CollisionSimplifier.DefaultFeatureAngle;
 
         // ── Convex decomposition settings ──
         int   convexMaxHulls        = 8;
@@ -254,12 +255,12 @@ namespace SashaRX.UnityMeshLab
         void DrawSimplifiedSettings()
         {
             EditorGUILayout.HelpBox("For static objects, terrain, walls. Creates a single non-convex MeshCollider.", MessageType.None);
-            simplifyTargetRatio = EditorGUILayout.Slider(
-                new GUIContent("Target Ratio", "Fraction of triangles to keep (0.05 = 5%). Lower = fewer triangles, rougher shape."),
-                simplifyTargetRatio, 0.01f, 0.5f);
-            simplifyTargetError = EditorGUILayout.Slider(
-                new GUIContent("Target Error", "Maximum allowed geometric error. Higher = more aggressive simplification, less accurate shape."),
-                simplifyTargetError, 0.01f, 1.0f);
+            simplifyMaxError = EditorGUILayout.Slider(
+                new GUIContent("Max Error (%)", "How far the collider may stand from the model, as a percentage of the model's bounds diagonal (0.5% is about 1 cm on a 2 m block). Faces are removed only while they stay within it."),
+                simplifyMaxError * 100f, 0.05f, 5f) / 100f;
+            simplifyFeatureAngle = EditorGUILayout.Slider(
+                new GUIContent("Shape Edge Angle", "Degrees. Where neighbouring faces turn by more, the edge is a shape edge (outline, kink, cut-out contour) and stays in the collider; open edges always stay."),
+                simplifyFeatureAngle, 5f, 90f);
         }
 
         void DrawConvexSettings()
@@ -398,8 +399,8 @@ namespace SashaRX.UnityMeshLab
 
         void GenerateSimplified(MeshEntry entry, Mesh sourceMesh)
         {
-            var result = CollisionMeshBuilder.BuildSimplified(
-                sourceMesh, simplifyTargetRatio, simplifyTargetError);
+            var result = CollisionMeshBuilder.BuildSimplified(sourceMesh, new CollisionSimplifier.Settings {
+                maxError = simplifyMaxError, featureAngle = simplifyFeatureAngle });
 
             if (!result.ok)
             {
@@ -684,7 +685,7 @@ namespace SashaRX.UnityMeshLab
                 sourceFingerprint = srcEntry?.fbxMesh != null ? MeshFingerprint.Compute(srcEntry.fbxMesh) : null,
                 allPositions = positions.ToArray(), positionOffsets = positionOffsets.ToArray(),
                 allTriangles = triangles.ToArray(), triangleOffsets = triangleOffsets.ToArray(),
-                targetRatio = simplifyTargetRatio, targetError = simplifyTargetError,
+                targetRatio = 0, targetError = simplifyMaxError,
                 maxHulls = convexMaxHulls, resolution = convexResolution, maxVertsPerHull = convexMaxVertsPerHull,
                 shapes = result.shapeReports?.ToArray(), sourceHierarchyPath = sourcePath,
                 sourceDocumentHierarchyPath = documentPath, sourceMeshName = result.meshName,
