@@ -85,10 +85,7 @@ namespace SashaRX.UnityMeshLab
                 UiColumns.Draw(ColumnsKey, ref scroll, () => DrawDraftSettings(running), DrawDraftPane, width);
                 return;
             }
-            // Areas is not on the layer yet: one scrolling pane, as it was.
-            scroll = EditorGUILayout.BeginScrollView(scroll);
-            DrawAreas(running);
-            EditorGUILayout.EndScrollView();
+            UiColumns.Draw(ColumnsKey, ref scroll, DrawAreasSettings, () => DrawAreaPane(running), width);
         }
 
         void SelectStep(Step step)

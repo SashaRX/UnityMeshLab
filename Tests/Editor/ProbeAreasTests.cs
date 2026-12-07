@@ -26,6 +26,19 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnAreaSaysWhatItHoldsInAFewWords()
+        {
+            var area = new ProbeArea();
+            Assert.AreEqual("empty", LightProbesTool.AreaHolds(area));
+
+            area.objects.Add(new ProbeAreaObject { path = "Street/Road" });
+            area.namePrefix = "SM_";
+            area.boxes.Add(new ProbeAreaBox());
+            area.boxes.Add(new ProbeAreaBox());
+            Assert.AreEqual("1 object, rule, 2 boxes", LightProbesTool.AreaHolds(area));
+        }
+
+        [Test]
         public void AreasAreKeptPerSceneAndReadBack()
         {
             var set = new ProbeAreaSet { scenePath = "Assets/Scenes/Level.unity" };
