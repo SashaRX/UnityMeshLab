@@ -127,22 +127,6 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.HelpBox(text, Box(state));
         }
 
-        /// <summary>
-        /// Work in flight: its bar over the width there is, with a few words of where it is, and Cancel beside it.
-        /// True when Cancel was pressed. A fraction not known yet (under 0) is an empty bar.
-        /// </summary>
-        internal static bool Progress(float fraction, string text, string cancelTooltip)
-        {
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                // In a button's margins: the bar stands in line with Cancel beside it and with the rows under it.
-                Rect bar = GUILayoutUtility.GetRect(GUIContent.none, GUI.skin.button, GUILayout.MinWidth(UiTheme.NumberWidth),
-                    GUILayout.Height(UiTheme.ActionHeight), GUILayout.ExpandWidth(true));
-                EditorGUI.ProgressBar(bar, Mathf.Clamp01(fraction), text ?? "");
-                return UiActions.Button("Cancel", cancelTooltip, UiRole.Neutral, null, GUILayout.Width(UiTheme.NumberWidth));
-            }
-        }
-
         internal static MessageType Box(UiState state) => state switch
         {
             UiState.Error => MessageType.Error,

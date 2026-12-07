@@ -247,6 +247,9 @@ namespace SashaRX.UnityMeshLab
         // The run is the tab's own work (a check of the baked probes is its job): both show on the tab while another is shown.
         protected override bool OwnWork => run != null;
         protected override float OwnWorkProgress => run != null ? run.Progress : -1f;
+        protected override string OwnWorkWords => run != null ? RunLine() : null;
+        protected override bool OwnWorkCancelling => run != null && run.SinceCancel > 0;
+        protected override void CancelOwnWork() => run?.Cancel();
 
         public void SaveWindowPreferences() => SavePreferences(state);
 

@@ -111,5 +111,18 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(Violations("Handles.color = VisibilityPalette.Of(r.state);"));
             Assert.IsEmpty(Violations("var previous = GUI.contentColor;"));
         }
+
+        // A full-window tab's branch of the hub's OnGUI left before the strips were drawn: its tabs had no progress
+        // and no Cancel.
+        [Test]
+        public void AFullWindowTabHasTheProgressStripsUnderIt()
+        {
+            string source = File.ReadAllText(Path.Combine(PackageRoot, "Editor/Framework/UvToolHub.cs"));
+            int content = source.IndexOf("fullWindow.OnDrawWindowContent();", System.StringComparison.Ordinal);
+            Assert.GreaterOrEqual(content, 0);
+            int leaves = source.IndexOf("return;", content, System.StringComparison.Ordinal);
+            int strips = source.IndexOf("DrawProgressStrips();", content, System.StringComparison.Ordinal);
+            Assert.IsTrue(strips > content && strips < leaves, "The strips are drawn before the full-window branch returns");
+        }
     }
 }
