@@ -412,6 +412,7 @@ namespace SashaRX.UnityMeshLab
             setupSelectionHasRenderers = false;
             setupStandaloneSelectionId = -1;
             cachedSetupDetectedLods.Clear();
+            fillData.Clear();
             TryRestoreShellMatchFromSidecar();
             UpdateSelectedSidecar();
             if (reloadSettings) TryLoadSettingsFromSidecar();
@@ -449,14 +450,17 @@ namespace SashaRX.UnityMeshLab
                 cv.GlFillValidationOverlay(cx, cy, sz, displayUvs, tri, fN, uN, entry.validationReport.perTriangle);
         }
 
+        // What Status and Validation paint, kept per entry until its data or UV changes.
+        readonly UvFillData.Cache fillData = new UvFillData.Cache();
+
         void DrawFillStatus(UvCanvasView cv, float cx, float cy, float sz, Mesh mesh, MeshEntry entry)
         {
             var uvs = cv.RdUvCached(mesh, ctx.PreviewUvChannel);
             var tri = cv.GetTrianglesCached(mesh);
             if (uvs == null || tri == null) return;
-            TriangleStatus[] stats = entry.transferState?.triangleStatus;
+            TriangleStatus[] stats = fillData.Status(entry, tri.Length / 3);
             if (stats == null || stats.Length == 0) return;
-            cv.GlFillSt(cx, cy, sz, uvs, tri, tri.Length / 3, uvs.Length, stats);
+            cv.GlFillSt(cx, cy, sz, cv.DisplayUvs(ctx, entry, uvs), tri, tri.Length / 3, uvs.Length, stats);
         }
 
         void DrawFillShellMatch(UvCanvasView cv, float cx, float cy, float sz, Mesh mesh, MeshEntry entry)
@@ -473,8 +477,9 @@ namespace SashaRX.UnityMeshLab
             var uvs = cv.RdUvCached(mesh, ctx.PreviewUvChannel);
             var tri = cv.GetTrianglesCached(mesh);
             if (uvs == null || tri == null) return;
-            if (entry.validationReport?.perTriangle == null) return;
-            cv.GlFillValidation(cx, cy, sz, uvs, tri, tri.Length / 3, uvs.Length, entry.validationReport.perTriangle);
+            var report = fillData.Validation(entry, mesh, cv.RdUvCached(mesh, 1), tri);
+            if (report?.perTriangle == null) return;
+            cv.GlFillValidation(cx, cy, sz, cv.DisplayUvs(ctx, entry, uvs), tri, tri.Length / 3, uvs.Length, report.perTriangle);
         }
 
         // ════════════════════════════════════════════════════════════
@@ -3358,7 +3363,11 @@ namespace SashaRX.UnityMeshLab
             // Validation
             BenchmarkRecorder.Current?.StageBegin("validate");
             using (ForwardPerformance?.Accumulated("Forward validation"))
+            {
                 tgt.validationReport = TransferValidator.Validate(tgtMesh, tr.uv2, tr);
+                // Overlaps of charts from different source charts: the lightmap bleeds across them.
+                TransferValidator.DetectUv2Overlaps(tgtMesh, tr.uv2, tgt.validationReport, tr);
+            }
             BenchmarkRecorder.Current?.StageEnd("validate");
 
             float pct = tr.verticesTotal > 0 ? tr.verticesTransferred * 100f / tr.verticesTotal : 0;
@@ -4103,11 +4112,14 @@ namespace SashaRX.UnityMeshLab
                     Sw("\u2713", UvCanvasView.cValClean); Sw("Str", UvCanvasView.cValStretch);
                     Sw("0A", UvCanvasView.cValZero); Sw("OB", UvCanvasView.cValOOB);
                     Sw("Txl", UvCanvasView.cValTexel); Sw("Ov", UvCanvasView.cValOverlap);
+                    StatusNote(ValidationSummary(), "The shown meshes' lightmap UV (UV2): triangles with each problem. A transferred LOD shows the transfer's own check, any other mesh a check of its current UV2.");
                 }
                 else if (mode == "Status")
                 {
                     Sw("Ok", UvCanvasView.cAccept); Sw("Am", UvCanvasView.cAmbig);
                     Sw("Mi", UvCanvasView.cMis); Sw("Rj", UvCanvasView.cReject);
+                    if (!AnyStatusShown())
+                        StatusNote("No transfer", "Status shows how each chart of a transferred LOD came across (Ok, Degraded, Poor, Rejected); run Transfer to see it.");
                 }
                 else if (mode == "Shell Match")
                 {
@@ -4149,6 +4161,37 @@ namespace SashaRX.UnityMeshLab
             var s = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleLeft };
             s.normal.textColor = Color.white;
             EditorGUI.LabelField(new Rect(r.x+4, r.y, r.width, r.height), label + ": " + n + " (" + (pct*100).ToString("F0") + "%)", s);
+        }
+
+        static void StatusNote(string text, string tooltip)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            var content = new GUIContent(text, tooltip);
+            GUILayout.Label(content, EditorStyles.miniLabel, GUILayout.Width(EditorStyles.miniLabel.CalcSize(content).x));
+        }
+
+        // The Validation counts of what the canvas shows (the isolated group only) (each mesh is checked once, then kept).
+        string ValidationSummary()
+        {
+            var reports = new List<TransferValidator.ValidationReport>();
+            foreach (var e in canvas.FilteredEntries(ctx))
+            {
+                var m = canvas.DisplayMesh(ctx, e);
+                if (m == null) continue;
+                reports.Add(fillData.Validation(e, m, canvas.RdUvCached(m, 1), canvas.GetTrianglesCached(m)));
+            }
+            return UvFillData.Summary(reports);
+        }
+
+        bool AnyStatusShown()
+        {
+            foreach (var e in canvas.FilteredEntries(ctx))
+            {
+                var m = canvas.DisplayMesh(ctx, e);
+                var tri = m != null ? canvas.GetTrianglesCached(m) : null;
+                if (tri != null && fillData.Status(e, tri.Length / 3) != null) return true;
+            }
+            return false;
         }
 
         void Sw(string l, Color c)
