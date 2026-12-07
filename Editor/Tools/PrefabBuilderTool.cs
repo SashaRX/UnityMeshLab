@@ -715,15 +715,18 @@ namespace SashaRX.UnityMeshLab
             var mesh = mf.sharedMesh;
             if (mesh == null || !mesh.isReadable) return;
 
-            // Clone if it's an asset-backed mesh
+            // Clone if it's an asset-backed mesh, baked before Undo learns of it: a redo brings the
+            // copy back as it was registered, so it must already hold the baked vertices.
             if (!string.IsNullOrEmpty(UnityEditor.AssetDatabase.GetAssetPath(mesh)))
             {
                 mesh = Object.Instantiate(mesh);
                 mesh.name = mf.sharedMesh.name;
+                MeshTransform.BakeMatrix(mesh, matrix);
                 // The copy exists only in the scene: Undo takes it away again with the assignment.
                 Undo.RegisterCreatedObjectUndo(mesh, "Bake Transform");
                 Undo.RecordObject(mf, "Bake Transform");
                 mf.sharedMesh = mesh;
+                return;
             }
             MeshTransform.BakeMatrix(mesh, matrix);
         }

@@ -3859,8 +3859,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The overlay's mesh arrays, read once per mesh and shape instead of on every repaint:
-        // mesh.vertices and mesh.triangles each copy the whole mesh.
+        // mesh.vertices and mesh.triangles each copy the whole mesh. A mesh changed in place (the
+        // triangle reorder of Optimize keeps its counts) moves the context's PreviewCacheVersion on.
         Mesh shellOverlayMesh;
+        int shellOverlayCacheVersion = -1;
         int shellOverlayVertexCount = -1;
         long shellOverlayIndexCount = -1;
         Vector3[] shellOverlayVerts;
@@ -3870,9 +3872,12 @@ namespace SashaRX.UnityMeshLab
         {
             long indexCount = 0;
             for (int s = 0; s < mesh.subMeshCount; s++) indexCount += mesh.GetIndexCount(s);
-            if (mesh != shellOverlayMesh || mesh.vertexCount != shellOverlayVertexCount || indexCount != shellOverlayIndexCount)
+            int version = ctx.PreviewCacheVersion;
+            if (mesh != shellOverlayMesh || version != shellOverlayCacheVersion
+                || mesh.vertexCount != shellOverlayVertexCount || indexCount != shellOverlayIndexCount)
             {
                 shellOverlayMesh = mesh;
+                shellOverlayCacheVersion = version;
                 shellOverlayVertexCount = mesh.vertexCount;
                 shellOverlayIndexCount = indexCount;
                 shellOverlayVerts = mesh.vertices;
