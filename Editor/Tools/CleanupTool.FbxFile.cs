@@ -60,7 +60,7 @@ namespace SashaRX.UnityMeshLab
                 var log = new List<string>();
                 try
                 {
-                    var outcome = FbxGeometryCleanup.Write(file.Key, file.Select(f => f.mesh).ToList(), FbxCleanup.All, log);
+                    var outcome = FbxGeometryCleanup.Write(file.Key, file.Select(f => f.mesh).ToList(), FbxCleanupFaults.All, log);
                     if (outcome == FbxWriteOutcome.Unchanged) UvtLog.Info($"[Cleanup] '{file.Key}': nothing left to clean.");
                 }
                 catch (Exception ex) when (ex is System.IO.IOException || ex is InvalidOperationException || ex is ArgumentException)

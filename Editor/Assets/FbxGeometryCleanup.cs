@@ -24,7 +24,7 @@ namespace SashaRX.UnityMeshLab
 {
     /// <summary>The geometry faults <see cref="FbxGeometryCleanup"/> removes from an FBX.</summary>
     [Flags]
-    internal enum FbxCleanup
+    internal enum FbxCleanupFaults
     {
         None = 0,
         /// <summary>A corner at the point of the corner before it: the corner goes, the polygon keeps its shape.</summary>
@@ -70,7 +70,7 @@ namespace SashaRX.UnityMeshLab
         /// control point of every corner in <paramref name="cornerPoints"/>) and each polygon's
         /// material (null or -1 for none). Points at the same coordinates count as one point.
         /// </summary>
-        internal static FbxCleanupPlan Plan(double[] points, int[] sizes, int[] cornerPoints, int[] materials, FbxCleanup fixes)
+        internal static FbxCleanupPlan Plan(double[] points, int[] sizes, int[] cornerPoints, int[] materials, FbxCleanupFaults fixes)
         {
             if (points == null || sizes == null || cornerPoints == null || points.Length % 3 != 0 || sizes.Sum() != cornerPoints.Length)
                 throw new ArgumentException("A cleanup needs whole point, polygon and corner arrays.");
@@ -89,13 +89,13 @@ namespace SashaRX.UnityMeshLab
                     throw new ArgumentException($"Polygon {p} names a control point the mesh does not have.");
                 var kept = WithoutDoubledCorners(corners, c => slot[cornerPoints[c]]);
                 bool flat = kept.Count < 3 || Flat(points, kept.Select(c => cornerPoints[c]).ToList());
-                if (flat && (fixes & FbxCleanup.FlatPolygons) != 0) { plan.flatPolygons++; reshaped = true; continue; }
+                if (flat && (fixes & FbxCleanupFaults.FlatPolygons) != 0) { plan.flatPolygons++; reshaped = true; continue; }
                 if (!flat && !seen.Add(Key(kept.Select(c => slot[cornerPoints[c]]).ToList(), materials != null && p < materials.Length ? materials[p] : -1))
-                    && (fixes & FbxCleanup.RepeatedPolygons) != 0)
+                    && (fixes & FbxCleanupFaults.RepeatedPolygons) != 0)
                 {
                     plan.repeatedPolygons++; reshaped = true; continue;
                 }
-                if (kept.Count < corners.Count && kept.Count >= 3 && (fixes & FbxCleanup.DoubledCorners) != 0)
+                if (kept.Count < corners.Count && kept.Count >= 3 && (fixes & FbxCleanupFaults.DoubledCorners) != 0)
                 {
                     plan.doubledCorners += corners.Count - kept.Count;
                     reshaped = true;
@@ -107,7 +107,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (reshaped)
                 plan.polygons = new FbxPolygonSplit { sizes = newSizes.ToArray(), corners = newCorners.ToArray(), polygons = newPolygons.ToArray() };
-            if ((fixes & FbxCleanup.UnusedPoints) != 0)
+            if ((fixes & FbxCleanupFaults.UnusedPoints) != 0)
             {
                 var used = new bool[pointCount];
                 foreach (int c in newCorners) used[cornerPoints[c]] = true;
@@ -124,6 +124,16 @@ namespace SashaRX.UnityMeshLab
             }
             return plan;
         }
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        /// <summary>What removing <paramref name="fixes"/> changes in an FBX mesh.</summary>
+        internal static FbxCleanupPlan Plan(FbxMesh mesh, FbxCleanupFaults fixes)
+        {
+            var topology = new FbxLayerChannels.Topology(mesh);
+            return Plan(FbxStructureEdit.ControlPoints(mesh), topology.polygonSizes, topology.cornerControlPoint,
+                FbxStructureEdit.PolygonMaterials(mesh), fixes);
+        }
+#endif
 
         // Each point's first point at the same coordinates.
         static int[] PointSlots(double[] points)
@@ -180,14 +190,6 @@ namespace SashaRX.UnityMeshLab
         }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-        /// <summary>What removing <paramref name="fixes"/> changes in an FBX mesh.</summary>
-        internal static FbxCleanupPlan Plan(FbxMesh mesh, FbxCleanup fixes)
-        {
-            var topology = new FbxLayerChannels.Topology(mesh);
-            return Plan(FbxStructureEdit.ControlPoints(mesh), topology.polygonSizes, topology.cornerControlPoint,
-                FbxStructureEdit.PolygonMaterials(mesh), fixes);
-        }
-
         /// <summary>
         /// The faults each mesh of the FBX at <paramref name="fbxPath"/> holds, by mesh name (a mesh
         /// with none is left out); empty when the file cannot be read.
@@ -201,7 +203,7 @@ namespace SashaRX.UnityMeshLab
                 using var document = FbxSourceDocument.Load(Path.GetFullPath(fbxPath));
                 foreach (var mesh in document.Meshes)
                 {
-                    var plan = Plan(mesh, FbxCleanup.All);
+                    var plan = Plan(mesh, FbxCleanupFaults.All);
                     if (plan.Changes) found[mesh.GetName()] = plan;
                 }
             }
@@ -219,9 +221,9 @@ namespace SashaRX.UnityMeshLab
         /// at all and imports it again. What each mesh lost is added to <paramref name="log"/>.
         /// Unity's objects keep their meshes: a mesh keeps its name, so its ID.
         /// </summary>
-        internal static FbxWriteOutcome Write(string fbxPath, IReadOnlyCollection<string> meshNames, FbxCleanup fixes, List<string> log = null)
+        internal static FbxWriteOutcome Write(string fbxPath, IReadOnlyCollection<string> meshNames, FbxCleanupFaults fixes, List<string> log = null)
         {
-            if (string.IsNullOrEmpty(fbxPath) || fixes == FbxCleanup.None) return FbxWriteOutcome.NotWritten;
+            if (string.IsNullOrEmpty(fbxPath) || fixes == FbxCleanupFaults.None) return FbxWriteOutcome.NotWritten;
             string full = Path.GetFullPath(fbxPath);
             using (var document = FbxSourceDocument.Load(full))
             {

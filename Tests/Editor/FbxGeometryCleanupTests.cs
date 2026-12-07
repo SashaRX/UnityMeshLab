@@ -105,7 +105,7 @@ namespace SashaRX.UnityMeshLab.Tests
             return result;
         }
 
-        static FbxCleanupPlan PlanOf(FbxMeshData data, FbxCleanup fixes, int[] materials = null)
+        static FbxCleanupPlan PlanOf(FbxMeshData data, FbxCleanupFaults fixes, int[] materials = null)
             => FbxGeometryCleanup.Plan(data.controlPoints, data.polygonSizes, data.polygonVertices, materials, fixes);
 
         // ── The plan ──
@@ -113,7 +113,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ADoubledCornerLeavesItsPolygonAndTheRestStays()
         {
-            var plan = PlanOf(Strip(new[] { new[] { 4, 5, 9, 9 } }), FbxCleanup.DoubledCorners);
+            var plan = PlanOf(Strip(new[] { new[] { 4, 5, 9, 9 } }), FbxCleanupFaults.DoubledCorners);
             Assert.AreEqual(1, plan.doubledCorners);
             CollectionAssert.AreEqual(new[] { 4, 4, 4, 3 }, plan.polygons.sizes);
             CollectionAssert.AreEqual(new[] { 12, 13, 14 }, plan.polygons.corners.Skip(12), "the triangle keeps the polygon's first three corners");
@@ -124,7 +124,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void APolygonWithoutAreaLeavesWithThePointsOnlyItUsed()
         {
-            var plan = PlanOf(Strip(new[] { new[] { 8, 9, 10, 11 } }), FbxCleanup.All);
+            var plan = PlanOf(Strip(new[] { new[] { 8, 9, 10, 11 } }), FbxCleanupFaults.All);
             Assert.AreEqual(1, plan.flatPolygons);
             CollectionAssert.AreEqual(new[] { 0, 1, 2 }, plan.polygons.polygons);
             Assert.AreEqual(6, plan.unusedPoints, "points 8-13: the flat quad's and the two no polygon had");
@@ -135,7 +135,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void OnlyTheSameWindingOnTheSameMaterialRepeatsAPolygon()
         {
             var data = Strip(new[] { new[] { 1, 5, 4, 0 }, new[] { 0, 4, 5, 1 }, new[] { 0, 1, 5, 4 } });
-            var plan = PlanOf(data, FbxCleanup.RepeatedPolygons, new[] { 0, 0, 0, 0, 0, 1 });
+            var plan = PlanOf(data, FbxCleanupFaults.RepeatedPolygons, new[] { 0, 0, 0, 0, 0, 1 });
             Assert.AreEqual(1, plan.repeatedPolygons, "a rotation repeats; the back face and the other material do not");
             CollectionAssert.AreEqual(new[] { 0, 1, 2, 4, 5 }, plan.polygons.polygons);
         }
@@ -144,8 +144,8 @@ namespace SashaRX.UnityMeshLab.Tests
         public void ACleanMeshHasNoPlan()
         {
             var data = Strip(Array.Empty<int[]>());
-            Assert.IsFalse(PlanOf(data, FbxCleanup.DoubledCorners | FbxCleanup.FlatPolygons | FbxCleanup.RepeatedPolygons).Changes);
-            Assert.AreEqual(6, PlanOf(data, FbxCleanup.All).unusedPoints);
+            Assert.IsFalse(PlanOf(data, FbxCleanupFaults.DoubledCorners | FbxCleanupFaults.FlatPolygons | FbxCleanupFaults.RepeatedPolygons).Changes);
+            Assert.AreEqual(6, PlanOf(data, FbxCleanupFaults.All).unusedPoints);
         }
 
         // ── The file ──
@@ -164,7 +164,7 @@ namespace SashaRX.UnityMeshLab.Tests
             }
 
             var log = new List<string>();
-            Assert.AreEqual(FbxWriteOutcome.Written, FbxGeometryCleanup.Write(path, null, FbxCleanup.All, log));
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxGeometryCleanup.Write(path, null, FbxCleanupFaults.All, log));
             StringAssert.Contains("1 doubled corner", string.Join("\n", log));
 
             using (var saved = FbxSourceDocument.Load(Path.GetFullPath(path)))
@@ -174,7 +174,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(9, Saved(saved).GetControlPointsCount());
             }
             Assert.IsNotNull(AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().SingleOrDefault(m => m.name == "Strip"), "the model imports");
-            Assert.AreEqual(FbxWriteOutcome.Unchanged, FbxGeometryCleanup.Write(path, null, FbxCleanup.All), "a second cleanup finds nothing");
+            Assert.AreEqual(FbxWriteOutcome.Unchanged, FbxGeometryCleanup.Write(path, null, FbxCleanupFaults.All), "a second cleanup finds nothing");
         }
 
         [Test]
@@ -185,7 +185,7 @@ namespace SashaRX.UnityMeshLab.Tests
             using (var before = FbxSourceDocument.Load(Path.GetFullPath(path)))
                 expected = Polygons(Saved(before)).Where(p => !p.Contains(",20,0|")).Distinct().ToList();
 
-            Assert.AreEqual(FbxWriteOutcome.Written, FbxGeometryCleanup.Write(path, new[] { "Strip" }, FbxCleanup.All));
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxGeometryCleanup.Write(path, new[] { "Strip" }, FbxCleanupFaults.All));
 
             using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
             CollectionAssert.AreEqual(new[] { 4, 4, 4 }, Sizes(Saved(saved)));
@@ -198,7 +198,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             string path = Import(Strip(new[] { new[] { 8, 9, 10, 11 } }));
 
-            Assert.AreEqual(FbxWriteOutcome.Written, FbxGeometryCleanup.Write(path, null, FbxCleanup.UnusedPoints));
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxGeometryCleanup.Write(path, null, FbxCleanupFaults.UnusedPoints));
 
             using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
             CollectionAssert.AreEqual(new[] { 4, 4, 4, 4 }, Sizes(Saved(saved)), "the flat quad stays");
@@ -231,7 +231,7 @@ namespace SashaRX.UnityMeshLab.Tests
             File.WriteAllText(Path.GetFullPath(path), text);
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
 
-            Assert.AreEqual(FbxWriteOutcome.Written, FbxGeometryCleanup.Write(path, null, FbxCleanup.RepeatedPolygons));
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxGeometryCleanup.Write(path, null, FbxCleanupFaults.RepeatedPolygons));
 
             Assert.IsTrue(FbxUvSetNames.ReadLayers(Path.GetFullPath(path)).smoothing.TryGetValue("Strip", out bool smoothed) && smoothed,
                 "the file keeps its smoothing groups");
