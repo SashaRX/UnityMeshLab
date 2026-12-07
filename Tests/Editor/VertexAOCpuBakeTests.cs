@@ -17,7 +17,7 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(go); }
         }
 
-        [TestCase(AOBakeType.AO)]
+        [TestCase(AOBakeType.AmbientOcclusion)]
         [TestCase(AOBakeType.Thickness)]
         public void WorkerPartsGiveTheAnswersOfTheMainThreadBake(AOBakeType type)
         {
@@ -37,7 +37,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 };
                 var settings = new VertexAOSettings
                 {
-                    sampleCount = 64, maxRadius = 3f, intensity = 1f, groundPlane = type == AOBakeType.AO, groundOffset = 0.01f,
+                    sampleCount = 64, maxRadius = 3f, intensity = 1f, groundPlane = type == AOBakeType.AmbientOcclusion, groundOffset = 0.01f,
                     backfaceCulling = true, cosineWeighted = true, bakeType = type, useGPU = false,
                 };
 
