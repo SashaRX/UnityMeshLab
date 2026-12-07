@@ -198,7 +198,11 @@ The window never freezes the editor.
   runs to its end on its own and nothing of it is used; a script reload waits for
   it, and the log names the stage, which is a bug to fix in that stage. A thread is
   never stopped by force: that leaves locks taken and a file half written. A stage
-  over a library that cannot run twice at once guards it itself.
+  over a library that cannot run twice at once guards it itself. A run of a tab's own
+  that is no job (`OwnWork`: the Light Probes calculation, which goes on for minutes
+  beside other tabs' jobs) keeps the same rule: its worker part still running
+  `UiJob.CancelSeconds` after the cancel is handed to `UiJob.LeaveBehind` and the run
+  is over without it.
 - A file is written whole or not at all: `WholeFile` writes a temporary file beside
   the target and swaps it in when it is complete (an FBX through `FbxExport`, which
   does the same). Never `File.WriteAll…` on the file itself. Files, assets and the
