@@ -54,6 +54,34 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void APassageJustWiderThanADoorwayKeepsOneRoom()
+        {
+            var cells = new List<ProbeRoomCell>();
+            cells.AddRange(Rect(0, 0, 12, 12));
+            cells.AddRange(Rect(12, 4, 14, 8));   // 2 m wide: wider than the 1.8 m doorway
+            cells.AddRange(Rect(14, 0, 26, 12));
+            Assert.AreEqual(1, Find(cells).Count);
+        }
+
+        [Test]
+        public void AThinWallBetweenNeighbouringColumnsSplitsTheRooms()
+        {
+            // Two rooms side by side, one floor, a wall thinner than a column between x = 11 and x = 12.
+            var cells = Rect(0, 0, 24, 12).Select(cell => new ProbeRoomCell(cell.x, cell.z, cell.floor, cell.ceiling,
+                cell.x == 11 ? ProbeRoomCell.WallPlusX : cell.x == 12 ? ProbeRoomCell.WallMinusX : (byte)0)).ToList();
+            Assert.AreEqual(2, Find(cells).Count);
+            Assert.AreEqual(1, Find(Rect(0, 0, 24, 12)).Count, "Without the wall it is one room.");
+        }
+
+        [Test]
+        public void AWallMarkedOnOneSideStillSplits()
+        {
+            var cells = Rect(0, 0, 24, 12).Select(cell => new ProbeRoomCell(cell.x, cell.z, cell.floor, cell.ceiling,
+                cell.x == 11 ? ProbeRoomCell.WallPlusX : (byte)0)).ToList();
+            Assert.AreEqual(2, Find(cells).Count);
+        }
+
+        [Test]
         public void StoreysAreSeparateRooms()
         {
             var cells = new List<ProbeRoomCell>();

@@ -554,13 +554,15 @@ namespace SashaRX.UnityMeshLab
                 // Only render geometry participates in the lighting check. Collider clearance runs in either case.
                 var geometry = triangles.Length > 0 ? new ProbeGeometryIndex(triangles, token) : null;
                 _stage = "the ground the player can stand on";
-                var surface = ProbeOutdoorSurface.Build(new ProbeGeometryIndex(colliders.Triangles, token), region, navMesh, scope.Interiors, settings, token, scope.Excluded);
+                var stops = new ProbeGeometryIndex(colliders.Triangles, token);
+                var surface = ProbeOutdoorSurface.Build(stops, region, navMesh, scope.Interiors, settings, token, scope.Excluded);
                 _stage = "what is overhead";
                 surface.MarkCover(geometry, settings, token);
                 _stage = "the sun's shadow";
                 surface.MarkSun(geometry, snapshot.Sources, settings, token);
                 _stage = "the kinds of places";
                 surface.Classify(geometry, snapshot.Sources, settings, token);
+                surface.MarkRoomWalls(stops, settings, token);
                 _stage = "probes where the light changes";
                 // Optimized: a sparse start (the rim and the open ground), the light's changes are found by the error.
                 // Without geometry nothing is measured: the probes where the light changes stay.

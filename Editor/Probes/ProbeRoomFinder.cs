@@ -9,15 +9,20 @@ namespace SashaRX.UnityMeshLab
     // its column on the open space's grid and its floor and ceiling.
     internal struct ProbeRoomCell
     {
+        // The sides a wall thinner than a column closes towards the next column (ProbeOutdoorSurface.MarkRoomWalls).
+        public const byte WallPlusX = 1, WallMinusX = 2, WallPlusZ = 4, WallMinusZ = 8;
+
         public int x, z;
         public float floor, ceiling;
+        public byte walled;
 
-        public ProbeRoomCell(int x, int z, float floor, float ceiling)
+        public ProbeRoomCell(int x, int z, float floor, float ceiling, byte walled = 0)
         {
             this.x = x;
             this.z = z;
             this.floor = floor;
             this.ceiling = ceiling;
+            this.walled = walled;
         }
     }
 
@@ -32,7 +37,7 @@ namespace SashaRX.UnityMeshLab
     // How rooms are told apart.
     internal sealed class ProbeRoomFinderSettings
     {
-        // A passage narrower than this is a doorway between two rooms; a room part at least this wide is a room's own floor.
+        // A passage no wider than this is a doorway between two rooms; a wider one joins them.
         public float DoorWidth = 1.8f;
         // A floor one column further up or down than this is another storey's (or a step too high to walk).
         public float StepHeight = .4f;
@@ -45,14 +50,18 @@ namespace SashaRX.UnityMeshLab
     }
 
     // Rooms from the places the geometry reads as inside one, with no names, prefixes or areas: the places are joined where a
-    // player steps from one to the next, then split at doorways. A doorway is a passage narrower than DoorWidth: the places
-    // more than half of it away from every edge of the room places are the rooms' cores (a doorway has none), each core is a
-    // room, and every other place goes to the core it reaches first walking over the places. Places no core reaches (a
-    // corridor narrower than a doorway, a small room) are a room of their own. Pure data: safe on a worker.
+    // player steps from one to the next column (the four sides; a thin wall between closes a side), then split at doorways.
+    // A doorway is a passage no wider than DoorWidth: the places deep enough in from every edge of the room places for a
+    // passage wider than it are the rooms' cores (a doorway has none), each core is a room, and every other place goes to the
+    // core it reaches first walking over the places. Places no core reaches (a corridor narrower than a doorway, a small room)
+    // are a room of their own. On the grid a passage is measured to a column: one a column narrower than DoorWidth may keep
+    // two rooms joined. Pure data: safe on a worker.
     internal static class ProbeRoomFinder
     {
-        static readonly int[] Dx = { 1, -1, 0, 0, 1, 1, -1, -1 };
-        static readonly int[] Dz = { 0, 0, 1, -1, 1, -1, 1, -1 };
+        static readonly int[] Dx = { 1, -1, 0, 0 };
+        static readonly int[] Dz = { 0, 0, 1, -1 };
+        static readonly byte[] Side = { ProbeRoomCell.WallPlusX, ProbeRoomCell.WallMinusX, ProbeRoomCell.WallPlusZ, ProbeRoomCell.WallMinusZ };
+        static readonly byte[] Opposite = { ProbeRoomCell.WallMinusX, ProbeRoomCell.WallPlusX, ProbeRoomCell.WallMinusZ, ProbeRoomCell.WallPlusZ };
 
         // origin: the centre of the column (0, 0); a cell's column is (x, z) columnSize apart from it.
         public static List<ProbeFoundRoom> Find(IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin, ProbeRoomFinderSettings settings,
@@ -65,13 +74,14 @@ namespace SashaRX.UnityMeshLab
             var neighbours = Neighbours(cells, settings.StepHeight);
             cancel.ThrowIfCancellationRequested();
 
-            // Steps from the nearest place at the edge of the room places (one with a neighbour missing in any of eight directions).
+            // Steps from the nearest place at the edge of the room places (one not joined on all four sides: a wall, a place of
+            // no room).
             var depth = new int[count];
             var queue = new Queue<int>();
             for (int i = 0; i < count; i++)
             {
                 depth[i] = int.MaxValue;
-                if (neighbours[i].Count < 8)
+                if (neighbours[i].Count < 4)
                 {
                     depth[i] = 0;
                     queue.Enqueue(i);
@@ -89,8 +99,9 @@ namespace SashaRX.UnityMeshLab
             }
             cancel.ThrowIfCancellationRequested();
 
-            // The cores: the places at least half a doorway in from every edge, joined as they touch.
-            int coreDepth = Mathf.Max(1, Mathf.CeilToInt(settings.DoorWidth * .5f / columnSize));
+            // The cores. A passage of n columns has places n / 2 - 1/2 steps in (rounded down); one wider than a doorway has at
+            // least floor(DoorWidth / column) + 1 columns, so its middle is at least half that, rounded down, steps in.
+            int coreDepth = Mathf.Max(1, Mathf.FloorToInt(settings.DoorWidth / columnSize + 1e-4f) / 2);
             var label = new int[count];
             for (int i = 0; i < count; i++) label[i] = -1;
             int labels = 0;
@@ -160,7 +171,8 @@ namespace SashaRX.UnityMeshLab
             return rooms;
         }
 
-        // A place's neighbours: the places of the eight columns around whose floor is within a step of its own.
+        // A place's neighbours: the places of the four columns beside it whose floor is within a step of its own, with no wall
+        // between (on either side).
         static List<int>[] Neighbours(IReadOnlyList<ProbeRoomCell> cells, float step)
         {
             var byColumn = new Dictionary<(int, int), List<int>>();
@@ -174,15 +186,16 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < cells.Count; i++)
             {
                 var cell = cells[i];
-                var list = new List<int>(8);
-                for (int d = 0; d < 8; d++)
+                var list = new List<int>(4);
+                for (int d = 0; d < 4; d++)
                 {
-                    if (!byColumn.TryGetValue((cell.x + Dx[d], cell.z + Dz[d]), out var there)) continue;
+                    if ((cell.walled & Side[d]) != 0 || !byColumn.TryGetValue((cell.x + Dx[d], cell.z + Dz[d]), out var there)) continue;
                     // The nearest floor of that column within a step: one neighbour per direction.
                     int best = -1;
                     float bestGap = float.MaxValue;
                     foreach (int j in there)
                     {
+                        if ((cells[j].walled & Opposite[d]) != 0) continue;
                         float gap = Mathf.Abs(cells[j].floor - cell.floor);
                         if (gap <= step && gap < bestGap)
                         {
