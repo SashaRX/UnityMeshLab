@@ -32,23 +32,13 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (!error && !string.IsNullOrEmpty(headerLine))
-                    DrawHeaderLine();
+                    UiStatus.Line(headerState, headerLine);
                 GUILayout.FlexibleSpace();
                 DrawHeaderSwitches();
             }
             if (error)
                 UiStatus.Message(UiState.Error, headerLine);
             GUILayout.Space(UiTheme.RowGap);
-        }
-
-        // The words stand on the line of the switches' words: small text is less tall than a switch, by the gap between rows.
-        void DrawHeaderLine()
-        {
-            using (new EditorGUILayout.VerticalScope())
-            {
-                GUILayout.Space(UiTheme.RowGap);
-                UiStatus.Line(headerState, headerLine);
-            }
         }
 
         void ReadHeader()
