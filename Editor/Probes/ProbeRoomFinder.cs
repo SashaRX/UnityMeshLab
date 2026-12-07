@@ -51,9 +51,10 @@ namespace SashaRX.UnityMeshLab
 
     // Rooms from the places the geometry reads as inside one, with no names, prefixes or areas: the places are joined where a
     // player steps from one to the next column (the four sides; a thin wall between closes a side), then split at doorways.
-    // A doorway is a passage no wider than DoorWidth: the places deep enough in from every edge of the room places for a
-    // passage wider than it are the rooms' cores (a doorway has none), each core is a room, and every other place goes to the
-    // core it reaches first walking over the places. Places no core reaches (a corridor narrower than a doorway, a small room)
+    // A doorway is a passage no wider than DoorWidth: a place whose clearance (the distance from its centre or the middle of
+    // a side it is joined across to the nearest edge of the room places: a side with no place next to it, a step, or a thin
+    // wall) is over half of DoorWidth is in a room's core (a doorway has none, a doorway in a thin wall included), each core is
+    // a room, and every other place goes to the core it reaches first walking over the places. Places no core reaches (a corridor narrower than a doorway, a small room)
     // are a room of their own. On the grid a passage is measured to a column: one a column narrower than DoorWidth may keep
     // two rooms joined. Pure data: safe on a worker.
     internal static class ProbeRoomFinder
@@ -71,50 +72,67 @@ namespace SashaRX.UnityMeshLab
             int count = cells.Count;
             if (count == 0 || columnSize <= 0f)
                 return rooms;
-            var neighbours = Neighbours(cells, settings.StepHeight);
-            cancel.ThrowIfCancellationRequested();
-
-            // Steps from the nearest place at the edge of the room places (one not joined on all four sides: a wall, a place of
-            // no room).
-            var depth = new int[count];
-            var queue = new Queue<int>();
+            var sides = Neighbours(cells, settings.StepHeight);
+            var neighbours = new List<int>[count];
             for (int i = 0; i < count; i++)
             {
-                depth[i] = int.MaxValue;
-                if (neighbours[i].Count < 4)
-                {
-                    depth[i] = 0;
-                    queue.Enqueue(i);
-                }
-            }
-            while (queue.Count > 0)
-            {
-                int i = queue.Dequeue();
-                foreach (int j in neighbours[i])
-                    if (depth[j] == int.MaxValue)
-                    {
-                        depth[j] = depth[i] + 1;
-                        queue.Enqueue(j);
-                    }
+                neighbours[i] = new List<int>(4);
+                foreach (int j in sides[i])
+                    if (j >= 0) neighbours[i].Add(j);
             }
             cancel.ThrowIfCancellationRequested();
 
-            // The cores. A passage of n columns has places n / 2 - 1/2 steps in (rounded down); one wider than a doorway has at
-            // least floor(DoorWidth / column) + 1 columns, so its middle is at least half that, rounded down, steps in.
-            int coreDepth = Mathf.Max(1, Mathf.FloorToInt(settings.DoorWidth / columnSize + 1e-4f) / 2);
+            // The cores: the places through which a passage wider than a doorway runs. A place's clearance is how far its centre,
+            // or the middle of a side it is joined on, stands from the nearest edge of the room places (a wall, thin or not, a
+            // place of no room), the edges looked for among the places a few steps away; the middle of a side catches a passage
+            // of an even number of columns, whose middle lies between two. Twice the clearance is the passage's width.
+            var core = new bool[count];
+            float half = settings.DoorWidth * .5f / columnSize;
+            int reach = Mathf.CeilToInt(half) + 1;
+            var near = new Dictionary<int, int>();
+            var queue = new Queue<int>();
+            var faces = new List<Vector4>();
+            for (int i = 0; i < count; i++)
+            {
+                if ((i & 0x3FF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                near.Clear();
+                faces.Clear();
+                near[i] = 0;
+                queue.Enqueue(i);
+                while (queue.Count > 0)
+                {
+                    int a = queue.Dequeue();
+                    AddFaces(cells[a], sides[a], faces);
+                    if (near[a] >= reach) continue;
+                    foreach (int b in neighbours[a])
+                        if (!near.ContainsKey(b))
+                        {
+                            near[b] = near[a] + 1;
+                            queue.Enqueue(b);
+                        }
+                }
+                var cell = cells[i];
+                float clearance = Clearance(cell.x, cell.z, faces);
+                for (int d = 0; d < 4; d++)
+                    if (sides[i][d] >= 0)
+                        clearance = Mathf.Max(clearance, Clearance(cell.x + Dx[d] * .5f, cell.z + Dz[d] * .5f, faces));
+                core[i] = clearance > half + 1e-4f;
+            }
+
             var label = new int[count];
             for (int i = 0; i < count; i++) label[i] = -1;
             int labels = 0;
             for (int i = 0; i < count; i++)
             {
-                if (label[i] >= 0 || depth[i] < coreDepth) continue;
+                if (label[i] >= 0 || !core[i]) continue;
                 label[i] = labels;
                 queue.Enqueue(i);
                 while (queue.Count > 0)
                 {
                     int a = queue.Dequeue();
                     foreach (int b in neighbours[a])
-                        if (label[b] < 0 && depth[b] >= coreDepth)
+                        if (label[b] < 0 && core[b])
                         {
                             label[b] = labels;
                             queue.Enqueue(b);
@@ -171,9 +189,9 @@ namespace SashaRX.UnityMeshLab
             return rooms;
         }
 
-        // A place's neighbours: the places of the four columns beside it whose floor is within a step of its own, with no wall
-        // between (on either side).
-        static List<int>[] Neighbours(IReadOnlyList<ProbeRoomCell> cells, float step)
+        // A place's neighbours by side (+x, -x, +z, -z; -1: none): the place of the column beside it whose floor is nearest its
+        // own within a step, with no wall between (on either side).
+        static int[][] Neighbours(IReadOnlyList<ProbeRoomCell> cells, float step)
         {
             var byColumn = new Dictionary<(int, int), List<int>>();
             for (int i = 0; i < cells.Count; i++)
@@ -182,16 +200,14 @@ namespace SashaRX.UnityMeshLab
                 if (!byColumn.TryGetValue(key, out var list)) byColumn[key] = list = new List<int>(1);
                 list.Add(i);
             }
-            var result = new List<int>[cells.Count];
+            var result = new int[cells.Count][];
             for (int i = 0; i < cells.Count; i++)
             {
                 var cell = cells[i];
-                var list = new List<int>(4);
+                var sides = new[] { -1, -1, -1, -1 };
                 for (int d = 0; d < 4; d++)
                 {
                     if ((cell.walled & Side[d]) != 0 || !byColumn.TryGetValue((cell.x + Dx[d], cell.z + Dz[d]), out var there)) continue;
-                    // The nearest floor of that column within a step: one neighbour per direction.
-                    int best = -1;
                     float bestGap = float.MaxValue;
                     foreach (int j in there)
                     {
@@ -199,15 +215,38 @@ namespace SashaRX.UnityMeshLab
                         float gap = Mathf.Abs(cells[j].floor - cell.floor);
                         if (gap <= step && gap < bestGap)
                         {
-                            best = j;
+                            sides[d] = j;
                             bestGap = gap;
                         }
                     }
-                    if (best >= 0) list.Add(best);
                 }
-                result[i] = list;
+                result[i] = sides;
             }
             return result;
+        }
+
+        // The edges of a place where it is joined to no place, as segments in columns (x0, z0, x1, z1).
+        static void AddFaces(ProbeRoomCell cell, int[] sides, List<Vector4> faces)
+        {
+            float x = cell.x, z = cell.z;
+            if (sides[0] < 0) faces.Add(new Vector4(x + .5f, z - .5f, x + .5f, z + .5f));
+            if (sides[1] < 0) faces.Add(new Vector4(x - .5f, z - .5f, x - .5f, z + .5f));
+            if (sides[2] < 0) faces.Add(new Vector4(x - .5f, z + .5f, x + .5f, z + .5f));
+            if (sides[3] < 0) faces.Add(new Vector4(x - .5f, z - .5f, x + .5f, z - .5f));
+        }
+
+        // The distance in columns from a point to the nearest of the edges; none: no edge near.
+        static float Clearance(float x, float z, List<Vector4> faces)
+        {
+            float best = float.MaxValue;
+            foreach (var f in faces)
+            {
+                float dx = f.z - f.x, dz = f.w - f.y;
+                float t = Mathf.Clamp01(((x - f.x) * dx + (z - f.y) * dz) / (dx * dx + dz * dz));
+                float ex = x - f.x - t * dx, ez = z - f.y - t * dz;
+                best = Mathf.Min(best, Mathf.Sqrt(ex * ex + ez * ez));
+            }
+            return best;
         }
 
         static Bounds BoxOf(List<int> members, IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin, ProbeRoomFinderSettings settings)

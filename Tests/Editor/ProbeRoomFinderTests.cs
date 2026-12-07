@@ -82,6 +82,30 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AThinWallWithANarrowDoorwaySplitsTheRooms()
+        {
+            // The wall between x = 11 and x = 12 is open at z = 5, 6: a 1 m doorway.
+            Assert.AreEqual(2, Find(WallWithOpening(5, 6)).Count);
+        }
+
+        [Test]
+        public void AThinWallWithAWideOpeningKeepsOneRoom()
+        {
+            // Open at z = 4 .. 7: 2 m, wider than a doorway.
+            Assert.AreEqual(1, Find(WallWithOpening(4, 7)).Count);
+        }
+
+        static List<ProbeRoomCell> WallWithOpening(int fromZ, int toZ)
+        {
+            return Rect(0, 0, 24, 12).Select(cell =>
+            {
+                bool open = cell.z >= fromZ && cell.z <= toZ;
+                byte walled = open ? (byte)0 : cell.x == 11 ? ProbeRoomCell.WallPlusX : cell.x == 12 ? ProbeRoomCell.WallMinusX : (byte)0;
+                return new ProbeRoomCell(cell.x, cell.z, cell.floor, cell.ceiling, walled);
+            }).ToList();
+        }
+
+        [Test]
         public void StoreysAreSeparateRooms()
         {
             var cells = new List<ProbeRoomCell>();
