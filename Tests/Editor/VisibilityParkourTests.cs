@@ -104,6 +104,23 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AJumpRoundTheEndOfALowWallIsFound()
+        {
+            // A platform past a short wall at x 10.3 (z 3.8 to 6.2): the nearest way is walled, a diagonal jump round its end is not.
+            var platform = Built(Quad(11, 4, 12, 6, 1.5f));
+            bool Wall(Vector3 from, Vector3 to)
+            {
+                if ((from.x - 10.3f) * (to.x - 10.3f) >= 0f) return false;
+                float t = (10.3f - from.x) / (to.x - from.x);
+                float z = from.z + t * (to.z - from.z);
+                return z >= 3.8f && z <= 6.2f;
+            }
+            Assert.IsNotEmpty(VisibilityScene.Climbed(platform, Street(), Reach(), Wall), "The jump round the wall's end reaches the platform.");
+            Assert.IsEmpty(VisibilityScene.Climbed(platform, Street(), Reach(), (a, b) => (a.x - 10.3f) * (b.x - 10.3f) < 0f),
+                "A wall along the whole street keeps it out.");
+        }
+
+        [Test]
         public void FloorOnTheUnwalkableSectorIsNotClimbedOnto()
         {
             var top = Quad(10.6f, 4, 11.8f, 6, 1.5f);

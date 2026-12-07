@@ -41,6 +41,10 @@ namespace SashaRX.UnityMeshLab
         // any climb (a box top a knee high by the floor is a separate floor), more than two NavMeshes of one floor differ by.
         internal const float SameFloor = .3f;
 
+        // Points of a floor tried round a point of another when the nearest way between them is walled: directions around it,
+        // a ring each ParkourStep out to the reach, and the most of them tested for walls per pair of points.
+        const int DepartureDirections = 8, MaxDepartures = 8;
+
         // How high over the higher floor the way from one floor to the other is tested for a wall, metres.
         const float ParkourClearance = .5f;
 
@@ -81,15 +85,34 @@ namespace SashaRX.UnityMeshLab
             float across = Mathf.Max(reach.gap, reach.step);
             float far = Mathf.Sqrt(across * across + Mathf.Max(reach.climb, reach.drop) * Mathf.Max(reach.climb, reach.drop));
             far = Mathf.Max(far, .01f);
-            bool Accept(Vector3 to, Vector3 from, float squared)
+            // Whether the move from a point of one floor to a point of another is within reach, walls aside.
+            bool Fits(Vector3 to, Vector3 from)
             {
                 float rise = to.y - from.y;
                 if (rise > reach.climb || -rise > reach.drop) return false;
                 float dx = to.x - from.x, dz = to.z - from.z;
                 if (dx * dx + dz * dz > across * across) return false;
                 // With no jump, a move between floors of one height is none: only a climb or a drop takes the player over.
-                if (reach.gap <= 0f && Mathf.Abs(rise) < SameFloor) return false;
-                return blocked == null || !blocked(from, to);
+                return reach.gap > 0f || Mathf.Abs(rise) >= SameFloor;
+            }
+            bool Open(Vector3 from, Vector3 to) => blocked == null || !blocked(from, to);
+            // Whether the player gets to p from the triangle: from its point nearest p, else, when that way is out of reach or
+            // walled, from other points of it around p (a jump round the end of a low wall), a few of them tested for walls.
+            bool Departs(Vector3 p, ProbeTriangle t, Vector3 nearest)
+            {
+                if (Fits(p, nearest) && Open(nearest, p)) return true;
+                int tested = 0;
+                for (float r = ParkourStep; r <= across + 1e-3f; r += ParkourStep)
+                    for (int k = 0; k < DepartureDirections; k++)
+                    {
+                        float angle = k * (2f * Mathf.PI / DepartureDirections);
+                        var around = p + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * r;
+                        var q = TriangleBvh.ClosestPointOnTriangle(around, t.a, t.b, t.c, out _);
+                        if ((q - nearest).sqrMagnitude < 1e-4f || !Fits(p, q)) continue;
+                        if (Open(q, p)) return true;
+                        if (++tested >= MaxDepartures) return false;
+                    }
+                return false;
             }
 
             // Each round climbs from what the round before reached (the level first): a piece out of reach of the older floors
@@ -101,7 +124,7 @@ namespace SashaRX.UnityMeshLab
                 var next = new List<ProbeTriangle>();
                 for (int piece = 0; piece < count; piece++)
                 {
-                    if (reached[piece] || !Reached(members[piece], built, cells, Accept)) continue;
+                    if (reached[piece] || !Reached(members[piece], built, cells, Departs)) continue;
                     reached[piece] = true;
                     foreach (int i in members[piece]) next.Add(built[i]);
                 }
@@ -119,13 +142,13 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        // Whether a point of the piece's triangles is reached from the cells' triangles as accept takes it (the point, the
-        // nearest point of a triangle it was tested against, their squared distance).
-        static bool Reached(List<int> piece, List<ProbeTriangle> built, TriangleCells cells, Func<Vector3, Vector3, float, bool> accept)
+        // Whether a point of the piece's triangles is reached from the cells' triangles as departs takes it (the point, a
+        // triangle within reach of it, that triangle's point nearest it).
+        static bool Reached(List<int> piece, List<ProbeTriangle> built, TriangleCells cells, Func<Vector3, ProbeTriangle, Vector3, bool> departs)
         {
             foreach (int i in piece)
                 foreach (var p in Samples(built[i], ParkourStep))
-                    if (cells.Any(p, (q, d) => accept(p, q, d))) return true;
+                    if (cells.AnyTriangle(p, (t, q) => departs(p, t, q))) return true;
             return false;
         }
 

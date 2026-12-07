@@ -759,6 +759,8 @@ namespace SashaRX.UnityMeshLab
                 var unwalkable = new List<ProbeTriangle>();
                 string source;
                 var local = captureLevel != null ? captureLevel(each, out source) : ProbeNavMeshCapture.CaptureLevel(each, out source, unwalkable);
+                // Every level's unwalkable part stays out of parkour, also one from a scene that adds no floors of its own.
+                climbingUnwalkable.AddRange(unwalkable);
                 bool built = false;
                 // Everything a NavMesh built from the colliders walks, reached or not: what parkour climbs onto.
                 List<ProbeTriangle> climbable = null;
@@ -803,7 +805,6 @@ namespace SashaRX.UnityMeshLab
                 if (!settings.parkour || climbable == null || climbable.Count == 0) continue;
                 // Climbed once for every open scene together: a chain of moves crosses from one scene's floors to another's.
                 climbing.AddRange(climbable);
-                climbingUnwalkable.AddRange(unwalkable);
             }
             if (climbing.Count > 0 && triangles.Count > 0)
             {
@@ -985,6 +986,21 @@ namespace SashaRX.UnityMeshLab
 
             // Whether a triangle lies within reach of p whose nearest point q (at squared distance d) accept takes; null
             // takes any.
+            // Whether a triangle lies within reach of p that accept takes, given the triangle and its point nearest p.
+            public bool AnyTriangle(Vector3 p, Func<ProbeTriangle, Vector3, bool> accept) =>
+                cells.TryGetValue(Cell(p, size), out var list) && Within(p, list, accept) || Within(p, large, accept);
+
+            bool Within(Vector3 p, List<int> list, Func<ProbeTriangle, Vector3, bool> accept)
+            {
+                foreach (int i in list)
+                {
+                    var t = triangles[i];
+                    var q = TriangleBvh.ClosestPointOnTriangle(p, t.a, t.b, t.c, out _);
+                    if ((q - p).sqrMagnitude <= reach * reach && accept(t, q)) return true;
+                }
+                return false;
+            }
+
             public bool Any(Vector3 p, Func<Vector3, float, bool> accept) =>
                 cells.TryGetValue(Cell(p, size), out var list) && Within(p, list, accept) || Within(p, large, accept);
 

@@ -81,8 +81,8 @@ its results before the editor exits.
 | `VisibilityAnalysisTests` | 11 |
 | `VisibilityRoomWalkTests` | 8 |
 | `VisibilityRoomWalkPhysicsTests` | 12 |
-| `VisibilityParkourTests` | 10 |
-| **Total** | **60** |
+| `VisibilityParkourTests` | 11 |
+| **Total** | **61** |
 
 The GUID-named result directory contains:
 
