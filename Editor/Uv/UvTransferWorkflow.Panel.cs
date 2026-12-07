@@ -559,10 +559,14 @@ namespace SashaRX.UnityMeshLab
                 stageOutcome[n] = StageStatus.Failed;
                 throw;
             }
+            finally
+            {
+                // A Repack, done or not, has dropped the atlas the earlier Transfer was made from.
+                if (n == 4) ForgetTransferOutcome();
+            }
             // No result without an error is a cancel: the row says what is held now, nothing.
             stageOutcome[n] = StageHolds(n) ? StageStatus.Success : StageStatus.Idle;
             if (stageOutcome[n] == StageStatus.Success) stageSettingsAtRun[n] = settings;
-            if (n == 4) ForgetTransferOutcome();
         }
 
         /// <summary>The working copies are gone: no stage holds a result, whatever it did before.</summary>

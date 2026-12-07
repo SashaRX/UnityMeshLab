@@ -103,6 +103,13 @@ namespace SashaRX.UnityMeshLab.Tests
             var failed = RunAlone(workflow, 4, System.Threading.Tasks.Task.FromException(new System.InvalidOperationException("pack failed")));
             Assert.IsTrue(failed.IsFaulted, "the error still reaches the pipeline's log");
             Assert.AreEqual(UiState.Error, Stage(workflow, 4).State);
+
+            // A Repack that fails with its settings unchanged still drops the atlas a Transfer was made from.
+            SetOutcome(workflow, 5, "Success");
+            NoteSettings(workflow, 5);
+            context.HasTransfer = true;
+            RunAlone(workflow, 4, System.Threading.Tasks.Task.FromException(new System.InvalidOperationException("pack failed")));
+            Assert.AreEqual(UiState.Stale, Stage(workflow, 5).State, "a failed Repack leaves no Transfer OK");
         }
 
         [Test]
