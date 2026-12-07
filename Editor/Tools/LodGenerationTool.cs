@@ -1,43 +1,39 @@
-// LodGenerationTool.cs — LOD generation by the LOD core (Editor/Lod): every level from
-// the source, its error from the screen, its triangle ratio a ceiling.
+// LodGenerationTool.cs — the LOD Gen tab: levels made by the LOD core (Editor/Lod), every
+// level from the source, its error from the screen, its triangle ratio a ceiling.
 //
 // Workflow: UV2 Transfer (Analyze → Weld → Repack → Transfer) → LOD Gen → shared Overwrite FBX
+//
+// Generate is a UiJob (LodPipelineOps.Job): the sources are read a mesh a step, the levels
+// made on a worker (Cancel in the strip stops them), the objects and the LODGroup written in
+// one Undo step at the end. Nothing is made before that step, so a cancelled run leaves the
+// group as it was. What the tab shows of the group (its levels, the selection's LOD objects)
+// is read on an event, never on a repaint.
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 using UnityEditor;
 
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("lod_generation", MeshLabLibraries.Simplification, MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets)]
-    public class LodGenerationTool : IUvTool, IUvToolWindowPreferences
+    internal sealed class LodGenerationTool : MeshLabTab, IUvToolWindowPreferences
     {
-        UvToolContext ctx;
-        UvCanvasView canvas;
-        Action requestRepaint;
+        public override string ToolName  => "LOD Gen";
+        public override string ToolId    => "lod_generation";
+        public override int    ToolOrder => 30;
 
-        public string ToolName  => "LOD Gen";
-        public string ToolId    => "lod_generation";
-        public int    ToolOrder => 30;
-
-        public Action RequestRepaint { set => requestRepaint = value; }
-
+        // ── Settings ──
         int generateLodCount = 2;
-        // The LOD core (Editor/Lod) reduces by default; the older reducer stays behind a switch until it goes.
         LodPipelineOps.CoreOptions core = LodPipelineOps.CoreOptions.Default;
         float[] generateLodRatios = { 1f/3, 1f/9, 1f/27, 1f/81 };
         float generateReductionStep = 3;
-        string lastGenerationError;
-        List<GeneratedLodInfo> lastResults = new List<GeneratedLodInfo>();
-        List<GameObject> generatedObjects => ctx.GeneratedLodObjects;
-        int cachedLodSelectionId = -1;
-        int cachedRendererSelectionId = -1;
-        List<(GameObject go, int lodIndex, int rendererCount, int triangleCount)> cachedDetectedLods =
-            new List<(GameObject, int, int, int)>();
-        bool cachedSelectionHasRenderers;
 
+        // ── Result ──
+        string lastGenerationError;
+        UiState lastGenerationState;
+        readonly List<GeneratedLodInfo> lastResults = new List<GeneratedLodInfo>();
+        List<GameObject> generatedObjects => Context.GeneratedLodObjects;
 
         struct GeneratedLodInfo
         {
@@ -53,16 +49,74 @@ namespace SashaRX.UnityMeshLab
             public LodLevel core;
         }
 
-        public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
+        // ── What the tab shows of the group and the selection, read on an event ──
+        struct LevelRow { public int lod, triangles, vertices; public bool source; }
+        readonly List<LevelRow> levelRows = new List<LevelRow>();
+        int baselineSourceTris, baselineStartLod;
+        float baselineLastRatio = 1;
+        bool groupStale = true;
+
+        enum Found { Nothing, Siblings, Chains, Renderers }
+        Found found;
+        GameObject foundFor;
+        List<(GameObject go, int lodIndex)> foundSiblings;
+        readonly List<string> foundLines = new List<string>();
+        bool selectionStale = true;
+
+        // ── Lifecycle ──
+
+        protected override void OnActivated()
         {
-            this.ctx = ctx;
-            this.canvas = canvas;
+            groupStale = selectionStale = true;
+            Selection.selectionChanged += MarkSelectionStale;
+            EditorApplication.hierarchyChanged += MarkAllStale;
         }
 
-        public void OnDeactivate() { SaveWindowPreferences(); SceneView.RepaintAll(); }
+        // Leaving the tab stores the settings; a generation in flight goes on behind the next tab.
+        protected override void OnDeactivating()
+        {
+            Selection.selectionChanged -= MarkSelectionStale;
+            EditorApplication.hierarchyChanged -= MarkAllStale;
+            SaveWindowPreferences();
+        }
+
+        protected override void OnClosing()
+        {
+            Selection.selectionChanged -= MarkSelectionStale;
+            EditorApplication.hierarchyChanged -= MarkAllStale;
+        }
+
+        // Another model: a generation for the old one stops, its report goes.
+        public override void OnRefresh()
+        {
+            CancelJob();
+            lastGenerationError = null;
+            lastResults.Clear();
+            ValidateGeneratedObjects();
+            groupStale = selectionStale = true;
+        }
+
+        void MarkSelectionStale()
+        {
+            selectionStale = true;
+            Repaint();
+        }
+
+        void MarkAllStale()
+        {
+            groupStale = selectionStale = true;
+            Repaint();
+        }
+
+        void ValidateGeneratedObjects()
+        {
+            if (Context == null) return;
+            generatedObjects.RemoveAll(go => go == null);
+            if (generatedObjects.Count == 0) lastResults.Clear();
+        }
 
         // ── Preferences ──
-        const string PreferencesSection = "LodGeneration";
+        protected override string PreferencesSection => "LodGeneration";
         bool preferencesRestored;
 
         /// <summary>The tab's settings as kept between sessions, per project. <see cref="saved"/> tells a stored set from an empty one.</summary>
@@ -82,14 +136,13 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Takes the settings kept from the last session, once, when the tab is first drawn. A
-        /// tool driven without the window (a test, another tab embedding its panels) keeps its
-        /// defaults and stores nothing.
+        /// tool driven without the window (a test) keeps its defaults and stores nothing.
         /// </summary>
         void RestorePreferences()
         {
             if (preferencesRestored) return;
             preferencesRestored = true;
-            var saved = MeshLabWindowPreferences.Load<SavedSettings>(PreferencesSection);
+            var saved = LoadPreferences<SavedSettings>();
             if (!saved.saved) return;
             if (ValidRatios(saved.generateLodRatios, generateLodRatios.Length)) generateLodRatios = saved.generateLodRatios;
             generateLodCount = Mathf.Clamp(saved.generateLodCount, 1, 4);
@@ -122,7 +175,7 @@ namespace SashaRX.UnityMeshLab
         public void SaveWindowPreferences()
         {
             if (!preferencesRestored) return;
-            MeshLabWindowPreferences.Save(PreferencesSection, new SavedSettings {
+            SavePreferences(new SavedSettings {
                 saved = true,
                 generateLodRatios = generateLodRatios,
                 generateLodCount = generateLodCount,
@@ -134,181 +187,166 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
-        void ValidateGeneratedObjects()
-        {
-            for (int i = generatedObjects.Count - 1; i >= 0; i--)
-                if (generatedObjects[i] == null)
-                    generatedObjects.RemoveAt(i);
-            if (generatedObjects.Count == 0)
-                lastResults.Clear();
-        }
+        // ── Drawing ──
 
-        public void OnRefresh()
-        {
-            lastGenerationError = null;
-            ValidateGeneratedObjects();
-            lastResults.Clear();
-            cachedLodSelectionId = -1;
-            cachedRendererSelectionId = -1;
-            cachedDetectedLods.Clear();
-            cachedSelectionHasRenderers = false;
-        }
-
-        public void OnDrawSidebar()
+        public override void OnDrawSidebar()
         {
             RestorePreferences();
-            ValidateGeneratedObjects();
-            EditorGUILayout.Space(8);
-            EditorGUILayout.LabelField("LOD Generation", EditorStyles.boldLabel);
-            EditorGUILayout.Space(4);
+            var ctx = Context;
+            if (ctx == null || ctx.LodGroup == null)
+            {
+                DrawNoGroup();
+                return;
+            }
+            if (groupStale) ReadGroup();
 
-            DrawDetectAndCreate(ctx);
-            if (ctx.LodGroup == null) return;
-
-            DrawWorkflowHint();
-            DrawExistingLodTable();
-            DrawSettingsPanel(ctx);
-            DrawResultsAndClear();
+            UiSection.Gap();
+            DrawLevels();
+            UiSection.Gap();
+            DrawRatios();
+            UiSection.Gap();
+            DrawCoreSettings();
+            UiSection.Gap();
+            int startLod = baselineStartLod;
+            string blocked = JobBlockedBy ?? (baselineSourceTris == 0 ? "The source LOD has no mesh to reduce" : null);
+            if (UiActions.Primary($"Generate LOD{startLod}–LOD{startLod + generateLodCount - 1}",
+                    "Make the levels from the source LOD. Runs in the background; Cancel in the strip below. " +
+                    "The levels this tab made before are replaced; Undo takes the run back.", blocked))
+                Later(StartGenerate);
+            UiStatus.Message(lastGenerationState, lastGenerationError);
+            if (lastResults.Count > 0 || generatedObjects.Count > 0)
+            {
+                UiSection.Gap();
+                DrawResult();
+            }
         }
 
-        // ── Detect / create LODGroup section ──
-        // Used by both the standalone LOD Gen tab AND Prefab Builder's right
-        // panel (when no LODGroup is selected, both surfaces should show the
-        // "Create LODGroup" affordance instead of an empty Settings panel).
-        internal void DrawDetectAndCreate(UvToolContext sharedCtx)
+        public override IEnumerable<UvCanvasView.FillModeEntry> GetFillModes()
         {
-            if (sharedCtx == null) return;
-            ctx = sharedCtx;
-            if (sharedCtx.LodGroup != null) return;
+            yield return new UvCanvasView.FillModeEntry { name = "Shells" };
+        }
 
-            var selected = Selection.activeGameObject;
-            var siblings = FindLodSiblings(selected);
+        // ── No LODGroup: what the selection offers ──
+
+        void DrawNoGroup()
+        {
+            if (selectionStale) ReadSelection();
+            switch (found)
+            {
+                case Found.Siblings:
+                    if (UiEmptyState.Draw("LOD objects found",
+                            $"'{foundFor.name}' has LOD siblings named _LOD{{N}}. Create a LODGroup over them to generate more levels.",
+                            "Create LODGroup", "Make a LODGroup on the objects' parent with each object at its LOD, with Undo."))
+                        Later(CreateFromSiblings);
+                    foreach (string line in foundLines) UiStatus.Note(line);
+                    break;
+                case Found.Chains:
+                    if (UiEmptyState.Draw("Several LOD chains",
+                            "Select a mesh of one chain to make its LODGroup, or gather every chain into one LODGroup by the _LOD{N} names.",
+                            "Add LOD Group", AddByNameTooltip))
+                        Later(CreateByName);
+                    break;
+                case Found.Renderers:
+                    if (UiEmptyState.Draw("No LODGroup",
+                            "The selection has renderers but no LOD siblings. Add LOD Group gathers them into one LODGroup.",
+                            "Add LOD Group", AddByNameTooltip))
+                        Later(CreateByName);
+                    break;
+                default:
+                    UiEmptyState.Draw("No model selected",
+                        "Select a LODGroup in the UV2 Transfer tab, or an object named with a LOD suffix (MyObject_LOD0) to find its LOD siblings.");
+                    break;
+            }
+        }
+
+        const string AddByNameTooltip = "Names ending _LOD{N} go to LOD N, the rest to LOD0; LODGroups below are replaced. With Undo.";
+
+        // Read once after the selection or the hierarchy changed, never on a repaint.
+        void ReadSelection()
+        {
+            selectionStale = false;
+            foundFor = Selection.activeGameObject;
+            foundSiblings = null;
+            foundLines.Clear();
+            found = Found.Nothing;
+            if (foundFor == null) return;
+            var siblings = LodGroupUtility.FindLodSiblings(foundFor);
             if (siblings != null && siblings.Count > 0)
             {
-                RefreshDetectedLodCache(selected, siblings);
-                EditorGUILayout.HelpBox("LOD objects detected — create a LODGroup to continue.", MessageType.Info);
-                EditorGUILayout.Space(4);
-                EditorGUILayout.LabelField("Detected LODs", EditorStyles.boldLabel);
-                foreach (var (go, lodIndex, rendererCount, triangleCount) in cachedDetectedLods)
+                found = Found.Siblings;
+                foundSiblings = siblings;
+                foreach (var (go, lodIndex) in siblings)
                 {
-                    EditorGUILayout.LabelField(
-                        $"  LOD{lodIndex}: {go.name}  ({rendererCount} renderer{(rendererCount != 1 ? "s" : "")}, {triangleCount:N0} tris)",
-                        EditorStyles.miniLabel);
-                }
-                EditorGUILayout.Space(6);
-                var bgc = GUI.backgroundColor;
-                GUI.backgroundColor = new Color(.4f, .8f, .4f);
-                if (GUILayout.Button("Create LODGroup", GUILayout.Height(28)))
-                    CreateLodGroup(siblings);
-                GUI.backgroundColor = bgc;
-            }
-            else if (LodGroupUtility.HasAmbiguousLodChains(selected))
-            {
-                EditorGUILayout.HelpBox("Multiple LOD chains detected. Select a mesh from the chain to create its LODGroup, " +
-                    "or gather every chain into one LODGroup here by the _LOD{N} names.", MessageType.Info);
-                EditorGUILayout.Space(6);
-                DrawAddLodGroupByNameButton(selected);
-            }
-            else if (selected != null && SelectionHasRenderers(selected))
-            {
-                EditorGUILayout.HelpBox(
-                    "No LOD siblings detected, but child renderers found.\n" +
-                    "Add LOD Group gathers them into one LODGroup: names ending _LOD{N} go to LOD N, the rest to LOD0; " +
-                    "LODGroups below are replaced.",
-                    MessageType.Info);
-                EditorGUILayout.Space(6);
-                DrawAddLodGroupByNameButton(selected);
-            }
-            else
-            {
-                EditorGUILayout.HelpBox(
-                    "Assign a LODGroup in the UV2 Transfer tab first.\n" +
-                    "Or select a GameObject with a LOD suffix (e.g. MyObject_LOD0) to auto-detect LOD siblings.",
-                    MessageType.Info);
-            }
-        }
-
-        void DrawAddLodGroupByNameButton(GameObject selected)
-        {
-            var bgc = GUI.backgroundColor;
-            GUI.backgroundColor = new Color(.4f, .8f, .4f);
-            if (GUILayout.Button("Add LOD Group", GUILayout.Height(28)))
-            {
-                var lodGroup = LodHierarchy.CreateByName(selected, out int levels, out int removed);
-                if (lodGroup != null)
-                {
-                    ctx.Refresh(lodGroup);
-                    requestRepaint?.Invoke();
-                    UvtLog.Info($"[LOD Gen] Created LODGroup on '{selected.name}': {levels} LOD level(s) by name" +
-                        (removed > 0 ? $", {removed} LODGroup(s) below replaced." : "."));
+                    var renderers = go.GetComponentsInChildren<Renderer>();
+                    int tris = 0;
+                    foreach (var r in renderers)
+                    {
+                        var mf = r.GetComponent<MeshFilter>();
+                        tris += GetTriangleCount(mf != null ? mf.sharedMesh : null);
+                    }
+                    foundLines.Add($"LOD{lodIndex}: {go.name} ({renderers.Length} renderer{(renderers.Length != 1 ? "s" : "")}, {tris:N0} tris)");
                 }
             }
-            GUI.backgroundColor = bgc;
+            else if (LodGroupUtility.HasAmbiguousLodChains(foundFor)) found = Found.Chains;
+            else if (foundFor.GetComponentInChildren<Renderer>() != null) found = Found.Renderers;
         }
 
-        void DrawWorkflowHint()
+        void CreateFromSiblings()
         {
-            bool hasRepack = ctx.MeshEntries.Any(e => e.repackedMesh != null);
-            if (!hasRepack)
-            {
-                EditorGUILayout.HelpBox(
-                    "LODs can be generated at any point. For levels that share the source's lightmap UVs:\n" +
-                    "1. UV2 Transfer: Analyze → Weld → Repack → Transfer\n" +
-                    "2. LOD Gen: Generate new LODs\n" +
-                    "3. Overwrite FBX below (saves everything)",
-                    MessageType.Info);
-            }
+            if (foundSiblings == null || foundSiblings.Count == 0) return;
+            var lodGroup = CreateLodGroupStatic(foundSiblings);
+            if (lodGroup == null) return;
+            Context.Refresh(lodGroup);
+            UvtLog.Info($"[LOD Gen] Created LODGroup on '{lodGroup.gameObject.name}' with {foundSiblings.Count} LODs.");
+            MarkAllStale();
         }
 
-        void DrawExistingLodTable()
+        void CreateByName()
         {
-            int sourceTris = 0;
-            EditorGUILayout.LabelField("Existing LODs", EditorStyles.boldLabel);
+            var selected = foundFor;
+            if (selected == null) return;
+            var lodGroup = LodHierarchy.CreateByName(selected, out int levels, out int removed);
+            if (lodGroup == null) return;
+            Context.Refresh(lodGroup);
+            UvtLog.Info($"[LOD Gen] Created LODGroup on '{selected.name}': {levels} LOD level(s) by name" +
+                (removed > 0 ? $", {removed} LODGroup(s) below replaced." : "."));
+            MarkAllStale();
+        }
+
+        // ── The group's levels ──
+
+        /// <summary>
+        /// The group's levels as the tab shows them, and where Generate starts: after the last level
+        /// with a mesh that this tab did not make (the levels it made are replaced by the next run, so
+        /// they neither move the start nor clamp the ratio sliders). Read on an event, not a repaint.
+        /// </summary>
+        void ReadGroup()
+        {
+            groupStale = false;
+            levelRows.Clear();
+            GetGenerationBaseline(out baselineSourceTris, out baselineStartLod, out baselineLastRatio);
+            var ctx = Context;
             for (int li = 0; li < ctx.LodCount; li++)
             {
-                var ee = ctx.ForLod(li);
-                if (ee.Count == 0) continue;
-                int lodTris = 0, lodVerts = 0;
-                foreach (var e in ee)
+                var entries = ctx.ForLod(li);
+                if (entries.Count == 0) continue;
+                var row = new LevelRow { lod = li, source = li == ctx.SourceLodIndex };
+                foreach (var e in entries)
                 {
                     Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
                     if (m == null) continue;
-                    lodTris += GetTriangleCount(m);
-                    lodVerts += m.vertexCount;
+                    row.triangles += GetTriangleCount(m);
+                    row.vertices += m.vertexCount;
                 }
-                if (li == ctx.SourceLodIndex) sourceTris = lodTris;
-                bool isSrc = li == ctx.SourceLodIndex;
-                string prefix = isSrc ? "► " : "  ";
-                float pct = sourceTris > 0 ? (float)lodTris / sourceTris * 100f : 100f;
-                EditorGUILayout.LabelField(
-                    $"{prefix}LOD{li}: {lodTris:N0} tris  {lodVerts:N0} verts  ({pct:F0}%)",
-                    isSrc ? EditorStyles.boldLabel : EditorStyles.miniLabel);
+                levelRows.Add(row);
             }
-        }
-
-        // ── Settings panel ──
-        // Renders the LOD-count slider, per-target ratio sliders, simplifier
-        // weights, and the Generate button. Designed for embedding into the
-        // standalone LOD Gen tab AND Prefab Builder's right column.
-        // The caller passes the active context so the tool's own ctx
-        // reference is retargeted before the Generate action fires.
-        internal void DrawSettingsPanel(UvToolContext sharedCtx)
-        {
-            if (sharedCtx == null) return;
-            ctx = sharedCtx;
-            if (ctx.LodGroup == null)
-            {
-                DrawDetectAndCreate(ctx);
-                return;
-            }
-            GetGenerationBaseline(out int sourceTris, out int startLod, out float lastRatio);
-            DrawSettingsPanel(sourceTris, startLod, lastRatio);
         }
 
         // Generate replaces the objects owned by this context. They must not
         // change the next run's level numbers or clamp its ratio sliders.
         internal void GetGenerationBaseline(out int sourceTris, out int startLod, out float lastRatio)
         {
+            var ctx = Context;
             sourceTris = 0;
             int lastExistingLod = -1, lastLodTris = 0;
             var generated = new HashSet<GameObject>(generatedObjects);
@@ -334,54 +372,48 @@ namespace SashaRX.UnityMeshLab
                 ? (float)lastLodTris / sourceTris : 1f;
         }
 
-        void DrawSettingsPanel(int sourceTris, int startLod, float lastRatio)
+        void DrawLevels() => UiSection.Draw("Levels", () =>
         {
-            EditorGUILayout.Space(8);
-            EditorGUILayout.LabelField($"Generate LOD{startLod}+", EditorStyles.boldLabel);
-
-            generateLodCount = EditorGUILayout.IntSlider("Count", generateLodCount, 1, 4);
-            generateReductionStep = EditorGUILayout.Slider("Reduction per LOD",generateReductionStep,2,8);
-            if (GUILayout.Button($"Set {generateReductionStep:F1}× reduction each level"))
-                generateLodRatios = SteppedRatios(lastRatio,generateReductionStep,4);
-
-            if (lastRatio < 1f)
+            int sourceTris = 0;
+            foreach (var row in levelRows) if (row.source) sourceTris = row.triangles;
+            foreach (var row in levelRows)
             {
+                float share = sourceTris > 0 ? (float)row.triangles / sourceTris : 1f;
+                string text = $"LOD{row.lod}: {row.triangles:N0} tris, {row.vertices:N0} verts" + (row.source ? " (source)" : $" ({share:P0})");
+                UiStatus.Line(row.source ? UiState.Ok : UiState.NotRun, text,
+                    row.source ? "The levels are reduced from this one." : "A level of the group, as it is now.");
+            }
+        }, "The LODGroup's levels now, triangles and vertices of each.");
+
+        // ── Ratios ──
+
+        void DrawRatios() => UiSection.Draw($"Generate LOD{baselineStartLod}+", () =>
+        {
+            float lastRatio = baselineLastRatio;
+            generateLodCount = UiFields.IntSlider("Count", "How many levels to make after the last one kept.", generateLodCount, 1, 4);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                generateReductionStep = UiFields.Slider("Reduction per LOD", "How many times fewer triangles each level may keep than the one before.",
+                    generateReductionStep, 2, 8);
+                if (UiActions.Button("Set", $"Set every ratio to {generateReductionStep:F1}× fewer triangles than the level before."))
+                    generateLodRatios = SteppedRatios(lastRatio, generateReductionStep, 4);
+            }
+            if (lastRatio < 1f)
                 for (int i = 0; i < generateLodCount && i < generateLodRatios.Length; i++)
-                {
                     if (generateLodRatios[i] >= lastRatio && lastRatio > 0.01f)
                         generateLodRatios[i] = lastRatio / Mathf.Pow(generateReductionStep, i + 1);
-                }
-            }
 
             for (int i = 0; i < generateLodCount && i < generateLodRatios.Length; i++)
             {
                 float maxRatio = i == 0 ? lastRatio * 0.99f : generateLodRatios[i - 1] * 0.99f;
                 if (maxRatio < 0.001f) maxRatio = 0.001f;
                 if (generateLodRatios[i] > maxRatio) generateLodRatios[i] = maxRatio / generateReductionStep;
-
-                int targetLod = startLod + i;
-                generateLodRatios[i] = EditorGUILayout.Slider(
-                    $"  LOD{targetLod}", generateLodRatios[i], 0.001f, maxRatio);
-                int estTris = Mathf.RoundToInt(sourceTris * generateLodRatios[i]);
-                EditorGUILayout.LabelField($"      target ≈ {estTris:N0} tris ({generateLodRatios[i] * 100f:F0}% of source)", EditorStyles.miniLabel);
-                EditorGUILayout.LabelField("      a ceiling: the level stops earlier where its pixel error allows no more", EditorStyles.miniLabel);
+                generateLodRatios[i] = UiFields.Slider($"LOD{baselineStartLod + i} ratio",
+                    "The most triangles the level keeps, as a share of the source's: a ceiling. The level stops earlier where its pixel error allows no more.",
+                    generateLodRatios[i], 0.001f, maxRatio);
+                UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * generateLodRatios[i]):N0} tris ({generateLodRatios[i]:P1} of the source)");
             }
-
-            DrawCoreSettings();
-            DrawGenerateButton(startLod);
-        }
-
-        void DrawGenerateButton(int startLod)
-        {
-            EditorGUILayout.Space(6);
-            var bg = GUI.backgroundColor;
-            GUI.backgroundColor = new Color(.7f, .4f, .95f);
-            // One operation at a time: a run in another tab holds the working meshes Generate reads.
-            using (new EditorGUI.DisabledScope(UvProgress.IsActive))
-                if (GUILayout.Button($"Generate LOD{startLod}–LOD{startLod + generateLodCount - 1}", GUILayout.Height(30)) && ConfirmPrefabUnpack())
-                    ExecGenerateLods(startLod);
-            GUI.backgroundColor = bg;
-        }
+        }, "How many levels, and the most triangles each may keep.");
 
         /// <summary>The core's settings: the error in pixels, what counts as a shape edge, lightmap seams; the rest under Fine-tuning.</summary>
         void DrawCoreSettings()
@@ -413,44 +445,18 @@ namespace SashaRX.UnityMeshLab
             }, "How the levels are reduced: every level from the source, its error from the screen, its ratio a ceiling.");
         }
 
-        /// <summary>
-        /// Generate adds objects under the LODGroup, which a prefab instance does not take, so it
-        /// unpacks the outermost instance completely. That loses the link of the whole instance
-        /// (a level or a set the model is nested in), so the user is asked first.
-        /// </summary>
-        bool ConfirmPrefabUnpack()
+        // ── Result ──
+
+        void DrawResult() => UiSection.Draw("Result", () =>
         {
-            var root = ctx.LodGroup ? ctx.LodGroup.gameObject : null;
-            if (root == null || !PrefabUtility.IsPartOfPrefabInstance(root)) return true;
-            var outer = PrefabUtility.GetOutermostPrefabInstanceRoot(root);
-            if (outer == null) return true;
-            return EditorUtility.DisplayDialog("Unpack the prefab instance?",
-                $"'{root.name}' is part of the prefab instance '{outer.name}'. Generated LODs are new objects under it, which a prefab instance does not take: " +
-                $"'{outer.name}' is unpacked completely first and loses its link to the prefab, with everything nested in it.\n\n" +
-                "Undo restores the instance together with the generation.", "Unpack and generate", "Cancel");
-        }
-
-        void DrawResultsAndClear()
-        {
-            if (!string.IsNullOrEmpty(lastGenerationError)) EditorGUILayout.HelpBox(lastGenerationError, MessageType.Warning);
-            if (lastResults.Count == 0 && generatedObjects.Count == 0) return;
-
-            if (lastResults.Count > 0)
-            {
-                EditorGUILayout.Space(6);
-                EditorGUILayout.LabelField("Generated", EditorStyles.boldLabel);
-                foreach (var r in lastResults) DrawCoreResult(r);
-            }
-
-            EditorGUILayout.Space(4);
-            var bgClear = GUI.backgroundColor;
-            GUI.backgroundColor = new Color(.9f, .3f, .3f);
+            foreach (var r in lastResults) DrawCoreResult(r);
             // One label: with a report shown this read "Clear Results" and still deleted the levels.
-            if (GUILayout.Button(new GUIContent("Delete Generated LODs", "Removes the levels this tab generated from the LODGroup and destroys their objects and meshes (Undo brings them back). The report goes with them."), GUILayout.Height(20)))
-                ClearGeneratedLods();
-            GUI.backgroundColor = bgClear;
-        }
-
+            if (generatedObjects.Count > 0 &&
+                UiActions.Button("Delete Generated LODs", "Removes the levels this tab generated from the LODGroup and destroys their objects " +
+                    "and meshes (Undo brings them back). The report goes with them.", UiRole.Danger, JobBlockedBy))
+                Later(ClearGeneratedLods);
+            UiStatus.Note("Save into the FBX with the footer below: Overwrite FBX or Export New FBX.");
+        });
 
         /// <summary>
         /// A core level's account: its state, triangles against its ceiling, and the note that
@@ -483,49 +489,92 @@ namespace SashaRX.UnityMeshLab
 
         internal void ClearGeneratedLods()
         {
-            LodGroupUtility.ClearGeneratedLods(ctx);
+            if (Context == null) return;
+            LodGroupUtility.ClearGeneratedLods(Context);
             lastResults.Clear();
-            requestRepaint?.Invoke();
+            lastGenerationError = null;
+            MarkAllStale();
+            SceneView.RepaintAll();
         }
 
-        void ExecGenerateLods(int startLod)
+        // ── Generate ──
+
+        void StartGenerate()
         {
-            if (ctx.LodGroup == null) return;
+            if (Context?.LodGroup == null || !ConfirmPrefabUnpack()) return;
+            var job = GenerateJob(baselineStartLod);
+            if (job != null) Run(job);
+            Repaint();
+        }
+
+        /// <summary>
+        /// Generate adds objects under the LODGroup, which a prefab instance does not take, so it
+        /// unpacks the outermost instance completely. That loses the link of the whole instance
+        /// (a level or a set the model is nested in), so the user is asked first.
+        /// </summary>
+        bool ConfirmPrefabUnpack()
+        {
+            var root = Context.LodGroup ? Context.LodGroup.gameObject : null;
+            if (root == null || !PrefabUtility.IsPartOfPrefabInstance(root)) return true;
+            var outer = PrefabUtility.GetOutermostPrefabInstanceRoot(root);
+            if (outer == null) return true;
+            return EditorUtility.DisplayDialog("Unpack the prefab instance?",
+                $"'{root.name}' is part of the prefab instance '{outer.name}'. Generated LODs are new objects under it, which a prefab instance does not take: " +
+                $"'{outer.name}' is unpacked completely first and loses its link to the prefab, with everything nested in it.\n\n" +
+                "Undo restores the instance together with the generation.", "Unpack and generate", "Cancel");
+        }
+
+        /// <summary>
+        /// The generation as a job, or null (the reason in the tab's message) when there is nothing
+        /// to generate. A level the tab made before is replaced, so the run starts where those
+        /// levels began.
+        /// </summary>
+        internal UiJob GenerateJob(int startLod)
+        {
+            var ctx = Context;
+            if (ctx?.LodGroup == null) return null;
             lastGenerationError = null;
-            if (generatedObjects.Count > 0)
-            {
-                GetGenerationBaseline(out _, out startLod, out _);
-            }
-            lastResults.Clear();
+            if (generatedObjects.Count > 0) GetGenerationBaseline(out _, out startLod, out _);
+            var job = LodPipelineOps.Job(ctx, startLod, BuildGenerationOptions(startLod), replaceGenerated: true, Finish, out string error);
+            if (job == null) Report(UiState.Error, error);
+            return job;
+        }
 
-            var opts = BuildGenerationOptions(startLod);
-
-            var result = LodPipelineOps.Generate(ctx, startLod, opts, replaceGenerated: true);
-            if (!result.ok)
+        void Finish(UiJobOutcome outcome, LodPipelineOps.Result result, Exception failed)
+        {
+            groupStale = true;
+            if (outcome == UiJobOutcome.Done && result != null && result.ok)
             {
-                lastGenerationError = result.error;
-                if (result.cancelled) UvtLog.Warn($"[GenerateLOD] {result.error}");
-                else UvtLog.Error($"[GenerateLOD] {result.error}");
-                requestRepaint?.Invoke();
-                return;
+                lastResults.Clear();
+                foreach (var info in result.perLod)
+                    lastResults.Add(new GeneratedLodInfo
+                    {
+                        meshName = info.meshName,
+                        simplifiedTris = info.simplifiedTris,
+                        lodLevel = info.lodLevel,
+                        targetRatio = info.targetRatio,
+                        actualRatio = info.actualRatio,
+                        targetTris = info.targetTris,
+                        targetNotReached = info.targetNotReached,
+                        reductionNote = info.reductionNote,
+                        core = info.core
+                    });
             }
+            else if (outcome == UiJobOutcome.Cancelled || result != null && result.cancelled)
+                Report(UiState.Warning, "Generation cancelled: the LODGroup is as it was.");
+            else
+                Report(UiState.Error, failed?.Message ?? result?.error ?? "Generation failed.");
+            SceneView.RepaintAll();
+            Repaint();
+        }
 
-            foreach (var info in result.perLod)
-            {
-                lastResults.Add(new GeneratedLodInfo
-                {
-                    meshName = info.meshName,
-                    simplifiedTris = info.simplifiedTris,
-                    lodLevel = info.lodLevel,
-                    targetRatio = info.targetRatio,
-                    actualRatio = info.actualRatio,
-                    targetTris = info.targetTris,
-                    targetNotReached = info.targetNotReached,
-                    reductionNote = info.reductionNote,
-                    core = info.core
-                });
-            }
-            requestRepaint?.Invoke();
+        void Report(UiState state, string error)
+        {
+            lastGenerationState = state;
+            lastGenerationError = error;
+            if (string.IsNullOrEmpty(error)) return;
+            if (state == UiState.Error) UvtLog.Error($"[GenerateLOD] {error}");
+            else UvtLog.Warn($"[GenerateLOD] {error}");
         }
 
         LodPipelineOps.Options BuildGenerationOptions(int startLod) => new LodPipelineOps.Options
@@ -540,72 +589,17 @@ namespace SashaRX.UnityMeshLab
             return ratios;
         }
 
-        public void OnDrawToolbarExtra() { }
+        // ── LOD siblings ──
 
-        public void OnDrawStatusBar() { }
-        public void OnDrawCanvasOverlay(UvCanvasView canvas, float cx, float cy, float sz) { }
-
-        public IEnumerable<UvCanvasView.FillModeEntry> GetFillModes()
-        {
-            yield return new UvCanvasView.FillModeEntry { name = "Shells" };
-        }
-
-        public void OnSceneGUI(SceneView sv) { }
-
-        // ── Auto-detect LOD siblings ──
-
-        // LODGroup supports at most eight levels; reject name-derived indices outside that range.
         /// <summary>
-        /// Given a GameObject whose name ends with a LOD suffix (e.g. Gazebo_LOD0),
-        /// find all sibling GameObjects under the same parent that share the same
-        /// base name but with different LOD indices. Returns null if the name doesn't
-        /// match the LOD pattern.
+        /// Given a GameObject whose name ends with a LOD suffix (e.g. Gazebo_LOD0), the sibling
+        /// GameObjects that share its base name with other LOD indices; null when the name has no
+        /// LOD suffix. A LODGroup holds at most eight levels: indices outside that are left out.
         /// </summary>
         internal static List<(GameObject go, int lodIndex)> FindLodSiblings(GameObject go) => LodGroupUtility.FindLodSiblings(go);
         internal static LODGroup CreateLodGroupStatic(List<(GameObject go, int lodIndex)> siblings) => LodGroupUtility.CreateLodGroupStatic(siblings);
         internal static void NormalizeSingleLodTransitionForGeneration(List<LOD> lods, int startLod) => LodGroupUtility.NormalizeSingleLodTransitionForGeneration(lods, startLod);
         internal static LODGroup CreateLodGroupFromRenderers(GameObject root) => LodGroupUtility.CreateLodGroupFromRenderers(root);
-
-        void CreateLodGroup(List<(GameObject go, int lodIndex)> siblings)
-        {
-            var lodGroup = CreateLodGroupStatic(siblings);
-            ctx.Refresh(lodGroup);
-            requestRepaint?.Invoke();
-
-            UvtLog.Info($"[LOD Gen] Created LODGroup on '{lodGroup.gameObject.name}' with {siblings.Count} LODs.");
-        }
-
-        void RefreshDetectedLodCache(GameObject selected, List<(GameObject go, int lodIndex)> siblings)
-        {
-            int selectionId = selected != null ? selected.GetInstanceID() : -1;
-            if (selectionId == cachedLodSelectionId && cachedDetectedLods.Count == siblings.Count)
-                return;
-
-            cachedLodSelectionId = selectionId;
-            cachedDetectedLods.Clear();
-            foreach (var (go, lodIndex) in siblings)
-            {
-                var renderers = go.GetComponentsInChildren<Renderer>();
-                int tris = 0;
-                foreach (var r in renderers)
-                {
-                    var mf = r.GetComponent<MeshFilter>();
-                    tris += GetTriangleCount(mf != null ? mf.sharedMesh : null);
-                }
-                cachedDetectedLods.Add((go, lodIndex, renderers.Length, tris));
-            }
-        }
-
-        bool SelectionHasRenderers(GameObject selected)
-        {
-            int selectionId = selected != null ? selected.GetInstanceID() : -1;
-            if (selectionId != cachedRendererSelectionId)
-            {
-                cachedRendererSelectionId = selectionId;
-                cachedSelectionHasRenderers = selected != null && selected.GetComponentInChildren<Renderer>() != null;
-            }
-            return cachedSelectionHasRenderers;
-        }
 
         static int GetTriangleCount(Mesh mesh)
         {

@@ -27,7 +27,7 @@ code or native plugins from the editor assembly.
 | `mesh_view` | `MeshInspection`, `UvCanvasView`, `MeshViewport3D`, `UvLayer3D` | Shared projection, shading, inspection and overlays |
 | `hierarchy` | `LodHierarchy`, `LodGroupUtility` | Hierarchy and LODGroup operations with Undo |
 | `mesh_assets` | `context.Assets`, `FbxExport`, `SidecarStore`, `VariantExportPipeline` | Saving, export intents, sidecars and variants |
-| `meshoptimizer` | `MeshSimplifier`, `LodPipelineOps` | Single-mesh simplification and batching into LOD levels |
+| `meshoptimizer` | `Editor/Lod/` (LOD core), `LodPipelineOps`, `MeshSimplifier.SimplifyGeometry` | LOD levels, and indexed-geometry simplification for Remesh |
 | `uv_transfer` | `UvTransferWorkflow`, `UvTransferPipeline` | Reusable UV pipeline and its controls |
 | `remesh` | `RemeshPipeline`, `RemeshNative`, `RemeshPreview` | Voxelization, unwrap and stage results |
 | `baking` | CPU/GPU baker and BVH libraries | Baking and projection |
@@ -35,9 +35,9 @@ code or native plugins from the editor assembly.
 | `benchmark` | `SweepRunner`, `BenchmarkRunner` | Pipeline sweeps and reports |
 
 LOD generation and individual mesh reduction use the same meshoptimizer library.
-`LodPipelineOps` supplies the level ratios and adds grouping/LODGroup bookkeeping.
-Meshes with attributes use `MeshSimplifier.Simplify`; indexed geometry before
-unwrap uses `MeshSimplifier.SimplifyGeometry`. The latter retains the native
+LOD levels come from the LOD core (`Editor/Lod/`, see `LOD_GENERATOR.md`);
+`LodPipelineOps` runs it as a job and adds grouping/LODGroup bookkeeping. Indexed
+geometry before unwrap uses `MeshSimplifier.SimplifyGeometry`. The latter retains the native
 regularization/fold settings and error-only target (`targetTriangles = 0`).
 Remesh is a consumer of simplification rather than its owner.
 

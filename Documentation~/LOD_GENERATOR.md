@@ -23,6 +23,26 @@ tests and measurement notes were removed in the rebuild (December 2026).
 * **Far levels drop specks.** From LOD2 on, meshoptimizer's Prune removes small
   disconnected pieces that the error allows to go.
 
+## How a run goes
+
+Generate is a job (`LodPipelineOps.Job`, a `UiJob`): the editor stays live, progress and
+Cancel are in the strip at the bottom of the window, and the run goes on when another
+tab is shown.
+
+1. **Plan** (main thread): the settings checked and, from the LODGroup as it is (the
+   levels a previous run made taken out), the heights the group will end with. Nothing
+   changes.
+2. **Read** (main thread, a mesh a step): each source mesh read once, through a readable
+   copy when its Read/Write is off.
+3. **Reduce** (worker): the levels of every source. Cancel stops at the next run.
+4. **Write** (main thread, one Undo step): the meshes, the objects and the LODGroup. A
+   group whose heights changed since Plan is refused; anything that fails here is undone
+   and every mesh made destroyed.
+
+Nothing is made before the last stage, so a cancelled run leaves the group as it was.
+Prefab Builder's Build runs the same stages in one call; its per-level ↻ makes one
+level's meshes again in place, as a job (`LodPipelineOps.RegenerateLevelJob`).
+
 ## What holds a level
 
 `LodFeatures` finds what a level keeps, and each level's report names the one
@@ -59,7 +79,8 @@ square to the level's normals. `LodReducer.NativeReady` refuses an older binary.
 | `Editor/Lod/LodChain.cs` | The levels: error, ceilings, retries, freed shape edges |
 | `Editor/Lod/LodMeasure.cs`, `LodDistance.cs` | Measures against the source |
 | `Editor/Lod/LodReport.cs` | A level's note and state in words |
-| `Editor/LodPipelineOps.cs` | Generate: chains on a worker, objects, LODGroup, Undo |
+| `Editor/LodPipelineOps.cs` | Generate in stages (`Run`: Plan, Read, Reduce, Commit), as a job or in one call |
+| `Editor/Tools/LodGenerationTool.cs` | The LOD Gen tab, on `MeshLabTab` and `Editor/Ui` |
 
 Tests: `LodChainTests`, `LodMeasureTests` (pure, on `LodTestShapes`),
 `LodCoreGenerateTests` and `LodGenerationToolTests` (in Unity).
