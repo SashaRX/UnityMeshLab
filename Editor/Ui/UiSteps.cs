@@ -36,6 +36,11 @@ namespace SashaRX.UnityMeshLab
         public bool Apart;
         /// <summary>The step's action as a small button under it (null: none), with what it does and why it is off.</summary>
         public string Action, ActionTooltip, ActionBlockedBy;
+        /// <summary>
+        /// The step's work in flight, 0..1, below 0 while it is not known; null while none runs. Drawn on the step's
+        /// button in the colour of its state, beside the strip at the bottom of the window, which has the Cancel.
+        /// </summary>
+        public float? Progress;
     }
 
     internal static class UiSteps
@@ -126,6 +131,11 @@ namespace SashaRX.UnityMeshLab
             var labels = new GUIContent[steps.Count];
             for (int i = 0; i < steps.Count; i++) labels[i] = new GUIContent(steps[i].Title, TabTooltip(steps[i]));
             int picked = GUILayout.Toolbar(current, labels);
+            if (Event.current.type == EventType.Repaint)
+            {
+                Rect row = GUILayoutUtility.GetLastRect();
+                for (int i = 0; i < steps.Count; i++) DrawProgress(TabRect(row, i, steps.Count), steps[i]);
+            }
             return picked == current ? -1 : picked;
         }
 
@@ -155,7 +165,33 @@ namespace SashaRX.UnityMeshLab
             bool clicked = GUI.Toggle(row, chosen, text, StepStyle) != chosen;
             if (step.State.HasValue && Event.current.type == EventType.Repaint)
                 UiStatus.Icon(new Rect(row.x + UiTheme.RowGap, row.y, IconRoom, row.height), step.State.Value);
+            if (Event.current.type == EventType.Repaint) DrawProgress(row, step);
             return clicked;
+        }
+
+        /// <summary>The button of step <paramref name="index"/> in the row of tabs: the row in equal parts.</summary>
+        internal static Rect TabRect(Rect row, int index, int count)
+        {
+            float width = count > 0 ? row.width / count : 0f;
+            return new Rect(row.x + index * width, row.y, width, row.height);
+        }
+
+        /// <summary>The part of a step's button its work has done: all of it while the fraction is not known.</summary>
+        internal static Rect ProgressDone(Rect button, float fraction)
+        {
+            float share = fraction < 0f ? 1f : Mathf.Clamp01(fraction);
+            return new Rect(button.x + 1f, button.y + 1f, Mathf.Max(0f, button.width - 2f) * share, Mathf.Max(0f, button.height - 2f));
+        }
+
+        // The step's work in flight on its button: the done part washed in the state's colour, pulsing as a working
+        // tab's button does, over a bar along the lower edge. Nothing repaints for it: the hub repaints the window
+        // ten times a second while it lives.
+        static void DrawProgress(Rect button, UiStep step)
+        {
+            if (!step.Progress.HasValue) return;
+            Rect done = ProgressDone(button, step.Progress.Value);
+            EditorGUI.DrawRect(done, UiTheme.StepProgressWash(step.State, HubTabBar.Pulse(EditorApplication.timeSinceStartup)));
+            EditorGUI.DrawRect(new Rect(done.x, done.yMax - UiTheme.StepProgressHeight, done.width, UiTheme.StepProgressHeight), UiTheme.StepProgress(step.State));
         }
 
         static bool StepAction(UiStep step)
