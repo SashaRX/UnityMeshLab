@@ -1256,26 +1256,6 @@ namespace SashaRX.UnityMeshLab
             finally { if (abandoned != null) abandoned.sessionEnded = true; }
         }
 
-        /// <summary>
-        /// Leaves <paramref name="pack"/> to finish on its own. Script reloads stay locked until its
-        /// session has ended: a domain reload under the running native call would leave the atlas
-        /// and the session to nobody. Called on the main thread.
-        /// </summary>
-        static void Abandon(Task pack)
-        {
-            var abandoned = new AbandonedPack { pack = pack };
-            s_abandonedPack = abandoned;
-            EditorApplication.LockReloadAssemblies();
-            EditorApplication.CallbackFunction unlock = null;
-            unlock = () =>
-            {
-                if (!abandoned.sessionEnded) return;
-                EditorApplication.update -= unlock;
-                EditorApplication.UnlockReloadAssemblies();
-            };
-            EditorApplication.update += unlock;
-        }
-
         static void EndNativeSessionNow()
         {
             try { XatlasNative.xatlasDestroy(); }
@@ -1298,6 +1278,26 @@ namespace SashaRX.UnityMeshLab
             {
                 this.pack = pack;
                 detail = $"{shellCount} shells @ {internalRes}²";
+            }
+
+            /// <summary>
+            /// Leaves <paramref name="running"/> to finish on its own. Script reloads stay locked
+            /// until its session has ended: a domain reload under the running native call would
+            /// leave the atlas and the session to nobody. Called on the main thread.
+            /// </summary>
+            static void Abandon(Task running)
+            {
+                var abandoned = new AbandonedPack { pack = running };
+                s_abandonedPack = abandoned;
+                EditorApplication.LockReloadAssemblies();
+                EditorApplication.CallbackFunction unlock = null;
+                unlock = () =>
+                {
+                    if (!abandoned.sessionEnded) return;
+                    EditorApplication.update -= unlock;
+                    EditorApplication.UnlockReloadAssemblies();
+                };
+                EditorApplication.update += unlock;
             }
 
             /// <summary>Looks at the pack once; true when the wait is over, the pack ended or abandoned.</summary>
