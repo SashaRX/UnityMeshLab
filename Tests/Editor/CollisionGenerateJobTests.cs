@@ -108,6 +108,49 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        List<CollisionReport.Node> Report => (List<CollisionReport.Node>)typeof(CollisionMeshTool).GetField("lastReport", Private).GetValue(tool);
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void EverySourceNodeIsReportedWithItsFit(bool convex)
+        {
+            Model(2);
+            SetMode(convex);
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(2, Report.Count);
+            foreach (var node in Report)
+            {
+                Assert.AreEqual(convex ? CollisionReport.Built.Hulls : CollisionReport.Built.Simplified, node.built, node.error);
+                Assert.AreEqual(6 * 6 * 6 * 2, node.sourceTriangles);
+                Assert.Greater(node.resultTriangles, 0);
+                Assert.IsTrue(node.fit.Measured);
+                // A box's collider is the box: it fits within a hundredth of its size.
+                Assert.Less(node.fit.MaxOfDiagonal, .01f);
+                StringAssert.Contains(node.mesh, CollisionReport.Text(Report));
+            }
+        }
+
+        [Test]
+        public void AMeshWithoutFacesIsReportedNotBuilt()
+        {
+            Model(2);
+            var ctx = (UvToolContext)typeof(CollisionMeshTool).GetField("ctx", Private).GetValue(tool);
+            var flat = new Mesh { name = "Flat_LOD0" };
+            flat.SetVertices(new[] { Vector3.zero, Vector3.right, Vector3.right * 2 });
+            flat.SetTriangles(new[] { 0, 1, 2 }, 0);
+            owned.Add(flat);
+            ctx.MeshEntries[1].originalMesh = flat;
+            ctx.MeshEntries[1].renderer.GetComponent<MeshFilter>().sharedMesh = flat;
+            SetMode(false);
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(2, Report.Count);
+            Assert.AreEqual(1, Generated.Count, "the good mesh is still built");
+            var failed = Report.Find(node => node.built == CollisionReport.Built.Failed);
+            Assert.IsNotNull(failed);
+            Assert.IsNotEmpty(failed.error);
+            StringAssert.Contains("1 not built", CollisionReport.Text(Report));
+        }
+
         [Test]
         public void CancelledJobLeavesNoMeshAndKeepsTheLastResult()
         {
