@@ -270,6 +270,27 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(check.IsRunning);
         }
 
+        [Test]
+        public void LeavingTheTabStopsACheckOfTheBakedProbes()
+        {
+            UiJobOutcome? outcome = null;
+            var check = new UiJob("A check of the bake").InSlices("Waiting", Forever).Then((ended, error) => outcome = ended);
+            tool.StartBakeCheck(check, "not started");
+            try
+            {
+                Assert.IsTrue(check.IsRunning);
+                tool.OnDeactivate();
+                active = false;
+                check.Advance();
+            }
+            finally
+            {
+                check.Cancel();
+                check.Advance();
+            }
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome, "a check went on after the tab was left: its findings would be of a bake nobody watches");
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void CalculationStatusOnlyOffersAvailableActions(bool showInScene)
