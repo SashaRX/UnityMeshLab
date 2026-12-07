@@ -837,6 +837,7 @@ namespace SashaRX.UnityMeshLab
                 references[merge.kept.meshName] = Resolve(document, tagged, merge.kept.meshName, node: kept);
                 mergeRemovals.AddRange(MergeRemovals(document, tagged, merge, kept).Select(node => (merge, node)));
             }
+            RequireSeparateMerges(keptNodes, mergeRemovals);
             foreach (var lod in plan.lods)
             {
                 RequireLodSibling(scene, Ref(lod.sourceName), lod.name, preserveHierarchy);
@@ -992,6 +993,32 @@ namespace SashaRX.UnityMeshLab
             var slots = SubmeshSlots(mesh, node, tag);
             RequireMaterials(slots, edit.materials, edit.replaced, edit.nodeName);
             return ((edit, node, slots), (tag.ordinal, index));
+        }
+
+        // Merges of differently merged instances of one model must not share a node: one kept by
+        // two merges, one merge's kept node taken in by another, or a node taken in by two, would
+        // lose or double geometry in the file.
+        static void RequireSeparateMerges(Dictionary<(string mesh, string node), FbxNode> keptNodes,
+            List<(FbxStructurePlan.Merge merge, FbxNode node)> removals)
+        {
+            var kept = new List<FbxNode>();
+            foreach (var pair in keptNodes)
+            {
+                if (kept.Contains(pair.Value))
+                    throw new FbxStructureRefusalException($"'{pair.Key.node}': two merges keep the same FBX node; the file can hold one of them");
+                kept.Add(pair.Value);
+            }
+            var taken = new List<(FbxStructurePlan.Merge merge, FbxNode node)>();
+            foreach (var removal in removals)
+            {
+                string name = removal.node.GetName();
+                if (kept.Contains(removal.node))
+                    throw new FbxStructureRefusalException($"'{name}' is kept by one merge and merged into '{removal.merge.kept.nodeName}' by another; the file cannot do both");
+                var other = taken.Find(t => t.node == removal.node);
+                if (other.node != null && other.merge != removal.merge)
+                    throw new FbxStructureRefusalException($"'{name}' is merged into both '{other.merge.kept.nodeName}' and '{removal.merge.kept.nodeName}'; the file can hold its faces once");
+                taken.Add(removal);
+            }
         }
 
         static int NodeIndex(FbxMesh mesh, FbxNode node)

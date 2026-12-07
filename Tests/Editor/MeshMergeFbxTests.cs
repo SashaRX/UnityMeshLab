@@ -319,6 +319,46 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void MergesOfTwoInstancesThatShareANodeAreRefused()
+        {
+            // One instance merges Bolt into Crate; another, all three alike, merges Other into Bolt.
+            var (path, ctx, instance) = Scene(false);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "first merge"));
+
+            var second = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            created.Add(second);
+            var renderers = second.GetComponentsInChildren<MeshRenderer>();
+            var material = instance.GetComponentsInChildren<MeshRenderer>().First().sharedMaterial;
+            foreach (var r in renderers)
+            {
+                r.sharedMaterial = material;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(r);
+            }
+            var lods = second.AddComponent<LODGroup>();
+            lods.SetLODs(new[] { new LOD(.1f, renderers.Cast<Renderer>().ToArray()) });
+            var ctx2 = new UvToolContext();
+            ctx2.Refresh(lods);
+            var report2 = MeshSplitMerge.Scan(ctx2);
+            Assert.AreEqual(1, report2.merge.Count);
+            var entries = report2.merge[0].entries;
+            entries.RemoveAll(e => e.renderer.name == "Crate");
+            entries.Sort((a, b) => a.renderer.name == "Bolt" ? -1 : b.renderer.name == "Bolt" ? 1 : 0);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx2, report2.merge, "second merge"));
+
+            var group = ctx.MeshEntries.Concat(ctx2.MeshEntries)
+                .Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
+            using var plan = FbxStructureWrite.Plan(path, group, 0);
+            Assert.AreEqual(2, plan.merges.Count);
+            string output = Path.Combine(Path.GetTempPath(), "merge_" + Guid.NewGuid().ToString("N") + ".fbx");
+            var error = Assert.Throws<FbxStructureRefusalException>(() => FbxChannelWrite.Write(path,
+                group.Select(p => p.e.PreviewCopy(p.Item2)).ToList(), FbxChannelWrite.Supported, output, null, plan));
+            StringAssert.Contains("'Bolt'", error.Message);
+            Assert.IsFalse(File.Exists(output));
+        }
+
+        [Test]
         public void ACleanupEditOfTheMergesWorkingCopyCarriesTheMerge()
         {
             var (path, ctx, instance) = Scene(false);
