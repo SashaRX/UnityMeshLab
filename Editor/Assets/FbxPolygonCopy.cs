@@ -253,7 +253,7 @@ namespace SashaRX.UnityMeshLab
                 List<int[]> targets = null;
                 if (read.piece.weld && weld != null)
                 {
-                    weld.Seal(reads, sizes, cornerPoint, cornerSource, points.Count);
+                    weld.Seal(reads, sizes, cornerPoint, cornerSource);
                     targets = weld.Plan(read, r, faces.Select(f => f.corners.Select(c => read.topology.cornerControlPoint[c]).ToArray()).ToList());
                 }
                 for (int f = 0; f < faces.Count; f++)
@@ -379,7 +379,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             // The edges of the polygons laid out so far that the change opened.
-            internal void Seal(List<Read> reads, List<int> sizes, List<int> cornerPoint, List<(int piece, int corner)> cornerSource, int pointCount)
+            internal void Seal(List<Read> reads, List<int> sizes, List<int> cornerPoint, List<(int piece, int corner)> cornerSource)
             {
                 opened = new HashSet<(int, int)>();
                 for (int p = 0, start = 0; p < sizes.Count; start += sizes[p], p++)
@@ -410,31 +410,57 @@ namespace SashaRX.UnityMeshLab
                 var targets = faces.Select(f => Enumerable.Repeat(-1, f.Length).ToArray()).ToList();
                 var open = new List<(int face, int k)>();
                 for (int f = 0; f < faces.Count; f++)
-                {
-                    var face = faces[f];
-                    for (int k = 0; k < face.Length; k++)
+                    for (int k = 0; k < faces[f].Length; k++)
                     {
-                        var candidates = near[face[k]];
-                        if (candidates.Count == 0) continue;
-                        if (!split[face[k]]) { targets[f][k] = candidates[0]; continue; }
-                        // Along an opened edge: the corner's candidate joined to a candidate of the corner before or after it.
-                        var along = new HashSet<int>();
-                        foreach (int other in new[] { face[(k + face.Length - 1) % face.Length], face[(k + 1) % face.Length] })
-                            foreach (int a in candidates)
-                                if (near[other].Exists(b => b != a && opened.Contains(Edge(a, b)))) along.Add(a);
-                        if (along.Count == 1) targets[f][k] = along.First();
-                        else open.Add((f, k));
+                        targets[f][k] = Choose(faces[f], k, near, split, out bool undecided);
+                        if (undecided) open.Add((f, k));
                     }
-                }
                 PassOn(faces, targets, open, split);
                 return targets;
             }
+
+            // A corner's earlier point: the one point at a place the file does not split, else the
+            // one candidate joined along an opened edge to a candidate of the corner before or
+            // after it; undecided when the place is split and that is not one point.
+            int Choose(int[] face, int k, Dictionary<int, List<int>> near, Dictionary<int, bool> split, out bool undecided)
+            {
+                undecided = false;
+                var candidates = near[face[k]];
+                if (candidates.Count == 0) return -1;
+                if (!split[face[k]]) return candidates[0];
+                var along = new HashSet<int>();
+                foreach (int other in Beside(face, k))
+                    along.UnionWith(candidates.Where(a => near[other].Exists(b => b != a && opened.Contains(Edge(a, b)))));
+                if (along.Count == 1) return along.First();
+                undecided = true;
+                return -1;
+            }
+
+            // The control points of the corners before and after corner k.
+            static int[] Beside(int[] face, int k) => new[] { face[(k + face.Length - 1) % face.Length], face[(k + 1) % face.Length] };
 
             // A corner left open takes the choice the piece's other faces made at its point, across
             // a shared edge whose other end is not at such a place, when they agree on one.
             static void PassOn(List<int[]> faces, List<int[]> targets, List<(int face, int k)> open, Dictionary<int, bool> split)
             {
                 if (open.Count == 0) return;
+                var byEdge = FacesByEdge(faces);
+                for (bool changed = true; changed;)
+                {
+                    changed = false;
+                    foreach (var (f, k) in open.Where(c => targets[c.face][c.k] < 0))
+                    {
+                        var choices = Choices(faces, targets, byEdge, split, f, k);
+                        if (choices.Count != 1) continue;
+                        targets[f][k] = choices.First();
+                        changed = true;
+                    }
+                }
+            }
+
+            // The faces on each edge of the piece.
+            static Dictionary<(int, int), List<int>> FacesByEdge(List<int[]> faces)
+            {
                 var byEdge = new Dictionary<(int, int), List<int>>();
                 for (int f = 0; f < faces.Count; f++)
                     for (int k = 0; k < faces[f].Length; k++)
@@ -443,29 +469,21 @@ namespace SashaRX.UnityMeshLab
                         if (!byEdge.TryGetValue(edge, out var list)) byEdge[edge] = list = new List<int>();
                         list.Add(f);
                     }
-                for (bool changed = true; changed;)
-                {
-                    changed = false;
-                    foreach (var (f, k) in open)
+                return byEdge;
+            }
+
+            // The points the other faces chose at corner k's point, across its edges to unsplit places.
+            static HashSet<int> Choices(List<int[]> faces, List<int[]> targets, Dictionary<(int, int), List<int>> byEdge, Dictionary<int, bool> split, int f, int k)
+            {
+                int s = faces[f][k];
+                var choices = new HashSet<int>();
+                foreach (int other in Beside(faces[f], k).Where(o => !split[o]))
+                    foreach (int g in byEdge[Edge(s, other)].Where(g => g != f))
                     {
-                        if (targets[f][k] >= 0) continue;
-                        var face = faces[f];
-                        int s = face[k];
-                        var choices = new HashSet<int>();
-                        foreach (int other in new[] { face[(k + face.Length - 1) % face.Length], face[(k + 1) % face.Length] })
-                        {
-                            if (split[other]) continue;
-                            foreach (int g in byEdge[Edge(s, other)])
-                            {
-                                int at = Array.IndexOf(faces[g], s);
-                                if (g != f && targets[g][at] >= 0) choices.Add(targets[g][at]);
-                            }
-                        }
-                        if (choices.Count != 1) continue;
-                        targets[f][k] = choices.First();
-                        changed = true;
+                        int chosen = targets[g][Array.IndexOf(faces[g], s)];
+                        if (chosen >= 0) choices.Add(chosen);
                     }
-                }
+                return choices;
             }
 
             // The earlier pieces' points within reach of p.
