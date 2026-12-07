@@ -132,7 +132,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void TheEarlierPublicEntryPointStillWorks()
         {
-            // Code outside the package may call BuildSimplified(Mesh, ratio, error); it is kept, obsolete.
+            // Code outside the package may call BuildSimplified(Mesh, ratio, error); it is kept.
             var method = typeof(CollisionMeshBuilder).GetMethod("BuildSimplified",
                 new[] { typeof(Mesh), typeof(float), typeof(float) });
             Assert.IsNotNull(method);
