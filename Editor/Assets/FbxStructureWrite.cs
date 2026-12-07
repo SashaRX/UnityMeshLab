@@ -373,16 +373,20 @@ namespace SashaRX.UnityMeshLab
 
         // A merge writes its geometry into the kept node's mesh, as any edit of its faces, and
         // drops the nodes it took in. Two renderers of one node (scene instances of the model)
-        // merged alike are one merge.
+        // are one merge, which drops the nodes either took in.
         static void PlanMerge(FbxStructurePlan plan, MeshMergeRecords.Record merge, string name, Mesh result, bool uv1Work)
         {
             if (merge.refusal != null) { plan.refusals.Add(merge.refusal); return; }
             AddReshaped(plan, name, result);
             plan.wholeMeshUv1Edited |= uv1Work;
-            if (plan.merges.Exists(m => m.kept.meshName == merge.kept.meshName && m.kept.nodeName == merge.kept.nodeName)) return;
-            var planned = new FbxStructurePlan.Merge { kept = merge.kept };
-            planned.absorbed.AddRange(merge.absorbed);
-            plan.merges.Add(planned);
+            var planned = plan.merges.Find(m => m.kept.meshName == merge.kept.meshName && m.kept.nodeName == merge.kept.nodeName);
+            if (planned == null)
+            {
+                planned = new FbxStructurePlan.Merge { kept = merge.kept };
+                plan.merges.Add(planned);
+            }
+            foreach (var part in merge.absorbed)
+                if (!planned.absorbed.Exists(p => p.meshName == part.meshName && p.nodeName == part.nodeName)) planned.absorbed.Add(part);
         }
 
         /// <summary>
@@ -1010,6 +1014,8 @@ namespace SashaRX.UnityMeshLab
                 throw new FbxStructureRefusalException($"'{part.nodeName}': several nodes of that name show '{part.meshName}'; which one it is cannot be told");
             if (named.Count == 1) return named[0];
             if (part.nameOnly && mesh.GetNodeCount() == 1 && mesh.GetNode(0) != except) return mesh.GetNode(0);
+            // A merged-away node the file no longer has at all, while its mesh lives on in another node.
+            if (except != null && FbxStructureEdit.FindNodes(document.Scene, part.nodeName).Count == 0) return null;
             throw new FbxStructureRefusalException($"'{part.nodeName}': no node of that name shows '{part.meshName}' in the FBX");
         }
 

@@ -264,16 +264,29 @@ namespace SashaRX.UnityMeshLab
             string file = System.IO.Path.GetFileName(fbxPath);
             foreach (var e in group.entries)
             {
-                if (e == first || e?.renderer == null || (e.originalMesh ?? e.fbxMesh) == null) continue;
+                if (e?.renderer == null || (e.originalMesh ?? e.fbxMesh) == null) continue;
+                // A part that is an earlier merge brings the nodes that merge took in, and its refusal.
+                var earlier = MeshMergeRecords.Find(e.sceneEditMesh, fbxPath);
+                if (earlier != null)
+                {
+                    record.refusal ??= earlier.refusal;
+                    foreach (var p in earlier.absorbed) AddAbsorbed(record, p);
+                }
+                if (e == first) continue;
                 var part = MeshMergeRecords.PartOf(e, fbxPath);
                 if (part == null)
                     record.refusal ??= $"'{e.renderer.name}' was merged into '{first.renderer.name}' but is no node of '{file}', so the file cannot drop it";
                 else if (part.meshName == kept.meshName && part.nodeName == kept.nodeName)
                     record.refusal ??= $"'{e.renderer.name}' and '{first.renderer.name}' are both the FBX node '{kept.nodeName}', so the file cannot drop one of them";
-                else if (!record.absorbed.Exists(p => p.meshName == part.meshName && p.nodeName == part.nodeName))
-                    record.absorbed.Add(part);
+                else AddAbsorbed(record, part);
             }
             return record;
+        }
+
+        static void AddAbsorbed(MeshMergeRecords.Record record, MeshMergeRecords.Part part)
+        {
+            if (part == null || (part.meshName == record.kept.meshName && part.nodeName == record.kept.nodeName)) return;
+            if (!record.absorbed.Exists(p => p.meshName == part.meshName && p.nodeName == part.nodeName)) record.absorbed.Add(part);
         }
 
         /// <summary>
