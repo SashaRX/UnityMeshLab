@@ -375,7 +375,9 @@ namespace SashaRX.UnityMeshLab
             if (UiStageRow.Header(Fold + "Stage.Symmetry", Stage(3), ref runSym, false)) DrawSymmetryStageSettings();
             skipSymmetrySplitStep = !runSym;
 
+            // Repack only stays at hand with the stage switched off for the full run: the switch is not the action.
             if (UiStageRow.Header(Fold + "Stage.Repack", Stage(4), ref stageRunRepack)) DrawRepackStage();
+            else if (!stageRunRepack) DrawRepackOnlyAction();
 
             if (WithoutLodGroup)
             {
@@ -391,10 +393,7 @@ namespace SashaRX.UnityMeshLab
             UiSection.Gap();
             if (UiActions.Primary("Run Full Pipeline",
                     "Run every stage switched on, in order: Analyze, Weld, Symmetry Split, Repack, Transfer.", RunBlockedBy))
-            {
-                for (int i = 1; i < kStageCount; i++) stageSettingsAtRun[i] = StageSettings(i);
                 FireAndForget(ExecFullPipelineAsync, "Run Full Pipeline");
-            }
 
             if (!WithoutLodGroup)
             {
@@ -477,7 +476,7 @@ namespace SashaRX.UnityMeshLab
                 case 2: return stageWeldRunMeshopt.ToString();
                 case 3: return SymmetrySplitMode + "|" + splitTargetsInSymmetryStep;
                 case 4:
-                    return string.Join("|", ctx.RepackResolutionMode, ctx.AtlasResolution, ctx.LightmapDensity.ToString(c),
+                    return string.Join("|", ctx.SourceLodIndex, ctx.RepackResolutionMode, ctx.AtlasResolution, ctx.LightmapDensity.ToString(c),
                         ctx.ShellPaddingPx, ctx.BorderPaddingPx, ctx.RepackPerMesh, ctx.CutNarrowUvJunctions, ctx.UnfoldMirroredUvShells,
                         ctx.SewCutUvShells, ctx.CorrectSourceTextureAspect, ctx.NormalizeTexelDensity, ctx.ReparameterizeStretchedShells,
                         ctx.StretchThreshold.ToString(c), ctx.ArapIterations, ctx.TargetUvCoverage.ToString(c), ctx.XatlasBruteForce,
@@ -508,6 +507,21 @@ namespace SashaRX.UnityMeshLab
         void DrawTransferStage()
         {
             bool hasTargets = HasIncludedTransferTargets(ctx.MeshEntries, ctx.SourceLodIndex);
+            // A run in flight reads the switch: it holds still until the run is over.
+            using (new EditorGUI.DisabledScope(_pipelineInFlight))
+                DrawShareLightmapSwitch();
+            if (!hasTargets)
+                UiStatus.Line(UiState.Skipped, "No target LOD included: Transfer skips", "Include a mesh of another LOD in the LOD lists above.");
+            string blocked = PipelineBusy;
+            if (blocked == null && !hasTargets) blocked = "No target LOD is included.";
+            else if (blocked == null && !HasTransferSource()) blocked = "Run Repack on the source LOD first, or give it a UV2 of its own.";
+            if (UiStageRow.Action("Transfer only", "Re-run Transfer against the source UV2: the repacked atlas, else the source LOD's own UV2.",
+                    Stage(5), blocked))
+                RunStage(5, ExecTransferAllAsync, "Run Transfer only");
+        }
+
+        void DrawShareLightmapSwitch()
+        {
             EditorGUI.BeginChangeCheck();
             bool share = UiFields.Check("One lightmap for LODs",
                 "On: the model is baked once, for LOD0, and every other LOD reads that same lightmap, so its UV2 must lie over " +
@@ -523,14 +537,6 @@ namespace SashaRX.UnityMeshLab
                 // A refresh of the same model before the next save must not restore the stored value.
                 lodsShareLod0LightmapChanged = true;
             }
-            if (!hasTargets)
-                UiStatus.Line(UiState.Skipped, "No target LOD included: Transfer skips", "Include a mesh of another LOD in the LOD lists above.");
-            string blocked = PipelineBusy;
-            if (blocked == null && !hasTargets) blocked = "No target LOD is included.";
-            else if (blocked == null && !HasTransferSource()) blocked = "Run Repack on the source LOD first, or give it a UV2 of its own.";
-            if (UiStageRow.Action("Transfer only", "Re-run Transfer against the source UV2: the repacked atlas, else the source LOD's own UV2.",
-                    Stage(5), blocked))
-                RunStage(5, ExecTransferAllAsync, "Run Transfer only");
         }
 
         void RunStage(int n, Func<System.Threading.Tasks.Task> run, string label)
@@ -600,13 +606,18 @@ namespace SashaRX.UnityMeshLab
                 DrawRepackCompressionControls();
             if (DebugUi.Enabled && UiSection.Fold(Fold + "Repack.Advanced", "Advanced (debug)", false)) DrawRepackAdvancedControls();
 
+            DrawRepackOnlyAction();
+            if (HasForwardSourceAtlas())
+                UiStatus.Line(UiState.Ok, WithoutLodGroup ? "Repacked: preview UV1, then Apply UV2" : "Repacked: preview UV1, then Transfer",
+                    WithoutLodGroup ? "Without a LODGroup there is nothing to transfer: the repacked UV2 is the result." : null);
+        }
+
+        void DrawRepackOnlyAction()
+        {
             // Copies of one FBX mesh are packed once, as in the full pipeline.
             if (UiStageRow.Action("Repack only", "Skip Analyze / Weld / Symmetry Split and run only Repack on the source LOD.",
                     Stage(4), RunBlockedBy))
                 RunStage(4, ExecRepackOnlyAsync, "Run Repack only");
-            if (HasForwardSourceAtlas())
-                UiStatus.Line(UiState.Ok, WithoutLodGroup ? "Repacked: preview UV1, then Apply UV2" : "Repacked: preview UV1, then Transfer",
-                    WithoutLodGroup ? "Without a LODGroup there is nothing to transfer: the repacked UV2 is the result." : null);
         }
 
         string QualitySummary()
@@ -763,6 +774,19 @@ namespace SashaRX.UnityMeshLab
         {
             UiStatus.Note("Freeze ordinary Transfer, cut the coarsest foundation, then match whole islands towards LOD0. " +
                 "Repack the completed groups together.");
+            // A run in flight reads these: they hold still until it is over.
+            using (new EditorGUI.DisabledScope(PipelineBusy != null))
+                DrawReverseTransferSettings();
+            bool twoLods = ctx.LodGroup && ctx.MeshEntries.Where(e => e.include).Select(e => e.lodIndex).Distinct().Count() >= 2;
+            if (UiActions.Button("Run Reverse UV", "Match whole islands of the coarser LODs towards LOD0, then repack the groups together.",
+                    UiRole.Neutral, PipelineBusy ?? (twoLods ? null : "Include meshes of at least two LODs."))
+                && ConfirmReverseReimport())
+                FireAndForget(() => RunReverseTransfer(true), "Reverse UV");
+            if (!string.IsNullOrEmpty(reverseSummary)) UiStatus.Line(UiState.Ok, reverseSummary);
+        }
+
+        void DrawReverseTransferSettings()
+        {
             reversePrepareSeed = UiFields.Check("Prepare with Transfer",
                 "Prepare with ordinary Transfer: run Analyze / Weld / Symmetry / Repack / Transfer on detached copies. " +
                 "Uses the Repack junction-cut settings. Disable to regroup an existing forward result.", reversePrepareSeed);
@@ -773,12 +797,6 @@ namespace SashaRX.UnityMeshLab
                 "After packing at the requested density, try denser atlases whose padding grows by the same factor, so a bake at the " +
                 "requested density keeps the padding between charts. A denser atlas is kept only when it packs tighter.", reverseFillAtlas);
             reverseReach = UiFields.Float("Projection reach", "How far a detail projects onto the finer LOD, in model units.", reverseReach);
-            bool twoLods = ctx.LodGroup && ctx.MeshEntries.Where(e => e.include).Select(e => e.lodIndex).Distinct().Count() >= 2;
-            if (UiActions.Button("Run Reverse UV", "Match whole islands of the coarser LODs towards LOD0, then repack the groups together.",
-                    UiRole.Neutral, PipelineBusy ?? (twoLods ? null : "Include meshes of at least two LODs."))
-                && ConfirmReverseReimport())
-                FireAndForget(() => RunReverseTransfer(true), "Reverse UV");
-            if (!string.IsNullOrEmpty(reverseSummary)) UiStatus.Line(UiState.Ok, reverseSummary);
         }
 
         // ──────────────── Transfer page ────────────────

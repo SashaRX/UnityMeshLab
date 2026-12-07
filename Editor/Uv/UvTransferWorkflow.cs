@@ -396,7 +396,12 @@ namespace SashaRX.UnityMeshLab
             foreach (var key in keys) crossLodHints.Remove(key);
         }
 
-        public void OnRefresh() => RefreshState(reloadSettings: true);
+        public void OnRefresh()
+        {
+            // Every caller hands over another model (or the same one reloaded): no stage result is held for it.
+            ForgetStageOutcomes();
+            RefreshState(reloadSettings: true);
+        }
 
         void RefreshState(bool reloadSettings)
         {
@@ -907,8 +912,13 @@ namespace SashaRX.UnityMeshLab
             UvtLog.Info($"[Pipeline] Starting full pipeline... (v{version})");
             var clock = System.Diagnostics.Stopwatch.StartNew();
 
-            // Reset per-stage outcome state — fresh run, fresh icons.
-            for (int i = 0; i < stageOutcome.Length; i++) stageOutcome[i] = StageStatus.Idle;
+            // Reset per-stage outcome state — fresh run, fresh icons. The settings each stage runs with are taken
+            // here, so every way into the pipeline (the button, a captured run) can tell a result out of date later.
+            for (int i = 0; i < stageOutcome.Length; i++)
+            {
+                stageOutcome[i] = StageStatus.Idle;
+                stageSettingsAtRun[i] = StageSettings(i);
+            }
 
             // Idempotency: rewind every working mesh to the pristine fbx asset
             // before stage 1. Without this each re-run welds/sym-splits on top

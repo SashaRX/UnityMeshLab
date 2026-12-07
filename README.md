@@ -255,7 +255,7 @@ Leave out `--depth 1 --branch upm` to work on Mesh Lab itself.
 1. Open **Tools → Mesh Lab → Open Mesh Lab**
 2. Select a `LODGroup` in the scene, or a GameObject with LOD children (LOD Gen and Prefab Builder can create the group)
 3. Use the tabs for your workflow:
-   - **UV2 Transfer**: Setup page — the stages (Analyze / Weld / SymSplit / Repack / Transfer) as rows with their state, each with its switch and settings (every Repack setting under Repack, with Repack only) → **Run Full Pipeline** → Apply UV2; Transfer page — per-LOD results and the quality report
+   - **UV2 Transfer**: Setup page — the stages (Analyze / Weld / SymSplit / Repack / Transfer) as rows with their state, each with its switch and settings (every Repack setting under Repack, with Repack only) → **Run Full Pipeline**; Transfer page — per-LOD results, the quality report and **Apply UV2 to FBX** (a model without a LODGroup applies its UV2 on the Setup page, after Repack)
    - **LOD Gen**: configure ratios → Generate LODs (or create the LODGroup from the renderers)
    - **Remesh & Bake**: select the source root → run the stages in order (each re-runnable) → Save
    - **Collision**: choose the mode → Generate → Apply to Scene / Save to Sidecar
