@@ -56,10 +56,15 @@ namespace SashaRX.UnityMeshLab.Tests
             var bary = new Vector3(1f, 0f, 0f);
             // u 1.3 → .3 → column 1; v -.25 → .75 → row 1.
             Assert.AreEqual(10 + 1 * 4 + 1, TriangleAlphaClip.Texel(in mask, at, at, at, bary));
-            mask.clampU = mask.clampV = 1;
+            mask.wrapU = mask.wrapV = TriangleAlphaClip.Clamp;
+            Assert.AreEqual(10 + 0 * 4 + 3, TriangleAlphaClip.Texel(in mask, at, at, at, bary));
+            // Mirror: u 1.3 → .7 → column 2; v -.25 → .25 → row 0. MirrorOnce: u 1.3 → 1 → column 3; v → .25.
+            mask.wrapU = mask.wrapV = TriangleAlphaClip.Mirror;
+            Assert.AreEqual(10 + 0 * 4 + 2, TriangleAlphaClip.Texel(in mask, at, at, at, bary));
+            mask.wrapU = mask.wrapV = TriangleAlphaClip.MirrorOnce;
             Assert.AreEqual(10 + 0 * 4 + 3, TriangleAlphaClip.Texel(in mask, at, at, at, bary));
             // Tiling 2 and an offset of .5: u .3 → 1.1 → .1.
-            mask.clampU = mask.clampV = 0;
+            mask.wrapU = mask.wrapV = TriangleAlphaClip.Repeat;
             mask.scaleOffset = new Vector4(2f, 1f, .5f, 0f);
             var inside = new Vector2(.3f, .1f);
             Assert.AreEqual(10 + 0, TriangleAlphaClip.Texel(in mask, inside, inside, inside, bary));
@@ -254,6 +259,8 @@ namespace SashaRX.UnityMeshLab.Tests
 
                 material.SetFloat("_UseBaseLayerAlbedoMap", 0f);
                 Assert.AreEqual(VisibilityCutout.Solid, new VisibilityCutout().Mask(material), "no map, the tint's alpha 1");
+                material.SetColor("_BaseLayerTint", new Color(1f, 1f, 1f, .5f));
+                Assert.AreEqual(VisibilityCutout.Solid, new VisibilityCutout().Mask(material), "no map, the tint's alpha at the cutoff stays");
                 material.SetColor("_BaseLayerTint", new Color(1f, 1f, 1f, .2f));
                 Assert.AreEqual(VisibilityCutout.Clear, new VisibilityCutout().Mask(material), "no map, the tint's alpha .2");
             }

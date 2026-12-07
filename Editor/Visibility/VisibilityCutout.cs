@@ -88,8 +88,9 @@ namespace SashaRX.UnityMeshLab
             int threshold = TriangleAlphaClip.Threshold(cutoff);
             float colourAlpha = ColourAlpha(material);
             var (texture, property) = Switched(material, TextureOnSwitches, false) ? (null, null) : AlphaTexture(material);
+            // A colour is no quantized texel: it is compared with the cutoff as the shader compares it.
             if (texture == null)
-                return colourAlpha * 255f < threshold ? Clear : Solid;
+                return colourAlpha < cutoff ? Clear : Solid;
             if (Atlas(material))
             {
                 unread.Add(material.name);
@@ -110,8 +111,8 @@ namespace SashaRX.UnityMeshLab
             {
                 start = image.start, width = image.width, height = image.height, threshold = threshold,
                 scaleOffset = Tiling(material, property),
-                clampU = texture.wrapModeU == TextureWrapMode.Clamp ? 1 : 0,
-                clampV = texture.wrapModeV == TextureWrapMode.Clamp ? 1 : 0,
+                wrapU = TriangleAlphaClip.Wrap(texture.wrapModeU),
+                wrapV = TriangleAlphaClip.Wrap(texture.wrapModeV),
             });
             return masks.Count - 1;
         }

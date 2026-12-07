@@ -577,11 +577,11 @@ namespace SashaRX.UnityMeshLab
             {
                 var tris = submeshes[s];
                 if (tris.Length < 3) continue;
-                int surface = open ? VisibilityCutout.Clear : SubmeshSurface(materials, s, submeshes.Length, reader);
-                if (surface >= 0 && uvs == 0) uvs = ReadUvs(r, baked, first, local.Length, occluders) ? 1 : -1;
-                if (surface >= 0 && uvs < 0) surface = VisibilityCutout.Clear;
-                if (surface == VisibilityCutout.Clear) seeThrough = true;
-                AddSubmesh(tris, first, mirrored, surface, own, occluders);
+                var surfaces = open ? ClearOnly : SubmeshSurfaces(materials, s, submeshes.Length, reader);
+                if (surfaces[0] >= 0 && uvs == 0) uvs = ReadUvs(r, baked, first, local.Length, occluders) ? 1 : -1;
+                if (surfaces[0] >= 0 && uvs < 0) surfaces = ClearOnly;
+                if (surfaces[0] == VisibilityCutout.Clear) seeThrough = true;
+                AddSubmesh(tris, first, mirrored, surfaces, own, occluders);
             }
             return true;
         }
@@ -607,15 +607,19 @@ namespace SashaRX.UnityMeshLab
             return (baked.vertices, submeshes);
         }
 
-        // A submesh's triangles into the object's own and, unless its surface is Clear, the blocking ones with its mask.
-        static void AddSubmesh(int[] tris, int first, bool mirrored, int surface, List<int> own, Blocking occluders)
+        static readonly int[] ClearOnly = { VisibilityCutout.Clear };
+
+        // A submesh's triangles into the object's own and, for each surface but Clear, the blocking ones with its mask: a
+        // submesh drawn by two cutout materials blocks where either draws it.
+        static void AddSubmesh(int[] tris, int first, bool mirrored, int[] surfaces, List<int> own, Blocking occluders)
         {
             for (int i = 0; i + 2 < tris.Length; i += 3)
             {
                 int a = first + tris[i], b = first + tris[i + 1], c = first + tris[i + 2];
                 if (mirrored) (b, c) = (c, b);
                 own.Add(a); own.Add(b); own.Add(c);
-                if (surface != VisibilityCutout.Clear) occluders.Add(a, b, c, surface);
+                foreach (int surface in surfaces)
+                    if (surface != VisibilityCutout.Clear) occluders.Add(a, b, c, surface);
             }
         }
 
@@ -631,21 +635,21 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        // Materials past the last submesh draw it again (Unity's multi-pass): the last submesh is as the most blocking of them
-        // (Solid, then a mask, then Clear).
-        static int SubmeshSurface(Material[] materials, int submesh, int submeshCount, Reader reader)
+        // How a submesh blocks: Solid, Clear, or its masks. Materials past the last submesh draw it again (Unity's
+        // multi-pass): the last submesh blocks where any of them draws it (Solid if one is, else each mask, else Clear).
+        static int[] SubmeshSurfaces(Material[] materials, int submesh, int submeshCount, Reader reader)
         {
-            if (materials.Length == 0) return VisibilityCutout.Solid;
-            if (submesh >= materials.Length) return reader.Surface(materials[materials.Length - 1]);
-            if (submesh < submeshCount - 1) return reader.Surface(materials[submesh]);
-            int surface = VisibilityCutout.Clear;
+            if (materials.Length == 0) return new[] { VisibilityCutout.Solid };
+            if (submesh >= materials.Length) return new[] { reader.Surface(materials[materials.Length - 1]) };
+            if (submesh < submeshCount - 1) return new[] { reader.Surface(materials[submesh]) };
+            var masks = new List<int>();
             for (int m = submesh; m < materials.Length; m++)
             {
                 int next = reader.Surface(materials[m]);
-                if (next == VisibilityCutout.Solid) return next;
-                if (surface == VisibilityCutout.Clear) surface = next;
+                if (next == VisibilityCutout.Solid) return new[] { next };
+                if (next >= 0 && !masks.Contains(next)) masks.Add(next);
             }
-            return surface;
+            return masks.Count > 0 ? masks.ToArray() : ClearOnly;
         }
 
         // The heightmap at most TerrainGridMax quads a side; each vertex takes the lowest height of every quad it is a corner

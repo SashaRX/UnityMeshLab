@@ -18,8 +18,8 @@ namespace SashaRX.UnityMeshLab
             public int threshold;
             // uv * (x, y) + (z, w): the material's tiling and offset.
             public Vector4 scaleOffset;
-            // 1: the texture clamps along that axis, 0: it repeats.
-            public int clampU, clampV;
+            // How the texture is addressed past [0, 1] along each axis: Repeat, Clamp, Mirror or MirrorOnce.
+            public int wrapU, wrapV;
         }
 
         /// <summary>Per triangle of the tree (its index in the tree's triangle list): its mask, -1 for a solid triangle.</summary>
@@ -69,14 +69,39 @@ namespace SashaRX.UnityMeshLab
             double v = (double)ua.y * bary.x + (double)ub.y * bary.y + (double)uc.y * bary.z;
             u = u * mask.scaleOffset.x + mask.scaleOffset.z;
             v = v * mask.scaleOffset.y + mask.scaleOffset.w;
-            int x = Index(u, mask.width, mask.clampU != 0);
-            int y = Index(v, mask.height, mask.clampV != 0);
+            int x = Index(u, mask.width, mask.wrapU);
+            int y = Index(v, mask.height, mask.wrapV);
             return mask.start + y * mask.width + x;
         }
 
-        static int Index(double coordinate, int size, bool clamp)
+        internal const int Repeat = 0, Clamp = 1, Mirror = 2, MirrorOnce = 3;
+
+        /// <summary>The wrap of a texture axis as a mask keeps it.</summary>
+        internal static int Wrap(TextureWrapMode mode)
         {
-            double at = clamp ? Math.Min(Math.Max(coordinate, 0.0), 1.0) : coordinate - Math.Floor(coordinate);
+            switch (mode)
+            {
+                case TextureWrapMode.Clamp: return Clamp;
+                case TextureWrapMode.Mirror: return Mirror;
+                case TextureWrapMode.MirrorOnce: return MirrorOnce;
+                default: return Repeat;
+            }
+        }
+
+        // A coordinate addressed as the GPU addresses it: Repeat keeps the fraction, Clamp holds [0, 1], Mirror folds every
+        // other tile back, MirrorOnce folds [-1, 0] onto [0, 1] and clamps past it.
+        static double Address(double coordinate, int wrap)
+        {
+            if (wrap == Clamp) return Math.Min(Math.Max(coordinate, 0.0), 1.0);
+            if (wrap == MirrorOnce) return Math.Min(Math.Abs(coordinate), 1.0);
+            if (wrap != Mirror) return coordinate - Math.Floor(coordinate);
+            double t = coordinate - 2.0 * Math.Floor(coordinate * 0.5);
+            return t > 1.0 ? 2.0 - t : t;
+        }
+
+        static int Index(double coordinate, int size, int wrap)
+        {
+            double at = Address(coordinate, wrap);
             int i = (int)(at * size);
             if (i >= size) i = size - 1;
             if (i < 0) i = 0;

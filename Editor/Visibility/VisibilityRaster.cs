@@ -241,6 +241,13 @@ namespace SashaRX.UnityMeshLab
             return block;
         }
 
+        static TextureWrapMode WrapMode(int wrap)
+        {
+            if (wrap == TriangleAlphaClip.Clamp) return TextureWrapMode.Clamp;
+            if (wrap == TriangleAlphaClip.Mirror) return TextureWrapMode.Mirror;
+            return wrap == TriangleAlphaClip.MirrorOnce ? TextureWrapMode.MirrorOnce : TextureWrapMode.Repeat;
+        }
+
         // A cutout mask's properties: its texels as a single-channel texture (one per image, shared by the masks that read
         // it), sampled as the rays read it (nearest texel, wrapped or clamped), its tiling and its threshold.
         MaterialPropertyBlock Masked(TriangleAlphaClip clip, int mask, Dictionary<int, Texture2D> textures)
@@ -251,8 +258,8 @@ namespace SashaRX.UnityMeshLab
                 texture = new Texture2D(m.width, m.height, TextureFormat.R8, false, true)
                 {
                     hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point,
-                    wrapModeU = m.clampU != 0 ? TextureWrapMode.Clamp : TextureWrapMode.Repeat,
-                    wrapModeV = m.clampV != 0 ? TextureWrapMode.Clamp : TextureWrapMode.Repeat,
+                    wrapModeU = WrapMode(m.wrapU),
+                    wrapModeV = WrapMode(m.wrapV),
                 };
                 var pixels = new byte[m.width * m.height];
                 Array.Copy(clip.texels, m.start, pixels, 0, pixels.Length);
