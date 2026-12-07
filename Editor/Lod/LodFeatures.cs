@@ -1,0 +1,370 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    /// <summary>What the lightmap UVs of a generated level are for.</summary>
+    internal enum LodUv2Seams
+    {
+        /// <summary>The level keeps the source's lightmap UVs: a chart's border is protected like a texture seam.</summary>
+        Keep,
+        /// <summary>The UV2 Transfer tab gives the level its lightmap UVs afterwards: the source's charts do not hold the reduction.</summary>
+        Free
+    }
+
+    /// <summary>
+    /// The edges and seams a reduction keeps, read once from a <see cref="LodSurface"/>: a
+    /// shape edge (faces meeting at more than the shape angle, an open border, two materials
+    /// meeting, more than two faces on an edge), a texture (UV0) seam, a lightmap (UV2) seam,
+    /// a seam where the vertex colour changes. The answer is one flag byte per vertex of the
+    /// reduction's own vertex list, as meshoptimizer's vertex flags take it. That list is the
+    /// source's render vertices with two changes: a vertex two submeshes use is split, so a
+    /// material's border is a seam the reducer sees; the vertices at one point that differ
+    /// only in what is not kept (normals less than the shape angle apart, colours within the
+    /// threshold, the lightmap UVs when they are free) are one, with their normals averaged.
+    /// A split in the normals alone, at a smaller angle, therefore holds nothing.
+    /// </summary>
+    internal sealed class LodFeatures
+    {
+        [Flags]
+        internal enum Edge : byte
+        {
+            None = 0,
+            Border = 1,
+            NonManifold = 2,
+            Material = 4,
+            Crease = 8,
+            Uv0Seam = 16,
+            Uv2Seam = 32,
+            NormalSeam = 64,
+            ColorSeam = 128,
+            Shape = Border | NonManifold | Material | Crease
+        }
+
+        /// <summary>What holds a vertex, as a report names it.</summary>
+        [Flags]
+        internal enum Hold : byte
+        {
+            None = 0,
+            ShapeEdge = 1,
+            Uv0Seam = 2,
+            Uv2Seam = 4,
+            ColorSeam = 8,
+            MaterialBorder = 16,
+            Corner = 32,
+            /// <summary>An open border: meshoptimizer moves its vertices only along it already.</summary>
+            Border = 64
+        }
+
+        internal struct Settings
+        {
+            /// <summary>Faces meeting at more than this many degrees make a shape edge.</summary>
+            public float shapeAngle;
+            /// <summary>Colours that differ by more than this in a channel (0..1) make a seam.</summary>
+            public float colorThreshold;
+            public LodUv2Seams uv2Seams;
+
+            internal static Settings Default => new Settings { shapeAngle = 35f, colorThreshold = .02f, uv2Seams = LodUv2Seams.Keep };
+        }
+
+        internal readonly LodSurface surface;
+        internal readonly Settings settings;
+        /// <summary>The source vertex of each of the reduction's vertices (the first of those merged into it).</summary>
+        internal readonly int[] workSource;
+        /// <summary>Each reduction vertex's normal: the average of the source normals merged into it; null without normals.</summary>
+        internal readonly Vector3[] workNormals;
+        /// <summary>The submesh each of the reduction's vertices belongs to.</summary>
+        internal readonly int[] workSubmesh;
+        /// <summary>Every submesh's triangles over the reduction's vertices, submesh after submesh.</summary>
+        internal readonly uint[] workIndices;
+        /// <summary>The welded position of each reduction vertex.</summary>
+        internal readonly int[] workSlot;
+        internal readonly int slotCount;
+        /// <summary>What holds each welded position.</summary>
+        internal readonly Hold[] slotHold;
+        /// <summary>The edges, by welded positions, that are shape edges.</summary>
+        internal readonly List<(int a, int b)> shapeEdges = new List<(int a, int b)>();
+        internal readonly int corners, uv0SeamEdges, uv2SeamEdges, colorSeamEdges, materialEdges, normalOnlySeams;
+        internal readonly Vector3[] slotPositions;
+
+        internal LodFeatures(LodSurface surface, Settings settings, CancellationToken cancel = default)
+        {
+            this.surface = surface;
+            this.settings = settings;
+            var weld = MeshGeometry.WeldPositions(surface.positions, out slotCount);
+            BuildWorkVertices(weld, out workSource, out workSubmesh, out workIndices, out workNormals);
+            workSlot = new int[workSource.Length];
+            for (int w = 0; w < workSource.Length; w++) workSlot[w] = weld[workSource[w]];
+            slotPositions = new Vector3[slotCount];
+            for (int i = 0; i < surface.positions.Length; i++) slotPositions[weld[i]] = surface.positions[i];
+            slotHold = new Hold[slotCount];
+            cancel.ThrowIfCancellationRequested();
+
+            var faceNormals = FaceNormals();
+            var edges = CollectEdges(cancel);
+            var shapeDegree = new int[slotCount];
+            float creaseCos = Mathf.Cos(Mathf.Clamp(settings.shapeAngle, 0, 180) * Mathf.Deg2Rad);
+            foreach (var pair in edges)
+            {
+                var kind = Classify(pair.Value, faceNormals, creaseCos);
+                if (kind == Edge.None) continue;
+                int a = (int)(pair.Key >> 32), b = (int)(pair.Key & 0xffffffff);
+                if ((kind & Edge.Shape) != 0)
+                {
+                    shapeEdges.Add((a, b));
+                    shapeDegree[a]++; shapeDegree[b]++;
+                    // A border holds itself: protected, a seam that ends on it would lock its end.
+                    Mark(a, b, kind == Edge.Border ? Hold.Border : Hold.ShapeEdge);
+                }
+                if ((kind & Edge.Material) != 0) { materialEdges++; Mark(a, b, Hold.MaterialBorder); }
+                if ((kind & Edge.Uv0Seam) != 0) { uv0SeamEdges++; Mark(a, b, Hold.Uv0Seam); }
+                if ((kind & Edge.Uv2Seam) != 0) { uv2SeamEdges++; Mark(a, b, Hold.Uv2Seam); }
+                if ((kind & Edge.ColorSeam) != 0) { colorSeamEdges++; Mark(a, b, Hold.ColorSeam); }
+                if ((kind & (Edge.NormalSeam | Edge.Shape | Edge.Uv0Seam | Edge.Uv2Seam | Edge.ColorSeam)) == Edge.NormalSeam) normalOnlySeams++;
+            }
+            shapeEdges.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
+            corners = MarkCorners(shapeDegree, creaseCos);
+        }
+
+        void Mark(int a, int b, Hold hold) { slotHold[a] |= hold; slotHold[b] |= hold; }
+
+        /// <summary>
+        /// One flag byte per reduction vertex: Protect where a kept seam or a shape edge
+        /// runs (the vertex moves only along it), Lock at a corner when
+        /// <paramref name="lockCorners"/>.
+        /// </summary>
+        internal byte[] VertexFlags(bool lockCorners)
+        {
+            var protect = Hold.ShapeEdge | Hold.Uv0Seam | Hold.ColorSeam | Hold.MaterialBorder;
+            if (settings.uv2Seams == LodUv2Seams.Keep) protect |= Hold.Uv2Seam;
+            var flags = new byte[workSource.Length];
+            for (int w = 0; w < flags.Length; w++)
+            {
+                var hold = slotHold[workSlot[w]];
+                byte flag = 0;
+                if ((hold & protect) != 0) flag |= MeshoptNative.VertexProtect;
+                if (lockCorners && (hold & Hold.Corner) != 0) flag |= MeshoptNative.VertexLock;
+                flags[w] = flag;
+            }
+            return flags;
+        }
+
+        /// <summary>
+        /// The reduction's vertices: per submesh, the source vertices at each welded point,
+        /// those that differ only in what is not kept made one (a union of every compatible
+        /// pair, the smallest source index standing for the set).
+        /// </summary>
+        void BuildWorkVertices(int[] weld, out int[] source, out int[] submesh, out uint[] indices, out Vector3[] normals)
+        {
+            var s = surface;
+            var sources = new List<int>(s.positions.Length);
+            var owners = new List<int>(s.positions.Length);
+            var normalSums = s.normals != null ? new List<Vector3>(s.positions.Length) : null;
+            indices = new uint[s.TriangleCount * 3];
+            var merged = new DisjointSet(s.positions.Length);
+            var local = new int[s.positions.Length];
+            var counted = new bool[s.positions.Length];
+            var atSlot = new Dictionary<int, List<int>>();
+            float normalCos = Mathf.Cos(Mathf.Clamp(settings.shapeAngle, 0, 180) * Mathf.Deg2Rad);
+            int at = 0;
+            for (int sub = 0; sub < s.submeshes.Length; sub++)
+            {
+                atSlot.Clear();
+                for (int i = 0; i < local.Length; i++) { local[i] = -1; counted[i] = false; }
+                foreach (int vertex in s.submeshes[sub])
+                {
+                    if (!atSlot.TryGetValue(weld[vertex], out var group)) atSlot.Add(weld[vertex], group = new List<int>(2));
+                    if (!group.Contains(vertex)) group.Add(vertex);
+                }
+                foreach (var group in atSlot.Values)
+                    for (int x = 0; x < group.Count; x++)
+                        for (int y = x + 1; y < group.Count; y++)
+                            if (Compatible(group[x], group[y], normalCos)) merged.Union(group[x], group[y]);
+                foreach (int vertex in s.submeshes[sub])
+                {
+                    int root = merged.Find(vertex);
+                    if (local[root] < 0)
+                    {
+                        local[root] = sources.Count;
+                        sources.Add(root);
+                        owners.Add(sub);
+                        normalSums?.Add(Vector3.zero);
+                    }
+                    if (!counted[vertex])
+                    {
+                        counted[vertex] = true;
+                        if (normalSums != null) normalSums[local[root]] += s.normals[vertex];
+                    }
+                    indices[at++] = (uint)local[root];
+                }
+                // The next submesh makes its own vertices: every set of this one is taken apart.
+                foreach (var group in atSlot.Values)
+                    foreach (int vertex in group) merged.Detach(vertex);
+            }
+            source = sources.ToArray();
+            submesh = owners.ToArray();
+            normals = null;
+            if (normalSums == null) return;
+            normals = new Vector3[normalSums.Count];
+            for (int w = 0; w < normals.Length; w++)
+            {
+                var n = normalSums[w];
+                normals[w] = n.sqrMagnitude > 1e-20f ? n.normalized : s.normals[source[w]];
+            }
+        }
+
+        /// <summary>Whether two vertices at one point differ only in what the reduction does not keep.</summary>
+        bool Compatible(int a, int b, float normalCos)
+        {
+            var s = surface;
+            if (s.uv0 != null && (s.uv0[a] - s.uv0[b]).sqrMagnitude > 1e-12f) return false;
+            if (s.uv2 != null && settings.uv2Seams == LodUv2Seams.Keep && (s.uv2[a] - s.uv2[b]).sqrMagnitude > 1e-12f) return false;
+            if (s.colors != null && ColorDistance(s.colors[a], s.colors[b]) > settings.colorThreshold) return false;
+            return s.normals == null || Vector3.Dot(s.normals[a], s.normals[b]) >= normalCos;
+        }
+
+        Vector3[] FaceNormals()
+        {
+            var normals = new Vector3[workIndices.Length / 3];
+            var p = surface.positions;
+            for (int t = 0; t < normals.Length; t++)
+            {
+                var a = p[workSource[workIndices[t * 3]]];
+                var b = p[workSource[workIndices[t * 3 + 1]]];
+                var c = p[workSource[workIndices[t * 3 + 2]]];
+                var n = Vector3.Cross(b - a, c - a);
+                float length = n.magnitude;
+                normals[t] = length > 1e-12f ? n / length : Vector3.zero;
+            }
+            return normals;
+        }
+
+        /// <summary>The faces on an edge: the first two, and how many there are.</summary>
+        struct EdgeFaces { public int first, second, count; }
+
+        Dictionary<long, EdgeFaces> CollectEdges(CancellationToken cancel)
+        {
+            var edges = new Dictionary<long, EdgeFaces>(workIndices.Length, EdgeKeys.Instance);
+            int triangles = workIndices.Length / 3;
+            for (int t = 0; t < triangles; t++)
+            {
+                if ((t & 4095) == 0) cancel.ThrowIfCancellationRequested();
+                for (int k = 0; k < 3; k++)
+                {
+                    int a = workSlot[workIndices[t * 3 + k]], b = workSlot[workIndices[t * 3 + (k + 1) % 3]];
+                    if (a == b) continue;
+                    long key = a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+                    edges.TryGetValue(key, out var faces);
+                    if (faces.count == 0) faces.first = t;
+                    else if (faces.count == 1) faces.second = t;
+                    faces.count++;
+                    edges[key] = faces;
+                }
+            }
+            return edges;
+        }
+
+        Edge Classify(EdgeFaces faces, Vector3[] faceNormals, float creaseCos)
+        {
+            if (faces.count == 1) return Edge.Border;
+            if (faces.count > 2) return Edge.NonManifold;
+            var kind = Edge.None;
+            int f = faces.first, g = faces.second;
+            if (workSubmesh[workIndices[f * 3]] != workSubmesh[workIndices[g * 3]]) kind |= Edge.Material;
+            Vector3 n = faceNormals[f], m = faceNormals[g];
+            if (n != Vector3.zero && m != Vector3.zero && Vector3.Dot(n, m) < creaseCos) kind |= Edge.Crease;
+            return kind | Seams(f, g);
+        }
+
+        /// <summary>The attribute seams along the edge two faces share: compared at both of its ends.</summary>
+        Edge Seams(int f, int g)
+        {
+            var seams = Edge.None;
+            for (int k = 0; k < 3; k++)
+            {
+                int corner = (int)workIndices[f * 3 + k];
+                int other = CornerAt(g, workSlot[corner]);
+                if (other < 0 || other == corner) continue;
+                seams |= Differences(corner, other);
+            }
+            return seams;
+        }
+
+        int CornerAt(int face, int slot)
+        {
+            for (int k = 0; k < 3; k++)
+                if (workSlot[workIndices[face * 3 + k]] == slot) return (int)workIndices[face * 3 + k];
+            return -1;
+        }
+
+        /// <summary>What differs between two reduction vertices at one point.</summary>
+        Edge Differences(int x, int y)
+        {
+            var s = surface;
+            int a = workSource[x], b = workSource[y];
+            var seams = Edge.None;
+            if (s.uv0 != null && (s.uv0[a] - s.uv0[b]).sqrMagnitude > 1e-12f) seams |= Edge.Uv0Seam;
+            if (s.uv2 != null && (s.uv2[a] - s.uv2[b]).sqrMagnitude > 1e-12f) seams |= Edge.Uv2Seam;
+            if (workNormals != null && Vector3.Dot(workNormals[x], workNormals[y]) < .99999f) seams |= Edge.NormalSeam;
+            if (s.colors != null && ColorDistance(s.colors[a], s.colors[b]) > settings.colorThreshold) seams |= Edge.ColorSeam;
+            return seams;
+        }
+
+        /// <summary>
+        /// An edge's key, the two welded points packed in a long, hashed with all its bits
+        /// mixed: the default hash folds the two halves together, so neighbouring edges pile
+        /// into a few buckets and a 100 k triangle mesh takes seconds.
+        /// </summary>
+        internal sealed class EdgeKeys : IEqualityComparer<long>
+        {
+            internal static readonly EdgeKeys Instance = new EdgeKeys();
+
+            public bool Equals(long x, long y) => x == y;
+
+            public int GetHashCode(long key)
+            {
+                ulong z = (ulong)key + 0x9E3779B97F4A7C15ul;
+                z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ul;
+                z = (z ^ (z >> 27)) * 0x94D049BB133111EBul;
+                return (int)(z ^ (z >> 31));
+            }
+        }
+
+        static float ColorDistance(Color a, Color b) =>
+            Mathf.Max(Mathf.Max(Mathf.Abs(a.r - b.r), Mathf.Abs(a.g - b.g)), Mathf.Max(Mathf.Abs(a.b - b.b), Mathf.Abs(a.a - b.a)));
+
+        /// <summary>
+        /// A corner is where shape edges end or branch (one, or three and more, meet), or
+        /// where the two that meet turn by more than the shape angle.
+        /// </summary>
+        int MarkCorners(int[] shapeDegree, float creaseCos)
+        {
+            var turn = new Vector3[slotCount];
+            var firstDirection = new Vector3[slotCount];
+            var seen = new bool[slotCount];
+            foreach (var (a, b) in shapeEdges)
+            {
+                var d = (slotPositions[b] - slotPositions[a]).normalized;
+                Remember(a, d); Remember(b, -d);
+            }
+            int count = 0;
+            for (int slot = 0; slot < slotCount; slot++)
+            {
+                int degree = shapeDegree[slot];
+                bool corner = degree == 1 || degree > 2 || (degree == 2 && Vector3.Dot(firstDirection[slot], turn[slot]) > -creaseCos);
+                if (!corner) continue;
+                slotHold[slot] |= Hold.Corner;
+                count++;
+            }
+            return count;
+
+            void Remember(int slot, Vector3 outward)
+            {
+                if (!seen[slot]) { firstDirection[slot] = outward; seen[slot] = true; }
+                else turn[slot] = outward;
+            }
+        }
+    }
+}
