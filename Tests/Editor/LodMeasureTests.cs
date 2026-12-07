@@ -131,6 +131,15 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void SilhouetteOfALevelLargerThanTheSourceIsNotClipped()
+        {
+            var source = LodTestShapes.Box(4, 1);
+            var larger = LodTestShapes.Box(4, 2);
+            float deviation = LodMeasure.SilhouetteDeviation(source.positions, source.AllTriangles(), larger.positions, larger.AllTriangles());
+            Assert.That(deviation, Is.GreaterThan(.45f), "the part of the larger box outside the source's outline is measured");
+        }
+
+        [Test]
         public void ShapeEdgeDeviationSeesAnEdgeThatIsGone()
         {
             var box = new LodFeatures(LodTestShapes.Box(), Defaults);

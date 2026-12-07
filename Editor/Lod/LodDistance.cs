@@ -12,13 +12,11 @@ namespace SashaRX.UnityMeshLab
     /// </summary>
     internal sealed class LodDistance
     {
-        readonly Vector3[] positions;
         readonly TriangleBvh source;
         readonly Vector3[] sourcePoints;
 
         internal LodDistance(Vector3[] positions, int[] triangles)
         {
-            this.positions = positions;
             source = new TriangleBvh(positions, triangles);
             var points = new List<Vector3>();
             var used = new HashSet<int>(triangles);

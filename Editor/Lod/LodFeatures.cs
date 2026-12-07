@@ -29,7 +29,7 @@ namespace SashaRX.UnityMeshLab
     internal sealed class LodFeatures
     {
         [Flags]
-        internal enum Edge : byte
+        internal enum Edges : byte
         {
             None = 0,
             Border = 1,
@@ -45,7 +45,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>What holds a vertex, as a report names it.</summary>
         [Flags]
-        internal enum Hold : byte
+        internal enum Holds : byte
         {
             None = 0,
             ShapeEdge = 1,
@@ -83,7 +83,7 @@ namespace SashaRX.UnityMeshLab
         internal readonly int[] workSlot;
         internal readonly int slotCount;
         /// <summary>What holds each welded position.</summary>
-        internal readonly Hold[] slotHold;
+        internal readonly Holds[] slotHold;
         /// <summary>The edges, by welded positions, that are shape edges.</summary>
         internal readonly List<(int a, int b)> shapeEdges = new List<(int a, int b)>();
         internal readonly int corners, uv0SeamEdges, uv2SeamEdges, colorSeamEdges, materialEdges, normalOnlySeams;
@@ -99,7 +99,7 @@ namespace SashaRX.UnityMeshLab
             for (int w = 0; w < workSource.Length; w++) workSlot[w] = weld[workSource[w]];
             slotPositions = new Vector3[slotCount];
             for (int i = 0; i < surface.positions.Length; i++) slotPositions[weld[i]] = surface.positions[i];
-            slotHold = new Hold[slotCount];
+            slotHold = new Holds[slotCount];
             cancel.ThrowIfCancellationRequested();
 
             var faceNormals = FaceNormals();
@@ -109,26 +109,26 @@ namespace SashaRX.UnityMeshLab
             foreach (var pair in edges)
             {
                 var kind = Classify(pair.Value, faceNormals, creaseCos);
-                if (kind == Edge.None) continue;
+                if (kind == Edges.None) continue;
                 int a = (int)(pair.Key >> 32), b = (int)(pair.Key & 0xffffffff);
-                if ((kind & Edge.Shape) != 0)
+                if ((kind & Edges.Shape) != 0)
                 {
                     shapeEdges.Add((a, b));
                     shapeDegree[a]++; shapeDegree[b]++;
                     // A border holds itself: protected, a seam that ends on it would lock its end.
-                    Mark(a, b, kind == Edge.Border ? Hold.Border : Hold.ShapeEdge);
+                    Mark(a, b, kind == Edges.Border ? Holds.Border : Holds.ShapeEdge);
                 }
-                if ((kind & Edge.Material) != 0) { materialEdges++; Mark(a, b, Hold.MaterialBorder); }
-                if ((kind & Edge.Uv0Seam) != 0) { uv0SeamEdges++; Mark(a, b, Hold.Uv0Seam); }
-                if ((kind & Edge.Uv2Seam) != 0) { uv2SeamEdges++; Mark(a, b, Hold.Uv2Seam); }
-                if ((kind & Edge.ColorSeam) != 0) { colorSeamEdges++; Mark(a, b, Hold.ColorSeam); }
-                if ((kind & (Edge.NormalSeam | Edge.Shape | Edge.Uv0Seam | Edge.Uv2Seam | Edge.ColorSeam)) == Edge.NormalSeam) normalOnlySeams++;
+                if ((kind & Edges.Material) != 0) { materialEdges++; Mark(a, b, Holds.MaterialBorder); }
+                if ((kind & Edges.Uv0Seam) != 0) { uv0SeamEdges++; Mark(a, b, Holds.Uv0Seam); }
+                if ((kind & Edges.Uv2Seam) != 0) { uv2SeamEdges++; Mark(a, b, Holds.Uv2Seam); }
+                if ((kind & Edges.ColorSeam) != 0) { colorSeamEdges++; Mark(a, b, Holds.ColorSeam); }
+                if ((kind & (Edges.NormalSeam | Edges.Shape | Edges.Uv0Seam | Edges.Uv2Seam | Edges.ColorSeam)) == Edges.NormalSeam) normalOnlySeams++;
             }
             shapeEdges.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
             corners = MarkCorners(shapeDegree, creaseCos);
         }
 
-        void Mark(int a, int b, Hold hold) { slotHold[a] |= hold; slotHold[b] |= hold; }
+        void Mark(int a, int b, Holds hold) { slotHold[a] |= hold; slotHold[b] |= hold; }
 
         /// <summary>
         /// One flag byte per reduction vertex: Protect where a kept seam or a shape edge
@@ -137,15 +137,15 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal byte[] VertexFlags(bool lockCorners)
         {
-            var protect = Hold.ShapeEdge | Hold.Uv0Seam | Hold.ColorSeam | Hold.MaterialBorder;
-            if (settings.uv2Seams == LodUv2Seams.Keep) protect |= Hold.Uv2Seam;
+            var protect = Holds.ShapeEdge | Holds.Uv0Seam | Holds.ColorSeam | Holds.MaterialBorder;
+            if (settings.uv2Seams == LodUv2Seams.Keep) protect |= Holds.Uv2Seam;
             var flags = new byte[workSource.Length];
             for (int w = 0; w < flags.Length; w++)
             {
                 var hold = slotHold[workSlot[w]];
                 byte flag = 0;
                 if ((hold & protect) != 0) flag |= MeshoptNative.VertexProtect;
-                if (lockCorners && (hold & Hold.Corner) != 0) flag |= MeshoptNative.VertexLock;
+                if (lockCorners && (hold & Holds.Corner) != 0) flag |= MeshoptNative.VertexLock;
                 flags[w] = flag;
             }
             return flags;
@@ -175,7 +175,11 @@ namespace SashaRX.UnityMeshLab
                 for (int i = 0; i < local.Length; i++) { local[i] = -1; counted[i] = false; }
                 foreach (int vertex in s.submeshes[sub])
                 {
-                    if (!atSlot.TryGetValue(weld[vertex], out var group)) atSlot.Add(weld[vertex], group = new List<int>(2));
+                    if (!atSlot.TryGetValue(weld[vertex], out var group))
+                    {
+                        group = new List<int>(2);
+                        atSlot.Add(weld[vertex], group);
+                    }
                     if (!group.Contains(vertex)) group.Add(vertex);
                 }
                 foreach (var group in atSlot.Values)
@@ -266,22 +270,22 @@ namespace SashaRX.UnityMeshLab
             return edges;
         }
 
-        Edge Classify(EdgeFaces faces, Vector3[] faceNormals, float creaseCos)
+        Edges Classify(EdgeFaces faces, Vector3[] faceNormals, float creaseCos)
         {
-            if (faces.count == 1) return Edge.Border;
-            if (faces.count > 2) return Edge.NonManifold;
-            var kind = Edge.None;
+            if (faces.count == 1) return Edges.Border;
+            if (faces.count > 2) return Edges.NonManifold;
+            var kind = Edges.None;
             int f = faces.first, g = faces.second;
-            if (workSubmesh[workIndices[f * 3]] != workSubmesh[workIndices[g * 3]]) kind |= Edge.Material;
+            if (workSubmesh[workIndices[f * 3]] != workSubmesh[workIndices[g * 3]]) kind |= Edges.Material;
             Vector3 n = faceNormals[f], m = faceNormals[g];
-            if (n != Vector3.zero && m != Vector3.zero && Vector3.Dot(n, m) < creaseCos) kind |= Edge.Crease;
+            if (n != Vector3.zero && m != Vector3.zero && Vector3.Dot(n, m) < creaseCos) kind |= Edges.Crease;
             return kind | Seams(f, g);
         }
 
         /// <summary>The attribute seams along the edge two faces share: compared at both of its ends.</summary>
-        Edge Seams(int f, int g)
+        Edges Seams(int f, int g)
         {
-            var seams = Edge.None;
+            var seams = Edges.None;
             for (int k = 0; k < 3; k++)
             {
                 int corner = (int)workIndices[f * 3 + k];
@@ -300,15 +304,15 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>What differs between two reduction vertices at one point.</summary>
-        Edge Differences(int x, int y)
+        Edges Differences(int x, int y)
         {
             var s = surface;
             int a = workSource[x], b = workSource[y];
-            var seams = Edge.None;
-            if (s.uv0 != null && (s.uv0[a] - s.uv0[b]).sqrMagnitude > 1e-12f) seams |= Edge.Uv0Seam;
-            if (s.uv2 != null && (s.uv2[a] - s.uv2[b]).sqrMagnitude > 1e-12f) seams |= Edge.Uv2Seam;
-            if (workNormals != null && Vector3.Dot(workNormals[x], workNormals[y]) < .99999f) seams |= Edge.NormalSeam;
-            if (s.colors != null && ColorDistance(s.colors[a], s.colors[b]) > settings.colorThreshold) seams |= Edge.ColorSeam;
+            var seams = Edges.None;
+            if (s.uv0 != null && (s.uv0[a] - s.uv0[b]).sqrMagnitude > 1e-12f) seams |= Edges.Uv0Seam;
+            if (s.uv2 != null && (s.uv2[a] - s.uv2[b]).sqrMagnitude > 1e-12f) seams |= Edges.Uv2Seam;
+            if (workNormals != null && Vector3.Dot(workNormals[x], workNormals[y]) < .99999f) seams |= Edges.NormalSeam;
+            if (s.colors != null && ColorDistance(s.colors[a], s.colors[b]) > settings.colorThreshold) seams |= Edges.ColorSeam;
             return seams;
         }
 
@@ -355,7 +359,7 @@ namespace SashaRX.UnityMeshLab
                 int degree = shapeDegree[slot];
                 bool corner = degree == 1 || degree > 2 || (degree == 2 && Vector3.Dot(firstDirection[slot], turn[slot]) > -creaseCos);
                 if (!corner) continue;
-                slotHold[slot] |= Hold.Corner;
+                slotHold[slot] |= Holds.Corner;
                 count++;
             }
             return count;

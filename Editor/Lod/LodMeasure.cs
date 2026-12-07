@@ -133,7 +133,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The largest distance the outline moves in any of the six views, in the mesh's units:
         /// both outlines drawn into masks <paramref name="resolution"/> pixels across the
-        /// source, every pixel one covers and the other does not measured to the other.
+        /// two of them, every pixel one covers and the other does not measured to the other.
         /// </summary>
         internal static float SilhouetteDeviation(Vector3[] sourcePositions, int[] source, Vector3[] levelPositions, int[] level, int resolution = 256)
         {
@@ -148,11 +148,8 @@ namespace SashaRX.UnityMeshLab
             var up = Vector3.Cross(right, view);
             var min = new Vector2(float.MaxValue, float.MaxValue);
             var max = -min;
-            foreach (int index in source)
-            {
-                var p = new Vector2(Vector3.Dot(positions[index], right), Vector3.Dot(positions[index], up));
-                min = Vector2.Min(min, p); max = Vector2.Max(max, p);
-            }
+            Grow(positions, source);
+            Grow(levelPositions, level);
             float span = Mathf.Max(max.x - min.x, max.y - min.y);
             if (span <= 0) return 0;
             float pixel = span * 1.1f / resolution;
@@ -168,6 +165,16 @@ namespace SashaRX.UnityMeshLab
                 else if (b[i] && !a[i]) worst = Mathf.Max(worst, toA[i]);
             }
             return worst * pixel;
+
+            // The raster spans both outlines, so a level reaching past the source is measured, not clipped.
+            void Grow(Vector3[] points, int[] triangles)
+            {
+                foreach (int index in triangles)
+                {
+                    var p = new Vector2(Vector3.Dot(points[index], right), Vector3.Dot(points[index], up));
+                    min = Vector2.Min(min, p); max = Vector2.Max(max, p);
+                }
+            }
         }
 
         static bool[] Mask(Vector3[] positions, int[] triangles, Vector3 right, Vector3 up, Vector2 origin, float pixel, int resolution)
