@@ -518,7 +518,20 @@ namespace SashaRX.UnityMeshLab
             s.walkIntoRooms = UiFields.Check("Walk into rooms",
                 "The level's NavMesh (a bots' A* graph, a bake) often stops at a building's door. A NavMesh is also built from the " +
                 "colliders, the doors open, and its pieces that join the level's walking add places: the rooms behind the doors. " +
-                "A piece that never joins it (a roof) is left out.", s.walkIntoRooms);
+                "A piece that never joins it (a roof) is left out, unless Parkour gets the player there.", s.walkIntoRooms);
+            s.parkour = UiFields.Check("Parkour",
+                "The player also climbs, jumps and drops onto what no walk reaches: a box, a ledge, a roof, the next roof over a gap. " +
+                "The floors of a NavMesh built from the colliders within the reach below, with no wall in the way, add places; and " +
+                "again from each floor so reached. The level's unwalkable part stays out.", s.parkour);
+            if (s.parkour)
+                UiFields.NumberRow("Parkour reach, m", "Climb: the highest floor the player gets up onto from where it stands (a mantle, a " +
+                    "climb). Jump: the widest gap between two floors' edges the player jumps across. Drop: the deepest the player drops down " +
+                    "onto a floor. 0 turns that move off.", () =>
+                {
+                    s.climbHeight = Mathf.Max(0f, UiFields.Number("Climb", s.climbHeight));
+                    s.jumpGap = Mathf.Max(0f, UiFields.Number("Jump", s.jumpGap));
+                    s.dropHeight = Mathf.Max(0f, UiFields.Number("Drop", s.dropHeight));
+                });
             bool show = UiFields.Check("Show in Scene view",
                 "The places a run takes for these settings, drawn as they change: a line from each place up to the standing eye, " +
                 "yellow where the places are denser, blue in the open.", state.showEyes);

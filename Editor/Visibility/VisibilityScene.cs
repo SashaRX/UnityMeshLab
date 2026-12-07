@@ -56,6 +56,12 @@ namespace SashaRX.UnityMeshLab
         // A level's own NavMesh (a bots' A* graph, a bake) often stops at a building's door: the rooms past it, walked on a
         // NavMesh built from the colliders with the doors open, are added where they join the level's walking.
         public bool walkIntoRooms = true;
+        // Parkour: the player also gets onto what a NavMesh built from the colliders walks but no walk reaches (a box, a
+        // ledge, a roof, the next roof over a gap): climbing up to climbHeight, jumping across up to jumpGap, dropping down
+        // up to dropHeight from where the player already is, again from each place so reached (VisibilityScene.Climbed).
+        // The level's unwalkable part stays out.
+        public bool parkour = true;
+        public float climbHeight = 2f, jumpGap = 2f, dropHeight = 4f;
 
         public VisibilitySettings Clone()
         {
@@ -74,10 +80,14 @@ namespace SashaRX.UnityMeshLab
         // The settings it was read for, as Key words them.
         public string key;
 
-        // The settings the walking depends on: the region's objects, the player's lowest pose, the rooms behind doors, the doors.
+        // The settings the walking depends on: the region's objects, the player's lowest pose, the rooms behind doors, the doors,
+        // the parkour reach.
         internal static string Key(VisibilitySettings s) => string.Join("|", s.layers, s.staticOnly, s.walkIntoRooms, s.doorsOpen,
             s.doorWords == null ? "" : string.Join(",", s.doorWords), s.eyeHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
-            s.crouchEyeHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            s.crouchEyeHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture), s.parkour,
+            s.climbHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+            s.jumpGap.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+            s.dropHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
     }
 
     /// <summary>One object judged as a whole: a LODGroup or a renderer.</summary>
@@ -100,7 +110,7 @@ namespace SashaRX.UnityMeshLab
         internal bool seeThrough;
     }
 
-    internal sealed class VisibilityScene
+    internal sealed partial class VisibilityScene
     {
         public Vector3[] vertices;
         // Triangles that block the view, indices into vertices.
@@ -743,14 +753,15 @@ namespace SashaRX.UnityMeshLab
                 string source;
                 var local = captureLevel != null ? captureLevel(each, out source) : ProbeNavMeshCapture.CaptureLevel(each, out source, unwalkable);
                 bool built = false;
+                // Everything a NavMesh built from the colliders walks, reached or not: what parkour climbs onto.
+                List<ProbeTriangle> climbable = null;
                 // A scene whose region the baked NavMesh already covers keeps its authored bounds: no NavMesh is built from its
                 // colliders past where its own bake lets the player walk.
                 if (local.Count == 0 && ProbeNavMeshCapture.Available && !HasOwnBake(each)
                     && NavigationRegion(scene, each, out var region) && !Covers(baked, region))
                 {
-                    local = ProbeNavMeshCapture.KeepGround(
-                        ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls),
-                        walk.GroundShare, out _, walk.MaxRaisedFloor);
+                    climbable = ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls);
+                    local = ProbeNavMeshCapture.KeepGround(climbable, walk.GroundShare, out _, walk.MaxRaisedFloor);
                     // A graph whose nodes are all unwalkable gives no places, and the built walking stays off them too.
                     if (unwalkable.Count > 0) local = OffUnwalkable(local, unwalkable);
                     source = "a NavMesh built for the player from the colliders";
@@ -761,22 +772,34 @@ namespace SashaRX.UnityMeshLab
                     triangles.AddRange(local);
                     scene.notes.Add($"Places in {each.name} read from {source}.");
                 }
-                // The scene's own walking, or with other scenes open the global bake (no triangle says its scene), is
-                // extended into the rooms behind its doors.
-                if (built || !settings.walkIntoRooms || local.Count == 0 && baked.Count == 0 || !ProbeNavMeshCapture.Available
-                    || !NavigationRegion(scene, each, out var rooms))
-                    continue;
-                // Every open scene's colliders block: a building of another scene stops this one's walking at its walls.
-                var walked = ProbeNavMeshCapture.Build(each, rooms, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls, Loaded());
                 var reach = new List<ProbeTriangle>(local);
-                reach.AddRange(baked);
+                if (!built) reach.AddRange(baked);
+                // The scene's own walking, or with other scenes open the global bake (no triangle says its scene), is
+                // extended into the rooms behind its doors, and climbed from.
+                if (!built && (settings.walkIntoRooms || settings.parkour) && (local.Count > 0 || baked.Count > 0)
+                    && ProbeNavMeshCapture.Available && NavigationRegion(scene, each, out var rooms))
+                {
+                    // Every open scene's colliders block: a building of another scene stops this one's walking at its walls.
+                    climbable = ProbeNavMeshCapture.Build(each, rooms, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls, Loaded());
+                    if (settings.walkIntoRooms)
+                    {
+                        Physics.SyncTransforms();
+                        var added = Joined(climbable, reach, RoomReach, (from, to) => Obstructed(from, to, Blocks), unwalkable);
+                        if (added.Count > 0)
+                        {
+                            triangles.AddRange(added);
+                            reach.AddRange(added);
+                            scene.notes.Add($"Places in {each.name} added past its NavMesh's edge (rooms behind doors), walked from the colliders: {Area(added):0} m².");
+                        }
+                    }
+                }
+                if (!settings.parkour || climbable == null || climbable.Count == 0 || reach.Count == 0) continue;
                 Physics.SyncTransforms();
-                var added = Joined(walked, reach, RoomReach, (from, to) => Obstructed(from, to, Blocks), unwalkable);
-                if (added.Count == 0) continue;
-                triangles.AddRange(added);
-                float area = 0f;
-                foreach (var t in added) area += t.Area;
-                scene.notes.Add($"Places in {each.name} added past its NavMesh's edge (rooms behind doors), walked from the colliders: {area:0} m².");
+                var climbed = Climbed(climbable, reach, Parkour.For(settings, walk.AgentRadius), (from, to) => OverObstructed(from, to, Blocks), unwalkable);
+                if (climbed.Count == 0) continue;
+                triangles.AddRange(climbed);
+                scene.notes.Add($"Places in {each.name} added where parkour gets the player (climbing up to {settings.climbHeight:0.##} m, " +
+                    $"jumping {settings.jumpGap:0.##} m, dropping {settings.dropHeight:0.##} m): {Area(climbed):0} m².");
             }
             if (triangles.Count == 0 && !ProbeNavMeshCapture.Available)
             {

@@ -70,6 +70,8 @@ namespace SashaRX.UnityMeshLab.Tests
             viewpointSpacing = 1f, maxViewpoints = 40000, maxDistance = distance,
             eyeHeight = 1.7f, crouchEyeHeight = 1f, jumpHeight = 0f,
             samplesPerObject = 16, backFaces = true, layers = 1 << FixtureLayer,
+            // These fixtures test the walking and the rooms; parkour onto their boxes and roofs is VisibilityParkourTests'.
+            parkour = false,
         };
 
         Scene AddScene(string name)
