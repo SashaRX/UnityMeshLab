@@ -83,28 +83,54 @@ namespace SashaRX.UnityMeshLab
             }
             faces.Sort((x, y) => y.area.CompareTo(x.area));
             float cosSnap = Mathf.Cos(SnapDegrees * Mathf.Deg2Rad);
-            var sums = new List<(Vector3 sum, double area)>();
+            // Directions are indexed by the cell of their first normal on a grid over the unit
+            // sphere, a cell two snap angles wide: a face looks only at the cells around it and
+            // around its opposite, never at every direction found so far (a curved mesh has thousands).
+            float cell = 2 * Mathf.Sin(SnapDegrees * Mathf.Deg2Rad);
+            var cells = new Dictionary<(int, int, int), List<int>>();
+            var sums = new List<(Vector3 sum, Vector3 unit, double area)>();
             foreach (var (normal, area) in faces)
             {
                 int found = -1;
-                Vector3 n = normal;
-                for (int d = 0; d < sums.Count && found < 0; d++)
+                bool flip = false;
+                for (int side = 0; side < 2; side++)
                 {
-                    var dir = MeshGeometry.UnitDirection(sums[d].sum);
-                    float dot = Vector3.Dot(dir, n);
-                    if (Mathf.Abs(dot) < cosSnap) continue;
-                    if (dot < 0) n = -n;
-                    found = d;
+                    var key = Cell(side == 0 ? normal : -normal, cell);
+                    for (int dx = -1; dx <= 1; dx++)
+                    for (int dy = -1; dy <= 1; dy++)
+                    for (int dz = -1; dz <= 1; dz++)
+                    {
+                        if (!cells.TryGetValue((key.Item1 + dx, key.Item2 + dy, key.Item3 + dz), out var near)) continue;
+                        foreach (int d in near)
+                        {
+                            if (found >= 0 && d >= found) continue;
+                            float dot = Vector3.Dot(sums[d].unit, normal);
+                            if (Mathf.Abs(dot) < cosSnap) continue;
+                            found = d;
+                            flip = dot < 0;
+                        }
+                    }
                 }
-                if (found < 0) sums.Add((n * (float)area, area));
-                else sums[found] = (sums[found].sum + n * (float)area, sums[found].area + area);
+                if (found < 0)
+                {
+                    var key = Cell(normal, cell);
+                    if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<int>();
+                    list.Add(sums.Count);
+                    sums.Add((normal * (float)area, normal, area));
+                    continue;
+                }
+                var sum = sums[found].sum + (flip ? -normal : normal) * (float)area;
+                sums[found] = (sum, MeshGeometry.UnitDirection(sum), sums[found].area + area);
             }
             var directions = new List<Direction>();
-            foreach (var (sum, area) in sums)
-                if (area >= total * MinShare) directions.Add(new Direction { normal = MeshGeometry.UnitDirection(sum), area = area });
+            foreach (var (_, unit, area) in sums)
+                if (area >= total * MinShare) directions.Add(new Direction { normal = unit, area = area });
             directions.Sort((x, y) => y.area.CompareTo(x.area));
             return directions;
         }
+
+        static (int, int, int) Cell(Vector3 unit, float size)
+            => (Mathf.FloorToInt(unit.x / size), Mathf.FloorToInt(unit.y / size), Mathf.FloorToInt(unit.z / size));
 
         /// <summary>True when the axes are the node's own.</summary>
         internal static bool IsNodeFrame(Vector3[] axes)
