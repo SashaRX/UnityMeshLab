@@ -118,7 +118,7 @@ namespace SashaRX.UnityMeshLab
             var added = FileIdRebind.AddedTo(guid, Ids(everything)).Where(f => f != file).ToList();
             if (added.Count > 0)
                 return $"{added.Count} scene/prefab file(s) add to the model outside '{holder.file}' ({string.Join(", ", added.Take(3))}): what they add would not be resized. Remove those first";
-            return HolderRefusal(holder);
+            return HolderRefusal(holder, plan.model);
         }
 
         static List<long> Ids(IEnumerable<UnityEngine.Object> objects)
@@ -143,15 +143,34 @@ namespace SashaRX.UnityMeshLab
             return string.Join("/", names);
         }
 
-        // What the holder added to the model must be resizable: a MeshCollider showing a mesh of its own would not grow.
-        static string HolderRefusal(Holder holder)
+        // The held instance must be the model's only use in its file (another would grow with the file, nothing
+        // set back), and what the holder added to it must be resizable: a MeshCollider with a mesh of its own would not grow.
+        static string HolderRefusal(Holder holder, GameObject model)
         {
             string why = null;
-            WithHolder(holder, root =>
+            string modelPath = AssetDatabase.GetAssetPath(model);
+            WithHolder(holder, (root, all) =>
             {
+                foreach (var t in all.SelectMany(g => g.GetComponentsInChildren<Transform>(true)))
+                {
+                    if (t == root || t.IsChildOf(root)) continue;
+                    if (PrefabUtility.GetCorrespondingObjectFromOriginalSource(t) == model.transform)
+                    {
+                        why = $"'{holder.file}' holds the model a second time ('{t.name}'), which would grow with the file; bake where it is held once";
+                        return false;
+                    }
+                    var filter = t.GetComponent<MeshFilter>();
+                    var meshCollider = t.GetComponent<MeshCollider>();
+                    if ((filter != null && AssetDatabase.GetAssetPath(filter.sharedMesh) == modelPath)
+                        || (meshCollider != null && AssetDatabase.GetAssetPath(meshCollider.sharedMesh) == modelPath))
+                    {
+                        why = $"'{t.name}' in '{holder.file}' shows a mesh of the model outside its instance; it would grow there";
+                        return false;
+                    }
+                }
                 foreach (var collider in root.GetComponentsInChildren<MeshCollider>(true))
                     if (PrefabUtility.IsAddedComponentOverride(collider) && collider.sharedMesh != null
-                        && AssetDatabase.GetAssetPath(collider.sharedMesh) != AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromOriginalSource(root)))
+                        && AssetDatabase.GetAssetPath(collider.sharedMesh) != modelPath)
                     {
                         why = $"'{collider.name}' has a MeshCollider with the mesh '{collider.sharedMesh.name}', which is not the model's and would not grow";
                         return false;
@@ -161,15 +180,16 @@ namespace SashaRX.UnityMeshLab
             return why;
         }
 
-        // Runs edit on the holder's instance root of the model; saves the holder when edit says it changed it.
-        static void WithHolder(Holder holder, Func<Transform, bool> edit)
+        // Runs edit on the holder's instance root of the model, with the root objects of the holder's file;
+        // saves the holder when edit says it changed it.
+        static void WithHolder(Holder holder, Func<Transform, GameObject[], bool> edit)
         {
             if (holder.scene)
             {
                 // Found again by its ID: the reimport and the rebind may have reloaded the scene since the check.
                 var held = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(holder.sceneObject) as Transform
                     ?? throw new InvalidOperationException($"the scaled instance was not found again in '{holder.file}'");
-                if (edit(held))
+                if (edit(held, held.gameObject.scene.GetRootGameObjects()))
                 {
                     EditorSceneManager.MarkSceneDirty(held.gameObject.scene);
                     EditorSceneManager.SaveScene(held.gameObject.scene);
@@ -181,7 +201,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var root = string.IsNullOrEmpty(holder.path) ? contents.transform : contents.transform.Find(holder.path);
                 if (root == null) throw new InvalidOperationException($"'{holder.path}' was not found in '{holder.file}'");
-                if (edit(root)) PrefabUtility.SaveAsPrefabAsset(contents, holder.file);
+                if (edit(root, new[] { contents })) PrefabUtility.SaveAsPrefabAsset(contents, holder.file);
             }
             finally { PrefabUtility.UnloadPrefabContents(contents); }
         }
@@ -190,10 +210,12 @@ namespace SashaRX.UnityMeshLab
         static void Rescale(Holder holder, List<string> warnings)
         {
             float k = holder.factor;
-            WithHolder(holder, root =>
+            WithHolder(holder, (root, _) =>
             {
                 if (holder.scene) Undo.RecordObject(root, "Bake Scale");
                 root.localScale = holder.scale;
+                // The instance's scale is an override of the model's: recorded, or the reload would bring the old one back.
+                PrefabUtility.RecordPrefabInstancePropertyModifications(root);
                 RescaleBelow(root, k, warnings, holder.scene);
                 return true;
             });

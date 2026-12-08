@@ -542,7 +542,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var crateBefore = World(shown, "Crate");
             var pinBefore = World(shown, "Pin");
             var markerBefore = Deep(shown, "Marker").position;
-            var boxBefore = (shown.TransformPoint(box.center), Vector3.Scale(shown.lossyScale, box.size));
+            var shownBox = shown.GetComponent<BoxCollider>();
+            var boxBefore = (shown.TransformPoint(shownBox.center), Vector3.Scale(shown.lossyScale, shownBox.size));
             float pinX = Deep(Model.transform, "Holder").localPosition.x;
 
             var outcome = FbxNodeRename.BakeModelScale(model, shown);
