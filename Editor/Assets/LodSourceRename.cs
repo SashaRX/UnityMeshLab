@@ -67,6 +67,13 @@ namespace SashaRX.UnityMeshLab
         {
             var pending = Find(group);
             if (pending.Count == 0) return group;
+            // The rename reloads the scenes it rebinds: a mesh edit not in a file yet would not come back.
+            string unsaved = UnsavedMeshEdit();
+            if (unsaved != null)
+            {
+                UvtLog.Warn($"[LOD] LOD0's name waits for its FBX: '{unsaved}' shows a mesh edit not saved to a file, which reloading the scene would lose. Save or drop the edits; the next save of the model writes the name.");
+                return group;
+            }
             var dirty = Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt).Where(s => s.isLoaded && s.isDirty).ToArray();
             if (dirty.Length > 0) EditorSceneManager.SaveModifiedScenesIfUserWantsTo(dirty);
             // Read after the prompt: a scene saved there for the first time has its path only now.
@@ -82,6 +89,25 @@ namespace SashaRX.UnityMeshLab
             }
             if (group != null) return group;
             return FindAgain(scenePath, groupPath);
+        }
+
+        // An object of a loaded scene showing a mesh edit of an FBX mesh that no file holds yet: what
+        // FbxSceneSaveGuard keeps out of a scene's file, so a reload would show the imported mesh instead.
+        static string UnsavedMeshEdit()
+        {
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (!scene.isLoaded) continue;
+                foreach (var root in scene.GetRootGameObjects())
+                    foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
+                    {
+                        var edit = filter.sharedMesh;
+                        if (edit == null || EditorUtility.IsPersistent(edit)) continue;
+                        if (SceneEditRegistry.TryGetImported(filter, edit, out var imported) && imported != null) return filter.name;
+                    }
+            }
+            return null;
         }
 
         // Names with sibling indices: two objects of one name under one parent stay apart.
