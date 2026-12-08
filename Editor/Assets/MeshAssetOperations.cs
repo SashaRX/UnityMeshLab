@@ -857,6 +857,7 @@ namespace SashaRX.UnityMeshLab
             if (splitFile != null && !splitAdoptionsPending.Contains(splitFile)) splitAdoptionsPending.Add(splitFile);
             if (sourceSavesOpen) { sceneReloadPending = true; return; }
             if (ctx?.LodGroup != null) ReleaseWorkingMeshes();
+            bool wroteLods = lodAdoptionPending;
             if (lodAdoptionPending) LodGroupUtility.AdoptImportedLods(ctx);
             lodAdoptionPending = false;
             foreach (string file in splitAdoptionsPending) MeshSplitMerge.AdoptWrittenSplits(ctx, file);
@@ -868,6 +869,10 @@ namespace SashaRX.UnityMeshLab
                 ctx.LodGroup.RecalculateBounds();
             }
             boundsPending = false;
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            // The file holds the levels now: LOD0's scene name (X_LOD0) goes into its node and mesh too.
+            if (wroteLods && ctx?.LodGroup != null) ctx.LodGroup = LodSourceRename.Apply(ctx.LodGroup);
+#endif
             if (ctx?.LodGroup != null) ctx.Refresh(ctx.LodGroup);
             else if (ctx != null && ctx.StandaloneMesh)
             {

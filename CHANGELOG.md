@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Fixed
+- LOD Generator: the `_LOD0` name a generation gives the source object now reaches the FBX. When the save writes the generated levels, the source node and its mesh take the name through the FBX node rename (mesh IDs kept, scenes and prefabs using the model rebound); scenes with unsaved changes are offered to be saved first, and a refusal is logged with its reason.
+
 ### Added
 - Vertex Color Baking ▸ Layers, **Variants**: a variant is a stack of layers of its own. **Add Stack as Variant** keeps a copy of the stack being edited, **Edit** puts a variant's stack back in the editor, and **Export Variants** saves each as its own FBX (`<model>_<suffix>.fbx`) and, for a prefab's instance, a Prefab Variant, as Solid Color's Bake & Export All does. The stack is worked out on copies of the meshes, across the whole model in its own frame and each mesh at its LOD, so the file shows what the preview shows; the scene and asset meshes are not painted. Solid Color's variants are unchanged (one colour over the model). Variants are not kept between sessions yet.
 
