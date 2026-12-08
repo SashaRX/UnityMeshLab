@@ -1246,6 +1246,10 @@ namespace SashaRX.UnityMeshLab
                 foreach (var path in move.carried)
                     carried.Add(NodeAtImportedPath(document, path)
                         ?? throw new FbxStructureRefusalException($"'{CollisionHierarchyAnalyzer.NodeName(path)}' is not a node of the FBX"));
+                // A carried child's points take the part's shift in its own space: an animated turn or scale would part them.
+                foreach (var child in carried)
+                    if (FbxStructureEdit.HasTransformAnimation(child))
+                        throw new FbxStructureRefusalException($"'{child.GetName()}' moves with '{name}' and is animated; its points would not stay with the part");
                 foreach (var (path, _) in move.kept)
                     target.kept.Add(NodeAtImportedPath(document, path)
                         ?? throw new FbxStructureRefusalException($"'{CollisionHierarchyAnalyzer.NodeName(path)}' is not a node of the FBX"));
