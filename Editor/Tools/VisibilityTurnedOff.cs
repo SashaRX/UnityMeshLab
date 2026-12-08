@@ -269,6 +269,9 @@ namespace SashaRX.UnityMeshLab
                 if (UiActions.Button($"Turn All Back On ({off})", "Turns every recorded object's renderers back on, with Undo. They leave the record when the scene is saved so.",
                         UiRole.Apply, off == 0 ? "Nothing recorded is off." : null, GUILayout.ExpandWidth(false)))
                     Later(() => TurnBackOn(new List<TurnedOffRow>(turnedOffRows)));
+                if (UiActions.Button($"Export ({turnedOffRows.Count})…", "Writes this list to a file: CSV for a spreadsheet or JSON for a script.",
+                        UiRole.Neutral, turnedOffRows.Count == 0 ? "Nothing is recorded." : null, GUILayout.ExpandWidth(false)))
+                    ExportMenu(true);
                 if (UiActions.Button($"Forget On or Gone ({done})", "Drops the rows whose renderers are on again (an Undo, by hand) or that are gone " +
                         "from the scene. The scene does not change.", UiRole.Neutral, done == 0 ? "Every recorded object is still off." : null,
                         GUILayout.ExpandWidth(false)))
@@ -384,6 +387,126 @@ namespace SashaRX.UnityMeshLab
                 if (row.record.Remove(row.entry.id)) touched.Add(row.record);
             SaveRecords(touched);
             RefreshTurnedOff();
+        }
+
+        // ── Export ──
+
+        // CSV or JSON, chosen from a menu under the button; written on the next editor update.
+        void ExportMenu(bool turnedOff)
+        {
+            var menu = new GenericMenu();
+            menu.AddItem(new GUIContent("CSV (spreadsheet)…"), false, () => Later(() => Export(turnedOff, false)));
+            menu.AddItem(new GUIContent("JSON…"), false, () => Later(() => Export(turnedOff, true)));
+            menu.ShowAsContext();
+        }
+
+        void Export(bool turnedOff, bool json)
+        {
+            if (!turnedOff && listDirty) RebuildList();
+            var rows = turnedOff ? TurnedOffExportRows() : ListedExportRows();
+            if (rows.Count == 0) { SetStatus("Nothing to export.", false); return; }
+            string scenes = OpenSceneNames();
+            string list = turnedOff ? "Turned off" : "Visibility result";
+            string name = $"Visibility_{(scenes.Length == 0 ? "Untitled" : scenes.Split(',')[0].Trim())}_{(turnedOff ? "TurnedOff" : "Result")}";
+            string extension = json ? "json" : "csv";
+            string folder = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            string path = EditorUtility.SaveFilePanel($"Export {list}", folder, name, extension);
+            if (string.IsNullOrEmpty(path)) return;
+            try
+            {
+                WholeFile.WriteAllText(path, json ? VisibilityExport.Json(list, scenes, rows) : VisibilityExport.Csv(rows));
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                UvtLog.Warn($"[Visibility] Could not write {path}: {error.Message}");
+                SetStatus($"Could not write {Path.GetFileName(path)}: see the Console.", true);
+                return;
+            }
+            UvtLog.Info($"[Visibility] Exported {rows.Count} object(s) to {path}");
+            SetStatus($"Exported {rows.Count} object(s) to {Path.GetFileName(path)}.", false);
+        }
+
+        static string OpenSceneNames()
+        {
+            var names = new List<string>();
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (scene.isLoaded && !string.IsNullOrEmpty(scene.name)) names.Add(scene.name);
+            }
+            return string.Join(", ", names);
+        }
+
+        // The result as listed now: its states, name and filter, in the list's order.
+        List<VisibilityExport.Row> ListedExportRows()
+        {
+            var rows = new List<VisibilityExport.Row>(listed.Count);
+            var objects = new List<UnityEngine.Object>(listed.Count);
+            foreach (var r in listed)
+            {
+                var go = r.target.gameObject;
+                if (go == null) continue;
+                var size = r.target.bounds.size;
+                rows.Add(new VisibilityExport.Row
+                {
+                    name = r.target.name ?? go.name, path = r.target.path ?? "", scene = go.scene.name, state = StateWords(r),
+                    seenPercent = r.Share * 100f, triangles = r.target.triangleCount, size = Mathf.Max(size.x, Mathf.Max(size.y, size.z)),
+                    centre = r.target.bounds.center, nearestSeen = r.nearestSeen, underGround = r.underGround,
+                    renderers = RendererWords(r.target.renderers),
+                });
+                objects.Add(go);
+            }
+            // The ids in one batch: an object of a scene never saved has none.
+            var ids = new GlobalObjectId[objects.Count];
+            GlobalObjectId.GetGlobalObjectIdsSlow(objects.ToArray(), ids);
+            for (int i = 0; i < rows.Count; i++)
+                if (!string.IsNullOrEmpty(((GameObject)objects[i]).scene.path) && ids[i].targetObjectId != 0)
+                    rows[i].id = ids[i].ToString();
+            return rows;
+        }
+
+        List<VisibilityExport.Row> TurnedOffExportRows()
+        {
+            var rows = new List<VisibilityExport.Row>(turnedOffRows.Count);
+            foreach (var t in turnedOffRows)
+            {
+                var row = new VisibilityExport.Row
+                {
+                    name = t.entry.name ?? "", path = t.entry.path ?? "", scene = t.sceneName ?? "", state = t.entry.state ?? "",
+                    renderers = t.Status == TurnedOffStatus.Off ? RendererWords(t.renderers)
+                        : t.Status == TurnedOffStatus.OnAgain ? "On again" : "Gone",
+                    turnedOff = t.entry.when ?? "", id = t.entry.id ?? "",
+                };
+                bool any = false;
+                Bounds bounds = default;
+                foreach (var r in t.renderers)
+                {
+                    if (r == null) continue;
+                    if (any) bounds.Encapsulate(r.bounds);
+                    else { bounds = r.bounds; any = true; }
+                }
+                if (any)
+                {
+                    row.centre = bounds.center;
+                    row.size = Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z));
+                }
+                rows.Add(row);
+            }
+            return rows;
+        }
+
+        // On, Off or Partly off, by the renderers that are still there.
+        static string RendererWords(Renderer[] renderers)
+        {
+            int on = 0, off = 0;
+            foreach (var r in renderers)
+            {
+                if (r == null) continue;
+                if (r.enabled) on++;
+                else off++;
+            }
+            if (on + off == 0) return "Gone";
+            return off == 0 ? "On" : on == 0 ? "Off" : "Partly off";
         }
     }
 }

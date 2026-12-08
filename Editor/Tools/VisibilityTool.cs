@@ -717,6 +717,9 @@ namespace SashaRX.UnityMeshLab
             if (UiActions.Button($"Select Listed ({listed.Count})", "Selects the listed objects in the Hierarchy.", UiRole.Neutral, none,
                     GUILayout.ExpandWidth(false)))
                 SelectListed();
+            if (UiActions.Button($"Export ({listed.Count})…", "Writes the listed objects to a file, as listed (states, name, filter, order): " +
+                    "CSV for a spreadsheet or JSON for a script.", UiRole.Neutral, none, GUILayout.ExpandWidth(false)))
+                ExportMenu(false);
             if (UiActions.Button("Turn Off Listed Renderers…", "Turns off the renderers of the listed objects, after a question and with Undo. " +
                     "Their GameObjects and colliders stay on.", UiRole.Apply, none ?? TurnOffBlockedBy(), GUILayout.ExpandWidth(false)))
                 TurnOffListed();
