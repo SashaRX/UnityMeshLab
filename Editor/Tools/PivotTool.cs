@@ -260,7 +260,7 @@ namespace SashaRX.UnityMeshLab
             MeshGeometry.OrientedBounds found = default;
             Run(new UiJob("reStruct")
                 .AtOnce($"Reading the faces of '{Node.name}'", () => faces = PivotMove.Faces(source, node))
-                .OnWorker("Finding the least box", _ => found = MinimalBox.Of(faces.positions, faces.indices), stallSeconds: 0)
+                .OnWorker("Finding the least box", worker => found = MinimalBox.Of(faces.positions, faces.indices, worker.Token), stallSeconds: 0)
                 .Then((outcome, error) =>
                 {
                     // The selection may have moved to another model (or another node) meanwhile: the box is that target's.
