@@ -278,6 +278,80 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(FbxNodeRename.RenameDocumentPath(ref wrapped, paths));
             Assert.AreEqual("Root[0]/Button[0]", wrapped);
         }
+
+        [Test]
+        public void AMovedNodeKeepsItsPlaceAndWhatWasAddedToIt()
+        {
+            var pinBefore = Deep(Model.transform, "Pin").position;
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            Deep(instance.transform, "Pin").gameObject.AddComponent<BoxCollider>();
+            Deep(instance.transform, "Pin").gameObject.SetActive(false);
+            string variantPath = folder + "/Variant.prefab";
+            PrefabUtility.SaveAsPrefabAsset(instance, variantPath);
+            UnityEngine.Object.DestroyImmediate(instance);
+
+            var outcome = FbxNodeRename.Reparent(model, "Holder[0]/Pin[0]", "Crate[0]");
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+
+            var pin = Deep(Model.transform, "Pin");
+            Assert.AreEqual("Crate", pin.parent.name);
+            Assert.That(Vector3.Distance(pinBefore, pin.position), Is.LessThan(1e-4f), "the moved node stands where it stood");
+            var variantPin = Deep(AssetDatabase.LoadAssetAtPath<GameObject>(variantPath).transform, "Pin");
+            Assert.AreEqual("Crate", variantPin.parent.name);
+            Assert.IsNotNull(variantPin.GetComponent<BoxCollider>(), "a component added to the moved object");
+            Assert.IsFalse(variantPin.gameObject.activeSelf, "an override of the moved object");
+        }
+
+        [Test]
+        public void AnOverrideOfTheMovedNodesPlaceRefusesTheMove()
+        {
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            Deep(instance.transform, "Pin").localPosition = new Vector3(1, 2, 3);
+            PrefabUtility.SaveAsPrefabAsset(instance, folder + "/Variant.prefab");
+            UnityEngine.Object.DestroyImmediate(instance);
+            var before = File.ReadAllBytes(model);
+
+            var outcome = FbxNodeRename.Reparent(model, "Holder[0]/Pin[0]", "Crate[0]");
+            Assert.IsFalse(outcome.Done);
+            StringAssert.Contains("override the place", outcome.refusal);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(model));
+        }
+
+        [Test]
+        public void TheRootAMoveUnderItselfAndUnderTheSameParentAreRefused()
+        {
+            StringAssert.Contains("pick a part", FbxNodeRename.Reparent(model, ".", "Crate[0]").refusal);
+            StringAssert.Contains("below it", FbxNodeRename.Reparent(model, "Holder[0]", "Holder[0]/Pin[0]").refusal);
+            StringAssert.Contains("already", FbxNodeRename.Reparent(model, "Holder[0]/Pin[0]", "Holder[0]").refusal);
+        }
+
+        [Test]
+        public void Decompose_GivesBackATurnAndScaleAndRefusesAShear()
+        {
+            // R = Rz(30)·Ry(-20)·Rx(45), scaled (2, 0.5, -3) along the node's axes.
+            var q = Quaternion.AngleAxis(30, Vector3.forward) * Quaternion.AngleAxis(-20, Vector3.up) * Quaternion.AngleAxis(45, Vector3.right);
+            var m4 = Matrix4x4.TRS(Vector3.zero, q, new Vector3(2, .5f, -3));
+            var m = new double[9];
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 3; c++) m[r * 3 + c] = m4[r, c];
+            Assert.IsTrue(FbxNodeRename.Decompose(m, out var scaling, out var euler));
+            var back = Matrix4x4.TRS(Vector3.zero, Quaternion.AngleAxis((float)euler[2], Vector3.forward) * Quaternion.AngleAxis((float)euler[1], Vector3.up)
+                * Quaternion.AngleAxis((float)euler[0], Vector3.right), new Vector3((float)scaling[0], (float)scaling[1], (float)scaling[2]));
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 3; c++) Assert.AreEqual(m4[r, c], back[r, c], 1e-4, $"[{r},{c}]");
+            var shear = new double[] { 1, .5, 0, 0, 1, 0, 0, 0, 1 };
+            Assert.IsFalse(FbxNodeRename.Decompose(shear, out _, out _));
+        }
+
+        [Test]
+        public void PlacementOverrideIds_ReadsOnlyPlaceOverridesOfTheAsset()
+        {
+            const string guid = "0123456789abcdef0123456789abcdef";
+            string text = "    - target: {fileID: 400002, guid: " + guid + ", type: 3}\n      propertyPath: m_LocalPosition.x\n" +
+                "    - target: {fileID: 400004, guid: " + guid + ", type: 3}\n      propertyPath: m_IsActive\n" +
+                "    - target: {fileID: 400006, guid: ffffffffffffffffffffffffffffffff, type: 3}\n      propertyPath: m_LocalRotation.w\n";
+            CollectionAssert.AreEqual(new long[] { 400002 }, FileIdRebind.PlacementOverrideIds(text, guid).ToList());
+        }
     }
 }
 #endif

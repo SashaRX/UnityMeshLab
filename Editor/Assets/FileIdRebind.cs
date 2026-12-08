@@ -144,6 +144,44 @@ namespace SashaRX.UnityMeshLab
             return inner;
         }
 
+        static readonly Regex PlacementOverride = new Regex(
+            @"target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}\s*\r?\n\s*propertyPath: m_Local(Position|Rotation|Scale)\b",
+            RegexOptions.Compiled, Timeout);
+
+        /// <summary>The IDs of <paramref name="guid"/>'s objects whose local position, rotation or scale <paramref name="text"/> overrides.</summary>
+        internal static IEnumerable<long> PlacementOverrideIds(string text, string guid)
+        {
+            foreach (Match m in PlacementOverride.Matches(text))
+                if (m.Groups[2].Value == guid && long.TryParse(m.Groups[1].Value, out long id)) yield return id;
+        }
+
+        /// <summary>
+        /// The text assets under Assets/ that override the local position, rotation or scale of one of
+        /// <paramref name="ids"/> (objects of the asset <paramref name="guid"/>) on an instance of it,
+        /// directly or through a prefab built on such an instance.
+        /// </summary>
+        internal static List<string> PlacementOverrides(string guid, IEnumerable<long> ids)
+        {
+            var found = new SortedSet<string>(StringComparer.Ordinal);
+            var files = TextAssets();
+            var pending = new Queue<(string guid, HashSet<long> ids)>();
+            pending.Enqueue((guid, new HashSet<long>(ids)));
+            while (pending.Count > 0)
+            {
+                var (source, watched) = pending.Dequeue();
+                foreach (string file in files)
+                {
+                    string text = File.ReadAllText(file);
+                    if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) continue;
+                    if (PlacementOverrideIds(text, source).Any(watched.Contains)) found.Add(file);
+                    if (!file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) continue;
+                    var inner = InstanceIds(text, source, watched.ToDictionary(id => id, id => id));
+                    if (inner.Count > 0) pending.Enqueue((AssetDatabase.AssetPathToGUID(file), new HashSet<long>(inner.Keys)));
+                }
+            }
+            return found.ToList();
+        }
+
         static List<string> TextAssets()
             => Directory.EnumerateFiles("Assets", "*", SearchOption.AllDirectories)
                 .Where(f => TextExtensions.Any(e => f.EndsWith(e, StringComparison.OrdinalIgnoreCase)))

@@ -74,6 +74,9 @@ namespace SashaRX.UnityMeshLab
         int edited;
         /// <summary>The nodes' pivots and the lines to their parents', in the instance root's space.</summary>
         Vector3[] nodePivots = Array.Empty<Vector3>();
+        // The nodes the picked part can go under (indices into target.nodes), and the one chosen.
+        readonly List<int> parentChoices = new List<int>();
+        int newParent = -1;
         readonly List<Vector3> nodeLinks = new List<Vector3>();
         /// <summary>Folded nodes of the list, by path.</summary>
         readonly HashSet<string> folded = new HashSet<string>();
@@ -313,7 +316,91 @@ namespace SashaRX.UnityMeshLab
                     UiStatus.Swatch(PivotPalette.Node, "Node pivots", "Every node's pivot, joined to its parent's: click one to pick it.", true);
                     GUILayout.FlexibleSpace();
                 }
+                if (edited > 0) DrawParent();
             }, "The model's nodes. Pick one (here, in the 3D view or the Scene view, or its object in the Hierarchy) to place its pivot.");
+        }
+
+        // The picked part's parent: another node of the model (not one below it), set in the FBX.
+        void DrawParent()
+        {
+            var node = target.nodes[edited];
+            parentChoices.Clear();
+            var labels = new List<string>();
+            for (int i = 0; i < target.nodes.Count; i++)
+            {
+                if (i == node.parent || Below(i, edited)) continue;
+                parentChoices.Add(i);
+                labels.Add(new string(' ', target.nodes[i].depth * 2) + target.nodes[i].name);
+            }
+            if (parentChoices.Count == 0) return;
+            int at = Mathf.Max(0, parentChoices.IndexOf(newParent));
+            at = UiFields.Popup("Move under", "The node the picked part goes under, keeping its place in the scene. The root stands for the model's top.", at, labels.ToArray());
+            newParent = parentChoices[at];
+            if (UiActions.Button($"Move '{node.name}' under '{target.nodes[newParent].name}' in FBX", ReparentTooltip, UiRole.Neutral, ReparentBlockedBy()))
+                Later(StartReparent);
+        }
+
+        // Whether node i is node ancestor itself or below it.
+        bool Below(int i, int ancestor)
+        {
+            for (; i >= 0; i = target.nodes[i].parent)
+                if (i == ancestor) return true;
+            return false;
+        }
+
+        const string ReparentTooltip =
+            "Moves the picked part under another node in the FBX: it keeps its place in the scene (its translation, rotation and scaling " +
+            "are set for the new parent). The scenes and prefabs that use the model are rebound to the moved objects. Refused where an " +
+            "instance overrides the place of the part or of a node between its old and new parent. The file cannot be undone.";
+
+        string ReparentBlockedBy()
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (JobBlockedBy != null) return JobBlockedBy;
+            if (target.blockedBy != null) return target.blockedBy;
+            return PivotMove.IsNoMove(pivot, Bounds) ? null : "Apply or reset the pivot first: one change of the file at a time";
+#else
+            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
+#endif
+        }
+
+        void StartReparent()
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (target == null || edited <= 0 || newParent < 0 || newParent >= target.nodes.Count || ReparentBlockedBy() != null) return;
+            string modelPath = target.fbxPath;
+            var node = target.nodes[edited];
+            var parent = target.nodes[newParent];
+            string path = CollisionHierarchyAnalyzer.RelativePath(target.model.transform, node.model);
+            string parentPath = CollisionHierarchyAnalyzer.RelativePath(target.model.transform, parent.model);
+            string nodeName = node.name, parentName = parent.name;
+            FbxNodeRename.Outcome outcome = null;
+            Run(new UiJob("Pivot")
+                .AtOnce($"Moving '{nodeName}' under '{parentName}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
+                    () => outcome = FbxNodeRename.Reparent(modelPath, path, parentPath))
+                .Then((_, error) =>
+                {
+                    if (error != null)
+                    {
+                        resultState = UiState.Error;
+                        resultLine = $"'{nodeName}' was not moved: {error.Message}";
+                        UvtLog.Error("[Pivot] " + error);
+                    }
+                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
+                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"'{nodeName}' was not moved: {outcome.refusal}"; }
+                    else
+                    {
+                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                        resultLine = $"'{nodeName}' moved under '{parentName}'; {outcome.rebound.Count} scene/prefab file(s) rebound"
+                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
+                        Context?.RefreshShown();
+                    }
+                    newParent = -1;
+                    stale = true;
+                    Repaint();
+                    SceneView.RepaintAll();
+                }));
+#endif
         }
 
         void DrawNodeRow(int index)
