@@ -327,99 +327,27 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Moves the pivot of <paramref name="target"/>'s model to <paramref name="pivot"/> (the
-        /// instance root's space, as the tab shows it) in its FBX, and keeps the objects that show it in place. Returns what happened in a
-        /// line, with <paramref name="state"/> its state. <paramref name="committed"/> says whether the
-        /// file was replaced (then the pivot is moved, even when what followed failed); nothing is changed
-        /// while it is false.
+        /// instance root's space, as the tab shows it) in its FBX, and keeps the objects that show it in
+        /// place, all at once. Returns what happened in a line, with <paramref name="state"/> its state.
+        /// <paramref name="committed"/> says whether the file was replaced (then the pivot is moved, even
+        /// when what followed failed); nothing is changed while it is false. A tab runs it in steps
+        /// through <see cref="PivotWriting"/>.
         /// </summary>
         internal static string Write(PivotTarget target, Vector3 pivot, out UiState state, out bool committed)
         {
-            state = UiState.Error;
-            committed = false;
-            if (target.blockedBy != null) return target.blockedBy;
-            if (IsNoMove(pivot, target.bounds))
-            {
-                state = UiState.NotRun;
-                return "The pivot is where it was: nothing to write";
-            }
-            string file = System.IO.Path.GetFileName(target.fbxPath);
-            using var plan = new FbxStructurePlan();
-            // The pivot is placed on the instance; the file takes it where it falls in the model's space.
-            var inModel = target.modelFromShown.MultiplyPoint3x4(pivot);
-            string refused = StageBlock() ?? UnsavedBlock(target) ?? PlanShifts(target, inModel, plan);
-            if (refused != null) return refused;
-            var consumers = PivotConsumers.Scan(target.model, target.fbxPath, inModel, target.reference);
-            if (consumers.Refusals.Count > 0)
-            {
-                string why = $"'{file}' was not written: {string.Join("; ", consumers.Refusals)}";
-                UvtLog.Error("[Pivot] " + why + ".");
-                return why;
-            }
-            var bindings = FbxExport.CaptureSceneMeshReferences(target.fbxPath, Array.Empty<MeshEntry>());
-            FbxWriteOutcome outcome;
-            bool relinkFailed = false;
-            try
-            {
-                outcome = FbxChannelWrite.WriteOutcome(target.fbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, null, null, plan);
-                committed = outcome == FbxWriteOutcome.Written || outcome == FbxWriteOutcome.WrittenUnconfigured;
-            }
-            catch (FbxStructureRefusalException ex)
-            {
-                UvtLog.Error($"[Pivot] '{target.fbxPath}' was not written: {ex.Message}");
-                return $"'{file}' was not written: {ex.Message}";
-            }
-            catch (FbxExport.PostCommitException ex)
-            {
-                // The file is replaced; what followed failed. Its meshes are moved from its next import on,
-                // so the objects that show them follow now.
-                UvtLog.Error($"[Pivot] {ex.Message} '{target.fbxPath}' holds the moved pivot; the objects that show it are kept in place, and the file needs a reimport once the cause is fixed.");
-                UvtLog.Verbose(ex.ToString());
-                outcome = FbxWriteOutcome.WrittenUnconfigured;
-                committed = true;
-            }
-            finally
-            {
-                // A relink that fails after the file was replaced must not stop the instances being kept in place.
-                try { bindings?.Relink(target.fbxPath); }
-                catch (Exception ex) when (committed)
-                {
-                    UvtLog.Error($"[Pivot] '{target.fbxPath}' was written, but relinking the objects that show its meshes failed: {ex.Message}");
-                    UvtLog.Verbose(ex.ToString());
-                    relinkFailed = true;
-                }
-            }
-            if (outcome == FbxWriteOutcome.NotWritten) return $"'{file}' was not written (see the Console)";
-            if (outcome == FbxWriteOutcome.Unchanged)
-            {
-                state = UiState.NotRun;
-                return $"'{file}' did not change";
-            }
-            int scene, prefabs, added;
-            List<string> unsaved;
-            try { (scene, prefabs, added, unsaved) = consumers.Apply(); }
-            catch (Exception ex)
-            {
-                string why = $"'{file}' holds the moved pivot, but keeping its instances in place failed: {ex.Message}. Do not move it again: place what moved by hand (scene changes can be undone)";
-                UvtLog.Error("[Pivot] " + why + ".");
-                UvtLog.Verbose(ex.ToString());
-                return why;
-            }
-            string line = $"'{file}': pivot moved by {Format(pivot)} in {plan.pointShifts.Count} mesh(es)"
-                + (scene > 0 ? $"; {scene} scene object(s) moved to stay in place" : "")
-                + (prefabs > 0 ? $"; {prefabs} prefab asset(s) saved with their instances in place" : "")
-                + (added > 0 ? $"; {added} added object(s) or collider(s) kept where they were" : "")
-                + (consumers.Unpacked > 0 ? $"; {consumers.Unpacked} unpacked object(s) show its meshes and moved with them" : "")
-                + (unsaved.Count > 0 ? $"; prefab asset(s) not saved, their instances moved with the meshes: {string.Join(", ", unsaved)}" : "")
-                + (outcome == FbxWriteOutcome.WrittenUnconfigured ? "; its import failed: reimport it once the cause is fixed (see the Console)" : "")
-                + (relinkFailed ? "; some objects may still show the meshes from before the import: reselect the model or reimport it (see the Console)" : "");
-            if (unsaved.Count > 0) UvtLog.Warn("[Pivot] " + line + ".");
-            else UvtLog.Info("[Pivot] " + line + ".");
-            state = outcome == FbxWriteOutcome.WrittenUnconfigured || relinkFailed || consumers.Unpacked > 0 || unsaved.Count > 0 ? UiState.Warning : UiState.Ok;
-            return line;
+            using var writing = new PivotWriting(target, pivot);
+            writing.Check();
+            var scanning = writing.Scanning();
+            while (scanning.MoveNext()) { /* each step does its work */ }
+            writing.WriteFile();
+            writing.FinishApplying();
+            state = writing.State;
+            committed = writing.Committed;
+            return writing.Line;
         }
 
         // A point shift per mesh: the mesh's own offset, and the points its import must have after it.
-        static string PlanShifts(PivotTarget target, Vector3 pivot, FbxStructurePlan plan)
+        internal static string PlanShifts(PivotTarget target, Vector3 pivot, FbxStructurePlan plan)
         {
             foreach (var group in target.meshes.GroupBy(m => m.mesh))
             {
@@ -525,6 +453,246 @@ namespace SashaRX.UnityMeshLab
     }
 
     /// <summary>The Pivot tab's Scene view colours that are no state.</summary>
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+    /// <summary>
+    /// A pivot write in the steps a tab's <c>UiJob</c> runs, so the editor never waits on all of it:
+    /// <see cref="Check"/> (the blocks and each mesh's shift), <see cref="Scanning"/> (the instances in
+    /// the scenes and the prefabs, a few a frame), <see cref="WriteFile"/> (the FBX write and its import,
+    /// the one call that cannot be split), <see cref="Applying"/> (the instances kept in place, a prefab
+    /// asset a step). Each step does nothing once one before it ended the write (<see cref="Over"/>).
+    /// Once the file is written its instances must follow: a job cancelled then calls
+    /// <see cref="FinishApplying"/>, which does the rest at once.
+    /// </summary>
+    internal sealed class PivotWriting : IDisposable
+    {
+        readonly PivotTarget target;
+        readonly Vector3 pivot;
+        readonly string file;
+        readonly FbxStructurePlan plan = new FbxStructurePlan();
+        Vector3 inModel;
+        PivotConsumers consumers;
+        IEnumerator<float> applying;
+        FbxWriteOutcome outcome;
+        bool relinkFailed;
+        bool watching, changedMeanwhile;
+
+        /// <summary>What happened, once the write is over; null while it goes on.</summary>
+        internal string Line { get; private set; }
+        internal UiState State { get; private set; } = UiState.Error;
+        /// <summary>Whether the file was replaced: the pivot is moved, even when what followed failed.</summary>
+        internal bool Committed { get; private set; }
+        const string LogPrefix = "[Pivot] ";
+
+        internal bool Over => Line != null;
+        internal string File => file;
+
+        internal PivotWriting(PivotTarget target, Vector3 pivot)
+        {
+            this.target = target;
+            this.pivot = pivot;
+            file = System.IO.Path.GetFileName(target.fbxPath);
+        }
+
+        public void Dispose()
+        {
+            Watch(false);
+            plan.Dispose();
+        }
+
+        // The editor runs between the steps: an object changed while the instances were read (one moved,
+        // duplicated, deleted) makes the values read stale, so the file is not written on them.
+        void Watch(bool on)
+        {
+            if (watching)
+            {
+                ObjectChangeEvents.changesPublished -= Changed;
+                EditorApplication.projectChanged -= ProjectChanged;
+            }
+            watching = on;
+            if (!on) return;
+            ObjectChangeEvents.changesPublished += Changed;
+            EditorApplication.projectChanged += ProjectChanged;
+        }
+
+        // An asset made, moved, duplicated, deleted or imported meanwhile (a prefab that may hold the model).
+        void ProjectChanged() => changedMeanwhile = true;
+
+        static bool IsAssetChange(ObjectChangeKind kind)
+            => kind == ObjectChangeKind.CreateAssetObject || kind == ObjectChangeKind.ChangeAssetObjectProperties
+            || kind == ObjectChangeKind.DestroyAssetObject || kind == ObjectChangeKind.UpdatePrefabInstances;
+
+        // A change of an asset, or of an object in an open scene: the prefab contents the scan loads stand in
+        // preview scenes, and do not count.
+        void Changed(ref ObjectChangeEventStream stream)
+        {
+            for (int i = 0; i < stream.length && !changedMeanwhile; i++)
+            {
+                if (IsAssetChange(stream.GetEventType(i)))
+                {
+                    changedMeanwhile = true;
+                    break;
+                }
+                UnityEngine.SceneManagement.Scene scene;
+                switch (stream.GetEventType(i))
+                {
+                    case ObjectChangeKind.ChangeScene: { stream.GetChangeSceneEvent(i, out var e); scene = e.scene; break; }
+                    case ObjectChangeKind.CreateGameObjectHierarchy: { stream.GetCreateGameObjectHierarchyEvent(i, out var e); scene = e.scene; break; }
+                    case ObjectChangeKind.ChangeGameObjectStructureHierarchy: { stream.GetChangeGameObjectStructureHierarchyEvent(i, out var e); scene = e.scene; break; }
+                    case ObjectChangeKind.ChangeGameObjectStructure: { stream.GetChangeGameObjectStructureEvent(i, out var e); scene = e.scene; break; }
+                    case ObjectChangeKind.ChangeGameObjectParent: { stream.GetChangeGameObjectParentEvent(i, out var e); scene = e.newScene; break; }
+                    case ObjectChangeKind.ChangeGameObjectOrComponentProperties: { stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var e); scene = e.scene; break; }
+                    case ObjectChangeKind.DestroyGameObjectHierarchy: { stream.GetDestroyGameObjectHierarchyEvent(i, out var e); scene = e.scene; break; }
+                    default: continue;
+                }
+                if (scene.IsValid() && !EditorSceneManager.IsPreviewScene(scene)) changedMeanwhile = true;
+            }
+        }
+
+        string NotWritten(string why) => $"'{file}' was not written: {why}";
+
+        void End(string line, UiState state = UiState.Error)
+        {
+            Line = line;
+            State = state;
+        }
+
+        /// <summary>The blocks, and each mesh's shift with the points its import must have after it.</summary>
+        internal void Check()
+        {
+            if (Over) return;
+            if (target.blockedBy != null)
+            {
+                End(target.blockedBy);
+                return;
+            }
+            if (PivotMove.IsNoMove(pivot, target.bounds))
+                End("The pivot is where it was: nothing to write", UiState.NotRun);
+            else
+            {
+                // The pivot is placed on the instance; the file takes it where it falls in the model's space.
+                inModel = target.modelFromShown.MultiplyPoint3x4(pivot);
+                string refused = PivotMove.StageBlock() ?? PivotMove.UnsavedBlock(target) ?? PivotMove.PlanShifts(target, inModel, plan);
+                if (refused != null) End(refused);
+            }
+        }
+
+        /// <summary>The instances in the open scenes and the prefab assets, read in steps; yields the share done.</summary>
+        internal IEnumerator<float> Scanning()
+        {
+            if (Over) yield break;
+            changedMeanwhile = false;
+            Watch(true);
+            consumers = PivotConsumers.Begin(target.model, target.fbxPath, inModel, target.reference);
+            var steps = consumers.Scanning();
+            while (steps.MoveNext()) yield return steps.Current;
+            if (consumers.Refusals.Count == 0) yield break;
+            string why = NotWritten(string.Join("; ", consumers.Refusals));
+            UvtLog.Error(LogPrefix + why + ".");
+            End(why);
+        }
+
+        /// <summary>The FBX written and imported: the one call that holds the editor.</summary>
+        internal void WriteFile()
+        {
+            Watch(false);
+            if (Over) return;
+            if (changedMeanwhile)
+            {
+                End(NotWritten("objects changed while its instances were read. Apply again"), UiState.Warning);
+                return;
+            }
+            var bindings = FbxExport.CaptureSceneMeshReferences(target.fbxPath, Array.Empty<MeshEntry>());
+            try
+            {
+                outcome = FbxChannelWrite.WriteOutcome(target.fbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, null, null, plan);
+                Committed = outcome == FbxWriteOutcome.Written || outcome == FbxWriteOutcome.WrittenUnconfigured;
+            }
+            catch (FbxStructureRefusalException ex)
+            {
+                UvtLog.Error($"{LogPrefix}'{target.fbxPath}' was not written: {ex.Message}");
+                End(NotWritten(ex.Message));
+            }
+            catch (FbxExport.PostCommitException ex)
+            {
+                // The file is replaced; what followed failed. Its meshes are moved from its next import on,
+                // so the objects that show them follow now.
+                UvtLog.Error($"{LogPrefix}{ex.Message} '{target.fbxPath}' holds the moved pivot; the objects that show it are kept in place, and the file needs a reimport once the cause is fixed.");
+                UvtLog.Verbose(ex.ToString());
+                outcome = FbxWriteOutcome.WrittenUnconfigured;
+                Committed = true;
+            }
+            finally
+            {
+                // A relink that fails after the file was replaced must not stop the instances being kept in place.
+                try { bindings?.Relink(target.fbxPath); }
+                catch (Exception ex) when (Committed)
+                {
+                    UvtLog.Error($"{LogPrefix}'{target.fbxPath}' was written, but relinking the objects that show its meshes failed: {ex.Message}");
+                    UvtLog.Verbose(ex.ToString());
+                    relinkFailed = true;
+                }
+            }
+            if (Over) return;
+            if (outcome == FbxWriteOutcome.NotWritten) End($"'{file}' was not written (see the Console)");
+            else if (outcome == FbxWriteOutcome.Unchanged) End($"'{file}' did not change", UiState.NotRun);
+        }
+
+        /// <summary>The instances kept in place, a prefab asset a step, then the scenes; yields the share done.</summary>
+        internal IEnumerator<float> Applying()
+        {
+            if (Over || !Committed) yield break;
+            applying ??= consumers.Applying();
+            while (true)
+            {
+                bool more;
+                try { more = applying.MoveNext(); }
+                catch (Exception ex)
+                {
+                    Failed(ex);
+                    yield break;
+                }
+                if (!more) break;
+                yield return applying.Current;
+            }
+            Finish();
+        }
+
+        /// <summary>
+        /// What is left of <see cref="Applying"/>, at once: after a write whose job was cancelled (the
+        /// file is replaced, its instances must still follow) or for <see cref="PivotMove.Write"/>.
+        /// </summary>
+        internal void FinishApplying()
+        {
+            var rest = Applying();
+            while (rest.MoveNext()) { /* each step does its work */ }
+        }
+
+        void Failed(Exception ex)
+        {
+            string why = $"'{file}' holds the moved pivot, but keeping its instances in place failed: {ex.Message}. Do not move it again: place what moved by hand (scene changes can be undone)";
+            UvtLog.Error(LogPrefix + why + ".");
+            UvtLog.Verbose(ex.ToString());
+            End(why);
+        }
+
+        void Finish()
+        {
+            var (scene, prefabs, added, unsaved) = consumers.Applied;
+            string line = $"'{file}': pivot moved by {PivotMove.Format(pivot)} in {plan.pointShifts.Count} mesh(es)"
+                + (scene > 0 ? $"; {scene} scene object(s) moved to stay in place" : "")
+                + (prefabs > 0 ? $"; {prefabs} prefab asset(s) saved with their instances in place" : "")
+                + (added > 0 ? $"; {added} added object(s) or collider(s) kept where they were" : "")
+                + (consumers.Unpacked > 0 ? $"; {consumers.Unpacked} unpacked object(s) show its meshes and moved with them" : "")
+                + (unsaved.Count > 0 ? $"; prefab asset(s) not saved, their instances moved with the meshes: {string.Join(", ", unsaved)}" : "")
+                + (outcome == FbxWriteOutcome.WrittenUnconfigured ? "; its import failed: reimport it once the cause is fixed (see the Console)" : "")
+                + (relinkFailed ? "; some objects may still show the meshes from before the import: reselect the model or reimport it (see the Console)" : "");
+            if (unsaved.Count > 0) UvtLog.Warn(LogPrefix + line + ".");
+            else UvtLog.Info(LogPrefix + line + ".");
+            End(line, outcome == FbxWriteOutcome.WrittenUnconfigured || relinkFailed || consumers.Unpacked > 0 || unsaved.Count > 0 ? UiState.Warning : UiState.Ok);
+        }
+    }
+#endif
+
     internal static class PivotPalette
     {
         /// <summary>The model's bounds in the root's space.</summary>

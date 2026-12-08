@@ -314,22 +314,39 @@ namespace SashaRX.UnityMeshLab
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (target == null || WriteBlockedBy() != null) return;
-            var writing = target;
-            var moved = pivot;
-            string line = null;
-            var state = UiState.Error;
-            bool committed = false;
-            string file = System.IO.Path.GetFileName(writing.fbxPath);
+            // In steps, so the editor never waits on all of it: the scenes and the project's prefabs are read a
+            // few a frame (with progress and Cancel); the FBX write, its import and the few prefabs and scene
+            // objects that follow it hold the editor, with nothing in between that could change the instances.
+            var writing = new PivotWriting(target, pivot);
+            string file = writing.File;
             Run(new UiJob("Pivot")
-                .AtOnce($"Writing the pivot into {file} (the FBX write and its import hold the editor)",
-                    () => line = PivotMove.Write(writing, moved, out state, out committed))
+                .AtOnce("Checking the model", writing.Check)
+                .InSlices("Finding the scenes' and prefabs' instances of the model", writing.Scanning)
+                // The instances follow the file in the same call: nothing may change between the two.
+                .AtOnce($"Writing the pivot into {file} and keeping its instances in place (this holds the editor)", () =>
+                {
+                    writing.WriteFile();
+                    writing.FinishApplying();
+                })
                 .Then((outcome, error) =>
                 {
-                    resultState = error != null ? UiState.Error : outcome == UiJobOutcome.Done ? state : UiState.NotRun;
-                    resultLine = error == null ? outcome == UiJobOutcome.Done ? line : "Cancelled before the write"
-                        : committed ? $"'{file}' holds the moved pivot, but what followed failed: {error.Message}. Do not move it again"
-                        : $"'{file}' was not written: {error.Message}";
+                    bool committed = writing.Committed;
+                    // Cancelled once the file is written: its instances still follow it, at once.
+                    if (committed && error == null && !writing.Over) writing.FinishApplying();
+                    if (error == null)
+                    {
+                        resultState = writing.Over ? writing.State : UiState.NotRun;
+                        resultLine = writing.Line ?? "Cancelled before the write: nothing changed";
+                    }
+                    else
+                    {
+                        resultState = UiState.Error;
+                        resultLine = committed
+                            ? $"'{file}' holds the moved pivot, but what followed failed: {error.Message}. Do not move it again"
+                            : $"'{file}' was not written: {error.Message}";
+                    }
                     if (error != null) UvtLog.Error("[Pivot] " + error);
+                    writing.Dispose();
                     // Once the file is replaced the pivot is where it was asked to go: a second write would move it again.
                     if (committed)
                     {
