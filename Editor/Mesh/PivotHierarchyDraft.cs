@@ -1,0 +1,254 @@
+// PivotHierarchyDraft.cs — the Pivot tab's edits of a model's hierarchy before they reach the FBX:
+// names, parents and new empty nodes, held as a tree beside the model's own, and turned into the
+// steps that write them (empty nodes first, then moves, then renames in one go), each step naming
+// its nodes by their paths in the file as the steps before it leave it. Pure data: no Unity object.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed class PivotHierarchyDraft
+    {
+        /// <summary>A node of the edited tree.</summary>
+        internal sealed class Item
+        {
+            public int id;
+            /// <summary>The model's node it is (an index of the nodes it was built from); -1 for a new empty node.</summary>
+            public int source = -1;
+            public string name;
+            /// <summary>Its parent's id; -1 for the root.</summary>
+            public int parent = -1;
+            public readonly List<int> children = new List<int>();
+            public bool hasMesh;
+        }
+
+        internal enum StepKind { AddEmpty, Move, Rename }
+
+        /// <summary>One write into the FBX: paths as <see cref="CollisionHierarchyAnalyzer.RelativePath"/> writes them, at the time of the step.</summary>
+        internal sealed class Step
+        {
+            public StepKind kind;
+            /// <summary>The moved node (Move); empty otherwise.</summary>
+            public string path;
+            /// <summary>The parent the node goes under (AddEmpty, Move); "." for the root.</summary>
+            public string parentPath;
+            /// <summary>The new empty node's name (AddEmpty).</summary>
+            public string name;
+            /// <summary>The renamed nodes and their new names (Rename).</summary>
+            public readonly List<(string path, string name)> renames = new List<(string, string)>();
+
+            public override string ToString() => kind switch
+            {
+                StepKind.AddEmpty => $"add empty '{name}' under '{parentPath}'",
+                StepKind.Move => $"move '{path}' under '{parentPath}'",
+                _ => "rename " + string.Join(", ", renames.Select(r => $"'{r.path}' -> '{r.name}'")),
+            };
+        }
+
+        readonly List<Item> items = new List<Item>();
+        // The model's tree as it was built: each source node's parent (a source index) and name.
+        readonly List<(string name, int parent)> original = new List<(string, int)>();
+
+        internal IReadOnlyList<Item> Items => items;
+        internal Item Root => items[0];
+
+        /// <summary>
+        /// The tree of <paramref name="nodes"/> (each with the index of its parent among them, -1 for the root,
+        /// parents before children, children in their order).
+        /// </summary>
+        internal PivotHierarchyDraft(IReadOnlyList<(string name, int parent, bool hasMesh)> nodes)
+        {
+            if (nodes == null || nodes.Count == 0 || nodes[0].parent != -1)
+                throw new ArgumentException("a hierarchy starts with its root");
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                var (name, parent, hasMesh) = nodes[i];
+                if (i > 0 && (parent < 0 || parent >= i)) throw new ArgumentException("a node's parent comes before it");
+                original.Add((name, parent));
+                items.Add(new Item { id = i, source = i, name = name, parent = parent, hasMesh = hasMesh });
+                if (parent >= 0) items[parent].children.Add(i);
+            }
+        }
+
+        /// <summary>Why <paramref name="name"/> cannot name a node; null when it can.</summary>
+        internal static string NameProblem(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return "a name cannot be empty";
+            if (name.Trim() != name) return $"'{name}' begins or ends with a space";
+            if (name.IndexOf('/') >= 0) return $"'{name}' holds '/', which Unity reads as a path";
+            if (name.Any(char.IsControl)) return $"'{name}' holds a control character";
+            return null;
+        }
+
+        /// <summary>How many nodes differ from the model's: renamed, moved or new.</summary>
+        internal int ChangeCount => items.Count(i => Live(i) && (i.source < 0 || IsRenamed(i) || IsMoved(i)));
+        // A node still in the tree: the root, or one with a parent (a removed empty node has none).
+        static bool Live(Item item) => item.id == 0 || item.parent >= 0;
+        internal bool Changed => ChangeCount > 0;
+        internal static bool IsNew(Item item) => item.source < 0;
+        internal bool IsRenamed(Item item) => item.source >= 0 && item.name != original[item.source].name;
+        internal bool IsMoved(Item item) => item.source > 0 && SourceOf(item.parent) != original[item.source].parent;
+
+        int SourceOf(int id) => id < 0 ? -1 : items[id].source < 0 ? -2 - id : items[id].source;
+
+        /// <summary>Whether <paramref name="id"/> is <paramref name="ancestor"/> or below it.</summary>
+        internal bool Below(int id, int ancestor)
+        {
+            for (; id >= 0; id = items[id].parent)
+                if (id == ancestor) return true;
+            return false;
+        }
+
+        /// <summary>Gives <paramref name="id"/> a new name; the refusal, or null when done.</summary>
+        internal string Rename(int id, string name)
+        {
+            if (id <= 0 || id >= items.Count || items[id].parent < 0) return "the model's root takes the file's name; rename the file instead";
+            string problem = NameProblem(name);
+            if (problem != null) return problem;
+            var item = items[id];
+            if (item.name == name) return null;
+            if (SiblingNamed(item.parent, name, id)) return $"'{items[item.parent].name}' has a child named '{name}' already";
+            item.name = name;
+            return null;
+        }
+
+        /// <summary>Puts <paramref name="id"/> under <paramref name="parent"/>, last; the refusal, or null when done.</summary>
+        internal string Move(int id, int parent)
+        {
+            string problem = MoveProblem(id, parent);
+            if (problem != null) return problem;
+            var item = items[id];
+            if (item.parent == parent) return null;
+            items[item.parent].children.Remove(id);
+            items[parent].children.Add(id);
+            item.parent = parent;
+            return null;
+        }
+
+        /// <summary>Why <paramref name="id"/> cannot go under <paramref name="parent"/>; null when it can (or is there already).</summary>
+        internal string MoveProblem(int id, int parent)
+        {
+            if (id <= 0 || id >= items.Count || items[id].parent < 0) return "the model's root has no parent in the file";
+            if (parent < 0 || parent >= items.Count || (parent > 0 && items[parent].parent < 0)) return "no such node";
+            var item = items[id];
+            if (item.parent == parent) return null;
+            if (Below(parent, id)) return $"'{item.name}' cannot go under '{items[parent].name}', which is below it";
+            if (SiblingNamed(parent, item.name, id)) return $"'{items[parent].name}' has a child named '{item.name}' already";
+            return null;
+        }
+
+        /// <summary>A new empty node under <paramref name="parent"/>, named after "Empty" unless taken; its id.</summary>
+        internal int AddEmpty(int parent, string name = "Empty")
+        {
+            if (parent < 0 || parent >= items.Count) throw new ArgumentOutOfRangeException(nameof(parent));
+            string unique = name;
+            int n = 0;
+            while (SiblingNamed(parent, unique, -1))
+            {
+                n++;
+                unique = $"{name} {n}";
+            }
+            var item = new Item { id = items.Count, name = unique, parent = parent };
+            items.Add(item);
+            items[parent].children.Add(item.id);
+            return item.id;
+        }
+
+        /// <summary>
+        /// Takes back a new empty node: its children go to its parent, where it stood. The refusal, or null when done.
+        /// </summary>
+        internal string Remove(int id)
+        {
+            if (id <= 0 || id >= items.Count || items[id].parent < 0) return "no such node";
+            var item = items[id];
+            if (item.source >= 0) return $"'{item.name}' is a node of the model: only a new empty node can be taken back";
+            var parent = items[item.parent];
+            foreach (int child in item.children)
+                if (SiblingNamed(parent.id, items[child].name, id)) return $"'{parent.name}' has a child named '{items[child].name}' already";
+            int at = parent.children.IndexOf(id);
+            parent.children.RemoveAt(at);
+            parent.children.InsertRange(at, item.children);
+            foreach (int child in item.children) items[child].parent = parent.id;
+            item.children.Clear();
+            item.parent = -1;
+            item.name = null;
+            return null;
+        }
+
+        bool SiblingNamed(int parent, string name, int except) =>
+            items[parent].children.Any(c => c != except && items[c].name == name);
+
+        /// <summary>The live nodes in tree order (pre-order from the root), with their depth.</summary>
+        internal IEnumerable<(Item item, int depth)> Walk()
+        {
+            var stack = new Stack<(int id, int depth)>();
+            stack.Push((0, 0));
+            while (stack.Count > 0)
+            {
+                var (id, depth) = stack.Pop();
+                yield return (items[id], depth);
+                var children = items[id].children;
+                for (int c = children.Count - 1; c >= 0; c--) stack.Push((children[c], depth + 1));
+            }
+        }
+
+        /// <summary>
+        /// The writes that turn the model's hierarchy into this one, in order: every new empty node (parents
+        /// first), then every move (as the tree is walked, so no node goes under one still below it), then the
+        /// renames in one step. Between steps two children of a parent may share a name (a node comes last
+        /// under its parent, so the ordinals of the others hold); the draft keeps the final names apart.
+        /// Null with the refusal when the draft cannot be written.
+        /// </summary>
+        internal List<Step> Steps(out string refusal)
+        {
+            refusal = null;
+            var steps = new List<Step>();
+            // The file as the steps leave it: nodes by key (source index, or -2 - id for a new one).
+            var sim = new Dictionary<int, (string name, int parent, List<int> children)>();
+            for (int i = 0; i < original.Count; i++) sim[i] = (original[i].name, original[i].parent, new List<int>());
+            for (int i = 1; i < original.Count; i++) sim[original[i].parent].children.Add(i);
+
+            string PathOf(int key)
+            {
+                if (key == 0) return ".";
+                var parts = new List<string>();
+                for (int at = key; at != 0; at = sim[at].parent)
+                {
+                    var (name, parent, _) = sim[at];
+                    int ordinal = 0;
+                    foreach (int sibling in sim[parent].children)
+                    {
+                        if (sibling == at) break;
+                        if (sim[sibling].name == name) ordinal++;
+                    }
+                    parts.Add(CollisionHierarchyAnalyzer.PathPart(name, ordinal));
+                }
+                parts.Reverse();
+                return string.Join("/", parts);
+            }
+
+            var walk = Walk().Select(w => w.item).ToList();
+            foreach (var item in walk.Where(i => i.source < 0))
+            {
+                int key = SourceOf(item.id), parent = SourceOf(item.parent);
+                steps.Add(new Step { kind = StepKind.AddEmpty, parentPath = PathOf(parent), name = item.name });
+                sim[key] = (item.name, parent, new List<int>());
+                sim[parent].children.Add(key);
+            }
+            foreach (var item in walk.Where(i => i.source > 0))
+            {
+                int key = item.source, parent = SourceOf(item.parent);
+                if (sim[key].parent == parent) continue;
+                steps.Add(new Step { kind = StepKind.Move, path = PathOf(key), parentPath = PathOf(parent) });
+                sim[sim[key].parent].children.Remove(key);
+                sim[parent].children.Add(key);
+                sim[key] = (sim[key].name, parent, sim[key].children);
+            }
+            var rename = new Step { kind = StepKind.Rename };
+            foreach (var item in walk.Where(IsRenamed)) rename.renames.Add((PathOf(item.source), item.name));
+            if (rename.renames.Count > 0) steps.Add(rename);
+            return steps;
+        }
+    }
+}
