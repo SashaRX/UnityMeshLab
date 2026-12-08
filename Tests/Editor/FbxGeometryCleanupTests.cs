@@ -378,9 +378,11 @@ namespace SashaRX.UnityMeshLab.Tests
             using (var document = FbxSourceDocument.Load(Path.GetFullPath(path)))
             {
                 var records = Records(Saved(document));
-                // Polygon 3 loses its second corner on point 9, polygons 4 and 5 leave.
+                // Polygon 3 loses its second corner on point 9 and the repeat (5) leaves: both on the
+                // same control points, so under any deformation. The flat quad (4) stays: its four
+                // points are on a line only in the rest pose.
                 var doubled = records[3].Split(' ');
-                expected = records.Take(3).Append(string.Join(" ", doubled.Take(3))).ToList();
+                expected = records.Take(3).Append(string.Join(" ", doubled.Take(3))).Append(records[4]).ToList();
             }
 
             Assert.AreEqual(FbxWriteOutcome.Written, FbxGeometryCleanup.Write(path, new[] { "Strip" }, FbxCleanupFaults.All));
@@ -388,12 +390,14 @@ namespace SashaRX.UnityMeshLab.Tests
             using (var document = FbxSourceDocument.Load(Path.GetFullPath(path)))
             {
                 CollectionAssert.AreEqual(expected, Records(Saved(document)), "each polygon that stays keeps its material and every corner its values, in order");
-                Assert.AreEqual(9, Saved(document).GetControlPointsCount(), "points 0-7 and 9 stay; 8 and 10-13 leave");
+                Assert.AreEqual(12, Saved(document).GetControlPointsCount(), "points 0-11 stay; 12 and 13, which no polygon used, leave");
             }
             var after = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single(m => m.name == "Strip");
             Assert.AreEqual(1, after.blendShapeCount, "the blend shape stays");
             Assert.AreEqual(after.vertexCount, after.boneWeights.Length, "the skin stays");
             Assert.AreEqual(2, after.subMeshCount, "both materials stay");
+            var scan = FbxGeometryCleanup.Scan(path, new[] { "Strip" });
+            StringAssert.Contains("skinned", scan.kept["Strip"], "the flat quad of the rest pose is said to stay");
             foreach (var pair in Bindings(after))
                 Assert.AreEqual(bindings[pair.Key], pair.Value, $"the point at {pair.Key} keeps its weights and its shape offset");
         }

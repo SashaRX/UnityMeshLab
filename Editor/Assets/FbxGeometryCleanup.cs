@@ -114,12 +114,14 @@ namespace SashaRX.UnityMeshLab
         /// control point of every corner in <paramref name="cornerPoints"/>) and each polygon's
         /// material (null or -1 for none). Points at the same coordinates count as one point.
         /// </summary>
-        internal static FbxCleanupPlan Plan(double[] points, int[] sizes, int[] cornerPoints, int[] materials, FbxCleanupFaults fixes)
+        internal static FbxCleanupPlan Plan(double[] points, int[] sizes, int[] cornerPoints, int[] materials, FbxCleanupFaults fixes, bool deformed = false)
         {
             if (points == null || sizes == null || cornerPoints == null || points.Length % 3 != 0 || sizes.Sum() != cornerPoints.Length)
                 throw new ArgumentException("A cleanup needs whole point, polygon and corner arrays.");
             int pointCount = points.Length / 3;
-            var slot = PointSlots(points);
+            // A deformed mesh (skin, blend shapes) moves its points apart and off a line: there only
+            // the same control point is the same point, and only fewer than three of them make no area.
+            var slot = deformed ? Enumerable.Range(0, pointCount).ToArray() : PointSlots(points);
             var plan = new FbxCleanupPlan();
             var newSizes = new List<int>(sizes.Length);
             var newCorners = new List<int>(cornerPoints.Length);
@@ -132,7 +134,8 @@ namespace SashaRX.UnityMeshLab
                 if (corners.Exists(c => cornerPoints[c] < 0 || cornerPoints[c] >= pointCount))
                     throw new ArgumentException($"Polygon {p} names a control point the mesh does not have.");
                 var kept = WithoutDoubledCorners(corners, c => slot[cornerPoints[c]]);
-                bool flat = kept.Count < 3 || Flat(points, kept.Select(c => cornerPoints[c]).ToList());
+                bool flat = kept.Select(c => slot[cornerPoints[c]]).Distinct().Count() < 3
+                    || (!deformed && Flat(points, kept.Select(c => cornerPoints[c]).ToList()));
                 if (flat && (fixes & FbxCleanupFaults.FlatPolygons) != 0) { plan.flatPolygons++; reshaped = true; continue; }
                 if (!flat && !seen.Add(Key(kept.Select(c => slot[cornerPoints[c]]).ToList(), materials != null && p < materials.Length ? materials[p] : -1))
                     && (fixes & FbxCleanupFaults.RepeatedPolygons) != 0)
@@ -175,11 +178,13 @@ namespace SashaRX.UnityMeshLab
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         /// <summary>What removing <paramref name="fixes"/> changes in an FBX mesh.</summary>
-        internal static FbxCleanupPlan Plan(FbxMesh mesh, FbxCleanupFaults fixes)
+        internal static FbxCleanupPlan Plan(FbxMesh mesh, FbxCleanupFaults fixes) => Plan(mesh, fixes, FbxStructureEdit.HasDeformers(mesh));
+
+        static FbxCleanupPlan Plan(FbxMesh mesh, FbxCleanupFaults fixes, bool deformed)
         {
             var topology = new FbxLayerChannels.Topology(mesh);
             return Plan(FbxStructureEdit.ControlPoints(mesh), topology.polygonSizes, topology.cornerControlPoint,
-                FbxStructureEdit.PolygonMaterials(mesh), fixes);
+                FbxStructureEdit.PolygonMaterials(mesh), fixes, deformed);
         }
 #endif
 
@@ -333,7 +338,18 @@ namespace SashaRX.UnityMeshLab
                 scan.ambiguous.AddRange(match.ambiguous);
                 foreach (var pair in match.ordinals)
                 {
-                    var plan = Plan(document.Meshes[pair.Value], FbxCleanupFaults.All);
+                    var mesh = document.Meshes[pair.Value];
+                    var plan = Plan(mesh, FbxCleanupFaults.All);
+                    if (FbxStructureEdit.HasDeformers(mesh))
+                    {
+                        // What only its rest pose shows stays, and is said.
+                        var rest = Plan(mesh, FbxCleanupFaults.All, false);
+                        int more = rest.flatPolygons + rest.repeatedPolygons + rest.doubledCorners
+                            - plan.flatPolygons - plan.repeatedPolygons - plan.doubledCorners;
+                        if (more > 0)
+                            scan.kept[pair.Key] = $"{(more == 1 ? "1 fault" : more + " faults")} of its rest pose stay: it is skinned or has blend shapes, "
+                                + "so points at one place or on a line can part when it deforms";
+                    }
                     if (plan.leavesNothing)
                         scan.kept[pair.Key] = $"every polygon of it is one of {plan.Words()}; removing them would leave no mesh, so it stays as it is";
                     else if (plan.Changes) scan.found[pair.Key] = plan;

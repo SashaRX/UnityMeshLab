@@ -82,6 +82,32 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("2 polygons without area", plan.Words());
         }
 
+        [Test]
+        public void ADeformedMeshLosesOnlyWhatIsAFaultUnderAnyDeformation()
+        {
+            // Point 3 sits on point 1 (another control point); 8-11 lie on a line in the rest pose.
+            var mesh = Strip(new[] { new[] { 4, 5, 9, 9 }, new[] { 8, 9, 10, 11 }, new[] { 1, 2, 6, 5 } });
+            mesh.points[3 * 3] = 10; mesh.points[3 * 3 + 1] = 0;
+            var withQuadOnTwin = (mesh.points, mesh.sizes.Append(4).ToArray(), mesh.corners.Concat(new[] { 3, 2, 6, 5 }).ToArray());
+
+            var rest = PlanOf(withQuadOnTwin, FbxCleanupFaults.All);
+            Assert.AreEqual((1, 1, 2), (rest.doubledCorners, rest.flatPolygons, rest.repeatedPolygons), "in the rest pose: the twin quad repeats quad 1 too");
+
+            var deformed = FbxGeometryCleanup.Plan(withQuadOnTwin.points, withQuadOnTwin.Item2, withQuadOnTwin.Item3, null, FbxCleanupFaults.All, deformed: true);
+            Assert.AreEqual(1, deformed.doubledCorners, "the corner on the same control point goes");
+            Assert.AreEqual(0, deformed.flatPolygons, "a line in the rest pose can open when the mesh deforms");
+            Assert.AreEqual(1, deformed.repeatedPolygons, "only the repeat on the same control points goes, not the one on the twin point");
+            CollectionAssert.AreEqual(new[] { 0, 1, 2, 3, 4, 6 }, deformed.polygons.polygons);
+        }
+
+        [Test]
+        public void ADeformedPolygonOnTwoControlPointsHasNoArea()
+        {
+            var mesh = Strip(new[] { new[] { 8, 9, 8, 9 } });
+            var plan = FbxGeometryCleanup.Plan(mesh.points, mesh.sizes, mesh.corners, null, FbxCleanupFaults.FlatPolygons, deformed: true);
+            Assert.AreEqual(1, plan.flatPolygons, "two control points make a line however they move");
+        }
+
         // ── Polygons that cross themselves ──
 
         [Test]
