@@ -64,6 +64,10 @@ namespace SashaRX.UnityMeshLab
             /// <summary>The parent a new empty node goes under (AddEmpty), and its name; null otherwise.</summary>
             internal Transform addedUnder;
             internal string addedName;
+            /// <summary>The node whose mesh is split into its elements (SplitElements); null otherwise.</summary>
+            internal Transform split;
+            /// <summary>The element nodes the split made, as the write names them.</summary>
+            internal readonly List<string> splitParts = new List<string>();
         }
 
         /// <summary>Why <paramref name="name"/> cannot name a node; null when it can.</summary>
@@ -141,6 +145,49 @@ namespace SashaRX.UnityMeshLab
             return Run(plan, outcome);
         }
 
+        /// <summary>
+        /// Splits the mesh of the node at <paramref name="path"/> into its elements (the pieces whose
+        /// polygons share no point): each becomes a mesh of its own on a new child of the node, named
+        /// <c>{name}_Part{N}</c> (a LOD suffix kept last), at the node's place with the node's materials,
+        /// its polygons, corners and every layer copied as the file has them. The node stays, without
+        /// its mesh, as the parts' container, so the model's other nodes keep their paths; what used the
+        /// node's mesh, renderer or filter is named in the warnings. Refused for a mesh of one element,
+        /// one shown by several nodes, a skinned one, one the sidecar keeps data for, or one with concave
+        /// polygons of more than four corners (the copy would cut them otherwise than Unity's import).
+        /// </summary>
+        internal static Outcome SplitElements(string modelPath, string path)
+        {
+            var outcome = new Outcome();
+            var plan = new Plan { modelPath = modelPath };
+            outcome.refusal = ModelRefusal(modelPath, null);
+            if (outcome.Done)
+            {
+                plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+                var root = plan.model.transform;
+                var node = string.IsNullOrEmpty(path) ? null : CollisionHierarchyAnalyzer.Find(root, path);
+                var mesh = node != null && node.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+                var data = SidecarStore.Load(modelPath);
+                outcome.refusal = node == null ? $"'{CollisionHierarchyAnalyzer.NodeName(path)}' is not a node of the model"
+                    : node.GetComponent<SkinnedMeshRenderer>() != null ? $"'{node.name}' is skinned: its elements share its bones"
+                    : mesh == null ? $"'{node.name}' shows no mesh"
+                    : data != null && (data.entries.Any(e => e.meshName == mesh.name) || data.collisionEntries.Any(e => e.sourceMeshName == mesh.name))
+                        ? $"the sidecar keeps UV2 or collision of '{mesh.name}', which the split would leave behind"
+                    : null;
+                plan.split = node;
+                if (outcome.Done)
+                    foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (t == root) continue;
+                        string p = CollisionHierarchyAnalyzer.RelativePath(root, t);
+                        plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = p, newPath = p });
+                        plan.paths[p] = p;
+                    }
+            }
+            outcome.refusal ??= OpenWorkRefusal(modelPath);
+            if (!outcome.Done) return outcome;
+            return Run(plan, outcome);
+        }
+
         static Outcome Run(Plan plan, Outcome outcome)
         {
             string modelPath = plan.modelPath;
@@ -156,7 +203,7 @@ namespace SashaRX.UnityMeshLab
                 outcome.refusal = ex.Message;
                 return outcome;
             }
-            outcome.renamed = plan.changed.Count + (plan.moved != null || plan.addedUnder != null ? 1 : 0);
+            outcome.renamed = plan.changed.Count + (plan.moved != null || plan.addedUnder != null ? 1 : 0) + plan.splitParts.Count;
             // The sidecar's node paths are read by the import (collision placed at the root): they follow first.
             RenameInSidecar(plan, null);
             var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
@@ -180,6 +227,7 @@ namespace SashaRX.UnityMeshLab
             ReloadScenes(outcome.rebound);
             string what = plan.moved != null ? $"'{plan.moved.name}' moved under '{plan.newParent.name}'"
                 : plan.addedUnder != null ? $"empty node '{plan.addedName}' added under '{plan.addedUnder.name}'"
+                : plan.split != null ? $"'{plan.split.name}' split into {plan.splitParts.Count} element(s): {string.Join(", ", plan.splitParts)}"
                 : string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"));
             UvtLog.Info($"[FBX Rename] '{modelPath}': {what}; {outcome.rebound.Count} scene/prefab file(s) rebound");
             foreach (string warning in outcome.warnings) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
@@ -519,7 +567,69 @@ namespace SashaRX.UnityMeshLab
                     throw new FbxStructureRefusalException("a node beside the file's only top node would change which node Unity imports as the model's root");
                 parent.AddChild(FbxNode.Create(document.Scene, plan.addedName));
             }
+            if (plan.split != null) SplitNode(document, root, plan);
             document.SaveAtomic(AssetFilePath.Physical(plan.modelPath));
+        }
+
+        // The split node's mesh as one mesh per element on new children; the node keeps no mesh.
+        static void SplitNode(FbxSourceDocument document, FbxNode root, Plan plan)
+        {
+            string path = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.split);
+            string name = plan.split.name;
+            var node = FbxNodeAt(root, path)
+                ?? throw new FbxStructureRefusalException($"'{name}' was not found in the FBX at the place the import shows it");
+            var mesh = node.GetMesh() ?? throw new FbxStructureRefusalException($"'{name}' shows no mesh in the FBX");
+            if (mesh.GetNodeCount() != 1) throw new FbxStructureRefusalException($"the mesh of '{name}' is shown by {mesh.GetNodeCount()} nodes; split one that only it shows");
+            if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed: its elements share its deformers");
+            if (FbxPolygonChecks.LargePolygons(mesh).ngons > 0 && FbxPolygonChecks.Concave(mesh) > 0)
+                throw new FbxStructureRefusalException($"'{name}' has concave polygons of more than four corners, which the split could not cut as Unity's import does; triangulate them first");
+            int polygonCount = mesh.GetPolygonCount();
+            var sizes = new int[polygonCount];
+            var corners = new List<int>();
+            for (int p = 0; p < polygonCount; p++)
+            {
+                sizes[p] = mesh.GetPolygonSize(p);
+                for (int k = 0; k < sizes[p]; k++) corners.Add(mesh.GetPolygonVertex(p, k));
+            }
+            var groups = MeshElements.PolygonGroups(sizes, corners, mesh.GetControlPointsCount(), out int count);
+            if (count < 2) throw new FbxStructureRefusalException($"'{name}' is one element: there is nothing to split");
+            string baseName = MeshNaming.SplitLodSuffix(name, out string lodSuffix);
+            var taken = new HashSet<string>(Enumerable.Range(0, node.GetChildCount()).Select(i => node.GetChild(i).GetName()), StringComparer.Ordinal);
+            var materials = Enumerable.Range(0, node.GetMaterialCount()).ToList();
+            var made = new List<FbxMesh>();
+            for (int g = 0; g < count; g++)
+            {
+                string partName = $"{baseName}_Part{g + 1}{lodSuffix}";
+                int n = 1;
+                while (taken.Contains(partName))
+                {
+                    n++;
+                    partName = $"{baseName}_Part{g + 1}_{n}{lodSuffix}";
+                }
+                taken.Add(partName);
+                var polygons = Enumerable.Range(0, polygonCount).Where(p => groups[p] == g).ToList();
+                FbxMesh part;
+                try
+                {
+                    part = FbxPolygonCopy.Build(document.Scene, partName,
+                        new List<FbxPolygonCopy.Piece> { new FbxPolygonCopy.Piece { mesh = mesh, polygons = polygons, uvNames = document.UvSetNames(mesh.GetName()) } },
+                        FbxPolygonCopy.KeepMaterials);
+                }
+                catch (System.IO.InvalidDataException error)
+                {
+                    throw new FbxStructureRefusalException($"'{name}': {error.Message}");
+                }
+                var child = FbxStructureEdit.AddChild(node, partName, node);
+                if (materials.Count > 0) FbxStructureEdit.AddMaterials(child, node, materials);
+                child.SetNodeAttribute(part);
+                made.Add(part);
+                plan.splitParts.Add(partName);
+            }
+            // The node stays as the parts' container; its mesh leaves the file.
+            mesh.Destroy();
+            // The copies carry the file's normals but no smoothing: they take smoothing that follows them.
+            document.RefreshMeshes();
+            document.SmoothFromNormals(made);
         }
 
         // The moved node under its new parent, its translation, rotation and scaling set so that it stands

@@ -110,7 +110,7 @@ namespace SashaRX.UnityMeshLab
             return parts.Count == 0 ? null : string.Join(" and ", parts);
         }
 
-        static int Concave(FbxMesh mesh)
+        internal static int Concave(FbxMesh mesh)
         {
             var points = new Vector3[mesh.GetControlPointsCount()];
             for (int i = 0; i < points.Length; i++)

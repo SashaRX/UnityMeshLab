@@ -501,6 +501,11 @@ namespace SashaRX.UnityMeshLab
                     if (refusal != null) { resultState = UiState.Error; resultLine = refusal; }
                     else selectedItem = 0;
                 }
+                if (UiActions.Button("Split Elements", SplitTooltip, UiRole.Neutral, SplitBlockedBy(item)))
+                {
+                    int source = item.source;
+                    Later(() => StartSplit(source));
+                }
                 if (UiActions.Button("Revert", "Drops every edit of the hierarchy not yet applied.", UiRole.Neutral,
                     draft.Changed ? null : "Nothing edited"))
                 {
@@ -515,6 +520,63 @@ namespace SashaRX.UnityMeshLab
             if (UiActions.Button(count > 0 ? $"Apply Names & Hierarchy to FBX ({count})" : "Apply Names & Hierarchy to FBX",
                 HierarchyTooltip, UiRole.Neutral, HierarchyBlockedBy()))
                 Later(StartHierarchyWrite);
+        }
+
+        const string SplitTooltip =
+            "Splits the picked node's mesh into its elements (the pieces whose polygons share no point) in the FBX: each becomes a mesh of its " +
+            "own on a new child named {name}_Part{N}, at the node's place, with its materials and its polygons, UVs, normals and colours as the " +
+            "file has them. The node stays as the parts' container, without a mesh. What used the node's mesh, renderer or filter in scenes " +
+            "and prefabs is named in the result. The file cannot be undone.";
+
+        string SplitBlockedBy(PivotHierarchyDraft.Item item)
+        {
+            if (item.source < 0 || !item.hasMesh) return "Pick a node that shows a mesh";
+            if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (JobBlockedBy != null) return JobBlockedBy;
+            if (target.blockedBy != null) return target.blockedBy;
+            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
+            return null;
+#else
+            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
+#endif
+        }
+
+        void StartSplit(int source)
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (target == null || draft == null || source < 0 || source >= target.nodes.Count) return;
+            var item = draft.Items.FirstOrDefault(i => i.source == source);
+            if (item == null || SplitBlockedBy(item) != null) return;
+            string modelPath = target.fbxPath;
+            string path = target.nodes[source].path, name = target.nodes[source].name;
+            FbxNodeRename.Outcome outcome = null;
+            Run(new UiJob("reStruct")
+                .AtOnce($"Splitting '{name}' into its elements in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
+                    () => outcome = FbxNodeRename.SplitElements(modelPath, path))
+                .Then((_, error) =>
+                {
+                    if (error != null)
+                    {
+                        resultState = UiState.Error;
+                        resultLine = $"'{name}' was not split: {error.Message}";
+                        UvtLog.Error("[Pivot] " + error);
+                    }
+                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
+                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"'{name}' was not split: {outcome.refusal}"; }
+                    else
+                    {
+                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                        resultLine = $"'{name}' split into {outcome.renamed} element(s); {outcome.rebound.Count} scene/prefab file(s) rebound"
+                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
+                        Context?.RefreshShown();
+                    }
+                    draft = null;
+                    stale = true;
+                    Repaint();
+                    SceneView.RepaintAll();
+                }));
+#endif
         }
 
         const string HierarchyTooltip =
