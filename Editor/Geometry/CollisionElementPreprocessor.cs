@@ -28,7 +28,9 @@ namespace SashaRX.UnityMeshLab
             Func<RemeshNative.IndexedMesh, RemeshNative.IndexedMesh> decimate)
         {
             var points = new List<Vector3>(new HashSet<Vector3>(source.positions));
-            var bounds = MeshGeometry.PrincipalBounds(points);
+            var bounds = points.Count > 0
+                ? CollisionFrame.Bounds(points, CollisionFrame.Axes(source.positions, source.indices))
+                : MeshGeometry.PrincipalBounds(points);
             var topology = RemeshTopology.Inspect(source.positions, source.indices, CancellationToken.None);
             bool closed = topology.Valid && topology.boundary.Count == 0;
             var size = bounds.Size;
