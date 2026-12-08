@@ -121,28 +121,31 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        /// <summary>How much farther from the surface a box along the axes may lie than the principal one and still be taken, as a share of its diagonal.</summary>
+        /// <summary>How much farther from the surface a box along the axes may lie than the one in the model's frame and still be taken, as a share of its diagonal.</summary>
         const float AxisPreference = 1e-4f;
 
         /// <summary>
         /// The frame a part is fitted in, with the box that fills it and how far that box
-        /// lies from the part's surface: the principal (PCA) frame of its points, or the axes
-        /// of the space it is given in when a box along them lies as close. A part built along
-        /// its axes with detail on one side has a principal frame turned towards the detail,
-        /// and a box in it stands off the part; along the axes the box is also one a
-        /// BoxCollider can say. False for a part without extent.
+        /// lies from the part's surface: the part's own frame (<see cref="CollisionFrame"/>: the
+        /// node's axes, or the normals of its largest flat faces), or the node's axes when a box
+        /// along them lies as close. Never the principal (PCA) frame of the points: a part with
+        /// detail on one side has one turned towards the detail, and its box comes out skewed.
+        /// False for a part without extent.
         /// </summary>
         internal static bool TryFitBounds(RemeshNative.IndexedMesh source, out MeshGeometry.OrientedBounds bounds,
             out RemeshNative.IndexedMesh box, out float boxError, out bool alongAxes)
         {
             var unique = new List<Vector3>(new HashSet<Vector3>(source.positions));
-            bounds = MeshGeometry.PrincipalBounds(unique);
             box = default;
             boxError = 0;
             alongAxes = false;
-            if (bounds.Size.magnitude <= 0) return false;
+            if (unique.Count == 0) { bounds = default; return false; }
+            bounds = CollisionFrame.Bounds(unique, CollisionFrame.Axes(source.positions, source.indices));
+            if (!(bounds.Size.magnitude > 0)) return false;
+            alongAxes = CollisionFrame.IsNodeFrame(bounds.axes);
             box = CollisionElementPreprocessor.Box(bounds);
             boxError = BoxError(box, source);
+            if (alongAxes) return true;
             var axes = AxisBounds(unique);
             var axisBox = CollisionElementPreprocessor.Box(axes);
             float axisError = BoxError(axisBox, source);
