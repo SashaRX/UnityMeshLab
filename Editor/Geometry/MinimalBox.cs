@@ -86,19 +86,9 @@ namespace SashaRX.UnityMeshLab
             {
                 var edge = hull[(i + 1) % n] - hull[i];
                 float length = edge.magnitude;
-                if (length <= 0) continue;
+                if (length < 1e-12f) continue;
                 edge /= length;
-                var normal = new Vector2(-edge.y, edge.x);
-                float minA = float.MaxValue, maxA = float.MinValue, minB = float.MaxValue, maxB = float.MinValue;
-                foreach (var h in hull)
-                {
-                    float a = Vector2.Dot(h, edge), b = Vector2.Dot(h, normal);
-                    if (a < minA) minA = a;
-                    if (a > maxA) maxA = a;
-                    if (b < minB) minB = b;
-                    if (b > maxB) maxB = b;
-                }
-                double area = (double)(maxA - minA) * (maxB - minB);
+                double area = RectangleArea(hull, edge);
                 if (area < bestArea)
                 {
                     bestArea = area;
@@ -110,10 +100,30 @@ namespace SashaRX.UnityMeshLab
             return CollisionFrame.Bounds(points, new[] { x, up, z });
         }
 
+        // The area of the hull's bounding rectangle with one side along edge (a unit vector).
+        static double RectangleArea(List<Vector2> hull, Vector2 edge)
+        {
+            var normal = Vector2.Perpendicular(edge);
+            float minA = float.MaxValue, maxA = float.MinValue, minB = float.MaxValue, maxB = float.MinValue;
+            foreach (var h in hull)
+            {
+                float a = Vector2.Dot(h, edge), b = Vector2.Dot(h, normal);
+                minA = Mathf.Min(minA, a);
+                maxA = Mathf.Max(maxA, a);
+                minB = Mathf.Min(minB, b);
+                maxB = Mathf.Max(maxB, b);
+            }
+            return (double)(maxA - minA) * (maxB - minB);
+        }
+
         // Andrew's monotone chain: the convex hull, counter-clockwise, without collinear points.
         static List<Vector2> Hull(List<Vector2> points)
         {
-            points.Sort((a, b) => a.x != b.x ? a.x.CompareTo(b.x) : a.y.CompareTo(b.y));
+            points.Sort((a, b) =>
+            {
+                int byX = a.x.CompareTo(b.x);
+                return byX != 0 ? byX : a.y.CompareTo(b.y);
+            });
             var hull = new List<Vector2>(points.Count + 1);
             foreach (var p in points)
             {

@@ -255,14 +255,16 @@ namespace SashaRX.UnityMeshLab
         void StartLeastBox()
         {
             int node = edited;
+            var source = target;
             (Vector3[] positions, int[] indices) faces = default;
             MeshGeometry.OrientedBounds found = default;
             Run(new UiJob("reStruct")
-                .AtOnce($"Reading the faces of '{Node.name}'", () => faces = PivotMove.Faces(target, node))
+                .AtOnce($"Reading the faces of '{Node.name}'", () => faces = PivotMove.Faces(source, node))
                 .OnWorker("Finding the least box", _ => found = MinimalBox.Of(faces.positions, faces.indices), stallSeconds: 0)
                 .Then((outcome, error) =>
                 {
-                    if (target == null || edited != node) return;
+                    // The selection may have moved to another model (or another node) meanwhile: the box is that target's.
+                    if (target == null || !ReferenceEquals(target, source) || edited != node) return;
                     if (error != null)
                     {
                         resultState = UiState.Error;
