@@ -303,6 +303,28 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnEmptyNodeIsAddedAtItsParentsPlaceAndTheOthersKeepTheirObjects()
+        {
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            Deep(instance.transform, "Pin").gameObject.AddComponent<BoxCollider>();
+            string variantPath = folder + "/Variant.prefab";
+            PrefabUtility.SaveAsPrefabAsset(instance, variantPath);
+            UnityEngine.Object.DestroyImmediate(instance);
+
+            var outcome = FbxNodeRename.AddEmpty(model, "Holder[0]", "Group");
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+
+            var group = Deep(Model.transform, "Group");
+            Assert.IsNotNull(group, "the empty node is imported");
+            Assert.AreEqual("Holder", group.parent.name);
+            Assert.That(Vector3.Distance(group.position, group.parent.position), Is.LessThan(1e-4f), "it stands at its parent's place");
+            Assert.IsNull(group.GetComponent<MeshFilter>());
+            Assert.IsNotNull(Deep(AssetDatabase.LoadAssetAtPath<GameObject>(variantPath).transform, "Pin").GetComponent<BoxCollider>(),
+                "a component added to another node stays on it");
+            StringAssert.Contains("cannot be empty", FbxNodeRename.AddEmpty(model, ".", " ").refusal);
+        }
+
+        [Test]
         public void AnOverrideOfTheMovedNodesPlaceRefusesTheMove()
         {
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
