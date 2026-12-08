@@ -23,8 +23,9 @@ namespace SashaRX.UnityMeshLab
             });
 
         // The plan's polygons with the corners it names, in their order: a polygon left out takes
-        // its sides with it, unless another polygon still has one; a side made by a corner left out
-        // (one that was no side before) is a new edge, smooth where it has a smoothing value.
+        // its sides with it, unless another polygon still has one; the side a doubled corner leaves
+        // (its point repeated on another control point) keeps the values of the side it was, and
+        // only a side that was none before is a new edge, smooth where it has a smoothing value.
         static void Reshape(Node mesh, FbxPolygonSplit plan)
         {
             var polygonNode = mesh.Child(PolygonIndexName) ?? throw new IOException("FBX has no polygon indices.");
@@ -33,7 +34,9 @@ namespace SashaRX.UnityMeshLab
                 throw new IOException("FBX cleanup names corners or polygons the mesh does not have.");
             var points = plan.corners.Select(c => oldPoints[c]).ToArray();
             var newNext = CornerSuccessors(plan.sizes, points.Length);
-            var (edgeMap, oldEdgeCount) = KeptEdges(mesh.Child(EdgesName), oldPoints, next, points, newNext);
+            var vertices = mesh.Child("Vertices");
+            var coordinates = vertices == null ? null : Doubles(vertices);
+            var (edgeMap, oldEdgeCount) = KeptEdges(mesh.Child(EdgesName), oldPoints, next, plan.corners, points, newNext, coordinates);
             foreach (var layer in mesh.children.Where(n => n.name.StartsWith(LayerElementPrefix, StringComparison.Ordinal)))
                 RemapLayer(layer, plan, oldPoints.Length, polygonCount, edgeMap, oldEdgeCount);
             int at = 0;
@@ -42,9 +45,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Each entry of the edge table whose side some polygon still has, on a corner of that side
-        // (an entry repeated for each polygon along a side stays repeated); then a new entry for each
-        // side no entry names. Returns, for each new entry, the old entry it came from or -1.
-        static (int[] map, int count) KeptEdges(Node node, int[] oldPoints, int[] oldNext, int[] points, int[] next)
+        // (an entry repeated for each polygon along a side stays repeated); then, for each side no
+        // entry names, the entry of the side it stands for where corners between its two ends left
+        // (the last of them to the far end: the same side in space), else a new entry. Returns, for
+        // each new entry, the old entry it came from or -1.
+        static (int[] map, int count) KeptEdges(Node node, int[] oldPoints, int[] oldNext, int[] oldCorners, int[] points, int[] next, double[] coordinates)
         {
             if (node == null) return (null, 0);
             var oldEdges = IntArray(node);
@@ -53,19 +58,46 @@ namespace SashaRX.UnityMeshLab
             var newEdges = new List<int>();
             var originals = new List<int>();
             var named = new HashSet<(int, int)>();
+            var entryOf = new Dictionary<(int, int), int>();
             for (int e = 0; e < oldEdges.Length; ++e)
             {
                 int corner = oldEdges[e];
                 if (corner < 0 || corner >= oldPoints.Length) throw new IOException("FBX has an invalid edge index.");
                 var side = Edge(oldPoints[corner], oldPoints[oldNext[corner]]);
+                entryOf.TryAdd(side, e);
                 if (!sides.TryGetValue(side, out int kept)) continue;
                 named.Add(side);
                 newEdges.Add(kept); originals.Add(e);
             }
             for (int c = 0; c < points.Length; ++c)
-                if (named.Add(Edge(points[c], points[next[c]]))) { newEdges.Add(c); originals.Add(-1); }
+            {
+                if (!named.Add(Edge(points[c], points[next[c]]))) continue;
+                newEdges.Add(c);
+                originals.Add(EntryOfCollapsedSide(oldCorners[c], oldCorners[next[c]], oldPoints, oldNext, coordinates, entryOf));
+            }
             SetInts(node, newEdges.ToArray());
             return (originals.ToArray(), oldEdges.Length);
+        }
+
+        // The old entry of the side a new side stands for when corners between its ends (`from` and
+        // `to`, old corners of one polygon) left: every corner left out sits on one of the two ends'
+        // points, so of the old sides from `from` to `to` exactly one spans the gap, the same side in
+        // space. -1 when no corner left between them, or no entry names that side.
+        static int EntryOfCollapsedSide(int from, int to, int[] oldPoints, int[] oldNext, double[] coordinates, Dictionary<(int, int), int> entryOf)
+        {
+            if (coordinates == null || oldNext[from] == to) return -1;
+            bool SamePlace(int a, int b) => coordinates[a * 3] == coordinates[b * 3]
+                && coordinates[a * 3 + 1] == coordinates[b * 3 + 1] && coordinates[a * 3 + 2] == coordinates[b * 3 + 2];
+            int found = -1;
+            for (int corner = from, steps = 0; corner != to; corner = oldNext[corner], ++steps)
+            {
+                if (steps > oldPoints.Length) return -1;
+                int after = oldNext[corner];
+                if (SamePlace(oldPoints[corner], oldPoints[after])) continue;
+                if (found >= 0) return -1;
+                found = corner;
+            }
+            return found >= 0 && entryOf.TryGetValue(Edge(oldPoints[found], oldPoints[oldNext[found]]), out int e) ? e : -1;
         }
 
         // Only the control points of `kept` (old point per new point), renumbered in that order.

@@ -301,6 +301,39 @@ namespace SashaRX.UnityMeshLab.Tests
             return Binary(geometry);
         }
 
+        // A quad whose corner sits on the point of a neighbour: the cleanup leaves the corner out, and
+        // the side that stays in its place keeps the smoothing of the side it was, not a new edge's.
+        [TestCase(new double[] { 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0 }, new[] { 0, 1, ~3 }, new[] { 0, 2, 1 }, new[] { 10, 13, 12 })]
+        [TestCase(new double[] { 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0 }, new[] { 0, 1, ~2 }, new[] { 0, 1, 2 }, new[] { 10, 11, 12 })]
+        public void ADoubledCornerLeavesItsSideWithTheSmoothingOfTheSideItWas(double[] positions, int[] polygon, int[] edges, int[] smoothing)
+        {
+            string path = Path.Combine(Path.GetTempPath(), "MeshLabCleanupEdges_" + Guid.NewGuid().ToString("N") + ".fbx");
+            try
+            {
+                var layer = new Record("LayerElementSmoothing", new[] { Int(0) },
+                    new Record("Version", new[] { Int(102) }),
+                    new Record("Name", new[] { Text("") }),
+                    new Record("MappingInformationType", new[] { Text("ByEdge") }),
+                    new Record("ReferenceInformationType", new[] { Text("Direct") }),
+                    new Record("Smoothing", new[] { ArrayOf('i', 4, new[] { 10, 11, 12, 13 }.SelectMany(BitConverter.GetBytes)) }));
+                File.WriteAllBytes(path, Binary(new Record("Geometry", new[] { Long(1), Text("PartMesh\0\u0001Geometry"), Text("Mesh") },
+                    new Record("Vertices", new[] { ArrayOf('d', 8, positions.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("PolygonVertexIndex", new[] { ArrayOf('i', 4, new[] { 0, 1, 2, ~3 }.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("Edges", new[] { ArrayOf('i', 4, Enumerable.Range(0, 4).SelectMany(BitConverter.GetBytes)) }),
+                    layer)));
+                var plan = FbxGeometryCleanup.Plan(positions, new[] { 4 }, new[] { 0, 1, 2, 3 }, null, FbxCleanupFaults.DoubledCorners);
+                Assert.AreEqual(1, plan.doubledCorners);
+
+                FbxPolygonSplitFile.ApplyCleanup(path, new Dictionary<string, FbxCleanupPlan> { ["PartMesh"] = plan });
+
+                byte[] file = File.ReadAllBytes(path);
+                CollectionAssert.AreEqual(polygon, ReadArray(file, null, "PolygonVertexIndex", 4, BitConverter.ToInt32));
+                CollectionAssert.AreEqual(edges, ReadArray(file, null, "Edges", 4, BitConverter.ToInt32));
+                CollectionAssert.AreEqual(smoothing, ReadArray(file, null, "Smoothing", 4, BitConverter.ToInt32), "no side of the triangle is a new smooth edge");
+            }
+            finally { File.Delete(path); }
+        }
+
         static byte[] RepeatedEdgeDocument()
         {
             var smoothing = new Record("LayerElementSmoothing", new[] { Int(0) },
