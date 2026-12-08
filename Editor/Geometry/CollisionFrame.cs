@@ -143,7 +143,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Each axis in the place of the node axis it is nearest, pointing its way, right-handed.
-        static Vector3[] Ordered(Vector3[] square)
+        internal static Vector3[] Ordered(Vector3[] square)
         {
             var result = new Vector3[3];
             var taken = new bool[3];

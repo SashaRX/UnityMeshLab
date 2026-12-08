@@ -70,6 +70,8 @@ namespace SashaRX.UnityMeshLab
         bool stale = true;
         Vector3[] boundsPoints = Array.Empty<Vector3>();
         readonly List<Vector3> boundsEdges = new List<Vector3>();
+        // The picked node's box of least volume (Find Least Box), in its space; while set, the box points and edges are its.
+        MeshGeometry.OrientedBounds? leastBox;
 
         /// <summary>The node whose pivot is placed: an index of <see cref="PivotTarget.nodes"/>, 0 the root.</summary>
         int edited;
@@ -229,9 +231,63 @@ namespace SashaRX.UnityMeshLab
             edited = Mathf.Clamp(index, 0, target.nodes.Count - 1);
             SelectSource(edited);
             PivotMove.Shape(target, edited);
-            boundsPoints = PivotMove.BoundsPoints(Bounds);
-            BoxEdges(Bounds, boundsEdges);
+            leastBox = null;
+            UseBox();
             hoverVertex = hoverBounds = previewHover = previewNode = -1;
+        }
+
+        // The box points and edges a pivot snaps to: the least box when found, else the node's bounds.
+        void UseBox()
+        {
+            if (leastBox is MeshGeometry.OrientedBounds box)
+            {
+                boundsPoints = PivotMove.BoxPoints(box);
+                PivotMove.BoxEdges(box, boundsEdges);
+            }
+            else
+            {
+                boundsPoints = PivotMove.BoundsPoints(Bounds);
+                BoxEdges(Bounds, boundsEdges);
+            }
+            hoverBounds = previewHover = -1;
+        }
+
+        void StartLeastBox()
+        {
+            int node = edited;
+            var source = target;
+            (Vector3[] positions, int[] indices) faces = default;
+            MeshGeometry.OrientedBounds found = default;
+            Run(new UiJob("reStruct")
+                .AtOnce($"Reading the faces of '{Node.name}'", () => faces = PivotMove.Faces(source, node))
+                .OnWorker("Finding the least box", worker => found = MinimalBox.Of(faces.positions, faces.indices, worker.Token), stallSeconds: 0)
+                .Then((outcome, error) =>
+                {
+                    // The selection may have moved to another model (or another node) meanwhile: the box is that target's.
+                    if (target == null || !ReferenceEquals(target, source) || edited != node) return;
+                    if (error != null)
+                    {
+                        resultState = UiState.Error;
+                        resultLine = $"No least box for '{Node.name}': {error.Message}";
+                        UvtLog.Error("[Pivot] " + error);
+                    }
+                    else if (outcome == UiJobOutcome.Done && found.axes != null)
+                    {
+                        leastBox = found;
+                        UseBox();
+                    }
+                    Repaint();
+                    SceneView.RepaintAll();
+                }));
+        }
+
+        // The least box in words: how far it is turned from the node's axes, its size against the node's box.
+        string LeastBoxWords(MeshGeometry.OrientedBounds box)
+        {
+            float angle = Quaternion.Angle(Quaternion.identity, MinimalBox.Rotation(box));
+            var size = box.Size;
+            return (MinimalBox.IsTurned(box) ? $"Turned {angle:0.##}° from the axes of '{Node.name}'" : $"Along the axes of '{Node.name}'")
+                + $": {size.x:0.###} × {size.y:0.###} × {size.z:0.###} (node box {Bounds.size.x:0.###} × {Bounds.size.y:0.###} × {Bounds.size.z:0.###})";
         }
 
         PivotNode Node => target.nodes[edited];
@@ -846,6 +902,25 @@ namespace SashaRX.UnityMeshLab
                     GUILayout.FlexibleSpace();
                 }
                 UiStatus.Note(SnapHints[(int)snap]);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (leastBox == null)
+                    {
+                        if (UiActions.Button("Find Least Box", "Finds the box of least volume around the picked node's meshes, along their " +
+                            "faces: a turned or leaning part comes out square with its own sides. Its corners, edge middles and centre " +
+                            "then stand for the box points a pivot snaps to.", UiRole.Neutral, JobBlockedBy))
+                            Later(StartLeastBox);
+                    }
+                    else if (UiActions.Button("Node Box", "Back to the box along the node's own axes.", UiRole.Neutral))
+                    {
+                        leastBox = null;
+                        UseBox();
+                        Repaint();
+                        SceneView.RepaintAll();
+                    }
+                    GUILayout.FlexibleSpace();
+                }
+                if (leastBox is MeshGeometry.OrientedBounds shownBox) UiStatus.Note(LeastBoxWords(shownBox));
 
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -1173,7 +1248,7 @@ namespace SashaRX.UnityMeshLab
 
             DrawNodePivots(rootToWorld, e);
             using (new Handles.DrawingScope(PivotPalette.Bounds, toWorld))
-                Handles.DrawWireCube(Bounds.center, Bounds.size);
+                for (int i = 0; i + 1 < boundsEdges.Count; i += 2) Handles.DrawLine(boundsEdges[i], boundsEdges[i + 1]);
 
             var current = toWorld.MultiplyPoint3x4(Vector3.zero);
             var world = toWorld.MultiplyPoint3x4(pivot);
