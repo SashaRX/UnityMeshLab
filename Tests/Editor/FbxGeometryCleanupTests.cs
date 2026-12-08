@@ -562,6 +562,70 @@ namespace SashaRX.UnityMeshLab.Tests
                 File.WriteAllBytes(full, bytes);
             }
         }
+
+        [Test]
+        public void AMeshWhoseTrianglesTheSidecarReplaysIsLeftAsItIs()
+        {
+            // Sidecar mode replays the stored triangles over the import: the removed polygons would come back.
+            string path = Import(Strip(new[] { new[] { 1, 2, 6, 5 } }));
+            string hash = Hash(path);
+            bool sidecarMode = PostprocessorDefineManager.IsEnabled();
+            try
+            {
+                PostprocessorDefineManager.SetEnabled(true);
+                var data = SidecarStore.LoadOrCreate(path);
+                data.Set(new MeshUv2Entry { meshName = "Strip", optimizedTriangles = new[] { 0, 1, 2 }, submeshTriangleCounts = new[] { 3 } });
+                SidecarStore.Save(data);
+
+                var scan = FbxGeometryCleanup.Scan(path, new[] { "Strip" });
+                Assert.IsEmpty(scan.found, "nothing is offered to fix");
+                StringAssert.Contains("sidecar", scan.kept["Strip"]);
+                var refusal = Assert.Throws<InvalidOperationException>(() => FbxGeometryCleanup.Write(path, new[] { "Strip" }, FbxCleanupFaults.All));
+                StringAssert.Contains("sidecar", refusal.Message);
+                Assert.AreEqual(hash, Hash(path));
+
+                PostprocessorDefineManager.SetEnabled(false);
+                Assert.AreEqual(1, FbxGeometryCleanup.Scan(path, new[] { "Strip" }).found["Strip"].repeatedPolygons, "without sidecar mode nothing replays");
+            }
+            finally
+            {
+                PostprocessorDefineManager.SetEnabled(sidecarMode);
+                AssetDatabase.DeleteAsset(SidecarStore.PathFor(path));
+            }
+        }
+
+        [Test]
+        public void AFbxRowCheckKeepsWhatTheMeshReadCouldNotRead()
+        {
+            string path = Import(Strip(Array.Empty<int[]>()));
+            var imported = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single(m => m.name == "Strip");
+            var go = new GameObject("Strip");
+            created.Add(go);
+            var filter = go.AddComponent<MeshFilter>();
+            filter.sharedMesh = imported;
+            var context = new UvToolContext { StandaloneMesh = true };
+            context.MeshEntries.Add(new MeshEntry { renderer = go.AddComponent<MeshRenderer>(), meshFilter = filter, originalMesh = imported, fbxMesh = imported, lodIndex = 0 });
+            var tool = new CleanupTool();
+            tool.OnActivate(context, null);
+            try
+            {
+                const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                var checkType = typeof(CleanupTool).GetNestedType("MeshCheck", System.Reflection.BindingFlags.NonPublic);
+                object Call(string method, params object[] args) => typeof(CleanupTool).GetMethod(method, all).Invoke(tool, args);
+                Call("RunMeshRow", Enum.Parse(checkType, "Weld"), false);
+                var report = typeof(CleanupTool).GetField("meshReport", all).GetValue(tool);
+                var unread = (List<string>)report.GetType().GetField("unreadMeshes").GetValue(report);
+                unread.Add("Earlier");
+                var refusals = (List<string>)report.GetType().GetField("fbxFixRefusals").GetValue(report);
+                refusals.Add("'Other.fbx' was left as it is");
+
+                Call("RunMeshRow", Enum.Parse(checkType, "FbxFile"), false);
+
+                CollectionAssert.AreEqual(new[] { "Earlier" }, unread, "the FBX row reads no mesh, so it leaves the meshes' note alone");
+                CollectionAssert.AreEqual(new[] { "'Other.fbx' was left as it is" }, refusals, "a check does not drop the last Fix's refusal");
+            }
+            finally { tool.OnDeactivate(); }
+        }
     }
 }
 #endif

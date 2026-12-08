@@ -47,6 +47,12 @@ namespace SashaRX.UnityMeshLab
         public int[] keptPoints;
         public int doubledCorners, flatPolygons, repeatedPolygons, unusedPoints;
 
+        /// <summary>
+        /// Every polygon of the mesh is a fault the plan would remove: nothing would be left, so
+        /// the mesh stays as the file has it (no change), and the counts say what it holds.
+        /// </summary>
+        public bool leavesNothing;
+
         public bool Changes => polygons != null || keptPoints != null;
         public int Faults => doubledCorners + flatPolygons + repeatedPolygons + unusedPoints;
 
@@ -80,6 +86,8 @@ namespace SashaRX.UnityMeshLab
         public readonly List<string> missing = new List<string>(), ambiguous = new List<string>();
         /// <summary>Why the file was not read at all; null when it was.</summary>
         public string failure;
+        /// <summary>Meshes whose faults a Fix leaves where they are, by Unity name, with the reason.</summary>
+        public readonly Dictionary<string, string> kept = new Dictionary<string, string>(StringComparer.Ordinal);
 
         /// <summary>Whether part of what was asked went unread: then the file is not known to be clean.</summary>
         public bool Incomplete => failure != null || missing.Count > 0 || ambiguous.Count > 0;
@@ -93,6 +101,9 @@ namespace SashaRX.UnityMeshLab
             if (ambiguous.Count > 0) parts.Add("nodes of several meshes are named " + string.Join(", ", ambiguous.Select(n => $"'{n}'")));
             return parts.Count == 0 ? null : $"'{path}': {string.Join("; ", parts)}, so those meshes were not checked";
         }
+
+        /// <summary>The faults a Fix leaves in the file, a line per mesh with the reason.</summary>
+        public IEnumerable<string> Kept() => kept.Select(k => $"'{path}': '{k.Key}' keeps its faults: {k.Value}");
     }
 
     internal static class FbxGeometryCleanup
@@ -152,8 +163,12 @@ namespace SashaRX.UnityMeshLab
             }
             if (newSizes.Count == 0)
             {
-                // Nothing would be left of the mesh: it stays as the file has it.
-                return new FbxCleanupPlan();
+                // Nothing would be left of the mesh: it stays as the file has it, and says why.
+                return new FbxCleanupPlan
+                {
+                    leavesNothing = true, doubledCorners = plan.doubledCorners, flatPolygons = plan.flatPolygons,
+                    repeatedPolygons = plan.repeatedPolygons,
+                };
             }
             return plan;
         }
@@ -267,6 +282,22 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// Whether the import replays a stored triangle list over the mesh Unity calls
+        /// <paramref name="unityName"/> (sidecar mode, an entry with its optimised triangles): that
+        /// replay would put back the polygons a cleanup takes out of the file.
+        /// </summary>
+        internal static bool SidecarReplays(string assetPath, string unityName)
+        {
+            if (!PostprocessorDefineManager.IsEnabled()) return false;
+            var entry = SidecarStore.Load(assetPath)?.Find(unityName);
+            return entry?.optimizedTriangles != null && entry.optimizedTriangles.Length > 0;
+        }
+
+        static string SidecarReason(string unityName)
+            => $"'{unityName}' has its lightmap UVs and triangles replayed from the sidecar on import, which would put the removed polygons back; "
+                + "save its UV2 into the FBX (or clear the sidecar's entry) first";
+
+        /// <summary>
         /// Why the model file at <paramref name="assetPath"/> may not be rewritten, null when it may:
         /// a file of a package the Package Manager keeps (registry, Git, built-in, tarball) is put back
         /// as it was on the next resolve, and a read-only file is someone's lock.
@@ -303,7 +334,14 @@ namespace SashaRX.UnityMeshLab
                 foreach (var pair in match.ordinals)
                 {
                     var plan = Plan(document.Meshes[pair.Value], FbxCleanupFaults.All);
-                    if (plan.Changes) scan.found[pair.Key] = plan;
+                    if (plan.leavesNothing)
+                        scan.kept[pair.Key] = $"every polygon of it is one of {plan.Words()}; removing them would leave no mesh, so it stays as it is";
+                    else if (plan.Changes) scan.found[pair.Key] = plan;
+                }
+                foreach (var name in scan.found.Keys.Where(n => SidecarReplays(assetPath, n)).ToList())
+                {
+                    scan.kept[name] = SidecarReason(name);
+                    scan.found.Remove(name);
                 }
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
@@ -362,6 +400,8 @@ namespace SashaRX.UnityMeshLab
                     if (plans.ContainsKey(target.Value)) continue;
                     var plan = Plan(document.Meshes[target.Value], fixes);
                     if (!plan.Changes) continue;
+                    if (SidecarReplays(assetPath, target.Key))
+                        throw new InvalidOperationException(SidecarReason(target.Key) + "; the file is left as it is.");
                     plans[target.Value] = plan;
                     lines.Add($"'{target.Key}': {plan.Words()} removed");
                 }

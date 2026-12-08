@@ -208,7 +208,7 @@ namespace SashaRX.UnityMeshLab
                 MeshCheck.Degenerate => meshReport.degenerateEntries.Count > 0,
                 MeshCheck.Duplicates => meshReport.duplicateEntries.Count > 0,
                 MeshCheck.Unused => meshReport.unusedVertEntries.Count > 0,
-                MeshCheck.FbxFile => meshReport.fbxFindings.Count > 0 || meshReport.fbxUnread.Count > 0,
+                MeshCheck.FbxFile => meshReport.fbxFindings.Count > 0 || meshReport.fbxUnread.Count > 0 || meshReport.fbxKept.Count > 0,
                 _ => Defects(check).Count > 0,
             };
         }
@@ -373,7 +373,7 @@ namespace SashaRX.UnityMeshLab
                 case MeshCheck.Degenerate: report.degenerateEntries.Clear(); break;
                 case MeshCheck.Duplicates: report.duplicateEntries.Clear(); break;
                 case MeshCheck.Unused: report.unusedVertEntries.Clear(); break;
-                case MeshCheck.FbxFile: report.fbxFindings.Clear(); report.fbxUnread.Clear(); break;
+                case MeshCheck.FbxFile: report.fbxFindings.Clear(); report.fbxUnread.Clear(); report.fbxKept.Clear(); break;
                 default: Defects(check).Clear(); break;
             }
             var read = ReadMeshSteps(check);
@@ -412,7 +412,8 @@ namespace SashaRX.UnityMeshLab
         // copy where the mesh is not readable: a mesh a step, yielding the share read.
         IEnumerator<float> ReadMeshSteps(MeshCheck? only)
         {
-            meshReport.unreadMeshes.Clear();
+            // The FBX row reads no mesh: what the last mesh read could not read stays said.
+            if (only != MeshCheck.FbxFile) meshReport.unreadMeshes.Clear();
             var tmpUv = new List<Vector2>();
             var entries = CheckedEntries().ToList();
             // The FBX row reads the model's files, a file a step; the other rows its meshes.

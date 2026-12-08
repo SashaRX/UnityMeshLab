@@ -20,15 +20,13 @@ namespace SashaRX.UnityMeshLab
             public FbxCleanupPlan plan;
         }
 
-        // Why the last Fix left files as they were; shown under the table until the next Fix.
-        readonly List<string> fbxFixRefusals = new List<string>();
-
         // The FBX row's notes: what could not be read, and what its last Fix refused.
         void DrawFbxFileNotes()
         {
             if (StateOf(MeshCheck.FbxFile) == CheckState.NotChecked) return;
             foreach (string line in meshReport.fbxUnread) UiStatus.Message(UiState.Warning, "FBX geometry: " + line + ".");
-            foreach (string line in fbxFixRefusals) UiStatus.Message(UiState.Error, "FBX geometry: " + line);
+            foreach (string line in meshReport.fbxKept) UiStatus.Message(UiState.Warning, "FBX geometry: " + line + ".");
+            foreach (string line in meshReport.fbxFixRefusals) UiStatus.Message(UiState.Error, "FBX geometry: " + line);
         }
 
         // The FBX files the checked meshes are imported from, each once.
@@ -47,6 +45,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var pair in scan.found)
                 meshReport.fbxFindings.Add(new FbxFileFinding { path = path, mesh = pair.Key, plan = pair.Value });
             if (scan.Incomplete) meshReport.fbxUnread.Add(scan.Unread());
+            meshReport.fbxKept.AddRange(scan.Kept());
         }
 
         string FbxFileStatus()
@@ -60,16 +59,17 @@ namespace SashaRX.UnityMeshLab
                 total.unusedPoints += f.plan.unusedPoints;
             }
             string found = meshReport.fbxFindings.Count > 0 ? $"{total.Words()} in {Meshes(meshReport.fbxFindings.Count)}" : null;
+            string kept = meshReport.fbxKept.Count > 0 ? Meshes(meshReport.fbxKept.Count) + " left as they are" : null;
             string unread = meshReport.fbxUnread.Count > 0
                 ? (meshReport.fbxUnread.Count == 1 ? "1 file" : $"{meshReport.fbxUnread.Count} files") + " not read in full"
                 : null;
-            return string.Join("; ", new[] { found, unread }.Where(s => s != null));
+            return string.Join("; ", new[] { found, kept, unread }.Where(s => s != null));
         }
 
         // Each file with faults cleaned and imported again; a file that cannot be is left as it is, with the reason.
         void FixFbxFiles()
         {
-            fbxFixRefusals.Clear();
+            meshReport.fbxFixRefusals.Clear();
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             foreach (var file in meshReport.fbxFindings.GroupBy(f => f.path).ToList())
             {
@@ -79,10 +79,16 @@ namespace SashaRX.UnityMeshLab
                     var outcome = FbxGeometryCleanup.Write(file.Key, file.Select(f => f.mesh).ToList(), FbxCleanupFaults.All, log);
                     if (outcome == FbxWriteOutcome.Unchanged) UvtLog.Info($"[Cleanup] '{file.Key}': nothing left to clean.");
                 }
+                catch (FbxExport.PostCommitException ex)
+                {
+                    // The cleaned file is on disk; what failed came after it, and its import did not run.
+                    UvtLog.Error($"[Cleanup] '{file.Key}' was cleaned, but what follows the write failed: {ex.Message} Fix the cause and reimport it.");
+                    meshReport.fbxFixRefusals.Add($"'{file.Key}' was cleaned, but what follows the write failed: {ex.Message} Fix the cause and reimport it.");
+                }
                 catch (Exception ex) when (ex is System.IO.IOException || ex is InvalidOperationException || ex is ArgumentException)
                 {
                     UvtLog.Error($"[Cleanup] '{file.Key}' was left as it is: {ex.Message}");
-                    fbxFixRefusals.Add($"'{file.Key}' was left as it is: {ex.Message}");
+                    meshReport.fbxFixRefusals.Add($"'{file.Key}' was left as it is: {ex.Message}");
                 }
             }
 #endif

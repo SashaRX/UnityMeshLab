@@ -70,6 +70,18 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(6, PlanOf(mesh, FbxCleanupFaults.All).unusedPoints);
         }
 
+        [Test]
+        public void AMeshOfFaultsAloneStaysAndSaysWhatItHolds()
+        {
+            // A mesh of one flat quad and a repeat of it: removing both would leave nothing.
+            var points = new double[] { 0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0 };
+            var plan = FbxGeometryCleanup.Plan(points, new[] { 4, 4 }, new[] { 0, 1, 2, 3, 0, 1, 2, 3 }, null, FbxCleanupFaults.All);
+            Assert.IsFalse(plan.Changes, "the mesh stays as the file has it");
+            Assert.IsTrue(plan.leavesNothing);
+            Assert.AreEqual(2, plan.flatPolygons);
+            StringAssert.Contains("2 polygons without area", plan.Words());
+        }
+
         // ── Polygons that cross themselves ──
 
         [Test]
@@ -188,6 +200,11 @@ namespace SashaRX.UnityMeshLab.Tests
             partly.ambiguous.Add("Door");
             Assert.IsTrue(partly.Incomplete);
             StringAssert.Contains("'Door'", partly.Unread());
+
+            var kept = new FbxCleanupScan { path = "Assets/a.fbx" };
+            kept.kept["Door"] = "every polygon of it is a fault";
+            Assert.IsFalse(kept.Incomplete, "read, but not to be fixed");
+            StringAssert.Contains("'Door' keeps its faults", kept.Kept().Single());
 
             var read = new FbxCleanupScan { path = "Assets/a.fbx" };
             Assert.IsFalse(read.Incomplete);
