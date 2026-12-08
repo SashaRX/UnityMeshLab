@@ -581,6 +581,8 @@ namespace SashaRX.UnityMeshLab
             var mesh = node.GetMesh() ?? throw new FbxStructureRefusalException($"'{name}' shows no mesh in the FBX");
             if (mesh.GetNodeCount() != 1) throw new FbxStructureRefusalException($"the mesh of '{name}' is shown by {mesh.GetNodeCount()} nodes; split one that only it shows");
             if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed: its elements share its deformers");
+            if (FbxLayerChannels.NormalElement(mesh) == null && document.HasSmoothing(mesh.GetName()) == true)
+                throw new FbxStructureRefusalException($"'{name}' is shaded by smoothing groups alone, which a copy of its polygons cannot keep; export it with normals first");
             if (FbxPolygonChecks.Concave(mesh, minCorners: 5) > 0)
                 throw new FbxStructureRefusalException($"'{name}' has concave polygons of more than four corners, which the split could not cut as Unity's import does; triangulate them first");
             int polygonCount = mesh.GetPolygonCount();
