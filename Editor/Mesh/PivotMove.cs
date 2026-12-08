@@ -480,6 +480,25 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// The shift of <paramref name="mesh"/>'s points set to <paramref name="offset"/> (its own space),
+        /// with the points its import must have after it.
+        /// </summary>
+        internal static void Reshift(FbxStructurePlan plan, Mesh mesh, Vector3 offset)
+        {
+            var shift = plan.pointShifts.FirstOrDefault(s => s.name == mesh.name);
+            if (shift == null) return;
+            var readable = MeshAccess.Readable(mesh, out bool copy);
+            try
+            {
+                var expected = readable.vertices;
+                for (int i = 0; i < expected.Length; i++) expected[i] += offset;
+                shift.offset = offset;
+                shift.expected = expected;
+            }
+            finally { if (copy) Object.DestroyImmediate(readable); }
+        }
+
+        /// <summary>
         /// Imports the edited <paramref name="document"/> once with the source's settings and checks
         /// that each shifted mesh came back with every vertex where its shift put it. Throws a refusal
         /// naming the first that did not, and the file is left as it was.
@@ -697,8 +716,13 @@ namespace SashaRX.UnityMeshLab
             consumers = PivotConsumers.Begin(target.model, target.fbxPath, inModel, target.reference);
             var steps = consumers.Scanning();
             while (steps.MoveNext()) yield return steps.Current;
-            if (consumers.Refusals.Count == 0) yield break;
-            string why = NotWritten(string.Join("; ", consumers.Refusals));
+            if (!consumers.Refused)
+            {
+                // A collision mesh shown by MeshColliders on another node moves with them, not with its node.
+                foreach (var pair in consumers.MeshOffsets) PivotMove.Reshift(plan, pair.Key, pair.Value);
+                yield break;
+            }
+            string why = NotWritten(string.Join("; ", consumers.RefusalLines()));
             UvtLog.Error(LogPrefix + why + ".");
             End(why);
         }
@@ -797,10 +821,11 @@ namespace SashaRX.UnityMeshLab
                 + (consumers.Unpacked > 0 ? $"; {consumers.Unpacked} unpacked object(s) show its meshes and moved with them" : "")
                 + (unsaved.Count > 0 ? $"; prefab asset(s) not saved, their instances moved with the meshes: {string.Join(", ", unsaved)}" : "")
                 + (outcome == FbxWriteOutcome.WrittenUnconfigured ? "; its import failed: reimport it once the cause is fixed (see the Console)" : "")
-                + (relinkFailed ? "; some objects may still show the meshes from before the import: reselect the model or reimport it (see the Console)" : "");
+                + (relinkFailed ? "; some objects may still show the meshes from before the import: reselect the model or reimport it (see the Console)" : "")
+                + (consumers.notes.Count > 0 ? "; " + string.Join("; ", consumers.notes) : "");
             if (unsaved.Count > 0) UvtLog.Warn(LogPrefix + line + ".");
             else UvtLog.Info(LogPrefix + line + ".");
-            End(line, outcome == FbxWriteOutcome.WrittenUnconfigured || relinkFailed || consumers.Unpacked > 0 || unsaved.Count > 0 ? UiState.Warning : UiState.Ok);
+            End(line, outcome == FbxWriteOutcome.WrittenUnconfigured || relinkFailed || consumers.Unpacked > 0 || unsaved.Count > 0 || consumers.notes.Count > 0 ? UiState.Warning : UiState.Ok);
         }
     }
 #endif
