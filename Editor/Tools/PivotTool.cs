@@ -18,6 +18,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -74,15 +75,18 @@ namespace SashaRX.UnityMeshLab
         int edited;
         /// <summary>The nodes' pivots and the lines to their parents', in the instance root's space.</summary>
         Vector3[] nodePivots = Array.Empty<Vector3>();
-        // The nodes the picked part can go under (indices into target.nodes), and the one chosen.
-        readonly List<int> parentChoices = new List<int>();
-        int newParent = -1;
-        // The new name typed for the picked part, and the part it was typed for (by model file and path).
-        string newName, newNameFor;
+        // The hierarchy as edited (names, parents, new empty nodes) until Apply Names & Hierarchy, and the tree it was built from.
+        PivotHierarchyDraft draft;
+        string draftFor;
+        /// <summary>The draft node picked in the tree; the node in rename, with its text; the row a drag stands on.</summary>
+        int selectedItem, renaming = -1, dropTarget = -1, dragCandidate = -1;
+        string renameText;
+        bool renameFocus;
+        Vector2 dragFrom;
         readonly List<Vector3> nodeLinks = new List<Vector3>();
-        /// <summary>Folded nodes of the list, by path.</summary>
-        readonly HashSet<string> folded = new HashSet<string>();
-        readonly List<int> treeRows = new List<int>();
+        /// <summary>Folded nodes of the tree, by draft id.</summary>
+        readonly HashSet<int> folded = new HashSet<int>();
+        readonly List<(int id, int depth)> treeRows = new List<(int, int)>();
         Vector2 treeScroll;
 
         /// <summary>The new pivot in the picked node's space: zero is where it is now.</summary>
@@ -195,11 +199,8 @@ namespace SashaRX.UnityMeshLab
             string editedPath = same && edited < target.nodes.Count ? target.nodes[edited].path : "";
             target = PivotMove.Read(instance, model, fbxPath);
             ReadHierarchy();
-            if (!same)
-            {
-                folded.Clear();
-                resultLine = null;
-            }
+            if (!same) resultLine = null;
+            ReadDraft();
             // An object of the instance selected in the Hierarchy picks its node; otherwise the node stays.
             int picked = selected != null ? target.nodes.FindIndex(n => n.shownAt == selected.transform) : -1;
             if (picked < 0) picked = Math.Max(0, target.nodes.FindIndex(n => n.path == editedPath));
@@ -224,6 +225,7 @@ namespace SashaRX.UnityMeshLab
         void Edit(int index)
         {
             edited = Mathf.Clamp(index, 0, target.nodes.Count - 1);
+            SelectSource(edited);
             PivotMove.Shape(target, edited);
             boundsPoints = PivotMove.BoundsPoints(Bounds);
             BoxEdges(Bounds, boundsEdges);
@@ -291,214 +293,315 @@ namespace SashaRX.UnityMeshLab
             }, "The model the pivot moves in: the FBX behind the selected instance. Every mesh of the file moves with it.");
         }
 
-        // The model's nodes like the Hierarchy: a click picks the node whose pivot is placed.
+        // ── The hierarchy: the model's nodes like the Hierarchy, edited as a draft until Apply ──
+
+        const string DragKey = "SashaRX.UnityMeshLab.PivotNode";
+
+        // The draft for the model's tree as read: kept while the model reads the same, built anew otherwise.
+        void ReadDraft()
+        {
+            string signature = target.fbxPath + "|" + string.Join("|", target.nodes.Select(n => $"{n.parent}:{n.name}"));
+            if (draft != null && draftFor == signature) return;
+            draft = new PivotHierarchyDraft(target.nodes.Select(n => (n.name, n.parent, n.hasMesh)).ToList());
+            draftFor = signature;
+            folded.Clear();
+            selectedItem = 0;
+            renaming = -1;
+        }
+
+        // The draft's node standing for the picked model node.
+        void SelectSource(int source)
+        {
+            if (draft == null) return;
+            var item = draft.Items.FirstOrDefault(i => i.source == source && (i.parent >= 0 || i.id == 0));
+            if (item != null) selectedItem = item.id;
+        }
+
         void DrawHierarchy()
         {
+            ReadDraft();
             UiSection.Draw("Hierarchy", () =>
             {
                 treeRows.Clear();
                 int hiddenBelow = int.MaxValue;
-                for (int i = 0; i < target.nodes.Count; i++)
+                foreach (var (item, depth) in draft.Walk())
                 {
-                    var node = target.nodes[i];
-                    if (node.depth > hiddenBelow) continue;
+                    if (depth > hiddenBelow) continue;
                     hiddenBelow = int.MaxValue;
-                    treeRows.Add(i);
-                    if (node.children > 0 && folded.Contains(node.path)) hiddenBelow = node.depth;
+                    treeRows.Add((item.id, depth));
+                    if (item.children.Count > 0 && folded.Contains(item.id)) hiddenBelow = depth;
                 }
                 float height = Mathf.Min(treeRows.Count * UiTheme.RowHeight + UiTheme.RowGap, UiTheme.StackedListHeight);
                 treeScroll = EditorGUILayout.BeginScrollView(treeScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUI.skin.scrollView, GUILayout.Height(height));
                 UiList.InView(treeScroll.y, height, treeRows.Count, out int first, out int last);
                 GUILayout.Space(first * UiTheme.RowHeight);
-                for (int r = first; r < last; r++) DrawNodeRow(treeRows[r]);
+                for (int r = first; r < last; r++) DrawNodeRow(treeRows[r].id, treeRows[r].depth);
                 GUILayout.Space((treeRows.Count - last) * UiTheme.RowHeight);
                 EditorGUILayout.EndScrollView();
+                if (Event.current.type == EventType.DragExited) dropTarget = -1;
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     UiStatus.Swatch(PivotPalette.Node, "Node pivots", "Every node's pivot, joined to its parent's: click one to pick it.", true);
                     GUILayout.FlexibleSpace();
                 }
-                if (edited > 0) DrawRename();
-                if (edited > 0) DrawParent();
-            }, "The model's nodes. Pick one (here, in the 3D view or the Scene view, or its object in the Hierarchy) to place its pivot.");
+                DrawTreeActions();
+            }, "The model's nodes. Pick one (here, in the 3D view or the Scene view, or its object in the Hierarchy) to place its pivot. " +
+               "Drag a node onto another to put it under it, double-click a name to rename it, and add empty nodes: the edits wait for " +
+               "Apply Names & Hierarchy.");
         }
 
-        // The picked part's name, set in the FBX: the node and the mesh named after it take the new name.
-        void DrawRename()
+        void DrawNodeRow(int id, int depth)
         {
-            var node = target.nodes[edited];
-            string key = target.fbxPath + "|" + node.path;
-            if (newNameFor != key) { newName = node.name; newNameFor = key; }
-            newName = UiFields.Text("Name", "The picked part's new name in the FBX. Its mesh, where it is the part's own and named after it, takes the name too.", newName);
-            if (UiActions.Button($"Rename '{node.name}' to '{newName}' in FBX", RenameTooltip, UiRole.Neutral, RenameBlockedBy()))
-                Later(StartRename);
-        }
-
-        const string RenameTooltip =
-            "Renames the picked part in the FBX, and its mesh where the mesh is the part's own and named after it. The meshes keep their " +
-            "IDs and the scenes and prefabs that use the model are rebound to the renamed objects, so nothing loses its references. " +
-            "The file cannot be undone.";
-
-        string RenameBlockedBy()
-        {
-            var node = target.nodes[edited];
-            if (newName == node.name) return "Type a new name";
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            string problem = FbxNodeRename.NameProblem(newName);
-            if (problem != null) return problem;
-            for (int i = 0; i < target.nodes.Count; i++)
-                if (i != edited && target.nodes[i].parent == node.parent && target.nodes[i].name == newName)
-                    return $"'{newName}' already names a node beside it";
-            return ReparentBlockedBy();
-#else
-            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
-#endif
-        }
-
-        void StartRename()
-        {
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (target == null || edited <= 0 || edited >= target.nodes.Count || RenameBlockedBy() != null) return;
-            string modelPath = target.fbxPath;
-            var node = target.nodes[edited];
-            string path = CollisionHierarchyAnalyzer.RelativePath(target.model.transform, node.model);
-            string oldName = node.name, name = newName;
-            var changes = new[] { new FbxNodeRename.Change(path, name) };
-            FbxNodeRename.Outcome outcome = null;
-            Run(new UiJob("Pivot")
-                .AtOnce($"Renaming '{oldName}' to '{name}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
-                    () => outcome = FbxNodeRename.Apply(modelPath, changes))
-                .Then((_, error) =>
-                {
-                    if (error != null)
-                    {
-                        resultState = UiState.Error;
-                        resultLine = $"'{oldName}' was not renamed: {error.Message}";
-                        UvtLog.Error("[Pivot] " + error);
-                    }
-                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
-                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"'{oldName}' was not renamed: {outcome.refusal}"; }
-                    else
-                    {
-                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
-                        resultLine = $"'{oldName}' renamed to '{name}'; {outcome.rebound.Count} scene/prefab file(s) rebound"
-                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
-                        Context?.RefreshShown();
-                    }
-                    newNameFor = null;
-                    stale = true;
-                    Repaint();
-                    SceneView.RepaintAll();
-                }));
-#endif
-        }
-
-        // The picked part's parent: another node of the model (not one below it), set in the FBX.
-        void DrawParent()
-        {
-            var node = target.nodes[edited];
-            parentChoices.Clear();
-            var labels = new List<string>();
-            for (int i = 0; i < target.nodes.Count; i++)
-            {
-                if (i == node.parent || Below(i, edited)) continue;
-                parentChoices.Add(i);
-                labels.Add(new string(' ', target.nodes[i].depth * 2) + target.nodes[i].name);
-            }
-            if (parentChoices.Count == 0) return;
-            int at = Mathf.Max(0, parentChoices.IndexOf(newParent));
-            at = UiFields.Popup("Move under", "The node the picked part goes under, keeping its place in the scene. The root stands for the model's top.", at, labels.ToArray());
-            newParent = parentChoices[at];
-            if (UiActions.Button($"Move '{node.name}' under '{target.nodes[newParent].name}' in FBX", ReparentTooltip, UiRole.Neutral, ReparentBlockedBy()))
-                Later(StartReparent);
-        }
-
-        // Whether node i is node ancestor itself or below it.
-        bool Below(int i, int ancestor)
-        {
-            for (; i >= 0; i = target.nodes[i].parent)
-                if (i == ancestor) return true;
-            return false;
-        }
-
-        const string ReparentTooltip =
-            "Moves the picked part under another node in the FBX: it keeps its place in the scene (its translation, rotation and scaling " +
-            "are set for the new parent). The scenes and prefabs that use the model are rebound to the moved objects. Refused where an " +
-            "instance overrides the place of the part or of a node between its old and new parent. The file cannot be undone.";
-
-        string ReparentBlockedBy()
-        {
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (JobBlockedBy != null) return JobBlockedBy;
-            if (target.blockedBy != null) return target.blockedBy;
-            return PivotMove.IsNoMove(pivot, Bounds) ? null : "Apply or reset the pivot first: one change of the file at a time";
-#else
-            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
-#endif
-        }
-
-        void StartReparent()
-        {
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (target == null || edited <= 0 || newParent < 0 || newParent >= target.nodes.Count || ReparentBlockedBy() != null) return;
-            string modelPath = target.fbxPath;
-            var node = target.nodes[edited];
-            var parent = target.nodes[newParent];
-            string path = CollisionHierarchyAnalyzer.RelativePath(target.model.transform, node.model);
-            string parentPath = CollisionHierarchyAnalyzer.RelativePath(target.model.transform, parent.model);
-            string nodeName = node.name, parentName = parent.name;
-            FbxNodeRename.Outcome outcome = null;
-            Run(new UiJob("Pivot")
-                .AtOnce($"Moving '{nodeName}' under '{parentName}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
-                    () => outcome = FbxNodeRename.Reparent(modelPath, path, parentPath))
-                .Then((_, error) =>
-                {
-                    if (error != null)
-                    {
-                        resultState = UiState.Error;
-                        resultLine = $"'{nodeName}' was not moved: {error.Message}";
-                        UvtLog.Error("[Pivot] " + error);
-                    }
-                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
-                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"'{nodeName}' was not moved: {outcome.refusal}"; }
-                    else
-                    {
-                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
-                        resultLine = $"'{nodeName}' moved under '{parentName}'; {outcome.rebound.Count} scene/prefab file(s) rebound"
-                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
-                        Context?.RefreshShown();
-                    }
-                    newParent = -1;
-                    stale = true;
-                    Repaint();
-                    SceneView.RepaintAll();
-                }));
-#endif
-        }
-
-        void DrawNodeRow(int index)
-        {
-            var node = target.nodes[index];
+            var item = draft.Items[id];
             var row = GUILayoutUtility.GetRect(0f, UiTheme.RowHeight, GUILayout.ExpandWidth(true));
-            float indent = node.depth * UiTheme.CheckWidth;
-            if (node.children > 0)
+            float indent = depth * UiTheme.CheckWidth;
+            if (item.children.Count > 0)
             {
-                bool open = !folded.Contains(node.path);
+                bool open = !folded.Contains(id);
                 bool now = EditorGUI.Foldout(new Rect(row.x + indent, row.y, UiTheme.CheckWidth, row.height), open, GUIContent.none, true);
                 if (now != open)
                 {
-                    if (now) folded.Remove(node.path);
-                    else folded.Add(node.path);
+                    if (now) folded.Remove(id);
+                    else folded.Add(id);
                 }
             }
             var label = new Rect(row.x + indent + UiTheme.CheckWidth, row.y, Mathf.Max(0f, row.width - indent - UiTheme.CheckWidth), row.height);
-            string kind = index == 0 ? "root" : node.hasMesh ? "mesh" : "group";
-            var content = new GUIContent($"{node.name}  ({kind})", index == 0
-                ? "The model's root: its pivot is the model's. Moving it moves every mesh of the file."
-                : $"'{node.path}': click to place its pivot.");
-            bool chosen = GUI.Toggle(label, index == edited, content, index == edited ? EditorStyles.boldLabel : EditorStyles.label);
-            if (chosen && index != edited) Later(() => PickNode(index));
+            var e = Event.current;
+
+            if (id == renaming)
+            {
+                DrawRenameField(label);
+                return;
+            }
+
+            if (dropTarget == id && e.type == EventType.Repaint) EditorGUI.DrawRect(row, UiTheme.DropZoneHover);
+            string kind = id == 0 ? "root" : item.source < 0 ? "empty" : item.hasMesh ? "mesh" : "group";
+            string change = draft.IsNew(item) ? "  new"
+                : draft.IsRenamed(item) ? $"  was '{target.nodes[item.source].name}'" + (draft.IsMoved(item) ? ", moved" : "")
+                : draft.IsMoved(item) ? "  moved" : "";
+            bool changed = change.Length > 0;
+            var content = new GUIContent($"{item.name}  ({kind}){change}", id == 0
+                ? "The model's root: its pivot is the model's. Moving it moves every mesh of the file. Drop a node here to put it at the top."
+                : item.source < 0 ? "A new empty node: it is made in the FBX by Apply Names & Hierarchy. Drag nodes onto it to group them."
+                : $"'{target.nodes[item.source].path}': click to place its pivot, double-click to rename, drag onto another node to move it under that one.");
+            if (changed && e.type == EventType.Repaint)
+            {
+                UiStatus.Icon(new Rect(label.xMax - UiTheme.RowHeight, label.y, UiTheme.RowHeight, label.height), UiState.Stale);
+                label.width = Mathf.Max(0f, label.width - UiTheme.RowHeight);
+            }
+            GUI.Label(label, content, id == selectedItem ? EditorStyles.boldLabel : EditorStyles.label);
+
+            switch (e.type)
+            {
+                case EventType.MouseDown when e.button == 0 && row.Contains(e.mousePosition):
+                    if (e.clickCount == 2 && id > 0) StartRenaming(id);
+                    else
+                    {
+                        selectedItem = id;
+                        dragCandidate = id;
+                        dragFrom = e.mousePosition;
+                        if (item.source >= 0 && item.source != edited) { int source = item.source; Later(() => PickNode(source)); }
+                    }
+                    e.Use();
+                    Repaint();
+                    break;
+                case EventType.MouseDrag when dragCandidate == id && id > 0 && (e.mousePosition - dragFrom).magnitude > UiTheme.RowGap * 2:
+                    DragAndDrop.PrepareStartDrag();
+                    DragAndDrop.SetGenericData(DragKey, id);
+                    DragAndDrop.objectReferences = Array.Empty<UnityEngine.Object>();
+                    DragAndDrop.StartDrag(item.name);
+                    dragCandidate = -1;
+                    e.Use();
+                    break;
+                case EventType.MouseUp:
+                    dragCandidate = -1;
+                    break;
+                case EventType.DragUpdated when row.Contains(e.mousePosition) && DragAndDrop.GetGenericData(DragKey) is int dragged:
+                    bool fits = draft.MoveProblem(dragged, id) == null && draft.Items[dragged].parent != id;
+                    DragAndDrop.visualMode = fits ? DragAndDropVisualMode.Move : DragAndDropVisualMode.Rejected;
+                    if (dropTarget != (fits ? id : -1)) { dropTarget = fits ? id : -1; Repaint(); }
+                    e.Use();
+                    break;
+                case EventType.DragPerform when row.Contains(e.mousePosition) && DragAndDrop.GetGenericData(DragKey) is int moved:
+                    DragAndDrop.AcceptDrag();
+                    dropTarget = -1;
+                    string refusal = draft.Move(moved, id);
+                    resultState = refusal == null ? UiState.Stale : UiState.Error;
+                    resultLine = refusal ?? $"'{draft.Items[moved].name}' goes under '{item.name}' with Apply Names & Hierarchy";
+                    folded.Remove(id);
+                    e.Use();
+                    Repaint();
+                    break;
+            }
         }
+
+        void StartRenaming(int id)
+        {
+            renaming = id;
+            renameText = draft.Items[id].name;
+            renameFocus = true;
+            Repaint();
+        }
+
+        // The name typed in place: Enter or a click away keeps it, Escape leaves the name as it was.
+        void DrawRenameField(Rect rect)
+        {
+            const string control = "PivotNodeRename";
+            var e = Event.current;
+            if (e.type == EventType.KeyDown && GUI.GetNameOfFocusedControl() == control)
+            {
+                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter) { EndRenaming(true); e.Use(); return; }
+                if (e.keyCode == KeyCode.Escape) { EndRenaming(false); e.Use(); return; }
+            }
+            GUI.SetNextControlName(control);
+            renameText = EditorGUI.TextField(rect, renameText);
+            if (renameFocus)
+            {
+                EditorGUI.FocusTextInControl(control);
+                renameFocus = false;
+            }
+            else if (e.rawType == EventType.MouseDown && !rect.Contains(e.mousePosition)) EndRenaming(true);
+        }
+
+        void EndRenaming(bool keep)
+        {
+            int id = renaming;
+            renaming = -1;
+            GUI.FocusControl(null);
+            if (keep && id > 0 && draft.Items[id].name != renameText)
+            {
+                string refusal = draft.Rename(id, renameText);
+                resultState = refusal == null ? UiState.Stale : UiState.Error;
+                resultLine = refusal ?? $"'{renameText}' is written with Apply Names & Hierarchy";
+            }
+            Repaint();
+        }
+
+        // What changes the draft, and the one write that takes it into the FBX.
+        void DrawTreeActions()
+        {
+            var item = selectedItem >= 0 && selectedItem < draft.Items.Count ? draft.Items[selectedItem] : draft.Root;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button("Create Empty", $"A new empty node under '{item.name}', at its place. Drag nodes onto it to group them; " +
+                    "it is made in the FBX by Apply Names & Hierarchy.", UiRole.Neutral, item.parent < 0 && item.id != 0 ? "Pick a node" : null))
+                {
+                    int added = draft.AddEmpty(item.id);
+                    folded.Remove(item.id);
+                    selectedItem = added;
+                    StartRenaming(added);
+                }
+                if (UiActions.Button("Rename", "Renames the picked node (or double-click its name). Its mesh, where the mesh is the node's own " +
+                    "and named after it, takes the name too.", UiRole.Neutral, item.id == 0 ? "The model's root takes the file's name" : null))
+                    StartRenaming(item.id);
+                if (UiActions.Button("Remove Empty", "Takes back a new empty node: its children go back to its parent.", UiRole.Neutral,
+                    draft.IsNew(item) ? null : "Pick a new empty node"))
+                {
+                    string refusal = draft.Remove(item.id);
+                    if (refusal != null) { resultState = UiState.Error; resultLine = refusal; }
+                    else selectedItem = 0;
+                }
+                if (UiActions.Button("Revert", "Drops every edit of the hierarchy not yet applied.", UiRole.Neutral,
+                    draft.Changed ? null : "Nothing edited"))
+                {
+                    draft = null;
+                    ReadDraft();
+                    SelectSource(edited);
+                    resultLine = null;
+                }
+                GUILayout.FlexibleSpace();
+            }
+            int count = draft.ChangeCount;
+            if (UiActions.Button(count > 0 ? $"Apply Names & Hierarchy to FBX ({count})" : "Apply Names & Hierarchy to FBX",
+                HierarchyTooltip, UiRole.Neutral, HierarchyBlockedBy()))
+                Later(StartHierarchyWrite);
+        }
+
+        const string HierarchyTooltip =
+            "Writes the edited hierarchy into the FBX: new empty nodes first, then each move, then the renames in one go. A moved node keeps its " +
+            "place in the scene (its translation, rotation and scaling are set for its new parent), a renamed node's mesh takes its name where " +
+            "it is the node's own, and the scenes and prefabs that use the model are rebound to the moved and renamed objects. Each step reimports " +
+            "the model; a refused step stops the ones after it (those before it are written). The file cannot be undone.";
+
+        string HierarchyBlockedBy()
+        {
+            if (!draft.Changed) return "Edit the hierarchy first: drag a node, rename one or add an empty node";
+            if (renaming >= 0) return "Finish the name being typed";
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (JobBlockedBy != null) return JobBlockedBy;
+            if (target.blockedBy != null) return target.blockedBy;
+            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
+            draft.Steps(out string refusal);
+            return refusal;
+#else
+            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
+#endif
+        }
+
+        void StartHierarchyWrite()
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (target == null || draft == null || HierarchyBlockedBy() != null) return;
+            var steps = draft.Steps(out _);
+            if (steps == null || steps.Count == 0) return;
+            string modelPath = target.fbxPath, file = System.IO.Path.GetFileName(modelPath);
+            int done = 0, rebound = 0;
+            string refused = null;
+            var warnings = new List<string>();
+            var job = new UiJob("Pivot");
+            foreach (var step in steps)
+            {
+                var s = step;
+                job.AtOnce($"{Words(s)} in {file} (this holds the editor)", () =>
+                {
+                    if (refused != null) return;
+                    var outcome = s.kind switch
+                    {
+                        PivotHierarchyDraft.StepKind.AddEmpty => FbxNodeRename.AddEmpty(modelPath, s.parentPath, s.name),
+                        PivotHierarchyDraft.StepKind.Move => FbxNodeRename.Reparent(modelPath, s.path, s.parentPath),
+                        _ => FbxNodeRename.Apply(modelPath, s.renames.Select(r => new FbxNodeRename.Change(r.path, r.name)).ToList()),
+                    };
+                    if (!outcome.Done) { refused = $"{Words(s)}: {outcome.refusal}"; return; }
+                    done++;
+                    rebound = Math.Max(rebound, outcome.rebound.Count);
+                    warnings.AddRange(outcome.warnings);
+                });
+            }
+            Run(job.Then((_, error) =>
+            {
+                if (error != null)
+                {
+                    resultState = UiState.Error;
+                    resultLine = $"The hierarchy was written in part ({done} of {steps.Count} step(s)): {error.Message}";
+                    UvtLog.Error("[Pivot] " + error);
+                }
+                else if (refused != null)
+                {
+                    resultState = UiState.Error;
+                    resultLine = (done > 0 ? $"{done} of {steps.Count} step(s) written; then " : "Nothing written: ") + refused;
+                }
+                else if (done < steps.Count) { resultState = UiState.NotRun; resultLine = $"Cancelled after {done} of {steps.Count} step(s)"; }
+                else
+                {
+                    resultState = warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                    resultLine = $"Names and hierarchy written ({done} step(s)); scene/prefab files rebound: {rebound}"
+                        + (warnings.Count > 0 ? "; " + string.Join("; ", warnings) : "");
+                }
+                if (done > 0) Context?.RefreshShown();
+                draft = null;
+                stale = true;
+                Repaint();
+                SceneView.RepaintAll();
+            }));
+#endif
+        }
+
+        static string Words(PivotHierarchyDraft.Step step) => step.kind switch
+        {
+            PivotHierarchyDraft.StepKind.AddEmpty => $"Adding '{step.name}' under '{(step.parentPath == "." ? "the root" : CollisionHierarchyAnalyzer.NodeName(step.parentPath))}'",
+            PivotHierarchyDraft.StepKind.Move => $"Moving '{CollisionHierarchyAnalyzer.NodeName(step.path)}' under '{(step.parentPath == "." ? "the root" : CollisionHierarchyAnalyzer.NodeName(step.parentPath))}'",
+            _ => $"Renaming {step.renames.Count} node(s)",
+        };
 
         void DrawPivot()
         {
@@ -577,6 +680,7 @@ namespace SashaRX.UnityMeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
+            if (draft != null && draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
             if (PivotMove.IsNoMove(pivot, Bounds)) return "Pick the new pivot first: click a point in the 3D view or the Scene view";
             return null;
 #else
