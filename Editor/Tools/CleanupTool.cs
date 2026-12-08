@@ -186,6 +186,9 @@ namespace SashaRX.UnityMeshLab
             var colliders = ColliderRow();
             if (!UiSection.Fold(FoldKey + "Hierarchy", "Hierarchy", false, Summary(sceneIssues != null || colliderIssues != null, HierarchyCounts()))) return;
 
+            // Where each fix writes: the scene's fixes go to a prefab by default, the colliders' (scene copies of meshes) to the instance.
+            UiEditTarget.Operation(ctx.EditTarget, FixSceneOperation);
+            UiEditTarget.Operation(ctx.EditTarget, FixCollidersOperation);
             DrawGroupActions("Check the scene and the colliders.", () => { ScanScene(); ScanColliders(); },
                 "Fix what the scene and collider checks found in the scene.", () => { FixScene(); FixColliders(); },
                 scene.Found + colliders.Found > 0);
@@ -1178,14 +1181,34 @@ namespace SashaRX.UnityMeshLab
             UvtLog.Info($"Scene scan: {sceneIssues.Count} issue(s) found.");
         }
 
+        /// <summary>Fix Scene: the hierarchy fixes, written to the instance or one of its prefabs (by default the nearest).</summary>
+        internal static readonly EditOperation FixSceneOperation =
+            new EditOperation("Cleanup.FixScene", "Fix Scene", EditLevel.Instance, EditLevel.Prefab);
+
+        /// <summary>Fix Colliders: on the instance only, for now: a stripped collider mesh is a copy kept in the scene until the FBX is saved.</summary>
+        internal static readonly EditOperation FixCollidersOperation =
+            new EditOperation("Cleanup.FixColliders", "Fix Colliders", EditLevel.Instance);
+
         void FixScene()
         {
             if (sceneIssues == null || sceneIssues.Count == 0) return;
 
+            var chain = ctx.EditTarget;
+            var target = EditTargetChoice.Target(FixSceneOperation, chain);
+            // The objects are mapped to a prefab's through their prefab links, so any root that holds them will do.
+            var sceneRoot = chain.Instance?.Root ?? ctx.ShownRoot;
+            var issues = sceneIssues;
+            var lodGroup = ctx.LodGroup;
             bool needsRefresh;
-            using (MeshHygieneUtility.BeginUndoGroup("Cleanup: Fix Scene"))
+            try
             {
-                needsRefresh = FixSceneCore();
+                needsRefresh = EditTargetWrite.Run(target, sceneRoot, "Cleanup: Fix Scene",
+                    (root, map) => FixSceneCore(issues, map, lodGroup != null ? Mapped(map(lodGroup.gameObject)) : null));
+            }
+            catch (Exception ex)
+            {
+                UvtLog.Error($"[Cleanup] Fix Scene could not write to {UiEditTarget.Describe(target)}: {ex.Message}");
+                needsRefresh = false;
             }
 
             sceneIssues = null;
@@ -1197,116 +1220,206 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        bool FixSceneCore()
+        /// <summary>Whether <paramref name="lodGroup"/> holds, level by level, the renderers its children's _LOD{n} names give it.</summary>
+        internal static bool LodsMatchNames(LODGroup lodGroup)
         {
-            bool needsRefresh = false;
-
-            // First pass: sanitize invalid characters in names
-            foreach (var issue in sceneIssues)
+            if (lodGroup == null) return true;
+            var byName = LodHierarchy.CollectByName(lodGroup.transform, false);
+            var lods = lodGroup.GetLODs();
+            int levels = byName.Count == 0 ? 0 : byName.Keys.Max() + 1;
+            int used = lods.Length;
+            while (used > 0 && (lods[used - 1].renderers == null || lods[used - 1].renderers.All(r => r == null))) used--;
+            if (levels != used) return false;
+            for (int i = 0; i < levels; i++)
             {
-                if (issue.kind != SceneIssue.Kind.InvalidChars) continue;
-                if (issue.gameObject == null) continue;
+                var expected = byName.TryGetValue(i, out var list) ? new HashSet<Renderer>(list) : new HashSet<Renderer>();
+                var actual = new HashSet<Renderer>((lods[i].renderers ?? Array.Empty<Renderer>()).Where(r => r != null));
+                if (!expected.SetEquals(actual)) return false;
+            }
+            return true;
+        }
 
-                string sanitized = MeshHygieneUtility.SanitizeName(issue.gameObject.name);
-                if (sanitized != issue.gameObject.name)
-                {
-                    Undo.RecordObject(issue.gameObject, "Sanitize Name");
-                    UvtLog.Info($"Sanitized: {issue.gameObject.name} → {sanitized}");
-                    issue.gameObject.name = sanitized;
-                    needsRefresh = true;
-                }
+        /// <summary>Whether <paramref name="lodGroup"/> shows a renderer on <paramref name="go"/> or under it.</summary>
+        internal static bool UsedBy(LODGroup lodGroup, GameObject go)
+        {
+            if (lodGroup == null || go == null) return false;
+            return lodGroup.GetLODs().SelectMany(lod => lod.renderers ?? Array.Empty<Renderer>())
+                .Any(renderer => renderer != null && renderer.transform.IsChildOf(go.transform));
+        }
+
+        static LODGroup Mapped(GameObject go) => go != null ? go.GetComponent<LODGroup>() : null;
+
+        /// <summary>
+        /// The scene fixes on the objects <paramref name="map"/> gives for the issues' (the scene's own, or a
+        /// prefab's loaded contents'); an issue whose object has no counterpart there is left. True when anything changed.
+        /// </summary>
+        static bool FixSceneCore(List<SceneIssue> sceneIssues, Func<GameObject, GameObject> map, LODGroup lodGroup)
+        {
+            var at = new SceneFixTargets(sceneIssues, map);
+            bool changed = false;
+            changed |= Rename(at.Of(SceneIssue.Kind.InvalidChars), MeshHygieneUtility.SanitizeName, "Sanitize Name", "Sanitized");
+            changed |= Rename(at.Of(SceneIssue.Kind.InvalidRootName), UvToolContext.ExtractGroupKey, "Strip Root Suffix", "Cleaned root name");
+            changed |= RemoveOrphans(at.Pairs(SceneIssue.Kind.OrphanedLod), lodGroup);
+            var movedRoots = MoveRootMeshes(at.Of(SceneIssue.Kind.RootHasMesh), lodGroup);
+            changed |= movedRoots.Count > 0;
+            changed |= AddLod0Suffixes(at.Of(SceneIssue.Kind.MissingLod0Suffix).Where(go => !movedRoots.Contains(go)));
+
+            // The scan compared the instance's LODGroup with the instance's names; the level written to may
+            // already match its own (the instance renamed or overrode it): its authored transitions stay then.
+            bool needsRebuild = movedRoots.Count > 0 ||
+                                sceneIssues.Any(i => i.kind == SceneIssue.Kind.LodGroupMismatch) && !LodsMatchNames(lodGroup);
+            if (needsRebuild && lodGroup != null)
+            {
+                RebuildLodGroupFromHierarchy(lodGroup);
+                changed = true;
             }
 
-            // Second pass: strip LOD/COL suffix from root name
-            foreach (var issue in sceneIssues)
+            foreach (var go in at.Of(SceneIssue.Kind.MissingCollider))
             {
-                if (issue.kind != SceneIssue.Kind.InvalidRootName) continue;
-                if (issue.gameObject == null) continue;
-
-                string cleaned = UvToolContext.ExtractGroupKey(issue.gameObject.name);
-                if (!string.IsNullOrEmpty(cleaned) && cleaned != issue.gameObject.name)
-                {
-                    Undo.RecordObject(issue.gameObject, "Strip Root Suffix");
-                    UvtLog.Info($"Cleaned root name: {issue.gameObject.name} → {cleaned}");
-                    issue.gameObject.name = cleaned;
-                    needsRefresh = true;
-                }
+                LodHierarchy.AddColliderFromCollisionMesh(go);
+                changed = true;
             }
+            return changed;
+        }
 
-            // Third pass: remove orphans
-            foreach (var issue in sceneIssues)
+        /// <summary>The objects of the level written to that the scan's issues of a kind name; an issue whose object is not there is left with a warning.</summary>
+        sealed class SceneFixTargets
+        {
+            readonly List<SceneIssue> issues;
+            readonly Func<GameObject, GameObject> map;
+
+            internal SceneFixTargets(List<SceneIssue> issues, Func<GameObject, GameObject> map) { this.issues = issues; this.map = map; }
+
+            internal List<GameObject> Of(SceneIssue.Kind kind) => issues.Where(i => i.kind == kind && i.gameObject != null)
+                .Select(Mapped).Where(go => go != null).ToList();
+
+            /// <summary>Each object the scan named with the one it maps to at the level written to.</summary>
+            internal List<KeyValuePair<GameObject, GameObject>> Pairs(SceneIssue.Kind kind) => issues.Where(i => i.kind == kind && i.gameObject != null)
+                .Select(i => new KeyValuePair<GameObject, GameObject>(i.gameObject, Mapped(i))).Where(p => p.Value != null).ToList();
+
+            GameObject Mapped(SceneIssue issue)
             {
-                if (issue.kind != SceneIssue.Kind.OrphanedLod) continue;
-                if (issue.gameObject == null) continue;
-
-                UvtLog.Info($"Removed orphaned object: {issue.gameObject.name}");
-                Undo.DestroyObjectImmediate(issue.gameObject);
-                needsRefresh = true;
+                var go = map(issue.gameObject);
+                if (go == null) UvtLog.Warn($"[Cleanup] '{issue.gameObject.name}' is not in the level Fix Scene writes to (the instance added it): left as it is.");
+                return go;
             }
+        }
 
-            // Fourth pass: move root mesh to child LOD0 (restructures hierarchy)
-            var movedRoots = new HashSet<GameObject>();
-            foreach (var issue in sceneIssues)
+        /// <summary>Names each object as <paramref name="rename"/> gives it from its own name (the level written to's, not the scan's).</summary>
+        static bool Rename(IEnumerable<GameObject> targets, Func<string, string> rename, string undoLabel, string logWord)
+        {
+            bool changed = false;
+            foreach (var go in targets)
             {
-                if (issue.kind != SceneIssue.Kind.RootHasMesh) continue;
-                if (issue.gameObject == null || ctx.LodGroup == null) continue;
-                if (LodHierarchy.RootRendererIsLod0(issue.gameObject, ctx.LodGroup.GetLODs()))
+                string renamed = rename(go.name);
+                if (string.IsNullOrEmpty(renamed) || renamed == go.name) continue;
+                Undo.RecordObject(go, undoLabel);
+                UvtLog.Info($"{logWord}: {go.name} → {renamed}");
+                go.name = renamed;
+                changed = true;
+            }
+            return changed;
+        }
+
+        /// <summary>
+        /// Why an object the scan found orphaned on the instance is not one at the level written to, or null when it is:
+        /// the scan's own exclusions (a collision node by name, a renderer of the LODGroup) are judged again on the
+        /// object there, whose name the instance may have overridden.
+        /// </summary>
+        internal static string OrphanKeptBecause(LODGroup lodGroup, GameObject scanned, GameObject go)
+        {
+            if (go == null) return null;
+            if (MeshNaming.IsCollision(go.name)) return "is a collision node";
+            if (go.GetComponent<Renderer>() == null) return "has no renderer";
+            // The scan finds orphans only under a LODGroup: a level without one (the instance added it) has none.
+            if (lodGroup == null) return "has no LODGroup over it";
+            if (UsedBy(lodGroup, go)) return "is used by the LODGroup";
+            // Without a LOD suffix the scan calls a child orphaned only when the prefab it comes from has no child of
+            // its name. At another level than the one scanned the object is that prefab's own child: it is kept.
+            if (go != scanned && !MeshNaming.HasLodSuffix(go.name)) return "is the prefab's own child with no LOD suffix";
+            return null;
+        }
+
+        /// <summary>
+        /// Removes the orphans. The scan read the instance's LODGroup; the level written to may use the object (an
+        /// instance whose LODGroup override left a renderer out): what that level's LODGroup holds is kept.
+        /// </summary>
+        static bool RemoveOrphans(IEnumerable<KeyValuePair<GameObject, GameObject>> targets, LODGroup lodGroup)
+        {
+            bool changed = false;
+            foreach (var pair in targets)
+            {
+                var go = pair.Value;
+                string keptBecause = OrphanKeptBecause(lodGroup, pair.Key, go);
+                if (keptBecause != null)
                 {
-                    UvtLog.Info($"Skipped root mesh move for '{issue.gameObject.name}': root renderer is already used as LOD0.");
+                    UvtLog.Warn($"[Cleanup] '{go.name}' {keptBecause} at the level Fix Scene writes to: kept (only the instance's override made it look orphaned).");
                     continue;
                 }
+                UvtLog.Info($"Removed orphaned object: {go.name}");
+                EditTargetWrite.Destroy(go);
+                changed = true;
+            }
+            return changed;
+        }
 
-                int lodCount = LodHierarchy.MoveRootMeshToChild(issue.gameObject);
+        /// <summary>Moves each root's mesh to an LOD0 child (restructures the hierarchy); returns the roots moved.</summary>
+        internal static HashSet<GameObject> MoveRootMeshes(IEnumerable<GameObject> targets, LODGroup lodGroup)
+        {
+            var moved = new HashSet<GameObject>();
+            if (lodGroup == null) return moved;
+            foreach (var go in targets)
+            {
+                if (LodHierarchy.RootRendererIsLod0(go, lodGroup.GetLODs()))
+                {
+                    UvtLog.Info($"Skipped root mesh move for '{go.name}': root renderer is already used as LOD0.");
+                    continue;
+                }
+                // The instance may hold a root mesh its prefab does not (an added override): the level
+                // written to has nothing to move then, and its LODGroup is not rebuilt for it.
+                var rootMf = go.GetComponent<MeshFilter>();
+                if (rootMf == null || rootMf.sharedMesh == null)
+                {
+                    UvtLog.Warn($"Skipped root mesh move for '{go.name}': the level written to has no mesh on its root.");
+                    continue;
+                }
+                int lodCount = LodHierarchy.MoveRootMeshToChild(go);
                 UvtLog.Info($"Moved root mesh to child, sorted {lodCount} LOD(s) by polycount.");
-                movedRoots.Add(issue.gameObject);
-                needsRefresh = true;
+                moved.Add(go);
             }
+            return moved;
+        }
 
-            // Fifth pass: add _LOD0 suffix to LOD0 renderers
-            // Skip roots that had their mesh moved — the new child is already named _LOD0.
-            foreach (var issue in sceneIssues)
+        /// <summary>
+        /// Adds _LOD0 to each renderer's name. The scan read the instance's name: the level written to may already
+        /// carry the suffix (the instance overrides its name), and it is never added twice.
+        /// </summary>
+        static bool AddLod0Suffixes(IEnumerable<GameObject> targets)
+        {
+            bool changed = false;
+            foreach (var go in targets)
             {
-                if (issue.kind != SceneIssue.Kind.MissingLod0Suffix) continue;
-                if (issue.gameObject == null) continue;
-                if (movedRoots.Contains(issue.gameObject)) continue;
-                // Skip if the gameObject no longer has a mesh renderer (mesh was moved)
-                if (issue.gameObject.GetComponent<MeshRenderer>() == null &&
-                    issue.gameObject.GetComponent<SkinnedMeshRenderer>() == null) continue;
-
-                string newName = issue.gameObject.name + "_LOD0";
-                Undo.RecordObject(issue.gameObject, "Add _LOD0 Suffix");
-                issue.gameObject.name = newName;
-                UvtLog.Info($"Renamed: {issue.description.Split(':')[0]} → {newName}");
-                needsRefresh = true;
+                // A root whose mesh was moved has no renderer left: its new child is already _LOD0.
+                if (go.GetComponent<MeshRenderer>() == null && go.GetComponent<SkinnedMeshRenderer>() == null) continue;
+                if (MeshHygieneUtility.HasLodOrColSuffix(go.name))
+                {
+                    UvtLog.Warn($"[Cleanup] '{go.name}' already has its suffix in the level Fix Scene writes to: only the instance's name override lacks it.");
+                    continue;
+                }
+                string newName = go.name + "_LOD0";
+                Undo.RecordObject(go, "Add _LOD0 Suffix");
+                UvtLog.Info($"Renamed: {go.name} → {newName}");
+                go.name = newName;
+                changed = true;
             }
-
-            // Sixth pass: rebuild LODGroup (after hierarchy is finalized)
-            bool needsRebuild = sceneIssues.Any(i => i.kind == SceneIssue.Kind.LodGroupMismatch) ||
-                                movedRoots.Count > 0;
-            if (needsRebuild && ctx.LodGroup != null)
-            {
-                RebuildLodGroupFromHierarchy();
-                needsRefresh = true;
-            }
-
-            // Seventh pass: add MeshCollider from collision mesh
-            foreach (var issue in sceneIssues)
-            {
-                if (issue.kind != SceneIssue.Kind.MissingCollider) continue;
-                if (issue.gameObject == null) continue;
-
-                LodHierarchy.AddColliderFromCollisionMesh(issue.gameObject);
-                needsRefresh = true;
-            }
-
-            return needsRefresh;
+            return changed;
         }
 
         // Direct children named _LOD{n}: one slot per index up to the highest (gaps stay
         // empty), halving transitions.
-        void RebuildLodGroupFromHierarchy()
+        static void RebuildLodGroupFromHierarchy(LODGroup lodGroup)
         {
-            int levels = LodHierarchy.RebuildFromNames(ctx.LodGroup, recursive: false, keepEmptySlots: true, LodHierarchy.Transitions.Halving);
+            int levels = LodHierarchy.RebuildFromNames(lodGroup, recursive: false, keepEmptySlots: true, LodHierarchy.Transitions.Halving);
             if (levels > 0) UvtLog.Info($"Rebuilt LODGroup with {levels} LOD level(s).");
         }
 
