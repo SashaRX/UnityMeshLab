@@ -1,8 +1,8 @@
 // VisibilityHiddenRecord.cs — what the Visibility tab turned off in a scene, kept so it can be shown back later: after a
 // restart, a reload of the scene, long after Undo has forgotten it. One file per scene under Library/ (editor data, not an
 // asset: nothing in the project changes by it), an entry per object the tab judged (a LODGroup or a renderer) with its
-// renderers, all by GlobalObjectId. The tab adds an entry when it turns an object's renderers off and drops it when it
-// turns them on; an entry whose renderers are on again (an Undo, by hand) or gone stays until it is forgotten.
+// renderers, all by GlobalObjectId. The tab adds an entry when it turns an object's renderers off; a renderer leaves it
+// once the scene is saved with it on or without it, so an Undo or a scene closed unsaved never loses one; Forget drops at once.
 
 using System;
 using System.Collections.Generic;

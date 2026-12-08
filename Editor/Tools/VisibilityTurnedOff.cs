@@ -77,8 +77,45 @@ namespace SashaRX.UnityMeshLab
 
         void OnSceneOpened(Scene scene, OpenSceneMode mode) => QueueTurnedOff();
         void OnSceneClosed(Scene scene) => QueueTurnedOff();
-        // Saved under a new path (Save As): its record is another file.
-        void OnSceneSaved(Scene scene) => QueueTurnedOff();
+        // What is on in the scene as saved leaves its record (also under a new path, Save As: another file).
+        void OnSceneSaved(Scene scene)
+        {
+            PruneSaved(scene);
+            QueueTurnedOff();
+        }
+
+        // The scene was saved: the renderers its record holds that are on now, or gone, are on or gone in the file too and
+        // leave the record; an entry with none left goes. Until then a restore (On, Turn All Back On, the result's On, an
+        // Undo, by hand) leaves the record as it was, so a scene closed without saving still finds them.
+        static void PruneSaved(Scene scene)
+        {
+            if (string.IsNullOrEmpty(scene.path)) return;
+            var record = VisibilityHiddenRecord.Load(VisibilityHiddenRecord.Folder, scene.path);
+            if (record.entries.Count == 0) return;
+            var ids = new List<string>();
+            foreach (var entry in record.entries) ids.AddRange(entry.renderers);
+            var objects = VisibilityHiddenRecord.Resolve(ids);
+            var done = new List<(string id, List<string> renderers)>();
+            int at = 0;
+            foreach (var entry in record.entries)
+            {
+                var on = new List<string>();
+                foreach (var rid in entry.renderers)
+                {
+                    var renderer = objects[at++] as Renderer;
+                    if (renderer == null || renderer.enabled) on.Add(rid);
+                }
+                if (on.Count > 0) done.Add((entry.id, on));
+            }
+            bool changed = false;
+            foreach (var (id, renderers) in done) changed |= record.RemoveRenderers(id, renderers);
+            if (!changed) return;
+            try { record.Save(VisibilityHiddenRecord.Folder); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                UvtLog.Warn($"[Visibility] Could not save the record of turned off objects of {record.scenePath}: {error.Message}");
+            }
+        }
 
         // Read on the next editor update, never while the pane draws.
         void QueueTurnedOff()
@@ -172,21 +209,9 @@ namespace SashaRX.UnityMeshLab
                 string scenePath = go.scene.path;
                 if (string.IsNullOrEmpty(scenePath)) { if (!on && renderers.Count > 0) unsaved++; continue; }
                 var record = RecordOf(scenePath);
-                if (on)
-                {
-                    // Every renderer of this result is on now: only theirs leave the entry, another result of the same
-                    // object (a LODGroup and a root renderer outside its LODs) keeps its own.
-                    string id = VisibilityHiddenRecord.IdOf(go);
-                    if (id == null) continue;
-                    var ids = new List<string>();
-                    foreach (var r in result.target.renderers)
-                    {
-                        string rid = VisibilityHiddenRecord.IdOf(r);
-                        if (rid != null) ids.Add(rid);
-                    }
-                    if (record.RemoveRenderers(id, ids)) touched.Add(record);
-                    continue;
-                }
+                // Turned on: the entry stays until the scene is saved so (PruneSaved); an Undo or a scene closed
+                // without saving brings the renderers back off, and the record must still hold them then.
+                if (on) continue;
                 if (renderers.Count == 0) continue;
                 var entry = VisibilityHiddenRecord.EntryFor(go, renderers, result.target.path, StateWords(result));
                 if (entry == null) { unsaved++; continue; }
@@ -241,7 +266,7 @@ namespace SashaRX.UnityMeshLab
                 else done++;
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (UiActions.Button($"Turn All Back On ({off})", "Turns every recorded object's renderers back on, with Undo, and drops them from the record.",
+                if (UiActions.Button($"Turn All Back On ({off})", "Turns every recorded object's renderers back on, with Undo. They leave the record when the scene is saved so.",
                         UiRole.Apply, off == 0 ? "Nothing recorded is off." : null, GUILayout.ExpandWidth(false)))
                     Later(() => TurnBackOn(new List<TurnedOffRow>(turnedOffRows)));
                 if (UiActions.Button($"Forget On or Gone ({done})", "Drops the rows whose renderers are on again (an Undo, by hand) or that are gone " +
@@ -274,7 +299,7 @@ namespace SashaRX.UnityMeshLab
                 switch (status)
                 {
                     case TurnedOffStatus.Off: UiStatus.Text(UiState.Ok, "Off", TurnedOffStatusColumn, "Its renderers the tab turned off are off, all or some."); break;
-                    case TurnedOffStatus.OnAgain: UiStatus.Text(UiState.Warning, "On again", TurnedOffStatusColumn, "Every renderer of it is on again (an Undo, by hand)."); break;
+                    case TurnedOffStatus.OnAgain: UiStatus.Text(UiState.Warning, "On again", TurnedOffStatusColumn, "Every renderer of it is on again. It leaves the record when the scene is saved so; Forget drops it now."); break;
                     default: UiStatus.Text(UiState.NotRun, "Gone", TurnedOffStatusColumn, "Its renderers are no longer in the scene."); break;
                 }
                 var go = row.gameObject;
@@ -292,7 +317,7 @@ namespace SashaRX.UnityMeshLab
                     FrameTurnedOff(row);
                 if (status == TurnedOffStatus.Off)
                 {
-                    if (UiActions.Row("On", "Turns the object's renderers back on, with Undo, and drops it from the record.", UiTheme.RowButtonWidth))
+                    if (UiActions.Row("On", "Turns the object's renderers back on, with Undo. It leaves the record when the scene is saved so.", UiTheme.RowButtonWidth))
                         Later(() => TurnBackOn(new[] { row }));
                 }
                 else if (UiActions.Row("Forget", "Drops the row. The scene does not change.", UiTheme.RowButtonWidth))
@@ -341,7 +366,8 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Info($"[Visibility] Turned {renderers.Count} renderer(s) back on from the record.");
                 SceneView.RepaintAll();
             }
-            Forget(rows);
+            // Kept until the scene is saved with them on (PruneSaved): shown On again meanwhile.
+            RefreshTurnedOff();
         }
 
         void ForgetDone()
