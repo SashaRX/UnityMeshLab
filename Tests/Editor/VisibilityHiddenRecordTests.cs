@@ -69,6 +69,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void SaveAsCarriesTheEntriesOverToTheNewSceneGuid()
+        {
+            const string oldGuid = "0123456789abcdef0123456789abcdef", newGuid = "fedcba9876543210fedcba9876543210";
+            var old = VisibilityHiddenRecord.Load(folder, Scene);
+            old.Add(Entry($"GlobalObjectId_V1-2-{oldGuid}-111-0", $"GlobalObjectId_V1-2-{oldGuid}-222-0"));
+            var copy = VisibilityHiddenRecord.Load(folder, "Assets/Levels/Level_A_Copy.unity");
+            copy.TakeFrom(old, oldGuid, newGuid);
+            var entry = copy.entries.Single();
+            Assert.AreEqual($"GlobalObjectId_V1-2-{newGuid}-111-0", entry.id);
+            CollectionAssert.AreEqual(new[] { $"GlobalObjectId_V1-2-{newGuid}-222-0" }, entry.renderers);
+            Assert.AreEqual($"GlobalObjectId_V1-2-{oldGuid}-111-0", old.entries.Single().id, "The old scene keeps its own record.");
+            Assert.AreEqual("plain", VisibilityHiddenRecord.Rebind("plain", oldGuid, newGuid));
+        }
+
+        [Test]
         public void ARecordIsReadBackAsSaved()
         {
             var record = VisibilityHiddenRecord.Load(folder, Scene);

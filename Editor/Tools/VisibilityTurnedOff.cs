@@ -61,6 +61,8 @@ namespace SashaRX.UnityMeshLab
         Vector2 turnedOffScroll;
         float turnedOffViewHeight = 300f;
         bool turnedOffQueued;
+        // Each open scene's path as last read: a scene saved under another path (Save As) takes its old record along.
+        readonly Dictionary<int, string> turnedOffScenePaths = new Dictionary<int, string>();
 
         void TurnedOffEvents(bool on)
         {
@@ -80,8 +82,28 @@ namespace SashaRX.UnityMeshLab
         // What is on in the scene as saved leaves its record (also under a new path, Save As: another file).
         void OnSceneSaved(Scene scene)
         {
+            if (turnedOffScenePaths.TryGetValue(scene.handle, out string was) && !string.IsNullOrEmpty(was) && was != scene.path)
+                CarryRecord(was, scene.path);
+            turnedOffScenePaths[scene.handle] = scene.path;
             PruneSaved(scene);
             QueueTurnedOff();
+        }
+
+        // Save As: the scene under its new path holds the same objects as the old file (their ids differ only by the scene
+        // asset's GUID), so the old record's entries are copied over, rebound to the new scene. The old file keeps its own.
+        static void CarryRecord(string oldPath, string newPath)
+        {
+            var old = VisibilityHiddenRecord.Load(VisibilityHiddenRecord.Folder, oldPath);
+            if (old.entries.Count == 0) return;
+            string oldGuid = AssetDatabase.AssetPathToGUID(oldPath), newGuid = AssetDatabase.AssetPathToGUID(newPath);
+            if (string.IsNullOrEmpty(oldGuid) || string.IsNullOrEmpty(newGuid)) return;
+            var record = VisibilityHiddenRecord.Load(VisibilityHiddenRecord.Folder, newPath);
+            record.TakeFrom(old, oldGuid, newGuid);
+            try { record.Save(VisibilityHiddenRecord.Folder); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                UvtLog.Warn($"[Visibility] Could not save the record of turned off objects of {newPath}: {error.Message}");
+            }
         }
 
         // The scene was saved: the renderers its record holds that are on now, or gone, are on or gone in the file too and
@@ -134,6 +156,12 @@ namespace SashaRX.UnityMeshLab
         {
             turnedOffRecords.Clear();
             turnedOffRows.Clear();
+            turnedOffScenePaths.Clear();
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var open = SceneManager.GetSceneAt(i);
+                turnedOffScenePaths[open.handle] = open.path;
+            }
             var ids = new List<string>();
             var rows = new List<TurnedOffRow>();
             for (int i = 0; i < SceneManager.sceneCount; i++)

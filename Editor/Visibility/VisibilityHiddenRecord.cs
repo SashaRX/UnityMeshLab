@@ -121,6 +121,29 @@ namespace SashaRX.UnityMeshLab
             return entry.renderers.Count != before;
         }
 
+        /// <summary>
+        /// The other scene's entries, for this scene saved from it under another path (Save As): each id rebound from the
+        /// old scene asset's GUID to the new one, the objects' own parts of the id unchanged. An entry already here stays.
+        /// </summary>
+        internal void TakeFrom(VisibilityHiddenRecord other, string oldGuid, string newGuid)
+        {
+            foreach (var e in other.entries)
+            {
+                var entry = new Entry { id = Rebind(e.id, oldGuid, newGuid), name = e.name, path = e.path, state = e.state, when = e.when };
+                foreach (var rid in e.renderers) entry.renderers.Add(Rebind(rid, oldGuid, newGuid));
+                if (entries.FindIndex(x => x.id == entry.id) < 0) entries.Add(entry);
+            }
+        }
+
+        /// <summary>A GlobalObjectId's text with its scene asset's GUID changed (GlobalObjectId_V1-type-guid-object-prefab).</summary>
+        internal static string Rebind(string id, string oldGuid, string newGuid)
+        {
+            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(oldGuid)) return id;
+            string mark = "-" + oldGuid + "-";
+            int at = id.IndexOf(mark, StringComparison.Ordinal);
+            return at < 0 ? id : id.Substring(0, at) + "-" + newGuid + "-" + id.Substring(at + mark.Length);
+        }
+
         // ── Unity objects, main thread ──
 
         /// <summary>The object's lasting id; null when it has none (an unsaved scene, an object not in a scene).</summary>
