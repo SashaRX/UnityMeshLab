@@ -687,6 +687,25 @@ namespace SashaRX.UnityMeshLab
             Repaint();
         }
 
+        // The colours the stack was worked out from, by every mesh Apply writes for a target, while the model
+        // read before an Apply is still the one in use: a variant then starts from them, as the preview does,
+        // and not from the applied result. Null when the model was not read or is out of date.
+        Dictionary<Mesh, Color[]> LayerStackInput()
+        {
+            if (layerModel == null || layerTargets.Count != layerModel.meshes.Count ||
+                layerModelKey != LayerTargetsKey(layerTargets)) return null;
+            var input = new Dictionary<Mesh, Color[]>();
+            for (int i = 0; i < layerTargets.Count; i++)
+            {
+                var e = layerTargets[i];
+                var colors = layerModel.meshes[i].colors;
+                int count = layerModel.meshes[i].VertexCount;
+                foreach (var mesh in new[] { LayerSourceMesh(e), e.originalMesh, e.repackedMesh, e.transferredMesh, e.fbxMesh })
+                    if (mesh != null && mesh.vertexCount == count && !input.ContainsKey(mesh)) input[mesh] = colors;
+            }
+            return input;
+        }
+
         static bool SameColors(Color[] a, Color[] b)
         {
             if (a == null || b == null || a.Length != b.Length) return false;

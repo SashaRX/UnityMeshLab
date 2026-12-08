@@ -116,7 +116,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var meshes = new List<Mesh>();
 
             var copies = VariantExportPipeline.PaintedCopies(new[] { low, high },
-                new VariantExportPipeline.Variant { suffix = "Height", stack = stack }, null, meshes);
+                new VariantExportPipeline.Variant { suffix = "Height", stack = stack }, null, null, meshes);
             owned.AddRange(meshes);
 
             Assert.AreEqual(2, copies.Count);
@@ -127,6 +127,30 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1f, copies[1].originalMesh.colors.Max(c => c.r), 1e-3f, "The model's top is the ramp's end.");
             Assert.IsTrue(copies.All(c => (c.writtenChannels & FbxExportIntent.VertexColors) != 0));
             CollectionAssert.AreEqual(Enumerable.Repeat((Color32)Color.blue, 4).ToArray(), low.originalMesh.colors32, "The scene mesh keeps its colours.");
+        }
+
+        [Test]
+        public void PaintedCopies_WithAStack_StartFromTheColoursTheTabGives()
+        {
+            // The scene mesh already holds the stack's result (an Apply); the tab hands over the colours from before.
+            var entry = Entry("Applied", Quad("Applied", new Color(0.5f, 0.5f, 0.5f, 1f)));
+            var stack = new VertexColorStack { startFromExisting = true };
+            stack.layers.Add(new VertexColorLayer
+            {
+                source = VertexColorSourceKind.Solid,
+                color = new Color(0.5f, 0.5f, 0.5f, 1f),
+                blend = VertexColorBlend.Multiply,
+            });
+            var before = Enumerable.Repeat(Color.white, 4).ToArray();
+            var input = new Dictionary<Mesh, Color[]> { [entry.originalMesh] = before };
+            var meshes = new List<Mesh>();
+
+            var copy = VariantExportPipeline.PaintedCopies(new[] { entry },
+                new VariantExportPipeline.Variant { suffix = "Half", stack = stack }, null, input, meshes).Single();
+            owned.AddRange(meshes);
+
+            Assert.AreEqual(0.5f, copy.originalMesh.colors.Max(c => c.r), 1e-2f,
+                "White times one half: the stack is not laid a second time over its own result.");
         }
 
         // A prefab placed inside another (a bus stop in a street prefab), as the user selects it in a scene.

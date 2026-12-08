@@ -887,7 +887,7 @@ namespace SashaRX.UnityMeshLab
             var results = VariantExportPipeline.ExportVariants(
                 fbxExporter, sourceFbxPath, sourcePrefab,
                 entries, toExport,
-                VariantExportPipeline.ConflictPolicy.Overwrite, LayerModelRoot(entries));
+                VariantExportPipeline.ConflictPolicy.Overwrite, LayerModelRoot(entries), LayerStackInput());
 
             int ok = results.Count(r => r.ok);
             int fail = results.Count - ok;
