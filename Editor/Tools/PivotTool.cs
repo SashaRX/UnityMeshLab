@@ -346,8 +346,8 @@ namespace SashaRX.UnityMeshLab
                 }
                 DrawTreeActions();
             }, "The model's nodes. Pick one (here, in the 3D view or the Scene view, or its object in the Hierarchy) to place its pivot. " +
-               "Drag a node onto another to put it under it, double-click a name to rename it, and add empty nodes: the edits wait for " +
-               "Apply Names & Hierarchy.");
+               "Drag a node onto another to put it under it, rename it (F2), add empty nodes (right click for the row's menu): the edits " +
+               "wait for Apply Names & Hierarchy. A double click frames the node's object.");
         }
 
         void DrawNodeRow(int id, int depth)
@@ -383,7 +383,7 @@ namespace SashaRX.UnityMeshLab
             var content = new GUIContent($"{item.name}  ({kind}){change}", id == 0
                 ? "The model's root: its pivot is the model's. Moving it moves every mesh of the file. Drop a node here to put it at the top."
                 : item.source < 0 ? "A new empty node: it is made in the FBX by Apply Names & Hierarchy. Drag nodes onto it to group them."
-                : $"'{target.nodes[item.source].path}': click to place its pivot, double-click to rename, drag onto another node to move it under that one.");
+                : $"'{target.nodes[item.source].path}': click to place its pivot, F2 to rename, drag onto another node to move it under that one, double click to frame it, right click for its menu.");
             if (changed && e.type == EventType.Repaint)
             {
                 UiStatus.Icon(new Rect(label.xMax - UiTheme.RowHeight, label.y, UiTheme.RowHeight, label.height), UiState.Stale);
@@ -394,16 +394,24 @@ namespace SashaRX.UnityMeshLab
             switch (e.type)
             {
                 case EventType.MouseDown when e.button == 0 && row.Contains(e.mousePosition):
-                    if (e.clickCount == 2 && id > 0) StartRenaming(id);
-                    else
-                    {
-                        selectedItem = id;
-                        dragCandidate = id;
-                        dragFrom = e.mousePosition;
-                        if (item.source >= 0 && item.source != edited) { int source = item.source; Later(() => PickNode(source)); }
-                    }
+                    selectedItem = id;
+                    dragCandidate = id;
+                    dragFrom = e.mousePosition;
+                    if (item.source >= 0 && item.source != edited) { int source = item.source; Later(() => PickNode(source)); }
+                    // A double click frames the node's object, as on every list's row.
+                    if (e.clickCount == 2) Later(() => FrameItem(id));
                     e.Use();
                     Repaint();
+                    break;
+                case EventType.ContextClick when row.Contains(e.mousePosition):
+                    selectedItem = id;
+                    if (item.source >= 0 && item.source != edited) { int source = item.source; Later(() => PickNode(source)); }
+                    RowMenu(id).ShowAsContext();
+                    e.Use();
+                    break;
+                case EventType.KeyDown when id == selectedItem && e.keyCode == KeyCode.F2 && id > 0:
+                    StartRenaming(id);
+                    e.Use();
                     break;
                 case EventType.MouseDrag when dragCandidate == id && id > 0 && (e.mousePosition - dragFrom).magnitude > UiTheme.RowGap * 2:
                     DragAndDrop.PrepareStartDrag();
@@ -433,6 +441,52 @@ namespace SashaRX.UnityMeshLab
                     Repaint();
                     break;
             }
+        }
+
+        // The row's menu: what the buttons under the tree do, for this node.
+        GenericMenu RowMenu(int id)
+        {
+            var item = draft.Items[id];
+            var menu = new GenericMenu();
+            if (id > 0) menu.AddItem(new GUIContent("Rename  (F2)"), false, () => StartRenaming(id));
+            else menu.AddDisabledItem(new GUIContent("Rename  (the root takes the file's name)"));
+            menu.AddItem(new GUIContent("Create Empty Under It"), false, () => CreateEmpty(id));
+            if (PivotHierarchyDraft.IsNew(item)) menu.AddItem(new GUIContent("Remove Empty"), false, () => RemoveEmpty(id));
+            if (SplitBlockedBy(item) == null) menu.AddItem(new GUIContent("Split Elements (writes the FBX)"), false, () => { int source = item.source; Later(() => StartSplit(source)); });
+            else menu.AddDisabledItem(new GUIContent("Split Elements"));
+            menu.AddSeparator("");
+            menu.AddItem(new GUIContent("Frame  (double click)"), false, () => FrameItem(id));
+            return menu;
+        }
+
+        // The node's object in the Scene view: a new empty node's parent stands for it.
+        void FrameItem(int id)
+        {
+            for (var item = draft.Items[id]; item != null; item = item.parent >= 0 ? draft.Items[item.parent] : null)
+            {
+                if (item.source < 0) continue;
+                var at = target.nodes[item.source].shownAt;
+                if (at == null) return;
+                Selection.activeTransform = at;
+                SceneView.lastActiveSceneView?.FrameSelected();
+                return;
+            }
+        }
+
+        void CreateEmpty(int parent)
+        {
+            int added = draft.AddEmpty(parent);
+            folded.Remove(parent);
+            selectedItem = added;
+            StartRenaming(added);
+        }
+
+        void RemoveEmpty(int id)
+        {
+            string refusal = draft.Remove(id);
+            if (refusal != null) { resultState = UiState.Error; resultLine = refusal; }
+            else selectedItem = 0;
+            Repaint();
         }
 
         void StartRenaming(int id)
@@ -484,29 +538,32 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (UiActions.Button("Create Empty", $"A new empty node under '{item.name}', at its place. Drag nodes onto it to group them; " +
-                    "it is made in the FBX by Apply Names & Hierarchy.", UiRole.Neutral, item.parent < 0 && item.id != 0 ? "Pick a node" : null))
-                {
-                    int added = draft.AddEmpty(item.id);
-                    folded.Remove(item.id);
-                    selectedItem = added;
-                    StartRenaming(added);
-                }
-                if (UiActions.Button("Rename", "Renames the picked node (or double-click its name). Its mesh, where the mesh is the node's own " +
+                    "it is made in the FBX by Apply Names & Hierarchy. Also in the row's menu (right click)."))
+                    CreateEmpty(item.id);
+                if (UiActions.Button("Rename", "Renames the picked node (F2, or the row's menu). Its mesh, where the mesh is the node's own " +
                     "and named after it, takes the name too.", UiRole.Neutral, item.id == 0 ? "The model's root takes the file's name" : null))
                     StartRenaming(item.id);
                 if (UiActions.Button("Remove Empty", "Takes back a new empty node: its children go back to its parent.", UiRole.Neutral,
                     PivotHierarchyDraft.IsNew(item) ? null : "Pick a new empty node"))
-                {
-                    string refusal = draft.Remove(item.id);
-                    if (refusal != null) { resultState = UiState.Error; resultLine = refusal; }
-                    else selectedItem = 0;
-                }
-                if (UiActions.Button("Split Elements", SplitTooltip, UiRole.Neutral, SplitBlockedBy(item)))
+                    RemoveEmpty(item.id);
+                GUILayout.FlexibleSpace();
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button("Split Elements", SplitTooltip, UiRole.Overwrite, SplitBlockedBy(item)))
                 {
                     int source = item.source;
                     Later(() => StartSplit(source));
                 }
-                if (UiActions.Button("Revert", "Drops every edit of the hierarchy not yet applied.", UiRole.Neutral,
+                GUILayout.FlexibleSpace();
+            }
+            int count = draft.ChangeCount;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button(count > 0 ? $"Apply Names & Hierarchy ({count})" : "Apply Names & Hierarchy",
+                    HierarchyTooltip, UiRole.Overwrite, HierarchyBlockedBy()))
+                    Later(StartHierarchyWrite);
+                if (UiActions.Button("Revert", "Drops every edit of the hierarchy not yet applied.", UiRole.Danger,
                     draft.Changed ? null : "Nothing edited"))
                 {
                     draft = null;
@@ -516,10 +573,6 @@ namespace SashaRX.UnityMeshLab
                 }
                 GUILayout.FlexibleSpace();
             }
-            int count = draft.ChangeCount;
-            if (UiActions.Button(count > 0 ? $"Apply Names & Hierarchy to FBX ({count})" : "Apply Names & Hierarchy to FBX",
-                HierarchyTooltip, UiRole.Neutral, HierarchyBlockedBy()))
-                Later(StartHierarchyWrite);
         }
 
         const string SplitTooltip =
