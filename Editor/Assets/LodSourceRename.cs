@@ -106,6 +106,9 @@ namespace SashaRX.UnityMeshLab
                         if (edit == null || EditorUtility.IsPersistent(edit)) continue;
                         if (SceneEditRegistry.TryGetImported(filter, edit, out var imported) && imported != null) return filter.name;
                     }
+                foreach (var root in scene.GetRootGameObjects())
+                    foreach (var collider in root.GetComponentsInChildren<MeshCollider>(true))
+                        if (FbxSceneSaveGuard.HoldsUnsavedEdit(collider)) return collider.name;
             }
             return null;
         }
