@@ -225,14 +225,20 @@ namespace SashaRX.UnityMeshLab.Tests
                 var legacyAlbedo = Get<object>(legacy, "albedo");
                 var rgb = legacyAlbedo.GetType().GetField("rgb").GetValue(legacyAlbedo);
                 rgb.GetType().GetField("path").SetValue(rgb, sourcePath);
+                // Runs right after the migration, in the same flush of delayed calls: what it left.
+                string afterMigration = "not run";
+                EditorApplication.CallbackFunction probe = () => afterMigration = PackerState(hub);
+                EditorApplication.delayCall += probe;
                 double deadline = EditorApplication.timeSinceStartup + 5;
                 while (legacy && EditorApplication.timeSinceStartup < deadline) yield return null;
+                EditorApplication.delayCall -= probe;
                 Assert.That(legacy == null, Is.True, "Restoring a legacy layout must close the old window");
                 var tool = hub.FindTool<TextureChannelPackerTool>();
                 Assert.That(tool, Is.Not.Null);
                 var panel = Get<TextureChannelPackerPanel>(tool, "panel");
                 Assert.That(panel, Is.Not.Null, "Migration must activate the hub tab");
-                Assert.That(Get<string>(panel, "textureName"), Is.EqualTo("LegacyChair"));
+                Assert.That(Get<string>(panel, "textureName"), Is.EqualTo("LegacyChair"),
+                    "After the migration: " + afterMigration + ". Now: " + PackerState(hub));
                 Assert.That(Get<int>(panel, "widthIndex"), Is.EqualTo(2));
                 Assert.That(Get<int>(panel, "heightIndex"), Is.EqualTo(1));
                 Assert.That(Get<bool>(panel, "prefix"), Is.False);
@@ -315,6 +321,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+        // The hubs, their shown tabs, the packer panels and the stored packer settings, for a failure's message.
+        static string PackerState(UvToolHub tested)
+        {
+            var parts = new List<string>();
+            foreach (var hub in Resources.FindObjectsOfTypeAll<UvToolHub>())
+            {
+                var active = typeof(UvToolHub).GetProperty("ActiveTool", Private)?.GetValue(hub) as IUvTool;
+                parts.Add($"hub {hub.GetInstanceID()}{(hub == tested ? " (tested)" : "")} shows {active?.ToolId ?? "nothing"}");
+            }
+            foreach (var panel in Resources.FindObjectsOfTypeAll<TextureChannelPackerPanel>())
+                parts.Add($"panel {panel.GetInstanceID()} named {Get<string>(panel, "textureName")}");
+            parts.Add($"{Resources.FindObjectsOfTypeAll<TextureChannelPackerWindow>().Length} legacy window(s)");
+            string stored = EditorPrefs.GetString(MeshLabWindowPreferences.Key("TexturePacker"), "");
+            int at = stored.IndexOf("\"textureName\"", StringComparison.Ordinal);
+            parts.Add("stored " + (at < 0 ? "no name" : stored.Substring(at, Math.Min(40, stored.Length - at))));
+            return string.Join("; ", parts);
+        }
+
         static T Get<T>(object target, string name) => (T)target.GetType().GetField(name, Private).GetValue(target);
         static void Set(object target, string name, object value) => target.GetType().GetField(name, Private).SetValue(target, value);
         static void Call(object target, string name, params object[] args) => target.GetType().GetMethod(name, Private).Invoke(target, args);
