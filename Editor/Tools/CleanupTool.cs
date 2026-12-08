@@ -1259,7 +1259,7 @@ namespace SashaRX.UnityMeshLab
             bool changed = false;
             changed |= Rename(at.Of(SceneIssue.Kind.InvalidChars), MeshHygieneUtility.SanitizeName, "Sanitize Name", "Sanitized");
             changed |= Rename(at.Of(SceneIssue.Kind.InvalidRootName), UvToolContext.ExtractGroupKey, "Strip Root Suffix", "Cleaned root name");
-            changed |= RemoveOrphans(at.Of(SceneIssue.Kind.OrphanedLod), lodGroup);
+            changed |= RemoveOrphans(at.Pairs(SceneIssue.Kind.OrphanedLod), lodGroup);
             var movedRoots = MoveRootMeshes(at.Of(SceneIssue.Kind.RootHasMesh), lodGroup);
             changed |= movedRoots.Count > 0;
             changed |= AddLod0Suffixes(at.Of(SceneIssue.Kind.MissingLod0Suffix).Where(go => !movedRoots.Contains(go)));
@@ -1293,6 +1293,10 @@ namespace SashaRX.UnityMeshLab
             internal List<GameObject> Of(SceneIssue.Kind kind) => issues.Where(i => i.kind == kind && i.gameObject != null)
                 .Select(Mapped).Where(go => go != null).ToList();
 
+            /// <summary>Each object the scan named with the one it maps to at the level written to.</summary>
+            internal List<KeyValuePair<GameObject, GameObject>> Pairs(SceneIssue.Kind kind) => issues.Where(i => i.kind == kind && i.gameObject != null)
+                .Select(i => new KeyValuePair<GameObject, GameObject>(i.gameObject, Mapped(i))).Where(p => p.Value != null).ToList();
+
             GameObject Mapped(SceneIssue issue)
             {
                 var go = map(issue.gameObject);
@@ -1318,28 +1322,33 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Removes the orphans. The scan read the instance's LODGroup; the level written to may use the object (an
-        /// instance whose LODGroup override left a renderer out): what that level's LODGroup holds is kept.
-        /// </summary>
-        /// <summary>
         /// Why an object the scan found orphaned on the instance is not one at the level written to, or null when it is:
         /// the scan's own exclusions (a collision node by name, a renderer of the LODGroup) are judged again on the
         /// object there, whose name the instance may have overridden.
         /// </summary>
-        internal static string OrphanKeptBecause(LODGroup lodGroup, GameObject go)
+        internal static string OrphanKeptBecause(LODGroup lodGroup, GameObject scanned, GameObject go)
         {
             if (go == null) return null;
             if (MeshNaming.IsCollision(go.name)) return "is a collision node";
+            if (go.GetComponent<Renderer>() == null) return "has no renderer";
             if (UsedBy(lodGroup, go)) return "is used by the LODGroup";
+            // Without a LOD suffix the scan calls a child orphaned only when the prefab it comes from has no child of
+            // its name. At another level than the one scanned the object is that prefab's own child: it is kept.
+            if (go != scanned && !MeshNaming.HasLodSuffix(go.name)) return "is the prefab's own child with no LOD suffix";
             return null;
         }
 
-        static bool RemoveOrphans(IEnumerable<GameObject> targets, LODGroup lodGroup)
+        /// <summary>
+        /// Removes the orphans. The scan read the instance's LODGroup; the level written to may use the object (an
+        /// instance whose LODGroup override left a renderer out): what that level's LODGroup holds is kept.
+        /// </summary>
+        static bool RemoveOrphans(IEnumerable<KeyValuePair<GameObject, GameObject>> targets, LODGroup lodGroup)
         {
             bool changed = false;
-            foreach (var go in targets)
+            foreach (var pair in targets)
             {
-                string keptBecause = OrphanKeptBecause(lodGroup, go);
+                var go = pair.Value;
+                string keptBecause = OrphanKeptBecause(lodGroup, pair.Key, go);
                 if (keptBecause != null)
                 {
                     UvtLog.Warn($"[Cleanup] '{go.name}' {keptBecause} at the level Fix Scene writes to: kept (only the instance's override made it look orphaned).");

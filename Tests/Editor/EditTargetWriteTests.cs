@@ -249,15 +249,42 @@ namespace SashaRX.UnityMeshLab.Tests
             var col = instance.transform.Find("Body_COL").gameObject;
             col.name = "Body_LOD2";
             PrefabUtility.RecordPrefabInstancePropertyModifications(col);
-            Assert.IsNull(CleanupTool.OrphanKeptBecause(null, col), "On the instance its overridden name reads as a LOD.");
 
-            string kept = "not run";
+            string kept = null;
             EditTargetWrite.Run(chain.NearestPrefab, instance, "Test", (root, map) =>
             {
-                kept = CleanupTool.OrphanKeptBecause(null, map(col));
+                kept = CleanupTool.OrphanKeptBecause(null, col, map(col));
                 return false;
             });
-            Assert.IsNotNull(kept, "At the prefab it is still Body_COL: Fix Scene must not delete it.");
+            StringAssert.Contains("collision", kept ?? "", "At the prefab it is still Body_COL: Fix Scene must not delete it.");
+        }
+
+        [Test]
+        public void RendererRenamedToALodOnTheInstanceIsNoOrphanAtItsPrefab()
+        {
+            var go = new GameObject("Window");
+            var glass = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            glass.name = "Glass";
+            glass.transform.SetParent(go.transform, false);
+            var prefab = PrefabUtility.SaveAsPrefabAsset(go, Folder + "/Window.prefab");
+            Object.DestroyImmediate(go);
+            var shown = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            try
+            {
+                var shownGlass = shown.transform.Find("Glass").gameObject;
+                shownGlass.name = "Glass_LOD2";
+                PrefabUtility.RecordPrefabInstancePropertyModifications(shownGlass);
+                Assert.IsNull(CleanupTool.OrphanKeptBecause(null, shownGlass, shownGlass), "On the instance its overridden name reads as a LOD.");
+
+                string kept = null;
+                EditTargetWrite.Run(EditTargetChain.Resolve(shown).NearestPrefab, shown, "Test", (root, map) =>
+                {
+                    kept = CleanupTool.OrphanKeptBecause(null, shownGlass, map(shownGlass));
+                    return false;
+                });
+                Assert.IsNotNull(kept, "At the prefab it is Glass, the prefab's own renderer: Fix Scene must not delete it.");
+            }
+            finally { Object.DestroyImmediate(shown); }
         }
 
         [Test]
