@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Changed
+- Pivot: a MeshCollider whose collision mesh (`_COL`) is the model's but stands on another node (a door leaf's collider on the leaf) no longer stops the pivot move. The collision mesh's points take the shift that keeps them with that collider rather than with its own node. One shift serves every such collider, and colliders placed differently, or the same mesh also needed where its own node stands, still refuse. The result notes the collision node that no longer lines up. A refusal is listed once with every place it was found (the open scenes, each prefab), and an instance that cannot be kept in place is not also reported by the later checks.
 - Vertex Colors ▸ Bake & Export All saves each colour's prefab as a **Prefab Variant** of the selected prefab (its components, settings and later changes inherited; the meshes of the new FBX its only overrides) instead of an unpacked copy, and then offers **Use <variant> on N Instances**: the selected instances of that prefab become instances of the variant, their place, name and overrides kept, in one Undo step. The variant FBX is imported once when it replaces a file already imported (its settings are set first) and twice when new, instead of three times, and no `AssetDatabase.Refresh` follows the export (it imported unrelated changed assets).
 
 ### Added
