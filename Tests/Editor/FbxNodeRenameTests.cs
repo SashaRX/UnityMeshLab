@@ -514,6 +514,57 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void BakeModelScaleGrowsTheFileAndThePrefabHoldsItAtItsOwnScale()
+        {
+            var own = Model.transform.localScale;
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            instance.transform.localScale = own * 2;
+            var box = instance.AddComponent<BoxCollider>();
+            box.center = new Vector3(.5f, .5f, 0);
+            box.size = Vector3.one;
+            var marker = new GameObject("Marker").transform;
+            marker.SetParent(instance.transform, false);
+            marker.localPosition = new Vector3(1, 0, 0);
+            string holder = folder + "/Holder.prefab";
+            PrefabUtility.SaveAsPrefabAsset(instance, holder);
+            UnityEngine.Object.DestroyImmediate(instance);
+
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var shown = ((GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(holder), scene)).transform;
+            shown.position = new Vector3(5, 0, 0);
+            EditorSceneManager.SaveScene(scene, folder + "/Level.unity");
+
+            List<Vector3> World(Transform root, string name)
+            {
+                var t = Deep(root, name);
+                return t.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => t.TransformPoint(v)).ToList();
+            }
+            var crateBefore = World(shown, "Crate");
+            var pinBefore = World(shown, "Pin");
+            var markerBefore = Deep(shown, "Marker").position;
+            var boxBefore = (shown.TransformPoint(box.center), Vector3.Scale(shown.lossyScale, box.size));
+            float pinX = Deep(Model.transform, "Holder").localPosition.x;
+
+            var outcome = FbxNodeRename.BakeModelScale(model, shown);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+
+            shown = SceneManager.GetActiveScene().GetRootGameObjects()[0].transform;
+            Assert.That(Vector3.Distance(shown.localScale, own), Is.LessThan(1e-5f), "the prefab holds the model at its own scale");
+            Assert.That(Deep(Model.transform, "Holder").localPosition.x, Is.EqualTo(pinX * 2).Within(1e-4f), "the nodes' places grew in the file");
+            foreach (var (before, after) in new[] { (crateBefore, World(shown, "Crate")), (pinBefore, World(shown, "Pin")) })
+            {
+                Assert.AreEqual(before.Count, after.Count);
+                for (int i = 0; i < before.Count; i++)
+                    Assert.That(Vector3.Distance(before[i], after[i]), Is.LessThan(1e-4f), "every point stays where it was");
+            }
+            Assert.That(Vector3.Distance(Deep(shown, "Marker").position, markerBefore), Is.LessThan(1e-4f), "the added object stays where it was");
+            var boxAfter = shown.GetComponent<BoxCollider>();
+            Assert.That(Vector3.Distance(shown.TransformPoint(boxAfter.center), boxBefore.Item1), Is.LessThan(1e-4f), "the added collider stays where it was");
+            Assert.That(Vector3.Distance(Vector3.Scale(shown.lossyScale, boxAfter.size), boxBefore.Item2), Is.LessThan(1e-4f), "at its size");
+            StringAssert.Contains("nothing to bake", FbxNodeRename.BakeModelScale(model, shown).refusal);
+        }
+
+        [Test]
         public void AnOverrideOfTheMovedNodesPlaceRefusesTheMove()
         {
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);

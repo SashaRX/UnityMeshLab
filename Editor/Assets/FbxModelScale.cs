@@ -1,0 +1,281 @@
+// FbxModelScale.cs — bakes the scale a prefab (or a scene) gives a model into the model's FBX
+// (reStruct's Bake Scale on the root): the meshes' points and the nodes' translations grow by that
+// scale, and the prefab that held the model scaled holds it at the model's own scale, what it added
+// to the model (child objects, colliders, a LODGroup) resized to stand as before. Nothing changes on
+// screen. Refused where anything else uses the model in a way the new size would change.
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Fbx;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal static partial class FbxNodeRename
+    {
+        /// <summary>
+        /// Bakes the scale the scene instance <paramref name="instance"/> of the model at <paramref name="modelPath"/>
+        /// shows into the FBX: every mesh's points and every node's translation below the root grow by it, and the
+        /// prefab or scene holding the model at that scale holds it at the model's own scale again, what it added to
+        /// the model resized with it. Refused for a scale that differs along its axes, one set at more than one
+        /// level, a model used anywhere else (another prefab or scene, or a mesh of it shown elsewhere), a scene or
+        /// prefab that places a node of the model or adds to it outside the holder, skinned meshes, sidecar data,
+        /// and a holder whose additions could not be resized (a MeshCollider with a mesh of its own).
+        /// </summary>
+        internal static Outcome BakeModelScale(string modelPath, Transform instance)
+        {
+            var outcome = new Outcome();
+            var plan = new Plan { modelPath = modelPath };
+            outcome.refusal = ModelRefusal(modelPath, null) ?? OpenWorkRefusal(modelPath);
+            Holder holder = null;
+            if (outcome.Done)
+            {
+                plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+                outcome.refusal = ModelScaleRefusal(plan, instance, out holder);
+            }
+            if (!outcome.Done) return outcome;
+            var root = plan.model.transform;
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (t == root) continue;
+                string p = CollisionHierarchyAnalyzer.RelativePath(root, t);
+                plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = p, newPath = p });
+                plan.paths[p] = p;
+            }
+            plan.modelScale = holder.factor;
+            Run(plan, outcome);
+            if (!outcome.Done) return outcome;
+            int before = outcome.warnings.Count;
+            try { Rescale(holder, outcome.warnings); }
+            catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException)
+            {
+                outcome.warnings.Add($"the FBX is scaled, but '{holder.file}' could not be set back to the model's own scale ({ex.Message}): set its scale to {holder.scale.x:0.####} by hand");
+            }
+            foreach (string warning in outcome.warnings.Skip(before)) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
+            UvtLog.Info($"[FBX Rename] '{modelPath}': its scale {holder.factor:0.####} baked in; '{holder.file}' holds it at its own scale");
+            return outcome;
+        }
+
+        // Where the model is held at the scale that is baked: the file (a prefab asset or the instance's scene), the
+        // model's instance root in it (by its path below the prefab's root; the scene object itself in a scene), and the factor.
+        sealed class Holder
+        {
+            internal string file;
+            internal bool scene;
+            internal GlobalObjectId sceneObject;
+            internal string path;
+            internal float factor;
+            internal Vector3 scale;
+        }
+
+        static string ModelScaleRefusal(Plan plan, Transform instance, out Holder holder)
+        {
+            holder = null;
+            if (instance == null) return "pick an instance of the model in a scene";
+            if (plan.model.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length > 0) return "the model has skinned meshes, whose bones and bind poses would need the scale too";
+            // The instance and each prefab level it comes through, down to the model's root.
+            var chain = new List<Transform> { instance };
+            for (var at = PrefabUtility.GetCorrespondingObjectFromSource(instance); at != null; at = PrefabUtility.GetCorrespondingObjectFromSource(at))
+                chain.Add(at);
+            if (chain[chain.Count - 1] != plan.model.transform) return "the picked object is not an instance of the model's root";
+            var held = chain[chain.Count - 2];
+            var scale = held.localScale;
+            var different = chain.Take(chain.Count - 1).FirstOrDefault(t => Vector3.Distance(t.localScale, scale) > 1e-5f * Math.Max(1, scale.magnitude));
+            if (different != null)
+                return $"the scale is set at more than one level ('{FileOf(held)}' and '{FileOf(different)}'); keep it in one of them first";
+            var own = plan.model.transform.localScale;
+            if (Math.Abs(own.x) < 1e-9f || Math.Abs(own.y) < 1e-9f || Math.Abs(own.z) < 1e-9f) return "the model's root is scaled to zero in the FBX";
+            float factor = scale.x / own.x;
+            if (factor <= 0 || Math.Abs(scale.y / own.y - factor) > 1e-5f * factor || Math.Abs(scale.z / own.z - factor) > 1e-5f * factor)
+                return $"the model is scaled ({scale.x:0.####}, {scale.y:0.####}, {scale.z:0.####}) differently along its axes or mirrored; only one scale for all three can be baked";
+            if (Math.Abs(factor - 1) < 1e-6f) return "the model is shown at its own scale: nothing to bake";
+            holder = new Holder { file = FileOf(held), scene = chain.Count == 2, factor = factor, scale = own };
+            if (holder.scene) holder.sceneObject = GlobalObjectId.GetGlobalObjectIdSlow(held);
+            else holder.path = PathBelowRoot(held);
+            string file = holder.file;
+
+            var data = SidecarStore.Load(plan.modelPath);
+            if (data != null && (data.entries.Count > 0 || data.collisionEntries.Count > 0))
+                return "the sidecar keeps UV2 or collision for the model's meshes, made for their points as they stand now";
+            AssetDatabase.SaveAssets();
+            var users = FileIdRebind.DirectUsers(plan.modelPath).Where(f => f != file).ToList();
+            if (users.Count > 0)
+                return $"{users.Count} other scene/prefab file(s) use the model or its meshes ({string.Join(", ", users.Take(3))}): it would grow there. Bake where it is used once";
+            string guid = AssetDatabase.AssetPathToGUID(plan.modelPath);
+            var rootIds = Ids(new UnityEngine.Object[] { plan.model.transform });
+            var rescaled = FileIdRebind.ScaleOverrides(guid, rootIds).Where(f => f != file).ToList();
+            if (rescaled.Count > 0)
+                return $"{rescaled.Count} scene/prefab file(s) set the model's scale again ({string.Join(", ", rescaled.Take(3))}); keep it in '{holder.file}' alone first";
+            var nodes = plan.model.GetComponentsInChildren<Transform>(true).Where(t => t != plan.model.transform).ToList();
+            var placed = FileIdRebind.PlacementOverrides(guid, Ids(nodes.Cast<UnityEngine.Object>()));
+            if (placed.Count > 0)
+                return $"{placed.Count} scene/prefab file(s) place a node of the model themselves ({string.Join(", ", placed.Take(3))}): those values would not grow with it. Revert them first";
+            var everything = plan.model.GetComponentsInChildren<Transform>(true).SelectMany(t => Objects(t).Select(o => o.obj)).Where(o => !(o is Mesh));
+            var added = FileIdRebind.AddedTo(guid, Ids(everything)).Where(f => f != file).ToList();
+            if (added.Count > 0)
+                return $"{added.Count} scene/prefab file(s) add to the model outside '{holder.file}' ({string.Join(", ", added.Take(3))}): what they add would not be resized. Remove those first";
+            return HolderRefusal(holder);
+        }
+
+        static List<long> Ids(IEnumerable<UnityEngine.Object> objects)
+        {
+            var ids = new List<long>();
+            foreach (var obj in objects)
+                if (obj != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) ids.Add(id);
+            return ids;
+        }
+
+        static string FileOf(Transform t)
+        {
+            string path = AssetDatabase.GetAssetPath(t);
+            return string.IsNullOrEmpty(path) ? t.gameObject.scene.path : path;
+        }
+
+        // The object's path below its prefab's root ("" for the root itself).
+        static string PathBelowRoot(Transform t)
+        {
+            var names = new List<string>();
+            for (var at = t; at.parent != null; at = at.parent) names.Insert(0, at.name);
+            return string.Join("/", names);
+        }
+
+        // What the holder added to the model must be resizable: a MeshCollider showing a mesh of its own would not grow.
+        static string HolderRefusal(Holder holder)
+        {
+            string why = null;
+            WithHolder(holder, root =>
+            {
+                foreach (var collider in root.GetComponentsInChildren<MeshCollider>(true))
+                    if (PrefabUtility.IsAddedComponentOverride(collider) && collider.sharedMesh != null
+                        && AssetDatabase.GetAssetPath(collider.sharedMesh) != AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromOriginalSource(root)))
+                    {
+                        why = $"'{collider.name}' has a MeshCollider with the mesh '{collider.sharedMesh.name}', which is not the model's and would not grow";
+                        return false;
+                    }
+                return false;
+            });
+            return why;
+        }
+
+        // Runs edit on the holder's instance root of the model; saves the holder when edit says it changed it.
+        static void WithHolder(Holder holder, Func<Transform, bool> edit)
+        {
+            if (holder.scene)
+            {
+                // Found again by its ID: the reimport and the rebind may have reloaded the scene since the check.
+                var held = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(holder.sceneObject) as Transform
+                    ?? throw new InvalidOperationException($"the scaled instance was not found again in '{holder.file}'");
+                if (edit(held))
+                {
+                    EditorSceneManager.MarkSceneDirty(held.gameObject.scene);
+                    EditorSceneManager.SaveScene(held.gameObject.scene);
+                }
+                return;
+            }
+            var contents = PrefabUtility.LoadPrefabContents(holder.file);
+            try
+            {
+                var root = string.IsNullOrEmpty(holder.path) ? contents.transform : contents.transform.Find(holder.path);
+                if (root == null) throw new InvalidOperationException($"'{holder.path}' was not found in '{holder.file}'");
+                if (edit(root)) PrefabUtility.SaveAsPrefabAsset(contents, holder.file);
+            }
+            finally { PrefabUtility.UnloadPrefabContents(contents); }
+        }
+
+        // The holder holds the model at its own scale; what it added grows by the factor, standing where it stood.
+        static void Rescale(Holder holder, List<string> warnings)
+        {
+            float k = holder.factor;
+            WithHolder(holder, root =>
+            {
+                if (holder.scene) Undo.RecordObject(root, "Bake Scale");
+                root.localScale = holder.scale;
+                RescaleBelow(root, k, warnings, holder.scene);
+                return true;
+            });
+        }
+
+        static void RescaleBelow(Transform node, float k, List<string> warnings, bool undo)
+        {
+            foreach (var component in node.GetComponents<Component>())
+                if (component != null && !(component is Transform) && PrefabUtility.IsAddedComponentOverride(component))
+                    RescaleComponent(component, k, warnings, undo);
+            foreach (Transform child in node)
+            {
+                if (PrefabUtility.IsAddedGameObjectOverride(child.gameObject))
+                {
+                    // An added object stands in its parent's space, which shrinks by the factor: it grows back, its children with it.
+                    if (undo) Undo.RecordObject(child, "Bake Scale");
+                    child.localPosition *= k;
+                    child.localScale *= k;
+                    continue;
+                }
+                RescaleBelow(child, k, warnings, undo);
+            }
+        }
+
+        static void RescaleComponent(Component component, float k, List<string> warnings, bool undo)
+        {
+            if (undo) Undo.RecordObject(component, "Bake Scale");
+            switch (component)
+            {
+                case BoxCollider box: box.center *= k; box.size *= k; break;
+                case SphereCollider sphere: sphere.center *= k; sphere.radius *= k; break;
+                case CapsuleCollider capsule: capsule.center *= k; capsule.radius *= k; capsule.height *= k; break;
+                case LODGroup group: group.localReferencePoint *= k; group.size *= k; break;
+                case MeshCollider _: break; // the model's own mesh, which grows with the file
+                default:
+                    warnings.Add($"'{component.name}': its {component.GetType().Name} keeps its values; check any size or distance in it");
+                    break;
+            }
+        }
+
+        // Every node's translation below the root and every mesh's points grow by the plan's factor: the model as it
+        // was, scaled about its root. One factor for all three axes commutes with every turn and scale in between.
+        static void ScaleModel(FbxNode root, Plan plan)
+        {
+            double k = plan.modelScale;
+            const FbxNode.EPivotSet pivot = FbxNode.EPivotSet.eSourcePivot;
+            var meshes = new HashSet<FbxMesh>();
+            // The import's root is the model's root object: its own translation is where the model stands, kept;
+            // its mesh and everything below grow.
+            var pending = new Stack<FbxNode>();
+            pending.Push(root);
+            while (pending.Count > 0)
+            {
+                var node = pending.Pop();
+                string name = node.GetName();
+                if (!Zero(node.GetRotationOffset(pivot)) || !Zero(node.GetRotationPivot(pivot)) || !Zero(node.GetScalingOffset(pivot)) || !Zero(node.GetScalingPivot(pivot)))
+                    throw new FbxStructureRefusalException($"'{name}' has pivots or offsets, which the scale would move");
+                if (FbxStructureEdit.HasTransformCurves(node))
+                    throw new FbxStructureRefusalException($"'{name}' has transform curves, whose positions would not grow");
+                if (node != root)
+                {
+                    var t = node.LclTranslation.Get();
+                    node.LclTranslation.Set(new FbxDouble3(t.X * k, t.Y * k, t.Z * k));
+                }
+                var g = node.GetGeometricTranslation(pivot);
+                node.SetGeometricTranslation(pivot, new FbxVector4(g.X * k, g.Y * k, g.Z * k, g.W));
+                var mesh = node.GetMesh();
+                if (mesh != null && meshes.Add(mesh))
+                {
+                    if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed");
+                    for (int i = 0; i < mesh.GetControlPointsCount(); i++)
+                    {
+                        var p = mesh.GetControlPointAt(i);
+                        mesh.SetControlPointAt(new FbxVector4(p.X * k, p.Y * k, p.Z * k, p.W), i);
+                    }
+                }
+                for (int i = 0; i < node.GetChildCount(); i++) pending.Push(node.GetChild(i));
+            }
+            plan.removedWords = $"the model scaled by {k:0.####} in the file";
+        }
+
+        static bool Zero(FbxVector4 v) => Math.Abs(v.X) < 1e-12 && Math.Abs(v.Y) < 1e-12 && Math.Abs(v.Z) < 1e-12;
+    }
+}
+#endif
