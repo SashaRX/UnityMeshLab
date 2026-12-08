@@ -70,6 +70,8 @@ namespace SashaRX.UnityMeshLab
         bool stale = true;
         Vector3[] boundsPoints = Array.Empty<Vector3>();
         readonly List<Vector3> boundsEdges = new List<Vector3>();
+        // The picked node's box of least volume (Find Least Box), in its space; while set, the box points and edges are its.
+        MeshGeometry.OrientedBounds? leastBox;
 
         /// <summary>The node whose pivot is placed: an index of <see cref="PivotTarget.nodes"/>, 0 the root.</summary>
         int edited;
@@ -229,9 +231,63 @@ namespace SashaRX.UnityMeshLab
             edited = Mathf.Clamp(index, 0, target.nodes.Count - 1);
             SelectSource(edited);
             PivotMove.Shape(target, edited);
-            boundsPoints = PivotMove.BoundsPoints(Bounds);
-            BoxEdges(Bounds, boundsEdges);
+            leastBox = null;
+            UseBox();
             hoverVertex = hoverBounds = previewHover = previewNode = -1;
+        }
+
+        // The box points and edges a pivot snaps to: the least box when found, else the node's bounds.
+        void UseBox()
+        {
+            if (leastBox is MeshGeometry.OrientedBounds box)
+            {
+                boundsPoints = PivotMove.BoxPoints(box);
+                PivotMove.BoxEdges(box, boundsEdges);
+            }
+            else
+            {
+                boundsPoints = PivotMove.BoundsPoints(Bounds);
+                BoxEdges(Bounds, boundsEdges);
+            }
+            hoverBounds = previewHover = -1;
+        }
+
+        void StartLeastBox()
+        {
+            int node = edited;
+            var source = target;
+            (Vector3[] positions, int[] indices) faces = default;
+            MeshGeometry.OrientedBounds found = default;
+            Run(new UiJob("reStruct")
+                .AtOnce($"Reading the faces of '{Node.name}'", () => faces = PivotMove.Faces(source, node))
+                .OnWorker("Finding the least box", worker => found = MinimalBox.Of(faces.positions, faces.indices, worker.Token), stallSeconds: 0)
+                .Then((outcome, error) =>
+                {
+                    // The selection may have moved to another model (or another node) meanwhile: the box is that target's.
+                    if (target == null || !ReferenceEquals(target, source) || edited != node) return;
+                    if (error != null)
+                    {
+                        resultState = UiState.Error;
+                        resultLine = $"No least box for '{Node.name}': {error.Message}";
+                        UvtLog.Error("[Pivot] " + error);
+                    }
+                    else if (outcome == UiJobOutcome.Done && found.axes != null)
+                    {
+                        leastBox = found;
+                        UseBox();
+                    }
+                    Repaint();
+                    SceneView.RepaintAll();
+                }));
+        }
+
+        // The least box in words: how far it is turned from the node's axes, its size against the node's box.
+        string LeastBoxWords(MeshGeometry.OrientedBounds box)
+        {
+            float angle = Quaternion.Angle(Quaternion.identity, MinimalBox.Rotation(box));
+            var size = box.Size;
+            return (MinimalBox.IsTurned(box) ? $"Turned {angle:0.##}° from the axes of '{Node.name}'" : $"Along the axes of '{Node.name}'")
+                + $": {size.x:0.###} × {size.y:0.###} × {size.z:0.###} (node box {Bounds.size.x:0.###} × {Bounds.size.y:0.###} × {Bounds.size.z:0.###})";
         }
 
         PivotNode Node => target.nodes[edited];
@@ -679,6 +735,72 @@ namespace SashaRX.UnityMeshLab
 #endif
         }
 
+        const string AlignTooltip =
+            "Turns the picked node onto the least box of its own mesh, in the FBX: the node's rotation takes the box's turn and the mesh's " +
+            "points, normals and tangents turn back, so the mesh stands square with its node. Nothing moves in the scene: its children " +
+            "keep their places. Refused for a skinned, shared or animated mesh, a node scaled differently along its axes, and where a scene " +
+            "or prefab sets, adds to or places what the turn would move.";
+
+        const string TurnTooltip =
+            "Turns the picked part itself so that it stands square with the model's axes, in the FBX: its mesh is made square with the " +
+            "least box of its own mesh, and its node takes the model's axes, so the part turns in the scene (by the least turn), its " +
+            "children with it. Refused for a LOD level (it would part from its other levels), a mirrored node, and where a scene or " +
+            "prefab places the node itself.";
+
+        string AlignBlockedBy(bool toWorld)
+        {
+            if (edited <= 0) return "Pick a part of the model: its root stands for the file";
+            if (!Node.hasMesh) return $"'{Node.name}' shows no mesh of its own";
+            if (!toWorld && leastBox is MeshGeometry.OrientedBounds box && !MinimalBox.IsTurned(box))
+                return $"The least box is along the axes of '{Node.name}' already: nothing to turn";
+            if (draft != null && draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (JobBlockedBy != null) return JobBlockedBy;
+            if (target.blockedBy != null) return target.blockedBy;
+            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
+            return null;
+#else
+            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
+#endif
+        }
+
+        void StartAlign(bool toWorld)
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (target == null || edited <= 0 || edited >= target.nodes.Count || AlignBlockedBy(toWorld) != null) return;
+            string modelPath = target.fbxPath, name = Node.name;
+            string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, Node.model);
+            string verb = toWorld ? "turned to the model's axes" : "aligned to its least box";
+            FbxNodeRename.Outcome outcome = null;
+            Run(new UiJob("reStruct")
+                .AtOnce($"Turning '{name}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
+                    () => outcome = FbxNodeRename.AlignToBox(modelPath, path, toWorld))
+                .Then((_, error) =>
+                {
+                    if (error != null)
+                    {
+                        resultState = UiState.Error;
+                        resultLine = $"'{name}' was not {verb}: {error.Message}";
+                        UvtLog.Error("[Pivot] " + error);
+                    }
+                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
+                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"'{name}' was not {verb}: {outcome.refusal}"; }
+                    else
+                    {
+                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                        resultLine = $"'{name}' {verb}; {outcome.rebound.Count} scene/prefab file(s) rebound"
+                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
+                        Context?.RefreshShown();
+                    }
+                    leastBox = null;
+                    draft = null;
+                    stale = true;
+                    Repaint();
+                    SceneView.RepaintAll();
+                }));
+#endif
+        }
+
         const string MergeTooltip =
             "Puts the meshes of the rows picked with Ctrl / Cmd + click into the mesh of the picked node, in the FBX: their polygons with " +
             "their UVs, normals and colours, where the file shows them, each on its own material (the picked node takes the materials it " +
@@ -846,6 +968,32 @@ namespace SashaRX.UnityMeshLab
                     GUILayout.FlexibleSpace();
                 }
                 UiStatus.Note(SnapHints[(int)snap]);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (leastBox == null)
+                    {
+                        if (UiActions.Button("Find Least Box", "Finds the box of least volume around the picked node's meshes, along their " +
+                            "faces: a turned or leaning part comes out square with its own sides. Its corners, edge middles and centre " +
+                            "then stand for the box points a pivot snaps to.", UiRole.Neutral, JobBlockedBy))
+                            Later(StartLeastBox);
+                    }
+                    else
+                    {
+                        if (UiActions.Button("Node Box", "Back to the box along the node's own axes.", UiRole.Neutral))
+                        {
+                            leastBox = null;
+                            UseBox();
+                            Repaint();
+                            SceneView.RepaintAll();
+                        }
+                        if (UiActions.Button("Align to Box", AlignTooltip, UiRole.Overwrite, AlignBlockedBy(false)))
+                            Later(() => StartAlign(false));
+                        if (UiActions.Button("Turn to Model Axes", TurnTooltip, UiRole.Overwrite, AlignBlockedBy(true)))
+                            Later(() => StartAlign(true));
+                    }
+                    GUILayout.FlexibleSpace();
+                }
+                if (leastBox is MeshGeometry.OrientedBounds shownBox) UiStatus.Note(LeastBoxWords(shownBox));
 
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -1173,7 +1321,7 @@ namespace SashaRX.UnityMeshLab
 
             DrawNodePivots(rootToWorld, e);
             using (new Handles.DrawingScope(PivotPalette.Bounds, toWorld))
-                Handles.DrawWireCube(Bounds.center, Bounds.size);
+                for (int i = 0; i + 1 < boundsEdges.Count; i += 2) Handles.DrawLine(boundsEdges[i], boundsEdges[i + 1]);
 
             var current = toWorld.MultiplyPoint3x4(Vector3.zero);
             var world = toWorld.MultiplyPoint3x4(pivot);

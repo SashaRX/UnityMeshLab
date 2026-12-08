@@ -378,6 +378,76 @@ namespace SashaRX.UnityMeshLab
             return points;
         }
 
+        /// <summary>The 27 points of an oriented box, as <see cref="BoundsPoints"/> gives them for an axis-aligned one.</summary>
+        internal static Vector3[] BoxPoints(MeshGeometry.OrientedBounds box)
+        {
+            var points = new Vector3[27];
+            var middle = (box.min + box.max) * .5f;
+            for (int z = 0; z < 3; z++)
+                for (int y = 0; y < 3; y++)
+                    for (int x = 0; x < 3; x++)
+                    {
+                        var local = new Vector3(x == 0 ? box.min.x : x == 1 ? middle.x : box.max.x,
+                            y == 0 ? box.min.y : y == 1 ? middle.y : box.max.y, z == 0 ? box.min.z : z == 1 ? middle.z : box.max.z);
+                        points[x + 3 * y + 9 * z] = box.Point(local);
+                    }
+            return points;
+        }
+
+        /// <summary>The 12 edges of an oriented box as point pairs.</summary>
+        internal static void BoxEdges(MeshGeometry.OrientedBounds box, List<Vector3> pairs)
+        {
+            pairs.Clear();
+            Vector3 min = box.min, max = box.max;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                int u = (axis + 1) % 3, v = (axis + 2) % 3;
+                for (int a = 0; a < 2; a++)
+                    for (int b = 0; b < 2; b++)
+                    {
+                        var from = min;
+                        from[u] = a == 0 ? min[u] : max[u];
+                        from[v] = b == 0 ? min[v] : max[v];
+                        var to = from;
+                        to[axis] = max[axis];
+                        pairs.Add(box.Point(from));
+                        pairs.Add(box.Point(to));
+                    }
+            }
+        }
+
+        /// <summary>
+        /// The triangles of the meshes at node <paramref name="index"/> and below it, in its space, read on the
+        /// main thread for a calculation on a worker; empty when the node shows none.
+        /// </summary>
+        internal static (Vector3[] positions, int[] indices) Faces(PivotTarget target, int index)
+        {
+            var node = target.nodes[index];
+            var positions = new List<Vector3>();
+            var indices = new List<int>();
+            if (Mathf.Abs(node.shown.determinant) < 1e-12f) return (positions.ToArray(), indices.ToArray());
+            var nodeFromRoot = node.shown.inverse;
+            for (int k = 0; k < target.shown.Count; k++)
+            {
+                var source = target.shownSource[k];
+                var (mesh, placed, _) = target.shown[k];
+                if (mesh == null || source == null || !source.IsChildOf(node.model)) continue;
+                var readable = MeshAccess.Readable(mesh, out bool copy);
+                try
+                {
+                    var toNode = nodeFromRoot * placed;
+                    int start = positions.Count;
+                    foreach (var v in readable.vertices) positions.Add(toNode.MultiplyPoint3x4(v));
+                    foreach (int i in readable.triangles) indices.Add(start + i);
+                }
+                finally
+                {
+                    if (copy) UnityEngine.Object.DestroyImmediate(readable);
+                }
+            }
+            return (positions.ToArray(), indices.ToArray());
+        }
+
         /// <summary>The box's minimum (0), centre (1) or maximum (2) along an axis.</summary>
         internal static float Along(Bounds bounds, int axis, int at) => at switch
         {
