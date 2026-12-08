@@ -525,6 +525,8 @@ namespace SashaRX.UnityMeshLab
             if (PivotHierarchyDraft.IsNew(item)) menu.AddItem(new GUIContent("Remove Empty"), false, () => RemoveEmpty(id));
             if (SplitBlockedBy(item) == null) menu.AddItem(new GUIContent("Split Elements (writes the FBX)"), false, () => { int source = item.source; Later(() => StartSplit(source)); });
             else menu.AddDisabledItem(new GUIContent("Split Elements"));
+            if (BakeScaleBlockedBy(item) == null) menu.AddItem(new GUIContent("Bake Scale (writes the FBX)"), false, () => { int source = item.source; Later(() => StartBakeScale(source)); });
+            else menu.AddDisabledItem(new GUIContent("Bake Scale"));
             if (id > 0)
             {
                 menu.AddItem(new GUIContent("Delete  (Del)"), false, () => DeleteItem(id, false));
@@ -653,6 +655,11 @@ namespace SashaRX.UnityMeshLab
                     int kept = item.source;
                     var others = mergePicked.Select(id => draft.Items[id].source).ToList();
                     Later(() => StartMerge(kept, others));
+                }
+                if (UiActions.Button("Bake Scale", BakeScaleTooltip, UiRole.Overwrite, BakeScaleBlockedBy(item)))
+                {
+                    int source = item.source;
+                    Later(() => StartBakeScale(source));
                 }
                 GUILayout.FlexibleSpace();
             }
@@ -789,6 +796,69 @@ namespace SashaRX.UnityMeshLab
                     {
                         resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
                         resultLine = $"'{name}' {verb}; {outcome.rebound.Count} scene/prefab file(s) rebound"
+                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
+                        Context?.RefreshShown();
+                    }
+                    leastBox = null;
+                    draft = null;
+                    stale = true;
+                    Repaint();
+                    SceneView.RepaintAll();
+                }));
+#endif
+        }
+
+        const string BakeScaleTooltip =
+            "Bakes the picked node's scaling into its mesh, in the FBX: the node's scale becomes 1 and its mesh's points, normals and " +
+            "tangents take the size instead, so the part looks as it did; its children keep their places. Refused for the root, a node " +
+            "at scale 1 or mirrored, a skinned, shared or animated mesh, a parent scaled differently along its axes, and where a scene or " +
+            "prefab sets, adds to or places what the bake would change.";
+
+        string BakeScaleBlockedBy(PivotHierarchyDraft.Item item)
+        {
+            if (item.source <= 0) return "Pick a node below the root: the root's scale is the prefab's";
+            var node = target.nodes[item.source].model;
+            if (node == null) return "Pick a node of the model";
+            var scale = node.localScale;
+            if (Mathf.Approximately(scale.x, 1) && Mathf.Approximately(scale.y, 1) && Mathf.Approximately(scale.z, 1))
+                return $"'{node.name}' is at scale 1 already: nothing to bake";
+            if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (JobBlockedBy != null) return JobBlockedBy;
+            if (target.blockedBy != null) return target.blockedBy;
+            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
+            return null;
+#else
+            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
+#endif
+        }
+
+        void StartBakeScale(int source)
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (target == null || draft == null || source <= 0 || source >= target.nodes.Count) return;
+            var item = draft.Items.FirstOrDefault(i => i.source == source);
+            if (item == null || BakeScaleBlockedBy(item) != null) return;
+            string modelPath = target.fbxPath, name = target.nodes[source].name;
+            string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[source].model);
+            FbxNodeRename.Outcome outcome = null;
+            Run(new UiJob("reStruct")
+                .AtOnce($"Baking the scale of '{name}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
+                    () => outcome = FbxNodeRename.BakeScale(modelPath, path))
+                .Then((_, error) =>
+                {
+                    if (error != null)
+                    {
+                        resultState = UiState.Error;
+                        resultLine = $"The scale of '{name}' was not baked: {error.Message}";
+                        UvtLog.Error("[Pivot] " + error);
+                    }
+                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
+                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"The scale of '{name}' was not baked: {outcome.refusal}"; }
+                    else
+                    {
+                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                        resultLine = $"The scale of '{name}' baked into its mesh; {outcome.rebound.Count} scene/prefab file(s) rebound"
                             + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
                         Context?.RefreshShown();
                     }

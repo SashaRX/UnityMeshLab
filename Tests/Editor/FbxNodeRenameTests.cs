@@ -39,8 +39,9 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // Crate (a quad), Holder (a dummy) with Pin (a quad) below it, Other (a quad); with a pair, Pair
         // (one mesh of two quads apart, Pair_LOD0) too; with a plank, Plank (a 20 × 10 × 40 box turned 30° about Y
-        // inside its node, the node itself turned 10° about X) with Peg (a quad) below it.
-        static void WriteModel(string path, bool otherSharesCrate = false, bool pair = false, bool plank = false)
+        // inside its node, the node itself turned 10° about X) with Peg (a quad) below it; with a stretch, Stretch (a quad
+        // scaled 2, 3, 0.5 and turned 20° about Y) with Tip (a quad) below it.
+        static void WriteModel(string path, bool otherSharesCrate = false, bool pair = false, bool plank = false, bool stretch = false)
         {
             using var manager = FbxManager.Create();
             var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
@@ -89,6 +90,13 @@ namespace SashaRX.UnityMeshLab.Tests
                 var plankNode = Node(root, "Plank", box, 1200);
                 plankNode.LclRotation.Set(new FbxDouble3(10, 0, 0));
                 Node(plankNode, "Peg", Quad("Peg", 5), 30);
+            }
+            if (stretch)
+            {
+                var stretched = Node(root, "Stretch", Quad("Stretch", 10), -400);
+                stretched.LclScaling.Set(new FbxDouble3(2, 3, .5));
+                stretched.LclRotation.Set(new FbxDouble3(0, 20, 0));
+                Node(stretched, "Tip", Quad("Tip", 4), 10);
             }
             using var exporter = FbxExporter.Create(manager, "Write");
             int format = manager.GetIOPluginRegistry().FindWriterIDByDescription("FBX binary (*.fbx)");
@@ -476,6 +484,33 @@ namespace SashaRX.UnityMeshLab.Tests
             var peg = Deep(plank, "Peg");
             Assert.IsNotNull(peg);
             Assert.That(Quaternion.Angle(plank.rotation, peg.rotation), Is.LessThan(1e-2f), "the child turns with it");
+        }
+
+        [Test]
+        public void BakeScaleSetsTheNodesScaleToOneAndNothingChangesInTheScene()
+        {
+            WriteModel(Path.GetFullPath(model), stretch: true);
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            var stretch = Deep(Model.transform, "Stretch");
+            var worldBefore = stretch.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => stretch.TransformPoint(v)).ToList();
+            var tip = Deep(stretch, "Tip");
+            var tipBefore = tip.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => tip.TransformPoint(v)).ToList();
+
+            StringAssert.Contains("root", FbxNodeRename.BakeScale(model, ".").refusal);
+            StringAssert.Contains("scale 1 already", FbxNodeRename.BakeScale(model, "Crate[0]").refusal);
+            var outcome = FbxNodeRename.BakeScale(model, "Stretch[0]");
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+
+            stretch = Deep(Model.transform, "Stretch");
+            Assert.That(Vector3.Distance(stretch.localScale, Vector3.one), Is.LessThan(1e-5f), "the node is at scale 1");
+            var worldAfter = stretch.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => stretch.TransformPoint(v)).ToList();
+            Assert.AreEqual(worldBefore.Count, worldAfter.Count);
+            for (int i = 0; i < worldBefore.Count; i++)
+                Assert.That(Vector3.Distance(worldBefore[i], worldAfter[i]), Is.LessThan(1e-4f), "every point stays where it was");
+            tip = Deep(stretch, "Tip");
+            var tipAfter = tip.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => tip.TransformPoint(v)).ToList();
+            for (int i = 0; i < tipBefore.Count; i++)
+                Assert.That(Vector3.Distance(tipBefore[i], tipAfter[i]), Is.LessThan(1e-4f), "the child stays where it was, at its size");
         }
 
         [Test]
