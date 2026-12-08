@@ -58,6 +58,13 @@ namespace SashaRX.UnityMeshLab
             Colliders.Add(new ColliderLink { Collider = target, Edit = edit, Guid = guid, Path = path, Name = name, Id = id });
         }
 
+        /// <summary>Whether <paramref name="collider"/> shows a tracked mesh edit that no file holds yet.</summary>
+        internal static bool HoldsUnsavedEdit(MeshCollider collider)
+        {
+            var edit = collider != null ? collider.sharedMesh : null;
+            return edit != null && !EditorUtility.IsPersistent(edit) && Colliders.Exists(l => l.Collider == collider && l.Edit == edit);
+        }
+
         internal static void Suspend(IEnumerable<GameObject> roots)
         {
             try

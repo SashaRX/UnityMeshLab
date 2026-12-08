@@ -15,6 +15,8 @@ namespace SashaRX.UnityMeshLab.Tests
         static readonly string[] Migrated =
         {
             "Editor/Tools/VisibilityTool.cs",
+            "Editor/Tools/VisibilityTurnedOff.cs",
+            "Editor/Tools/VisibilityExport.cs",
             "Editor/Tools/CollisionMeshTool.cs",
             // Light Probes, every file of the tab.
             "Editor/Tools/LightProbesTool.cs",

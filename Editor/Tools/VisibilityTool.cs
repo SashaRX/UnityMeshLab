@@ -15,7 +15,7 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("visibility", MeshLabLibraries.Geometry)]
-    internal sealed class VisibilityTool : MeshLabTab, IUvToolFullWindow, IUvToolWindowPreferences
+    internal sealed partial class VisibilityTool : MeshLabTab, IUvToolFullWindow, IUvToolWindowPreferences
     {
         // The section the tab's state was kept under before the tab moved to MeshLabTab.
         const string Section = "Visibility";
@@ -49,6 +49,9 @@ namespace SashaRX.UnityMeshLab
             public int minTriangles;
             public float minSize, maxSize, maxNearest;
             public bool underGroundOnly;
+            // The pane shows what the tab turned off (VisibilityTurnedOff.cs) in place of the result, and its list's order.
+            public bool showTurnedOff;
+            public UiSort turnedOffSort;
         }
 
         // Stored as its number in the preferences: keep the order.
@@ -143,6 +146,8 @@ namespace SashaRX.UnityMeshLab
             AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
             AssemblyReloadEvents.beforeAssemblyReload += DropPaint;
             Updates(PreviewStep, true);
+            TurnedOffEvents(true);
+            RefreshTurnedOff();
             SceneView.RepaintAll();
         }
 
@@ -167,6 +172,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (Running) Cancel();
             SceneChanges(OnSceneChanged, false);
+            TurnedOffEvents(false);
         }
 
         // The calculation is the tab's own work (the read before it is its job): both show on the tab while another is shown.
@@ -472,6 +478,7 @@ namespace SashaRX.UnityMeshLab
 
         void DrawResultPane()
         {
+            if (DrawPaneChoice()) return;
             if (results != null)
             {
                 DrawResults();
@@ -710,6 +717,9 @@ namespace SashaRX.UnityMeshLab
             if (UiActions.Button($"Select Listed ({listed.Count})", "Selects the listed objects in the Hierarchy.", UiRole.Neutral, none,
                     GUILayout.ExpandWidth(false)))
                 SelectListed();
+            if (UiActions.Button($"Export ({listed.Count})…", "Writes the listed objects to a file, as listed (states, name, filter, order): " +
+                    "CSV for a spreadsheet or JSON for a script.", UiRole.Neutral, none, GUILayout.ExpandWidth(false)))
+                ExportMenu(false);
             if (UiActions.Button("Turn Off Listed Renderers…", "Turns off the renderers of the listed objects, after a question and with Undo. " +
                     "Their GameObjects and colliders stay on.", UiRole.Apply, none ?? TurnOffBlockedBy(), GUILayout.ExpandWidth(false)))
                 TurnOffListed();
@@ -942,9 +952,16 @@ namespace SashaRX.UnityMeshLab
             // unfinished calculation. Hidden results have already exhausted their remaining eyes in VisibilityAnalysis.
             if (!on && (stale || Running)) return;
             var renderers = new List<Renderer>();
+            // Each object's renderers this toggle changes: what the record of the turned off keeps.
+            var changed = new List<(VisibilityResult result, List<Renderer> renderers)>();
+            var taken = new HashSet<Renderer>();
             foreach (var r in which)
+            {
+                var own = new List<Renderer>();
                 foreach (var renderer in r.target.renderers)
-                    if (renderer != null && renderer.enabled != on) renderers.Add(renderer);
+                    if (renderer != null && renderer.enabled != on && taken.Add(renderer)) { renderers.Add(renderer); own.Add(renderer); }
+                changed.Add((r, own));
+            }
             if (renderers.Count == 0) return;
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
@@ -958,6 +975,7 @@ namespace SashaRX.UnityMeshLab
             }
             Undo.CollapseUndoOperations(group);
             UvtLog.Info($"[Visibility] {(on ? "Turned on" : "Turned off")} {renderers.Count} renderer(s).");
+            RecordToggle(changed, on);
             SceneView.RepaintAll();
             Repaint();
         }
