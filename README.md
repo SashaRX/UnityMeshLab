@@ -15,7 +15,7 @@ Open the window with **Tools → Mesh Lab → Open Mesh Lab**. The toolbar selec
 | **Remesh & Bake** | Experimental: voxel remesh → simplify → new UV0 → bake materials or the lit scene onto a fresh low-poly model, saved as FBX / mesh + material + prefab + maps |
 | **Foliage Normals** | Build a smooth voxel envelope with uniform proxy triangles, or use a sphere/open hemisphere, then transfer normals to selected leaf cards; preview, Undo apply and separate mesh assets |
 | **Collision** | Collision meshes from any LOD: one simplified non-convex mesh, or a convex decomposition (CoACD, V-HACD for parts that are not closed) |
-| **Pivot** | Move a model's pivot inside its FBX: drag it in the Scene view, type it, or snap it to the bounds (corners, edge middles, face centres, centre) or to a vertex; the instances in scenes and prefabs stay where they were |
+| **reStruct** | Edit a model's FBX in place: move the pivot of the model or of a part (drag it in the Scene view, type it, or snap it to the bounds or to a vertex), drag nodes under others, rename them and add empty nodes, written in one go; the instances in scenes and prefabs stay where they were |
 | **Prefab Builder** | Hierarchy, LOD levels, split / merge by material and collision of a prefab in one place, with edge and problem previews in the 3D view |
 | **Cleanup** | Scan and fix mesh, material, collider and scene hygiene after UV, LOD, collision and FBX operations |
 | **Prepare** | Prepare FBX models, prefabs and scene objects for the game through their recipe: validate, importer preset, materials, colliders with surfaces, prefab variant; Preview, then Apply |

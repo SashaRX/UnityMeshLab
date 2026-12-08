@@ -61,17 +61,13 @@ namespace SashaRX.UnityMeshLab
             internal readonly Dictionary<string, string> paths = new Dictionary<string, string>(StringComparer.Ordinal);
             /// <summary>A node moved under another parent (Reparent), and that parent; null for a rename.</summary>
             internal Transform moved, newParent;
+            /// <summary>The parent a new empty node goes under (AddEmpty), and its name; null otherwise.</summary>
+            internal Transform addedUnder;
+            internal string addedName;
         }
 
         /// <summary>Why <paramref name="name"/> cannot name a node; null when it can.</summary>
-        internal static string NameProblem(string name)
-        {
-            if (string.IsNullOrWhiteSpace(name)) return "a name cannot be empty";
-            if (name.Trim() != name) return $"'{name}' begins or ends with a space";
-            if (name.IndexOf('/') >= 0) return $"'{name}' holds '/', which Unity reads as a path";
-            if (name.Any(char.IsControl)) return $"'{name}' holds a control character";
-            return null;
-        }
+        internal static string NameProblem(string name) => PivotHierarchyDraft.NameProblem(name);
 
         /// <summary>Why <paramref name="changes"/> cannot be made to the model at <paramref name="modelPath"/>; null when they can.</summary>
         internal static string Refusal(string modelPath, IReadOnlyList<Change> changes)
@@ -110,6 +106,41 @@ namespace SashaRX.UnityMeshLab
             return Run(plan, outcome);
         }
 
+        /// <summary>
+        /// Adds an empty node named <paramref name="name"/> under the node at <paramref name="parentPath"/>
+        /// ("." for the model's root), last among its children, in the FBX of the model at
+        /// <paramref name="modelPath"/>. It stands at its parent's place (no translation, rotation or scaling).
+        /// The model's other nodes keep their paths (it comes last, so even a sibling of its name keeps its
+        /// ordinal), so what uses the model keeps its objects.
+        /// </summary>
+        internal static Outcome AddEmpty(string modelPath, string parentPath, string name)
+        {
+            var outcome = new Outcome();
+            var plan = new Plan { modelPath = modelPath };
+            outcome.refusal = ModelRefusal(modelPath, null) ?? NameProblem(name);
+            if (outcome.Done)
+            {
+                plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+                var root = plan.model.transform;
+                var parent = CollisionHierarchyAnalyzer.Find(root, string.IsNullOrEmpty(parentPath) ? "." : parentPath);
+                outcome.refusal = parent == null ? $"'{CollisionHierarchyAnalyzer.NodeName(parentPath)}' is not a node of the model"
+                    : null;
+                plan.addedUnder = parent;
+                plan.addedName = name;
+                if (outcome.Done)
+                    foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (t == root) continue;
+                        string path = CollisionHierarchyAnalyzer.RelativePath(root, t);
+                        plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = path, newPath = path });
+                        plan.paths[path] = path;
+                    }
+            }
+            outcome.refusal ??= OpenWorkRefusal(modelPath);
+            if (!outcome.Done) return outcome;
+            return Run(plan, outcome);
+        }
+
         static Outcome Run(Plan plan, Outcome outcome)
         {
             string modelPath = plan.modelPath;
@@ -125,7 +156,7 @@ namespace SashaRX.UnityMeshLab
                 outcome.refusal = ex.Message;
                 return outcome;
             }
-            outcome.renamed = plan.changed.Count + (plan.moved != null ? 1 : 0);
+            outcome.renamed = plan.changed.Count + (plan.moved != null || plan.addedUnder != null ? 1 : 0);
             // The sidecar's node paths are read by the import (collision placed at the root): they follow first.
             RenameInSidecar(plan, null);
             var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
@@ -147,8 +178,8 @@ namespace SashaRX.UnityMeshLab
             outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings));
             foreach (string file in outcome.rebound) AssetDatabase.ImportAsset(file, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
             ReloadScenes(outcome.rebound);
-            string what = plan.moved != null
-                ? $"'{plan.moved.name}' moved under '{plan.newParent.name}'"
+            string what = plan.moved != null ? $"'{plan.moved.name}' moved under '{plan.newParent.name}'"
+                : plan.addedUnder != null ? $"empty node '{plan.addedName}' added under '{plan.addedUnder.name}'"
                 : string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"));
             UvtLog.Info($"[FBX Rename] '{modelPath}': {what}; {outcome.rebound.Count} scene/prefab file(s) rebound");
             foreach (string warning in outcome.warnings) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
@@ -478,6 +509,16 @@ namespace SashaRX.UnityMeshLab
                 fbx.SetName(node.newName);
             }
             if (plan.moved != null) MoveNode(document, root, plan, importer.preserveHierarchy);
+            if (plan.addedUnder != null)
+            {
+                string parentPath = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.addedUnder);
+                var parent = parentPath == "." ? root : FbxNodeAt(root, parentPath)
+                    ?? throw new FbxStructureRefusalException($"'{plan.addedUnder.name}' was not found in the FBX at the place the import shows it");
+                // Unity takes the file's only top-level node as the model's root: a second one would change it.
+                if (parent == document.Scene.GetRootNode() && !importer.preserveHierarchy && parent.GetChildCount() == 1)
+                    throw new FbxStructureRefusalException("a node beside the file's only top node would change which node Unity imports as the model's root");
+                parent.AddChild(FbxNode.Create(document.Scene, plan.addedName));
+            }
             document.SaveAtomic(AssetFilePath.Physical(plan.modelPath));
         }
 
