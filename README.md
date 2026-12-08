@@ -67,7 +67,7 @@ The **Setup** tab presents the pipeline as a numbered list of toggleable stages,
 
 ### Without a LODGroup
 
-A model without LODs (an interior part, a prop) needs no LODGroup. Select a mesh, or a GameObject whose children hold the meshes and press **New UV2 without LODGroup**: every active mesh under it outside a LODGroup, collision meshes left out, counts as LOD0. Stages 1–4 run as for a LODGroup's source LOD and build one new UV2 atlas for them (one atlas per mesh with **Per-mesh repack**); Transfer is left out, and **Apply UV2** follows in Setup. Selecting one of its meshes keeps the model, as selecting a LOD keeps its LODGroup. When LOD objects are found next to the mesh, Setup offers **Add LOD Group** to transfer to them instead.
+A model without LODs (an interior part, a prop) needs no LODGroup. Select a mesh, or a GameObject whose children hold the meshes and press **New UV2 without LODGroup**: every active mesh under it outside a LODGroup, collision meshes left out, counts as LOD0. Stages 1–4 run as for a LODGroup's source LOD and build one new UV2 atlas for them (one atlas per mesh with **Atlas per mesh**); Transfer is left out, and **Apply UV2** follows in Setup. Selecting one of its meshes keeps the model, as selecting a LOD keeps its LODGroup. When LOD objects are found next to the mesh, Setup offers **Add LOD Group** to transfer to them instead.
 
 ### Saving
 
