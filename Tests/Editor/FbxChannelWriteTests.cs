@@ -1013,6 +1013,62 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { UnityEngine.Object.DestroyImmediate(node); }
         }
 
+        /// <summary>A variant FBX is imported once when it is written over one already imported, at most twice when
+        /// new (the importer exists only after its first import); its prefab is a Prefab Variant of the source prefab.</summary>
+        [Test]
+        public void VariantExport_ImportsTheFileOnceOverAnImportedOneAndSavesAPrefabVariant()
+        {
+            using var asset = new VertexAoAsset(WriteVertexAoSource(), true);
+            VertexChannels.LastAppliedTargetChannel = null;
+            var imported = asset.Imported();
+            var model = new GameObject("Tent");
+            var part = new GameObject(imported.name);
+            part.transform.SetParent(model.transform, false);
+            part.AddComponent<MeshFilter>().sharedMesh = imported;
+            part.AddComponent<MeshRenderer>();
+            model.AddComponent<BoxCollider>();
+            var prefab = PrefabUtility.SaveAsPrefabAsset(model, asset.assetFolder + "/Tent.prefab");
+            UnityEngine.Object.DestroyImmediate(model);
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            string previousPath = MeshAccessImportWatch.Path;
+            int previousCount = MeshAccessImportWatch.Count;
+            try
+            {
+                var node = instance.transform.Find(imported.name).gameObject;
+                var entry = new MeshEntry { renderer = node.GetComponent<MeshRenderer>(), meshFilter = node.GetComponent<MeshFilter>(), originalMesh = imported, fbxMesh = imported };
+                var variant = new VariantExportPipeline.Variant { color = Color.red, suffix = "Red" };
+                string output = asset.assetFolder + "/source_Red.fbx";
+                MeshAccessImportWatch.Path = output;
+                int Export()
+                {
+                    MeshAccessImportWatch.Count = 0;
+                    var result = VariantExportPipeline.ExportVariants(new UvToolContext().Assets, asset.Path, VariantExportPipeline.SourcePrefabOf(node),
+                        new[] { entry }, new[] { variant }, VariantExportPipeline.ConflictPolicy.Overwrite).Single();
+                    Assert.IsTrue(result.ok, result.error);
+                    Assert.AreEqual(output, result.fbxPath);
+                    Assert.AreEqual(asset.assetFolder + "/Tent_Red.prefab", result.prefabPath);
+                    return MeshAccessImportWatch.Count;
+                }
+
+                Assert.LessOrEqual(Export(), 2, "A new file: one import to make its importer, one with the source's settings.");
+                Assert.AreEqual(1, Export(), "Over a file already imported: its settings are set first, then one import.");
+
+                var saved = AssetDatabase.LoadAssetAtPath<GameObject>(asset.assetFolder + "/Tent_Red.prefab");
+                Assert.AreEqual(PrefabAssetType.Variant, PrefabUtility.GetPrefabAssetType(saved), "A Prefab Variant, not a clone.");
+                Assert.AreSame(prefab, PrefabUtility.GetCorrespondingObjectFromSource(saved));
+                Assert.IsNotNull(saved.GetComponent<BoxCollider>(), "The source's components come with the variant.");
+                Assert.AreSame(AssetDatabase.LoadAllAssetsAtPath(output).OfType<Mesh>().Single(),
+                    saved.transform.Find(imported.name).GetComponent<MeshFilter>().sharedMesh, "The variant shows the variant FBX's mesh.");
+                Assert.AreSame(imported, prefab.transform.Find(imported.name).GetComponent<MeshFilter>().sharedMesh, "The source prefab is unchanged.");
+            }
+            finally
+            {
+                MeshAccessImportWatch.Path = previousPath;
+                MeshAccessImportWatch.Count = previousCount;
+                UnityEngine.Object.DestroyImmediate(instance);
+            }
+        }
+
         static int[] HiddenMeshes(string name) => Resources.FindObjectsOfTypeAll<Mesh>()
             .Where(m => m.name == name && m.hideFlags == HideFlags.HideAndDontSave).Select(m => m.GetInstanceID()).ToArray();
 
