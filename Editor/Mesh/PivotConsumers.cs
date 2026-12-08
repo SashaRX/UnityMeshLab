@@ -98,6 +98,9 @@ namespace SashaRX.UnityMeshLab
         readonly HashSet<Transform> carried = new HashSet<Transform>();
         readonly HashSet<Mesh> partMeshes = new HashSet<Mesh>();
         readonly List<(bool onPart, Mesh mesh, string at, string where)> partColliders = new List<(bool, Mesh, string, string)>();
+        // Each renderer met on an object that does not move with the part, showing a mesh of the model: it parts
+        // from a mesh whose points follow the part's MeshColliders.
+        readonly List<(Mesh mesh, string at, string where)> partRenderers = new List<(Mesh, string, string)>();
 
         /// <summary>
         /// The instances of <paramref name="model"/> (at <paramref name="fbxPath"/>) before its pivot moves to
@@ -252,7 +255,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var node in instanceRoot.GetComponentsInChildren<Transform>(true))
             {
                 if (node == null || !carried.Contains(PrefabUtility.GetCorrespondingObjectFromOriginalSource(node))) continue;
-                if (Quaternion.Angle(node.localRotation, Quaternion.identity) > 1e-3f || (node.localScale - Vector3.one).sqrMagnitude > 1e-10f)
+                if (!PivotMove.StandsUnturned(node))
                 {
                     Refuse(prefab, $"'{instanceRoot.name}/{node.name}' moves with '{part.name}' and is turned or scaled against it here: its points would not stay; revert that override first");
                     return false;
@@ -269,6 +272,9 @@ namespace SashaRX.UnityMeshLab
                     Refuse(prefab, $"'{instanceRoot.name}/{filter.name}' shows '{filter.sharedMesh.name}', which {what}: it would move with '{part.name}' while its points do not; remove or revert it first");
                     return false;
                 }
+                if (!hostMoves && filter.sharedMesh != null && meshes.Contains(filter.sharedMesh)
+                    && filter.TryGetComponent(out MeshRenderer renderer) && renderer.enabled && filter.gameObject.activeInHierarchy)
+                    partRenderers.Add((filter.sharedMesh, prefab, $"'{instanceRoot.name}/{filter.name}' shows '{filter.sharedMesh.name}'"));
                 if (!hostMoves && filter.sharedMesh != null && partMeshes.Contains(filter.sharedMesh))
                 {
                     Refuse(prefab, $"'{instanceRoot.name}/{filter.name}' shows '{filter.sharedMesh.name}', which moves with '{part.name}' while this object does not: remove it or use a copy of the mesh first");
@@ -307,6 +313,10 @@ namespace SashaRX.UnityMeshLab
                     ? $"{where}, which does not move with '{part.name}': it would part from it; regenerate it after the pivot move, or remove it first"
                     : $"{where}, which moves with '{part.name}' while this collider does not: it would part from it; regenerate it after the pivot move, or remove it first");
             }
+            // A collision mesh that follows the part's colliders must not be seen where it stays.
+            foreach (var (mesh, at, where) in partRenderers)
+                if (colliderOffsets.ContainsKey(mesh))
+                    Refuse(at, $"{where}, whose points move with the MeshCollider on '{colliderNodes[mesh]}' while this object does not: hide its renderer or remove it first");
             var modelRoot = model.transform;
             foreach (var mesh in colliderOffsets.Keys)
             {

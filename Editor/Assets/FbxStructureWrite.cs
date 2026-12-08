@@ -1035,7 +1035,7 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (var (name, mesh) in plan.reshaped) RequirePlaceable(Ref(name), mesh, name);
             var shifts = ShiftTargets(tagged, plan, Ref);
-            var moves = NodeMoveTargets(document, plan, Ref);
+            var moves = NodeMoveTargets(document, plan, Ref, preserveHierarchy);
             var placements = plan.rootPlacements.Select(p => (target: RootPlacementTarget(document, tagged, p.path, preserveHierarchy), p.mesh)).ToList();
             foreach (var (target, mesh) in placements) RequirePlaceable(target, mesh, target.name);
             foreach (var lod in plan.lods.Where(l => l.materials != null))
@@ -1225,7 +1225,7 @@ namespace SashaRX.UnityMeshLab
         // model: Unity's space of that mesh maps into its control points (the import's fit), and those
         // through the mesh's node into the scene; the node's and its parent's global transforms bring
         // that vector into their own spaces.
-        static List<NodeMoveTarget> NodeMoveTargets(FbxSourceDocument document, FbxStructurePlan plan, Func<string, Reference> resolve)
+        static List<NodeMoveTarget> NodeMoveTargets(FbxSourceDocument document, FbxStructurePlan plan, Func<string, Reference> resolve, bool preserveHierarchy)
         {
             var targets = new List<NodeMoveTarget>();
             if (plan.nodeMoves.Count == 0) return targets;
@@ -1235,7 +1235,7 @@ namespace SashaRX.UnityMeshLab
                 throw new FbxStructureRefusalException("a pivot move is saved on its own, not with a merge or a split of nodes");
             foreach (var move in plan.nodeMoves)
             {
-                var node = NodeAtImportedPath(document, move.path)
+                var node = NodeAtImportedPath(document, move.path, preserveHierarchy)
                     ?? throw new FbxStructureRefusalException($"'{CollisionHierarchyAnalyzer.NodeName(move.path)}' is not a node of the FBX");
                 string name = node.GetName();
                 for (var at = node; at != null; at = at.GetParent())
@@ -1244,14 +1244,14 @@ namespace SashaRX.UnityMeshLab
                 var target = new NodeMoveTarget { node = node };
                 var carried = new HashSet<FbxNode>();
                 foreach (var path in move.carried)
-                    carried.Add(NodeAtImportedPath(document, path)
+                    carried.Add(NodeAtImportedPath(document, path, preserveHierarchy)
                         ?? throw new FbxStructureRefusalException($"'{CollisionHierarchyAnalyzer.NodeName(path)}' is not a node of the FBX"));
                 // A carried child's points take the part's shift in its own space: an animated turn or scale would part them.
                 foreach (var child in carried)
                     if (FbxStructureEdit.HasTransformAnimation(child))
                         throw new FbxStructureRefusalException($"'{child.GetName()}' moves with '{name}' and is animated; its points would not stay with the part");
                 foreach (var (path, _) in move.kept)
-                    target.kept.Add(NodeAtImportedPath(document, path)
+                    target.kept.Add(NodeAtImportedPath(document, path, preserveHierarchy)
                         ?? throw new FbxStructureRefusalException($"'{CollisionHierarchyAnalyzer.NodeName(path)}' is not a node of the FBX"));
                 for (int i = 0; i < node.GetChildCount(); i++)
                 {
@@ -1332,29 +1332,12 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The node at a path below the imported root (CollisionHierarchyAnalyzer.RelativePath), mesh or not:
-        // read with the file's single top node as the imported root or below it, refused when both match.
-        static FbxNode NodeAtImportedPath(FbxSourceDocument document, string importedPath)
+        // The node at a path below the imported root (CollisionHierarchyAnalyzer.RelativePath), mesh or not,
+        // read from the root the import takes (the file's single top node when it drops the hierarchy's top).
+        static FbxNode NodeAtImportedPath(FbxSourceDocument document, string importedPath, bool preserveHierarchy)
         {
             if (string.IsNullOrEmpty(importedPath) || importedPath == ".") return null;
-            var root = document.Scene.GetRootNode();
-            var wrapper = root.GetChildCount() == 1 ? root.GetChild(0) : null;
-            string wrappedPath = wrapper != null ? CollisionHierarchyAnalyzer.PathPart(wrapper.GetName(), 0) + "/" + importedPath : null;
-            FbxNode found = null;
-            var nodes = new Stack<FbxNode>();
-            nodes.Push(root);
-            while (nodes.Count > 0)
-            {
-                var node = nodes.Pop();
-                for (int i = 0; i < node.GetChildCount(); i++) nodes.Push(node.GetChild(i));
-                if (node == root) continue;
-                string path = CollisionNodePath(node);
-                if (path != importedPath && path != wrappedPath) continue;
-                if (found != null)
-                    throw new FbxStructureRefusalException($"'{CollisionHierarchyAnalyzer.NodeName(importedPath)}' matches several nodes of the FBX");
-                found = node;
-            }
-            return found;
+            return FbxNodeRename.FbxNodeAt(FbxNodeRename.ImportRoot(document.Scene, preserveHierarchy), importedPath);
         }
 
         // A mesh written whole is built from Unity's mesh, which the import triangulated: the quads

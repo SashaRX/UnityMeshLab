@@ -390,13 +390,13 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Unity imports the FBX's only top-level node as the model root, unless the importer keeps the hierarchy.
-        static FbxNode ImportRoot(FbxScene scene, bool preserveHierarchy)
+        internal static FbxNode ImportRoot(FbxScene scene, bool preserveHierarchy)
         {
             var root = scene.GetRootNode();
             return !preserveHierarchy && root.GetChildCount() == 1 ? root.GetChild(0) : root;
         }
 
-        static FbxNode FbxNodeAt(FbxNode root, string path)
+        internal static FbxNode FbxNodeAt(FbxNode root, string path)
         {
             var node = root;
             foreach (string part in path.Split('/'))

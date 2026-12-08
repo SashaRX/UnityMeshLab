@@ -491,7 +491,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var child = part.GetChild(i);
                 if (child.childCount > 0 || !MeshNaming.IsCollision(child.name)) continue;
-                if (Quaternion.Angle(child.localRotation, Quaternion.identity) > 1e-3f || (child.localScale - Vector3.one).sqrMagnitude > 1e-10f) continue;
+                if (!StandsUnturned(child)) continue;
                 carried.Add(child);
             }
             return carried;
@@ -669,6 +669,16 @@ namespace SashaRX.UnityMeshLab
         }
 #endif
 
+        /// <summary>
+        /// Whether <paramref name="node"/> stands against its parent with no turn and no scale, compared by
+        /// the rotation's components (Quaternion.Angle reads small turns as none).
+        /// </summary>
+        internal static bool StandsUnturned(Transform node)
+        {
+            var q = node.localRotation;
+            return Mathf.Abs(q.x) + Mathf.Abs(q.y) + Mathf.Abs(q.z) <= 1e-6f && (node.localScale - Vector3.one).sqrMagnitude <= 1e-10f;
+        }
+
         internal static string Format(Vector3 v) => $"({v.x:0.####}, {v.y:0.####}, {v.z:0.####})";
     }
 
@@ -788,7 +798,9 @@ namespace SashaRX.UnityMeshLab
                 End(target.blockedBy);
                 return;
             }
-            if (PivotMove.IsNoMove(pivot, target.bounds))
+            // A part's pivot is in its own space: measured against its own size.
+            var size = part != null ? target.nodes.FirstOrDefault(n => n.model == part && n.shaped)?.bounds ?? target.bounds : target.bounds;
+            if (PivotMove.IsNoMove(pivot, size))
                 End("The pivot is where it was: nothing to write", UiState.NotRun);
             else if (part != null)
             {
