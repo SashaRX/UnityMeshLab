@@ -364,6 +364,9 @@ namespace SashaRX.UnityMeshLab
             bool uv1Changed = uv1Written || channelsWritten.Contains("UV1 (removed)");
             // Preflight exercises the same donor, instance and corner mapping checks in a disposable document.
             if (validationOnly) return FbxWriteOutcome.Written;
+            // A variant written over one already imported has an importer to set up before the
+            // file's one import; a new file has one only once imported, and is imported again.
+            bool variantImporter = isVariant && inProject && AssetImporter.GetAtPath(targetFbxPath) is ModelImporter;
             if (uv1Changed) Uv2AssetPostprocessor.fbxOverwritePaths.Add(targetFbxPath);
 
             // A write that did not happen takes its marker back; a written file whose steps after the
@@ -398,6 +401,19 @@ namespace SashaRX.UnityMeshLab
             // postprocessor consumes the overwrite marker; an import that throws before it runs
             // must not leave it for a later, unrelated import.
             bool configured = true;
+            void ConfigureVariant()
+            {
+                ConfigureLikeSource(sourceFbxPath, targetFbxPath, uv1Changed, options.materialRemaps);
+                if (shadingSelection != null)
+                {
+                    var variant = (ModelImporter)AssetImporter.GetAtPath(targetFbxPath);
+                    variant.importNormals = ModelImporterNormals.Import;
+                    // A partial shading export must keep the source tangent calculation
+                    // mode. Importing stored frames instead would change excluded shading.
+                    EditorUtility.SetDirty(variant);
+                    AssetDatabase.WriteImportSettingsIfDirty(targetFbxPath);
+                }
+            }
             try
             {
                 try
@@ -408,30 +424,20 @@ namespace SashaRX.UnityMeshLab
                             if (uv1Written) KeepWrittenUv1(sourceFbxPath);
                             MapMaterials(sourceFbxPath, options.materialRemaps);
                         });
+                    else if (variantImporter)
+                        configured = SetImportSettings(targetFbxPath, ConfigureVariant);
                     if (!isVariant && weld != null)
                         weld.importAsset(targetFbxPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
                     else ImportWrittenAsset(targetFbxPath, shadingSelection);
                 }
                 finally { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); }
-                if (isVariant)
+                if (isVariant && !variantImporter)
                 {
                     // A new file has an importer only once imported: its settings follow the first import.
-                    configured = SetImportSettings(targetFbxPath, () =>
-                    {
-                        ConfigureLikeSource(sourceFbxPath, targetFbxPath, uv1Changed, options.materialRemaps);
-                        if (shadingSelection != null)
-                        {
-                            var variant = (ModelImporter)AssetImporter.GetAtPath(targetFbxPath);
-                            variant.importNormals = ModelImporterNormals.Import;
-                            // A partial shading export must keep the source tangent calculation
-                            // mode. Importing stored frames instead would change excluded shading.
-                            EditorUtility.SetDirty(variant);
-                            AssetDatabase.WriteImportSettingsIfDirty(targetFbxPath);
-                        }
-                    });
+                    configured = SetImportSettings(targetFbxPath, ConfigureVariant);
                     if (configured) ReimportVariant(targetFbxPath, uv1Changed, shadingSelection);
                 }
-                else if (sceneRoot != null)
+                else if (!isVariant && sceneRoot != null)
                 {
                     bindings?.Relink(sourceFbxPath);
                     FbxExport.RelinkSceneMeshReferences(sourceFbxPath, null, sceneRoot);

@@ -105,6 +105,30 @@ namespace SashaRX.UnityMeshLab
             return value;
         }
 
+        /// <summary>A colour, alpha shown (a vertex colour's A is data).</summary>
+        internal static Color Colour(string label, string tooltip, Color value)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = EditorGUILayout.ColorField(GUIContent.none, value, true, true, false, GUILayout.Width(FieldWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
+        /// <summary>A colour ramp.</summary>
+        internal static Gradient Ramp(string label, string tooltip, Gradient value)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = EditorGUILayout.GradientField(GUIContent.none, value, false, GUILayout.Width(FieldWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
         internal static float Slider(string label, string tooltip, float value, float min, float max)
         {
             using (new EditorGUILayout.HorizontalScope())
@@ -176,7 +200,7 @@ namespace SashaRX.UnityMeshLab
         /// A from–to pair inside a bound, in whole numbers (a share in percent, a count):
         /// a slider with two handles and both numbers, together as wide as a field.
         /// </summary>
-        internal static void Range(string label, string tooltip, ref float low, ref float high, float min, float max)
+        internal static void Range(string label, string tooltip, ref float low, ref float high, float min, float max, bool whole = true)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -186,7 +210,7 @@ namespace SashaRX.UnityMeshLab
                 high = EditorGUILayout.FloatField(high, GUILayout.Width(UiTheme.SmallNumberWidth));
                 GUILayout.FlexibleSpace();
             }
-            OrderRange(ref low, ref high, min, max);
+            OrderRange(ref low, ref high, min, max, whole);
         }
 
         /// <summary>The search box of a list: one width in every tab, narrower only where the row has no room.</summary>
@@ -272,10 +296,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>A from–to pair as <see cref="Range"/> leaves it: whole, inside the bound, from not over to.</summary>
-        internal static void OrderRange(ref float low, ref float high, float min, float max)
+        internal static void OrderRange(ref float low, ref float high, float min, float max, bool whole = true)
         {
-            high = Mathf.Clamp(Mathf.Round(high), min, max);
-            low = Mathf.Clamp(Mathf.Round(low), min, high);
+            high = Mathf.Clamp(whole ? Mathf.Round(high) : high, min, max);
+            low = Mathf.Clamp(whole ? Mathf.Round(low) : low, min, high);
         }
 
         internal static string JoinWords(List<string> words) => words == null ? "" : string.Join(", ", words);

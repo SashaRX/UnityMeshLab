@@ -14,7 +14,7 @@ using UnityEditor;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("vertex_color_baking", MeshLabLibraries.Baking, MeshLabLibraries.Assets)]
-    internal sealed class VertexColorBakingTool : MeshLabTab, IUvToolAssetLifecycle, IUvTool3D, IUvToolUvContent, IUvToolFbxExport
+    internal sealed partial class VertexColorBakingTool : MeshLabTab, IUvToolAssetLifecycle, IUvTool3D, IUvToolUvContent, IUvToolFbxExport
     {
         UvToolContext ctx;
         UvCanvasView canvas;
@@ -93,7 +93,7 @@ namespace SashaRX.UnityMeshLab
         int selectedSubmeshIndex;
 
         // ── Bake Kind (AO vs Solid Color) ──
-        internal enum BakeKind { AO = 0, SolidColor = 1, TextureAO = 2 }
+        internal enum BakeKind { AO = 0, SolidColor = 1, TextureAO = 2, Layers = 3 }
         BakeKind bakeKind = BakeKind.AO;
         static readonly string[] bakeKindLabels = { "Vertex AO", "Solid Color", "Texture AO" };
         readonly TextureAoBakePanel textureAo = new TextureAoBakePanel();
@@ -124,6 +124,23 @@ namespace SashaRX.UnityMeshLab
         Dictionary<Mesh, float[]> bakedFinalAO;     // after blend + blur + brightness/contrast
         readonly Dictionary<Mesh, int> bakedSolidMeshes = new Dictionary<Mesh, int>();
         Color bakedSolidColor;
+
+        // The Prefab Variants the last Bake & Export All saved, offered for the scene instances of their source
+        // prefab that were selected then.
+        sealed class VariantOffer
+        {
+            public string SourceName { get; }
+            public List<(GameObject prefab, string path)> Variants { get; }
+            public List<GameObject> Instances { get; }
+
+            public VariantOffer(string sourceName, List<(GameObject prefab, string path)> variants, List<GameObject> instances)
+            {
+                SourceName = sourceName;
+                Variants = variants;
+                Instances = instances;
+            }
+        }
+        VariantOffer variantOffer;
         float bakeTimeSeconds;
         int   bakedVertexCount;
         int   lastTargetMeshCount;
@@ -273,6 +290,7 @@ namespace SashaRX.UnityMeshLab
             hierarchyEntriesBuilt = false;
             ScheduleHierarchyRefresh();
             if (!BakeInFlight) ActivatePreview();
+            if (bakeKind == BakeKind.Layers) RequestLayers();
         }
 
         public void BeforeAssetWrite() => RestorePreview();
@@ -343,6 +361,7 @@ namespace SashaRX.UnityMeshLab
 
         void Forget()
         {
+            ForgetLayers();
             CancelGpuJob();
             ClearResults();
             hierarchyEntries.Clear();
@@ -355,6 +374,7 @@ namespace SashaRX.UnityMeshLab
 
         public override void OnRefresh()
         {
+            ForgetLayers();
             textureAo.Clear();
             CancelGpuJob();
             RestorePreview();
@@ -415,7 +435,9 @@ namespace SashaRX.UnityMeshLab
             hierarchyRefreshQueued = false;
             // While the preview is on, the MeshFilters hold its clones: the list waits for the model's own meshes.
             if (!shown || !hierarchyMode || previewActive) return;
+            bool layerPreview = HideLayerPreviewForRefresh();
             RefreshHierarchyEntriesIfNeeded();
+            ShowLayerPreviewAfterRefresh(layerPreview);
             Repaint();
         }
 
@@ -669,6 +691,7 @@ namespace SashaRX.UnityMeshLab
             new GUIContent("Vertex AO", "Ambient occlusion or thickness into a vertex channel."),
             new GUIContent("Solid Color", "One colour into the vertex colours, a variant FBX per colour."),
             new GUIContent("Texture AO", "Ambient occlusion from a source model into a texture in the target's UVs."),
+            new GUIContent("Layers", "Vertex colours from a stack of layers: gradients, noise, palettes per piece, masks, blends."),
         };
 
         public override void OnDrawSidebar()
@@ -693,6 +716,8 @@ namespace SashaRX.UnityMeshLab
                 UiSection.Gap();
                 DrawApplyAndExportRow();
             }
+            else if (bakeKind == BakeKind.Layers)
+                DrawLayers();
             else if (bakeKind == BakeKind.TextureAO)
             {
                 var targets = ActiveEntries().Where(e => e.include && e.originalMesh && e.renderer &&
@@ -704,6 +729,7 @@ namespace SashaRX.UnityMeshLab
                 DrawSolidColorSettings();
                 UiSection.Gap();
                 DrawSolidBakeActionsRow();
+                DrawVariantOffer();
             }
         }
 
@@ -722,6 +748,9 @@ namespace SashaRX.UnityMeshLab
             bakeKind = (BakeKind)newKind;
             if (bakeKind != BakeKind.AO && previewActive)
                 RestorePreview();
+            if (bakeKind != BakeKind.Layers) RestoreLayerPreview();
+            else RequestLayers();
+            if (bakeKind == BakeKind.AO && !BakeInFlight) ActivatePreview();
             Repaint();
         }
 
@@ -750,13 +779,13 @@ namespace SashaRX.UnityMeshLab
             string fbxPath = ctx?.SourceFbxPath;
             string baseName = !string.IsNullOrEmpty(fbxPath) ? System.IO.Path.GetFileNameWithoutExtension(fbxPath) : "(no FBX)";
             UiStatus.Note("Writes " + string.Join(", ", variants.Select(v => $"{baseName}_{v.suffix}.fbx")) +
-                ". Collision meshes are skipped; a file there is overwritten.");
+                ", and for a prefab's instance a Prefab Variant of that prefab showing each FBX. Collision meshes are skipped; a file there is overwritten.");
         });
 
         void DrawSolidBakeActionsRow()
         {
             if (UiActions.Primary("Bake & Export All", "Paint each variant's colour and write its FBX next to the source.", UiJob.BusyReason))
-                Later(ExecuteBakeAndExportVariants);
+                Later(() => ExecuteBakeAndExportVariants(variants));
             if (UiActions.Button("Preview First Variant", "Paint the first variant's colour on the model, to look at it. Nothing is written.", UiRole.Check))
                 ExecuteBakeFirstVariant();
         }
@@ -792,11 +821,11 @@ namespace SashaRX.UnityMeshLab
             Repaint();
         }
 
-        void ExecuteBakeAndExportVariants()
+        void ExecuteBakeAndExportVariants(List<VariantExportPipeline.Variant> toExport)
         {
-            if (variants.Count == 0)
+            if (toExport.Count == 0)
             {
-                UvtLog.Warn("[Vertex Colors] No variants defined.");
+                UvtLog.Warn("[Vertex Colors] No toExport defined.");
                 return;
             }
             var entries = ActiveEntries()
@@ -850,30 +879,89 @@ namespace SashaRX.UnityMeshLab
 
             var fbxExporter = ctx.Assets;
 
-            var sourcePrefab = ResolveSourcePrefab();
+            var selected = SelectedObject();
+            var sourcePrefab = VariantExportPipeline.SourcePrefabOf(selected);
             if (sourcePrefab == null)
                 UvtLog.Warn("[Vertex Colors] No source prefab on selection — exporting FBX only.");
 
             var results = VariantExportPipeline.ExportVariants(
                 fbxExporter, sourceFbxPath, sourcePrefab,
-                entries, variants,
-                VariantExportPipeline.ConflictPolicy.Overwrite);
+                entries, toExport,
+                VariantExportPipeline.ConflictPolicy.Overwrite, LayerModelRoot(entries), LayerStackInput());
 
             int ok = results.Count(r => r.ok);
             int fail = results.Count - ok;
-            UvtLog.Info($"[Vertex Colors] Variant export — {ok} ok, {fail} failed (of {variants.Count}).");
+            UvtLog.Info($"[Vertex Colors] Variant export — {ok} ok, {fail} failed (of {toExport.Count}).");
             foreach (var r in results)
                 if (!r.ok) UvtLog.Error($"[Vertex Colors] '{r.suffix}': {r.error}");
 
+            variantOffer = null;
+            var saved = results.Where(r => r.ok && !string.IsNullOrEmpty(r.prefabPath))
+                .Select(r => (prefab: AssetDatabase.LoadAssetAtPath<GameObject>(r.prefabPath), path: r.prefabPath))
+                .Where(v => v.prefab != null).ToList();
+            if (sourcePrefab != null && saved.Count > 0)
+            {
+                variantOffer = new VariantOffer(sourcePrefab.transform.root.name, saved,
+                    VariantExportPipeline.InstancesOf(sourcePrefab, Selection.gameObjects.Append(selected)));
+            }
             Repaint();
         }
 
-        GameObject ResolveSourcePrefab()
+        // The object the model was selected through: the LODGroup's, else the first mesh's.
+        GameObject SelectedObject()
         {
             GameObject go = ctx?.LodGroup != null ? ctx.LodGroup.gameObject : null;
             if (go == null && ctx?.MeshEntries != null && ctx.MeshEntries.Count > 0)
                 go = ctx.MeshEntries[0].renderer != null ? ctx.MeshEntries[0].renderer.gameObject : null;
-            return VariantExportPipeline.SourcePrefabOf(go);
+            return go;
+        }
+
+        // The variants just saved, each with a button that puts it in place of the selected instances.
+        void DrawVariantOffer()
+        {
+            if (variantOffer == null) return;
+            variantOffer.Instances.RemoveAll(i => i == null);
+            UiSection.Gap();
+            UiSection.Draw("Prefab Variants", () =>
+            {
+                var offer = variantOffer;
+                var prefabs = offer.Variants.Where(v => v.prefab != null).ToList();
+                foreach (var (prefab, path) in prefabs)
+                    UiStatus.Line(UiState.Ok, $"{prefab.name}: a Prefab Variant of {offer.SourceName}", path);
+                foreach (var prefab in prefabs.Select(v => v.prefab))
+                    DrawUseVariantButton(offer, prefab);
+                if (UiActions.Button("Keep the Scene as It Is", "Close this offer; the variants stay in the project."))
+                    variantOffer = null;
+            });
+        }
+
+        void DrawUseVariantButton(VariantOffer offer, GameObject prefab)
+        {
+            int count = offer.Instances.Count;
+            string blockedBy = count == 0
+                ? $"No instance of {offer.SourceName} was selected in the scene. A prefab inside another prefab's instance is changed in that prefab."
+                : UiJob.BusyReason;
+            string instances = count == 1 ? "1 Instance" : $"{count} Instances";
+            if (UiActions.Button($"Use {prefab.name} on {instances}",
+                    $"The selected instance(s) of {offer.SourceName} become instances of {prefab.name}: their place, name and overrides stay. Undo puts them back.",
+                    UiRole.Apply, blockedBy))
+                Later(() => UseVariant(prefab));
+        }
+
+        void UseVariant(GameObject prefab)
+        {
+            if (variantOffer == null || prefab == null) return;
+            // The shown model gives back its preview and working meshes first: a mesh swapped in for a preview
+            // would otherwise stay on the instances as an override of the variant.
+            RestorePreview();
+            ctx?.RefreshShown();
+            int swapped = VariantExportPipeline.UseVariant(variantOffer.Instances, prefab);
+            UvtLog.Info($"[Vertex Colors] {swapped} instance(s) of '{variantOffer.SourceName}' now use '{prefab.name}'.");
+            variantOffer = null;
+            // The instances show the variant FBX's meshes now: the model is read again, with them and that FBX.
+            ctx?.RefreshShown();
+            OnRefresh();
+            Repaint();
         }
 
         // Bake, Load from Mesh and, in Hierarchy mode, Rebake Selected. A bake in flight shows in the strip at the
@@ -998,6 +1086,7 @@ namespace SashaRX.UnityMeshLab
                 return variants.Count > 0 && variants[0].color.Equals(bakedSolidColor) && mesh != null &&
                     bakedSolidMeshes.TryGetValue(mesh, out int revision) && EditorUtility.GetDirtyCount(mesh) == revision;
             }
+            if (bakeKind == BakeKind.Layers) return IsLayerSaveEntry(entry);
             if (bakeKind != BakeKind.AO) return false;
             if (applySelectedRendererOnly && entry.renderer != (Selection.activeGameObject != null
                 ? Selection.activeGameObject.GetComponentInParent<Renderer>() : null)) return false;
@@ -1022,7 +1111,7 @@ namespace SashaRX.UnityMeshLab
                     copy.writtenChannels = uv >= 0 ? (FbxExportIntent)(1 << uv) : FbxExportIntent.VertexColors;
                 }
                 // So is a baked solid colour: a Read/Write-disabled import would otherwise count as unedited.
-                else if (bakeKind == BakeKind.SolidColor)
+                else if (bakeKind == BakeKind.SolidColor || bakeKind == BakeKind.Layers)
                     copy.writtenChannels = FbxExportIntent.VertexColors;
                 entries.Add(copy);
             }
@@ -2375,8 +2464,15 @@ namespace SashaRX.UnityMeshLab
 
         void ActivatePreview()
         {
-            if (bakedFinalAO == null || previewActive) return;
+            // The Layers preview owns the model while Layers is chosen; AO's comes back on a switch to AO.
+            if (bakedFinalAO == null || previewActive || bakeKind == BakeKind.Layers) return;
+            PreviewMaterial();
+            ActivateAoPreview();
+        }
 
+        // The unlit material the previews show vertex colours with, made once.
+        Material PreviewMaterial()
+        {
             if (previewMaterial == null)
             {
                 var sh = Shader.Find("Hidden/Internal-Colored");
@@ -2389,7 +2485,11 @@ namespace SashaRX.UnityMeshLab
                 previewMaterial.SetInt("_Cull", (int)CullMode.Back);
                 previewMaterial.SetInt("_ZWrite", 1);
             }
+            return previewMaterial;
+        }
 
+        void ActivateAoPreview()
+        {
             var previewedMeshFilters = new HashSet<MeshFilter>();
             foreach (var e in ActiveEntries())
             {
@@ -2424,6 +2524,7 @@ namespace SashaRX.UnityMeshLab
 
         internal void RestorePreview()
         {
+            RestoreLayerPreview();
             if (!previewActive && previewBackups.Count == 0 && previewMeshes.Count == 0) return;
             foreach (var (mf, originalMesh, originalMats) in previewBackups)
             {

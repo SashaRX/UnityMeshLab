@@ -34,6 +34,7 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/LightProbesOverlay.cs",
             "Editor/Tools/PrepareTool.cs",
             "Editor/Tools/VertexColorBakingTool.cs",
+            "Editor/Tools/VertexColorBakingTool.Layers.cs",
             "Editor/Tools/TextureAoBakePanel.cs",
             "Editor/Tools/LodGenerationTool.cs",
             "Editor/Tools/PivotTool.cs",
