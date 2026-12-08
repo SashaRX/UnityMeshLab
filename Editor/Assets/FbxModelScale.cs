@@ -118,7 +118,27 @@ namespace SashaRX.UnityMeshLab
             var added = FileIdRebind.AddedTo(guid, Ids(everything)).Where(f => f != file).ToList();
             if (added.Count > 0)
                 return $"{added.Count} scene/prefab file(s) add to the model outside '{holder.file}' ({string.Join(", ", added.Take(3))}): what they add would not be resized. Remove those first";
-            return HolderRefusal(holder, plan.model) ?? DownstreamRefusal(holder);
+            return ForeignMeshRefusal(instance, plan.modelPath) ?? HolderRefusal(holder, plan.model) ?? DownstreamRefusal(holder);
+        }
+
+        // The picked instance shows what every level sets: a node of the model that shows or collides with a mesh
+        // of another file would shrink with the instance while its mesh stays the size it is.
+        static string ForeignMeshRefusal(Transform instance, string modelPath)
+        {
+            foreach (var t in instance.GetComponentsInChildren<Transform>(true))
+            {
+                // Only the model's own components: what a level added is resized with its object, or refused by the holder's check.
+                bool Own(Component c) => AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromOriginalSource(c)) == modelPath;
+                var filter = t.GetComponent<MeshFilter>();
+                if (filter != null && filter.sharedMesh != null && Own(filter)
+                    && AssetDatabase.GetAssetPath(filter.sharedMesh) != modelPath)
+                    return $"'{t.name}' shows the mesh '{filter.sharedMesh.name}' of another file, which would not grow with the model. Revert that override first";
+                foreach (var collider in t.GetComponents<MeshCollider>())
+                    if (collider.sharedMesh != null && Own(collider)
+                        && AssetDatabase.GetAssetPath(collider.sharedMesh) != modelPath)
+                        return $"'{t.name}' collides with the mesh '{collider.sharedMesh.name}' of another file, which would not grow with the model. Revert that override first";
+            }
+            return null;
         }
 
         static List<long> Ids(IEnumerable<UnityEngine.Object> objects)
