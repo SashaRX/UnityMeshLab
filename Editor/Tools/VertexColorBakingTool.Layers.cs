@@ -528,12 +528,16 @@ namespace SashaRX.UnityMeshLab
         void RestoreLayerPreview()
         {
             if (layerPreviewBackups.Count == 0 && layerPreviewClones.Count == 0) return;
+            // Only what is still the preview's goes back: a mesh or a material slot the user assigned
+            // meanwhile stays.
             foreach (var (filter, mesh, materials) in layerPreviewBackups)
             {
                 if (filter == null) continue;
-                filter.sharedMesh = mesh;
+                if (layerPreviewClones.TryGetValue(filter, out var clone) && filter.sharedMesh == clone)
+                    filter.sharedMesh = mesh;
                 var renderer = filter.GetComponent<MeshRenderer>();
-                if (renderer != null) renderer.sharedMaterials = materials;
+                if (renderer != null)
+                    renderer.sharedMaterials = PreviewSafetyGuard.MaterialsForWrite(renderer, materials, previewMaterial);
             }
             layerPreviewBackups.Clear();
             foreach (var clone in layerPreviewClones.Values)
@@ -553,14 +557,16 @@ namespace SashaRX.UnityMeshLab
         // steps, where its colours still hold.
         static void LayerPreviewOwner(VertexColorBakingTool tool, bool on)
         {
-            if (on) PreviewMeshSwaps.Register(tool, tool.RestoreLayerPreviewForScene);
+            if (on) PreviewMeshSwaps.Register(tool, tool.RestoreLayerPreviewFor);
             else PreviewMeshSwaps.Unregister(tool);
         }
 
-        void RestoreLayerPreviewForScene()
+        // showAgain: a save or play mode puts the preview back afterwards; another preview taking the
+        // model (the hub's Checker, Shells or Lightmap view, its rebuild after Undo) does not.
+        void RestoreLayerPreviewFor(bool showAgain)
         {
             RestoreLayerPreview();
-            if (layerPreviewOn) EditorApplication.delayCall += ShowLayerPreviewAfterSave;
+            if (showAgain && layerPreviewOn) EditorApplication.delayCall += ShowLayerPreviewAfterSave;
         }
 
         // A save's own delayed steps (FbxSceneSaveGuard's Resume puts the scene edits' working meshes back) run

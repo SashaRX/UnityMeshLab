@@ -11,10 +11,11 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class PreviewMeshSwaps
     {
-        static readonly Dictionary<object, Action> restores = new Dictionary<object, Action>();
+        static readonly Dictionary<object, Action<bool>> restores = new Dictionary<object, Action<bool>>();
 
-        /// <summary>An owner's swaps stand in the scene; <paramref name="restore"/> puts the model's own back.</summary>
-        internal static void Register(object owner, Action restore)
+        /// <summary>An owner's swaps stand in the scene; <paramref name="restore"/> puts the model's own back,
+        /// and its argument says whether the owner may show its preview again once the caller is done.</summary>
+        internal static void Register(object owner, Action<bool> restore)
         {
             if (owner != null && restore != null) restores[owner] = restore;
         }
@@ -25,11 +26,13 @@ namespace SashaRX.UnityMeshLab
             if (owner != null) restores.Remove(owner);
         }
 
-        /// <summary>Every registered owner puts the model's own meshes and materials back.</summary>
-        internal static void RestoreAll()
+        /// <summary>Every registered owner puts the model's own meshes and materials back. With
+        /// <paramref name="showAgain"/> (a save, play mode) an owner shows its preview again afterwards; without
+        /// it (another preview takes the model, a rebuild) it leaves the model to the caller.</summary>
+        internal static void RestoreAll(bool showAgain)
         {
             foreach (var restore in restores.Values.ToList())
-                restore();
+                restore(showAgain);
         }
     }
 }
