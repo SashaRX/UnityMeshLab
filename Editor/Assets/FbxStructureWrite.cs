@@ -25,6 +25,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using FbxDouble3 = Autodesk.Fbx.FbxDouble3;
 using FbxMesh = Autodesk.Fbx.FbxMesh;
 using FbxNode = Autodesk.Fbx.FbxNode;
 using FbxScene = Autodesk.Fbx.FbxScene;
@@ -65,6 +66,29 @@ namespace SashaRX.UnityMeshLab
             public string name;
             public Vector3 offset;
             public Vector3[] expected;
+        }
+
+        /// <summary>
+        /// A node of the file whose pivot moves (<see cref="nodeMoves"/>): the node goes to
+        /// <see cref="pivot"/> (its own Unity space), the children in <see cref="kept"/> stay where they
+        /// are and those in <see cref="carried"/> move with it (their points shifted as its own are).
+        /// </summary>
+        internal sealed class NodeMove
+        {
+            /// <summary>The node's path below the imported root (CollisionHierarchyAnalyzer.RelativePath).</summary>
+            public string path;
+            public Vector3 pivot;
+            /// <summary>The node's placement in the imported root's space.</summary>
+            public Matrix4x4 rootFromNode;
+            /// <summary>A mesh of the model, and its node's placement in the root's space: what relates Unity's space to the file's.</summary>
+            public string referenceMesh;
+            public Matrix4x4 rootFromReference;
+            /// <summary>The node's local position its import must have afterwards.</summary>
+            public Vector3 expected;
+            /// <summary>Its children kept in place, by path, with the local position each must import at.</summary>
+            public readonly List<(string path, Vector3 expected)> kept = new List<(string, Vector3)>();
+            /// <summary>Its children that move with it, by path.</summary>
+            public readonly List<string> carried = new List<string>();
         }
 
         /// <summary>
@@ -133,12 +157,17 @@ namespace SashaRX.UnityMeshLab
         /// a trial import before the file is replaced). Faces, UVs, normals and nodes are kept.
         /// </summary>
         internal readonly List<PointShift> pointShifts = new List<PointShift>();
+        /// <summary>
+        /// Nodes whose pivot moves (a part's pivot): the node's translation takes the move, its children
+        /// kept in place take it back; its points are shifted through <see cref="pointShifts"/>.
+        /// </summary>
+        internal readonly List<NodeMove> nodeMoves = new List<NodeMove>();
         internal readonly List<string> refusals = new List<string>();
         /// <summary>A mesh written whole carries UV1 work (repack, transfer) of its own.</summary>
         internal bool wholeMeshUv1Edited;
 
         public bool IsEmpty => lods.Count == 0 && reshaped.Count == 0 && joins.Count == 0 && collisions.Count == 0 && materials.Count == 0 && refusals.Count == 0
-            && rootPlacements.Count == 0 && merges.Count == 0 && splits.Count == 0 && pointShifts.Count == 0;
+            && rootPlacements.Count == 0 && merges.Count == 0 && splits.Count == 0 && pointShifts.Count == 0 && nodeMoves.Count == 0;
 
         /// <summary>Meshes written whole by the structure step; the channel step leaves them out.</summary>
         internal ICollection<string> WholeMeshNames() => new HashSet<string>(lods.Select(l => l.name).Concat(reshaped.Select(r => r.name))
@@ -1006,6 +1035,7 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (var (name, mesh) in plan.reshaped) RequirePlaceable(Ref(name), mesh, name);
             var shifts = ShiftTargets(tagged, plan, Ref);
+            var moves = NodeMoveTargets(document, plan, Ref);
             var placements = plan.rootPlacements.Select(p => (target: RootPlacementTarget(document, tagged, p.path, preserveHierarchy), p.mesh)).ToList();
             foreach (var (target, mesh) in placements) RequirePlaceable(target, mesh, target.name);
             foreach (var lod in plan.lods.Where(l => l.materials != null))
@@ -1116,6 +1146,12 @@ namespace SashaRX.UnityMeshLab
                 log.Add($"'{shift.name}': every point moved by ({shift.offset.x:G6}, {shift.offset.y:G6}, {shift.offset.z:G6}) for the pivot; faces, channels and nodes kept");
                 changes++;
             }
+            foreach (var move in moves)
+            {
+                MoveNode(move);
+                log.Add($"'{move.node.GetName()}': pivot moved, {move.kept.Count} child node(s) kept in place");
+                changes++;
+            }
             // After the kept node took the merged geometry: a node it shared its mesh with keeps that mesh alive.
             foreach (var (merge, node) in mergeRemovals)
             {
@@ -1172,6 +1208,149 @@ namespace SashaRX.UnityMeshLab
                 point[2] += fz;
                 r.mesh.SetControlPointAt(point, i);
             }
+        }
+
+        // ── Node pivot ──
+
+        sealed class NodeMoveTarget
+        {
+            public FbxNode node;
+            public readonly List<FbxNode> kept = new List<FbxNode>();
+            // The node's translation change (its parent's space), and its children's (its own space).
+            public double[] translation, back;
+        }
+
+        // Each node move's node and children, resolved and checked, and the vectors it takes, worked out
+        // before the document changes. The pivot's Unity vector reaches the file through a mesh of the
+        // model: Unity's space of that mesh maps into its control points (the import's fit), and those
+        // through the mesh's node into the scene; the node's and its parent's global transforms bring
+        // that vector into their own spaces.
+        static List<NodeMoveTarget> NodeMoveTargets(FbxSourceDocument document, FbxStructurePlan plan, Func<string, Reference> resolve)
+        {
+            var targets = new List<NodeMoveTarget>();
+            if (plan.nodeMoves.Count == 0) return targets;
+            if (plan.nodeMoves.Count > 1)
+                throw new FbxStructureRefusalException("one part's pivot is moved at a time");
+            if (plan.merges.Count > 0 || plan.splits.Count > 0)
+                throw new FbxStructureRefusalException("a pivot move is saved on its own, not with a merge or a split of nodes");
+            foreach (var move in plan.nodeMoves)
+            {
+                var node = NodeAtImportedPath(document, move.path)
+                    ?? throw new FbxStructureRefusalException($"'{CollisionHierarchyAnalyzer.NodeName(move.path)}' is not a node of the FBX");
+                string name = node.GetName();
+                for (var at = node; at != null; at = at.GetParent())
+                    if (FbxStructureEdit.HasTransformAnimation(at))
+                        throw new FbxStructureRefusalException($"'{name}': '{at.GetName()}' is animated; the pivot of an animated part cannot be moved");
+                var target = new NodeMoveTarget { node = node };
+                var carried = new HashSet<FbxNode>();
+                foreach (var path in move.carried)
+                    carried.Add(NodeAtImportedPath(document, path)
+                        ?? throw new FbxStructureRefusalException($"'{CollisionHierarchyAnalyzer.NodeName(path)}' is not a node of the FBX"));
+                foreach (var (path, _) in move.kept)
+                    target.kept.Add(NodeAtImportedPath(document, path)
+                        ?? throw new FbxStructureRefusalException($"'{CollisionHierarchyAnalyzer.NodeName(path)}' is not a node of the FBX"));
+                for (int i = 0; i < node.GetChildCount(); i++)
+                {
+                    var child = node.GetChild(i);
+                    if (target.kept.Contains(child)) continue;
+                    if (!carried.Contains(child))
+                        throw new FbxStructureRefusalException($"'{name}': its child node '{child.GetName()}' is not in Unity's import of the model, and would move with it");
+                }
+                foreach (var child in target.kept)
+                {
+                    if (child.GetParent() != node)
+                        throw new FbxStructureRefusalException($"'{child.GetName()}' is not a child of '{name}' in the FBX");
+                    if (FbxStructureEdit.HasTransformCurves(child))
+                        throw new FbxStructureRefusalException($"'{child.GetName()}' has transform curves, which would put its old place back when they play");
+                }
+                if (FbxStructureEdit.HasTransformCurves(node))
+                    throw new FbxStructureRefusalException($"'{name}' has transform curves, which would put its old place back when they play");
+                var reference = resolve(move.referenceMesh);
+                var global = SceneVector(move, reference);
+                var nodeLinear = FbxPolygonCopy.Affine.Of(node.EvaluateGlobalTransform()).linear;
+                var parent = node.GetParent();
+                var parentLinear = parent != null ? FbxPolygonCopy.Affine.Of(parent.EvaluateGlobalTransform()).linear : FbxPolygonCopy.Affine.Identity().linear;
+                target.back = Solve3(nodeLinear, global)
+                    ?? throw new FbxStructureRefusalException($"'{name}' is scaled to zero in the FBX");
+                target.translation = Solve3(parentLinear, global)
+                    ?? throw new FbxStructureRefusalException($"'{name}': its parent is scaled to zero in the FBX");
+                targets.Add(target);
+            }
+            return targets;
+        }
+
+        // The node's pivot as a vector of the FBX scene: from the node's Unity space into the reference
+        // mesh's, into its control points, and through its node's placement.
+        static double[] SceneVector(FbxStructurePlan.NodeMove move, Reference reference)
+        {
+            var inRoot = move.rootFromNode.MultiplyVector(move.pivot);
+            if (Mathf.Abs(move.rootFromReference.determinant) < 1e-12f)
+                throw new FbxStructureRefusalException($"'{move.referenceMesh}' is scaled to zero in Unity's import");
+            var inReference = move.rootFromReference.inverse.MultiplyVector(inRoot);
+            reference.fit.OffsetToFbx(inReference.x, inReference.y, inReference.z, out double fx, out double fy, out double fz);
+            var placement = FbxPolygonCopy.Affine.Placement(reference.node).linear;
+            return new[]
+            {
+                placement[0] * fx + placement[1] * fy + placement[2] * fz,
+                placement[3] * fx + placement[4] * fy + placement[5] * fz,
+                placement[6] * fx + placement[7] * fy + placement[8] * fz,
+            };
+        }
+
+        // x with m·x = b (m row by row), or null when m has no inverse.
+        internal static double[] Solve3(double[] m, double[] b)
+        {
+            double det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+            double scale = 0;
+            foreach (double v in m) scale = Math.Max(scale, Math.Abs(v));
+            if (scale == 0 || Math.Abs(det) <= 1e-12 * scale * scale * scale) return null;
+            double Det(double[] c) => c[0] * (c[4] * c[8] - c[5] * c[7]) - c[1] * (c[3] * c[8] - c[5] * c[6]) + c[2] * (c[3] * c[7] - c[4] * c[6]);
+            var x = new double[3];
+            for (int column = 0; column < 3; column++)
+            {
+                var replaced = (double[])m.Clone();
+                for (int row = 0; row < 3; row++) replaced[row * 3 + column] = b[row];
+                x[column] = Det(replaced) / det;
+            }
+            return x;
+        }
+
+        // The node goes to its pivot (its translation, in its parent's space); the children it does not
+        // carry take that back in its space, so they stay where they were.
+        static void MoveNode(NodeMoveTarget move)
+        {
+            var t = move.node.LclTranslation.Get();
+            move.node.LclTranslation.Set(new FbxDouble3(t[0] + move.translation[0], t[1] + move.translation[1], t[2] + move.translation[2]));
+            foreach (var child in move.kept)
+            {
+                var c = child.LclTranslation.Get();
+                child.LclTranslation.Set(new FbxDouble3(c[0] - move.back[0], c[1] - move.back[1], c[2] - move.back[2]));
+            }
+        }
+
+        // The node at a path below the imported root (CollisionHierarchyAnalyzer.RelativePath), mesh or not:
+        // read with the file's single top node as the imported root or below it, refused when both match.
+        static FbxNode NodeAtImportedPath(FbxSourceDocument document, string importedPath)
+        {
+            if (string.IsNullOrEmpty(importedPath) || importedPath == ".") return null;
+            var root = document.Scene.GetRootNode();
+            var wrapper = root.GetChildCount() == 1 ? root.GetChild(0) : null;
+            string wrappedPath = wrapper != null ? CollisionHierarchyAnalyzer.PathPart(wrapper.GetName(), 0) + "/" + importedPath : null;
+            FbxNode found = null;
+            var nodes = new Stack<FbxNode>();
+            nodes.Push(root);
+            while (nodes.Count > 0)
+            {
+                var node = nodes.Pop();
+                for (int i = 0; i < node.GetChildCount(); i++) nodes.Push(node.GetChild(i));
+                if (node == root) continue;
+                string path = CollisionNodePath(node);
+                if (path != importedPath && path != wrappedPath) continue;
+                if (found != null)
+                    throw new FbxStructureRefusalException($"'{CollisionHierarchyAnalyzer.NodeName(importedPath)}' matches several nodes of the FBX");
+                found = node;
+            }
+            return found;
         }
 
         // A mesh written whole is built from Unity's mesh, which the import triangulated: the quads
