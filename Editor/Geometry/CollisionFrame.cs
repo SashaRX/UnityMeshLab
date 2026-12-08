@@ -48,8 +48,8 @@ namespace SashaRX.UnityMeshLab
                     if (Mathf.Abs(Vector3.Dot(axis, a)) < Mathf.Abs(Vector3.Dot(across, a))) across = axis;
                 b = across;
             }
-            var c = Vector3.Cross(a, b.Value).normalized;
-            var square = new[] { a, Vector3.Cross(c, a).normalized, c };
+            var c = MeshGeometry.UnitDirection(Vector3.Cross(a, b.Value));
+            var square = new[] { a, MeshGeometry.UnitDirection(Vector3.Cross(c, a)), c };
             return Ordered(square);
         }
 
@@ -78,7 +78,7 @@ namespace SashaRX.UnityMeshLab
                 var cross = Vector3.Cross(positions[indices[t + 1]] - positions[indices[t]], positions[indices[t + 2]] - positions[indices[t]]);
                 double area = cross.magnitude * .5;
                 if (!(area > 0)) continue;
-                faces.Add((cross.normalized, area));
+                faces.Add((MeshGeometry.UnitDirection(cross), area));
                 total += area;
             }
             faces.Sort((x, y) => y.area.CompareTo(x.area));
@@ -90,7 +90,7 @@ namespace SashaRX.UnityMeshLab
                 Vector3 n = normal;
                 for (int d = 0; d < sums.Count && found < 0; d++)
                 {
-                    var dir = sums[d].sum.normalized;
+                    var dir = MeshGeometry.UnitDirection(sums[d].sum);
                     float dot = Vector3.Dot(dir, n);
                     if (Mathf.Abs(dot) < cosSnap) continue;
                     if (dot < 0) n = -n;
@@ -101,7 +101,7 @@ namespace SashaRX.UnityMeshLab
             }
             var directions = new List<Direction>();
             foreach (var (sum, area) in sums)
-                if (area >= total * MinShare) directions.Add(new Direction { normal = sum.normalized, area = area });
+                if (area >= total * MinShare) directions.Add(new Direction { normal = MeshGeometry.UnitDirection(sum), area = area });
             directions.Sort((x, y) => y.area.CompareTo(x.area));
             return directions;
         }

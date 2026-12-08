@@ -71,6 +71,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AMillimetreBlockIsFramedAsAMetreOne()
+        {
+            // Vector3.normalized zeroes a vector shorter than 1e-5: a small part's face normals must not.
+            var turn = Quaternion.Euler(0, 30, 0);
+            var (positions, indices) = KnobbedBlock();
+            var small = Turned(positions.Select(p => p * .001f).ToArray(), turn);
+            var axes = CollisionFrame.Axes(small, indices);
+
+            AssertSameAxis(turn * Vector3.right, axes[0], "x");
+            AssertSameAxis(Vector3.up, axes[1], "y");
+            AssertSameAxis(turn * Vector3.forward, axes[2], "z");
+            Assert.AreEqual(.002f, CollisionFrame.Bounds(small, axes).Size.x, 1e-6f);
+        }
+
+        [Test]
         public void ABlockOffItsAxesByLessThanTheSnapKeepsThem()
         {
             var (positions, indices) = KnobbedBlock();
