@@ -2296,6 +2296,7 @@ namespace SashaRX.UnityMeshLab
             if (CheckerTexturePreview.IsActive) CheckerTexturePreview.Restore();
             if (ShellColorModelPreview.IsActive)
                 ShellColorModelPreview.Restore();
+            VertexColorBakingTool.RestoreLayerPreviews();
             RestoreLightmapPreview();
         }
 
