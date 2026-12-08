@@ -73,6 +73,8 @@ namespace SashaRX.UnityMeshLab
             /// <summary>The node whose mesh takes the others' polygons (MergeNodes), and the nodes that leave with theirs; null otherwise.</summary>
             internal Transform mergeInto;
             internal readonly List<Transform> mergedAway = new List<Transform>();
+            /// <summary>What the write did, in words read before the reimport destroys the nodes that left.</summary>
+            internal string removedWords;
         }
 
         /// <summary>Why <paramref name="name"/> cannot name a node; null when it can.</summary>
@@ -212,6 +214,7 @@ namespace SashaRX.UnityMeshLab
                 var node = string.IsNullOrEmpty(path) || path == "." ? null : CollisionHierarchyAnalyzer.Find(root, path);
                 outcome.refusal = node == null ? "pick a node below the model's root: the root stands for the file" : null;
                 plan.removed = node;
+                if (node != null) plan.removedWords = $"'{node.name}' and every node below it removed";
                 if (outcome.Done)
                 {
                     var below = node.GetComponentsInChildren<Transform>(true);
@@ -263,6 +266,7 @@ namespace SashaRX.UnityMeshLab
                     : MergeRefusal(plan);
                 if (outcome.Done)
                 {
+                    plan.removedWords = $"{string.Join(", ", plan.mergedAway.Select(t => $"'{t.name}'"))} merged into '{plan.mergeInto.name}'";
                     var gone = new HashSet<Transform>(plan.mergedAway);
                     foreach (var t in root.GetComponentsInChildren<Transform>(true))
                     {
@@ -393,8 +397,7 @@ namespace SashaRX.UnityMeshLab
             ReloadScenes(outcome.rebound);
             string what = plan.moved != null ? $"'{plan.moved.name}' moved under '{plan.newParent.name}'"
                 : plan.addedUnder != null ? $"empty node '{plan.addedName}' added under '{plan.addedUnder.name}'"
-                : plan.removed != null ? $"'{plan.removed.name}' and every node below it removed"
-                : plan.mergeInto != null ? $"{string.Join(", ", plan.mergedAway.Select(t => $"'{t.name}'"))} merged into '{plan.mergeInto.name}'"
+                : plan.removedWords != null ? plan.removedWords
                 : plan.split != null ? $"'{plan.split.name}' split into {plan.splitParts.Count} element(s): {string.Join(", ", plan.splitParts)}"
                 : string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"));
             UvtLog.Info($"[FBX Rename] '{modelPath}': {what}; {outcome.rebound.Count} scene/prefab file(s) rebound");
@@ -771,6 +774,15 @@ namespace SashaRX.UnityMeshLab
                 if (FbxPolygonChecks.Concave(mesh, minCorners: 5) > 0)
                     throw new FbxStructureRefusalException($"'{name}' has concave polygons of more than four corners, which the merge could not cut as Unity's import does; triangulate them first");
             }
+            // The copy places the others where the file shows them now: a motion between them and the kept node would be lost.
+            var keptChain = Chain(kept);
+            foreach (var node in others)
+            {
+                var animated = Chain(node).Where(n => !keptChain.Contains(n)).Concat(keptChain.Where(n => !Chain(node).Contains(n)))
+                    .FirstOrDefault(FbxStructureEdit.HasTransformAnimation);
+                if (animated != null)
+                    throw new FbxStructureRefusalException($"'{animated.GetName()}' is animated: '{node.GetName()}' moves against '{kept.GetName()}', which one mesh cannot keep");
+            }
             // Unity takes the file's only top-level node as the model's root: going down to one would change it.
             var top = document.Scene.GetRootNode();
             int leavingTop = others.Count(n => n.GetParent() == top);
@@ -815,6 +827,14 @@ namespace SashaRX.UnityMeshLab
             // The copy carries the file's normals but no smoothing: it takes smoothing that follows them.
             document.RefreshMeshes();
             document.SmoothFromNormals(new List<FbxMesh> { made });
+        }
+
+        // A node and every node above it, up to the scene's root.
+        static List<FbxNode> Chain(FbxNode node)
+        {
+            var chain = new List<FbxNode>();
+            for (var at = node; at != null; at = at.GetParent()) chain.Add(at);
+            return chain;
         }
 
         // The split node's mesh as one mesh per element on new children; the node keeps no mesh.
