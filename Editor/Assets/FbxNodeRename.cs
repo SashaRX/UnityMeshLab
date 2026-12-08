@@ -70,6 +70,11 @@ namespace SashaRX.UnityMeshLab
             internal Transform split;
             /// <summary>The element nodes the split made, as the write names them.</summary>
             internal readonly List<string> splitParts = new List<string>();
+            /// <summary>The node whose mesh takes the others' polygons (MergeNodes), and the nodes that leave with theirs; null otherwise.</summary>
+            internal Transform mergeInto;
+            internal readonly List<Transform> mergedAway = new List<Transform>();
+            /// <summary>What the write did, in words read before the reimport destroys the nodes that left.</summary>
+            internal string removedWords;
         }
 
         /// <summary>Why <paramref name="name"/> cannot name a node; null when it can.</summary>
@@ -209,10 +214,11 @@ namespace SashaRX.UnityMeshLab
                 var node = string.IsNullOrEmpty(path) || path == "." ? null : CollisionHierarchyAnalyzer.Find(root, path);
                 outcome.refusal = node == null ? "pick a node below the model's root: the root stands for the file" : null;
                 plan.removed = node;
+                if (node != null) plan.removedWords = $"'{node.name}' and every node below it removed";
                 if (outcome.Done)
                 {
                     var below = node.GetComponentsInChildren<Transform>(true);
-                    outcome.refusal = RemovalRefusal(plan, below);
+                    outcome.refusal = RemovalRefusal(plan, below, $"'{node.name}' or a node below it");
                     if (outcome.Done)
                         foreach (var t in root.GetComponentsInChildren<Transform>(true))
                         {
@@ -229,8 +235,108 @@ namespace SashaRX.UnityMeshLab
             return Run(plan, outcome);
         }
 
+        /// <summary>
+        /// Puts the meshes of the nodes at <paramref name="otherPaths"/> into the mesh of the node at
+        /// <paramref name="keptPath"/>, in the FBX of the model at <paramref name="modelPath"/>: their polygons
+        /// with all their values, placed in the kept node's space where the file shows them, each on its own
+        /// material (the kept node takes the materials it lacks). The kept node and its mesh keep their names
+        /// and IDs; the other nodes leave the file. Refused for the root, a node with children among the others
+        /// (move them out first), a skinned or shared mesh, LOD levels mixed, and where a scene or prefab
+        /// refers to what leaves or the sidecar keeps data for any of the meshes.
+        /// </summary>
+        internal static Outcome MergeNodes(string modelPath, string keptPath, IReadOnlyList<string> otherPaths)
+        {
+            var outcome = new Outcome();
+            var plan = new Plan { modelPath = modelPath };
+            outcome.refusal = ModelRefusal(modelPath, null);
+            if (outcome.Done)
+            {
+                plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+                var root = plan.model.transform;
+                Transform At(string path) => string.IsNullOrEmpty(path) || path == "." ? null : CollisionHierarchyAnalyzer.Find(root, path);
+                plan.mergeInto = At(keptPath);
+                foreach (string path in otherPaths ?? Array.Empty<string>())
+                {
+                    var t = At(path);
+                    if (t == null) { outcome.refusal = $"'{CollisionHierarchyAnalyzer.NodeName(path)}' is not a node below the model's root"; break; }
+                    if (t != plan.mergeInto && !plan.mergedAway.Contains(t)) plan.mergedAway.Add(t);
+                }
+                outcome.refusal ??= plan.mergeInto == null ? "pick a node below the model's root to keep: the root stands for the file"
+                    : plan.mergedAway.Count == 0 ? "pick at least one more node whose mesh goes into it"
+                    : MergeRefusal(plan);
+                if (outcome.Done)
+                {
+                    plan.removedWords = $"{string.Join(", ", plan.mergedAway.Select(t => $"'{t.name}'"))} merged into '{plan.mergeInto.name}'";
+                    var gone = new HashSet<Transform>(plan.mergedAway);
+                    foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (t == root || gone.Contains(t)) continue;
+                        string oldPath = CollisionHierarchyAnalyzer.RelativePath(root, t);
+                        string newPath = PathWithout(root, t, gone);
+                        plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = oldPath, newPath = newPath });
+                        plan.paths[oldPath] = newPath;
+                    }
+                }
+            }
+            outcome.refusal ??= OpenWorkRefusal(modelPath);
+            if (!outcome.Done) return outcome;
+            return Run(plan, outcome);
+        }
+
+        // Why the merge cannot be made: what the nodes show, and what would be lost with the nodes that leave.
+        static string MergeRefusal(Plan plan)
+        {
+            var all = new List<Transform> { plan.mergeInto };
+            all.AddRange(plan.mergedAway);
+            var meshes = new List<Mesh>();
+            foreach (var t in all)
+            {
+                if (t.GetComponent<SkinnedMeshRenderer>() != null) return $"'{t.name}' is skinned: its mesh follows its bones";
+                var mesh = t.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+                if (mesh == null) return $"'{t.name}' shows no mesh";
+                if (meshes.Contains(mesh)) return $"'{t.name}' shows the mesh of another picked node";
+                meshes.Add(mesh);
+            }
+            int lod = MeshNaming.LodIndex(plan.mergeInto.name);
+            var other = plan.mergedAway.FirstOrDefault(t => MeshNaming.LodIndex(t.name) != lod);
+            if (other != null) return $"'{other.name}' and '{plan.mergeInto.name}' are of different LOD levels";
+            var parent = plan.mergedAway.FirstOrDefault(t => t.childCount > 0);
+            if (parent != null) return $"'{parent.name}' has children, which would leave with it: move them out first";
+            var data = SidecarStore.Load(plan.modelPath);
+            var named = meshes.Select(m => m.name).ToList();
+            if (data != null && (data.entries.Any(e => named.Contains(e.meshName)) || data.collisionEntries.Any(e => named.Contains(e.sourceMeshName))))
+                return "the sidecar keeps UV2 or collision of a picked mesh, which the merge would leave behind";
+            // An instance that places one branch otherwise than the file would put the merged polygons elsewhere there.
+            var placed = new HashSet<Transform>();
+            foreach (var t in plan.mergedAway)
+            {
+                var common = t.parent;
+                while (common != null && !plan.mergeInto.IsChildOf(common)) common = common.parent;
+                for (var at = t.parent; at != null && at != common; at = at.parent) placed.Add(at);
+                for (var at = plan.mergeInto; at != null && at != common; at = at.parent) placed.Add(at);
+            }
+            AssetDatabase.SaveAssets();
+            var placedIds = new List<long>();
+            foreach (var t in placed)
+                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t, out _, out long id)) placedIds.Add(id);
+            var overridden = FileIdRebind.PlacementOverrides(AssetDatabase.AssetPathToGUID(plan.modelPath), placedIds);
+            if (overridden.Count > 0)
+                return $"{overridden.Count} scene/prefab file(s) override the place of '{string.Join("', '", placed.Select(t => t.name))}' " +
+                    $"({string.Join(", ", overridden.Take(3))}): the merged polygons would stand elsewhere there. Revert those overrides first";
+            // An instance that sets the kept node's mesh or materials itself would not show the merged mesh as the file has it.
+            var drawn = new List<long>();
+            foreach (var component in new Component[] { plan.mergeInto.GetComponent<MeshFilter>(), plan.mergeInto.GetComponent<MeshRenderer>() })
+                if (component != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(component, out _, out long id)) drawn.Add(id);
+            var redrawn = FileIdRebind.References(AssetDatabase.AssetPathToGUID(plan.modelPath), drawn);
+            if (redrawn.Count > 0)
+                return $"{redrawn.Count} scene/prefab file(s) override or refer to the mesh or renderer of '{plan.mergeInto.name}' " +
+                    $"({string.Join(", ", redrawn.Take(3))}): they would not show the merged mesh. Revert those first";
+            return RemovalRefusal(plan, plan.mergedAway.ToArray(),
+                plan.mergedAway.Count == 1 ? $"'{plan.mergedAway[0].name}'" : $"the {plan.mergedAway.Count} nodes merged away");
+        }
+
         // What would be lost with the removed objects: what scenes and prefabs did to them, and the sidecar's data for their meshes.
-        static string RemovalRefusal(Plan plan, Transform[] removed)
+        static string RemovalRefusal(Plan plan, Transform[] removed, string what)
         {
             // A mesh another node still shows stays in the file (RemoveSubtree keeps it): it is no loss.
             var gone = new HashSet<Transform>(removed);
@@ -242,7 +348,7 @@ namespace SashaRX.UnityMeshLab
                 .Where(n => n != null), StringComparer.Ordinal);
             var data = SidecarStore.Load(plan.modelPath);
             if (data != null && (data.entries.Any(e => meshes.Contains(e.meshName)) || data.collisionEntries.Any(e => meshes.Contains(e.sourceMeshName))))
-                return $"the sidecar keeps UV2 or collision of a mesh below '{plan.removed.name}'; it would be left behind";
+                return $"the sidecar keeps UV2 or collision of a mesh of {what}; it would be left behind";
             // The files are read as saved: unsaved references would be written by Run's save after this check.
             AssetDatabase.SaveAssets();
             var ids = new List<long>();
@@ -251,12 +357,16 @@ namespace SashaRX.UnityMeshLab
                     if (!(obj is Mesh shared && kept.Contains(shared)) && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) ids.Add(id);
             var files = FileIdRebind.References(AssetDatabase.AssetPathToGUID(plan.modelPath), ids);
             return files.Count == 0 ? null
-                : $"{files.Count} scene/prefab file(s) override, add to or refer to '{plan.removed.name}' or a node below it " +
+                : $"{files.Count} scene/prefab file(s) override, add to or refer to {what} " +
                   $"({string.Join(", ", files.Take(3))}); that would be lost. Revert or remove those first";
         }
 
         // A node's path once the removed node and all below it have left: a later sibling of the removed node's name moves up an ordinal.
         static string PathWithout(Transform root, Transform node, Transform removed)
+            => PathWithout(root, node, new HashSet<Transform> { removed });
+
+        // A node's path once the removed nodes have left.
+        static string PathWithout(Transform root, Transform node, ISet<Transform> removed)
         {
             var parts = new List<string>();
             for (; node != null && node != root; node = node.parent)
@@ -265,7 +375,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (Transform sibling in node.parent)
                 {
                     if (sibling == node) break;
-                    if (sibling != removed && sibling.name == node.name) ordinal++;
+                    if (!removed.Contains(sibling) && sibling.name == node.name) ordinal++;
                 }
                 parts.Add(CollisionHierarchyAnalyzer.PathPart(node.name, ordinal));
             }
@@ -288,7 +398,7 @@ namespace SashaRX.UnityMeshLab
                 outcome.refusal = ex.Message;
                 return outcome;
             }
-            outcome.renamed = plan.changed.Count + (plan.moved != null || plan.addedUnder != null || plan.removed != null ? 1 : 0) + plan.splitParts.Count;
+            outcome.renamed = plan.changed.Count + (plan.moved != null || plan.addedUnder != null || plan.removed != null || plan.mergeInto != null ? 1 : 0) + plan.splitParts.Count;
             // The sidecar's node paths are read by the import (collision placed at the root): they follow first.
             RenameInSidecar(plan, null);
             var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
@@ -312,7 +422,7 @@ namespace SashaRX.UnityMeshLab
             ReloadScenes(outcome.rebound);
             string what = plan.moved != null ? $"'{plan.moved.name}' moved under '{plan.newParent.name}'"
                 : plan.addedUnder != null ? $"empty node '{plan.addedName}' added under '{plan.addedUnder.name}'"
-                : plan.removed != null ? $"'{plan.removed.name}' and every node below it removed"
+                : plan.removedWords != null ? plan.removedWords
                 : plan.split != null ? $"'{plan.split.name}' split into {plan.splitParts.Count} element(s): {string.Join(", ", plan.splitParts)}"
                 : string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"));
             UvtLog.Info($"[FBX Rename] '{modelPath}': {what}; {outcome.rebound.Count} scene/prefab file(s) rebound");
@@ -655,6 +765,7 @@ namespace SashaRX.UnityMeshLab
                 parent.AddChild(FbxNode.Create(document.Scene, plan.addedName));
             }
             if (plan.split != null) SplitNode(document, root, plan);
+            if (plan.mergeInto != null) MergeNodes(document, root, plan, importer.preserveHierarchy);
             if (plan.removed != null)
             {
                 string path = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.removed);
@@ -667,6 +778,94 @@ namespace SashaRX.UnityMeshLab
                 FbxStructureEdit.RemoveSubtree(node);
             }
             document.SaveAtomic(AssetFilePath.Physical(plan.modelPath));
+        }
+
+        // The kept node's mesh replaced by one holding its polygons and the others', placed in its space;
+        // the others leave the file. The new mesh takes the old one's name, so Unity keeps its ID.
+        static void MergeNodes(FbxSourceDocument document, FbxNode root, Plan plan, bool preserveHierarchy)
+        {
+            FbxNode Find(Transform t) => FbxNodeAt(root, CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, t))
+                ?? throw new FbxStructureRefusalException($"'{t.name}' was not found in the FBX at the place the import shows it");
+            var kept = Find(plan.mergeInto);
+            var others = plan.mergedAway.Select(Find).ToList();
+            foreach (var node in others.Prepend(kept))
+            {
+                string name = node.GetName();
+                var mesh = node.GetMesh() ?? throw new FbxStructureRefusalException($"'{name}' shows no mesh in the FBX");
+                if (mesh.GetNodeCount() != 1) throw new FbxStructureRefusalException($"the mesh of '{name}' is shown by {mesh.GetNodeCount()} nodes");
+                if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed");
+                if (FbxLayerChannels.NormalElement(mesh) == null && document.HasSmoothing(mesh.GetName()) == true)
+                    throw new FbxStructureRefusalException($"'{name}' is shaded by smoothing groups alone, which a copy of its polygons cannot keep; export it with normals first");
+                if (FbxPolygonChecks.Concave(mesh, minCorners: 5) > 0)
+                    throw new FbxStructureRefusalException($"'{name}' has concave polygons of more than four corners, which the merge could not cut as Unity's import does; triangulate them first");
+            }
+            // The copy places the others where the file shows them now: a motion between them and the kept node would be lost.
+            var keptChain = Chain(kept);
+            foreach (var node in others)
+            {
+                var animated = Chain(node).Where(n => !keptChain.Contains(n)).Concat(keptChain.Where(n => !Chain(node).Contains(n)))
+                    .FirstOrDefault(FbxStructureEdit.HasTransformAnimation);
+                if (animated != null)
+                    throw new FbxStructureRefusalException($"'{animated.GetName()}' is animated: '{node.GetName()}' moves against '{kept.GetName()}', which one mesh cannot keep");
+            }
+            // Unity takes the file's only top-level node as the model's root: going down to one would change it.
+            var top = document.Scene.GetRootNode();
+            int leavingTop = others.Count(n => n.GetParent() == top);
+            if (!preserveHierarchy && leavingTop > 0 && top.GetChildCount() - leavingTop == 1)
+                throw new FbxStructureRefusalException("the merge would leave one top node in the file, which Unity would import as the model's root");
+
+            // A node without materials shows Unity's default one: next to a node with materials, its polygons would take one of those.
+            var all = others.Prepend(kept).ToList();
+            var bare = all.FirstOrDefault(n => n.GetMaterialCount() == 0);
+            var dressed = all.FirstOrDefault(n => n.GetMaterialCount() > 0);
+            if (bare != null && dressed != null)
+                throw new FbxStructureRefusalException($"'{bare.GetName()}' has no material while '{dressed.GetName()}' has: its polygons would take another's material. Give it one first");
+            // The kept node's materials, then each other one the others use, once.
+            var materials = Enumerable.Range(0, kept.GetMaterialCount()).Select(kept.GetMaterial).ToList();
+            int SlotOf(FbxSurfaceMaterial material)
+            {
+                if (material == null) return 0;
+                int at = materials.FindIndex(m => m != null && material != null && m.Equals(material));
+                if (at >= 0) return at;
+                materials.Add(material);
+                kept.AddMaterial(material);
+                return materials.Count - 1;
+            }
+            var keptMesh = kept.GetMesh();
+            var pieces = new List<FbxPolygonCopy.Piece>
+            {
+                new FbxPolygonCopy.Piece { mesh = keptMesh, uvNames = document.UvSetNames(keptMesh.GetName()) },
+            };
+            FbxPolygonCopy.Affine toKept;
+            try { toKept = FbxPolygonCopy.Affine.Placement(kept).Inverse(); }
+            catch (System.IO.InvalidDataException error) { throw new FbxStructureRefusalException($"'{kept.GetName()}': {error.Message}"); }
+            foreach (var node in others)
+            {
+                var mesh = node.GetMesh();
+                var map = Enumerable.Range(0, node.GetMaterialCount()).Select(i => SlotOf(node.GetMaterial(i))).ToList();
+                pieces.Add(new FbxPolygonCopy.Piece
+                {
+                    mesh = mesh, uvNames = document.UvSetNames(mesh.GetName()), materialMap = map,
+                    place = FbxPolygonCopy.Affine.Then(FbxPolygonCopy.Affine.Placement(node), toKept),
+                });
+            }
+            if (materials.Count > 0) kept.SetShadingMode(FbxNode.EShadingMode.eTextureShading);
+            FbxMesh made;
+            try { made = FbxPolygonCopy.Build(document.Scene, keptMesh.GetName(), pieces, FbxPolygonCopy.KeepMaterials); }
+            catch (System.IO.InvalidDataException error) { throw new FbxStructureRefusalException($"'{kept.GetName()}': {error.Message}"); }
+            FbxStructureEdit.ReplaceMesh(keptMesh, made);
+            foreach (var node in others) FbxStructureEdit.RemoveSubtree(node);
+            // The copy carries the file's normals but no smoothing: it takes smoothing that follows them.
+            document.RefreshMeshes();
+            document.SmoothFromNormals(new List<FbxMesh> { made });
+        }
+
+        // A node and every node above it, up to the scene's root.
+        static List<FbxNode> Chain(FbxNode node)
+        {
+            var chain = new List<FbxNode>();
+            for (var at = node; at != null; at = at.GetParent()) chain.Add(at);
+            return chain;
         }
 
         // The split node's mesh as one mesh per element on new children; the node keeps no mesh.
