@@ -62,6 +62,9 @@ namespace SashaRX.UnityMeshLab
             if (node.GetComponent<SkinnedMeshRenderer>() != null) return $"'{node.name}' is skinned: its mesh follows its bones";
             var mesh = node.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
             if (mesh == null && needsMesh) return $"'{node.name}' shows no mesh of its own";
+            // A bone's place is bound into the skinned meshes that use it: a change of its space would deform them.
+            var skinned = plan.model.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(r => r.rootBone == node || (r.bones?.Contains(node) ?? false));
+            if (skinned != null) return $"'{node.name}' is a bone of the skinned mesh '{skinned.name}', which its {change} would deform";
             if (mesh != null)
             {
                 var other = plan.model.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.transform != node && f.sharedMesh == mesh);

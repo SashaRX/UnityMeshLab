@@ -87,6 +87,19 @@ namespace SashaRX.UnityMeshLab
             RequirePlaceableChildren(name, children);
             var childLocals = children.Select(child =>
                 (child, values: Local(child.GetName(), FbxPolygonCopy.Affine.Then(FbxPolygonCopy.Affine.Of(child.EvaluateGlobalTransform()), newInverse)))).ToList();
+            // A grandchild that does not inherit its parent's scale (Rrs) undoes that parent's own scaling: a child
+            // taking a new scaling here would resize it.
+            foreach (var (child, values) in childLocals)
+            {
+                var old = child.LclScaling.Get();
+                bool rescaled = Math.Abs(old.X - values.s.X) > 1e-9 * Math.Max(1, Math.Abs(values.s.X))
+                    || Math.Abs(old.Y - values.s.Y) > 1e-9 * Math.Max(1, Math.Abs(values.s.Y))
+                    || Math.Abs(old.Z - values.s.Z) > 1e-9 * Math.Max(1, Math.Abs(values.s.Z));
+                if (!rescaled) continue;
+                for (int i = 0; i < child.GetChildCount(); i++)
+                    if (child.GetChild(i).InheritType.Get() == FbxTransform.EInheritType.eInheritRrs)
+                        throw new FbxStructureRefusalException($"'{child.GetName()}' takes the scaling of '{name}', and its child '{child.GetChild(i).GetName()}', which does not inherit its parent's scale, would change size");
+            }
 
             if (mesh != null)
             {
