@@ -124,6 +124,23 @@ namespace SashaRX.UnityMeshLab
         Dictionary<Mesh, float[]> bakedFinalAO;     // after blend + blur + brightness/contrast
         readonly Dictionary<Mesh, int> bakedSolidMeshes = new Dictionary<Mesh, int>();
         Color bakedSolidColor;
+
+        // The Prefab Variants the last Bake & Export All saved, offered for the scene instances of their source
+        // prefab that were selected then.
+        sealed class VariantOffer
+        {
+            public string SourceName { get; }
+            public List<(GameObject prefab, string path)> Variants { get; }
+            public List<GameObject> Instances { get; }
+
+            public VariantOffer(string sourceName, List<(GameObject prefab, string path)> variants, List<GameObject> instances)
+            {
+                SourceName = sourceName;
+                Variants = variants;
+                Instances = instances;
+            }
+        }
+        VariantOffer variantOffer;
         float bakeTimeSeconds;
         int   bakedVertexCount;
         int   lastTargetMeshCount;
@@ -704,6 +721,7 @@ namespace SashaRX.UnityMeshLab
                 DrawSolidColorSettings();
                 UiSection.Gap();
                 DrawSolidBakeActionsRow();
+                DrawVariantOffer();
             }
         }
 
@@ -750,7 +768,7 @@ namespace SashaRX.UnityMeshLab
             string fbxPath = ctx?.SourceFbxPath;
             string baseName = !string.IsNullOrEmpty(fbxPath) ? System.IO.Path.GetFileNameWithoutExtension(fbxPath) : "(no FBX)";
             UiStatus.Note("Writes " + string.Join(", ", variants.Select(v => $"{baseName}_{v.suffix}.fbx")) +
-                ". Collision meshes are skipped; a file there is overwritten.");
+                ", and for a prefab's instance a Prefab Variant of that prefab showing each FBX. Collision meshes are skipped; a file there is overwritten.");
         });
 
         void DrawSolidBakeActionsRow()
@@ -850,7 +868,8 @@ namespace SashaRX.UnityMeshLab
 
             var fbxExporter = ctx.Assets;
 
-            var sourcePrefab = ResolveSourcePrefab();
+            var selected = SelectedObject();
+            var sourcePrefab = VariantExportPipeline.SourcePrefabOf(selected);
             if (sourcePrefab == null)
                 UvtLog.Warn("[Vertex Colors] No source prefab on selection — exporting FBX only.");
 
@@ -865,15 +884,73 @@ namespace SashaRX.UnityMeshLab
             foreach (var r in results)
                 if (!r.ok) UvtLog.Error($"[Vertex Colors] '{r.suffix}': {r.error}");
 
+            variantOffer = null;
+            var saved = results.Where(r => r.ok && !string.IsNullOrEmpty(r.prefabPath))
+                .Select(r => (prefab: AssetDatabase.LoadAssetAtPath<GameObject>(r.prefabPath), path: r.prefabPath))
+                .Where(v => v.prefab != null).ToList();
+            if (sourcePrefab != null && saved.Count > 0)
+            {
+                variantOffer = new VariantOffer(sourcePrefab.transform.root.name, saved,
+                    VariantExportPipeline.InstancesOf(sourcePrefab, Selection.gameObjects.Append(selected)));
+            }
             Repaint();
         }
 
-        GameObject ResolveSourcePrefab()
+        // The object the model was selected through: the LODGroup's, else the first mesh's.
+        GameObject SelectedObject()
         {
             GameObject go = ctx?.LodGroup != null ? ctx.LodGroup.gameObject : null;
             if (go == null && ctx?.MeshEntries != null && ctx.MeshEntries.Count > 0)
                 go = ctx.MeshEntries[0].renderer != null ? ctx.MeshEntries[0].renderer.gameObject : null;
-            return VariantExportPipeline.SourcePrefabOf(go);
+            return go;
+        }
+
+        // The variants just saved, each with a button that puts it in place of the selected instances.
+        void DrawVariantOffer()
+        {
+            if (variantOffer == null) return;
+            variantOffer.Instances.RemoveAll(i => i == null);
+            UiSection.Gap();
+            UiSection.Draw("Prefab Variants", () =>
+            {
+                var offer = variantOffer;
+                var prefabs = offer.Variants.Where(v => v.prefab != null).ToList();
+                foreach (var (prefab, path) in prefabs)
+                    UiStatus.Line(UiState.Ok, $"{prefab.name}: a Prefab Variant of {offer.SourceName}", path);
+                foreach (var prefab in prefabs.Select(v => v.prefab))
+                    DrawUseVariantButton(offer, prefab);
+                if (UiActions.Button("Keep the Scene as It Is", "Close this offer; the variants stay in the project."))
+                    variantOffer = null;
+            });
+        }
+
+        void DrawUseVariantButton(VariantOffer offer, GameObject prefab)
+        {
+            int count = offer.Instances.Count;
+            string blockedBy = count == 0
+                ? $"No instance of {offer.SourceName} was selected in the scene. A prefab inside another prefab's instance is changed in that prefab."
+                : UiJob.BusyReason;
+            string instances = count == 1 ? "1 Instance" : $"{count} Instances";
+            if (UiActions.Button($"Use {prefab.name} on {instances}",
+                    $"The selected instance(s) of {offer.SourceName} become instances of {prefab.name}: their place, name and overrides stay. Undo puts them back.",
+                    UiRole.Apply, blockedBy))
+                Later(() => UseVariant(prefab));
+        }
+
+        void UseVariant(GameObject prefab)
+        {
+            if (variantOffer == null || prefab == null) return;
+            // The shown model gives back its preview and working meshes first: a mesh swapped in for a preview
+            // would otherwise stay on the instances as an override of the variant.
+            RestorePreview();
+            ctx?.RefreshShown();
+            int swapped = VariantExportPipeline.UseVariant(variantOffer.Instances, prefab);
+            UvtLog.Info($"[Vertex Colors] {swapped} instance(s) of '{variantOffer.SourceName}' now use '{prefab.name}'.");
+            variantOffer = null;
+            // The instances show the variant FBX's meshes now: the model is read again, with them and that FBX.
+            ctx?.RefreshShown();
+            OnRefresh();
+            Repaint();
         }
 
         // Bake, Load from Mesh and, in Hierarchy mode, Rebake Selected. A bake in flight shows in the strip at the
