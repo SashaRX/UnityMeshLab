@@ -38,8 +38,9 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // Crate (a quad), Holder (a dummy) with Pin (a quad) below it, Other (a quad); with a pair, Pair
-        // (one mesh of two quads apart, Pair_LOD0) too.
-        static void WriteModel(string path, bool otherSharesCrate = false, bool pair = false)
+        // (one mesh of two quads apart, Pair_LOD0) too; with a plank, Plank (a 20 × 10 × 40 box turned 30° about Y
+        // inside its node, the node itself turned 10° about X) with Peg (a quad) below it.
+        static void WriteModel(string path, bool otherSharesCrate = false, bool pair = false, bool plank = false)
         {
             using var manager = FbxManager.Create();
             var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
@@ -70,6 +71,25 @@ namespace SashaRX.UnityMeshLab.Tests
                     controlPoints = new double[] { 0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0, 50, 0, 0, 60, 0, 0, 60, 10, 0, 50, 10, 0 },
                     polygonSizes = new[] { 4, 4 }, polygonVertices = new[] { 0, 1, 2, 3, 4, 5, 6, 7 },
                 }), 900);
+            if (plank)
+            {
+                var corners = new List<double>();
+                double turn = 30 * Math.PI / 180;
+                for (int i = 0; i < 8; i++)
+                {
+                    double x = (i & 1) == 0 ? -10 : 10, y = (i & 2) == 0 ? -5 : 5, z = (i & 4) == 0 ? -20 : 20;
+                    corners.AddRange(new[] { x * Math.Cos(turn) + z * Math.Sin(turn), y, -x * Math.Sin(turn) + z * Math.Cos(turn) });
+                }
+                var box = FbxStructureEdit.CreateMesh(scene, "Plank", new FbxMeshData
+                {
+                    controlPoints = corners.ToArray(),
+                    polygonSizes = new[] { 4, 4, 4, 4, 4, 4 },
+                    polygonVertices = new[] { 0, 2, 3, 1, 4, 5, 7, 6, 0, 1, 5, 4, 2, 6, 7, 3, 0, 4, 6, 2, 1, 3, 7, 5 },
+                });
+                var plankNode = Node(root, "Plank", box, 1200);
+                plankNode.LclRotation.Set(new FbxDouble3(10, 0, 0));
+                Node(plankNode, "Peg", Quad("Peg", 5), 30);
+            }
             using var exporter = FbxExporter.Create(manager, "Write");
             int format = manager.GetIOPluginRegistry().FindWriterIDByDescription("FBX binary (*.fbx)");
             Assert.IsTrue(exporter.Initialize(path, format, io) && exporter.Export(scene));
@@ -398,6 +418,64 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var v in worldBefore)
                 Assert.That(worldAfter.Min(w => Vector3.Distance(v, w)), Is.LessThan(1e-4f), "every point stays where it was");
             Assert.AreEqual(4, parts[0].GetComponent<MeshFilter>().sharedMesh.vertexCount, "each part holds its own element");
+        }
+
+        // The mesh's sizes, smallest first, over the smallest: a box square with its node shows 1 : 2 : 4.
+        static Vector3 Ratios(Mesh mesh)
+        {
+            var size = new[] { mesh.bounds.size.x, mesh.bounds.size.y, mesh.bounds.size.z }.OrderBy(v => v).ToArray();
+            return new Vector3(1, size[1] / size[0], size[2] / size[0]);
+        }
+
+        [Test]
+        public void AlignToBoxTurnsTheNodeOntoItsMeshsLeastBoxAndNothingMoves()
+        {
+            WriteModel(Path.GetFullPath(model), plank: true);
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            var plank = Deep(Model.transform, "Plank");
+            var worldBefore = plank.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => plank.TransformPoint(v)).ToList();
+            var pegBefore = Deep(plank, "Peg").position;
+            Assert.That(Ratios(plank.GetComponent<MeshFilter>().sharedMesh).y, Is.GreaterThan(3f), "the plank is turned inside its node before (1 : 3.7 : 4.5)");
+
+            StringAssert.Contains("root", FbxNodeRename.AlignToBox(model, ".", false).refusal);
+            StringAssert.Contains("no mesh", FbxNodeRename.AlignToBox(model, "Holder[0]", false).refusal);
+            var outcome = FbxNodeRename.AlignToBox(model, "Plank[0]", false);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+
+            plank = Deep(Model.transform, "Plank");
+            var mesh = plank.GetComponent<MeshFilter>().sharedMesh;
+            var ratios = Ratios(mesh);
+            Assert.That(ratios.y, Is.EqualTo(2).Within(1e-3f), "the mesh stands square with its node");
+            Assert.That(ratios.z, Is.EqualTo(4).Within(1e-3f), "the mesh stands square with its node");
+            var worldAfter = mesh.vertices.Select(v => plank.TransformPoint(v)).ToList();
+            foreach (var v in worldBefore)
+                Assert.That(worldAfter.Min(w => Vector3.Distance(v, w)), Is.LessThan(1e-4f), "every point stays where it was");
+            Assert.That(Vector3.Distance(pegBefore, Deep(plank, "Peg").position), Is.LessThan(1e-4f), "the child keeps its place");
+            StringAssert.Contains("already", FbxNodeRename.AlignToBox(model, "Plank[0]", false).refusal);
+        }
+
+        [Test]
+        public void TurnToModelAxesTurnsThePartSquareWithTheModelAndItsChildWithIt()
+        {
+            WriteModel(Path.GetFullPath(model), plank: true);
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            var plank = Deep(Model.transform, "Plank");
+            var centre = plank.TransformPoint(plank.GetComponent<MeshFilter>().sharedMesh.bounds.center);
+
+            var outcome = FbxNodeRename.AlignToBox(model, "Plank[0]", true);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+
+            var root = Model.transform;
+            plank = Deep(root, "Plank");
+            var mesh = plank.GetComponent<MeshFilter>().sharedMesh;
+            Assert.That(Quaternion.Angle(root.rotation, plank.rotation), Is.LessThan(1e-2f), "the node takes the model's axes");
+            var ratios = Ratios(mesh);
+            Assert.That(ratios.y, Is.EqualTo(2).Within(1e-3f), "the mesh stands square with the model");
+            Assert.That(ratios.z, Is.EqualTo(4).Within(1e-3f), "the mesh stands square with the model");
+            Assert.That(Vector3.Distance(centre, plank.TransformPoint(mesh.bounds.center)), Is.LessThan(1e-3f), "the part turns about its pivot, where the box is centred");
+            var peg = Deep(plank, "Peg");
+            Assert.IsNotNull(peg);
+            Assert.That(Quaternion.Angle(plank.rotation, peg.rotation), Is.LessThan(1e-2f), "the child turns with it");
         }
 
         [Test]
