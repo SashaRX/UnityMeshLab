@@ -56,10 +56,10 @@ namespace SashaRX.UnityMeshLab
         // that keeps them with those colliders (in its own space), not its node's.
         readonly Dictionary<Mesh, Vector3> colliderOffsets = new Dictionary<Mesh, Vector3>();
         readonly Dictionary<Mesh, string> colliderNodes = new Dictionary<Mesh, string>();
-        // The meshes something shows where their own node's shift is the one that keeps them in place.
-        readonly HashSet<Mesh> standard = new HashSet<Mesh>();
-        // Where each was first met: a prefab's path, or null for the open scenes.
-        readonly Dictionary<Mesh, string> standardAt = new Dictionary<Mesh, string>();
+        // The meshes something shows where their own node's shift is the one that keeps them in place,
+        // with each such user's placement against its instance's root and where it was met (a prefab's path, or null for the open scenes).
+        readonly Dictionary<Mesh, List<(Matrix4x4 placed, string at)>> standard = new Dictionary<Mesh, List<(Matrix4x4, string)>>();
+        // Where each collider offset was first met.
         readonly Dictionary<Mesh, string> colliderAt = new Dictionary<Mesh, string>();
 
         /// <summary>
@@ -149,14 +149,18 @@ namespace SashaRX.UnityMeshLab
                 // difference in the mesh's own space a large one on the model.
                 var inModel = modelRoot.worldToLocalMatrix * meshNode.transform.localToWorldMatrix;
                 var own = PivotMove.MeshOffset(inModel, pivot);
-                if (Near(inModel.MultiplyVector(own), inModel.MultiplyVector(pair.Value))) continue;
-                if (standard.Contains(pair.Key))
+                // Each user that needs the node's own shift, measured where it shows the mesh (its own scale counted).
+                var parted = standard.TryGetValue(pair.Key, out var users)
+                    ? users.Where(user => !Near(user.placed.MultiplyVector(own), user.placed.MultiplyVector(pair.Value))).ToList()
+                    : new List<(Matrix4x4 placed, string at)>();
+                if (parted.Count > 0)
                 {
                     var why = $"'{pair.Key.name}' is the mesh of MeshColliders on '{colliderNodes[pair.Key]}' and also stands with its own node '{meshNode.name}', placed otherwise: its points cannot follow both; remove one of them first";
                     Refuse(colliderAt[pair.Key], why);
-                    Refuse(standardAt[pair.Key], why);
+                    foreach (var user in parted) Refuse(user.at, why);
                     continue;
                 }
+                if (Near(inModel.MultiplyVector(own), inModel.MultiplyVector(pair.Value))) continue;
                 notes.Add($"'{pair.Key.name}' moved with the MeshCollider on '{colliderNodes[pair.Key]}'; its own node '{meshNode.name}' no longer lines up with the model");
             }
         }
@@ -222,15 +226,15 @@ namespace SashaRX.UnityMeshLab
             {
                 var mesh = collider.sharedMesh;
                 if (mesh == null || !meshes.Contains(mesh)) continue;
+                var placed = instanceRoot.worldToLocalMatrix * collider.transform.localToWorldMatrix;
                 if (FollowsOwnNode(collider))
                 {
-                    Standard(mesh, prefab);
+                    Standard(mesh, placed, prefab);
                     continue;
                 }
                 if (!moved.TryGetValue(collider.transform, out var nodeMoved)) continue; // on an added object: Mismatch refuses it
                 var meshNode = modelRoot.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.sharedMesh == mesh);
                 if (meshNode == null) continue;
-                var placed = instanceRoot.worldToLocalMatrix * collider.transform.localToWorldMatrix;
                 var offset = colliderOffsets.TryGetValue(mesh, out var taken)
                     ? taken
                     : PivotMove.MeshOffset(modelRoot.worldToLocalMatrix * meshNode.transform.localToWorldMatrix, pivot);
@@ -238,7 +242,7 @@ namespace SashaRX.UnityMeshLab
                 float tolerance = 1e-5f * Mathf.Max(1f, Mathf.Max(pivot.magnitude, shift.magnitude));
                 if (left.magnitude <= tolerance)
                 {
-                    if (!colliderOffsets.ContainsKey(mesh)) Standard(mesh, prefab);
+                    if (!colliderOffsets.ContainsKey(mesh)) Standard(mesh, placed, prefab);
                     continue;
                 }
                 string where = $"'{instanceRoot.name}/{collider.name}' has a MeshCollider with '{mesh.name}'";
@@ -254,9 +258,14 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
-        void Standard(Mesh mesh, string prefab)
+        void Standard(Mesh mesh, Matrix4x4 placed, string prefab)
         {
-            if (standard.Add(mesh)) standardAt.Add(mesh, prefab);
+            if (!standard.TryGetValue(mesh, out var users))
+            {
+                users = new List<(Matrix4x4, string)>();
+                standard.Add(mesh, users);
+            }
+            users.Add((placed, prefab));
         }
 
         /// <summary>
