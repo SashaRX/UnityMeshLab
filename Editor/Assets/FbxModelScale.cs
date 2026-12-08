@@ -118,7 +118,7 @@ namespace SashaRX.UnityMeshLab
             var added = FileIdRebind.AddedTo(guid, Ids(everything)).Where(f => f != file).ToList();
             if (added.Count > 0)
                 return $"{added.Count} scene/prefab file(s) add to the model outside '{holder.file}' ({string.Join(", ", added.Take(3))}): what they add would not be resized. Remove those first";
-            return HolderRefusal(holder, plan.model);
+            return HolderRefusal(holder, plan.model) ?? DownstreamRefusal(holder);
         }
 
         static List<long> Ids(IEnumerable<UnityEngine.Object> objects)
@@ -178,6 +178,67 @@ namespace SashaRX.UnityMeshLab
                 return false;
             });
             return why;
+        }
+
+        // A holder prefab's own additions (the objects and components the bake resizes) must not be set again or
+        // referred to downstream (a scene or prefab built on the holder): those values would not be resized with them.
+        static string DownstreamRefusal(Holder holder)
+        {
+            if (holder.scene) return null;
+            var objects = new List<string>();
+            var components = new List<(string path, Type type, int index)>();
+            WithHolder(holder, (root, _) =>
+            {
+                CollectAdded(root, root, objects, components);
+                return false;
+            });
+            if (objects.Count == 0 && components.Count == 0) return null;
+            var asset = AssetDatabase.LoadAssetAtPath<GameObject>(holder.file);
+            var held = string.IsNullOrEmpty(holder.path) ? asset.transform : asset.transform.Find(holder.path);
+            if (held == null) return null;
+            var watched = new List<UnityEngine.Object>();
+            foreach (string path in objects)
+            {
+                var t = string.IsNullOrEmpty(path) ? held : held.Find(path);
+                if (t == null) continue;
+                foreach (var c in t.GetComponentsInChildren<Component>(true)) { watched.Add(c); watched.Add(c.gameObject); }
+            }
+            foreach (var (path, type, index) in components)
+            {
+                var t = string.IsNullOrEmpty(path) ? held : held.Find(path);
+                var of = t != null ? t.GetComponents(type) : Array.Empty<Component>();
+                if (index < of.Length) watched.Add(of[index]);
+            }
+            var users = FileIdRebind.References(AssetDatabase.AssetPathToGUID(holder.file), Ids(watched));
+            return users.Count > 0
+                ? $"{users.Count} scene/prefab file(s) set or refer to what '{holder.file}' added to the model ({string.Join(", ", users.Take(3))}): those values would not be resized. Revert them first"
+                : null;
+        }
+
+        static void CollectAdded(Transform root, Transform node, List<string> objects, List<(string, Type, int)> components)
+        {
+            string path = node == root ? "" : PathBelow(root, node);
+            var counts = new Dictionary<Type, int>();
+            foreach (var component in node.GetComponents<Component>())
+            {
+                if (component == null) continue;
+                var type = component.GetType();
+                counts.TryGetValue(type, out int index);
+                counts[type] = index + 1;
+                if (!(component is Transform) && PrefabUtility.IsAddedComponentOverride(component)) components.Add((path, type, index));
+            }
+            foreach (Transform child in node)
+            {
+                if (PrefabUtility.IsAddedGameObjectOverride(child.gameObject)) objects.Add(PathBelow(root, child));
+                else CollectAdded(root, child, objects, components);
+            }
+        }
+
+        static string PathBelow(Transform root, Transform node)
+        {
+            var names = new List<string>();
+            for (var at = node; at != root && at != null; at = at.parent) names.Insert(0, at.name);
+            return string.Join("/", names);
         }
 
         // Runs edit on the holder's instance root of the model, with the root objects of the holder's file;
