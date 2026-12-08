@@ -409,6 +409,10 @@ namespace SashaRX.UnityMeshLab
                     RowMenu(id).ShowAsContext();
                     e.Use();
                     break;
+                case EventType.KeyDown when id == selectedItem && (e.keyCode == KeyCode.Delete || e.keyCode == KeyCode.Backspace) && id > 0 && renaming < 0:
+                    Later(() => DeleteItem(id, false));
+                    e.Use();
+                    break;
                 case EventType.KeyDown when id == selectedItem && e.keyCode == KeyCode.F2 && id > 0:
                     StartRenaming(id);
                     e.Use();
@@ -454,6 +458,11 @@ namespace SashaRX.UnityMeshLab
             if (PivotHierarchyDraft.IsNew(item)) menu.AddItem(new GUIContent("Remove Empty"), false, () => RemoveEmpty(id));
             if (SplitBlockedBy(item) == null) menu.AddItem(new GUIContent("Split Elements (writes the FBX)"), false, () => { int source = item.source; Later(() => StartSplit(source)); });
             else menu.AddDisabledItem(new GUIContent("Split Elements"));
+            if (id > 0)
+            {
+                menu.AddItem(new GUIContent("Delete  (Del)"), false, () => DeleteItem(id, false));
+                if (item.children.Count > 0) menu.AddItem(new GUIContent("Delete, Keep Children"), false, () => DeleteItem(id, true));
+            }
             menu.AddSeparator("");
             menu.AddItem(new GUIContent("Frame  (double click)"), false, () => FrameItem(id));
             return menu;
@@ -479,6 +488,17 @@ namespace SashaRX.UnityMeshLab
             folded.Remove(parent);
             selectedItem = added;
             StartRenaming(added);
+        }
+
+        void DeleteItem(int id, bool keepChildren)
+        {
+            if (draft == null || id <= 0 || id >= draft.Items.Count) return;
+            string name = draft.Items[id].name;
+            string refusal = draft.Delete(id, keepChildren);
+            resultState = refusal == null ? UiState.Stale : UiState.Error;
+            resultLine = refusal ?? $"'{name}'" + (keepChildren ? " (its children kept)" : " and all below it") + " leave the file with Apply Names & Hierarchy";
+            if (refusal == null) selectedItem = 0;
+            Repaint();
         }
 
         void RemoveEmpty(int id)
@@ -543,11 +563,15 @@ namespace SashaRX.UnityMeshLab
                 if (UiActions.Button("Rename", "Renames the picked node (F2, or the row's menu). Its mesh, where the mesh is the node's own " +
                     "and named after it, takes the name too.", UiRole.Neutral, item.id == 0 ? "The model's root takes the file's name" : null))
                     StartRenaming(item.id);
-                if (UiActions.Button("Remove Empty", "Takes back a new empty node: its children go back to its parent.", UiRole.Neutral,
-                    PivotHierarchyDraft.IsNew(item) ? null : "Pick a new empty node"))
-                    RemoveEmpty(item.id);
+                if (UiActions.Button("Delete", "Takes the picked node and everything below it out of the tree (Del, or the row's menu, which " +
+                    "also deletes a node keeping its children). A node of the model leaves the FBX with Apply Names & Hierarchy, refused " +
+                    "where a scene or prefab overrides, adds to or refers to it; a new empty node is simply gone.", UiRole.Danger,
+                    item.id == 0 ? "The model's root stands for the file" : null))
+                    DeleteItem(item.id, false);
                 GUILayout.FlexibleSpace();
             }
+            if (draft.DeletedCount > 0)
+                UiStatus.Line(UiState.Warning, $"{draft.DeletedCount} node(s) of the model deleted: they leave the FBX with Apply Names & Hierarchy");
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (UiActions.Button("Split Elements", SplitTooltip, UiRole.Overwrite, SplitBlockedBy(item)))
@@ -633,7 +657,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         const string HierarchyTooltip =
-            "Writes the edited hierarchy into the FBX: new empty nodes first, then each move, then the renames in one go. A moved node keeps its " +
+            "Writes the edited hierarchy into the FBX: new empty nodes first, then each move, then the removals, then the renames in one go. A moved node keeps its " +
             "place in the scene (its translation, rotation and scaling are set for its new parent), a renamed node's mesh takes its name where " +
             "it is the node's own, and the scenes and prefabs that use the model are rebound to the moved and renamed objects. Each step reimports " +
             "the model; a refused step stops the ones after it (those before it are written). The file cannot be undone.";
@@ -674,6 +698,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         PivotHierarchyDraft.StepKind.AddEmpty => FbxNodeRename.AddEmpty(modelPath, s.parentPath, s.name),
                         PivotHierarchyDraft.StepKind.Move => FbxNodeRename.Reparent(modelPath, s.path, s.parentPath),
+                        PivotHierarchyDraft.StepKind.Remove => FbxNodeRename.RemoveNode(modelPath, s.path),
                         _ => FbxNodeRename.Apply(modelPath, s.renames.Select(r => new FbxNodeRename.Change(r.path, r.name)).ToList()),
                     };
                     if (!outcome.Done) { refused = $"{Words(s)}: {outcome.refusal}"; return; }
@@ -715,6 +740,7 @@ namespace SashaRX.UnityMeshLab
         {
             PivotHierarchyDraft.StepKind.AddEmpty => $"Adding '{step.name}' under '{(step.parentPath == "." ? "the root" : CollisionHierarchyAnalyzer.NodeName(step.parentPath))}'",
             PivotHierarchyDraft.StepKind.Move => $"Moving '{CollisionHierarchyAnalyzer.NodeName(step.path)}' under '{(step.parentPath == "." ? "the root" : CollisionHierarchyAnalyzer.NodeName(step.parentPath))}'",
+            PivotHierarchyDraft.StepKind.Remove => $"Removing '{CollisionHierarchyAnalyzer.NodeName(step.path)}'",
             _ => $"Renaming {step.renames.Count} node(s)",
         };
 

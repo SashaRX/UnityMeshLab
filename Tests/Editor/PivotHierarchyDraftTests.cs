@@ -106,5 +106,46 @@ namespace SashaRX.UnityMeshLab.Tests
             // The new node is the second 'Body' in the file until the rename: the old one keeps ordinal 0.
             Assert.AreEqual("add empty 'Body' under '.'; rename 'Body[0]' -> 'Hull'", Describe(steps));
         }
+        [Test]
+        public void ADeletedNodeLeavesWithItsChildrenInOneStep()
+        {
+            var draft = Car();
+            Assert.IsNull(draft.Delete(1, false));
+            Assert.AreEqual(2, draft.DeletedCount, "Body and Door");
+            Assert.AreEqual("Car,Wheel,Wheel", string.Join(",", draft.Walk().Select(w => w.item.name)));
+            Assert.AreEqual("remove 'Body[0]'", Describe(draft.Steps(out string refusal)));
+            Assert.IsNull(refusal);
+            StringAssert.Contains("root", draft.Delete(0, false));
+        }
+
+        [Test]
+        public void ANodeDeletedKeepingItsChildrenHandsThemToItsParentFirst()
+        {
+            var draft = Car();
+            Assert.IsNull(draft.Delete(1, true));
+            Assert.AreEqual(0, draft.Items[2].parent, "Door goes up to the root");
+            Assert.AreEqual(1, draft.DeletedCount);
+            Assert.AreEqual("move 'Body[0]/Door[0]' under '.'; remove 'Body[0]'", Describe(draft.Steps(out _)));
+
+            var clash = Car();
+            Assert.IsNull(clash.Rename(2, "Wheel"));
+            StringAssert.Contains("has a child named 'Wheel'", clash.Delete(1, true));
+        }
+
+        [Test]
+        public void TheRenamesAfterARemovalNameTheNodesAsTheRemovalLeavesThem()
+        {
+            var draft = Car();
+            Assert.IsNull(draft.Delete(3, false));
+            Assert.IsNull(draft.Rename(4, "Wheel_R"));
+            // The second wheel is the first of its name once the first has left the file.
+            Assert.AreEqual("remove 'Wheel[0]'; rename 'Wheel[0]' -> 'Wheel_R'", Describe(draft.Steps(out _)));
+
+            var empty = Car();
+            int group = empty.AddEmpty(0, "Group");
+            Assert.IsNull(empty.Move(2, group));
+            Assert.IsNull(empty.Delete(group, false));
+            Assert.AreEqual("remove 'Body[0]/Door[0]'", Describe(empty.Steps(out _)), "a new empty deleted is never added");
+        }
     }
 }

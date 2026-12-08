@@ -64,6 +64,8 @@ namespace SashaRX.UnityMeshLab
             /// <summary>The parent a new empty node goes under (AddEmpty), and its name; null otherwise.</summary>
             internal Transform addedUnder;
             internal string addedName;
+            /// <summary>The node taken out of the file with everything below it (RemoveNode); null otherwise.</summary>
+            internal Transform removed;
             /// <summary>The node whose mesh is split into its elements (SplitElements); null otherwise.</summary>
             internal Transform split;
             /// <summary>The element nodes the split made, as the write names them.</summary>
@@ -188,6 +190,81 @@ namespace SashaRX.UnityMeshLab
             return Run(plan, outcome);
         }
 
+        /// <summary>
+        /// Takes the node at <paramref name="path"/> and everything below it out of the FBX of the model at
+        /// <paramref name="modelPath"/>; the scenes and prefabs that use the model are rebound to the nodes
+        /// whose paths change (a later sibling of the same name). Refused where a scene or prefab overrides,
+        /// adds to or refers to a removed object (that would be lost), where the sidecar keeps data for a
+        /// removed mesh, and for the model's root.
+        /// </summary>
+        internal static Outcome RemoveNode(string modelPath, string path)
+        {
+            var outcome = new Outcome();
+            var plan = new Plan { modelPath = modelPath };
+            outcome.refusal = ModelRefusal(modelPath, null);
+            if (outcome.Done)
+            {
+                plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+                var root = plan.model.transform;
+                var node = string.IsNullOrEmpty(path) || path == "." ? null : CollisionHierarchyAnalyzer.Find(root, path);
+                outcome.refusal = node == null ? "pick a node below the model's root: the root stands for the file" : null;
+                plan.removed = node;
+                if (outcome.Done)
+                {
+                    var below = node.GetComponentsInChildren<Transform>(true);
+                    outcome.refusal = RemovalRefusal(plan, below);
+                    if (outcome.Done)
+                        foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                        {
+                            if (t == root || t.IsChildOf(node)) continue;
+                            string oldPath = CollisionHierarchyAnalyzer.RelativePath(root, t);
+                            string newPath = PathWithout(root, t, node);
+                            plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = oldPath, newPath = newPath });
+                            plan.paths[oldPath] = newPath;
+                        }
+                }
+            }
+            outcome.refusal ??= OpenWorkRefusal(modelPath);
+            if (!outcome.Done) return outcome;
+            return Run(plan, outcome);
+        }
+
+        // What would be lost with the removed objects: what scenes and prefabs did to them, and the sidecar's data for their meshes.
+        static string RemovalRefusal(Plan plan, Transform[] removed)
+        {
+            var meshes = new HashSet<string>(removed.Select(t => t.TryGetComponent<MeshFilter>(out var f) && f.sharedMesh != null ? f.sharedMesh.name : null)
+                .Where(n => n != null), StringComparer.Ordinal);
+            var data = SidecarStore.Load(plan.modelPath);
+            if (data != null && (data.entries.Any(e => meshes.Contains(e.meshName)) || data.collisionEntries.Any(e => meshes.Contains(e.sourceMeshName))))
+                return $"the sidecar keeps UV2 or collision of a mesh below '{plan.removed.name}'; it would be left behind";
+            var ids = new List<long>();
+            foreach (var t in removed)
+                foreach (var (_, obj) in Objects(t))
+                    if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) ids.Add(id);
+            var files = FileIdRebind.References(AssetDatabase.AssetPathToGUID(plan.modelPath), ids);
+            return files.Count == 0 ? null
+                : $"{files.Count} scene/prefab file(s) override, add to or refer to '{plan.removed.name}' or a node below it " +
+                  $"({string.Join(", ", files.Take(3))}); that would be lost. Revert or remove those first";
+        }
+
+        // A node's path once the removed node and all below it have left: a later sibling of the removed node's name moves up an ordinal.
+        static string PathWithout(Transform root, Transform node, Transform removed)
+        {
+            var parts = new List<string>();
+            for (; node != null && node != root; node = node.parent)
+            {
+                int ordinal = 0;
+                foreach (Transform sibling in node.parent)
+                {
+                    if (sibling == node) break;
+                    if (sibling != removed && sibling.name == node.name) ordinal++;
+                }
+                parts.Add(CollisionHierarchyAnalyzer.PathPart(node.name, ordinal));
+            }
+            parts.Reverse();
+            return string.Join("/", parts);
+        }
+
         static Outcome Run(Plan plan, Outcome outcome)
         {
             string modelPath = plan.modelPath;
@@ -196,14 +273,14 @@ namespace SashaRX.UnityMeshLab
             AssetDatabase.SaveAssets();
             var oldIds = ObjectIds(plan);
             var newPaths = plan.nodes.ToDictionary(n => n.transform, n => n.newPath);
-            var oldMeshes = NodeMeshes(plan.model, t => newPaths[t]);
+            var oldMeshes = NodeMeshes(plan.model, t => newPaths.TryGetValue(t, out string p) ? p : null);
             try { WriteFile(plan); }
             catch (Exception ex) when (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
             {
                 outcome.refusal = ex.Message;
                 return outcome;
             }
-            outcome.renamed = plan.changed.Count + (plan.moved != null || plan.addedUnder != null ? 1 : 0) + plan.splitParts.Count;
+            outcome.renamed = plan.changed.Count + (plan.moved != null || plan.addedUnder != null || plan.removed != null ? 1 : 0) + plan.splitParts.Count;
             // The sidecar's node paths are read by the import (collision placed at the root): they follow first.
             RenameInSidecar(plan, null);
             var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
@@ -227,6 +304,7 @@ namespace SashaRX.UnityMeshLab
             ReloadScenes(outcome.rebound);
             string what = plan.moved != null ? $"'{plan.moved.name}' moved under '{plan.newParent.name}'"
                 : plan.addedUnder != null ? $"empty node '{plan.addedName}' added under '{plan.addedUnder.name}'"
+                : plan.removed != null ? $"'{plan.removed.name}' and every node below it removed"
                 : plan.split != null ? $"'{plan.split.name}' split into {plan.splitParts.Count} element(s): {string.Join(", ", plan.splitParts)}"
                 : string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"));
             UvtLog.Info($"[FBX Rename] '{modelPath}': {what}; {outcome.rebound.Count} scene/prefab file(s) rebound");
@@ -470,7 +548,8 @@ namespace SashaRX.UnityMeshLab
             foreach (var t in model.GetComponentsInChildren<Transform>(true).Where(t => t != model.transform))
             {
                 var mesh = Objects(t).Where(o => o.kind == MeshKind).Select(o => o.obj).FirstOrDefault();
-                if (mesh != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out _, out long id)) meshes[pathOf(t)] = (id, mesh.name);
+                string path = pathOf(t);
+                if (path != null && mesh != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out _, out long id)) meshes[path] = (id, mesh.name);
             }
             return meshes;
         }
@@ -568,6 +647,17 @@ namespace SashaRX.UnityMeshLab
                 parent.AddChild(FbxNode.Create(document.Scene, plan.addedName));
             }
             if (plan.split != null) SplitNode(document, root, plan);
+            if (plan.removed != null)
+            {
+                string path = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.removed);
+                var node = FbxNodeAt(root, path)
+                    ?? throw new FbxStructureRefusalException($"'{plan.removed.name}' was not found in the FBX at the place the import shows it");
+                // Unity takes the file's only top-level node as the model's root: going from two to one would change it.
+                var parent = node.GetParent();
+                if (parent == document.Scene.GetRootNode() && !importer.preserveHierarchy && parent.GetChildCount() == 2)
+                    throw new FbxStructureRefusalException("the removal would leave one top node in the file, which Unity would import as the model's root");
+                FbxStructureEdit.RemoveSubtree(node);
+            }
             document.SaveAtomic(AssetFilePath.Physical(plan.modelPath));
         }
 

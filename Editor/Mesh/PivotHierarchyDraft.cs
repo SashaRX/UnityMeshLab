@@ -21,15 +21,17 @@ namespace SashaRX.UnityMeshLab
             public int parent = -1;
             public readonly List<int> children = new List<int>();
             public bool hasMesh;
+            /// <summary>A node of the model taken out of the tree (Delete): it leaves the file with Apply.</summary>
+            public bool deleted;
         }
 
-        internal enum StepKind { AddEmpty, Move, Rename }
+        internal enum StepKind { AddEmpty, Move, Remove, Rename }
 
         /// <summary>One write into the FBX: paths as <see cref="CollisionHierarchyAnalyzer.RelativePath"/> writes them, at the time of the step.</summary>
         internal sealed class Step
         {
             public StepKind kind;
-            /// <summary>The moved node (Move); empty otherwise.</summary>
+            /// <summary>The moved node (Move) or the removed one (Remove); empty otherwise.</summary>
             public string path;
             /// <summary>The parent the node goes under (AddEmpty, Move); "." for the root.</summary>
             public string parentPath;
@@ -42,6 +44,7 @@ namespace SashaRX.UnityMeshLab
             {
                 StepKind.AddEmpty => $"add empty '{name}' under '{parentPath}'",
                 StepKind.Move => $"move '{path}' under '{parentPath}'",
+                StepKind.Remove => $"remove '{path}'",
                 _ => "rename " + string.Join(", ", renames.Select(r => $"'{r.path}' -> '{r.name}'")),
             };
         }
@@ -82,7 +85,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>How many nodes differ from the model's: renamed, moved or new.</summary>
-        internal int ChangeCount => items.Count(i => Live(i) && (i.source < 0 || IsRenamed(i) || IsMoved(i)));
+        internal int ChangeCount => items.Count(i => i.deleted || (Live(i) && (i.source < 0 || IsRenamed(i) || IsMoved(i))));
+        internal int DeletedCount => items.Count(i => i.deleted);
         // A node still in the tree: the root, or one with a parent (a removed empty node has none).
         static bool Live(Item item) => item.id == 0 || item.parent >= 0;
         internal bool Changed => ChangeCount > 0;
@@ -176,6 +180,41 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
+        /// <summary>
+        /// Takes <paramref name="id"/> out of the tree: with everything below it, or, with
+        /// <paramref name="keepChildren"/>, giving its children to its parent where it stood. A node of the
+        /// model leaves the file with Apply; a new empty node is simply gone. The refusal, or null when done.
+        /// </summary>
+        internal string Delete(int id, bool keepChildren)
+        {
+            if (id <= 0 || id >= items.Count || items[id].parent < 0) return "the model's root stands for the file: it cannot be deleted";
+            var item = items[id];
+            var parent = items[item.parent];
+            if (keepChildren)
+                foreach (int child in item.children)
+                    if (SiblingNamed(parent.id, items[child].name, id)) return $"'{parent.name}' has a child named '{items[child].name}' already";
+            int at = parent.children.IndexOf(id);
+            parent.children.RemoveAt(at);
+            if (keepChildren)
+            {
+                parent.children.InsertRange(at, item.children);
+                foreach (int child in item.children) items[child].parent = parent.id;
+                item.children.Clear();
+            }
+            Detach(item);
+            return null;
+        }
+
+        // A node and all below it leave the tree: a node of the model is marked deleted, a new one is gone.
+        void Detach(Item item)
+        {
+            foreach (int child in item.children) Detach(items[child]);
+            item.children.Clear();
+            item.parent = -1;
+            item.deleted = item.source >= 0;
+            if (item.source < 0) item.name = null;
+        }
+
         bool SiblingNamed(int parent, string name, int except) =>
             items[parent].children.Any(c => c != except && items[c].name == name);
 
@@ -196,7 +235,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The writes that turn the model's hierarchy into this one, in order: every new empty node (parents
         /// first), then every move (as the tree is walked, so no node goes under one still below it), then the
-        /// renames in one step. Between steps two children of a parent may share a name (a node comes last
+        /// removals (the topmost deleted node of each subtree), then the renames in one step. Between steps
+        /// two children of a parent may share a name (a node comes last
         /// under its parent, so the ordinals of the others hold); the draft keeps the final names apart.
         /// Null with the refusal when the draft cannot be written.
         /// </summary>
@@ -244,6 +284,21 @@ namespace SashaRX.UnityMeshLab
                 sim[sim[key].parent].children.Remove(key);
                 sim[parent].children.Add(key);
                 sim[key] = (sim[key].name, parent, sim[key].children);
+            }
+            // A deleted node leaves the file with all below it there: one step for the topmost of each.
+            var deleted = new HashSet<int>(items.Where(i => i.deleted).Select(i => i.source));
+            foreach (int key in deleted.OrderBy(k => k))
+            {
+                bool under = false;
+                int at = sim[key].parent;
+                while (at > 0 && !under)
+                {
+                    under = deleted.Contains(at);
+                    at = sim[at].parent;
+                }
+                if (under) continue;
+                steps.Add(new Step { kind = StepKind.Remove, path = PathOf(key) });
+                sim[sim[key].parent].children.Remove(key);
             }
             var rename = new Step { kind = StepKind.Rename };
             foreach (var item in walk.Where(IsRenamed)) rename.renames.Add((PathOf(item.source), item.name));
