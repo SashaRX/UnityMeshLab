@@ -24,8 +24,6 @@ namespace SashaRX.UnityMeshLab.Tests
             Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
             Assume.That(UiJob.LeftBehind, Is.EqualTo(0), "No stage of an earlier test still runs");
             job = null;
-            // A stopped job writes its reason to the log as an error: that is the behaviour under test.
-            LogAssert.ignoreFailingMessages = true;
         }
 
         [TearDown]
@@ -62,6 +60,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AWorkerWithNoSignOfLifeIsStoppedAndNamed()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             UiJobOutcome? outcome = null;
             Exception failure = null;
             bool wrote = false, sawStop = false;
@@ -91,6 +92,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AWorkerThatReportsRunsPastTheLimit()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             UiJobOutcome? outcome = null;
             job = new UiJob("Slow work")
                 .OnWorker("Reporting", worker =>
@@ -112,6 +116,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AliveAndLooksAtTheCancelAreSignsOfLife()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             var outcomes = new List<UiJobOutcome>();
             foreach (var sign in new Action<UiJobWorker>[] { w => w.Alive(), w => w.ThrowIfCancelled(), w => _ = w.Cancelled })
             {
@@ -135,6 +142,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ALimitOfZeroIsNoLimit()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             UiJobOutcome? outcome = null;
             job = new UiJob("Unlimited")
                 .OnWorker("Silent", worker => Pause(500), stallSeconds: 0)
@@ -147,6 +157,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AWorkerThatIgnoresTheStopIsLeftBehind()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             using (var release = new ManualResetEventSlim())
             {
                 UiJobOutcome? outcome = null;
@@ -181,6 +194,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AMainThreadStepWhoseProgressStandsStillIsStoppedAtACheckpoint()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             UiJobOutcome? outcome = null;
             Exception failure = null;
             int rounds = 0;
@@ -214,6 +230,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AMainThreadStepWhoseProgressMovesRunsOn()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             UiJobOutcome? outcome = null;
             job = new UiJob("Long step")
                 .AtOnce("Moving", () =>
@@ -232,6 +251,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AStepThatSwallowsTheStopIsStoppedAllTheSame()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             UiJobOutcome? outcome = null;
             Exception failure = null;
             bool next = false;
@@ -258,6 +280,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ACheckpointOutsideAMainThreadStepDoesNothing()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             Assert.DoesNotThrow(() => UiJob.Checkpoint());
             Assert.DoesNotThrow(() => UiJob.Checkpoint(0.5f));
 
@@ -283,6 +308,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ALoopGuardStopsALoopPastItsLimitAndNamesIt()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             var guard = new UiLoopGuard("Front walk", 1000);
             for (int i = 0; i < 1000; i++) guard.Round();
             Assert.AreEqual(1000, guard.Rounds);
@@ -294,6 +322,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ALoopGuardInAJobEndsItAsFailed()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             UiJobOutcome? outcome = null;
             Exception failure = null;
             job = new UiJob("Endless")
@@ -312,6 +343,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ALoopGuardIsACheckpoint()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             UiJobOutcome? outcome = null;
             Exception failure = null;
             job = new UiJob("Guarded")
@@ -333,6 +367,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AStepThatHoldsTheEditorIsNamedWhileItHolds()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             int namedDuring = 0;
             job = new UiJob("Holding")
                 .AtOnce("Held", () =>

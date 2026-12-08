@@ -28,7 +28,6 @@ namespace SashaRX.UnityMeshLab.Tests
             keyboard = UiEscapeStop.EscapeDown;
             escape = false;
             UiEscapeStop.EscapeDown = () => escape;
-            LogAssert.ignoreFailingMessages = true;
         }
 
         [TearDown]
@@ -52,6 +51,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void EscapeHeldWhileTheEditorIsHeldAsksTheOperationToStop()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             UvProgress.Begin("Held work", cancelable: true);
             escape = true;
             Assert.IsTrue(LookTwice(Held(UiEscapeStop.HeldSeconds * 3)));
@@ -62,6 +64,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ATapIsNoStop()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             UvProgress.Begin("Held work", cancelable: true);
             long now = Held(UiEscapeStop.HeldSeconds * 3);
             escape = true;
@@ -76,6 +81,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void EscapeWhileTheEditorDrawsIsNoStop()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             UvProgress.Begin("Drawn work", cancelable: true);
             escape = true;
             // The main thread drew a frame just now: the strip's own Cancel can be pressed, Escape is the user's typing.
@@ -86,6 +94,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AnOperationThatCannotBeCancelledIsNotAsked()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             UvProgress.Begin("Uncancelable work", cancelable: false);
             escape = true;
             Assert.IsFalse(LookTwice(Held(UiEscapeStop.HeldSeconds * 3)));
@@ -95,6 +106,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void NothingInFlightIsNothingToStop()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             escape = true;
             Assert.IsFalse(LookTwice(Held(UiEscapeStop.HeldSeconds * 3)));
             Assert.IsFalse(UvProgress.CancelRequested);
@@ -103,6 +117,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void TheNextOperationStartsWithoutTheStop()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             UvProgress.Begin("Held work", cancelable: true);
             Assert.IsTrue(UvProgress.RequestCancelFromAnyThread());
             UvProgress.Cancel();
@@ -114,6 +131,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AStopAskedFromAnotherThreadIsSeenByTheLoopThatHoldsTheEditor()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             UvProgress.Begin("Held loop", cancelable: true);
             int rounds = 0;
             using (var started = new ManualResetEventSlim(false))
@@ -139,6 +159,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AJobStepHeldInALoopStopsAtItsCheckpointAsCancelled()
         {
+            // A stopped job writes its reason to the log as an error: that is the behaviour under test. Set in the test,
+            // not in SetUp: Unity's log check for the test does not keep a flag set there.
+            LogAssert.ignoreFailingMessages = true;
             Assume.That(UiJob.BusyReason, Is.Null, "No other job runs");
             Assume.That(UiJob.LeftBehind, Is.EqualTo(0), "No stage of an earlier test still runs");
             UiJobOutcome? outcome = null;
