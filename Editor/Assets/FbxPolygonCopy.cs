@@ -55,6 +55,11 @@ namespace SashaRX.UnityMeshLab
             /// face fills, never one only its distance names (see <c>Welding</c>).
             /// </summary>
             public bool weld;
+            /// <summary>
+            /// With <see cref="KeepMaterials"/>: the new mesh's node material slot for each of the source's slots
+            /// (pieces of nodes with different material lists); null keeps the source's slot.
+            /// </summary>
+            public IReadOnlyList<int> materialMap;
         }
 
         /// <summary>An affine map of doubles: x' = L x + t, L row by row.</summary>
@@ -228,7 +233,12 @@ namespace SashaRX.UnityMeshLab
         static void WriteSourceMaterials(FbxMesh mesh, List<Read> reads, Layout layout)
         {
             var sourceMaterials = reads.Select(r => FbxStructureEdit.PolygonMaterials(r.piece.mesh)).ToList();
-            var kept = layout.polygonSource.Select(ps => sourceMaterials[ps.piece][ps.polygon]).ToArray();
+            var kept = layout.polygonSource.Select(ps =>
+            {
+                int slot = sourceMaterials[ps.piece][ps.polygon];
+                var map = reads[ps.piece].piece.materialMap;
+                return map != null && slot >= 0 && slot < map.Count ? map[slot] : slot;
+            }).ToArray();
             if (Array.Exists(kept, m => m >= 0)) FbxStructureEdit.WriteMaterials(mesh, kept.Select(m => Math.Max(m, 0)).ToArray());
         }
 

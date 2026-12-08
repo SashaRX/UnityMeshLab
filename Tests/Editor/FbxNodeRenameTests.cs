@@ -353,6 +353,31 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AMergedMeshTakesTheOthersPolygonsWhereTheyWereAndTheyLeave()
+        {
+            var crate = Deep(Model.transform, "Crate");
+            var other = Deep(Model.transform, "Other");
+            var worldBefore = new[] { crate, other }
+                .SelectMany(t => t.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => t.TransformPoint(v))).ToList();
+            AssetDatabase.TryGetGUIDAndLocalFileIdentifier(crate.GetComponent<MeshFilter>().sharedMesh, out _, out long meshId);
+
+            StringAssert.Contains("children", FbxNodeRename.MergeNodes(model, "Crate[0]", new[] { "Holder[0]" }).refusal);
+            StringAssert.Contains("root", FbxNodeRename.MergeNodes(model, ".", new[] { "Other[0]" }).refusal);
+            var outcome = FbxNodeRename.MergeNodes(model, "Crate[0]", new[] { "Other[0]" });
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+
+            Assert.IsNull(Deep(Model.transform, "Other"), "the merged node leaves the file");
+            crate = Deep(Model.transform, "Crate");
+            var mesh = crate.GetComponent<MeshFilter>().sharedMesh;
+            Assert.AreEqual(8, mesh.vertexCount, "the kept mesh holds both quads");
+            AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out _, out long after);
+            Assert.AreEqual(meshId, after, "the kept mesh keeps its ID");
+            var worldAfter = mesh.vertices.Select(v => crate.TransformPoint(v)).ToList();
+            foreach (var v in worldBefore)
+                Assert.That(worldAfter.Min(w => Vector3.Distance(v, w)), Is.LessThan(1e-3f), "every point stays where it was");
+        }
+
+        [Test]
         public void AMeshOfTwoElementsSplitsIntoTwoChildrenThatStayWhereItWas()
         {
             WriteModel(Path.GetFullPath(model), pair: true);

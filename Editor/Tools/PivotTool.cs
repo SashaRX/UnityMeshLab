@@ -80,6 +80,8 @@ namespace SashaRX.UnityMeshLab
         string draftFor;
         /// <summary>The draft node picked in the tree; the node in rename, with its text; the row a drag stands on.</summary>
         int selectedItem, renaming = -1, dropTarget = -1, dragCandidate = -1;
+        // The rows picked with Ctrl / Cmd beside the picked one: their meshes go into its mesh (Merge Meshes).
+        readonly HashSet<int> mergePicked = new HashSet<int>();
         string renameText;
         bool renameFocus;
         Vector2 dragFrom;
@@ -305,6 +307,7 @@ namespace SashaRX.UnityMeshLab
             draft = new PivotHierarchyDraft(target.nodes.Select(n => (n.name, n.parent, n.hasMesh)).ToList());
             draftFor = signature;
             folded.Clear();
+            mergePicked.Clear();
             selectedItem = 0;
             renaming = -1;
         }
@@ -389,11 +392,19 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Icon(new Rect(label.xMax - UiTheme.RowHeight, label.y, UiTheme.RowHeight, label.height), UiState.Stale);
                 label.width = Mathf.Max(0f, label.width - UiTheme.RowHeight);
             }
-            GUI.Label(label, content, id == selectedItem ? EditorStyles.boldLabel : EditorStyles.label);
+            if (mergePicked.Contains(id)) content.text += "  + merge";
+            GUI.Label(label, content, id == selectedItem || mergePicked.Contains(id) ? EditorStyles.boldLabel : EditorStyles.label);
 
             switch (e.type)
             {
+                case EventType.MouseDown when e.button == 0 && row.Contains(e.mousePosition) && EditorGUI.actionKey:
+                    // Ctrl / Cmd adds a row to the merge or takes it back; the picked row stays the one kept.
+                    if (id != selectedItem && id > 0 && !mergePicked.Remove(id)) mergePicked.Add(id);
+                    e.Use();
+                    Repaint();
+                    break;
                 case EventType.MouseDown when e.button == 0 && row.Contains(e.mousePosition):
+                    if (id != selectedItem) mergePicked.Clear();
                     selectedItem = id;
                     dragCandidate = id;
                     dragFrom = e.mousePosition;
@@ -579,6 +590,14 @@ namespace SashaRX.UnityMeshLab
                     int source = item.source;
                     Later(() => StartSplit(source));
                 }
+                mergePicked.RemoveWhere(id => id >= draft.Items.Count || draft.Items[id].parent < 0 || id == item.id);
+                if (UiActions.Button(mergePicked.Count > 0 ? $"Merge Meshes ({mergePicked.Count + 1})" : "Merge Meshes", MergeTooltip,
+                    UiRole.Overwrite, MergeBlockedBy(item)))
+                {
+                    int kept = item.source;
+                    var others = mergePicked.Select(id => draft.Items[id].source).ToList();
+                    Later(() => StartMerge(kept, others));
+                }
                 GUILayout.FlexibleSpace();
             }
             int count = draft.ChangeCount;
@@ -653,6 +672,67 @@ namespace SashaRX.UnityMeshLab
                         Context?.RefreshShown();
                     }
                     draft = null;
+                    stale = true;
+                    Repaint();
+                    SceneView.RepaintAll();
+                }));
+#endif
+        }
+
+        const string MergeTooltip =
+            "Puts the meshes of the rows picked with Ctrl / Cmd + click into the mesh of the picked node, in the FBX: their polygons with " +
+            "their UVs, normals and colours, where the file shows them, each on its own material (the picked node takes the materials it " +
+            "lacks). The picked node and its mesh keep their names and IDs; the other nodes leave the file. Refused for nodes with children " +
+            "(move them out first), skinned or shared meshes, LOD levels mixed, and where a scene or prefab refers to what leaves.";
+
+        string MergeBlockedBy(PivotHierarchyDraft.Item item)
+        {
+            if (item.source <= 0 || !item.hasMesh) return "Pick the node to keep: one below the root that shows a mesh";
+            if (mergePicked.Count == 0) return "Ctrl / Cmd + click the other mesh nodes whose meshes go into the picked one";
+            var notMesh = mergePicked.Select(id => draft.Items[id]).FirstOrDefault(i => i.source < 0 || !i.hasMesh);
+            if (notMesh != null) return $"'{notMesh.name}' shows no mesh of the model";
+            if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (JobBlockedBy != null) return JobBlockedBy;
+            if (target.blockedBy != null) return target.blockedBy;
+            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
+            return null;
+#else
+            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
+#endif
+        }
+
+        void StartMerge(int kept, List<int> others)
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (target == null || draft == null || kept <= 0 || kept >= target.nodes.Count || others.Any(o => o <= 0 || o >= target.nodes.Count)) return;
+            var root = target.nodes[0].model;
+            string modelPath = target.fbxPath, name = target.nodes[kept].name;
+            string keptPath = CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[kept].model);
+            var otherPaths = others.Select(o => CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[o].model)).ToList();
+            FbxNodeRename.Outcome outcome = null;
+            Run(new UiJob("reStruct")
+                .AtOnce($"Merging {otherPaths.Count} mesh(es) into '{name}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
+                    () => outcome = FbxNodeRename.MergeNodes(modelPath, keptPath, otherPaths))
+                .Then((_, error) =>
+                {
+                    if (error != null)
+                    {
+                        resultState = UiState.Error;
+                        resultLine = $"Nothing merged into '{name}': {error.Message}";
+                        UvtLog.Error("[Pivot] " + error);
+                    }
+                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
+                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"Nothing merged into '{name}': {outcome.refusal}"; }
+                    else
+                    {
+                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                        resultLine = $"{otherPaths.Count} mesh(es) merged into '{name}'; {outcome.rebound.Count} scene/prefab file(s) rebound"
+                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
+                        Context?.RefreshShown();
+                    }
+                    draft = null;
+                    mergePicked.Clear();
                     stale = true;
                     Repaint();
                     SceneView.RepaintAll();
