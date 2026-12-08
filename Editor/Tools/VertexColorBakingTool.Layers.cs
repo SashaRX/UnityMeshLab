@@ -605,7 +605,12 @@ namespace SashaRX.UnityMeshLab
             if (conflicts.Count > 0)
                 UvtLog.Warn("[Vertex Colors] Shared meshes take one set of colours, the first object's: " + string.Join(", ", conflicts) +
                             ". Give those objects their own meshes to paint them apart.");
-            // The meshes changed: their key too, so the stack is read from them again on the next draw.
+            // The stack keeps the colours it was worked out from: the model read before Apply stays, under the
+            // meshes' new key, so the stack is not laid a second time over its own result (Start from Existing,
+            // an Existing source, a channel mask). An Undo of the Apply changes the key again and reads the
+            // meshes as they are then.
+            layerModelKey = LayerTargetsKey(layerTargets);
+            if (layerPreviewOn) ShowLayerPreview();
             Repaint();
         }
 
