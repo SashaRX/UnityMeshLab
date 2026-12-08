@@ -608,6 +608,8 @@ namespace SashaRX.UnityMeshLab
         string SplitBlockedBy(PivotHierarchyDraft.Item item)
         {
             if (item.source < 0 || !item.hasMesh) return "Pick a node that shows a mesh";
+            if (item.source == 0)
+                return "The model's root shows this mesh: with parts below it Unity would take another node as the root. Put the mesh on a child node first";
             if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
@@ -626,7 +628,9 @@ namespace SashaRX.UnityMeshLab
             var item = draft.Items.FirstOrDefault(i => i.source == source);
             if (item == null || SplitBlockedBy(item) != null) return;
             string modelPath = target.fbxPath;
-            string path = target.nodes[source].path, name = target.nodes[source].name;
+            // The file's path of the node (escaped names with their ordinals), as the FBX writes look nodes up.
+            string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[source].model);
+            string name = target.nodes[source].name;
             FbxNodeRename.Outcome outcome = null;
             Run(new UiJob("reStruct")
                 .AtOnce($"Splitting '{name}' into its elements in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",

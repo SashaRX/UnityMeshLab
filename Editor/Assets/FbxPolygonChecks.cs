@@ -110,7 +110,8 @@ namespace SashaRX.UnityMeshLab
             return parts.Count == 0 ? null : string.Join(" and ", parts);
         }
 
-        internal static int Concave(FbxMesh mesh)
+        /// <summary>The concave polygons of <paramref name="mesh"/> with at least <paramref name="minCorners"/> corners (never fewer than four).</summary>
+        internal static int Concave(FbxMesh mesh, int minCorners = 4)
         {
             var points = new Vector3[mesh.GetControlPointsCount()];
             for (int i = 0; i < points.Length; i++)
@@ -123,7 +124,7 @@ namespace SashaRX.UnityMeshLab
             for (int polygon = 0; polygon < mesh.GetPolygonCount(); polygon++)
             {
                 int size = mesh.GetPolygonSize(polygon);
-                if (size < 4) continue;
+                if (size < Mathf.Max(4, minCorners)) continue;
                 corners.Clear();
                 for (int k = 0; k < size; k++)
                 {
