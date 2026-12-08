@@ -101,6 +101,42 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AFileHeldOpenForAMomentByAnotherReaderIsStillReplaced()
+        {
+            // Windows refuses to replace a file opened without FileShare.Delete ("Unable to remove the file to be
+            // replaced"), as Unity's file watch or an antivirus scan does for a moment after a change: the swap waits.
+            string path = Path.Combine(folder, "Variant.prefab");
+            WholeFile.WriteAllText(path, "old");
+            var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var release = System.Threading.Tasks.Task.Run(() =>
+            {
+                System.Threading.Thread.Sleep(150);
+                held.Dispose();
+            });
+
+            WholeFile.WriteAllText(path, "rebound");
+
+            release.Wait();
+            Assert.AreEqual("rebound", File.ReadAllText(path));
+            CollectionAssert.AreEqual(new[] { "Variant.prefab" }, Files(), "No temporary file is left beside it");
+        }
+
+        [Test]
+        public void AFileHeldOpenForLongerThanTheRetriesLeavesTheOldFileAndThrows()
+        {
+            string path = Path.Combine(folder, "locked.json");
+            WholeFile.WriteAllText(path, "old");
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                // Only Windows locks the file against the replace; elsewhere the write goes through.
+                if (Environment.OSVersion.Platform != PlatformID.Win32NT) Assert.Ignore("only Windows holds an open file against a replace");
+                Assert.Throws<IOException>(() => WholeFile.WriteAllText(path, "new"));
+            }
+            Assert.AreEqual("old", File.ReadAllText(path));
+            CollectionAssert.AreEqual(new[] { "locked.json" }, Files(), "No temporary file is left beside it");
+        }
+
+        [Test]
         public void WithoutOverwriteAFileThatIsThereIsKept()
         {
             string path = Path.Combine(folder, "kept.json");

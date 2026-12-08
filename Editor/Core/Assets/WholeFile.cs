@@ -6,6 +6,10 @@
 // checks the new file before it replaces the old.
 //
 // The temporary file ends in .tmp, which Unity does not import. Safe on any thread.
+//
+// On Windows the swap fails for a moment while another process holds the target open without letting it be deleted
+// (Unity's own file watch, an indexer, an antivirus scan just after the file changed): "Unable to remove the file
+// to be replaced". The swap is tried again a few times over about a second before that is thrown.
 
 using System;
 using System.Collections.Generic;
@@ -15,6 +19,10 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class WholeFile
     {
+        // Retries of a swap another process holds up, after 20, 40, ... 640 ms: about 1.3 s in all.
+        internal const int SwapRetries = 6;
+        const int SwapDelayMs = 20;
+
         internal static void WriteAllText(string path, string text) => Write(path, temporary => File.WriteAllText(temporary, text));
 
         internal static void WriteAllBytes(string path, byte[] bytes) => Write(path, temporary => File.WriteAllBytes(temporary, bytes));
@@ -36,14 +44,25 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 write(temporary);
-                if (overwrite && File.Exists(target))
-                    File.Replace(temporary, target, null);
-                else
+                for (int attempt = 0; ; attempt++)
                 {
-                    try { File.Move(temporary, target); }
-                    catch (IOException) when (!overwrite && File.Exists(target)) { return false; }
+                    try
+                    {
+                        if (overwrite && File.Exists(target))
+                            File.Replace(temporary, target, null);
+                        else
+                        {
+                            try { File.Move(temporary, target); }
+                            catch (IOException) when (!overwrite && File.Exists(target)) { return false; }
+                        }
+                        return true;
+                    }
+                    // Each try looks again whether the target is there: a failed replace can leave it renamed away.
+                    catch (IOException) when (attempt < SwapRetries && File.Exists(temporary))
+                    {
+                        System.Threading.Thread.Sleep(SwapDelayMs << attempt);
+                    }
                 }
-                return true;
             }
             finally
             {
