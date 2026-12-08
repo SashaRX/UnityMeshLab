@@ -814,6 +814,12 @@ namespace SashaRX.UnityMeshLab
             if (!preserveHierarchy && leavingTop > 0 && top.GetChildCount() - leavingTop == 1)
                 throw new FbxStructureRefusalException("the merge would leave one top node in the file, which Unity would import as the model's root");
 
+            // A node without materials shows Unity's default one: next to a node with materials, its polygons would take one of those.
+            var all = others.Prepend(kept).ToList();
+            var bare = all.FirstOrDefault(n => n.GetMaterialCount() == 0);
+            var dressed = all.FirstOrDefault(n => n.GetMaterialCount() > 0);
+            if (bare != null && dressed != null)
+                throw new FbxStructureRefusalException($"'{bare.GetName()}' has no material while '{dressed.GetName()}' has: its polygons would take another's material. Give it one first");
             // The kept node's materials, then each other one the others use, once.
             var materials = Enumerable.Range(0, kept.GetMaterialCount()).Select(kept.GetMaterial).ToList();
             int SlotOf(FbxSurfaceMaterial material)
