@@ -323,6 +323,14 @@ namespace SashaRX.UnityMeshLab
             if (overridden.Count > 0)
                 return $"{overridden.Count} scene/prefab file(s) override the place of '{string.Join("', '", placed.Select(t => t.name))}' " +
                     $"({string.Join(", ", overridden.Take(3))}): the merged polygons would stand elsewhere there. Revert those overrides first";
+            // An instance that sets the kept node's mesh or materials itself would not show the merged mesh as the file has it.
+            var drawn = new List<long>();
+            foreach (var component in new Component[] { plan.mergeInto.GetComponent<MeshFilter>(), plan.mergeInto.GetComponent<MeshRenderer>() })
+                if (component != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(component, out _, out long id)) drawn.Add(id);
+            var redrawn = FileIdRebind.References(AssetDatabase.AssetPathToGUID(plan.modelPath), drawn);
+            if (redrawn.Count > 0)
+                return $"{redrawn.Count} scene/prefab file(s) override or refer to the mesh or renderer of '{plan.mergeInto.name}' " +
+                    $"({string.Join(", ", redrawn.Take(3))}): they would not show the merged mesh. Revert those first";
             return RemovalRefusal(plan, plan.mergedAway.ToArray(),
                 plan.mergedAway.Count == 1 ? $"'{plan.mergedAway[0].name}'" : $"the {plan.mergedAway.Count} nodes merged away");
         }
