@@ -18,7 +18,7 @@ using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
-    internal static class FbxNodeRename
+    internal static partial class FbxNodeRename
     {
         const int MeshClass = 43;
         const string MeshKind = "Mesh";
@@ -75,6 +75,9 @@ namespace SashaRX.UnityMeshLab
             internal readonly List<Transform> mergedAway = new List<Transform>();
             /// <summary>What the write did, in words read before the reimport destroys the nodes that left.</summary>
             internal string removedWords;
+            /// <summary>The node turned onto its mesh's least box (AlignToBox), and whether it turns to the model's axes; null otherwise.</summary>
+            internal Transform aligned;
+            internal bool alignToWorld;
         }
 
         /// <summary>Why <paramref name="name"/> cannot name a node; null when it can.</summary>
@@ -398,7 +401,7 @@ namespace SashaRX.UnityMeshLab
                 outcome.refusal = ex.Message;
                 return outcome;
             }
-            outcome.renamed = plan.changed.Count + (plan.moved != null || plan.addedUnder != null || plan.removed != null || plan.mergeInto != null ? 1 : 0) + plan.splitParts.Count;
+            outcome.renamed = plan.changed.Count + (plan.moved != null || plan.addedUnder != null || plan.removed != null || plan.mergeInto != null || plan.aligned != null ? 1 : 0) + plan.splitParts.Count;
             // The sidecar's node paths are read by the import (collision placed at the root): they follow first.
             RenameInSidecar(plan, null);
             var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
@@ -766,6 +769,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (plan.split != null) SplitNode(document, root, plan);
             if (plan.mergeInto != null) MergeNodes(document, root, plan, importer.preserveHierarchy);
+            if (plan.aligned != null) AlignNode(root, plan);
             if (plan.removed != null)
             {
                 string path = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.removed);
