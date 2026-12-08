@@ -2258,6 +2258,7 @@ namespace SashaRX.UnityMeshLab
             var layers = new List<PreviewSafetyGuard.MaterialLayer>();
             CheckerTexturePreview.CollectMaterialLayers(renderer, layers);
             ShellColorModelPreview.CollectMaterialLayers(renderer, layers);
+            PreviewMeshSwaps.CollectMaterialLayers(renderer, layers);
             if (PreviewSafetyGuard.HasLightmapPreviewLayers)
             {
                 foreach (var hub in Resources.FindObjectsOfTypeAll<UvToolHub>()) {
@@ -2292,6 +2293,9 @@ namespace SashaRX.UnityMeshLab
 
         void RestorePreviewOverrides()
         {
+            // A tab's mesh swaps were laid over the viewport previews: they come off first, so each
+            // preview gives back what it found.
+            PreviewMeshSwaps.RestoreAll(false);
             canvas.CheckerEnabled = false;
             if (CheckerTexturePreview.IsActive) CheckerTexturePreview.Restore();
             if (ShellColorModelPreview.IsActive)

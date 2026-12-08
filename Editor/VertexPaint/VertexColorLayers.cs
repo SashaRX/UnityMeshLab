@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -107,6 +108,9 @@ namespace SashaRX.UnityMeshLab
             return Color.LerpUnclamped(stops[below].color, stops[above].color, (t - t0) / (t1 - t0));
         }
 
+        /// <summary>The most stops a ramp keeps: what a Unity GradientField can show and edit.</summary>
+        public const int MaxStops = 8;
+
         /// <summary>From a Unity Gradient (main thread): its colour and alpha keys merged into stops.</summary>
         public static VertexColorRamp FromGradient(Gradient gradient)
         {
@@ -115,6 +119,9 @@ namespace SashaRX.UnityMeshLab
             var times = new SortedSet<float>();
             foreach (var k in gradient.colorKeys) times.Add(k.time);
             foreach (var k in gradient.alphaKeys) times.Add(k.time);
+            // A GradientField holds 8 keys: a ramp keeps no more stops than it can show, so editing it in the
+            // field never drops stops it held. Past 8 the colour keys' times stay (alpha read at them).
+            if (times.Count > MaxStops) times = new SortedSet<float>(gradient.colorKeys.Select(k => k.time).Take(MaxStops));
             foreach (float t in times) ramp.stops.Add(new VertexColorRampStop(t, gradient.Evaluate(t)));
             return ramp;
         }
@@ -125,7 +132,7 @@ namespace SashaRX.UnityMeshLab
             var g = new Gradient();
             var list = new List<VertexColorRampStop>(stops ?? new List<VertexColorRampStop>());
             list.Sort((x, y) => x.time.CompareTo(y.time));
-            if (list.Count > 8) list.RemoveRange(8, list.Count - 8);
+            if (list.Count > MaxStops) list.RemoveRange(MaxStops, list.Count - MaxStops);
             if (list.Count == 0) list.Add(new VertexColorRampStop(0f, Color.white));
             var ck = new GradientColorKey[list.Count];
             var ak = new GradientAlphaKey[list.Count];
