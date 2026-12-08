@@ -106,6 +106,21 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Drops the object's entry; true when there was one.</summary>
         internal bool Remove(string id) => entries.RemoveAll(e => e.id == id) > 0;
 
+        /// <summary>
+        /// Drops the renderers from the object's entry (they are on again), and the entry once it holds none; true when the
+        /// record changed. An object with two results (a LODGroup and a root renderer outside its LODs) keeps the other's.
+        /// </summary>
+        internal bool RemoveRenderers(string id, IEnumerable<string> rendererIds)
+        {
+            int at = entries.FindIndex(e => e.id == id);
+            if (at < 0) return false;
+            var entry = entries[at];
+            int before = entry.renderers.Count;
+            foreach (var rid in rendererIds) entry.renderers.Remove(rid);
+            if (entry.renderers.Count == 0) { entries.RemoveAt(at); return true; }
+            return entry.renderers.Count != before;
+        }
+
         // ── Unity objects, main thread ──
 
         /// <summary>The object's lasting id; null when it has none (an unsaved scene, an object not in a scene).</summary>

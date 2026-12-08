@@ -40,14 +40,16 @@ namespace SashaRX.UnityMeshLab
             {
                 get
                 {
+                    // Off while any renderer of it is still off, so On stays offered and Forget leaves it; On again
+                    // once every one left is on.
                     bool any = false;
                     foreach (var r in renderers)
                     {
                         if (r == null) continue;
-                        if (r.enabled) return TurnedOffStatus.OnAgain;
+                        if (!r.enabled) return TurnedOffStatus.Off;
                         any = true;
                     }
-                    return any ? TurnedOffStatus.Off : TurnedOffStatus.Gone;
+                    return any ? TurnedOffStatus.OnAgain : TurnedOffStatus.Gone;
                 }
             }
         }
@@ -172,9 +174,17 @@ namespace SashaRX.UnityMeshLab
                 var record = RecordOf(scenePath);
                 if (on)
                 {
-                    // Every renderer of the object is on now, those the record holds among them.
+                    // Every renderer of this result is on now: only theirs leave the entry, another result of the same
+                    // object (a LODGroup and a root renderer outside its LODs) keeps its own.
                     string id = VisibilityHiddenRecord.IdOf(go);
-                    if (id != null && record.Remove(id)) touched.Add(record);
+                    if (id == null) continue;
+                    var ids = new List<string>();
+                    foreach (var r in result.target.renderers)
+                    {
+                        string rid = VisibilityHiddenRecord.IdOf(r);
+                        if (rid != null) ids.Add(rid);
+                    }
+                    if (record.RemoveRenderers(id, ids)) touched.Add(record);
                     continue;
                 }
                 if (renderers.Count == 0) continue;
@@ -263,8 +273,8 @@ namespace SashaRX.UnityMeshLab
                 var status = row.Status;
                 switch (status)
                 {
-                    case TurnedOffStatus.Off: UiStatus.Text(UiState.Ok, "Off", TurnedOffStatusColumn, "Its renderers are off as the tab left them."); break;
-                    case TurnedOffStatus.OnAgain: UiStatus.Text(UiState.Warning, "On again", TurnedOffStatusColumn, "A renderer of it is on again (an Undo, by hand)."); break;
+                    case TurnedOffStatus.Off: UiStatus.Text(UiState.Ok, "Off", TurnedOffStatusColumn, "Its renderers the tab turned off are off, all or some."); break;
+                    case TurnedOffStatus.OnAgain: UiStatus.Text(UiState.Warning, "On again", TurnedOffStatusColumn, "Every renderer of it is on again (an Undo, by hand)."); break;
                     default: UiStatus.Text(UiState.NotRun, "Gone", TurnedOffStatusColumn, "Its renderers are no longer in the scene."); break;
                 }
                 var go = row.gameObject;

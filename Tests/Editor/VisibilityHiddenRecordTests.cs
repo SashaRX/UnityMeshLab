@@ -55,6 +55,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void RenderersTurnedOnLeaveTheEntryAndTheLastTakesItAlong()
+        {
+            var record = VisibilityHiddenRecord.Load(folder, Scene);
+            record.Add(Entry("A", "lod0", "lod1"));
+            record.Add(Entry("A", "root"));
+            Assert.IsTrue(record.RemoveRenderers("A", new[] { "lod0", "lod1" }));
+            CollectionAssert.AreEqual(new[] { "root" }, record.entries.Single().renderers, "The other result's renderer stays recorded.");
+            Assert.IsFalse(record.RemoveRenderers("A", new[] { "lod0" }));
+            Assert.IsTrue(record.RemoveRenderers("A", new[] { "root" }));
+            Assert.AreEqual(0, record.entries.Count);
+            Assert.IsFalse(record.RemoveRenderers("B", new[] { "x" }));
+        }
+
+        [Test]
         public void ARecordIsReadBackAsSaved()
         {
             var record = VisibilityHiddenRecord.Load(folder, Scene);
