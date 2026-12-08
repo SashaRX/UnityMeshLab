@@ -20,22 +20,33 @@ namespace SashaRX.UnityMeshLab
             public FbxCleanupPlan plan;
         }
 
+        // Why the last Fix left files as they were; shown under the table until the next Fix.
+        readonly List<string> fbxFixRefusals = new List<string>();
+
+        // The FBX row's notes: what could not be read, and what its last Fix refused.
+        void DrawFbxFileNotes()
+        {
+            if (StateOf(MeshCheck.FbxFile) == CheckState.NotChecked) return;
+            foreach (string line in meshReport.fbxUnread) UiStatus.Message(UiState.Warning, "FBX geometry: " + line + ".");
+            foreach (string line in fbxFixRefusals) UiStatus.Message(UiState.Error, "FBX geometry: " + line);
+        }
+
         // The FBX files the checked meshes are imported from, each once.
         static List<string> ModelFiles(IEnumerable<MeshEntry> entries)
             => entries.Select(e => e.fbxMesh != null ? AssetDatabase.GetAssetPath(e.fbxMesh) : null)
                 .Where(path => !string.IsNullOrEmpty(path) && path.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase))
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
-        // A file's meshes with faults, of those the checked meshes show (a file's other meshes are not this model's).
+        // A file's meshes with faults, of those the checked meshes show (a file's other meshes are
+        // not this model's), matched by the node Unity names each mesh after. What could not be
+        // read is kept apart: such a file is not reported clean.
         void ReadFbxFile(string path, List<MeshEntry> entries)
         {
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            var shown = new HashSet<string>(entries.Where(e => e.fbxMesh != null && AssetDatabase.GetAssetPath(e.fbxMesh) == path)
-                .Select(e => e.fbxMesh.name), StringComparer.Ordinal);
-            foreach (var pair in FbxGeometryCleanup.Scan(path))
-                if (shown.Contains(pair.Key))
-                    meshReport.fbxFindings.Add(new FbxFileFinding { path = path, mesh = pair.Key, plan = pair.Value });
-#endif
+            var names = entries.Where(e => e.fbxMesh != null && AssetDatabase.GetAssetPath(e.fbxMesh) == path).Select(e => e.fbxMesh.name);
+            var scan = FbxGeometryCleanup.Scan(path, names);
+            foreach (var pair in scan.found)
+                meshReport.fbxFindings.Add(new FbxFileFinding { path = path, mesh = pair.Key, plan = pair.Value });
+            if (scan.Incomplete) meshReport.fbxUnread.Add(scan.Unread());
         }
 
         string FbxFileStatus()
@@ -48,12 +59,17 @@ namespace SashaRX.UnityMeshLab
                 total.repeatedPolygons += f.plan.repeatedPolygons;
                 total.unusedPoints += f.plan.unusedPoints;
             }
-            return $"{total.Words()} in {Meshes(meshReport.fbxFindings.Count)}";
+            string found = meshReport.fbxFindings.Count > 0 ? $"{total.Words()} in {Meshes(meshReport.fbxFindings.Count)}" : null;
+            string unread = meshReport.fbxUnread.Count > 0
+                ? (meshReport.fbxUnread.Count == 1 ? "1 file" : $"{meshReport.fbxUnread.Count} files") + " not read in full"
+                : null;
+            return string.Join("; ", new[] { found, unread }.Where(s => s != null));
         }
 
         // Each file with faults cleaned and imported again; a file that cannot be is left as it is, with the reason.
         void FixFbxFiles()
         {
+            fbxFixRefusals.Clear();
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             foreach (var file in meshReport.fbxFindings.GroupBy(f => f.path).ToList())
             {
@@ -66,6 +82,7 @@ namespace SashaRX.UnityMeshLab
                 catch (Exception ex) when (ex is System.IO.IOException || ex is InvalidOperationException || ex is ArgumentException)
                 {
                     UvtLog.Error($"[Cleanup] '{file.Key}' was left as it is: {ex.Message}");
+                    fbxFixRefusals.Add($"'{file.Key}' was left as it is: {ex.Message}");
                 }
             }
 #endif

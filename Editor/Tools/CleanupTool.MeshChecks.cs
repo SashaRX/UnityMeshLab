@@ -134,6 +134,7 @@ namespace SashaRX.UnityMeshLab
                         + "the mesh has blend shapes, whose deltas a removal would break. Remove them in the DCC and reimport.");
             }
             DrawDefectNotes();
+            DrawFbxFileNotes();
             if (meshReport.unreadMeshes.Count > 0)
                 UiStatus.Message(UiState.Warning,
                     $"{meshReport.unreadMeshes.Count} mesh(es) could not be read and were not checked: " +
@@ -227,7 +228,7 @@ namespace SashaRX.UnityMeshLab
                 MeshCheck.Degenerate => meshReport.degenerateEntries.Count > 0,
                 MeshCheck.Duplicates => meshReport.duplicateEntries.Count > 0,
                 MeshCheck.Unused => meshReport.unusedVertEntries.Count > 0,
-                MeshCheck.FbxFile => meshReport.fbxFindings.Count > 0,
+                MeshCheck.FbxFile => meshReport.fbxFindings.Count > 0 || meshReport.fbxUnread.Count > 0,
                 _ => Defects(check).Count > 0,
             };
         }
@@ -392,7 +393,7 @@ namespace SashaRX.UnityMeshLab
                 case MeshCheck.Degenerate: report.degenerateEntries.Clear(); break;
                 case MeshCheck.Duplicates: report.duplicateEntries.Clear(); break;
                 case MeshCheck.Unused: report.unusedVertEntries.Clear(); break;
-                case MeshCheck.FbxFile: report.fbxFindings.Clear(); break;
+                case MeshCheck.FbxFile: report.fbxFindings.Clear(); report.fbxUnread.Clear(); break;
                 default: Defects(check).Clear(); break;
             }
             var read = ReadMeshSteps(check);

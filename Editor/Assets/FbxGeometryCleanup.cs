@@ -62,6 +62,39 @@ namespace SashaRX.UnityMeshLab
         }
     }
 
+    /// <summary>Which mesh of a file (by its ordinal) each Unity mesh name stands for, and the names that stand for none or several.</summary>
+    internal sealed class FbxCleanupMatch
+    {
+        public readonly Dictionary<string, int> ordinals = new Dictionary<string, int>(StringComparer.Ordinal);
+        public readonly List<string> missing = new List<string>();
+        public readonly List<string> ambiguous = new List<string>();
+    }
+
+    /// <summary>One model file read for its faults: what each Unity mesh of it holds, and what could not be read.</summary>
+    internal sealed class FbxCleanupScan
+    {
+        public string path;
+        /// <summary>The faults of each mesh with some, by its Unity name.</summary>
+        public readonly Dictionary<string, FbxCleanupPlan> found = new Dictionary<string, FbxCleanupPlan>(StringComparer.Ordinal);
+        /// <summary>Unity names no node of the file carries, and names nodes of several meshes carry: those meshes were not read.</summary>
+        public readonly List<string> missing = new List<string>(), ambiguous = new List<string>();
+        /// <summary>Why the file was not read at all; null when it was.</summary>
+        public string failure;
+
+        /// <summary>Whether part of what was asked went unread: then the file is not known to be clean.</summary>
+        public bool Incomplete => failure != null || missing.Count > 0 || ambiguous.Count > 0;
+
+        /// <summary>What went unread, in words; null when nothing did.</summary>
+        public string Unread()
+        {
+            if (failure != null) return $"'{path}' could not be read: {failure}";
+            var parts = new List<string>();
+            if (missing.Count > 0) parts.Add("no node is named " + string.Join(", ", missing.Select(n => $"'{n}'")));
+            if (ambiguous.Count > 0) parts.Add("nodes of several meshes are named " + string.Join(", ", ambiguous.Select(n => $"'{n}'")));
+            return parts.Count == 0 ? null : $"'{path}': {string.Join("; ", parts)}, so those meshes were not checked";
+        }
+    }
+
     internal static class FbxGeometryCleanup
     {
         /// <summary>
@@ -161,94 +194,188 @@ namespace SashaRX.UnityMeshLab
             return kept;
         }
 
-        // A polygon without area: twice its area (Newell's normal, which a bent or concave polygon
-        // gives too) is nothing next to its longest side, as Prepare's check holds a triangle to.
+        // A polygon without area: every corner on the line through its two farthest points, as
+        // close to it as Prepare's check holds a triangle to (twice the area against the longest
+        // side squared). Never Newell's normal: a polygon that crosses itself (a bow tie) has none
+        // and still covers area, so it stays.
         static bool Flat(double[] points, List<int> polygon)
         {
-            double nx = 0, ny = 0, nz = 0, longest = 0;
-            for (int k = 0; k < polygon.Count; k++)
+            int a = -1, b = -1;
+            double longest = 0;
+            for (int i = 0; i < polygon.Count; i++)
+                for (int j = i + 1; j < polygon.Count; j++)
+                {
+                    double d = DistanceSquared(points, polygon[i], polygon[j]);
+                    if (d > longest) { longest = d; a = polygon[i]; b = polygon[j]; }
+                }
+            if (!(longest > 0)) return true;
+            double ux = points[b * 3] - points[a * 3], uy = points[b * 3 + 1] - points[a * 3 + 1], uz = points[b * 3 + 2] - points[a * 3 + 2];
+            foreach (int p in polygon)
             {
-                int a = polygon[k] * 3, b = polygon[(k + 1) % polygon.Count] * 3;
-                double ax = points[a], ay = points[a + 1], az = points[a + 2];
-                double bx = points[b], by = points[b + 1], bz = points[b + 2];
-                nx += (ay - by) * (az + bz);
-                ny += (az - bz) * (ax + bx);
-                nz += (ax - bx) * (ay + by);
-                double dx = bx - ax, dy = by - ay, dz = bz - az;
-                longest = Math.Max(longest, dx * dx + dy * dy + dz * dz);
+                double vx = points[p * 3] - points[a * 3], vy = points[p * 3 + 1] - points[a * 3 + 1], vz = points[p * 3 + 2] - points[a * 3 + 2];
+                double cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+                if (Math.Sqrt(cx * cx + cy * cy + cz * cz) > MeshValidation.FlatRatio * longest) return false;
             }
-            double doubleArea = Math.Sqrt(nx * nx + ny * ny + nz * nz);
-            return !(longest > 0) || doubleArea <= MeshValidation.FlatRatio * longest;
+            return true;
         }
 
-        // A polygon's points in its winding from its smallest one, with its material: the same
-        // polygon whichever corner it starts from, another one when it winds the other way.
-        static string Key(List<int> points, int material)
+        static double DistanceSquared(double[] points, int a, int b)
         {
-            int first = points.IndexOf(points.Min());
-            return material + ":" + string.Join(",", points.Skip(first).Concat(points.Take(first)));
+            double dx = points[b * 3] - points[a * 3], dy = points[b * 3 + 1] - points[a * 3 + 1], dz = points[b * 3 + 2] - points[a * 3 + 2];
+            return dx * dx + dy * dy + dz * dz;
+        }
+
+        // A polygon's points in its winding from the rotation that reads smallest, with its
+        // material: the same polygon whichever corner it starts from, another one when it winds
+        // the other way. The smallest rotation, not the first smallest point: a polygon that comes
+        // back to its smallest point ([0,1,3,0,2]) starts there twice.
+        internal static string Key(IReadOnlyList<int> points, int material)
+        {
+            int n = points.Count, best = 0;
+            for (int start = 1; start < n; start++)
+                for (int k = 0; k < n; k++)
+                {
+                    int x = points[(start + k) % n], y = points[(best + k) % n];
+                    if (x == y) continue;
+                    if (x < y) best = start;
+                    break;
+                }
+            var rotated = new int[n];
+            for (int k = 0; k < n; k++) rotated[k] = points[(best + k) % n];
+            return material + ":" + string.Join(",", rotated);
+        }
+
+        /// <summary>
+        /// Which mesh of a file each Unity mesh name stands for. Unity names a mesh after a node
+        /// that shows it, never after the FBX geometry's own name, so a name is looked up among the
+        /// nodes of each mesh (<paramref name="nodeNames"/>, by the mesh's ordinal). A name no mesh
+        /// shows is missing; a name nodes of more than one mesh carry is ambiguous: neither is
+        /// cleaned, and the caller says so.
+        /// </summary>
+        internal static FbxCleanupMatch Match(IReadOnlyList<IReadOnlyList<string>> nodeNames, IEnumerable<string> unityNames)
+        {
+            var match = new FbxCleanupMatch();
+            foreach (string name in unityNames.Where(n => n != null).Distinct(StringComparer.Ordinal))
+            {
+                var ordinals = Enumerable.Range(0, nodeNames.Count)
+                    .Where(i => nodeNames[i] != null && nodeNames[i].Contains(name, StringComparer.Ordinal)).ToList();
+                if (ordinals.Count == 1) match.ordinals[name] = ordinals[0];
+                else if (ordinals.Count == 0) match.missing.Add(name);
+                else match.ambiguous.Add(name);
+            }
+            return match;
+        }
+
+        /// <summary>
+        /// Why the model file at <paramref name="assetPath"/> may not be rewritten, null when it may:
+        /// a file of a package the Package Manager keeps (registry, Git, built-in, tarball) is put back
+        /// as it was on the next resolve, and a read-only file is someone's lock.
+        /// </summary>
+        internal static string ReadOnlyReason(string assetPath, UnityEditor.PackageManager.PackageSource? source, bool readOnlyFile)
+        {
+            if (source is UnityEditor.PackageManager.PackageSource s
+                && s != UnityEditor.PackageManager.PackageSource.Embedded && s != UnityEditor.PackageManager.PackageSource.Local)
+                return $"'{assetPath}' belongs to a {s} package, which the Package Manager restores; edit it where the package is made";
+            if (readOnlyFile) return $"'{assetPath}' is read-only on disk";
+            return null;
+        }
+
+        /// <summary>
+        /// The faults of the meshes of the FBX at <paramref name="assetPath"/> that Unity shows under
+        /// <paramref name="unityNames"/>. A file that cannot be read, or a build without the FBX
+        /// Exporter package, is no clean file: the scan says why in <see cref="FbxCleanupScan.failure"/>.
+        /// </summary>
+        internal static FbxCleanupScan Scan(string assetPath, IEnumerable<string> unityNames)
+        {
+            var scan = new FbxCleanupScan { path = assetPath };
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (string.IsNullOrEmpty(assetPath) || !assetPath.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase))
+            {
+                scan.failure = "it is not an FBX file";
+                return scan;
+            }
+            try
+            {
+                using var document = FbxSourceDocument.Load(AssetFilePath.Physical(assetPath));
+                var match = Match(NodeNames(document), unityNames);
+                scan.missing.AddRange(match.missing);
+                scan.ambiguous.AddRange(match.ambiguous);
+                foreach (var pair in match.ordinals)
+                {
+                    var plan = Plan(document.Meshes[pair.Value], FbxCleanupFaults.All);
+                    if (plan.Changes) scan.found[pair.Key] = plan;
+                }
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                // Whatever stopped the read, the file was not checked: nothing found is no OK.
+                scan.found.Clear();
+                scan.failure = ex.Message;
+                UvtLog.Warn($"[FBX Cleanup] '{assetPath}' could not be read: {ex.Message}");
+            }
+#else
+            scan.failure = "the FBX Exporter package (com.unity.formats.fbx) is not in the project, so the file's own polygons cannot be read";
+#endif
+            return scan;
         }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-        /// <summary>
-        /// The faults each mesh of the FBX at <paramref name="fbxPath"/> holds, by mesh name (a mesh
-        /// with none is left out); empty when the file cannot be read.
-        /// </summary>
-        internal static Dictionary<string, FbxCleanupPlan> Scan(string fbxPath)
-        {
-            var found = new Dictionary<string, FbxCleanupPlan>(StringComparer.Ordinal);
-            if (string.IsNullOrEmpty(fbxPath) || !fbxPath.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) return found;
-            try
-            {
-                using var document = FbxSourceDocument.Load(Path.GetFullPath(fbxPath));
-                foreach (var mesh in document.Meshes)
-                {
-                    var plan = Plan(mesh, FbxCleanupFaults.All);
-                    if (plan.Changes) found[mesh.GetName()] = plan;
-                }
-            }
-            catch (Exception ex) when (ex is IOException || ex is InvalidOperationException || ex is ArgumentException)
-            {
-                UvtLog.Warn($"[FBX Cleanup] '{fbxPath}' could not be read: {ex.Message}");
-                found.Clear();
-            }
-            return found;
-        }
+        // The names of the nodes that show each mesh, by the mesh's ordinal.
+        static List<IReadOnlyList<string>> NodeNames(FbxSourceDocument document)
+            => document.Meshes.Select(m => (IReadOnlyList<string>)Enumerable.Range(0, m.GetNodeCount()).Select(n => m.GetNode(n).GetName()).ToList()).ToList();
 
         /// <summary>
-        /// Removes <paramref name="fixes"/> from the meshes of the FBX at <paramref name="fbxPath"/>
-        /// named in <paramref name="meshNames"/> (every mesh when null), writes the file whole or not
-        /// at all and imports it again. What each mesh lost is added to <paramref name="log"/>.
-        /// Unity's objects keep their meshes: a mesh keeps its name, so its ID.
+        /// Removes <paramref name="fixes"/> from the meshes of the FBX at <paramref name="assetPath"/>
+        /// that Unity shows under <paramref name="unityNames"/> (every mesh when null), writes the file
+        /// whole or not at all and imports it again. What each mesh lost is added to <paramref name="log"/>.
+        /// Refuses, writing nothing, when a name is no mesh of the file or the nodes of more than one,
+        /// or when the file may not be rewritten (<see cref="ReadOnlyReason"/>). Unity's objects keep
+        /// their meshes: the file's GUID stays, and a mesh keeps its node's name, so its file ID.
         /// </summary>
-        internal static FbxWriteOutcome Write(string fbxPath, IReadOnlyCollection<string> meshNames, FbxCleanupFaults fixes, List<string> log = null)
+        internal static FbxWriteOutcome Write(string assetPath, IReadOnlyCollection<string> unityNames, FbxCleanupFaults fixes, List<string> log = null)
         {
-            if (string.IsNullOrEmpty(fbxPath) || fixes == FbxCleanupFaults.None) return FbxWriteOutcome.NotWritten;
-            string full = Path.GetFullPath(fbxPath);
+            if (string.IsNullOrEmpty(assetPath) || fixes == FbxCleanupFaults.None) return FbxWriteOutcome.NotWritten;
+            string full = AssetFilePath.Physical(assetPath);
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssetPath(assetPath);
+            string refusal = ReadOnlyReason(assetPath, package?.source,
+                File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReadOnly) != 0);
+            if (refusal != null) throw new InvalidOperationException(refusal + "; it is left as it is.");
+            var lines = new List<string>();
             using (var document = FbxSourceDocument.Load(full))
             {
-                var plans = new Dictionary<int, FbxCleanupPlan>();
-                var names = new HashSet<string>();
-                for (int i = 0; i < document.Meshes.Count; i++)
+                IEnumerable<KeyValuePair<string, int>> targets;
+                if (unityNames == null)
+                    targets = Enumerable.Range(0, document.Meshes.Count).Select(i => new KeyValuePair<string, int>(document.Meshes[i].GetNodeCount() > 0
+                        ? document.Meshes[i].GetNode(0).GetName() : document.Meshes[i].GetName(), i));
+                else
                 {
-                    var mesh = document.Meshes[i];
-                    string name = mesh.GetName();
-                    if (meshNames != null && !meshNames.Contains(name)) continue;
-                    // The same mesh shown by several nodes is one record: it is cleaned once.
-                    if (!names.Add(name)) throw new InvalidOperationException($"The FBX has more than one mesh named '{name}'; it is left as it is.");
-                    var plan = Plan(mesh, fixes);
+                    var match = Match(NodeNames(document), unityNames);
+                    if (match.ambiguous.Count > 0)
+                        throw new InvalidOperationException($"nodes of more than one mesh are named {Quoted(match.ambiguous)}: which one Unity shows cannot be told; the file is left as it is.");
+                    if (match.missing.Count > 0)
+                        throw new InvalidOperationException($"no node of the file is named {Quoted(match.missing)}; the file is left as it is.");
+                    targets = match.ordinals;
+                }
+                var plans = new Dictionary<int, FbxCleanupPlan>();
+                foreach (var target in targets)
+                {
+                    if (plans.ContainsKey(target.Value)) continue;
+                    var plan = Plan(document.Meshes[target.Value], fixes);
                     if (!plan.Changes) continue;
-                    plans[i] = plan;
-                    log?.Add($"'{name}': {plan.Words()} removed");
+                    plans[target.Value] = plan;
+                    lines.Add($"'{target.Key}': {plan.Words()} removed");
                 }
                 if (plans.Count == 0) return FbxWriteOutcome.Unchanged;
                 document.Clean(plans);
                 document.SaveAtomic(full);
             }
-            AssetDatabase.ImportAsset(fbxPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-            foreach (string line in log ?? new List<string>()) UvtLog.Info($"[FBX Cleanup] {line} -> {fbxPath}");
+            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+            log?.AddRange(lines);
+            foreach (string line in lines) UvtLog.Info($"[FBX Cleanup] {line} -> {assetPath}");
             return FbxWriteOutcome.Written;
         }
+
+        static string Quoted(IEnumerable<string> names) => string.Join(", ", names.Select(n => $"'{n}'"));
 #endif
     }
 }
