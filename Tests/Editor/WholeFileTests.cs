@@ -108,9 +108,9 @@ namespace SashaRX.UnityMeshLab.Tests
             string path = Path.Combine(folder, "Variant.prefab");
             WholeFile.WriteAllText(path, "old");
             var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            var release = System.Threading.Tasks.Task.Run(() =>
+            var release = System.Threading.Tasks.Task.Run(async () =>
             {
-                System.Threading.Thread.Sleep(150);
+                await System.Threading.Tasks.Task.Delay(150);
                 held.Dispose();
             });
 

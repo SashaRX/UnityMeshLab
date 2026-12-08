@@ -44,7 +44,8 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 write(temporary);
-                for (int attempt = 0; ; attempt++)
+                int attempt = 0;
+                while (true)
                 {
                     try
                     {
@@ -61,6 +62,7 @@ namespace SashaRX.UnityMeshLab
                     catch (IOException) when (attempt < SwapRetries && File.Exists(temporary))
                     {
                         System.Threading.Thread.Sleep(SwapDelayMs << attempt);
+                        attempt++;
                     }
                 }
             }
