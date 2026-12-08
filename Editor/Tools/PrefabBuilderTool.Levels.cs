@@ -1,0 +1,167 @@
+// PrefabBuilderTool.Levels.cs — the level Prefab Builder's names and LOD levels are written to.
+//
+// Applied names and the LODGroup's levels (add, remove, move a renderer) are hierarchy and component
+// edits: on a scene instance they go by default to its nearest prefab, or to the instance's overrides
+// where the user picks it (EditOperation, EditTargetWrite). LOD transitions are dragged on sliders and
+// change the instance only; Normalize and Regenerate make meshes, which stay scene copies until the FBX
+// is saved, and change the instance only too.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace SashaRX.UnityMeshLab
+{
+    public partial class PrefabBuilderTool
+    {
+        internal static readonly EditOperation StructureOperation =
+            new EditOperation("PrefabBuilder.Structure", "Names & LOD levels", EditLevel.Instance, EditLevel.Prefab);
+
+        /// <summary>A slider dragged every frame: written to the instance, never a prefab saved per frame.</summary>
+        internal static readonly EditOperation TransitionsOperation =
+            new EditOperation("PrefabBuilder.Transitions", "LOD transitions", EditLevel.Instance);
+
+        /// <summary>
+        /// Runs <paramref name="edit"/> at the level Names &amp; LOD levels writes to, then refreshes the tab. A prefab
+        /// written to whose objects the instance overrides leaves those overrides showing: the user is told which.
+        /// </summary>
+        bool WriteStructure(string undoLabel, IEnumerable<Object> touched, EditTargetWrite.Edit edit)
+        {
+            var chain = ctx.EditTarget;
+            var target = EditTargetChoice.Target(StructureOperation, chain);
+            var sceneRoot = chain.Instance?.Root ?? ctx.ShownRoot;
+            bool changed;
+            try { changed = EditTargetWrite.Run(target, sceneRoot, undoLabel, edit); }
+            catch (Exception ex)
+            {
+                UvtLog.Error($"[Prefab Builder] {undoLabel} could not write to {UiEditTarget.Describe(target)}: {ex.Message}");
+                return false;
+            }
+            if (changed && target != null && target.Level == EditLevel.Prefab && !target.OpenInPrefabMode)
+                WarnOverridden(chain.Instance?.Root, touched, undoLabel);
+            if (changed)
+            {
+                ctx.RefreshShown();
+                requestRepaint?.Invoke();
+            }
+            return changed;
+        }
+
+        /// <summary>Names the touched objects whose instance overrides still win over what was saved in the prefab.</summary>
+        static void WarnOverridden(GameObject instanceRoot, IEnumerable<Object> touched, string undoLabel)
+        {
+            if (instanceRoot == null || touched == null) return;
+            var overridden = new HashSet<Object>(PrefabUtility.GetObjectOverrides(instanceRoot, false).Select(o => o.instanceObject));
+            var shown = touched.Where(t => t != null && overridden.Contains(t)).Select(t => t.name).Distinct().ToList();
+            if (shown.Count > 0)
+                UvtLog.Warn($"[Prefab Builder] {undoLabel}: saved in the prefab, but the instance overrides {string.Join(", ", shown)}: " +
+                            "it shows its own value until that override is reverted.");
+        }
+
+        /// <summary>Each object of <paramref name="names"/> renamed at the level <paramref name="map"/> reaches.</summary>
+        internal static bool RenameMapped(IEnumerable<KeyValuePair<GameObject, string>> names, Func<GameObject, GameObject> map)
+        {
+            bool changed = false;
+            foreach (var pair in names)
+            {
+                var go = map(pair.Key);
+                if (go == null)
+                {
+                    UvtLog.Warn($"[Prefab Builder] '{pair.Key.name}' is not in the level written to (the instance added it): not renamed.");
+                    continue;
+                }
+                if (string.IsNullOrEmpty(pair.Value) || go.name == pair.Value) continue;
+                Undo.RecordObject(go, "Rename");
+                UvtLog.Info($"Renamed: {go.name} -> {pair.Value}");
+                go.name = pair.Value;
+                changed = true;
+            }
+            return changed;
+        }
+
+        /// <summary>A level added after the last, at half its transition; false when the group holds the most levels already.</summary>
+        internal static bool AddLevel(LODGroup lodGroup)
+        {
+            if (lodGroup == null) return false;
+            var lods = lodGroup.GetLODs();
+            if (lods.Length >= MeshHygieneUtility.MaxLodLevels)
+            {
+                UvtLog.Warn($"LODGroup already has {lods.Length} levels — a LODGroup holds at most {MeshHygieneUtility.MaxLodLevels}, " +
+                            "and _LOD suffixes past that are not recognised.");
+                return false;
+            }
+            var newLods = new LOD[lods.Length + 1];
+            Array.Copy(lods, newLods, lods.Length);
+            float lastTrans = lods.Length > 0 ? lods[lods.Length - 1].screenRelativeTransitionHeight : 0.5f;
+            newLods[lods.Length] = new LOD(lastTrans * 0.5f, Array.Empty<Renderer>());
+            LodGroupUtility.ApplyLods(lodGroup, newLods);
+            UvtLog.Info($"Added LOD{lods.Length} (transition: {lastTrans * 0.5f:F3})");
+            return true;
+        }
+
+        /// <summary>
+        /// Level <paramref name="index"/> removed. <paramref name="shownCount"/> is how many levels the tab showed: a level
+        /// written to with another count (the instance overrides its levels) is left, since its index names another level.
+        /// </summary>
+        internal static bool RemoveLevel(LODGroup lodGroup, int index, int shownCount)
+        {
+            if (lodGroup == null) return false;
+            var lods = lodGroup.GetLODs();
+            if (lods.Length != shownCount)
+            {
+                UvtLog.Warn($"[Prefab Builder] The LODGroup written to has {lods.Length} levels, the instance {shownCount}: LOD{index} not removed there.");
+                return false;
+            }
+            if (index < 0 || index >= lods.Length || lods.Length <= 1) return false;
+            var newLods = lods.Where((_, i) => i != index).ToArray();
+            LodGroupUtility.ApplyLods(lodGroup, newLods);
+            lodGroup.RecalculateBounds();
+            UvtLog.Info($"Removed LOD{index}");
+            return true;
+        }
+
+        /// <summary>
+        /// <paramref name="renderer"/> moved to level <paramref name="toLod"/>, taken out of whichever level of this group holds
+        /// it (the level written to may hold it elsewhere than the instance showed).
+        /// </summary>
+        internal static bool MoveRenderer(LODGroup lodGroup, Renderer renderer, int toLod)
+        {
+            if (lodGroup == null || renderer == null) return false;
+            var lods = lodGroup.GetLODs();
+            if (toLod < 0 || toLod >= lods.Length)
+            {
+                UvtLog.Warn($"[Prefab Builder] The LODGroup written to has no LOD{toLod}: '{renderer.name}' not moved.");
+                return false;
+            }
+            int from = Array.FindIndex(lods, l => l.renderers != null && l.renderers.Contains(renderer));
+            if (from == toLod) return false;
+            for (int i = 0; i < lods.Length; i++)
+                lods[i].renderers = (lods[i].renderers ?? Array.Empty<Renderer>()).Where(r => r != renderer).ToArray();
+            lods[toLod].renderers = lods[toLod].renderers.Append(renderer).ToArray();
+            LodGroupUtility.ApplyLods(lodGroup, lods);
+            UvtLog.Info($"Moved {renderer.name}: {(from < 0 ? "no LOD" : "LOD" + from)} -> LOD{toLod}");
+            return true;
+        }
+
+        static LODGroup MappedLodGroup(Func<GameObject, GameObject> map, LODGroup shown)
+        {
+            var go = shown != null ? map(shown.gameObject) : null;
+            var mapped = go != null ? go.GetComponent<LODGroup>() : null;
+            if (shown != null && mapped == null)
+                UvtLog.Warn($"[Prefab Builder] The level written to has no LODGroup on '{shown.name}' (the instance added it).");
+            return mapped;
+        }
+
+        static Renderer MappedRenderer(Func<GameObject, GameObject> map, Renderer shown)
+        {
+            var go = shown != null ? map(shown.gameObject) : null;
+            var mapped = go != null ? go.GetComponent<Renderer>() : null;
+            if (shown != null && mapped == null)
+                UvtLog.Warn($"[Prefab Builder] '{shown.name}' has no renderer at the level written to (the instance added it).");
+            return mapped;
+        }
+    }
+}
