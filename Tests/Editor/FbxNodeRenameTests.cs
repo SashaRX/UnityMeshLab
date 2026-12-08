@@ -332,6 +332,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ANodeIsRemovedWithItsChildrenUnlessAPrefabAddsToThem()
+        {
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            Deep(instance.transform, "Pin").gameObject.AddComponent<BoxCollider>();
+            string variantPath = folder + "/Variant.prefab";
+            PrefabUtility.SaveAsPrefabAsset(instance, variantPath);
+            UnityEngine.Object.DestroyImmediate(instance);
+
+            StringAssert.Contains("root", FbxNodeRename.RemoveNode(model, ".").refusal);
+            Assert.IsFalse(FbxNodeRename.RemoveNode(model, "Holder[0]").Done, "the variant's collider on Pin would be lost");
+            Assert.IsNotNull(Deep(Model.transform, "Pin"), "a refused removal leaves the file as it was");
+
+            var outcome = FbxNodeRename.RemoveNode(model, "Other[0]");
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            Assert.IsNull(Deep(Model.transform, "Other"), "the node leaves the file");
+            Assert.IsNotNull(Deep(Model.transform, "Crate"));
+            Assert.IsNotNull(Deep(AssetDatabase.LoadAssetAtPath<GameObject>(variantPath).transform, "Pin").GetComponent<BoxCollider>(),
+                "a component added to a kept node stays on it");
+        }
+
+        [Test]
         public void AMeshOfTwoElementsSplitsIntoTwoChildrenThatStayWhereItWas()
         {
             WriteModel(Path.GetFullPath(model), pair: true);

@@ -160,7 +160,25 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="ids"/> (objects of the asset <paramref name="guid"/>) on an instance of it,
         /// directly or through a prefab built on such an instance.
         /// </summary>
-        internal static List<string> PlacementOverrides(string guid, IEnumerable<long> ids)
+        internal static List<string> PlacementOverrides(string guid, IEnumerable<long> ids) => Using(guid, ids, PlacementOverrideIds);
+
+        static readonly Regex Reference = new Regex(@"fileID: (-?\d+), guid: ([0-9a-f]{32})", RegexOptions.Compiled, Timeout);
+
+        /// <summary>The IDs of <paramref name="guid"/>'s objects that <paramref name="text"/> names: an override's target, a reference, an object added to one.</summary>
+        internal static IEnumerable<long> ReferencedIds(string text, string guid)
+        {
+            foreach (Match m in Reference.Matches(text))
+                if (m.Groups[2].Value == guid && long.TryParse(m.Groups[1].Value, out long id)) yield return id;
+        }
+
+        /// <summary>
+        /// The text assets under Assets/ that name one of <paramref name="ids"/> (objects of the asset
+        /// <paramref name="guid"/>): override it, refer to it or add to it, directly or through a prefab
+        /// built on an instance of it.
+        /// </summary>
+        internal static List<string> References(string guid, IEnumerable<long> ids) => Using(guid, ids, ReferencedIds);
+
+        static List<string> Using(string guid, IEnumerable<long> ids, Func<string, string, IEnumerable<long>> idsIn)
         {
             var found = new SortedSet<string>(StringComparer.Ordinal);
             var files = TextAssets();
@@ -173,7 +191,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     string text = File.ReadAllText(file);
                     if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) continue;
-                    if (PlacementOverrideIds(text, source).Any(watched.Contains)) found.Add(file);
+                    if (idsIn(text, source).Any(watched.Contains)) found.Add(file);
                     if (!file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) continue;
                     var inner = InstanceIds(text, source, watched.ToDictionary(id => id, id => id));
                     if (inner.Count > 0) pending.Enqueue((AssetDatabase.AssetPathToGUID(file), new HashSet<long>(inner.Keys)));
