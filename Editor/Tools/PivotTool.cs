@@ -77,7 +77,7 @@ namespace SashaRX.UnityMeshLab
         // The nodes the picked part can go under (indices into target.nodes), and the one chosen.
         readonly List<int> parentChoices = new List<int>();
         int newParent = -1;
-        // The new name typed for the picked part, and the part it was typed for (by path).
+        // The new name typed for the picked part, and the part it was typed for (by model file and path).
         string newName, newNameFor;
         readonly List<Vector3> nodeLinks = new List<Vector3>();
         /// <summary>Folded nodes of the list, by path.</summary>
@@ -327,7 +327,8 @@ namespace SashaRX.UnityMeshLab
         void DrawRename()
         {
             var node = target.nodes[edited];
-            if (newNameFor != node.path) { newName = node.name; newNameFor = node.path; }
+            string key = target.fbxPath + "|" + node.path;
+            if (newNameFor != key) { newName = node.name; newNameFor = key; }
             newName = UiFields.Text("Name", "The picked part's new name in the FBX. Its mesh, where it is the part's own and named after it, takes the name too.", newName);
             if (UiActions.Button($"Rename '{node.name}' to '{newName}' in FBX", RenameTooltip, UiRole.Neutral, RenameBlockedBy()))
                 Later(StartRename);
