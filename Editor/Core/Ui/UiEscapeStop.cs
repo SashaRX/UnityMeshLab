@@ -36,10 +36,11 @@ namespace SashaRX.UnityMeshLab
         static Timer timer;
 
         /// <summary>While set, the watch thread does not look (tests give the looks themselves).</summary>
-        internal static volatile bool Paused;
+        internal static bool Paused { get => paused; set => paused = value; }
+        static volatile bool paused;
 
         /// <summary>Whether Escape is down in a window of this editor. Read on the watch thread; tests replace it.</summary>
-        internal static Func<bool> EscapeDown = KeyboardEscapeDown;
+        internal static Func<bool> EscapeDown { get; set; } = KeyboardEscapeDown;
 
         [InitializeOnLoadMethod]
         static void Hook()
