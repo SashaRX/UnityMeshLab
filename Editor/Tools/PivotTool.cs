@@ -77,6 +77,8 @@ namespace SashaRX.UnityMeshLab
         // The nodes the picked part can go under (indices into target.nodes), and the one chosen.
         readonly List<int> parentChoices = new List<int>();
         int newParent = -1;
+        // The new name typed for the picked part, and the part it was typed for (by model file and path).
+        string newName, newNameFor;
         readonly List<Vector3> nodeLinks = new List<Vector3>();
         /// <summary>Folded nodes of the list, by path.</summary>
         readonly HashSet<string> folded = new HashSet<string>();
@@ -316,8 +318,79 @@ namespace SashaRX.UnityMeshLab
                     UiStatus.Swatch(PivotPalette.Node, "Node pivots", "Every node's pivot, joined to its parent's: click one to pick it.", true);
                     GUILayout.FlexibleSpace();
                 }
+                if (edited > 0) DrawRename();
                 if (edited > 0) DrawParent();
             }, "The model's nodes. Pick one (here, in the 3D view or the Scene view, or its object in the Hierarchy) to place its pivot.");
+        }
+
+        // The picked part's name, set in the FBX: the node and the mesh named after it take the new name.
+        void DrawRename()
+        {
+            var node = target.nodes[edited];
+            string key = target.fbxPath + "|" + node.path;
+            if (newNameFor != key) { newName = node.name; newNameFor = key; }
+            newName = UiFields.Text("Name", "The picked part's new name in the FBX. Its mesh, where it is the part's own and named after it, takes the name too.", newName);
+            if (UiActions.Button($"Rename '{node.name}' to '{newName}' in FBX", RenameTooltip, UiRole.Neutral, RenameBlockedBy()))
+                Later(StartRename);
+        }
+
+        const string RenameTooltip =
+            "Renames the picked part in the FBX, and its mesh where the mesh is the part's own and named after it. The meshes keep their " +
+            "IDs and the scenes and prefabs that use the model are rebound to the renamed objects, so nothing loses its references. " +
+            "The file cannot be undone.";
+
+        string RenameBlockedBy()
+        {
+            var node = target.nodes[edited];
+            if (newName == node.name) return "Type a new name";
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            string problem = FbxNodeRename.NameProblem(newName);
+            if (problem != null) return problem;
+            for (int i = 0; i < target.nodes.Count; i++)
+                if (i != edited && target.nodes[i].parent == node.parent && target.nodes[i].name == newName)
+                    return $"'{newName}' already names a node beside it";
+            return ReparentBlockedBy();
+#else
+            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
+#endif
+        }
+
+        void StartRename()
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (target == null || edited <= 0 || edited >= target.nodes.Count || RenameBlockedBy() != null) return;
+            string modelPath = target.fbxPath;
+            var node = target.nodes[edited];
+            string path = CollisionHierarchyAnalyzer.RelativePath(target.model.transform, node.model);
+            string oldName = node.name, name = newName;
+            var changes = new[] { new FbxNodeRename.Change(path, name) };
+            FbxNodeRename.Outcome outcome = null;
+            Run(new UiJob("Pivot")
+                .AtOnce($"Renaming '{oldName}' to '{name}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
+                    () => outcome = FbxNodeRename.Apply(modelPath, changes))
+                .Then((_, error) =>
+                {
+                    if (error != null)
+                    {
+                        resultState = UiState.Error;
+                        resultLine = $"'{oldName}' was not renamed: {error.Message}";
+                        UvtLog.Error("[Pivot] " + error);
+                    }
+                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
+                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"'{oldName}' was not renamed: {outcome.refusal}"; }
+                    else
+                    {
+                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                        resultLine = $"'{oldName}' renamed to '{name}'; {outcome.rebound.Count} scene/prefab file(s) rebound"
+                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
+                        Context?.RefreshShown();
+                    }
+                    newNameFor = null;
+                    stale = true;
+                    Repaint();
+                    SceneView.RepaintAll();
+                }));
+#endif
         }
 
         // The picked part's parent: another node of the model (not one below it), set in the FBX.
