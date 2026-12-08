@@ -549,8 +549,8 @@ namespace SashaRX.UnityMeshLab
 
         // While its clones stand in the MeshFilters the tab is listed in PreviewMeshSwaps: a scene or prefab save,
         // a scene closing, play mode and the hub's rebuild after Undo put the model's own meshes back first, so
-        // no clone is saved or read as the model's mesh; the preview comes back on the next editor tick where
-        // its colours still hold.
+        // no clone is saved or read as the model's mesh; the preview comes back after the save's own delayed
+        // steps, where its colours still hold.
         static void LayerPreviewOwner(VertexColorBakingTool tool, bool on)
         {
             if (on) PreviewMeshSwaps.Register(tool, tool.RestoreLayerPreviewForScene);
@@ -560,8 +560,12 @@ namespace SashaRX.UnityMeshLab
         void RestoreLayerPreviewForScene()
         {
             RestoreLayerPreview();
-            if (layerPreviewOn) EditorApplication.delayCall += ShowLayerPreview;
+            if (layerPreviewOn) EditorApplication.delayCall += ShowLayerPreviewAfterSave;
         }
+
+        // A save's own delayed steps (FbxSceneSaveGuard's Resume puts the scene edits' working meshes back) run
+        // in the same delayed batch: the preview waits one batch more so its backups hold those meshes.
+        void ShowLayerPreviewAfterSave() => EditorApplication.delayCall += ShowLayerPreview;
 
         // ── Apply ──
 
