@@ -407,7 +407,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         const string WriteTooltip =
-            "Writes the new pivot into the FBX: every mesh's points move against the model's root (faces, UVs, normals and nodes kept), " +
+            "Writes the new pivot into the FBX. The root's: every mesh's points move against the model's root (faces, UVs, normals and nodes kept). " +
+            "A part's: its node moves to the pivot, its points and those of its _COL children move back, and its other children stay where they are; " +
             "checked by a trial import before the file is replaced. The model's instances in the open scenes and in prefab assets move so " +
             "that nothing moves on screen. The FBX write and its import hold the editor while they run; the file cannot be undone.";
 
@@ -415,8 +416,6 @@ namespace SashaRX.UnityMeshLab
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
-            if (edited != 0)
-                return $"Only the model's pivot is written into the FBX so far: pick the root ('{target.nodes[0].name}', the list's first row) to move it";
             if (target.blockedBy != null) return target.blockedBy;
             if (PivotMove.IsNoMove(pivot, Bounds)) return "Pick the new pivot first: click a point in the 3D view or the Scene view";
             return null;
@@ -443,7 +442,7 @@ namespace SashaRX.UnityMeshLab
             // In steps, so the editor never waits on all of it: the scenes and the project's prefabs are read a
             // few a frame (with progress and Cancel); the FBX write, its import and the few prefabs and scene
             // objects that follow it hold the editor, with nothing in between that could change the instances.
-            var writing = new PivotWriting(target, pivot);
+            var writing = new PivotWriting(target, pivot, edited == 0 ? null : Node.model);
             string file = writing.File;
             Run(new UiJob("Pivot")
                 .AtOnce("Checking the model", writing.Check)

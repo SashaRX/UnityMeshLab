@@ -90,6 +90,17 @@ namespace SashaRX.UnityMeshLab
         Vector3 pivot;
         Transform reference;
         HashSet<Mesh> meshes;
+        // A part's pivot (BeginPart): the model's node that moves, pivot in its own space; the children that
+        // move with it; the meshes whose points shift by -pivot (its own and theirs); each MeshCollider met,
+        // whether it stands on the part or a child that moves with it, where (a prefab's path, or null for the
+        // open scenes) and how it is named, checked once the scan is over.
+        Transform part;
+        readonly HashSet<Transform> carried = new HashSet<Transform>();
+        readonly HashSet<Mesh> partMeshes = new HashSet<Mesh>();
+        readonly List<(bool onPart, Mesh mesh, string at, string where)> partColliders = new List<(bool, Mesh, string, string)>();
+        // Each renderer met on an object that does not move with the part, showing a mesh of the model: it parts
+        // from a mesh whose points follow the part's MeshColliders.
+        readonly List<(Mesh mesh, string at, string where)> partRenderers = new List<(Mesh, string, string)>();
 
         /// <summary>
         /// The instances of <paramref name="model"/> (at <paramref name="fbxPath"/>) before its pivot moves to
@@ -113,6 +124,21 @@ namespace SashaRX.UnityMeshLab
             };
 
         /// <summary>
+        /// The consumers of a move of one part's pivot, none read yet: <paramref name="part"/> (a node of
+        /// <paramref name="model"/> below its root) goes to <paramref name="pivot"/> (its own space), the
+        /// <paramref name="carriedNodes"/> among its children move with it, its other children stay.
+        /// </summary>
+        internal static PivotConsumers BeginPart(GameObject model, string fbxPath, Transform part, Vector3 pivot, IEnumerable<Transform> carriedNodes)
+        {
+            var consumers = Begin(model, fbxPath, pivot, null);
+            consumers.part = part;
+            consumers.carried.UnionWith(carriedNodes);
+            foreach (var node in consumers.carried.Append(part))
+                if (node.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null) consumers.partMeshes.Add(filter.sharedMesh);
+            return consumers;
+        }
+
+        /// <summary>
         /// Reads the instances in steps a <c>UiJob</c> runs a few a frame: a scene root a step, the
         /// project's prefabs a step each to find those that use the model, then a prefab that does a
         /// step. Yields the share done.
@@ -133,7 +159,8 @@ namespace SashaRX.UnityMeshLab
                 ScanPrefab(paths[p]);
                 yield return .7f + .3f * (p + 1) / paths.Count;
             }
-            CheckColliderOffsets();
+            if (part == null) CheckColliderOffsets();
+            else CheckPartColliders();
         }
 
         // A collision mesh moved for the colliders on another node must not also be shown where its own
@@ -171,9 +198,9 @@ namespace SashaRX.UnityMeshLab
         {
             foreach (var t in root.GetComponentsInChildren<Transform>(true))
             {
-                if (PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) && IsModel(t.gameObject, model) && Check(t, null, meshes))
-                    scene.AddRange(Edits(t, null, null));
-                if (t.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null && meshes.Contains(filter.sharedMesh)
+                if (PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) && IsModel(t.gameObject, model) && Checked(t, null))
+                    scene.AddRange(InstanceEdits(t, null, null));
+                if (t.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null && (part == null ? meshes : partMeshes).Contains(filter.sharedMesh)
                     && !PrefabUtility.IsPartOfPrefabInstance(filter)) Unpacked++;
             }
         }
@@ -185,13 +212,155 @@ namespace SashaRX.UnityMeshLab
             {
                 foreach (var t in contents.GetComponentsInChildren<Transform>(true))
                 {
-                    if (!PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) || !IsModel(t.gameObject, model) || !Check(t, path, meshes)) continue;
-                    foreach (var edit in Edits(t, contents.transform, path))
+                    if (!PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) || !IsModel(t.gameObject, model) || !Checked(t, path)) continue;
+                    foreach (var edit in InstanceEdits(t, contents.transform, path))
                         found.Add(Addressed(edit, contents.transform));
                 }
                 return false;
             });
             if (found.Count > 0) prefabs.Add(new KeyValuePair<string, List<Edit>>(path, found));
+        }
+
+        bool Checked(Transform instanceRoot, string prefab) => part == null ? Check(instanceRoot, prefab, meshes) : CheckPart(instanceRoot, prefab);
+
+        List<Edit> InstanceEdits(Transform t, Transform contents, string prefab) => part == null ? Edits(t, contents, prefab) : PartEdits(t);
+
+        // ── A part's pivot ──
+
+        // The instance's object for a node of the model; null when it has none.
+        static Transform InstanceNode(Transform instanceRoot, Transform modelNode)
+        {
+            foreach (var node in instanceRoot.GetComponentsInChildren<Transform>(true))
+                if (PrefabUtility.GetCorrespondingObjectFromOriginalSource(node) == modelNode) return node;
+            return null;
+        }
+
+        // Whether the instance's object stands for the part or a child that moves with it.
+        bool OnPart(Transform node)
+        {
+            if (node == null) return false;
+            var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(node);
+            return source != null && (source == part || carried.Contains(source));
+        }
+
+        // Whether the part's move keeps this instance in place: the moved meshes are shown only by the part
+        // and the children moving with it, as the model shows them. MeshColliders are noted for the check
+        // once the scan is over; one on the part with a mesh that does not move with it is refused, unless
+        // a collision mesh of the model, whose points then follow it.
+        bool CheckPart(Transform instanceRoot, string prefab)
+        {
+            if (InstanceNode(instanceRoot, part) == null) return false;
+            // A child carried with the part moves by the pivot in the part's space; its points shift by -pivot in
+            // its own, which cancels only where it stands against the part with no turn or scale, as in the model.
+            foreach (var node in instanceRoot.GetComponentsInChildren<Transform>(true))
+            {
+                if (node == null || !carried.Contains(PrefabUtility.GetCorrespondingObjectFromOriginalSource(node))) continue;
+                if (!PivotMove.StandsUnturned(node))
+                {
+                    Refuse(prefab, $"'{instanceRoot.name}/{node.name}' moves with '{part.name}' and is turned or scaled against it here: its points would not stay; revert that override first");
+                    return false;
+                }
+            }
+            foreach (var filter in instanceRoot.GetComponentsInChildren<MeshFilter>(true))
+            {
+                var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(filter);
+                // Whether its object moves with the part, and whether the filter is the model's own there.
+                bool hostMoves = OnPart(filter.transform);
+                if (hostMoves && filter.sharedMesh != null && (source == null || filter.sharedMesh != source.sharedMesh))
+                {
+                    string what = source == null ? "was added on it" : "replaces the model's mesh (an edit not saved into the FBX)";
+                    Refuse(prefab, $"'{instanceRoot.name}/{filter.name}' shows '{filter.sharedMesh.name}', which {what}: it would move with '{part.name}' while its points do not; remove or revert it first");
+                    return false;
+                }
+                if (!hostMoves && filter.sharedMesh != null && meshes.Contains(filter.sharedMesh)
+                    && filter.TryGetComponent(out MeshRenderer renderer) && renderer.enabled && filter.gameObject.activeInHierarchy)
+                    partRenderers.Add((filter.sharedMesh, prefab, $"'{instanceRoot.name}/{filter.name}' shows '{filter.sharedMesh.name}'"));
+                if (!hostMoves && filter.sharedMesh != null && partMeshes.Contains(filter.sharedMesh))
+                {
+                    Refuse(prefab, $"'{instanceRoot.name}/{filter.name}' shows '{filter.sharedMesh.name}', which moves with '{part.name}' while this object does not: remove it or use a copy of the mesh first");
+                    return false;
+                }
+            }
+            foreach (var collider in instanceRoot.GetComponentsInChildren<MeshCollider>(true))
+            {
+                var mesh = collider.sharedMesh;
+                if (mesh == null) continue;
+                bool onPart = OnPart(collider.transform);
+                string where = $"'{instanceRoot.name}/{collider.name}' has a MeshCollider with '{mesh.name}'";
+                partColliders.Add((onPart, mesh, prefab, where));
+                if (!onPart || partMeshes.Contains(mesh) || colliderOffsets.ContainsKey(mesh)) continue;
+                if (!meshes.Contains(mesh) || !MeshNaming.IsCollision(mesh.name))
+                {
+                    Refuse(prefab, $"{where}, which does not move with '{part.name}': it would part from it; regenerate it after the pivot move, or remove it first");
+                    return false;
+                }
+                // The collision mesh's points take the part's shift: the collider stays with the part.
+                colliderOffsets.Add(mesh, -pivot);
+                colliderNodes.Add(mesh, collider.name);
+                colliderAt.Add(mesh, prefab);
+            }
+            return true;
+        }
+
+        // Once every instance is read: a MeshCollider stays only where it moves as its mesh's points do.
+        void CheckPartColliders()
+        {
+            foreach (var (onPart, mesh, at, where) in partColliders)
+            {
+                bool moves = partMeshes.Contains(mesh) || colliderOffsets.ContainsKey(mesh);
+                if (onPart == moves) continue;
+                Refuse(at, onPart
+                    ? $"{where}, which does not move with '{part.name}': it would part from it; regenerate it after the pivot move, or remove it first"
+                    : $"{where}, which moves with '{part.name}' while this collider does not: it would part from it; regenerate it after the pivot move, or remove it first");
+            }
+            // A collision mesh that follows the part's colliders must not be seen where it stays.
+            foreach (var (mesh, at, where) in partRenderers)
+                if (colliderOffsets.ContainsKey(mesh))
+                    Refuse(at, $"{where}, whose points move with the MeshCollider on '{colliderNodes[mesh]}' while this object does not: hide its renderer or remove it first");
+            var modelRoot = model.transform;
+            foreach (var mesh in colliderOffsets.Keys)
+            {
+                var meshNode = modelRoot.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.sharedMesh == mesh);
+                if (meshNode != null)
+                    notes.Add($"'{mesh.name}' moved with the MeshCollider on '{colliderNodes[mesh]}'; its own node '{meshNode.name}' no longer lines up with the model");
+            }
+        }
+
+        // What keeps one instance in place when a part's pivot moves: the part's object goes to the pivot
+        // (through its own rotation and scale here), each child of the model it does not carry takes the
+        // pivot back, and what was added on the part or a carried child (a child object, a box, sphere or
+        // capsule collider, a LODGroup) takes it back in that node's space. Values, pinned at every level.
+        List<Edit> PartEdits(Transform instanceRoot)
+        {
+            var modelRoot = model.transform;
+            var edits = new List<Edit>();
+            var node = InstanceNode(instanceRoot, part);
+            edits.Add(new Edit { target = node, value = PivotMove.MovedPosition(node.localPosition, node.localRotation, node.localScale, pivot), root = true });
+            KeepAddedOnPart(node, modelRoot, edits);
+            for (int i = 0; i < node.childCount; i++)
+            {
+                var child = node.GetChild(i);
+                if (!FromModel(child, modelRoot)) continue;
+                if (OnPart(child)) KeepAddedOnPart(child, modelRoot, edits);
+                else edits.Add(new Edit { target = child, value = child.localPosition - pivot, root = true });
+            }
+            return edits;
+        }
+
+        // What stands on a node that moves with the part without coming from the model takes the pivot back.
+        void KeepAddedOnPart(Transform node, Transform modelRoot, List<Edit> edits)
+        {
+            foreach (var component in node.GetComponents<Component>())
+            {
+                if (component == null || component is Transform) continue;
+                if (FromModel(component, modelRoot) && !Overridden(component, "m_Center", "m_LocalReferencePoint")) continue;
+                if (Get(component, out var value)) edits.Add(new Edit { target = component, value = value - pivot });
+            }
+            for (int i = 0; i < node.childCount; i++)
+            {
+                var child = node.GetChild(i);
+                if (!FromModel(child, modelRoot)) edits.Add(new Edit { target = child, value = child.localPosition - pivot });
+            }
         }
 
         // What keeps one instance in place: its root by its shift (a prefab's own root, a variant of the
