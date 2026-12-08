@@ -47,5 +47,23 @@ namespace SashaRX.UnityMeshLab.Tests
             var centre = box.Point((box.min + box.max) * .5f);
             Assert.That(Vector3.Distance(centre, new Vector3(5, 0, -2)), Is.LessThan(1e-3f));
         }
+
+        [Test]
+        public void ATiltedTriangleGetsAFlatBox()
+        {
+            var positions = new[] { Vector3.zero, new Vector3(1, 0, 1), new Vector3(0, 1, 1) };
+            var box = MinimalBox.Of(positions, new[] { 0, 1, 2 });
+            var sizes = new[] { box.Size.x, box.Size.y, box.Size.z }.OrderBy(v => v).ToArray();
+            Assert.That(sizes[0], Is.LessThan(1e-4f), "the box lies in the triangle's plane");
+        }
+
+        [Test]
+        public void ACancelledSearchStops()
+        {
+            var (positions, indices) = Box(new Vector3(2, 1, 3), Quaternion.Euler(0, 30, 0), Vector3.zero);
+            using var cancel = new System.Threading.CancellationTokenSource();
+            cancel.Cancel();
+            Assert.Throws<System.OperationCanceledException>(() => MinimalBox.Of(positions, indices, cancel.Token));
+        }
     }
 }

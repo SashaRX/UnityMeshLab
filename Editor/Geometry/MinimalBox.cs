@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -25,11 +26,12 @@ namespace SashaRX.UnityMeshLab
         /// The box of least volume around <paramref name="positions"/>, its axes in the places of the node
         /// axes they are nearest, right-handed. Its origin is zero: the box spans min..max along its axes.
         /// </summary>
-        internal static MeshGeometry.OrientedBounds Of(Vector3[] positions, int[] indices)
+        internal static MeshGeometry.OrientedBounds Of(Vector3[] positions, int[] indices, CancellationToken cancel = default)
         {
             var points = positions ?? Array.Empty<Vector3>();
             var nodeBox = CollisionFrame.Bounds(points, (Vector3[])NodeAxes.Clone());
-            if (points.Length < 4) return nodeBox;
+            // Three points that are not on one line already have a flat box of their own.
+            if (points.Length < 3) return nodeBox;
             var candidates = new List<Vector3>(NodeAxes);
             var directions = CollisionFrame.Directions(points, indices ?? Array.Empty<int>());
             for (int i = 0; i < directions.Count && i < MaxDirections; i++) candidates.Add(directions[i].normal);
@@ -38,6 +40,7 @@ namespace SashaRX.UnityMeshLab
             double bestVolume = Volume(nodeBox);
             foreach (var up in candidates)
             {
+                cancel.ThrowIfCancellationRequested();
                 var box = AlongSide(points, up);
                 if (box.axes == null) continue;
                 double volume = Volume(box);
@@ -79,41 +82,67 @@ namespace SashaRX.UnityMeshLab
             foreach (var p in points) flat.Add(new Vector2(Vector3.Dot(p, u), Vector3.Dot(p, v)));
             var hull = Hull(flat);
             if (hull.Count < 3) return default;
-            double bestArea = double.MaxValue;
-            Vector2 bestEdge = Vector2.right;
+            var bestEdge = LeastRectangleEdge(hull);
+            var x = (u * bestEdge.x + v * bestEdge.y).normalized;
+            var z = Vector3.Cross(x, up).normalized;
+            return CollisionFrame.Bounds(points, new[] { x, up, z });
+        }
+
+        // The direction of the hull edge whose bounding rectangle has the least area: rotating calipers, each
+        // support point (furthest along the edge, against it, and away from it) only ever moving forward.
+        static Vector2 LeastRectangleEdge(List<Vector2> hull)
+        {
             int n = hull.Count;
+            double bestArea = double.MaxValue;
+            var bestEdge = Vector2.right;
+            int ahead = -1, behind = -1, away = -1;
             for (int i = 0; i < n; i++)
             {
                 var edge = hull[(i + 1) % n] - hull[i];
                 float length = edge.magnitude;
                 if (length < 1e-12f) continue;
                 edge /= length;
-                double area = RectangleArea(hull, edge);
+                // The hull runs counter-clockwise: its inside lies to the left of every edge.
+                var inward = Vector2.Perpendicular(edge);
+                if (ahead < 0)
+                {
+                    ahead = Extreme(hull, edge, 1);
+                    behind = Extreme(hull, edge, -1);
+                    away = Extreme(hull, inward, 1);
+                }
+                ahead = Advance(hull, ahead, edge, 1);
+                behind = Advance(hull, behind, edge, -1);
+                away = Advance(hull, away, inward, 1);
+                double area = (double)(Vector2.Dot(hull[ahead], edge) - Vector2.Dot(hull[behind], edge))
+                    * (Vector2.Dot(hull[away], inward) - Vector2.Dot(hull[i], inward));
                 if (area < bestArea)
                 {
                     bestArea = area;
                     bestEdge = edge;
                 }
             }
-            var x = (u * bestEdge.x + v * bestEdge.y).normalized;
-            var z = Vector3.Cross(x, up).normalized;
-            return CollisionFrame.Bounds(points, new[] { x, up, z });
+            return bestEdge;
         }
 
-        // The area of the hull's bounding rectangle with one side along edge (a unit vector).
-        static double RectangleArea(List<Vector2> hull, Vector2 edge)
+        // The hull point furthest along sign * direction.
+        static int Extreme(List<Vector2> hull, Vector2 direction, int sign)
         {
-            var normal = Vector2.Perpendicular(edge);
-            float minA = float.MaxValue, maxA = float.MinValue, minB = float.MaxValue, maxB = float.MinValue;
-            foreach (var h in hull)
+            int best = 0;
+            for (int i = 1; i < hull.Count; i++)
+                if (sign * Vector2.Dot(hull[i], direction) > sign * Vector2.Dot(hull[best], direction)) best = i;
+            return best;
+        }
+
+        // A support point moved forward along the hull while the next point lies no less far along sign * direction.
+        static int Advance(List<Vector2> hull, int at, Vector2 direction, int sign)
+        {
+            int n = hull.Count, steps = 0;
+            while (steps < n && sign * Vector2.Dot(hull[(at + 1) % n], direction) >= sign * Vector2.Dot(hull[at], direction))
             {
-                float a = Vector2.Dot(h, edge), b = Vector2.Dot(h, normal);
-                minA = Mathf.Min(minA, a);
-                maxA = Mathf.Max(maxA, a);
-                minB = Mathf.Min(minB, b);
-                maxB = Mathf.Max(maxB, b);
+                at = (at + 1) % n;
+                steps++;
             }
-            return (double)(maxA - minA) * (maxB - minB);
+            return at;
         }
 
         // Andrew's monotone chain: the convex hull, counter-clockwise, without collinear points.
