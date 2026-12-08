@@ -27,7 +27,7 @@ namespace SashaRX.UnityMeshLab
     [MeshLabTool("pivot", MeshLabLibraries.Assets)]
     internal sealed class PivotTool : MeshLabTab, IUvToolWindowPreferences, IUvTool3D, IUvTool3DInput
     {
-        public override string ToolName => "Pivot";
+        public override string ToolName => "reStruct";
         public override string ToolId => "pivot";
         public override int ToolOrder => 42;
 
@@ -376,7 +376,7 @@ namespace SashaRX.UnityMeshLab
 
             if (dropTarget == id && e.type == EventType.Repaint) EditorGUI.DrawRect(row, UiTheme.DropZoneHover);
             string kind = id == 0 ? "root" : item.source < 0 ? "empty" : item.hasMesh ? "mesh" : "group";
-            string change = draft.IsNew(item) ? "  new"
+            string change = PivotHierarchyDraft.IsNew(item) ? "  new"
                 : draft.IsRenamed(item) ? $"  was '{target.nodes[item.source].name}'" + (draft.IsMoved(item) ? ", moved" : "")
                 : draft.IsMoved(item) ? "  moved" : "";
             bool changed = change.Length > 0;
@@ -495,7 +495,7 @@ namespace SashaRX.UnityMeshLab
                     "and named after it, takes the name too.", UiRole.Neutral, item.id == 0 ? "The model's root takes the file's name" : null))
                     StartRenaming(item.id);
                 if (UiActions.Button("Remove Empty", "Takes back a new empty node: its children go back to its parent.", UiRole.Neutral,
-                    draft.IsNew(item) ? null : "Pick a new empty node"))
+                    PivotHierarchyDraft.IsNew(item) ? null : "Pick a new empty node"))
                 {
                     string refusal = draft.Remove(item.id);
                     if (refusal != null) { resultState = UiState.Error; resultLine = refusal; }
@@ -548,7 +548,7 @@ namespace SashaRX.UnityMeshLab
             int done = 0, rebound = 0;
             string refused = null;
             var warnings = new List<string>();
-            var job = new UiJob("Pivot");
+            var job = new UiJob("reStruct");
             foreach (var step in steps)
             {
                 var s = step;
@@ -708,7 +708,7 @@ namespace SashaRX.UnityMeshLab
             // objects that follow it hold the editor, with nothing in between that could change the instances.
             var writing = new PivotWriting(target, pivot, edited == 0 ? null : Node.model);
             string file = writing.File;
-            Run(new UiJob("Pivot")
+            Run(new UiJob("reStruct")
                 .AtOnce("Checking the model", writing.Check)
                 .InSlices("Finding the scenes' and prefabs' instances of the model", writing.Scanning)
                 // The instances follow the file in the same call: nothing may change between the two.

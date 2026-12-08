@@ -87,6 +87,11 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, draft.Items[2].parent);
             StringAssert.Contains("only a new empty node", draft.Remove(2));
             Assert.IsTrue(draft.Walk().All(w => w.item.id != group));
+
+            var undone = Car();
+            undone.Remove(undone.AddEmpty(0));
+            Assert.IsFalse(undone.Changed, "an empty node taken back leaves the draft unedited");
+            Assert.AreEqual(0, undone.ChangeCount);
         }
 
         [Test]

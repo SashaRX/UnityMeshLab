@@ -82,9 +82,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>How many nodes differ from the model's: renamed, moved or new.</summary>
-        internal int ChangeCount => items.Count(i => i.source < 0 || IsRenamed(i) || IsMoved(i));
+        internal int ChangeCount => items.Count(i => Live(i) && (i.source < 0 || IsRenamed(i) || IsMoved(i)));
+        // A node still in the tree: the root, or one with a parent (a removed empty node has none).
+        static bool Live(Item item) => item.id == 0 || item.parent >= 0;
         internal bool Changed => ChangeCount > 0;
-        internal bool IsNew(Item item) => item.source < 0;
+        internal static bool IsNew(Item item) => item.source < 0;
         internal bool IsRenamed(Item item) => item.source >= 0 && item.name != original[item.source].name;
         internal bool IsMoved(Item item) => item.source > 0 && SourceOf(item.parent) != original[item.source].parent;
 
@@ -141,7 +143,12 @@ namespace SashaRX.UnityMeshLab
         {
             if (parent < 0 || parent >= items.Count) throw new ArgumentOutOfRangeException(nameof(parent));
             string unique = name;
-            for (int n = 1; SiblingNamed(parent, unique, -1); n++) unique = $"{name} {n}";
+            int n = 0;
+            while (SiblingNamed(parent, unique, -1))
+            {
+                n++;
+                unique = $"{name} {n}";
+            }
             var item = new Item { id = items.Count, name = unique, parent = parent };
             items.Add(item);
             items[parent].children.Add(item.id);
