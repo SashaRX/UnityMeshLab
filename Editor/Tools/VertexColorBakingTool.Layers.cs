@@ -547,25 +547,20 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
-        // The tabs whose preview clones stand in MeshFilters now. A scene or prefab save, a scene closing,
-        // play mode and the hub's rebuild after Undo put the model's own meshes back first
-        // (PreviewSafetyGuard.RestoreAll, UvToolHub.RestorePreviewOverrides), so no clone is saved or read
-        // as the model's mesh; the preview comes back on the next editor tick where its colours still hold.
-        static readonly HashSet<VertexColorBakingTool> layerPreviewOwners = new HashSet<VertexColorBakingTool>();
-
+        // While its clones stand in the MeshFilters the tab is listed in PreviewMeshSwaps: a scene or prefab save,
+        // a scene closing, play mode and the hub's rebuild after Undo put the model's own meshes back first, so
+        // no clone is saved or read as the model's mesh; the preview comes back on the next editor tick where
+        // its colours still hold.
         static void LayerPreviewOwner(VertexColorBakingTool tool, bool on)
         {
-            if (on) layerPreviewOwners.Add(tool);
-            else layerPreviewOwners.Remove(tool);
+            if (on) PreviewMeshSwaps.Register(tool, tool.RestoreLayerPreviewForScene);
+            else PreviewMeshSwaps.Unregister(tool);
         }
 
-        internal static void RestoreLayerPreviews()
+        void RestoreLayerPreviewForScene()
         {
-            foreach (var tool in layerPreviewOwners.ToList())
-            {
-                tool.RestoreLayerPreview();
-                if (tool.layerPreviewOn) EditorApplication.delayCall += tool.ShowLayerPreview;
-            }
+            RestoreLayerPreview();
+            if (layerPreviewOn) EditorApplication.delayCall += ShowLayerPreview;
         }
 
         // ── Apply ──

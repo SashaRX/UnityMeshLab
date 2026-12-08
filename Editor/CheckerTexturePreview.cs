@@ -75,7 +75,7 @@ namespace SashaRX.UnityMeshLab
                 CheckerTexturePreview.Restore();
             if (ShellColorModelPreview.IsActive)
                 ShellColorModelPreview.Restore();
-            VertexColorBakingTool.RestoreLayerPreviews();
+            PreviewMeshSwaps.RestoreAll();
 
             // Prefab Builder preview is per-tool instance — static guard.
             PrefabBuilderPreview.RestoreIfActive();
