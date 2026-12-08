@@ -369,6 +369,26 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { File.Delete(path); }
         }
 
+        // A side listed once for each polygon along it keeps each entry on its own polygon's corner
+        // when a cleanup reshapes the mesh around it.
+        [Test]
+        public void ACleanupKeepsARepeatedSideOnEachPolygonsOwnCorner()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "MeshLabCleanupRepeatedSide_" + Guid.NewGuid().ToString("N") + ".fbx");
+            try
+            {
+                File.WriteAllBytes(path, RepeatedEdgeDocument());
+                var plan = new FbxCleanupPlan { polygons = new FbxPolygonSplit { sizes = new[] { 4, 3 }, corners = Enumerable.Range(0, 7).ToArray(), polygons = new[] { 0, 1 } } };
+
+                FbxPolygonSplitFile.ApplyCleanup(path, new Dictionary<string, FbxCleanupPlan> { ["PartMesh"] = plan });
+
+                byte[] file = File.ReadAllBytes(path);
+                CollectionAssert.AreEqual(Enumerable.Range(0, 7), ReadArray(file, null, "Edges", 4, BitConverter.ToInt32), "the triangle's entry for side 1-2 stays on the triangle");
+                CollectionAssert.AreEqual(Enumerable.Range(10, 7), ReadArray(file, null, "Smoothing", 4, BitConverter.ToInt32));
+            }
+            finally { File.Delete(path); }
+        }
+
         static byte[] RepeatedEdgeDocument()
         {
             var smoothing = new Record("LayerElementSmoothing", new[] { Int(0) },

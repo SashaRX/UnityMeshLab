@@ -44,8 +44,9 @@ namespace SashaRX.UnityMeshLab
             SetInts(polygonNode, points);
         }
 
-        // Each entry of the edge table whose side some polygon still has, on a corner of that side
-        // (an entry repeated for each polygon along a side stays repeated); then, for each side no
+        // Each entry of the edge table whose side some polygon still has, on its own corner where
+        // that corner stays with the same side, else on a corner of that side (an entry repeated
+        // for each polygon along a side stays repeated, each on its polygon); then, for each side no
         // entry names, the entry of the side it stands for where corners between its two ends left
         // (the last of them to the far end: the same side in space), else a new entry. Returns, for
         // each new entry, the old entry it came from or -1.
@@ -59,13 +60,17 @@ namespace SashaRX.UnityMeshLab
             var originals = new List<int>();
             var named = new HashSet<(int, int)>();
             var entryOf = new Dictionary<(int, int), int>();
+            var newCornerOf = new Dictionary<int, int>();
+            for (int c = 0; c < points.Length; ++c) newCornerOf[oldCorners[c]] = c;
             for (int e = 0; e < oldEdges.Length; ++e)
             {
                 int corner = oldEdges[e];
                 if (corner < 0 || corner >= oldPoints.Length) throw new IOException("FBX has an invalid edge index.");
                 var side = Edge(oldPoints[corner], oldPoints[oldNext[corner]]);
                 entryOf.TryAdd(side, e);
-                if (!sides.TryGetValue(side, out int kept)) continue;
+                // On its own corner where that corner stays with the same side; else on the side's first corner.
+                if (!(newCornerOf.TryGetValue(corner, out int kept) && Edge(points[kept], points[next[kept]]) == side)
+                    && !sides.TryGetValue(side, out kept)) continue;
                 named.Add(side);
                 newEdges.Add(kept); originals.Add(e);
             }
