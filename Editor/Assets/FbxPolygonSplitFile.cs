@@ -15,7 +15,7 @@ namespace SashaRX.UnityMeshLab
         internal int[] sources, corners;
     }
 
-    internal static class FbxPolygonSplitFile
+    internal static partial class FbxPolygonSplitFile
     {
         const string IndexName = "Index";
         const string SmoothingLayerName = "LayerElementSmoothing";

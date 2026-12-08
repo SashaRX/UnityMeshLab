@@ -80,6 +80,14 @@ namespace SashaRX.UnityMeshLab
             public List<DegenerateEntry> duplicateEntries = new List<DegenerateEntry>();
             public List<UnusedVertEntry> unusedVertEntries = new List<UnusedVertEntry>();
             public List<string> unreadMeshes = new List<string>();
+            // The FBX row's findings (CleanupTool.FbxFile.cs): each mesh of a model file with faults.
+            public List<FbxFileFinding> fbxFindings = new List<FbxFileFinding>();
+            // What the FBX row could not read, a line per file: such a file is never reported clean.
+            public List<string> fbxUnread = new List<string>();
+            // Faults the FBX row's Fix leaves where they are, a line per mesh with the reason.
+            public List<string> fbxKept = new List<string>();
+            // Why the FBX row's last Fix did not finish a file; kept until the next Fix or another model.
+            public List<string> fbxFixRefusals = new List<string>();
             // The defect rows' findings (CleanupTool.MeshDefects.cs), by row.
             public Dictionary<MeshCheck, List<DefectEntry>> defects = new Dictionary<MeshCheck, List<DefectEntry>>();
             // Each row of the check table: not checked, checked, or checked before a fix that
