@@ -68,6 +68,15 @@ namespace SashaRX.UnityMeshLab
             // The files are read as saved: unsaved references would be written by Run's save after this check.
             AssetDatabase.SaveAssets();
             string guid = AssetDatabase.AssetPathToGUID(plan.modelPath);
+            // The mesh's points turn: whatever shows or collides with it elsewhere (another MeshFilter, a MeshCollider,
+            // an instance's own mesh set on this node's filter) would not take the node's turn with them.
+            var drawn = new List<long>();
+            foreach (var obj in new UnityEngine.Object[] { mesh, filter })
+                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) drawn.Add(id);
+            var users = FileIdRebind.References(guid, drawn);
+            if (users.Count > 0)
+                return $"{users.Count} scene/prefab file(s) refer to the mesh of '{node.name}' or set its filter ({string.Join(", ", users.Take(3))}): " +
+                    "its points turn, which they would not follow. Revert or remove those first";
             if (toWorld)
             {
                 // The part turns on screen: what an instance adds turns with it, but a placement of its own would not follow.
@@ -104,14 +113,7 @@ namespace SashaRX.UnityMeshLab
             var node = FbxNodeAt(root, path)
                 ?? throw new FbxStructureRefusalException($"'{plan.aligned.name}' was not found in the FBX at the place the import shows it");
             string name = node.GetName();
-            string why = PlacementRefusal(node);
-            if (why != null) throw new FbxStructureRefusalException($"'{name}' {why}; its axes cannot be turned");
-            for (var at = node; at != null; at = at.GetParent())
-                if (FbxStructureEdit.HasTransformAnimation(at))
-                    throw new FbxStructureRefusalException($"'{name}': '{at.GetName()}' is animated; a turn written for the pose the file stands in would not hold");
-            var mesh = node.GetMesh() ?? throw new FbxStructureRefusalException($"'{name}' shows no mesh in the FBX");
-            if (mesh.GetNodeCount() != 1) throw new FbxStructureRefusalException($"the mesh of '{name}' is shown by {mesh.GetNodeCount()} nodes");
-            if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed");
+            var mesh = AlignedMesh(node);
 
             var parent = node.GetParent();
             var parentGlobal = parent != null ? FbxPolygonCopy.Affine.Of(parent.EvaluateGlobalTransform()) : FbxPolygonCopy.Affine.Identity();
@@ -128,12 +130,7 @@ namespace SashaRX.UnityMeshLab
             var geometric = FbxPolygonCopy.Affine.Of(new FbxAMatrix(node.GetGeometricTranslation(pivot), node.GetGeometricRotation(pivot), node.GetGeometricScaling(pivot)));
             var ungeometric = Inverse(geometric) ?? throw new FbxStructureRefusalException($"'{name}' has a geometric scaling of zero");
             var children = Enumerable.Range(0, node.GetChildCount()).Select(node.GetChild).ToList();
-            if (!plan.alignToWorld)
-                foreach (var child in children)
-                {
-                    string childWhy = PlacementRefusal(child);
-                    if (childWhy != null) throw new FbxStructureRefusalException($"'{child.GetName()}', a child of '{name}', {childWhy}; it could not keep its place");
-                }
+            if (!plan.alignToWorld) RequirePlaceableChildren(name, children);
 
             // The box in the node's space: the mesh's points after the geometric transform.
             var box = MinimalBox.Of(NodePoints(mesh, geometric), FanTriangles(mesh));
@@ -142,17 +139,7 @@ namespace SashaRX.UnityMeshLab
             var turn = Turn(box.axes, plan.alignToWorld ? nodeLinear : null, Normalized(model.linear));
             var turnAffine = new FbxPolygonCopy.Affine();
             Array.Copy(turn, turnAffine.linear, 9);
-            FbxPolygonCopy.Affine newGlobal;
-            if (plan.alignToWorld)
-            {
-                // The model's axes at the node's scale, the node where it stands.
-                newGlobal = new FbxPolygonCopy.Affine();
-                double scale = Math.Sqrt(global.linear[0] * global.linear[0] + global.linear[3] * global.linear[3] + global.linear[6] * global.linear[6]);
-                var axes = Normalized(model.linear);
-                for (int i = 0; i < 9; i++) newGlobal.linear[i] = axes[i] * scale;
-                Array.Copy(global.translation, newGlobal.translation, 3);
-            }
-            else newGlobal = FbxPolygonCopy.Affine.Then(turnAffine, global);
+            var newGlobal = plan.alignToWorld ? ModelAxesAt(global, model) : FbxPolygonCopy.Affine.Then(turnAffine, global);
             double angle = Angle(turn);
             if (!plan.alignToWorld && angle < .01)
                 throw new FbxStructureRefusalException($"'{name}' is square with its least box already: nothing to turn");
@@ -177,6 +164,42 @@ namespace SashaRX.UnityMeshLab
             plan.removedWords = plan.alignToWorld
                 ? $"'{name}' turned to the model's axes, its mesh square with them"
                 : $"'{name}' turned {angle:0.##}° onto its least box, its mesh square with it and nothing moved in the scene";
+        }
+
+        // The node's mesh, refused where the node's transform or its mesh cannot take a turn of its own.
+        static FbxMesh AlignedMesh(FbxNode node)
+        {
+            string name = node.GetName();
+            string why = PlacementRefusal(node);
+            if (why != null) throw new FbxStructureRefusalException($"'{name}' {why}; its axes cannot be turned");
+            for (var at = node; at != null; at = at.GetParent())
+                if (FbxStructureEdit.HasTransformAnimation(at))
+                    throw new FbxStructureRefusalException($"'{name}': '{at.GetName()}' is animated; a turn written for the pose the file stands in would not hold");
+            var mesh = node.GetMesh() ?? throw new FbxStructureRefusalException($"'{name}' shows no mesh in the FBX");
+            if (mesh.GetNodeCount() != 1) throw new FbxStructureRefusalException($"the mesh of '{name}' is shown by {mesh.GetNodeCount()} nodes");
+            if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed");
+            return mesh;
+        }
+
+        // Children that keep their place take new values: each must be a translation, rotation and scaling alone.
+        static void RequirePlaceableChildren(string name, List<FbxNode> children)
+        {
+            foreach (var child in children)
+            {
+                string why = PlacementRefusal(child);
+                if (why != null) throw new FbxStructureRefusalException($"'{child.GetName()}', a child of '{name}', {why}; it could not keep its place");
+            }
+        }
+
+        // The model's axes at the node's uniform scale, the node where it stands.
+        static FbxPolygonCopy.Affine ModelAxesAt(FbxPolygonCopy.Affine global, FbxPolygonCopy.Affine model)
+        {
+            var placed = new FbxPolygonCopy.Affine();
+            double scale = Math.Sqrt(global.linear[0] * global.linear[0] + global.linear[3] * global.linear[3] + global.linear[6] * global.linear[6]);
+            var axes = Normalized(model.linear);
+            for (int i = 0; i < 9; i++) placed.linear[i] = axes[i] * scale;
+            Array.Copy(global.translation, placed.translation, 3);
+            return placed;
         }
 
         // A place as a translation, an XYZ rotation and a scaling the SDK gives back as that place, or a refusal.
@@ -251,17 +274,7 @@ namespace SashaRX.UnityMeshLab
                         m[c] = axis.x; m[3 + c] = axis.y; m[6 + c] = axis.z;
                     }
                     if (Determinant(m) <= 0) continue;
-                    double score = 0;
-                    for (int c = 0; c < 3; c++)
-                    {
-                        // The column's axis where it stands: in the node (against its own axis) or in the scene (against the model's).
-                        double x = m[c], y = m[3 + c], z = m[6 + c];
-                        if (node == null) { score += c == 0 ? x : c == 1 ? y : z; continue; }
-                        double sx = node[0] * x + node[1] * y + node[2] * z;
-                        double sy = node[3] * x + node[4] * y + node[5] * z;
-                        double sz = node[6] * x + node[7] * y + node[8] * z;
-                        score += model[c] * sx + model[3 + c] * sy + model[6 + c] * sz;
-                    }
+                    double score = Score(m, node, model);
                     if (score > bestScore + 1e-9)
                     {
                         bestScore = score;
@@ -269,6 +282,26 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
             return best;
+        }
+
+        // How near the turn's columns stand to the node's axes (node null), or, turned by the node, to the model's.
+        static double Score(double[] m, double[] node, double[] model)
+        {
+            double score = 0;
+            for (int c = 0; c < 3; c++)
+            {
+                double x = m[c], y = m[3 + c], z = m[6 + c];
+                if (node == null)
+                {
+                    score += m[c * 4];
+                    continue;
+                }
+                double sx = node[0] * x + node[1] * y + node[2] * z;
+                double sy = node[3] * x + node[4] * y + node[5] * z;
+                double sz = node[6] * x + node[7] * y + node[8] * z;
+                score += model[c] * sx + model[3 + c] * sy + model[6 + c] * sz;
+            }
+            return score;
         }
 
         // A rotation's angle in degrees.
