@@ -509,9 +509,11 @@ namespace SashaRX.UnityMeshLab
                 throw new FbxStructureRefusalException("the move would change which node Unity imports as the model's root");
             var parentGlobal = FbxPolygonCopy.Affine.Of(parent.EvaluateGlobalTransform());
             // The file's default inherit type (RrSs) takes the parent's scale after the node's own rotation: the
-            // same as a product of matrices only where that scale is alike along every axis.
-            if (node.InheritType.Get() == FbxTransform.EInheritType.eInheritRrSs && !Conformal(parentGlobal.linear))
-                throw new FbxStructureRefusalException($"'{plan.newParent.name}' is scaled differently along its axes, which '{name}' would inherit otherwise than it shows");
+            // same as a product of matrices only where that scale is alike along every axis and mirrors nothing
+            // (a mirror is a scale of -1 along one axis, which does not commute with the node's turn).
+            if (node.InheritType.Get() == FbxTransform.EInheritType.eInheritRrSs
+                && (!Conformal(parentGlobal.linear) || Determinant(parentGlobal.linear) <= 0))
+                throw new FbxStructureRefusalException($"'{plan.newParent.name}' is scaled differently along its axes or mirrored, which '{name}' would inherit otherwise than it shows");
             var local = FbxPolygonCopy.Affine.Then(FbxPolygonCopy.Affine.Of(node.EvaluateGlobalTransform()),
                 Inverse(parentGlobal)
                 ?? throw new FbxStructureRefusalException($"'{plan.newParent.name}' is scaled to zero in the FBX"));
@@ -523,6 +525,17 @@ namespace SashaRX.UnityMeshLab
             // The SDK's own matrix for those values must be the one wanted: the rotation order and its signs are the SDK's.
             if (!Same(FbxPolygonCopy.Affine.Of(new FbxAMatrix(t, r, s)), local))
                 throw new FbxStructureRefusalException($"'{name}': its place under '{plan.newParent.name}' could not be written as a translation, rotation and scaling");
+            // A child that does not inherit its parent's scale (Rrs) undoes the parent's own local scaling: a
+            // new scaling of the moved node would resize it. Children of the other inherit types take the
+            // parent's global transform, which the move keeps.
+            var oldScaling = node.LclScaling.Get();
+            bool rescaled = Math.Abs(oldScaling.X - s.X) > 1e-9 * Math.Max(1, Math.Abs(s.X))
+                || Math.Abs(oldScaling.Y - s.Y) > 1e-9 * Math.Max(1, Math.Abs(s.Y))
+                || Math.Abs(oldScaling.Z - s.Z) > 1e-9 * Math.Max(1, Math.Abs(s.Z));
+            if (rescaled)
+                for (int i = 0; i < node.GetChildCount(); i++)
+                    if (node.GetChild(i).InheritType.Get() == FbxTransform.EInheritType.eInheritRrs)
+                        throw new FbxStructureRefusalException($"'{name}' would take a new scaling under '{plan.newParent.name}', and its child '{node.GetChild(i).GetName()}', which does not inherit its parent's scale, would change size");
             node.GetParent()?.RemoveChild(node);
             parent.AddChild(node);
             node.LclTranslation.Set(new FbxDouble3(t.X, t.Y, t.Z));
@@ -555,10 +568,13 @@ namespace SashaRX.UnityMeshLab
                 && Math.Abs(Dot(0, 1)) <= tolerance && Math.Abs(Dot(0, 2)) <= tolerance && Math.Abs(Dot(1, 2)) <= tolerance;
         }
 
+        static double Determinant(double[] m) =>
+            m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+
         static FbxPolygonCopy.Affine Inverse(FbxPolygonCopy.Affine a)
         {
             var m = a.linear;
-            double det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+            double det = Determinant(m);
             if (Math.Abs(det) < 1e-18) return null;
             var inv = new FbxPolygonCopy.Affine();
             var l = inv.linear;
