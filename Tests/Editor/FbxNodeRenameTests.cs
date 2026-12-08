@@ -37,8 +37,9 @@ namespace SashaRX.UnityMeshLab.Tests
             AssetDatabase.DeleteAsset(folder);
         }
 
-        // Crate (a quad), Holder (a dummy) with Pin (a quad) below it, Other (a quad).
-        static void WriteModel(string path, bool otherSharesCrate = false)
+        // Crate (a quad), Holder (a dummy) with Pin (a quad) below it, Other (a quad); with a pair, Pair
+        // (one mesh of two quads apart, Pair_LOD0) too.
+        static void WriteModel(string path, bool otherSharesCrate = false, bool pair = false)
         {
             using var manager = FbxManager.Create();
             var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
@@ -63,6 +64,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var holder = Node(root, "Holder", null, 300);
             Node(holder, "Pin", Quad("Pin", 20), 0);
             Node(root, "Other", otherSharesCrate ? crate : Quad("Other", 50), 600);
+            if (pair)
+                Node(root, "Pair_LOD0", FbxStructureEdit.CreateMesh(scene, "Pair_LOD0", new FbxMeshData
+                {
+                    controlPoints = new double[] { 0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0, 50, 0, 0, 60, 0, 0, 60, 10, 0, 50, 10, 0 },
+                    polygonSizes = new[] { 4, 4 }, polygonVertices = new[] { 0, 1, 2, 3, 4, 5, 6, 7 },
+                }), 900);
             using var exporter = FbxExporter.Create(manager, "Write");
             int format = manager.GetIOPluginRegistry().FindWriterIDByDescription("FBX binary (*.fbx)");
             Assert.IsTrue(exporter.Initialize(path, format, io) && exporter.Export(scene));
@@ -322,6 +329,29 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotNull(Deep(AssetDatabase.LoadAssetAtPath<GameObject>(variantPath).transform, "Pin").GetComponent<BoxCollider>(),
                 "a component added to another node stays on it");
             StringAssert.Contains("cannot be empty", FbxNodeRename.AddEmpty(model, ".", " ").refusal);
+        }
+
+        [Test]
+        public void AMeshOfTwoElementsSplitsIntoTwoChildrenThatStayWhereItWas()
+        {
+            WriteModel(Path.GetFullPath(model), pair: true);
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            var before = Deep(Model.transform, "Pair_LOD0");
+            var worldBefore = before.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => before.TransformPoint(v)).ToList();
+
+            StringAssert.Contains("one element", FbxNodeRename.SplitElements(model, "Crate[0]").refusal);
+            var outcome = FbxNodeRename.SplitElements(model, "Pair_LOD0[0]");
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+
+            var pair = Deep(Model.transform, "Pair_LOD0");
+            Assert.IsNull(pair.GetComponent<MeshFilter>(), "the node stays, without its mesh");
+            var parts = new[] { "Pair_Part1_LOD0", "Pair_Part2_LOD0" }.Select(n => Deep(pair, n)).ToList();
+            Assert.IsTrue(parts.All(p => p != null && p.parent == pair), "one child per element, the LOD suffix last");
+            var worldAfter = parts.SelectMany(p => p.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => p.TransformPoint(v))).ToList();
+            Assert.AreEqual(worldBefore.Count, worldAfter.Count);
+            foreach (var v in worldBefore)
+                Assert.That(worldAfter.Min(w => Vector3.Distance(v, w)), Is.LessThan(1e-4f), "every point stays where it was");
+            Assert.AreEqual(4, parts[0].GetComponent<MeshFilter>().sharedMesh.vertexCount, "each part holds its own element");
         }
 
         [Test]
