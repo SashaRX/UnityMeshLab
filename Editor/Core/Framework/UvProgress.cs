@@ -90,6 +90,33 @@ namespace SashaRX.UnityMeshLab
         // barriers so cross-thread cancel polling is reliable.
         static int _cancelFlag;
 
+        // The top-level operation as other threads may read it: whether it can be cancelled, and its title.
+        static volatile bool _cancelableNow;
+        static volatile string _cancelableTitle;
+        // Held while the top-level operation begins or ends, and while another thread asks it to stop: a stop asked of
+        // an operation that has ended can never land on the next one.
+        static readonly object _crossGate = new object();
+
+        /// <summary>Whether a cancelable operation is in flight. Safe to read from any thread.</summary>
+        internal static bool CancelableNow => _cancelableNow;
+
+        /// <summary>The title of the cancelable operation in flight, or null. Safe to read from any thread.</summary>
+        internal static string CancelableTitle => _cancelableTitle;
+
+        /// <summary>
+        /// Asks the cancelable operation in flight to stop, from any thread (the main thread may be held by it). Sets
+        /// the flag <see cref="CancelRequested"/> reads; the strip shows it at the main thread's next frame. Returns
+        /// whether it asked: false when nothing cancelable is in flight or a cancel is already asked.
+        /// </summary>
+        internal static bool RequestCancelFromAnyThread()
+        {
+            lock (_crossGate)
+            {
+                if (!_cancelableNow) return false;
+                return System.Threading.Interlocked.CompareExchange(ref _cancelFlag, 1, 0) == 0;
+            }
+        }
+
         /// <summary>
         /// Start a new operation. Returns a progress id (or -1 if the API is
         /// unavailable). Multiple Begin calls nest; only the outermost drives
@@ -128,7 +155,12 @@ namespace SashaRX.UnityMeshLab
                 Last = default;
                 // Reset cross-thread cancel flag first so background phases
                 // racing the strict-after-Begin path don't see a stale '1'.
-                System.Threading.Volatile.Write(ref _cancelFlag, 0);
+                lock (_crossGate)
+                {
+                    System.Threading.Volatile.Write(ref _cancelFlag, 0);
+                    _cancelableTitle = title;
+                    _cancelableNow = cancelable;
+                }
                 // A new operation starts with its own watchdog: a stop asked of the last one is not its.
                 _stopAsked = false;
                 _quietNamed = false;
@@ -251,7 +283,12 @@ namespace SashaRX.UnityMeshLab
                     status   = status,
                 };
                 _snapshot.active = false;
-                System.Threading.Volatile.Write(ref _cancelFlag, 0);
+                lock (_crossGate)
+                {
+                    _cancelableNow = false;
+                    _cancelableTitle = null;
+                    System.Threading.Volatile.Write(ref _cancelFlag, 0);
+                }
                 Notify(force: true);
             }
         }
@@ -321,6 +358,12 @@ namespace SashaRX.UnityMeshLab
         static void BgPump()
         {
             WatchStall(EditorApplication.timeSinceStartup);
+            // A cancel asked from another thread (Escape while the editor was held) shows in the strip.
+            if (_snapshot.active && !_snapshot.cancelRequested && CancelRequested)
+            {
+                _snapshot.cancelRequested = true;
+                Notify(force: true);
+            }
             // Atomic snapshot+clear so a writer racing the read-then-null
             // sequence can't have its update silently overwritten.
             string phase  = System.Threading.Interlocked.Exchange(ref _bgPhase, null);
